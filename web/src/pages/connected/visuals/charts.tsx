@@ -19,6 +19,7 @@ import {
   rangeTicks,
   signedTicks,
   word,
+  type Refuse,
   type SourceTable,
 } from "./visualData";
 
@@ -31,6 +32,13 @@ export interface Frame {
 }
 
 type Descriptor = Record<string, unknown>;
+
+const NO_COLUMNS = "its table does not hold the columns the chart names";
+const UNREADABLE_FIGURE = "a figure in its table cannot be read as a number";
+const MIXED_UNITS = "its figures are not all stated in the chart’s unit";
+const REPEATED_LABEL = "a row label in its table is blank or repeated";
+const REPEATED_NAME = "two of its columns have the same name or none";
+const NO_FIGURE = "its table states no figure to plot";
 
 function indices(table: SourceTable, values: unknown[]): number[] | null {
   const result: number[] = [];
@@ -97,17 +105,13 @@ function inPeriodOrder(table: SourceTable): SourceTable {
   };
 }
 
-function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame) {
+function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const table = inPeriodOrder(authored);
   const columns = indices(table, items(descriptor.columns));
-  if (
-    table.headers[0] !== "Period" ||
-    !columns?.length ||
-    columns.includes(0) ||
-    !chartCells(table, columns) ||
-    !unitsMatch(table, word(descriptor.unit), columns)
-  )
-    return null;
+  if (table.headers[0] !== "Period" || !columns?.length || columns.includes(0))
+    return refuse(NO_COLUMNS);
+  if (!chartCells(table, columns)) return refuse(UNREADABLE_FIGURE);
+  if (!unitsMatch(table, word(descriptor.unit), columns)) return refuse(MIXED_UNITS);
   const groups = table.rows.map((row) => row[0] ?? "");
   const series = columns.map((column) => {
     const values = columnAmounts(table, column);
@@ -118,12 +122,9 @@ function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame) {
     };
   });
   const values = series.flatMap((entry) => entry.values);
-  if (
-    !distinct(groups) ||
-    !distinct(series.map((entry) => entry.name)) ||
-    values.every((value) => value === null)
-  )
-    return null;
+  if (!distinct(groups)) return refuse(REPEATED_LABEL);
+  if (!distinct(series.map((entry) => entry.name))) return refuse(REPEATED_NAME);
+  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
   return (
     <TrendChart
       {...frame}
@@ -145,9 +146,13 @@ function decimalPlaces(value: number) {
   return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent));
 }
 
-function waterfallSteps(table: SourceTable, column: number): WaterfallStep[] | null {
+function waterfallSteps(
+  table: SourceTable,
+  column: number,
+  refuse: Refuse,
+): WaterfallStep[] | null {
   const labels = table.rows.map((row) => row[0] ?? "");
-  if (!distinct(labels)) return null;
+  if (!distinct(labels)) return refuse(REPEATED_LABEL);
   const amounts = columnAmounts(table, column);
   // The running sum is kept in whole counts of the table's smallest stated decimal unit, so the
   // closing equality is exact on the amounts as written, not on binary floats.
@@ -165,6 +170,7 @@ function waterfallSteps(table: SourceTable, column: number): WaterfallStep[] | n
       index,
       running,
       table.rows.length,
+      refuse,
     );
     if (!result) return null;
     steps.push({ ...result.step, from: result.step.from / scale, to: result.step.to / scale });
@@ -182,14 +188,17 @@ function waterfallStep(
   index: number,
   running: number,
   count: number,
+  refuse: Refuse,
 ) {
-  if (amount == null) return null;
+  if (amount == null) return refuse("a step in its table states no amount that can be read");
   const last = index === count - 1;
   const total = index === 0 || last;
   const from = total ? 0 : running;
   const to = total ? amount : running + amount;
-  if (!Number.isSafeInteger(to) || to < 0 || !validWaterfallTotal(last, running, amount))
-    return null;
+  if (!Number.isSafeInteger(to)) return refuse("a figure is too large to add up exactly");
+  if (!validWaterfallTotal(last, running, amount))
+    return refuse("its steps do not add up to the stated closing total");
+  if (to < 0) return refuse("its running total falls below zero, which this chart cannot show");
   return {
     step: {
       label: label ?? "",
@@ -206,11 +215,12 @@ function validWaterfallTotal(last: boolean, running: number, value: number) {
   return !last || running === value;
 }
 
-function waterfall(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function waterfall(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const column = indices(table, [descriptor.amount])?.[0];
-  if (column === undefined || table.headers[0] !== "Step" || table.rows.length < 2) return null;
-  if (!unitsMatch(table, word(descriptor.unit), [column])) return null;
-  const steps = waterfallSteps(table, column);
+  if (column === undefined || table.headers[0] !== "Step") return refuse(NO_COLUMNS);
+  if (table.rows.length < 2) return refuse("its table has no opening and closing step");
+  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
+  const steps = waterfallSteps(table, column, refuse);
   if (!steps) return null;
   return (
     <WaterfallChart
@@ -302,26 +312,26 @@ function pairedColumns(
   );
 }
 
-function paired(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function paired(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const slots = indices(table, [
     descriptor.label,
     ...items(descriptor.periods),
     descriptor.prior,
     descriptor.current,
   ]);
-  if (slots?.length !== 5) return null;
+  if (slots?.length !== 5) return refuse(NO_COLUMNS);
   const [label = 0, priorPeriod = 1, currentPeriod = 3, prior = 2, current = 4] = slots;
-  if (!chartCells(table, [prior, current])) return null;
+  if (!chartCells(table, [prior, current])) return refuse(UNREADABLE_FIGURE);
   const labels = table.rows.map((row) => row[label] ?? "");
-  if (!distinct(labels)) return null;
+  if (!distinct(labels)) return refuse(REPEATED_LABEL);
   const same = sharedPeriods(table, priorPeriod, currentPeriod);
   const names: [string, string] = same.names
     ? [same.names[0], same.names[1]]
     : [table.headers[prior] ?? "", table.headers[current] ?? ""];
-  if (!distinct(names)) return null;
+  if (!distinct(names)) return refuse(REPEATED_NAME);
   const pairs = table.rows.map((row) => rowAmounts(row, [prior, current]));
   const values = pairs.flat();
-  if (values.every((value) => value === null)) return null;
+  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
   const sharedUnit = unitsMatch(table, word(descriptor.unit), [prior, current]);
   if (
     descriptor.kind === "dumbbell" &&
@@ -343,12 +353,14 @@ function paired(table: SourceTable, descriptor: Descriptor, frame: Frame) {
       currentPeriod,
     );
   }
-  if (!sharedUnit || !same.names || values.some((value) => value !== null && value < 0))
-    return null;
+  if (!sharedUnit) return refuse(MIXED_UNITS);
+  if (!same.names) return refuse("its rows do not all compare the same two periods");
+  if (values.some((value) => value !== null && value < 0))
+    return refuse("a figure is below zero, which these columns cannot show");
   return pairedColumns(table, frame, names, labels, pairs, label, [prior, current], values);
 }
 
-function range(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function range(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const slots = indices(table, [
     descriptor.label,
     descriptor.issuer,
@@ -356,15 +368,12 @@ function range(table: SourceTable, descriptor: Descriptor, frame: Frame) {
     descriptor.median,
     descriptor.high,
   ]);
-  if (slots === null) return null;
+  if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, issuer = 1, low = 2, median = 3, high = 4] = slots;
   const amounts = table.rows.map((row) => rowAmounts(row, [issuer, low, median, high]));
-  if (
-    !chartCells(table, [issuer, low, median, high]) ||
-    amounts.flat().every((value) => value === null) ||
-    !distinct(table.rows.map((row) => row[label] ?? ""))
-  )
-    return null;
+  if (!chartCells(table, [issuer, low, median, high])) return refuse(UNREADABLE_FIGURE);
+  if (amounts.flat().every((value) => value === null)) return refuse(NO_FIGURE);
+  if (!distinct(table.rows.map((row) => row[label] ?? ""))) return refuse(REPEATED_LABEL);
   return (
     <RangeStripChart
       {...frame}
@@ -399,12 +408,12 @@ function maturityDate(text: string) {
   return Number.isFinite(date) && new Date(date).toISOString().slice(0, 10) === text ? date : null;
 }
 
-function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const slots = indices(table, [descriptor.label, descriptor.date, descriptor.yield]);
-  if (slots === null) return null;
+  if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, date = 1, yieldAt = 2] = slots;
-  if (!chartCells(table, [yieldAt]) || !unitsMatch(table, word(descriptor.unit), [yieldAt]))
-    return null;
+  if (!chartCells(table, [yieldAt])) return refuse(UNREADABLE_FIGURE);
+  if (!unitsMatch(table, word(descriptor.unit), [yieldAt])) return refuse(MIXED_UNITS);
   const yields = columnAmounts(table, yieldAt);
   const points = table.rows.map((row, at) => {
     const x = maturityDate(row[date] ?? "");
@@ -417,11 +426,9 @@ function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
       yText: y === null ? null : (row[yieldAt] ?? null),
     };
   });
-  if (
-    !distinct(points.map((point) => point.name)) ||
-    !points.some((point) => point.x !== null && point.y !== null)
-  )
-    return null;
+  if (!distinct(points.map((point) => point.name))) return refuse(REPEATED_LABEL);
+  if (!points.some((point) => point.x !== null && point.y !== null))
+    return refuse("no row in its table states both a readable date and a figure");
   const xTitle = table.headers[date] ?? "";
   const yTitle = table.headers[yieldAt] ?? "";
   const allDates = points.map((point) => point.x);
@@ -452,12 +459,12 @@ function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
   );
 }
 
-function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const slots = indices(table, [descriptor.label, descriptor.amount]);
-  if (slots === null) return null;
+  if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, column = 3] = slots;
-  if (!chartCells(table, [column]) || !unitsMatch(table, word(descriptor.unit), [column]))
-    return null;
+  if (!chartCells(table, [column])) return refuse(UNREADABLE_FIGURE);
+  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
   // Every facility is a part, in rank order. One without a balance above zero is a legend row and
   // draws no segment, so the key names each colour and every facility left out of the plot.
   const values = columnAmounts(table, column);
@@ -466,12 +473,11 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
     value: values[i] ?? null,
     text: row[column] ?? "",
   }));
-  if (
-    !distinct(parts.map((part) => part.name)) ||
-    parts.some((part) => (part.value ?? 0) < 0) ||
-    !parts.some((part) => (part.value ?? 0) > 0)
-  )
-    return null;
+  if (!distinct(parts.map((part) => part.name))) return refuse(REPEATED_LABEL);
+  if (parts.some((part) => (part.value ?? 0) < 0))
+    return refuse("a figure is below zero, which a stacked total cannot show");
+  if (!parts.some((part) => (part.value ?? 0) > 0))
+    return refuse("its table states no figure above zero to stack");
   return (
     <StackChart
       {...frame}
@@ -482,12 +488,12 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
   );
 }
 
-function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const labels = indices(table, items(descriptor.label));
   const slots = indices(table, [descriptor.current, descriptor.threshold, descriptor.direction]);
-  if (!labels?.length || slots === null) return null;
+  if (!labels?.length || slots === null) return refuse(NO_COLUMNS);
   const [current = 2, threshold = 1, direction = 4] = slots;
-  if (!chartCells(table, [current, threshold])) return null;
+  if (!chartCells(table, [current, threshold])) return refuse(UNREADABLE_FIGURE);
   const rows = table.rows.map((row) => {
     const [value = null, target = null] = rowAmounts(row, [current, threshold]);
     const unit = row.at(-2) ?? "";
@@ -502,8 +508,8 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
       text: value === null ? null : (row[current] ?? null),
     };
   });
-  if (rows.every((row) => row.target === null) || !distinct(rows.map((row) => row.label)))
-    return null;
+  if (rows.every((row) => row.target === null)) return refuse("its table states no threshold");
+  if (!distinct(rows.map((row) => row.label))) return refuse(REPEATED_LABEL);
   const source = chartTable(table);
   return (
     <BulletChart
@@ -517,19 +523,19 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
   );
 }
 
-function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const slots = indices(table, [descriptor.label, descriptor.scenario, descriptor.recovery]);
-  if (slots === null) return null;
+  if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, scenario = 1, column = 3] = slots;
-  if (!chartCells(table, [column]) || !unitsMatch(table, word(descriptor.unit), [column]))
-    return null;
+  if (!chartCells(table, [column])) return refuse(UNREADABLE_FIGURE);
+  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
   const groups = [...new Set(table.rows.map((row) => row[label] ?? ""))];
   const names = [...new Set(table.rows.map((row) => row[scenario] ?? ""))];
   const sourceRows = new Map(groups.map((group) => [group, new Map<string, string[]>()]));
   for (const row of table.rows) {
     const byScenario = sourceRows.get(row[label] ?? "");
     const name = row[scenario] ?? "";
-    if (byScenario?.has(name)) return null;
+    if (byScenario?.has(name)) return refuse("its table states one scenario twice for a row");
     byScenario?.set(name, row);
   }
   const scope = table.rows.map((row) => row[column] ?? "");
@@ -542,13 +548,10 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
     return { name, values, labels: texts.map((value, i) => (values[i] === null ? null : value)) };
   });
   const values = series.flatMap((entry) => entry.values);
-  if (
-    !distinct(groups) ||
-    !distinct(names) ||
-    values.every((value) => value === null) ||
-    values.some((value) => value !== null && value < 0)
-  )
-    return null;
+  if (!distinct(groups) || !distinct(names)) return refuse("a row or scenario label is blank");
+  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
+  if (values.some((value) => value !== null && value < 0))
+    return refuse("a figure is below zero, which these columns cannot show");
   return (
     <ColumnsChart
       {...frame}
@@ -567,31 +570,36 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
   );
 }
 
-export function publishedChart(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+export function publishedChart(
+  table: SourceTable,
+  descriptor: Descriptor,
+  frame: Frame,
+  refuse: Refuse = () => null,
+) {
   if (table.headers.at(-2) !== "Reporting unit" || table.headers.at(-1) !== "Basis and limitation")
-    return null;
+    return refuse("its table lacks the closing reporting unit and basis columns");
   switch (descriptor.kind) {
     case undefined:
-      return periods(table, descriptor, frame);
+      return periods(table, descriptor, frame, refuse);
     case "waterfall":
-      return waterfall(table, descriptor, frame);
+      return waterfall(table, descriptor, frame, refuse);
     case "grouped":
     case "dumbbell":
-      return paired(table, descriptor, frame);
+      return paired(table, descriptor, frame, refuse);
     case "limits":
       // Numeric roles alone do not attest the mandate, exposure date or NAV basis.
       return null;
     case "range":
-      return range(table, descriptor, frame);
+      return range(table, descriptor, frame, refuse);
     case "scatter":
-      return scatter(table, descriptor, frame);
+      return scatter(table, descriptor, frame, refuse);
     case "stack":
-      return stack(table, descriptor, frame);
+      return stack(table, descriptor, frame, refuse);
     case "bullet":
-      return bullet(table, descriptor, frame);
+      return bullet(table, descriptor, frame, refuse);
     case "recovery":
-      return recovery(table, descriptor, frame);
+      return recovery(table, descriptor, frame, refuse);
     default:
-      return null;
+      return refuse("this page has no chart of the kind it names");
   }
 }

@@ -22,6 +22,12 @@ export { LegacyForecast } from "./LegacyForecast";
 
 type Drawing = { descriptor: Record<string, unknown>; category: "chart" | "event" | "map" };
 
+const NOUN: Record<Drawing["category"], string> = {
+  chart: "chart",
+  event: "event list",
+  map: "map",
+};
+
 function byCategory(
   output: Record<string, unknown>,
   key: string,
@@ -55,6 +61,12 @@ function drawingChart({
   frame: Parameters<typeof publishedChart>[2];
 }) {
   let chart: ReactNode;
+  // Every refusal names its cause; these words stand only if one did not.
+  let cause = "this page cannot draw its table";
+  const refuse = (found: string) => {
+    cause = found;
+    return null;
+  };
   if (category === "chart") {
     const attested =
       descriptor.kind === "limits" &&
@@ -65,15 +77,16 @@ function drawingChart({
       basis.tableLines.includes(table.line);
     chart = attested
       ? portfolioLimits(table, basis, frame)
-      : publishedChart(table, descriptor, frame);
+      : publishedChart(table, descriptor, frame, refuse);
   } else {
-    const drawing = category === "event" ? eventLane(table) : edgeMap(table);
+    const drawing =
+      category === "event" ? eventLane(table, undefined, refuse) : edgeMap(table, { refuse });
     chart =
       drawing === null ? null : (
         <ChartWithTable {...frame} chart={drawing} table={chartTable(table)} />
       );
   }
-  return chart;
+  return { chart, refusal: `The ${NOUN[category]} is not drawn because ${cause}.` };
 }
 
 interface Entry {
@@ -189,7 +202,15 @@ export function LegacyVisuals({
     const note =
       descriptor.unit === "x" ? "x (times)" : unitLabel(word(descriptor.unit)) || undefined;
     const frame = { title, note, actions, as: Heading };
-    const chart = drawingChart({ category, descriptor, published, basis, link, table, frame });
+    const { chart, refusal } = drawingChart({
+      category,
+      descriptor,
+      published,
+      basis,
+      link,
+      table,
+      frame,
+    });
     const limits = category === "chart" && descriptor.kind === "limits";
     return [
       entry(first, (wide) => (
@@ -219,7 +240,7 @@ export function LegacyVisuals({
                     reason={
                       limits
                         ? "The portfolio limits could not be checked against the mandate for this run."
-                        : "The chart is not drawn because its figures are not on one comparable scale."
+                        : refusal
                     }
                   />
                   {!print && <ChartTable caption={title} {...chartTable(table)} />}
