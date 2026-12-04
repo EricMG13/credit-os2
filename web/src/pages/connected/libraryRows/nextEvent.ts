@@ -27,7 +27,10 @@ export function nextDatedEvent(snapshot: Snapshot, folder: string): NextEvent | 
   const found = Object.entries(snapshot.workspace.runs).find(([, run]) => run.folder === folder);
   if (!found) return "unknown";
   const [routeKey, run] = found;
-  const { rows, gaps } = buildCalendar(outputEntries(snapshot, run, routeKey), folder);
+  const calendar = buildCalendar(outputEntries(snapshot, run, routeKey), folder);
+  const { rows } = calendar;
+  // A withheld analysis shows the Library no events, as a blocked output always has (C-D3-2 key).
+  const gaps = calendar.gaps.filter(({ withheld }) => !withheld);
   const upcoming = upcomingCalendarRows(rows, run.asOf);
   if (upcoming === null) return "unknown";
   const first = upcoming[0];
