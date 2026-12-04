@@ -30,6 +30,7 @@ import {
   usePortfolioBasisFailed,
   usePortfolioBasisLoading,
 } from "../report/PortfolioBasis";
+import { registerTable } from "../report/leads/read";
 import { namedTable, type ReportView } from "../reportView";
 import { plainText, richParts } from "../richText";
 import { LegacyVisuals } from "../visuals";
@@ -1008,15 +1009,70 @@ function writtenExhibits(
  * A table printed with the text of its own section. When the section holds a second table, nothing
  * says which one a paragraph qualifies: none is printed over either and their amounts are withheld.
  */
-function qualified(safe: SafeText): BuildExhibit {
+function qualified(safe: SafeText, drawn = (table: Table) => table): BuildExhibit {
   return (entry, table, title) => {
     const section = entry.sections.find(({ blocks }) => blocks.includes(table));
     const notes = section ? sectionParagraphs(section).map(({ body }) => body) : [];
     const shared =
       notes.length > 0 && section?.blocks.filter((b) => b.type === "table").length !== 1;
-    return writtenExhibit(table, title, safe, shared ? [] : notes, shared);
+    return writtenExhibit(drawn(table), title, safe, shared ? [] : notes, shared);
   };
 }
+
+/** A method register: its id, the title it is drawn under and the columns that identify it. */
+type Register = readonly [id: string, title: string, ...headers: string[]];
+
+const STRESS_REGISTERS: readonly Register[] = [
+  ["T2DS.1", "Stress scenarios"],
+  ["T2DS.4", "Stressed flows and metrics"],
+];
+const BREAK_REGISTERS: readonly Register[] = [["T2DS.6", "Break points"]];
+const RUNWAY_REGISTERS: readonly Register[] = [
+  ["T2E.5", "Liquidity bridge", "Bridge Item", "Amount"],
+  ["T2E.6", "Cash runway", "Calculation", "Result"],
+];
+const MATURITY_REGISTERS: readonly Register[] = [
+  ["T3D.2", "Instrument maturities", "Instrument", "Amount", "Maturity Date"],
+];
+
+/** A register's scenario key, which the stressed metrics' columns name, loses the "ID" hiding it. */
+function scenarioKey(table: Table): Table {
+  const headers = table.headers.map((name) => (name === "Scenario ID" ? "Scenario" : name));
+  return { ...table, headers };
+}
+
+function registerExhibit(
+  entry: OutputEntry | undefined,
+  [id, title, ...headers]: Register,
+  safe: SafeText,
+) {
+  const table = entry && registerTable(entry, id, headers);
+  if (!entry || !table?.rows.every(({ cells }) => cells.length === table.headers.length)) return [];
+  // The section's notes are found by the table as written; the copy without ids is what is drawn.
+  return qualified(safe, scenarioKey)(entry, table, title);
+}
+
+type Slot = readonly [name: string, drawn: Exhibit[]];
+
+/**
+ * D165: where no table is written under the looked-for heading, the module registers that hold the
+ * information are drawn, and each absent one is named; with none of them, the looked-for table is.
+ */
+function writtenOrRegisters(
+  name: string,
+  found: Exhibit[],
+  entry: OutputEntry | undefined,
+  registers: readonly Register[],
+  safe: SafeText,
+): Slot[] {
+  if (found.length) return [[name, found]];
+  const slots = registers.map((register): Slot => {
+    return [register[1].toLowerCase(), registerExhibit(entry, register, safe)];
+  });
+  return slots.some(([, drawn]) => drawn.length) ? slots : [[name, []]];
+}
+
+const drawnIn = (slots: readonly Slot[]) => slots.flatMap(([, drawn]) => drawn);
 
 function missingTables(slots: readonly (readonly [string, readonly Exhibit[]])[]) {
   return slots
@@ -1037,23 +1093,28 @@ export function covenantRefinancing(
   const covenant = chosenPassage(view, run, legal, ["Bottom line"], safe);
   const lead = opening.body ?? refinancing.body ?? covenant.body;
   if (!lead) return null;
-  const maturities = writtenExhibits(
+  const need = "Refinancing need by maturity";
+  const maturities = writtenOrRegisters(
+    "refinancing need by maturity",
+    writtenExhibits(funding, need, need, qualified(safe)),
     funding,
-    "Refinancing need by maturity",
-    "Refinancing need by maturity",
-    qualified(safe),
+    MATURITY_REGISTERS,
+    safe,
   );
   // The runway table prints its notes only with its amounts. The liquidity module's funding-gap
   // table prints notes that pass the check even while its amounts are withheld for want of the unit
   // sentence. The refinancing module's funding-gap register carries its currency and scale.
-  const runway = writtenExhibits(
+  const heading = "Liquidity and cash runway";
+  const headedRunway = writtenExhibits(cash, heading, heading, (entry, table, title) => {
+    const { notes, released } = tableNotes(entry, table, safe);
+    return writtenExhibit(table, title, safe, released ? notes : [], !released);
+  });
+  const runway = writtenOrRegisters(
+    heading.toLowerCase(),
+    headedRunway,
     cash,
-    "Liquidity and cash runway",
-    "Liquidity and cash runway",
-    (entry, table, title) => {
-      const { notes, released } = tableNotes(entry, table, safe);
-      return writtenExhibit(table, title, safe, released ? notes : [], !released);
-    },
+    RUNWAY_REGISTERS,
+    safe,
   );
   const illustrations = writtenExhibits(
     cash,
@@ -1094,12 +1155,8 @@ export function covenantRefinancing(
     gap: charts.length
       ? undefined
       : "No maturity, covenant headroom or liquidity chart is shown in this report.",
-    missing: missingTables([
-      ["refinancing need by maturity", maturities],
-      ["liquidity and cash runway", runway],
-      ["funding gap", gaps],
-    ]),
-    exhibits: [...maturities, ...runway, ...gaps, ...headroomTable],
+    missing: missingTables([...maturities, ...runway, ["funding gap", gaps]]),
+    exhibits: [...drawnIn(maturities), ...drawnIn(runway), ...gaps, ...headroomTable],
     passages: [
       chosenSection("Liquidity view", opening, lead),
       chosenSection("Refinancing need", refinancing, lead),
@@ -1129,8 +1186,12 @@ export function distressedRestructuring(
   const path = chosenPassage(view, run, workout, ["Bottom line"], safe);
   const lead = opening.body ?? path.body;
   if (!lead) return null;
-  const stress = writtenExhibits(downside, "Downside stress", "Downside stress", qualified(safe));
-  const breaks = writtenExhibits(downside, "Break points", "Break points", qualified(safe));
+  const headed = (name: string, registers: readonly Register[]) => {
+    const found = writtenExhibits(downside, name, name, qualified(safe));
+    return writtenOrRegisters(name.toLowerCase(), found, downside, registers, safe);
+  };
+  const stress = headed("Downside stress", STRESS_REGISTERS);
+  const breaks = headed("Break points", BREAK_REGISTERS);
   // The not-shown sentence is decided by the same lookups that draw the recovery chart and table.
   const recoveryHeading = "Chart data: recovery by class";
   const recoveryChart = ownerChart(workout, recoveryHeading, safe);
@@ -1167,11 +1228,8 @@ export function distressedRestructuring(
         : ["No class recovery table is shown in this report."],
     charts,
     gap: charts.length ? undefined : "A runway or recovery chart is not shown in this report.",
-    missing: missingTables([
-      ["downside stress", stress],
-      ["break points", breaks],
-    ]),
-    exhibits: [...stress, ...breaks, ...recoveryTable],
+    missing: missingTables([...stress, ...breaks]),
+    exhibits: [...drawnIn(stress), ...drawnIn(breaks), ...recoveryTable],
     passages: [
       chosenSection("Distress gate", opening, lead),
       chosenSection("Restructuring path", path, lead),
