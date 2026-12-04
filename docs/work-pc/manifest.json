@@ -2683,7 +2683,7 @@
   "react_frontend/market.py": "fb69a1589b36490d80a8eb43200c892c0b6ff2c0",
   "react_frontend/portfolio.py": "51697251532742215aded31c987969fd5acc2b71",
   "react_frontend/preview.py": "91c0fe22455a8986f937974d0789a406292a3dfb",
-  "react_frontend/run_activity.py": "1767da256dc6cc42995809b47a4aec4a18dbb60c",
+  "react_frontend/run_activity.py": "7f45226612d254883156524ca0e8b32206d381ee",
   "react_frontend/run_metadata.py": "b03d11724022128878ba4caa3fb9d2a55bb52167",
   "react_frontend/screen_periods.py": "fea600371daafd4b90380b54b934818884e9ebc0",
   "react_frontend/screens.py": "212169e3ef5a3b5a359ba3643cfd1d3e604c8775",
@@ -2903,7 +2903,7 @@
   "src/deploy_workflow/inbox/teams.py": "4eb4e56e627334b5985e3186aad41c51fb07ed14",
   "src/deploy_workflow/inbox/teams_brand.py": "c1c4dc10a2fd88732cba731a5b57795c7e8ffe0f",
   "src/deploy_workflow/inline_xbrl.py": "3354cd868f654e8cc81e22d9560ca31aa8ba77f0",
-  "src/deploy_workflow/library_index.py": "774f98dc315fa708ec512ef7121fcc55743e5b0d",
+  "src/deploy_workflow/library_index.py": "9584e8e27777ccbff129e8126e58a9e06562168f",
   "src/deploy_workflow/liquidity_series.py": "cdb06ee8e8b09c6f6116976ed8f86c0bd0a1770e",
   "src/deploy_workflow/markdown_delivery.py": "b0024592e3f6a5ff98f7b754b7427b7c4a5557a7",
   "src/deploy_workflow/market_file.py": "acf130a8351729fbd1f18a5652527632826054f0",
@@ -2966,7 +2966,7 @@
   "src/deploy_workflow/owners/cp8.py": "79ff5ba91d25921e5e7bb5f1877ac67ba071a447",
   "src/deploy_workflow/owners/cpdr.py": "d9a2b5a1c7607030a079375e902867cdf1664437",
   "src/deploy_workflow/owners/cpl10.py": "0d6ba0451fd5ca6d96effe2eec869b084d663589",
-  "src/deploy_workflow/owners/cpos.py": "287511d3be32e29d461d98d0d656596d69d84702",
+  "src/deploy_workflow/owners/cpos.py": "5706c88c32a3c9a6a19fbda4cb71e334199ca58b",
   "src/deploy_workflow/owners/cpos_cp1_check.py": "4c942c0a5952c5060466a9dc2d6c5bfd071e6d73",
   "src/deploy_workflow/owners/cpos_cp1_statements.py": "37399ad929a57b5d3e68b216e484f2eeb0298107",
   "src/deploy_workflow/owners/cpos_custom.py": "f4519a1793e5bd144675d0b97c77a0db1531b9e5",
@@ -3273,6 +3273,7 @@
   "tests/test_accounts_sessions.py": "3d31eca028e09fd5a9104fd32306018c05a9408b",
   "tests/test_accounts_store.py": "d334d222e2c6fea64944166af4163edcbe2a0e03",
   "tests/test_approved_summary_limits.py": "98b71d8032d8c3fdafb9cf29fe7eb92386f93ab0",
+  "tests/test_audit_s9_chain.py": "f96c14ba3fa176372020544789b2641d96d81eee",
   "tests/test_audit_s9_delivery_words.py": "b8ed7f77681937b02655fc8bd14b976d540c5e1d",
   "tests/test_audit_s9_missing_fields.py": "579edfdcb6154417e390b7e2c622f82fd43ae127",
   "tests/test_audit_s9_mutants.py": "6bba1788ae97c6a6ed530e4d71dc959940363ae4",
@@ -5725,7 +5726,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "da470bbc81d741bbd972d85266f42bd22508f76e",
- "head_date": "2026-12-04T13:10:53Z",
- "last_pack": 127
+ "head": "3f83621cae77d96351126f6e2423ca0469168c77",
+ "head_date": "2026-12-04T14:25:12Z",
+ "last_pack": 128
 }
