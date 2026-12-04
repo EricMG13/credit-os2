@@ -347,7 +347,7 @@ class _Page:
             first.number_format = _bracketed(fmt) if spec.block == FINANCIALS else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
-        self._height(row, "" if spec.kind == FORMULA else spec.text, span)
+        self._height(row, self._height_text(spec), span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -358,6 +358,21 @@ class _Page:
                 self._comment(first, item.basis)
         self.book.add_source(self.layout.sheet, first.coordinate, spec)
         return str(first.coordinate)
+
+    def _height_text(self, spec: _Put) -> str:
+        """The text a cell's row must be tall enough for. A formula has none of its own, except
+        the Recommendation block's weight when the Matrix cell it shows is words (a partial sum):
+        clipped to the first line it would read as the figure alone."""
+        if spec.kind != FORMULA:
+            return spec.text
+        if (spec.block, spec.column) != (fx.RECOMMENDATION, "Weight (%)") or spec.item is None:
+            return ""
+        shown = next(
+            c
+            for c in self.book.plan.found[MATRIX, "Issuer weight"].cells
+            if (c.row, c.column) == (spec.item.row, spec.column)
+        )
+        return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
