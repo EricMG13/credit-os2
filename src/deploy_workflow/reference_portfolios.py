@@ -555,12 +555,19 @@ def _template_as_of(rows: Grid, order: DateOrder | None) -> _AsOf:
 def _template_table(files: Mapping[str, bytes]) -> _Table | None:
     """The Holdings_Detail of a workbook whose sheet set is the portfolio template's, else None.
     The sheets other than Holdings_Detail are read by `pe.read_export` (mandate, limits)."""
-    for name in sorted(files):
-        if not name.lower().endswith(".xlsx"):
-            continue
+    held = [
+        name
+        for name in sorted(files)
+        if name.lower().endswith(".xlsx")
+        and _TEMPLATE_SHEETS <= set(pe.workbook_sheets(files[name]))
+    ]
+    if len(held) > 1:
+        raise PortfolioFileError(
+            f"These files hold more than one portfolio: {', '.join(held)}. "
+            "Read one portfolio at a time."
+        )
+    for name in held:
         raw = files[name]
-        if not _TEMPLATE_SHEETS <= set(pe.workbook_sheets(raw)):
-            continue
         rows = pe.sheet_rows(raw, _TEMPLATE_HOLDINGS) or []
         table = _header_table(name, rows)
         if table is None:

@@ -107,3 +107,88 @@ def test_the_first_exposure_summary_row_that_differs_is_noticed():
     book = without_mandate_date()
     book["Exposure_Summary"]["D2"].value = "2026-04-30"
     assert read(saved(book)).as_of is None
+
+
+def read_all(files: dict[str, bytes]) -> rp.Portfolio:
+    return rp.read_portfolio_files(files, name="mine", stored_at=AT)
+
+
+def test_two_portfolio_workbooks_in_one_read_are_refused_not_mixed():
+    files = {path.name: path.read_bytes() for path in BOOKS}
+    names = ", ".join(sorted(files))
+    message = f"These files hold more than one portfolio: {names}. Read one portfolio at a time."
+    with pytest.raises(rp.PortfolioFileError) as refused:
+        read_all(files)
+    assert str(refused.value) == message
+
+
+@pytest.mark.parametrize(
+    ("path", "count", "as_of"), [(BOOKS[0], 5, date(2026, 5, 29)), (BOOKS[1], 3, date(2025, 3, 31))]
+)
+def test_each_workbook_alone_still_reads(path, count, as_of):
+    found = read_all({path.name: path.read_bytes()})
+    assert (len(found.positions), found.as_of) == (count, as_of)
+    assert len(found.positions) == len(cells(path)[0])
+
+
+def test_the_mandate_as_of_wins_over_the_exposure_summary():
+    book = load_workbook(BOOKS[0])
+    book["Mandate"]["C14"].value = "2026-04-30"
+    assert book["Mandate"]["B14"].value == "as_of"
+    assert read(saved(book)).as_of == date(2026, 4, 30)  # Exposure_Summary says 2026-05-29
+
+
+def reason(found: rp.Portfolio) -> str:
+    return " ".join(found.findings)
+
+
+def test_a_blank_exposure_summary_column_gives_no_as_of_date_with_the_reason():
+    book = without_mandate_date()
+    sheet = book["Exposure_Summary"]
+    for row in range(2, sheet.max_row + 1):
+        sheet.cell(row=row, column=4).value = None
+    found = read(saved(book))
+    assert found.as_of is None
+    assert "no as-of date" in reason(found).lower()
+
+
+def test_an_unreadable_exposure_summary_date_gives_no_as_of_date_with_the_reason():
+    book = without_mandate_date()
+    book["Exposure_Summary"]["D3"].value = "end of May"
+    found = read(saved(book))
+    assert found.as_of is None
+    assert "end of May is not a date" in reason(found)
+
+
+def test_differing_exposure_summary_dates_give_the_reason():
+    book = without_mandate_date()
+    book["Exposure_Summary"]["D3"].value = "2026-05-28"
+    assert "more than one as-of date" in reason(read(saved(book)))
+
+
+def test_a_template_whose_holdings_detail_has_no_header_is_refused():
+    book = load_workbook(BOOKS[0])
+    sheet = book["Holdings_Detail"]
+    sheet.delete_rows(1)
+    for row in sheet.iter_rows():
+        for cell in row:
+            if isinstance(cell.value, str):
+                cell.value = "x"
+    with pytest.raises(rp.PortfolioFileError, match="has no header row naming a holding"):
+        read(saved(book))
+
+
+def test_an_ambiguous_exposure_summary_date_gives_no_as_of_date_with_the_reason():
+    book = without_mandate_date()
+    book["Exposure_Summary"]["D3"].value = "03/04/2026"  # day first or month first
+    found = read(saved(book))
+    assert found.as_of is None
+    assert "no as-of date is read" in reason(found)
+
+
+def test_a_workbook_without_holdings_detail_is_not_a_template():
+    book = load_workbook(BOOKS[0])
+    del book["Holdings_Detail"]
+    with pytest.raises(rp.PortfolioFileError) as refused:
+        read(saved(book))
+    assert "Holdings_Detail" not in str(refused.value)
