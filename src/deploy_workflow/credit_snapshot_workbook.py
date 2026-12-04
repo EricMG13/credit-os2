@@ -44,6 +44,7 @@ from decimal import Decimal, localcontext
 from typing import Any
 
 from deploy_vii.period_order import PeriodClass, parse_period
+from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
@@ -328,6 +329,7 @@ class _Page:
         self.book, self.ws, self.layout = book, ws, layout
         self.model_axis = axis
         self.headers: Counter[str] = Counter()
+        self.names = chips.module_names(book.snapshot.pathway)
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
@@ -373,6 +375,11 @@ class _Page:
             if (c.row, c.column) == (spec.item.row, spec.column)
         )
         return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
+
+    def heading(self, text: str) -> str:
+        """A row name or column heading as shown. Model's are module text the writer copies, so
+        they are drawn by the reader rule; the Sources row keeps the name as written."""
+        return snap.drawn_text(text, self.names) if self.layout.sheet == MODEL else text
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
@@ -605,7 +612,8 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        caption = "Liquidity (cash)" if (block, column) == (fx.KEY_FIGURES, "Liquidity") else column
+        liquidity = (block, column) == (fx.KEY_FIGURES, "Liquidity")
+        caption = "Liquidity (cash)" if liquidity else page.heading(column)
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
 
@@ -628,7 +636,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
             caption = (
                 EQUITY_CAPTIONS.get(label, label)
                 if block == fx.EQUITY
-                else fx.RULE_CAPTIONS.get((block, label), label)
+                else fx.RULE_CAPTIONS.get((block, label), page.heading(label))
             )
             spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
             page.put(row, col, spans[0], spec)
@@ -866,10 +874,24 @@ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
     assumptions = _model_assumptions(snapshot)
     if assumptions is not None:
         found[MODEL, ASSUMPTIONS] = assumptions
+    names = chips.module_names(snapshot.pathway)
     for key, block in tuple(found.items()):
         if key[0] == MODEL:
-            found[key] = _clean(replace(snapshot, blocks=(block,))).blocks[0]
+            cleaned = _clean(replace(snapshot, blocks=(block,))).blocks[0]
+            cells = tuple(_reader_cell(cell, names) for cell in cleaned.cells)
+            found[key] = replace(cleaned, cells=cells)
     return found
+
+
+def _reader_cell(item: snap.SnapshotCell, names: Mapping[str, str]) -> snap.SnapshotCell:
+    """A copied cell the writer built from a handoff or model output, drawn as `_Maker.copied`
+    draws a gathered one: without source references or module codes, the exact text on Sources."""
+    if item.kind != snap.COPIED:
+        return item
+    shown = snap.drawn_text(item.text, names)
+    if shown == item.text:
+        return item
+    return replace(item, kind=snap.COMPUTED, text=shown, written=item.text)
 
 
 def _model_period_key(label: str) -> tuple[int, ...] | None:
