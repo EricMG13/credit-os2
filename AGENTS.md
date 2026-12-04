@@ -128,7 +128,7 @@ Follow the [development coordinator specification](docs/superpowers/specs/2026-1
 Before dispatching writers, present the exact spec and plan for approval together with the delivery
 slices, ceiling, permitted model routes and owner merge authority. Apply these rules to ongoing
 approved work at its next decision or verification boundary. Preserve its existing scope and
-authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits.
+authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits. The card's `xloop: yes/no` line (unanswered = no) runs xloop as a coordinator stage: cross-vendor plan review in place of `/advisor`, then a code inspection before the integrated review ([spec](docs/superpowers/specs/2026-11-27-dev-coordinator.md#xloop-stage)).
 
 Use stable decision IDs in milestone updates. Show owner decisions first, reversible choices
 already applied second and verified progress third. Accept explanations and redirects by ID.

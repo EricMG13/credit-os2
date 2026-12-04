@@ -14,6 +14,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Parked: Lows (Admin copy, Signal badge counts, palette focus); owner decisions (`/admin` by URL for non-admins, Signal comment links, signed-out unknown address 401).
 - Not verified: the full suite (weekly CI); Entra sign-in and `/auth/*`; paid Submit/Resume; external fetches; `adversarial-reviewer` personas.
 
+## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
+
+- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
+- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
+- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
+
 ## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
 
 - Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.

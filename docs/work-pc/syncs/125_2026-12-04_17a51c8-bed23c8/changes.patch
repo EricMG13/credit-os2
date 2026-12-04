@@ -1,0 +1,103 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index 6cbb0105e..4972e039b 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -128,7 +128,7 @@ Follow the [development coordinator specification](docs/superpowers/specs/2026-1
+ Before dispatching writers, present the exact spec and plan for approval together with the delivery
+ slices, ceiling, permitted model routes and owner merge authority. Apply these rules to ongoing
+ approved work at its next decision or verification boundary. Preserve its existing scope and
+-authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits.
++authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits. The card's `xloop: yes/no` line (unanswered = no) runs xloop as a coordinator stage: cross-vendor plan review in place of `/advisor`, then a code inspection before the integrated review ([spec](docs/superpowers/specs/2026-11-27-dev-coordinator.md#xloop-stage)).
+ 
+ Use stable decision IDs in milestone updates. Show owner decisions first, reversible choices
+ already applied second and verified progress third. Accept explanations and redirects by ID.
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 861b8df1b..044ff26ee 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
++
++- Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
++- Gates: `tests/test_repo_rules.py` 33 passed; both `CLAUDE.md` drift checks 0. One `mx-feature` docs review PASS (`0H/0M/3L`, Lows parked: mixed-vendor build inspector, explicit no-change sentence, approval scope of a consolidated plan). Ledger: `agent=coordinator(docs) fix-rounds=0 gates-first-pass=y`.
++- Not verified: xloop itself (not installed); `tools/dev_ledger.py` accepting a CLI-launched reviewer attempt from `codex exec` or `agy -p`.
++
+ ## 2026-12-03 — CP-4 refuses a threshold number split by a space, mark or invisible character (#347, `fix/cp4-split-threshold`)
+ 
+ - Scope: V4-Q-04 follow-up after owner D80. `_SPLIT` in `parse_threshold` and `_schedule_issues` refuses five split forms (`4 . 50x`, `4·50 to 1·00`, `5<ZWSP>.0x`, a split numerator or denominator) with reason `split` instead of reading 50 or 0.0; ordinary grid rows, list numbering and sentence ends read as on main. Low batch `bed454097`: ordinary joins read again, quarter and fiscal-year apostrophes read, `4'50x` and similar refused; forms that could be a split decimal (`2. 10 to 1`, `Year 1•5x`) refused by design; `4 .50 to 1.00`, `4-50x`, `4 · 50x` and similar still read, as refusing them would refuse ordinary rows.
+@@ -972,26 +978,3 @@ allows exactly `/assets/theme-init.js` and requires it to load. Local: `proof/te
+ - Landing fix (CI expectations): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=2m cost=subscription.
+ - Not verified: the CI runs on `97233a4e4` until written; Windows.
+ 
+-## 2026-12-02 — Design grill L-S1b (quick wins, DESIGN.md, search, FCF / debt, S1 Lows)
+-
+-`design/base` `d129be982` → `d72edecf9`. `design/s1-foundation` S1's own 22 commits `5bcc6402a`..`0a8868198`
+-in branch order (S1's report listed `1e2bcffd4`; the commit is `1e2bcffd1`), leaving out report commits,
+-`7da671eba` (screenshots) and the L-S1a commits already landed. S1's files tree-equal to `0a8868198`
+-(the one difference, `ConnectedApp.signal.test.tsx`, is main #312's line, which S1's branch predates).
+-Answer keys: `designDoc.contract.test.ts` unedited since `1e2bcffd1`; `s1-acceptance.cjs` item 4 amended
+-by `5bcc6402a` (ruling Q3). S1's removal of dead `.cs-report-nav` rules in `clean-sheet-report.css`
+-(S3's classes) accepted as a token-cascade change. Gates on `d72edecf9`: `npm --prefix web run gates`
+-0 (752 files, 11,538 tests); quality gate `--base d129be982` 0 (no Python in scope); Fallow 0; gitleaks 0;
+-`test_repo_rules.py` 0; `lint-imports` 0.
+-
+-- S1-AK answer keys: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription.
+-- S1-T2a pill, State filter, Periods card, Used by, downside label: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=low+medium/unverified wall=56m cost=subscription.
+-- S1-T2b rail logo: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=18m cost=subscription.
+-- S1-T3 DESIGN.md: agent=mx-architect fix-rounds=0 gates-first-pass=y model=fable/claude-fable-5-2 effort=high/unverified wall=5m cost=subscription.
+-- S1-T4 search: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=35m cost=subscription.
+-- S1-T5 FCF / debt: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=23m cost=subscription.
+-- S1-T7a Lows: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=8m cost=subscription.
+-- S1-T7b Lows: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=11m cost=subscription.
+-- S1-T8a coordinator rulings: agent=mx-feature+mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium+low/unverified wall=17m cost=subscription.
+-- S1-T8b coordinator rulings: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified wall=1m cost=subscription.
+-- Not verified: render check and browser acceptance by the coordinator (S1's runs only: answer-key probe item 3 and the render check fail on pre-existing targets assigned to S2, S3, S5); Impeccable (end of run); CI result when written.
+diff --git a/docs/superpowers/specs/2026-11-27-dev-coordinator.md b/docs/superpowers/specs/2026-11-27-dev-coordinator.md
+index dc5a1aa8b..c90d51cdc 100644
+--- a/docs/superpowers/specs/2026-11-27-dev-coordinator.md
++++ b/docs/superpowers/specs/2026-11-27-dev-coordinator.md
+@@ -1,5 +1,5 @@
+ # Credit OS2 development coordinator
+-Revised operating specification · 27 November 2026, amended 1 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
++Revised operating specification · 27 November 2026, amended 1 and 2 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
+ 
+ Use subscription access by default for development workers and reviewers. Use Astra at medium
+ effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort only for
+@@ -22,6 +22,34 @@ If the approved route cannot be verified, bounded or run within capacity, queue
+    control can enforce the approved route. Record each child's session ID and attempt ID in the
+    shared ledger. A separate OpenChamber worktree session remains an option when explicitly
+    approved; the card identifies how the owner will follow it and where the evidence will appear.
++5. The approval card carries one line, `xloop: yes/no`, which the owner answers on the card; there
++   is no separate question. An unanswered line means no. With yes, the run follows
++   [xloop stage](#xloop-stage).
++
++### xloop stage
++
++xloop is a cross-vendor review loop installed outside this repository. When the card says
++`xloop: yes`, the coordinator runs it as one of its own stages; xloop adds no second coordinator,
++ledger or approval, and nothing here depends on xloop being installed. Without it, or with no,
++the run proceeds as before.
++
++1. **Plan review.** The two vendors other than the host client (of Claude Code, Codex and
++   Antigravity) review the plan in parallel. The coordinator consolidates their findings into one
++   final plan before any writer is dispatched; a final plan that differs from the approved one is a
++   new plan revision and needs the owner's approval. This review replaces `/advisor` on that plan.
++2. **Code inspection.** After the build, Claude or Codex, whichever did not build, inspects the
++   code; Codex inspects code built by Gemini. Gemini never inspects code. The inspection runs
++   before the independent integrated review and does not replace it.
++3. **Ledger and ceiling.** Each xloop reviewer or inspector call is reserved and recorded in the
++   shared run ledger as a reviewer attempt with its role, client, requested and observed model and
++   effort, and attempt ID. It counts against the card's worker ceiling.
++4. **Routes.** xloop calls use only the model routes approved on the card: Astra at medium effort
++   on Codex, the `CLAUDE.md` `mx-*` routing on Claude and the `GEMINI.md` ladder on Antigravity.
++5. **Launch mode.** xloop's runner starts separate CLI processes (`claude -p`, `codex exec`,
++   `agy -p`). The card names this launch mode and the owner accepts it per run, as for any
++   separate worker session.
++6. **Experiments.** xloop reviews are excluded from reviewer-route experiments unless the owner
++   approves otherwise.
+ 
+ ## What the analyst sees
+ 
