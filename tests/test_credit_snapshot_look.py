@@ -1291,3 +1291,71 @@ def test_rd51b_an_absent_rating_stays_an_empty_analyst_cell_with_the_not_entered
             assert r["Kind"] == "entered at run start", where
             assert cell.comment is None or cell.comment.text != "Not entered at run start", where
     assert seen, vis.case.name
+
+
+# --- Key fix 26 (RD52, owner D199): a drawn Model row's period cells are never blank ---
+
+ALL_MODEL_CASES = tuple(sorted({**cs.CASES, **cs.MODEL_CASES}))
+MODEL_DEBT_HEAD = "Debt instruments"  # RD52 covers the period grid above its own column head
+
+
+@pytest.fixture(scope="module", params=ALL_MODEL_CASES)
+def any_case(request, tmp_path_factory):
+    case = {**cs.CASES, **cs.MODEL_CASES}[request.param]
+    built = cs.build_case(tmp_path_factory.mktemp("rd52"), case)
+    data = writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    return Visual(case, data)
+
+
+def test_rd52_every_period_cell_of_a_drawn_model_row_is_a_figure_or_a_commented_dash(any_case):
+    """RD52 (owner D199), RD22, RD23, RD50(b): on the Model every period cell (a column the head
+    row names: years, LTM, PF, interim periods, Base, Downside) of a row that draws a label holds
+    a value (a number, a formula or written text) or `–` in gap look with its reason in the
+    comment. A blank cell, or any other text, fails. Section heads, gap lines, the legend and the
+    Debt instruments table (its own column head) are not period rows."""
+    sheet = any_case.book["Model"]
+    head_row = 3
+    periods = [
+        cell.column for cell in sheet[head_row] if cell.column > 1 and cell.value not in (None, "")
+    ]
+    assert periods, any_case.case.name
+    not_rows = {r["Block"] for r in any_case.on("Model")} | set(SECTIONS) | {MODEL_DEBT_HEAD}
+    legend_rows = {
+        int(re.sub(r"[A-Z]+", "", r["Cell"]))
+        for r in any_case.on("Model")
+        if r["Column"] in ("Legend", "Title", *GAP_LINE_COLUMNS)
+    }
+    stop = next(
+        (
+            row
+            for row in range(head_row + 1, sheet.max_row + 1)
+            if sheet.cell(row, 1).value == MODEL_DEBT_HEAD
+        ),
+        sheet.max_row + 1,
+    )
+    drawn = [
+        row
+        for row in range(head_row + 1, stop)
+        if isinstance(sheet.cell(row, 1).value, str)
+        and sheet.cell(row, 1).value.strip()
+        and sheet.cell(row, 1).value not in not_rows
+        and sheet.cell(row, 1).value != NOT_AVAILABLE
+        and row not in legend_rows
+    ]
+    assert drawn, any_case.case.name
+    bad = []
+    for row in drawn:
+        label = sheet.cell(row, 1).value
+        for column in periods:
+            cell = sheet.cell(row, column)
+            where = (any_case.case.name, cell.coordinate, label)
+            value = cell.value
+            if value is None or value == "":
+                bad.append((*where, "blank"))
+            elif value == "–":
+                text = cell.comment.text if cell.comment else ""
+                if not text.strip():
+                    bad.append((*where, "dash without a comment"))
+                if rgb6(cell.font.color) != GAP_INK or cell.font.i:
+                    bad.append((*where, "dash not in gap look"))
+    assert not bad, "\n".join(map(str, bad))
