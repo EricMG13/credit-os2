@@ -860,9 +860,28 @@ async function checkCalendar(report, artifacts, channel, page) {
   const hrefs = await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
   assert.equal(new Set(hrefs).size, 10);
   for (const href of hrefs) assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
-  await links.first().click();
-  await page.waitForURL(new URL(hrefs[0], page.url()).href);
-  await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
+  // Closing the drawer with Escape returns focus to its trigger.
+  const trigger = await source.elementHandle();
+  try {
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "hidden" });
+    await page.waitForFunction((element) => document.activeElement === element, trigger);
+  } finally {
+    await trigger.dispose();
+  }
+  // The first and the last module's links each land on their own Evidence row.
+  const last = hrefs.length - 1;
+  for (const at of [0, last]) {
+    await source.press("Enter");
+    await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
+    await links.nth(at).click();
+    await page.waitForURL(new URL(hrefs[at], page.url()).href);
+    await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
+    if (at !== last) {
+      await page.goBack();
+      await table.waitFor();
+    }
+  }
 }
 
 async function checkModuleRecords(report, page, modules) {
