@@ -124,6 +124,10 @@ def test_an_unknown_address_in_a_browser_gets_the_app_page_with_404(hosted: _Ser
     assert status == 404
     assert not headers["Content-Type"].startswith("text/html")
     assert json.loads(body) == {"error": "not found"}
+    status, body, headers = request(hosted, "/nope", headers={"Accept": "TEXT/HTML"})
+    assert status == 404
+    assert headers["Content-Type"].startswith("text/html")
+    assert body == page
 
 
 @pytest.mark.parametrize(
@@ -134,12 +138,14 @@ def test_an_unknown_address_in_a_browser_gets_the_app_page_with_404(hosted: _Ser
         "/library/downloads/missing",
         "/signal/api",
         "/assets/nope.js",
+        "/THIRD-PARTY-NOTICES.md",
     ],
 )
 def test_an_unknown_api_or_file_address_keeps_its_plain_404(hosted: _Server, path: str) -> None:
     status, body, headers = request(hosted, path, headers={"Accept": "text/html"})
     assert status == 404
-    assert not headers["Content-Type"].startswith("text/html")
+    assert headers["Content-Type"].startswith("application/json")
+    assert json.loads(body) == {"error": "not found"}
     assert body != request(hosted, "/")[1]
 
 

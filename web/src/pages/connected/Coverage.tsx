@@ -209,7 +209,7 @@ function Dashboard({ data: served }: { data: Reply }) {
     ).then(
       (saved) => {
         setAdded((list) => [...list, saved]);
-        setName("");
+        setName((current) => (current.trim() === title ? "" : current));
         savingNow.current = false;
         setSaving(false);
       },

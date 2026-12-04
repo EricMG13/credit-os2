@@ -626,23 +626,14 @@ _PAGE_HEADERS = {
     "X-Frame-Options": "DENY",
     "Cache-Control": "no-store",
 }
-_NOT_ADDRESSES = (
-    "/connected/",
-    "/api/",
-    "/signal/api/",
-    "/auth/",
-    "/assets/",
-    "/connected-assets/",
-    "/fonts/",
-    "/library/",
-)
-_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/data.js", "/activity.js", "/symbol.svg"})
+_NOT_ADDRESSES = ("/connected/", "/api/", "/signal/api/", "/auth/", "/library/", *STATIC_DIRS)
+_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/activity.js", "/sign-in", *STATIC_FILES})
 
 
 def _is_browser_address(path: str, accept: str) -> bool:
     """Whether an unanswered GET is a page address a browser asked for (not an API or file path)."""
     return (
-        "text/html" in accept
+        "text/html" in accept.lower()
         and path not in _NOT_ADDRESS_PATHS
         and not path.startswith(_NOT_ADDRESSES)
     )

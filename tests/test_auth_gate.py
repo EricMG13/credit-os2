@@ -149,6 +149,20 @@ def test_no_session_refuses_data_and_redirects_pages(on: Server) -> None:
     assert send(on, "/", "HEAD")[0] == 501
 
 
+def test_sign_in_address_is_not_the_app_page_for_a_browser(on: Server) -> None:
+    connection = HTTPConnection("127.0.0.1", on.server_address[1], timeout=5)
+    try:
+        connection.request("GET", "/sign-in", headers={"Accept": "text/html"})
+        reply = connection.getresponse()
+        status, body, kind = reply.status, reply.read(), reply.getheader("Content-Type") or ""
+    finally:
+        connection.close()
+    assert status != 200
+    assert not kind.startswith("text/html")
+    assert body != send(on, "/", cookies=[])[1]
+    assert b"<html" not in body
+
+
 def test_no_session_on_an_unknown_address_stays_401_for_a_browser(on: Server) -> None:
     connection = HTTPConnection("127.0.0.1", on.server_address[1], timeout=5)
     try:

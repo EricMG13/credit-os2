@@ -1145,6 +1145,27 @@ describe("F8: a double submit saves one screen", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("");
   });
 
+  it("keeps a name typed while the save was pending", async () => {
+    const held = holdSave();
+    render(<Coverage />);
+    await submitTwice();
+    fireEvent.change(screen.getByLabelText("Name for this screen"), {
+      target: { value: "Watch 2" },
+    });
+    await act(async () => {
+      held.settle(
+        new Response(JSON.stringify({ id: "s1", owner: "u", ...(held.posts[0] as object) }), {
+          status: 200,
+        }),
+      );
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("Watch")).toHaveLength(1);
+    });
+    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch 2");
+  });
+
   it("keeps the name and re-enables the button when the save fails", async () => {
     const held = holdSave();
     render(<Coverage />);
