@@ -2673,41 +2673,40 @@ def _market_sheets(
         reason = f"{sources}, so the sources it pins are not trusted"
         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
         return MarketGap(reason)
-    found = []
+    found: list[MarketSheet] = []
     for name, pin in sources.items():
-        sheet = None if name == "context" else _market_source(folder, name, pin)
-        if sheet is not None:
-            found.append(sheet)
+        if name != "context":
+            found += _market_source(folder, name, pin)
     if not found and (gap := _failed_rv_gap(folder)) is not None:
         return gap
     return tuple(found)
 
 
-def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
+def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
+    """Every RV worksheet of one pinned source: a CSV's rows, or each RV tab of a workbook."""
     digest = pin.get("sha256") if isinstance(pin, dict) else None
     if not isinstance(digest, str) or not _SHA.match(digest):
         _LOG.warning("credit snapshot: source %s is skipped: its pin is malformed", name)
-        return None
+        return []
     try:
         raw = li.read_pinned(folder, f"inputs/{digest}", digest)
     except li.Refused as error:
         _LOG.warning("credit snapshot: source %s is skipped: %s", name, error)
-        return None
+        return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
     try:
         with pe.reading():  # this workbook is parsed once, then released before the next source
-            for tab, rows in _source_rows(raw):
-                sheet = market_sheet(file, digest, rows, tab=tab)
-                if sheet is not None:
-                    return sheet
+            sheets = (market_sheet(file, digest, rows, tab=tab) for tab, rows in _source_rows(raw))
+            found = [sheet for sheet in sheets if sheet is not None]
     except (csv.Error, ValueError) as error:
         _LOG.warning(
             "credit snapshot: source %s is skipped: it cannot be read as a sheet: %s", name, error
         )
-        return None
-    _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
-    return None
+        return []
+    if not found:
+        _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
+    return found
 
 
 Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
