@@ -55,6 +55,7 @@ RV_LOANS, RV_BONDS = "Relative value: loans", "Relative value: bonds"
 INDEX_ROW = "Index"
 INDEX_COLUMNS = ("Rating bucket", "Level (bp)", "Price", "1M move", "YTD move")
 PEERS, PEER_ISSUER = "Peers", "Peer issuer"
+PEERS_BLOCK = "Peers and relative value"
 PEER_COLUMNS = (*INDEX_COLUMNS[:3], "FIGI", "Facility rating", "Bid", "Ask", *INDEX_COLUMNS[3:])
 REC_TABLE, BANDS, SCALES, CS_RULES = (
     *("Recommendation table", "Valuation bands", "Scales", "Credit Score rules"),
@@ -1364,6 +1365,33 @@ class _Builder:
                 cells.append(self.formula(At(SNAPSHOT, block, name, column), d, template))
         return cells
 
+    # -- the issuer's rows in Peers and relative value
+
+    def issuer_peers(self) -> None:
+        """RD50(e), RD51(c): each of the issuer's instrument rows in Peers shows the Model's Net
+        leverage and Adj. EBITDA margin in the tile period, mirrored as the tile is (a Model gap
+        is mirrored too); `–` with its reason where the Model has no such cell. Position vs
+        issuer reads `This issuer`."""
+        period = self.model.tile_period
+        names = dict.fromkeys(
+            c.row for c in self._cells(SNAPSHOT, CAPITAL) if c.column == "Instrument"
+        )
+        cells: list[snap.SnapshotCell] = []
+        for name in names:
+            for column, section, row in (
+                ("Net leverage", "Credit metrics", "Net leverage"),
+                ("EBITDA margin", "Income statement", "Adj. EBITDA margin"),
+            ):
+                at = At(SNAPSHOT, PEERS_BLOCK, name, column)
+                found = None if period is None else self.model.target(section, row, period)
+                cells.append(
+                    _gap(at, snap.NOT_IN_HANDOFF)
+                    if found is None
+                    else self._mirror(at, section, row, period)
+                )
+            cells.append(_label(SNAPSHOT, PEERS_BLOCK, name, "Position vs issuer", "This issuer"))
+        self.add(SNAPSHOT, PEERS_BLOCK, cells)
+
     # -- key figures
 
     def key_figures(self) -> None:
@@ -1474,6 +1502,7 @@ def extend(
     build.recommendations()
     build.capital_structure()
     build.relative_value()
+    build.issuer_peers()
     build.key_figures()
     build.fixed_lists()
     return Plan(build.found, tuple(build.formulas), tuple(build.dropdowns), tuple(build.chips))

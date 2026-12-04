@@ -457,18 +457,18 @@ SNAPSHOT_FINANCIALS_ROWS: tuple[SnapshotRow, ...] = (
     SnapshotRow("CFO", "Cash flow", "CFO", "subtotal"),
     SnapshotRow("Capex", "Cash flow", "Capex and intangibles", "plain"),
     SnapshotRow("FCF", "Cash flow", "FCF", "subtotal"),
-    SnapshotRow("Net change in cash", "Cash flow", "Net cash flow", "plain"),
+    SnapshotRow("Net change in cash", "Cash flow", "Net cash flow", "subtotal"),
 )
 
 SNAPSHOT_BALANCE_ROWS: tuple[SnapshotRow, ...] = (
     SnapshotRow("Cash", "Balance sheet", "Cash", "plain"),
-    SnapshotRow("Total debt", "Balance sheet", "Total debt", "plain"),
+    SnapshotRow("Total debt", "Balance sheet", "Total debt", "subtotal"),
     SnapshotRow("Net debt", "Balance sheet", "Net debt", "subtotal"),
     SnapshotRow("LTM Adj. EBITDA", "Credit metrics", "LTM Adj. EBITDA", "memo"),
     SnapshotRow("Senior secured leverage", "Credit metrics", "Senior secured leverage", "plain"),
     SnapshotRow("Net leverage", "Credit metrics", "Net leverage", "subtotal"),
     SnapshotRow("Interest cover", "Credit metrics", "Interest cover", "plain"),
-    SnapshotRow("Liquidity", "Balance sheet", "Liquidity", "plain"),
+    SnapshotRow("Liquidity", "Balance sheet", "Liquidity", "memo"),
 )
 
 
