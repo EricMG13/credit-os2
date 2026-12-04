@@ -25,6 +25,8 @@ FFO_FORMULA = "(FFO + cash interest paid) / cash interest paid"
             "disagreed",
         ),
         ("FFO interest cover", FFO_FORMULA, ("2,500", "400"), "6.25", "agreed"),
+        ("FFO / cash interest", "FFO / cash interest", ("2,500", "400"), "625", "disagreed"),
+        ("FFO / cash interest", "Numerator / Denominator", ("2,500", "400"), "625", "disagreed"),
         # By hand 1,538.5 / 90 = 17.0944. A coupon rate in the name is not the row saying percent.
         (COUPON_NAME, COUPON_FORMULA, ("1,538.5", "90"), "1709", "disagreed"),
         (COUPON_NAME, COUPON_FORMULA, ("1,538.5", "90"), "17.09", "agreed"),
