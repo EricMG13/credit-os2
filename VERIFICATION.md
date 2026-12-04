@@ -12,6 +12,36 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Parked (pre-existing, owner): `StartRun.history.test.tsx:86,95` Back without waiting for the entry; 60 ms `settle()` before "Forward does not move" in the leaving file can false-pass; synchronous title checks in `ConnectedApp.reportLoadingTitle.test.tsx:29,37` and `ConnectedApp.leaveReportTitle.test.tsx:34`; the leaving file's CleanShell keyboard test (10 s `findByText` in a 5 s test); `Notifications could not read /connected/activity` noise from `StartRun.auth.test.tsx`.
 - Not verified: CI shard timings on this PR; the full web suite; a real browser (no product change); `confidence-review` beyond the two reviews, `rewrite-tournament` (test-only tweaks) and `/sweep refactoring discover changed-update` were not run.
 
+## 2026-12-04 — Audit S5: run-start service entry point, local user, no-cost dates, unread documents (#390, `fix/audit-s5-start-service`)
+
+- Scope: merge `27e3a7ff7` landed on `e51b4a872`, candidate `e51e4e249` as merged (branch point `2cb67cb4f`). `python -m deploy_workflow.run_start` stops on Ctrl-C with no traceback; `--local-user` with no analyst name prints one line and the server starts; a no-cost test defaults to a supported case date and its refusal names the supported dates and four walkthroughs; `/connected/admin/market` answers PATCH, PUT, HEAD and OPTIONS with 405 and `Allow: GET, POST`; the reading reply lists `unread` by the launcher's own extractor (owner D188). Errors fixed: E-ST-04 (service part), E-ST-06, E-ST-07, E-ST-11 (service part), E-CV-06, E-ST-14 (server half).
+- Answer-key change (CV-069): `tests/test_auth_deny_by_default.py` now expects the market route's own answers for those four methods on that one path (401 with no session, 403 for a non-admin, 405 for an Admin) and spies `_market_request` so a gate bypass fails the key; every other row unchanged. Ruling: `docs/rulings/2026-12-04-market-route-other-methods.md`.
+- Reviews: `mx-precise` PASS S5.1-S5.5; PR390 review M1 (the spies did not see the market route, so a bypass passed; probe `probe_gate_bypass_logged.py`) fixed in `4bddaad10`. Finish step 2 no High or Medium. Pre-merge `mx-architect` on `39ec7b9f8`: one Medium (entry-point test temp root over 80 characters), fixed in S5.6 `648626d94`, PASS. `/code-review` no High or Medium, three Lows to the end batch; `/security-review` no High or Medium. The PR manager's `mx-adversary` on `4bddaad10` (relayed by the PR manager, not independently verified): 0 High or Medium, 900-request market matrix, 3 gate mutants caught.
+- Ledger: S5.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S5.3 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S5.5 `agent=mx-feature fix-rounds=0 gates-first-pass=y`; S5.6 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `PR390-fix (deny-by-default key, CV-069): agent=mx-feature fix-rounds=1 gates-first-pass=n` (the quality gate flagged PLR0911 once; the round fixed review M1, the spy gap, at 4bddaad10); `#390 ruling doc: agent=mx-architect fix-rounds=0 gates-first-pass=y` (e51e4e249).
+- Parked: a scanned PDF with no text layer still refuses the whole reading (owner D201); Lows (trailing-slash market path, ordered-tuple hint check, possible SIGINT-loop flake) to the end batch.
+- Not verified: `GET /api/submissions/<id>/reading` over a live server; real scanned or OCR PDFs; the page side of E-ST-04 and E-ST-14 (S3, S3b); Windows; the full Python suite (weekly CI); the PR manager's `mx-adversary` run (relayed, not independently verified); gate exit codes (the PR body states none).
+
+## 2026-12-04 — Audit S9.5: resumed runs read their chain's run kind (#393, `fix/audit-s9-run-kind-chain`)
+
+- Scope: merge `3f83621ca` landed on `3f5baf14a`, candidate `4ebecd4c2` as merged (the PR manager's main-merge on the owner's word, CI 16/16; code head before it `b5fddecd9`), stacked on #389. A resumed run reads the run kind its whole resume chain shows; mixed, cyclic, missing, linked or unreadable chains keep the recorded value and log the folder name only. One rule, `library_index.chain_execution`. Error fixed: E-DL-08c (owner D195); closes the S9.4 adversary H1.
+- Reviews: `mx-precise` PASS (two Lows); `mx-adversary` FAIL on M1 (an earlier run not checked as the same run), fixed in one round, 30-mutant audit, re-review PASS. Finish step 2 no High or Medium. Pre-merge `mx-architect` PASS (L-1 fixed in S9.6, L-2 parked). `/code-review` two Mediums closed without code change after tracing; `/security-review` no finding.
+- Ledger: S9.5 `agent=mx-feature fix-rounds=1 gates-first-pass=y`.
+- Not verified: a real provider run and the real `HandoffPlan` delivery path beyond the chain tests; Library build time for long real logs across a chain (no depth cap, parked); browser; Windows; the full Python suite (weekly CI).
+
+## 2026-12-04 — Audit S4: standing portfolios on a fresh root and in a no-cost test (#387, `fix/audit-s4-start-portfolios`)
+
+- Scope: merge `da470bbc8` landed on `fb1d1c2e0`, candidate `6a19449d4` as merged (branch point `2cb67cb4f`). On a fresh root the Documents step shows no stale warning or failed-fetch line and makes no fetch request on open; in a no-cost test the index portfolios read "A no-cost test fetches no holdings." with no Fetch; the comparison note names only the optional columns the file lacks; `proof:connected` checks this page. Errors fixed: E-ST-01, E-ST-09c (E-ST-09b not reproduced; its test stays as a guard). Unused `ensureStandingPortfolios` export removed; the `/ensure` route is retired in the end batch (D196).
+- Reviews: `mx-precise` PASS (S4.1 follow-up; S4.2-S4.3 scoped re-review no findings). Finish step 2 no High or Medium. Impeccable FIX (M1 evidence, M2 no-cost Fetch enabled), both fixed and re-checked. Pre-merge `mx-architect` on `b417e5d8f` PASS. `/code-review` no High or Medium, five Lows to the end batch; `/security-review` not run (no sensitive code).
+- Ledger: S4.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S4.2 `agent=mx-feature fix-rounds=0 gates-first-pass=y`; S4.3 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
+- Not verified: the server-side synthetic refusal path; the no-cost note under the paid-preview path; the cause of one `test:scripts` exit 1 that did not reproduce; Windows; `start/loading.test.tsx` (fails identically at `main`); the full web suite (weekly CI).
+
+## 2026-12-04 — Audit S9: a synthetic run is never labelled Model provider (#389, `fix/audit-s9-run-kind`)
+
+- Scope: merge `fb1d1c2e0` landed on `fa6fa6bed`, candidate `9eebb1410` as merged (branch point `2cb67cb4f`). A run with no provider call reads "Synthetic test" on the Library index and module rows, the workbook Snapshot "Run kind" cell and Sources row, and the delivered limitation words; real runs read "Model provider" as before. One rule, `library_index.synthetic_run`; a missing or unreadable log is never synthetic and is logged; nothing recorded is rewritten. Errors fixed: E-DL-08, E-DL-08b.
+- Reviews: S9.1 `mx-precise` and `mx-adversary`, two fix rounds, re-reviewed; S9.4 `mx-precise` PASS, `mx-adversary` H1 (resumed runs) fixed in #393. Finish step 2 no High or Medium. Browser MATCH. Pre-merge `mx-architect` on `20ec2b841` PASS. `/code-review` one Medium (real call log over 1000 lines refused), fixed in S9.7 `9eebb1410`, Opus re-review PASS; `/security-review` no High or Medium, two Lows to the end batch.
+- Ledger: S9.1 `agent=mx-feature fix-rounds=2 gates-first-pass=n`; S9.2 `agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; S9.3 `agent=mx-scaffold fix-rounds=0 gates-first-pass=n`; S9.4 `agent=mx-feature fix-rounds=0 gates-first-pass=n`; S9.7 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
+- Not verified: a very large real call log (parsed in full per Library build; 64 MiB file limit applies); resumed runs (#393); the server-mode report chip (parked Info); Windows; the full Python suite (weekly CI).
+
 ## 2026-12-02 — `/dev` hosts xloop as a stage (`claude/dev-xloop-stage`)
 
 - Scope: docs only. `AGENTS.md` one line (200/200); dev-coordinator spec contract item 5 (`xloop: yes/no` on the card) and `### xloop stage` (plan review by the two non-host vendors in place of `/advisor`, code inspection by Claude or Codex before the integrated review, ledger reviewer attempts within the worker ceiling, card routes only, separate CLI launch accepted per run, excluded from reviewer-route experiments). `.claude/commands/dev.md` and `.agents/skills/dev/SKILL.md` restate none of these rules and are unchanged. D13: xloop names no Fable medium route; Claude calls use the card's `mx-*` routing.
@@ -955,34 +985,3 @@ Fallow 0; gitleaks 0.
 
 - Merge fix (export paper token): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
 - Not verified: the CI run until written; #313's new security job on `design/base` (first run).
-
-## 2026-12-02 — Design grill: S5 T10 (S1's contrast and target findings in the Library)
-
-`design/base` `c2902edcd` → `ad8eb3529`. S5 `2c8080a45`, `6add0b6b9` (tip `256f5ee5`; the seven files tree-equal):
-Colour key summary at ≥32px, `text-action` used as text → pastel blue ink in `figureTrace.tsx` and
-`CreditView.tsx`, small grey text → `text-small-strong` in `IssuerRow.tsx`; tests added with the fix.
-Gates: `npm --prefix web run gates` 0 (750 files, 11,523 tests); `proof:connected` 0 (Chrome and Edge, this Mac); quality
-gate `--base c2902edcd` 0 (no Python); Fallow 0; gitleaks 0. S5's render check `/library` 1440/1280/1024
-`--stress` in Light, Dark, Dim: 0.
-
-- S5-T10 S1 findings: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=14m cost=subscription.
-- Not verified: the render check by the coordinator (S5's run only); browser acceptance and Impeccable (end of run).
-
-## 2026-12-02 — Design grill: CI landing fix and `origin/main` merge into `design/base`
-
-`design/base` `44a759439` → `62cfc5b1c` → `97233a4e4`. CI run 46794078218 (L-S1a, L-S3a and earlier
-landings) failed two jobs, both stale expectations: `proof/test_launcher.py` asserted the capex FY2024 gap
-that L-S7a's G-29 proof change supplies (3 failures, 41 fixture errors), and `proof:connected` rejected
-L-S1a's before-paint script `/assets/theme-init.js` on connected pages. `62cfc5b1c`: capex FY2024 = 90
-(`proof/handoffs/CP-1.md:203`), the gap check moves to EBITDA margin FY2024 (`:202`); the bundle check
-allows exactly `/assets/theme-init.js` and requires it to load. Local: `proof/test_launcher.py` 27 passed;
-`proof:connected` 0 in Chrome 158 and Edge 158. Landings now run `proof/test_launcher.py` when
-`proof/handoffs/` changes and `proof:connected` when page files change. Merge `97233a4e4` brings `origin/main`
-`2ff8a3599` (#310 SHA-pinned actions, #314 six CI shards, #315 dead Coverage data exports); one conflict,
-`VERIFICATION.md` (both sides' entries kept). Gates on `97233a4e4`: `npm --prefix web run gates` 0 (750 files, 11,522 tests);
-`tsc` 0; repo rules, CI shards, `test_react_coverage`, `test_coverage_typed` 104 passed; quality gate
-`--base 44a759439` 0; Fallow 0; gitleaks 0.
-
-- Landing fix (CI expectations): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=2m cost=subscription.
-- Not verified: the CI runs on `97233a4e4` until written; Windows.
-
