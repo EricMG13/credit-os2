@@ -146,7 +146,7 @@ _PERCENT_WORDS = re.compile(r"(?<!\d)(?<!\d )(?:%|\bper ?cent)")
 _DEBT_WORDS = re.compile(r"\b(?:debt|principal|borrowings)\b")
 # A numerator that is a payment or a maturity profile, not a debt balance.
 _DEBT_FLOW_WORDS = re.compile(r"\binterest\b|\bdebt (?:service|maturit)")
-_EBIT_WORDS = re.compile(r"\bebit")  # EBIT, EBITDA, EBITDAR; not `debit`
+_EARNINGS_WORDS = re.compile(r"\bebit|\bffo\b")  # EBIT, EBITDA, EBITDAR, FFO; not `debit`
 _INTEREST_COVER = re.compile(r"\binterest cover")
 _POSITIVE_FAMILY = re.compile(r"leverage|cover|/[^|]*\b(?:ebitda|interest|debt)\b")
 _QUOTIENT = re.compile(r"/|÷|\bdivided by\b|\bover\b|\bratio\b|\bmargin\b|\bconversion\b")
@@ -227,7 +227,7 @@ def _reads_growth(formula: str, words: str, n: float | None = None, d: float | N
 
 def _is_multiple(words: str) -> bool:
     """The row's name or Formula says interest cover, or divides debt or principal by EBITDA
-    (leverage) or EBIT or EBITDA by interest (coverage): a quotient that is read as a multiple.
+    (leverage) or EBIT, EBITDA or FFO by interest (coverage): a quotient that is read as a multiple.
     Debt service and debt maturities over EBITDA, and interest-bearing debt as a denominator, are
     not."""
     if _INTEREST_COVER.search(words):
@@ -241,7 +241,7 @@ def _is_multiple(words: str) -> bool:
         top, bottom = halves
         if _DEBT_WORDS.search(top) and not _DEBT_FLOW_WORDS.search(top) and "ebitda" in bottom:
             return True
-        if _EBIT_WORDS.search(top) and "interest" in bottom.replace("interest bearing", ""):
+        if _EARNINGS_WORDS.search(top) and "interest" in bottom.replace("interest bearing", ""):
             return True
     return False
 
