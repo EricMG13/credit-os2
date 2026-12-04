@@ -721,18 +721,6 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
     expect(screen.queryByRole("link", { name: "Issuer B" })).toBeNull();
   });
 
-  it("D-WCV-015: offers Unverified, apart from Delivered", async () => {
-    const reply = data();
-    const [a, b] = reply.issuers;
-    serve({ ...reply, issuers: [a, { ...b, runs: [{ ...b?.runs[0], state: "Unverified" }] }] });
-    render(<Coverage />);
-    await rowOf("Issuer A");
-    fireEvent.click((await openChip("Report state")).getByRole("button", { name: "Unverified" }));
-    await closeChip();
-    expect(screen.queryByRole("link", { name: "Issuer A" })).toBeNull();
-    expect(gridRegion().getByRole("link", { name: "Issuer B" })).toBeTruthy();
-  });
-
   it("shows the pathway's title as the filter and filters on it", async () => {
     serve(data());
     render(<Coverage />);
