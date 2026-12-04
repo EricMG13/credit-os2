@@ -2367,17 +2367,29 @@ def _model_row_label(source: str, key: str) -> str:
     return _metric_name(key)
 
 
+# Marks, among the (row, column) pairs already written, the unit a model output gave a row.
+_ROW_UNIT = "Unit: "
+
+
+def _unit_row(label: str, unit: str | None, prior: str | None, seen: set[tuple[str, str]]) -> str:
+    """The row a model figure is written on: `<label> (<unit>)` when the row's unit is another,
+    the handoff's (`prior`) or the one an earlier model output gave it."""
+    if not unit:
+        return label
+    if prior:
+        other = unit != prior
+    else:
+        other = (label, "Unit") in seen and (label, _ROW_UNIT + unit) not in seen
+    return f"{label} ({unit})" if other else label
+
+
 def _append_model_gap(
     cells: list[snap.SnapshotCell],
     seen: set[tuple[str, str]],
     output: _ModelGap,
 ) -> None:
     label = _model_row_label(output.source, output.key)
-    row = (
-        f"{label} ({output.unit})"
-        if output.unit and output.prior_unit and output.unit != output.prior_unit
-        else label
-    )
+    row = _unit_row(label, output.unit, output.prior_unit, seen)
     if (row, output.period) in seen:
         return
     cells.append(
@@ -2396,7 +2408,7 @@ def _append_model_gap(
     seen.add((row, output.period))
     if output.unit and (row, "Unit") not in seen:
         cells.append(_model_unit_cell(row, output.unit, output.source, output.unit_caption))
-        seen.add((row, "Unit"))
+        seen.update(((row, "Unit"), (row, _ROW_UNIT + output.unit)))
 
 
 def _history_model_cells(
@@ -2983,11 +2995,7 @@ def _append_model_amount(
         )
         return
     label = _model_row_label(output.source, output.key)
-    row = (
-        f"{label} ({output.unit})"
-        if output.unit and output.prior_unit and output.unit != output.prior_unit
-        else label
-    )
+    row = _unit_row(label, output.unit, output.prior_unit, seen)
     if (row, output.period) not in seen:
         cells.append(
             snap.SnapshotCell(
@@ -3006,7 +3014,7 @@ def _append_model_amount(
         seen.add((row, output.period))
     if output.unit and (row, "Unit") not in seen:
         cells.append(_model_unit_cell(row, output.unit, output.source, output.unit_caption))
-        seen.add((row, "Unit"))
+        seen.update(((row, "Unit"), (row, _ROW_UNIT + output.unit)))
 
 
 def _has_years(output: Any) -> bool:
