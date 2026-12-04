@@ -3,49 +3,23 @@
  * serves, with an earlier run in the shape start/requests.golden.paths.test.tsx serves. Every
  * answer is synthetic.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "./StartRun";
+import { setUpStartRunPage } from "./StartRun.support";
+import {
+  chooseCaesars,
+  CIK,
+  ONE_FILING_LISTING as LISTING,
+  PUBLIC_TEMPLATE as template,
+  QUARTER,
+  STORED,
+} from "./start/publicFilingsTesting";
 
-Element.prototype.scrollIntoView = vi.fn();
+setUpStartRunPage();
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-const template = {
-  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
-  identity: { issuer_name: "", issuer_id: "" },
-};
-const CIK = "0001590895";
-const QUARTER = "0001590895-26-000033";
-const STORED = "SEC 10-Q 2026-10-27 czr-20260930.htm";
 const NAME = "Caesars Entertainment, Inc.";
-const LISTING = {
-  cik: CIK,
-  name: NAME,
-  tickers: ["CZR"],
-  as_of: "2026-11-30",
-  later: 0,
-  more: 0,
-  rows: [
-    {
-      accession: QUARTER,
-      form: "10-Q",
-      filed: "2026-10-27",
-      period: "2026-09-30",
-      items: [],
-      document: "czr-20260930.htm",
-      description: "10-Q",
-      release: false,
-      agreements: true,
-      preselected: true,
-    },
-  ],
-};
 const PRIOR = {
   issuer_id: "caesars",
   issuer_name: "Caesars",
@@ -111,12 +85,7 @@ async function identify() {
 }
 
 async function fetchFiling() {
-  fireEvent.click(screen.getByRole("button", { name: "Add filings from the SEC" }));
-  fireEvent.change(await screen.findByLabelText("Ticker, company name or CIK"), {
-    target: { value: "CZR" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Find" }));
-  fireEvent.click(await screen.findByRole("button", { name: `Use ${NAME}` }));
+  await chooseCaesars();
   fireEvent.click(await screen.findByRole("button", { name: "Add 1 selection" }));
   const added = await screen.findByRole("list", { name: "Documents added" });
   expect(within(added).getByText(STORED)).toBeVisible();

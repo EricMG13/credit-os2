@@ -4,41 +4,25 @@
  * (PREPARATION_DENIAL, 403). The rest is a synthetic service as start/StartRun.finalAudit.test.tsx
  * serves it.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "./StartRun";
+import { setUpStartRunPage } from "./StartRun.support";
+import {
+  ANNUAL_SUMMARY as summary,
+  fillDocuments,
+  SNAPSHOT_CONTEXT,
+  toContext,
+  toPurpose,
+} from "./start/connectedTesting";
 
-Element.prototype.scrollIntoView = vi.fn();
-
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-const summary = {
-  documents: [{ source: "annual.txt", kind: "annual_report" }],
-  ignored: [],
-  error: "",
-  digest: "approved",
-  cap: "30",
-  modules: ["CP-0"],
-  items: [],
-  omitted: [],
-  changes: "first run",
-  model: "gpt",
-  effort: "balanced",
-};
+setUpStartRunPage();
 
 async function submitAnswered(status: number, error: string) {
   vi.stubGlobal("crypto", webcrypto);
   const replies: Record<string, unknown> = {
-    "/connected/context": {
-      run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
-      identity: { issuer_name: "", issuer_id: "" },
-      submission_caps_usd: { credit_snapshot: "30" },
-    },
+    "/connected/context": SNAPSHOT_CONTEXT,
     "/api/submissions": { id: "draft" },
     "/api/submissions/draft/files?name=annual.txt": { name: "annual.txt" },
     "/api/submissions/draft/reading": { documents: summary.documents, ignored: [], error: "" },
@@ -56,17 +40,9 @@ async function submitAnswered(status: number, error: string) {
   });
   vi.stubGlobal("fetch", fetch);
   render(<StartRun mode="synthetic" navigate={vi.fn()} />);
-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
-    target: { value: "Northbridge" },
-  });
-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
-  fireEvent.change(screen.getByLabelText("Documents"), {
-    target: { files: [new File(["filing"], "annual.txt")] },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
-  await screen.findByRole("heading", { name: "Purpose" });
-  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await fillDocuments(new File(["filing"], "annual.txt"));
+  await toPurpose();
+  await toContext();
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: /^Approve:/ }));
   fireEvent.click(screen.getByRole("button", { name: "Submit run" }));

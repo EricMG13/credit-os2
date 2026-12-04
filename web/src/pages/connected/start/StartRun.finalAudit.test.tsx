@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
-import type { Context, PriorInputs, Summary } from "../api";
+import type { Context, PriorInputs } from "../api";
+import { ANNUAL_SUMMARY as summary, fillDocuments } from "./connectedTesting";
 import { chooseControl, controlValue, controlChoices } from "./testControls";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -25,19 +26,8 @@ const context: Context = {
   identity: { issuer_name: "", issuer_id: "" },
 };
 const filing = new File(["filing"], "annual.txt");
-const summary: Summary = {
-  documents: [{ source: filing.name, kind: "annual_report" }],
-  ignored: [],
-  error: "",
-  digest: "approved",
-  cap: "30",
-  modules: ["CP-0"],
-  items: [],
-  omitted: [],
-  changes: "first run",
-  model: "gpt",
-  effort: "balanced",
-};
+
+const filledDocuments = () => fillDocuments(filing);
 
 function setup(
   overrides: Record<string, unknown> = {},
@@ -64,15 +54,6 @@ function setup(
   vi.stubGlobal("fetch", fetchMock);
   render(<StartRun mode={mode} navigate={vi.fn()} from={prior ? "earlier" : undefined} />);
   return fetchMock;
-}
-
-async function filledDocuments() {
-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
-    target: { value: "Northbridge" },
-  });
-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
 }
 
 async function purpose() {
