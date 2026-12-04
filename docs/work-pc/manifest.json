@@ -4523,7 +4523,7 @@
   "web/src/pages/connected/report/Forecast.reader-text.test.tsx": "c376ae8d35e15ad2c04b46f514f7ebd6b35a9594",
   "web/src/pages/connected/report/Forecast.recovery.test.tsx": "9f1e64c38f73744f56950aeb727a2716ab010dab",
   "web/src/pages/connected/report/Forecast.test.tsx": "f4c24eb610d936c5ca168dded11a629f958cde24",
-  "web/src/pages/connected/report/Forecast.tsx": "6147d7881032454cc2072d80dd19da35ff161ae0",
+  "web/src/pages/connected/report/Forecast.tsx": "bf73982b86e29c742e3e887011aa28c8ed9053a6",
   "web/src/pages/connected/report/ForecastAssumptions.notes.test.tsx": "e0d67902fbdfbc30c779c2db039122ae0746fbcd",
   "web/src/pages/connected/report/ForecastAssumptions.test.tsx": "839179fdaaffb6889464762982b1555d074f46ad",
   "web/src/pages/connected/report/ForecastAssumptions.tsx": "cd7cebe188f82814adeb8cfb495c9e7c589e6cee",
@@ -4990,8 +4990,9 @@
   "web/src/pages/connected/report/overview/StressRow.round1.test.tsx": "4117508f521d92b4d149f004d51cee3650225d96",
   "web/src/pages/connected/report/overview/StressRow.test.tsx": "827a3cfbf13d29f69ae24a6e90b65b18df0f8ba1",
   "web/src/pages/connected/report/overview/StressRow.tsx": "209cb1beb60c4509a6b6ba76f3dd3a4257195e4f",
-  "web/src/pages/connected/report/overview/StructureRow.test.tsx": "356088745ed46e2b4751a656ebbb86a5d90962e8",
-  "web/src/pages/connected/report/overview/StructureRow.tsx": "74207e042b0f7c1312966fa0fc7b4330dac6097c",
+  "web/src/pages/connected/report/overview/StructureRow.periodLabels.audit.test.tsx": "3a5f49ad9877e90f3b88e7f33adbfba56cbf47c4",
+  "web/src/pages/connected/report/overview/StructureRow.test.tsx": "3d19eadbad9010d737e403b0a50cfa858a9347c6",
+  "web/src/pages/connected/report/overview/StructureRow.tsx": "c27379e692607f35032d58e37f67dbb76031dbab",
   "web/src/pages/connected/report/overview/Tile.tsx": "e82d73e9347cb2d2be5aed389a127a4420240dc6",
   "web/src/pages/connected/report/overview/callRow.problem.test.tsx": "b89052e7f19893c1e58ea7ed32f5b155ae2cb717",
   "web/src/pages/connected/report/overview/callRow.review.test.tsx": "16ac66915c36562f1a35a96b368f1ab695569d96",
@@ -5232,8 +5233,9 @@
   "web/src/pages/connected/visuals/ForecastPath.labels.test.tsx": "373af47f1c7332bc0fcf5db9e831d3a510d83a20",
   "web/src/pages/connected/visuals/ForecastPath.notes.test.tsx": "0dcb2667b865b414779c3c927b39a196aa376e74",
   "web/src/pages/connected/visuals/ForecastPath.reasons.test.tsx": "7f633d96285902d4da6a40f38ad198f74046beae",
-  "web/src/pages/connected/visuals/ForecastPath.test.tsx": "82c2da7be9fae177b745c3052757e782dbaa1a82",
-  "web/src/pages/connected/visuals/ForecastPath.tsx": "d55619a26e7852eba8e5d4bac85ac832cd435df9",
+  "web/src/pages/connected/visuals/ForecastPath.span.audit.test.tsx": "de9537e61961298a5681d5c173bc2c2badfc78ff",
+  "web/src/pages/connected/visuals/ForecastPath.test.tsx": "2f6227d982e75abb89b2d2bed95ab07d9f1e2838",
+  "web/src/pages/connected/visuals/ForecastPath.tsx": "0f9c003988147c5e3c7d8d922afc2587b08de329",
   "web/src/pages/connected/visuals/ForecastStatement.test.tsx": "ee7ffdbf1f2ec5c3daf9fc46fbc1233574af3718",
   "web/src/pages/connected/visuals/ForecastStatement.tsx": "a1fb01c441c7a1d951de5be673f109a4a8380b9e",
   "web/src/pages/connected/visuals/ForecastTable.reader-text.test.tsx": "cd20d5b491b254cb7488fe47911015d82e6b1723",
@@ -5745,7 +5747,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "9a488e427bbff6dc60e524091e3639d858c3338c",
- "head_date": "2026-12-04T17:02:09Z",
- "last_pack": 133
+ "head": "85f7d1fbf766829f0c02d607c9baef0458d8be0f",
+ "head_date": "2026-12-04T17:10:45Z",
+ "last_pack": 134
 }
