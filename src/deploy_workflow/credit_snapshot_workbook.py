@@ -128,6 +128,9 @@ INK, QUIET, GAP_INK = "0A0A0A", "6B6B74", "52525B"
 BLUE, BLUE_DARK, BLUE_TINT, HAIRLINE, GAP_EDGE = "1D4ED8", "1E3A8A", "EFF6FF", "E4E4E7", "8E8E96"
 MARKET_INK = "1E40AF"
 QUIET_GAP, UNIT, PEER = "gap_quiet", "unit", "peer"  # look keys: RD22, RD24, RD31 V10
+READER_SHEETS = (SNAPSHOT, MODEL)  # the sheets the visual rulings (RD21 on) look
+# the base looks of a computed cell and a formula on every other sheet (Inputs, Matrix)
+BASE_COMPUTED, BASE_FORMULA = "computed_base", "formula_base"
 # RD24: the per-row unit columns, drawn quiet and on one line (block, column)
 UNIT_COLUMNS = frozenset({("Capital structure", "Currency"), ("EBITDA bridge", "Reporting unit")})
 _PEER_ROW = re.compile(r"Peer [0-9]+")
@@ -412,6 +415,8 @@ _LOOKS = {
     "market": _Look(_font(MARKET_INK), _fill(None), _ANALYST_BOX),
     "placeholder": _Look(_font(GAP_EDGE, italic=True), _fill(None), _ANALYST_BOX),
     FORMULA: _Look(_font(), _fill(None), _BOX),
+    BASE_COMPUTED: _Look(_font(BLUE_DARK), _fill(None), _BOX),
+    BASE_FORMULA: _Look(_font(BLUE_DARK, bold=True), _fill(None), _BOX),
     RULE: _Look(_font(), _fill(None), _BOX),
 }
 # The colour of a recommendation chip by the name it shows, strongest overweight first: blue for
@@ -438,7 +443,7 @@ _ALIGNED = {
     "tile_head": _LEFT,
     "tile_value": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),
     UNIT: _styles.Alignment(horizontal="left", vertical="top", shrink_to_fit=True),
-    "tile_gap": _MIDDLE,
+    "tile_gap": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),  # RD35a
     "tile_note": _LEFT,
     "strip_name": _UP,
     "strip_short": _SMALL,
@@ -484,6 +489,19 @@ _MONEY = "#,##0"
 
 def _is_figure(cell: Any) -> bool:
     return isinstance(cell.value, int | float) and not isinstance(cell.value, bool)
+
+
+_MIRROR = re.compile(r"=Model!\$?[A-Z]{1,3}\$?[0-9]+")
+
+
+def _is_figure_cell(cell: Any) -> bool:
+    """RD22's figure column: a number, a `=Model!` mirror, or a formula shown as a number."""
+    if _is_figure(cell):
+        return True
+    value = cell.value
+    if isinstance(value, str) and value.startswith("="):
+        return _MIRROR.fullmatch(value) is not None or cell.number_format not in ("General", "@")
+    return False
 
 
 def _set_horizontal(cell: Any, horizontal: str) -> None:
@@ -664,6 +682,8 @@ class _Page:
             look = _LOOKS[spec.look]
             if spec.look == snap.GAP and self.layout.sheet in (SNAPSHOT, MODEL):
                 look = _LOOKS[QUIET_GAP]  # RD22: the dashed box stays on Inputs and Matrix
+            if spec.look in (snap.COMPUTED, FORMULA) and self.layout.sheet not in READER_SHEETS:
+                look = _LOOKS[BASE_COMPUTED if spec.look == snap.COMPUTED else BASE_FORMULA]
             centred = ("header", "banner", FORMULA)
             align = _ALIGNED.get(spec.look) or (
                 _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
@@ -1491,18 +1511,17 @@ def _bridge(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     drawn = [g for g in grid if g.name not in BRIDGE_NOT_DRAWN]
     columns = _columns(BRIDGE_COLUMNS, [g.cells for g in drawn])
     end = _grid(page, inner, _Spec(block.name, columns, {BRIDGE_TAG: ""}), drawn)
-    unit = next(
-        (
-            a
-            for sheet, a, p in reversed(page.book.sources)
-            if sheet == SNAPSHOT and (p.block, p.column) == (block.name, "Reporting unit")
-        ),
-        None,
-    )
-    at = (end - 1, frame.left) if unit is None else _utils.coordinate_to_tuple(unit)
+    units = [
+        (p.row, a)
+        for sheet, a, p in page.book.sources
+        if sheet == SNAPSHOT and (p.block, p.column) == (block.name, "Reporting unit")
+    ]
     for item in kept:
+        # the unit the handoff wrote is listed at the Reporting unit cell of its own row; a row
+        # the sheet does not draw (the issuer's closing step) takes the last drawn row's
+        own = [a for r, a in units if r == item.name] or [a for _, a in units[-1:]]
         for cell in item.kept:
-            # the unit the handoff wrote is listed at the unit cell it belongs to
+            at = _utils.coordinate_to_tuple(own[0]) if own else (end - 1, frame.left)
             row, col = at if (cell.block, cell.column) in UNIT_COLUMNS else (end - 1, frame.left)
             _kept(page, row, col, cell)
     for cell in spare:
@@ -4523,9 +4542,7 @@ def _row_styles(title: str, names: Sequence[str]) -> dict[str, tuple[str, str]]:
             found[name] = ("ratio", "YoY")
         else:
             tag = slot.issuer == "unrealised add-back" and "(unclassified)" not in name
-            # an add-back not classified as unrealised is not the memo row: it is an indented row
-            style = "indent" if slot.issuer == "unrealised add-back" and not tag else slot.style
-            found[name] = (style, f"{name} (unrealised)" if tag else name)
+            found[name] = (slot.style, f"{name} (unrealised)" if tag else name)  # RD36: memo
     return found
 
 
@@ -4992,6 +5009,11 @@ class _Book:
             for sheet, address, spec in self.sources
         } | self.places
         self._model_formats()
+        rows: dict[str, list[str]] = {}
+        for sheet, _, spec in self.sources:
+            if sheet == MODEL:
+                rows.setdefault(spec.block, []).append(spec.row)
+        styles = {b: _row_styles(b, list(dict.fromkeys(n))) for b, n in rows.items()}
         for sheet, address, spec in self.sources:
             self._market_formatting(sheet, address, spec)
             if spec.kind != FORMULA:
@@ -4999,10 +5021,10 @@ class _Book:
             formula = self.plan.formulas[int(spec.text.removeprefix(fx.HANDLE))]
             cell = self.workbook[sheet][address]
             cell.value = self.formula_text[sheet, address] = fx.resolve(formula, where)
-            if formula.mirror is not None or formula.number_format:
+            if sheet in READER_SHEETS and (formula.mirror is not None or formula.number_format):
                 _set_horizontal(cell, "right")  # RD21: a figure is right-aligned
             if formula.mirror is not None and spec.look not in ("tile_value", UNIT):
-                self._mirror_style(cell, formula.mirror)
+                self._mirror_style(cell, formula.mirror, where, styles)
             if (sheet, spec.block, spec.column) == (SNAPSHOT, fx.RECOMMENDATION, "Recommendation"):
                 cell.fill = _fill(BLUE_TINT)  # RD27: the recommendation tiles' tint
             if formula.mirror is not None:
@@ -5023,14 +5045,21 @@ class _Book:
             ]
             self._chips(sheet, where_chips)
 
-    def _mirror_style(self, cell: Any, target: fx.At) -> None:
-        """RD21: a mirror takes its Model row's weight, slant and quiet ink (CS-6)."""
-        style = _row_styles(target.block, [target.row])[target.row][0]
+    def _mirror_style(
+        self, cell: Any, target: fx.At, where: Mapping[Any, str], styles: Mapping[str, Any]
+    ) -> None:
+        """RD21: a mirror takes its Model row's weight, slant and quiet ink (CS-6). A mirror of a
+        Model gap reads as a gap (RD22): gap ink, never italic."""
+        # the style the whole block of the Model resolves for the row (an issuer-slot row takes its
+        # slot's), as the Model drew it
+        style = styles.get(target.block, {}).get(target.row, ("plain", ""))[0]
+        source, there = fx.place(target, where)
+        gap = self.workbook[source][there].value == fx.DASH
         font = cell.font
         cell.font = _font(
-            QUIET if style == "memo" else INK,
+            GAP_INK if gap else QUIET if style == "memo" else INK,
             bold=style == "subtotal",
-            italic=style == "ratio",
+            italic=style == "ratio" and not gap,
             size=int(font.size),
         )
 
@@ -5073,10 +5102,11 @@ class _Book:
             figures = {
                 (spec.block, spec.column)
                 for at, address, spec in self.sources
-                if at == name and spec.kind != snap.GAP and _is_figure(sheet[address])
+                if at == name and spec.kind != snap.GAP and _is_figure_cell(sheet[address])
             }
             for at, address, spec in self.sources:
-                if at == name and spec.kind == snap.GAP and not _is_gap_line_spec(spec):
+                tile = spec.look == "tile_gap"  # RD35a: a gap tile value is right-aligned
+                if at == name and spec.kind == snap.GAP and not (tile or _is_gap_line_spec(spec)):
                     _set_horizontal(
                         sheet[address], "right" if (spec.block, spec.column) in figures else "left"
                     )
