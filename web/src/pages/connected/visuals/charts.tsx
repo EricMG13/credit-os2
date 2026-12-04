@@ -94,6 +94,12 @@ function unitsMatch(table: SourceTable, unit: string, columns: number[]) {
   );
 }
 
+/** Why `columns` cannot be plotted as figures in the chart’s unit; empty when they can. */
+function figureCause(table: SourceTable, descriptor: Descriptor, columns: number[]) {
+  if (!chartCells(table, columns)) return UNREADABLE_FIGURE;
+  return unitsMatch(table, word(descriptor.unit), columns) ? "" : MIXED_UNITS;
+}
+
 /** A period table's rows in the one period order, each row whole: its cells and its source line.
  * A Period cell that order cannot place stays last, as authored; the chart names it. */
 function inPeriodOrder(table: SourceTable): SourceTable {
@@ -110,8 +116,8 @@ function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame, re
   const columns = indices(table, items(descriptor.columns));
   if (table.headers[0] !== "Period" || !columns?.length || columns.includes(0))
     return refuse(NO_COLUMNS);
-  if (!chartCells(table, columns)) return refuse(UNREADABLE_FIGURE);
-  if (!unitsMatch(table, word(descriptor.unit), columns)) return refuse(MIXED_UNITS);
+  const cause = figureCause(table, descriptor, columns);
+  if (cause) return refuse(cause);
   const groups = table.rows.map((row) => row[0] ?? "");
   const series = columns.map((column) => {
     const values = columnAmounts(table, column);
@@ -412,8 +418,8 @@ function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame, refus
   const slots = indices(table, [descriptor.label, descriptor.date, descriptor.yield]);
   if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, date = 1, yieldAt = 2] = slots;
-  if (!chartCells(table, [yieldAt])) return refuse(UNREADABLE_FIGURE);
-  if (!unitsMatch(table, word(descriptor.unit), [yieldAt])) return refuse(MIXED_UNITS);
+  const cause = figureCause(table, descriptor, [yieldAt]);
+  if (cause) return refuse(cause);
   const yields = columnAmounts(table, yieldAt);
   const points = table.rows.map((row, at) => {
     const x = maturityDate(row[date] ?? "");
@@ -463,8 +469,8 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse:
   const slots = indices(table, [descriptor.label, descriptor.amount]);
   if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, column = 3] = slots;
-  if (!chartCells(table, [column])) return refuse(UNREADABLE_FIGURE);
-  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
+  const cause = figureCause(table, descriptor, [column]);
+  if (cause) return refuse(cause);
   // Every facility is a part, in rank order. One without a balance above zero is a legend row and
   // draws no segment, so the key names each colour and every facility left out of the plot.
   const values = columnAmounts(table, column);
@@ -527,8 +533,8 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame, refu
   const slots = indices(table, [descriptor.label, descriptor.scenario, descriptor.recovery]);
   if (slots === null) return refuse(NO_COLUMNS);
   const [label = 0, scenario = 1, column = 3] = slots;
-  if (!chartCells(table, [column])) return refuse(UNREADABLE_FIGURE);
-  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
+  const cause = figureCause(table, descriptor, [column]);
+  if (cause) return refuse(cause);
   const groups = [...new Set(table.rows.map((row) => row[label] ?? ""))];
   const names = [...new Set(table.rows.map((row) => row[scenario] ?? ""))];
   const sourceRows = new Map(groups.map((group) => [group, new Map<string, string[]>()]));
