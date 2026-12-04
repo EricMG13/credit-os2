@@ -240,6 +240,8 @@ CAPITAL_COLUMNS = (
 )
 CAPITAL_HIDDEN = frozenset({"Type", "Ranking", "Drawn"})
 CAPITAL_FIXED = ("Finance leases", "Total debt", "Cash", "Equity (implied)", "Enterprise value")
+CAPITAL_BOLD = ("Total debt", "Enterprise value")  # RD46: labels as bold as the totals they name
+BOLD_LABEL = "label_bold"
 CAPITAL_HEADS = {"Principal": "Outstanding", "Facility rating": "Facility ratings"}
 BRIDGE_TAG = "Tag"  # a narrow column ahead of the step names
 BRIDGE_COLUMNS = (BRIDGE_TAG, "Step", "Amount", "Reporting unit", "Classification")
@@ -411,6 +413,7 @@ _LOOKS = {
     QUIET_GAP: _Look(_font(GAP_INK), _fill(None), _BOX),  # RD22: a gap in a Snapshot or Model table
     UNIT: _Look(_font(QUIET), _fill(None), _BOX),  # RD24: a per-row unit cell
     PEER: _Look(_font(bold=True), _fill(BLUE_TINT), _BOX),  # RD31 V10: the issuer's instrument row
+    BOLD_LABEL: _Look(_font(bold=True), _fill(None), _BOX),  # RD46: a fixed row's total label
     snap.ANALYST: _Look(_font(), _fill(None), _ANALYST_BOX),
     "market": _Look(_font(MARKET_INK), _fill(None), _ANALYST_BOX),
     "placeholder": _Look(_font(GAP_EDGE, italic=True), _fill(None), _ANALYST_BOX),
@@ -431,8 +434,8 @@ _LEFT = _styles.Alignment(horizontal="left", vertical="top", wrap_text=True)
 _RIGHT = _styles.Alignment(horizontal="right", vertical="top", wrap_text=True)
 _CENTRE = _styles.Alignment(horizontal="center", vertical="center", wrap_text=True)
 _MIDDLE = _styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
-# a label too long for its one grid column shrinks to fit it instead of being cut
-_SMALL = _styles.Alignment(horizontal="center", vertical="top", shrink_to_fit=True)
+# RD44: a scorecard short label wraps in its cell, on a row high enough for its lines
+_SHORT = _styles.Alignment(horizontal="center", vertical="top", wrap_text=True)
 # a look whose alignment is its own, not the figure/text/centred rule
 _ALIGNED = {
     "banner_left": _styles.Alignment(horizontal="left", vertical="center"),
@@ -442,7 +445,7 @@ _ALIGNED = {
     UNIT: _styles.Alignment(horizontal="left", vertical="top", shrink_to_fit=True),
     "tile_gap": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),  # RD35a
     "tile_note": _LEFT,
-    "strip_short": _SMALL,
+    "strip_short": _SHORT,
 }
 
 
@@ -536,6 +539,42 @@ def _set_horizontal(cell: Any, horizontal: str) -> None:
     )
 
 
+# RD48a: the Snapshot columns whose figures show the thousands separator on top of the number rule
+THOUSANDS_COLUMNS = frozenset({(CAPITAL, "Principal"), (BRIDGE, "Amount")})
+_BARE_NUMBER = re.compile(r"(?<![#,0-9.])0(\.0+)?")
+
+
+def _thousands(number_format: str) -> str:
+    """RD46, RD48a: the format with thousands grouping added to each section (`0.0` ->
+    `#,##0.0`, `0.0;(0.0)` -> `#,##0.0;(#,##0.0)`); decimals and sign are unchanged."""
+    return ";".join(
+        _BARE_NUMBER.sub(lambda m: f"#,##{m.group(0)}", part, count=1)
+        for part in number_format.split(";")
+    )
+
+
+def _group_mirror(cell: Any, target: Any, placed: tuple[str, _Put]) -> None:
+    """RD48a: a Snapshot mirror in a thousands column shows its Model cell's format with the
+    grouping added. A mirror of a Model gap (`General`) shares the Model's own figure format with
+    that gap, so the two agree."""
+    sheet, spec = placed
+    if sheet != SNAPSHOT or (spec.block, spec.column) not in THOUSANDS_COLUMNS:
+        return
+    if cell.number_format == "General":
+        target.number_format = _bracketed("#,##0.0")
+    cell.number_format = _thousands(target.number_format)
+
+
+# RD43: a figure a handoff wrote as text (`(40.0)`, `11.9%`, `3.73x`) and a multiple's row label
+_TEXT_FIGURE = re.compile(r"\(?-?[0-9][0-9,]*(\.[0-9]+)?\)?(%|x)?")
+_RATIO_LABEL = re.compile(r"/ (adjusted )?EBITDA$|/ cash interest$|interest cover", re.IGNORECASE)
+
+
+def _text_figure(spec: _Put) -> bool:
+    """RD43: a figure written as text in an As reported row is a figure, so it is right-aligned."""
+    return spec.block == pm.AS_REPORTED and _TEXT_FIGURE.fullmatch(spec.text) is not None
+
+
 def _bracketed(number_format: str) -> str:
     return f"{number_format};({number_format})"
 
@@ -589,6 +628,8 @@ def _drawn_text(spec: _Put) -> str:
         return ""
     if spec.shown is not None:
         return spec.shown
+    if _is_marker(spec):
+        return fx.DASH  # RD40: the module's text is the comment; the face is a dash
     if spec.kind == snap.GAP:
         if _is_gap_line_spec(spec):
             return spec.text if spec.text == CHART_GAP else NOT_AVAILABLE
@@ -690,6 +731,12 @@ class _Page:
             first.number_format = _bracketed(fmt) if bracketed else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
+        if (
+            figure is not None
+            and self.layout.sheet == SNAPSHOT
+            and (spec.block, spec.column) in THOUSANDS_COLUMNS
+        ):
+            first.number_format = _thousands(first.number_format)
         if figure is not None and spec.kind == snap.COMPUTED and self.layout.sheet == MODEL:
             ruled = tpl.display_format(spec.block, spec.row)  # RC40: a ratio's display only
             if ruled is not None:
@@ -796,7 +843,7 @@ class _Page:
         span, rows = size
         if spec.look.startswith(MODEL_LOOK):
             look, align = _model_look(spec.look)
-            if align is _RIGHT and not number and spec.kind != snap.GAP:
+            if align is _RIGHT and not number and spec.kind != snap.GAP and not _text_figure(spec):
                 align = _LEFT  # a text a handoff gave (a margin written `SONIA + 2.50%`)
         else:
             look = _LOOKS[spec.look]
@@ -988,9 +1035,11 @@ def _names_itself(row: Aligned) -> bool:
 
 def _title(page: _Page, frame: _Frame, name: str) -> int:
     head = HEADS.get(name, name)
-    page.put(
-        frame.top, frame.left, frame.width, _Put(name, "(title)", "Title", LABEL, head, "title")
-    )
+    drawn = None  # RD45: a mirrored block's head also names the unit the Model corner draws
+    if name in MIRRORED_BLOCKS and page.book.model_unit is not None:
+        drawn = f"{head} ({page.book.model_unit})"
+    spec = _Put(name, "(title)", "Title", LABEL, head, "title", shown=drawn)
+    page.put(frame.top, frame.left, frame.width, spec)
     return frame.top + 1
 
 
@@ -1201,32 +1250,50 @@ def _tables(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> i
     return row
 
 
+def _even_spans(words: Sequence[int], total: int) -> list[int]:
+    """RD48(2): `total` columns shared out as evenly as whole columns allow (widths differ by at
+    most one); the wider ones go to the longest words."""
+    base, extra = divmod(total, len(words))
+    wide = set(sorted(range(len(words)), key=lambda i: -words[i])[:extra])
+    return [base + (i in wide) for i in range(len(words))]
+
+
 def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> int:
-    """The heat strip (CS-R10, RD25): one column per factor, its level, the 3-colour scale on the
-    levels and the fixed short label under each. The full factor name is not drawn: it leads the
-    level's comment, ahead of the row's basis."""
+    """The heat strip (CS-R10, RD25, RD44, RD48): one merged cell per factor, the cells tiling the
+    frame's whole width, its level, the 3-colour scale on the levels and the fixed short label
+    under each. A label that wraps stands on two merged standard rows (RD39), never one taller
+    row. The full factor name is not drawn: it leads the level's comment, ahead of the row's
+    basis."""
     row = frame.top
     for chunk in _chunks(len(cells), frame.width):
+        shorts = [tpl.SCORECARD_SHORT_LABELS.get(cells[i].row, cells[i].row) for i in chunk]
+        spans = _even_spans([max(len(w) for w in t.split()) for t in shorts], frame.width)
+        starts = list(itertools.accumulate(spans, initial=frame.left))
         down = page.rows_for(
-            row, [(frame.left + n, 1, _as_put(cells[i])) for n, i in enumerate(chunk)]
+            row, [(starts[n], spans[n], _as_put(cells[i])) for n, i in enumerate(chunk)]
         )  # RD39: the level row stands on the rows its text needs
+        wraps = any(
+            _lines(
+                short,
+                sum(page.widths.get(c, page.layout.column_width) for c in range(at, at + span))
+                * CHARS_PER_UNIT,
+            )
+            > 1
+            for short, at, span in zip(shorts, starts, spans, strict=False)
+        )
+        under = 2 if wraps else 1
         for position, i in enumerate(chunk):
             cell = cells[i]
-            col = frame.left + position
-            level = _as_put(cell)
-            page.put(row, col, 1, level, down)
+            col, span = starts[position], spans[position]
+            page.put(row, col, span, _as_put(cell), down)
             page.lead_comment(row, col, cell.row)
-            short = tpl.SCORECARD_SHORT_LABELS.get(cell.row, cell.row)
-            page.put(
-                row + down,
-                col,
-                1,
-                _Put(cell.block, cell.row, "Short label", LABEL, short, "strip_short"),
+            label = _Put(
+                cell.block, cell.row, "Short label", LABEL, shorts[position], "strip_short"
             )
-        last = frame.left + len(chunk) - 1
-        first, end = (_utils.get_column_letter(n) for n in (frame.left, last))
+            page.put(row + down, col, span, label, under)
+        first, end = (_utils.get_column_letter(n) for n in (frame.left, starts[-1] - 1))
         page.ws.conditional_formatting.add(f"{first}{row}:{end}{row + down - 1}", _heat())
-        row += down + 1
+        row += down + under + 1
     return row
 
 
@@ -1372,6 +1439,14 @@ class _Spec(NamedTuple):
     groups: Mapping[str, tuple[str, str]] = {}
 
 
+def _label_look(block: str, name: str) -> str:
+    """The look of a grid row's name cell: the issuer's instrument tinted (RD31), a fixed total
+    bold (RD46), any other quiet."""
+    if _is_instrument_row(block, name):
+        return PEER
+    return BOLD_LABEL if block == CAPITAL and name in CAPITAL_BOLD else LABEL
+
+
 def _grid_spans(table: _Spec, rows: Sequence[_GridRow], width: int) -> list[int]:
     """Each column's width in grid columns: by the length of its text; a grouped column is one."""
     columns, grouped = table.columns, {c for pair in table.groups.values() for c in pair}
@@ -1424,7 +1499,7 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
         for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
             cell = item.cells.get(column)
             if cell is None and i == 0 and item.caption is not None:
-                own = PEER if _is_instrument_row(block, item.name) else LABEL
+                own = _label_look(block, item.name)
                 placed.append(
                     (col, span, _Put(block, item.name, "Row label", LABEL, item.caption, own))
                 )
@@ -1436,16 +1511,21 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
         for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
             cell = item.cells.get(column)
             if cell is None and i == 0 and item.caption is not None:
-                own = PEER if _is_instrument_row(block, item.name) else LABEL
+                own = _label_look(block, item.name)
                 label = _Put(block, item.name, "Row label", LABEL, item.caption, own)
                 page.put(row, col, span, label, down)
             elif cell is None:
                 units = i == 0 and any((c.block, c.column) in UNIT_COLUMNS for c in item.kept)
-                page.blank(row, col, span, UNIT if units else LABEL, down)  # RD24: unit is listed
+                look = (
+                    PEER if _is_instrument_row(block, item.name) else LABEL
+                )  # RD46: no gap in the tint
+                page.blank(row, col, span, UNIT if units else look, down)  # RD24: unit is listed
             elif cell.kind == snap.BLANK:
                 page.held(row, col, span, cell, down)
             else:
                 page.put(row, col, span, _as_put(cell), down)
+                if cell.kind == snap.ANALYST and _is_instrument_row(block, item.name):
+                    pass  # RD48(4): an analyst-input cell keeps the analyst look
                 if i == 0 and item.tagged:
                     page.listed(
                         row, col, _Put(block, item.name, "Row label", LABEL, item.name, LABEL)
@@ -1499,14 +1579,12 @@ def _field(
         col += span
 
 
-def _missing_row(
-    page: _Page, frame: _Frame, row: int, cell: snap.SnapshotCell, home: str | None = None
-) -> int:
-    """RD41: a row missing inside a present block (the shareholders, the peer list) is that row's
-    label and a gap `–`, its reason in the comment and on Sources; no gap line without a head.
-    The next free row."""
+def _missing_row(page: _Page, frame: _Frame, row: int, cell: snap.SnapshotCell, home: str) -> int:
+    """RD41: a row missing inside a present block (the shareholders in the company profile) is
+    that row's label and a gap `–`, its reason in the comment and on Sources; no gap line without
+    a head. `home` is the block the label is drawn in. The next free row."""
     named = replace(cell, row=cell.block, column="Value")
-    _field(page, frame, row, (home or cell.block, cell.block), [named])
+    _field(page, frame, row, (home, cell.block), [named])
     return row + 1
 
 
@@ -4933,6 +5011,8 @@ class _Book:
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
         self.labels: dict[tuple[str, str], str] = {}  # a mirrored row's drawn label (RD10)
         self.styles: dict[tuple[str, str], str] = {}  # a mirrored row's template style
+        # the Model corner's unit, which the Snapshot's mirrored blocks name in their heads (RD45)
+        self.model_unit: str | None = None
         self.chart_frame: _Frame | None = None  # where the Snapshot left room for the chart
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
@@ -4958,6 +5038,8 @@ class _Book:
         periods = _chart_periods(model)
         self.plan = replace(self.plan, found=_arranged(found, chart=bool(periods)))
         self._link_financials_to_model(view)
+        if view.periods and model.unit is not None:
+            self.model_unit = model.unit.text
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()
@@ -5278,6 +5360,7 @@ class _Book:
                 source, there = fx.place(formula.mirror, where)
                 target = self.workbook[source][there]
                 cell.number_format = target.number_format
+                _group_mirror(cell, target, (sheet, spec))
                 self._growth_formatting(sheet, address, spec, target.value)  # RC41, mirrored
             elif formula.number_format is not None:
                 cell.number_format = formula.number_format
@@ -5335,6 +5418,7 @@ class _Book:
                 and _is_figure(cell)
             ):
                 rows.setdefault((spec.block, spec.row), []).append(cell)
+        self._as_reported_multiples(sheet)
         for (block, row), cells in rows.items():
             shown = tpl.display_format(block, row)
             if shown is None:
@@ -5348,6 +5432,21 @@ class _Book:
                 )
             for cell in cells:
                 cell.number_format = shown
+
+    def _as_reported_multiples(self, sheet: Any) -> None:
+        """RD43: a numeric cell of an As reported row shows the multiple format when the row's
+        written cells carry `x` or its label is a multiple; the text stays as written."""
+        rows: dict[str, list[Any]] = {}
+        for name, address, spec in self.sources:
+            copied = spec.kind in (snap.COPIED, snap.COMPUTED)
+            if name == MODEL and spec.block == pm.AS_REPORTED and copied:
+                rows.setdefault(spec.row, []).append(sheet[address])
+        for label, cells in rows.items():
+            written = any(isinstance(c.value, str) and c.value.endswith("x") for c in cells)
+            if written or _RATIO_LABEL.search(label):
+                for cell in cells:
+                    if _is_figure(cell):
+                        cell.number_format = '0.00"x"'
 
     def _align_gaps(self) -> None:
         """RD22: a gap in a table of the Snapshot or the Model is right-aligned in a column that
