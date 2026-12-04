@@ -372,7 +372,12 @@ def row_findings(
             )
             findings.append((f"{LETTERS[column - 1]}{row}", problem, FIX["formula"]))
             flagged.add(name)
-        elif span is not None and (typed := typed_cell_problem(name, span)) is not None:
+        elif (
+            span is not None
+            # A TRUE/FALSE level is left to `column_problem`, which names the word it shows.
+            and not (span.data_type == "b" and name in LEVELS)
+            and (typed := typed_cell_problem(name, span)) is not None
+        ):
             findings.append((f"{LETTERS[column - 1]}{row}", *typed))
             flagged.add(name)
         elif span is not None and name in LEVELS and percent_formatted(span):
