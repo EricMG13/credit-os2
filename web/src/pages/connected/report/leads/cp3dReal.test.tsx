@@ -73,6 +73,7 @@ it("keeps the five transcribed records exact in the table and their original tra
   fireEvent.click(tile.getByRole("button", { name: /sources for TransDigm L/ }));
   const trace = screen.getByRole("dialog");
   expect(trace).toHaveTextContent("Handoff line 46");
+  expect(trace).toHaveTextContent(/TransDigm L \/ BL\d+/);
   expect(trace).toHaveTextContent(
     "Maturity reproduced from sheet, whereas annual report states 2032-01-19",
   );

@@ -63,6 +63,40 @@ it("tells apart two names that differ only by their code", () => {
   expect(names(drawn)).toEqual(["Peer A", "Peer A · 2", "Peer A"]);
 });
 
+const cells = (output: OutputEntry) =>
+  output.sections.flatMap(({ blocks }) =>
+    blocks.flatMap((block) => (block.type === "table" ? block.rows.map((row) => row.cells) : [])),
+  );
+
+it("draws one written name one way across the handoff, so joins by name keep their row", () => {
+  const drawn = drawnEntry(
+    entry(
+      "CP-3",
+      [],
+      [
+        section("Peers", 10, table(11, ["Comparator"], [["Loan B / BL1111111"]])),
+        section("Data", 20, table(21, ["Instrument"], [["Loan B"], ["Loan B / BL1111111"]])),
+      ],
+    ),
+  );
+  expect(cells(drawn)).toEqual([["Loan B · 2"], ["Loan B"], ["Loan B · 2"]]);
+});
+
+it("never draws a coded name as a name the handoff writes or draws elsewhere", () => {
+  const drawn = drawnEntry(
+    handoff([
+      ["Peer A / BL1111111", "Peer A · 2"],
+      ["Peer A / BL2222222", "Peer A"],
+      ["Peer A · 2 / BL3333333", "–"],
+    ]),
+  );
+  expect(cells(drawn)).toEqual([
+    ["Peer A · 3", "Peer A · 2"],
+    ["Peer A · 4", "Peer A"],
+    ["Peer A · 2 · 2", "–"],
+  ]);
+});
+
 it("tells a coded name apart from the same name written without one in its column", () => {
   const drawn = drawnEntry(
     handoff([

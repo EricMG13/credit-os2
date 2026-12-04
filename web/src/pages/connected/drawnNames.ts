@@ -32,50 +32,43 @@ export function withoutInstrumentCode(text: string) {
 
 const bare = (name: string) => name.replaceAll("**", "");
 
-/** Each base name's codes in the order the handoff writes them. */
-function codesByName(tables: readonly Table[]) {
-  const codes = new Map<string, string[]>();
-  for (const { headers, rows } of tables)
-    for (const text of [headers, ...rows.map(({ cells }) => cells)].flat()) {
-      const found = closing(text);
-      if (!found) continue;
-      const known = codes.get(bare(found.base)) ?? [];
-      if (!known.includes(found.code)) codes.set(bare(found.base), [...known, found.code]);
-    }
-  return codes;
-}
+const keyOf = (name: string, code: string) => JSON.stringify([bare(name), code]);
 
 /**
- * One column's (or the header row's) names as drawn. Two names that differ only by their code, or
- * from a name the column also writes without one, are told apart by their place (" · 2"), so rows
- * and chart points keyed by name never merge.
+ * The place (" · 2") each coded name is drawn with, decided over the whole handoff, so one written
+ * name draws one way in every table (joins by name keep their row) and no coded name draws as a
+ * name written or drawn elsewhere in it.
  */
-function drawnList(values: readonly string[], codes: ReadonlyMap<string, string[]>) {
-  const plain = new Set(values.filter((text) => !closing(text)).map(bare));
-  return values.map((text) => {
+function placesOf(tables: readonly Table[]) {
+  const texts = tables.flatMap(({ headers, rows }) => [
+    ...headers,
+    ...rows.flatMap(({ cells }) => cells),
+  ]);
+  const taken = new Set(texts.filter((text) => !closing(text)).map(bare));
+  const places = new Map<string, string>();
+  for (const text of texts) {
     const found = closing(text);
-    if (!found) return text;
+    if (!found || places.has(keyOf(found.base, found.code))) continue;
     const name = bare(found.base);
-    const place = (codes.get(name)?.indexOf(found.code) ?? 0) + (plain.has(name) ? 2 : 1);
-    return `${found.base}${place > 1 ? ` · ${String(place)}` : ""}${found.marks}`;
-  });
+    let place = "";
+    for (let next = 2; taken.has(`${name}${place}`); next += 1) place = ` · ${String(next)}`;
+    taken.add(`${name}${place}`);
+    places.set(keyOf(found.base, found.code), place);
+  }
+  return places;
 }
 
-function drawnTable(table: Table, codes: ReadonlyMap<string, string[]>): Table {
-  if (!codes.size) return table;
-  const headers = drawnList(table.headers, codes);
-  const rows = table.rows.map(({ line, cells }) => ({ line, cells: [...cells] }));
-  const width = Math.max(0, ...rows.map(({ cells }) => cells.length));
-  for (let column = 0; column < width; column += 1) {
-    const drawn = drawnList(
-      rows.map(({ cells }) => cells[column] ?? ""),
-      codes,
-    );
-    rows.forEach(({ cells }, at) => {
-      if (column < cells.length) cells[column] = drawn[at] ?? "";
-    });
-  }
-  return { ...table, headers, rows };
+function drawnTable(table: Table, places: ReadonlyMap<string, string>): Table {
+  const draw = (text: string) => {
+    const found = closing(text);
+    if (!found) return text;
+    return `${found.base}${places.get(keyOf(found.base, found.code)) ?? ""}${found.marks}`;
+  };
+  return {
+    ...table,
+    headers: table.headers.map(draw),
+    rows: table.rows.map(({ line, cells }) => ({ line, cells: cells.map(draw) })),
+  };
 }
 
 const tablesOf = (sections: readonly Section[]) =>
@@ -91,12 +84,12 @@ const drawnEntries = new WeakMap<OutputEntry, OutputEntry>();
 export const writtenEntry = (entry: OutputEntry) => (entry as Drawn)[WRITTEN] ?? entry;
 
 function read(entry: OutputEntry): OutputEntry {
-  const codes = codesByName(tablesOf(entry.sections));
-  if (!codes.size) return entry;
+  const places = placesOf(tablesOf(entry.sections));
+  if (!places.size) return entry;
   const sections = entry.sections.map((section) => ({
     ...section,
     blocks: section.blocks.map((block) =>
-      block.type === "table" ? drawnTable(block, codes) : block,
+      block.type === "table" ? drawnTable(block, places) : block,
     ),
   }));
   const drawn: Drawn = { ...entry, sections, [WRITTEN]: entry };
