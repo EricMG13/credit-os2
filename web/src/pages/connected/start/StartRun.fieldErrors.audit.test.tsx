@@ -193,3 +193,49 @@ describe("E-ST-15: research cutoff and Earnings Update periods", () => {
     expect(prior).toHaveAccessibleDescription("Prior period is required for Earnings Update.");
   });
 });
+
+describe("E-ST-04: the account read", () => {
+  function holdMe(me: () => Promise<Response>) {
+    const fetchMock = vi.fn((path: string) => {
+      if (path === "/connected/context")
+        return Promise.resolve(
+          Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
+        );
+      if (path === "/auth/me") return me();
+      throw new Error(`Unexpected request ${path}`);
+    });
+    vi.stubGlobal("fetch", standingApart(fetchMock));
+  }
+
+  it("draws no analyst-name sentence until /auth/me answers, then the one that applies", async () => {
+    let release: (answer: Response) => void = () => {};
+    holdMe(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    render(<ConnectedApp path="/start" mode="live" signIn />);
+    await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
+    expect(screen.queryByText(ADMIN)).toBeNull();
+    expect(screen.queryByText(LOCAL)).toBeNull();
+    release(
+      Response.json({
+        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
+      }),
+    );
+    expect(await screen.findByText(LOCAL)).toBeVisible();
+    expect(screen.queryByText(ADMIN)).toBeNull();
+  }, 30000);
+
+  it("logs a non-OK /auth/me and then shows the Admin sentence", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    holdMe(() => Promise.resolve(Response.json({ error: "boom" }, { status: 500 })));
+    render(<ConnectedApp path="/start" mode="live" signIn />);
+    expect(await screen.findByText(ADMIN, {}, { timeout: 5000 })).toBeVisible();
+    expect(
+      warn.mock.calls.some(([message]) => String(message).includes("Local work-PC mode")),
+    ).toBe(true);
+    warn.mockRestore();
+  }, 30000);
+});

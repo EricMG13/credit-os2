@@ -256,33 +256,40 @@ const ADMIN_SETS_NAME = "An Admin must set your analyst name before you can revi
 const LOCAL_NAME_MISSING =
   'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
 
-/** What the analyst-name slot says when a signed-in profile has no analyst name. */
-const AnalystNameGap = createContext(ADMIN_SETS_NAME);
+/** What the analyst-name slot says when a signed-in profile has no analyst name; empty until known. */
+const AnalystNameGap = createContext("");
 export const AnalystNameGapProvider = AnalystNameGap.Provider;
 export const useAnalystNameGap = () => useContext(AnalystNameGap);
+export { ADMIN_SETS_NAME };
 
 /**
- * The sentence for a missing analyst name: on a local work-PC session (`/auth/me` says `local`) no
- * Admin can set one, so it says how to restart the service. If the session cannot be read the
- * Admin sentence stands (fail-open, logged): it is the wording for every signed-in session.
+ * The sentence for a missing analyst name, empty until `/auth/me` has answered so that no wrong
+ * sentence is drawn or announced meanwhile. On a local work-PC session (`local`) no Admin can set a
+ * name, so it says how to restart the service. If the session cannot be read (a refusal, a failed
+ * request) the Admin sentence stands (fail-open): it is the wording for every signed-in session,
+ * and the failure is logged with console.warn.
  */
 export function useAnalystNameGapSentence(missing: boolean) {
-  const [local, setLocal] = useState(false);
+  const [sentence, setSentence] = useState("");
   useEffect(() => {
     if (!missing) return;
     const abort = new AbortController();
+    const unreadable = (detail: unknown) => {
+      console.warn("Local work-PC mode could not be read; the Admin wording stands.", detail);
+      setSentence(ADMIN_SETS_NAME);
+    };
     readAccount(abort.signal).then(
       (account) => {
-        setLocal(account?.local === true);
+        if (account === null) unreadable("no account in the /auth/me answer");
+        else setSentence(account.local === true ? LOCAL_NAME_MISSING : ADMIN_SETS_NAME);
       },
       (failure: unknown) => {
-        if (!abort.signal.aborted)
-          console.warn("Local work-PC mode could not be read; the Admin wording stands.", failure);
+        if (!abort.signal.aborted) unreadable(failure);
       },
     );
     return () => {
       abort.abort();
     };
   }, [missing]);
-  return missing && local ? LOCAL_NAME_MISSING : ADMIN_SETS_NAME;
+  return missing ? sentence : "";
 }

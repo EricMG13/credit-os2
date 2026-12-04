@@ -428,9 +428,16 @@ describe("T08: run options, Submit failures and required periods", () => {
     expect(screen.queryByText(/^Optional\. You can continue/)).toBeNull();
     expect(screen.getByLabelText("Current period (required)")).not.toHaveAttribute("required");
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Current period is required for Earnings Update.");
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      "Current period is required for Earnings Update.",
+      "Prior period is required for Earnings Update.",
+    ]);
     expect(screen.getByLabelText("Current period (required)")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByLabelText("Prior period (required)")).toHaveAttribute(
       "aria-invalid",
       "true",
     );

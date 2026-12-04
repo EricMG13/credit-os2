@@ -98,6 +98,7 @@ import {
   withoutFields,
   cutoffAfterAsOf,
   AnalystNameGapProvider,
+  ADMIN_SETS_NAME,
   useAnalystNameGapSentence,
 } from "./start/fields";
 import { IntakePanels } from "./start/IntakePanels";
@@ -1069,7 +1070,7 @@ function IntakeForm({
       );
     }
     if (signIn && !isAnalystName(effectiveSubmittedBy))
-      throw new FieldProblem("submitted_by", analystNameGap);
+      throw new FieldProblem("submitted_by", analystNameGap || ADMIN_SETS_NAME);
     if (!signIn && !isAnalystName(submittedBy.trim()))
       throw new FieldProblem("submitted_by", ANALYST_NAME_RULE);
     const details = reviewContextDetails();

@@ -628,6 +628,8 @@ export function DocumentFields({
 
 /** The analyst-name slot of a signed-in profile with no name: a warning, announced, that Review run points at. */
 function AnalystNameGapNote() {
+  const sentence = useAnalystNameGap();
+  if (!sentence) return null;
   return (
     <p
       role="alert"
@@ -635,7 +637,7 @@ function AnalystNameGapNote() {
       data-field="submitted_by"
       className="text-small text-warning-text"
     >
-      {useAnalystNameGap()}
+      {sentence}
     </p>
   );
 }
