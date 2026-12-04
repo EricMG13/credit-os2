@@ -35,6 +35,7 @@ from __future__ import annotations
 import importlib
 import importlib.resources
 import io
+import itertools
 import json
 import logging
 import math
@@ -143,6 +144,7 @@ MODEL_LABEL_WIDTH = 38.0  # the Model's frozen label column
 MODEL_PERIOD_WIDTH = 11.0
 FIRST_BAND = 4
 LINE_POINTS = 12.0
+ROW_POINTS = 15.0  # RD26: the one height of every Snapshot row below the KPI strip: one figure line
 MAX_HEIGHT = 409.0
 CHARS_PER_UNIT = 1.15
 A3_PRINTABLE = (1154.6, 805.9)  # A3 landscape less 0.25 in margins, in points (CS-R14)
@@ -242,8 +244,7 @@ CAPITAL_HEADS = {"Principal": "Outstanding", "Facility rating": "Facility rating
 BRIDGE_TAG = "Tag"  # a narrow column ahead of the step names
 BRIDGE_COLUMNS = (BRIDGE_TAG, "Step", "Amount", "Reporting unit", "Classification")
 BRIDGE_NOT_DRAWN = ("Adjusted EBITDA",)
-STRIP_NAME_POINTS = 92  # a factor name written upward over its level
-THESIS_POINTS = 54  # the analyst writes the investment thesis here: five lines
+THESIS_ROWS = 4  # the analyst writes the investment thesis here: four standard rows (RD26)
 
 # A band is the stacks drawn side by side: each is (the stack's blocks, its width in grid columns).
 # A stack is one block name, or a tuple of cards drawn one under the other; a card is a block name
@@ -269,7 +270,7 @@ class _Layout:
     title: str
     note: str
     bands: tuple[Band, ...]
-    row_height: float = 15.0  # a row holding one line of text, in points
+    row_height: float = ROW_POINTS  # a row holding one line of text, in points
 
 
 LAYOUTS = (
@@ -397,7 +398,6 @@ _LOOKS = {
     "tile_value": _Look(_font(INK, bold=True, size=14), _fill(None), _BOX),
     "tile_gap": _Look(_font(GAP_INK, bold=True, size=14), _fill(None), _BOX),
     "tile_note": _Look(_font(QUIET, italic=True), _fill(None), _BOX),
-    "strip_name": _Look(_font(QUIET, bold=True), _fill(None), _rule("thin", HAIRLINE)),
     "strip_short": _Look(_font(QUIET), _fill(None), _rule("thin", HAIRLINE)),
     "note": _Look(_font(QUIET, italic=True), _fill(None), _styles.Border()),
     "title": _Look(_font(bold=True), _fill(None), _rule("thin", INK)),
@@ -431,10 +431,7 @@ _LEFT = _styles.Alignment(horizontal="left", vertical="top", wrap_text=True)
 _RIGHT = _styles.Alignment(horizontal="right", vertical="top", wrap_text=True)
 _CENTRE = _styles.Alignment(horizontal="center", vertical="center", wrap_text=True)
 _MIDDLE = _styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
-# a name or label too long for its one grid column shrinks to fit it instead of being cut
-_UP = _styles.Alignment(
-    horizontal="center", vertical="bottom", text_rotation=90, shrink_to_fit=True
-)
+# a label too long for its one grid column shrinks to fit it instead of being cut
 _SMALL = _styles.Alignment(horizontal="center", vertical="top", shrink_to_fit=True)
 # a look whose alignment is its own, not the figure/text/centred rule
 _ALIGNED = {
@@ -445,7 +442,6 @@ _ALIGNED = {
     UNIT: _styles.Alignment(horizontal="left", vertical="top", shrink_to_fit=True),
     "tile_gap": _styles.Alignment(horizontal="right", vertical="center", wrap_text=True),  # RD35a
     "tile_note": _LEFT,
-    "strip_name": _UP,
     "strip_short": _SMALL,
 }
 
@@ -547,6 +543,24 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
     return spec.text
 
 
+def _drawn_text(spec: _Put) -> str:
+    """The text a cell shows, for its estimated line count: a figure, a formula or an empty cell
+    is no text; a gap shows its face (RD23), never its reason."""
+    if spec.kind == FORMULA:
+        return ""
+    if spec.shown is not None:
+        return spec.shown
+    if spec.kind == snap.GAP:
+        if _is_gap_line_spec(spec):
+            return spec.text if spec.text == CHART_GAP else NOT_AVAILABLE
+        return fx.DASH
+    figure = snap.figure(spec.text) if spec.kind == RULE else None
+    if spec.item is not None:
+        figure = spec.item.figure
+    shown = _cell_value(spec, figure)
+    return shown if isinstance(shown, str) else ""
+
+
 def _block_tops(sources: Sequence[tuple[str, str, _Put]], names: Sequence[str]) -> list[int]:
     """The first row of each named Snapshot block, from the cells it drew, top to bottom. A block
     that drew no cell (the chart's room) has no top and is not a place to break."""
@@ -584,9 +598,13 @@ class _Page:
         self.book, self.ws, self.layout = book, ws, layout
         self.headers: Counter[str] = Counter()
         self.widths: dict[int, float] = {}  # a column wider than the layout's, by number
+        # RD26: from this row down (the Snapshot, below the KPI strip) every row keeps the standard
+        # height and a cell that needs more lines is merged over more standard rows
+        self.standard_from: int | None = None
 
-    def put(self, row: int, col: int, span: int, spec: _Put) -> str:
-        """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
+    def put(self, row: int, col: int, span: int, spec: _Put, rows: int = 1) -> str:
+        """Write `spec` at (row, col), merged over `span` grid columns and `rows` rows; return its
+        address."""
         item = spec.item
         if spec.kind == RULE:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
@@ -599,7 +617,7 @@ class _Page:
             face, reasons = self._gap_face(spec)
             value = face
         first = self.ws.cell(row=row, column=col)
-        self._paint(row, col, span, spec, isinstance(value, int | float))
+        self._paint(row, col, (span, rows), spec, isinstance(value, int | float))
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
@@ -616,6 +634,13 @@ class _Page:
         shown = spec.text if spec.shown is None else spec.shown
         shown = shown if face is None else face
         self._height(row, "" if spec.kind == FORMULA else shown, col, span)
+        self._trace(first, spec, reasons)
+        return str(first.coordinate)
+
+    def _trace(self, first: Any, spec: _Put, reasons: Sequence[str]) -> None:
+        """What a cell owes Sources: the text as written, the basis (also in the cell's comment,
+        after any note the cell already has) and its row."""
+        item = spec.item
         if item is not None and item.written is not None:
             self.book.add_written(item)
         notes = [r for r in reasons if not _leaks(r, self.book.snapshot.run_id)]
@@ -626,9 +651,38 @@ class _Page:
             ):
                 notes.insert(0, item.basis)
         if notes:
-            self._comment(first, "\n".join(notes))
+            held = [] if first.comment is None else [first.comment.text]
+            self._comment(first, "\n".join([*held, *notes]))
         self.book.add_source(self.layout.sheet, first.coordinate, spec)
-        return str(first.coordinate)
+
+    def lead_comment(self, row: int, col: int, text: str) -> None:
+        """Put `text` first in the comment of the cell at (row, col), ahead of any note it has."""
+        cell = self.ws.cell(row=row, column=col)
+        self._comment(cell, text if cell.comment is None else f"{text}\n{cell.comment.text}")
+
+    def also(self, row: int, col: int, spec: _Put) -> None:
+        """A passage drawn inside the cell at (row, col) (RD30): it keeps its own Sources row, as
+        written and basis, and draws nothing more."""
+        self._trace(self.ws.cell(row=row, column=col), spec, [])
+
+    def rows_for(self, row: int, placed: Iterable[tuple[int, int, _Put]]) -> int:
+        """RD26: how many standard rows the cells of one row of a card need, each `(column, span,
+        spec)`. The estimate: a line holds `width * CHARS_PER_UNIT` characters (the width of the
+        merge in grid columns, as `_height` judges it); n lines need `n * LINE_POINTS + 3` points
+        and a standard row has ROW_POINTS. A figure, a gap's dash or a row above the standard
+        rhythm needs one."""
+        if self.standard_from is None or row < self.standard_from:
+            return 1
+        need = 1
+        for col, span, spec in placed:
+            text = _drawn_text(spec)
+            width = sum(
+                self.widths.get(c, self.layout.column_width) for c in range(col, col + span)
+            )
+            lines = _lines(text, width * CHARS_PER_UNIT)
+            if lines > 1:
+                need = max(need, math.ceil((LINE_POINTS * lines + 3) / ROW_POINTS))
+        return need
 
     def _gap_face(self, spec: _Put) -> tuple[str, list[str]]:
         """RD23: a gap on the Snapshot or the Model shows `–`, or `Not available for this run.`
@@ -654,26 +708,29 @@ class _Page:
         about the cell's row (a unit, a basis, an instrument's terms)."""
         self.book.add_source(self.layout.sheet, self.ws.cell(row=row, column=col).coordinate, spec)
 
-    def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
+    def held(self, row: int, col: int, span: int, item: snap.SnapshotCell, rows: int = 1) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
         row."""
-        self.blank(row, col, span, LABEL)
+        self.blank(row, col, span, LABEL, rows)
         first = self.ws.cell(row=row, column=col)
         self.book.places[self.layout.sheet, item.block, item.row, item.column] = first.coordinate
 
-    def blank(self, row: int, col: int, span: int, look: str) -> None:
+    def blank(self, row: int, col: int, span: int, look: str, rows: int = 1) -> None:
         """A styled cell with nothing in it and no Sources row (a header corner)."""
-        self._paint(row, col, span, _Put("", "", "", LABEL, "", look), False)
+        self._paint(row, col, (span, rows), _Put("", "", "", LABEL, "", look), False)
 
-    def _paint(self, row: int, col: int, span: int, spec: _Put, number: bool) -> None:
-        """Style the `span` cells from (row, col), then merge them when more than one."""
-        self._style(row, col, span, spec, number)
-        if span > 1:
+    def _paint(self, row: int, col: int, size: tuple[int, int], spec: _Put, number: bool) -> None:
+        """Style the `size` (columns, rows) cells from (row, col), then merge them when more than
+        one."""
+        span, rows = size
+        self._style(row, col, size, spec, number)
+        if span > 1 or rows > 1:
             self.ws.merge_cells(
-                start_row=row, start_column=col, end_row=row, end_column=col + span - 1
+                start_row=row, start_column=col, end_row=row + rows - 1, end_column=col + span - 1
             )
 
-    def _style(self, row: int, col: int, span: int, spec: _Put, number: bool) -> None:
+    def _style(self, row: int, col: int, size: tuple[int, int], spec: _Put, number: bool) -> None:
+        span, rows = size
         if spec.look.startswith(MODEL_LOOK):
             look, align = _model_look(spec.look)
             if align is _RIGHT and not number and spec.kind != snap.GAP:
@@ -688,16 +745,19 @@ class _Page:
             align = _ALIGNED.get(spec.look) or (
                 _RIGHT if number else _CENTRE if spec.look in centred else _LEFT
             )
-        for offset in range(span):
-            cell = self.ws.cell(row=row, column=col + offset)
-            cell.font, cell.fill, cell.border, cell.alignment = (
-                look.font,
-                look.fill,
-                look.border,
-                align,
-            )
+        for down in range(rows):
+            for offset in range(span):
+                cell = self.ws.cell(row=row + down, column=col + offset)
+                cell.font, cell.fill, cell.border, cell.alignment = (
+                    look.font,
+                    look.fill,
+                    look.border,
+                    align,
+                )
 
     def _height(self, row: int, text: str, col: int, span: int) -> None:
+        if self.standard_from is not None and row >= self.standard_from:
+            return  # RD26: the row keeps the standard height; its cell spans more rows instead
         width = sum(self.widths.get(c, self.layout.column_width) for c in range(col, col + span))
         chars = width * CHARS_PER_UNIT
         lines = _lines(text, chars)
@@ -716,15 +776,16 @@ class _Page:
         current = self.ws.row_dimensions[row].height or self.layout.row_height
         self.ws.row_dimensions[row].height = max(current, points)
 
-    def tint(self, row: int, col: int, span: int, color: str) -> None:
-        """Fill `span` cells from (row, col): the selected column's accent tint."""
-        for offset in range(span):
-            self.ws.cell(row=row, column=col + offset).fill = _fill(color)
+    def tint(self, row: int, col: int, span: int, color: str, rows: int = 1) -> None:
+        """Fill `span` by `rows` cells from (row, col): the selected column's accent tint."""
+        for down in range(rows):
+            for offset in range(span):
+                self.ws.cell(row=row + down, column=col + offset).fill = _fill(color)
 
-    def restyle(self, row: int, col: int, span: int, style: str) -> None:
+    def restyle(self, row: int, col: int, span: int, style: str, rows: int = 1) -> None:
         """A template row's look over `span` cells: subtotals bold, ratios italic, memos grey."""
-        for offset in range(span):
-            cell = self.ws.cell(row=row, column=col + offset)
+        for offset, down in itertools.product(range(span), range(rows)):
+            cell = self.ws.cell(row=row + down, column=col + offset)
             font = cell.font
             ink = (
                 font.color.rgb[-6:]
@@ -871,8 +932,10 @@ def _title(page: _Page, frame: _Frame, name: str) -> int:
 
 
 def _gap_line(page: _Page, frame: _Frame, cell: snap.SnapshotCell) -> int:
-    page.put(frame.top, frame.left, frame.width, _as_put(cell))
-    return frame.top + 1
+    spec = _as_put(cell)
+    down = page.rows_for(frame.top, [(frame.left, frame.width, spec)])
+    page.put(frame.top, frame.left, frame.width, spec, down)
+    return frame.top + down
 
 
 def _is_gap_line(cells: Sequence[snap.SnapshotCell]) -> bool:
@@ -972,47 +1035,73 @@ def _block_of(part: _Part) -> str:
     return next(c.block for _, cells in part.table.rows for c in cells if c is not None)
 
 
+def _part_label(page: _Page, block: str, label: str) -> _Put:
+    """The row-name cell of a labelled part."""
+    caption = (
+        EQUITY_CAPTIONS.get(label, label)
+        if block == fx.EQUITY
+        else fx.RULE_CAPTIONS.get((block, label), label)
+    )
+    caption = page.book.labels.get((block, label), caption)  # a mirrored row's RC2b unit
+    own = PEER if _is_instrument_row(block, label) else LABEL
+    return _Put(block, label, "Row label", LABEL, caption, own)
+
+
+def _part_row(
+    page: _Page,
+    frame: _Frame,
+    part: _Part,
+    spans: list[int],
+    at: tuple[int, str, list[snap.SnapshotCell | None]],
+) -> int:
+    """One row of a part, standing on as many standard rows as its text needs (RD26); the next
+    free row."""
+    row, label, cells = at
+    block = _block_of(part)
+    mirrored = page.layout.sheet == SNAPSHOT and block in MIRRORED_BLOCKS
+    offset = 1 if part.labelled else 0
+    label_spec = _part_label(page, block, label)
+    placed: list[tuple[int, int, _Put]] = [(frame.left, spans[0], label_spec)] if offset else []
+    col = frame.left + (spans[0] if offset else 0)
+    for i, span in zip(part.indexes, spans[offset:], strict=True):
+        if (cell := cells[i]) is not None and cell.kind != snap.BLANK:
+            placed.append((col, span, _as_put(cell)))
+        col += span
+    down = page.rows_for(row, placed)
+    if any(c.kind == snap.ANALYST and c.block == "Investment thesis" for c in cells if c):
+        down = max(down, THESIS_ROWS)
+    col = frame.left
+    if offset:
+        page.put(row, col, spans[0], label_spec, down)
+        col += spans[0]
+    for i, span in zip(part.indexes, spans[offset:], strict=True):
+        cell = cells[i]
+        if cell is None:
+            page.blank(row, col, span, LABEL, down)
+        elif cell.kind == snap.BLANK:
+            page.held(row, col, span, cell, down)
+        else:
+            page.put(row, col, span, _as_put(cell), down)
+        if mirrored and part.table.columns[i].startswith("LTM"):
+            page.tint(row, col, span, BLUE_TINT, down)
+        col += span
+    if mirrored and (style := page.book.styles.get((block, label))) is not None:
+        page.restyle(row, frame.left, frame.width, style, down)
+    return row + down
+
+
 def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
     if spans is None:
         spans = _spans(_part_weights(part), frame.width)
     row = frame.top
-    block = _block_of(part)
-    mirrored = page.layout.sheet == SNAPSHOT and block in MIRRORED_BLOCKS
+    mirrored = page.layout.sheet == SNAPSHOT and _block_of(part) in MIRRORED_BLOCKS
     if part.header:
         _part_header(page, frame, part, spans)
         if mirrored:
             _tint_selected(page, frame, part, spans, row)
         row += 1
     for label, cells in part.table.rows:
-        col, offset = frame.left, 0
-        if part.labelled:
-            block = _block_of(part)
-            caption = (
-                EQUITY_CAPTIONS.get(label, label)
-                if block == fx.EQUITY
-                else fx.RULE_CAPTIONS.get((block, label), label)
-            )
-            caption = page.book.labels.get((block, label), caption)  # a mirrored row's RC2b unit
-            own = PEER if _is_instrument_row(block, label) else LABEL
-            spec = _Put(block, label, "Row label", LABEL, caption, own)
-            page.put(row, col, spans[0], spec)
-            col, offset = col + spans[0], 1
-        for i, span in zip(part.indexes, spans[offset:], strict=True):
-            cell = cells[i]
-            if cell is None:
-                page.blank(row, col, span, LABEL)
-            elif cell.kind == snap.BLANK:
-                page.held(row, col, span, cell)
-            else:
-                page.put(row, col, span, _as_put(cell))
-                if cell.kind == snap.ANALYST and cell.block == "Investment thesis":
-                    page.height_for(row, THESIS_POINTS)
-            if mirrored and part.table.columns[i].startswith("LTM"):
-                page.tint(row, col, span, BLUE_TINT)
-            col += span
-        if mirrored and (style := page.book.styles.get((block, label))) is not None:
-            page.restyle(row, frame.left, frame.width, style)
-        row += 1
+        row = _part_row(page, frame, part, spans, (row, label, cells))
     return row
 
 
@@ -1039,29 +1128,27 @@ def _tables(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> i
 
 
 def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> int:
-    """The heat strip (CS-R10): one column per factor, its name over its level, the 3-colour scale
-    on the levels, the fixed short label under each and the row's basis in the level's comment."""
+    """The heat strip (CS-R10, RD25): one column per factor, its level, the 3-colour scale on the
+    levels and the fixed short label under each. The full factor name is not drawn: it leads the
+    level's comment, ahead of the row's basis."""
     row = frame.top
     for chunk in _chunks(len(cells), frame.width):
         for position, i in enumerate(chunk):
             cell = cells[i]
             col = frame.left + position
-            name = _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "strip_name")
-            page.put(row, col, 1, name)
-            page.put(row + 1, col, 1, _as_put(cell))
+            page.put(row, col, 1, _as_put(cell))
+            page.lead_comment(row, col, cell.row)
             short = tpl.SCORECARD_SHORT_LABELS.get(cell.row, cell.row)
             page.put(
-                row + 2,
+                row + 1,
                 col,
                 1,
                 _Put(cell.block, cell.row, "Short label", LABEL, short, "strip_short"),
             )
-        page.height_for(row, STRIP_NAME_POINTS)
-        page.height_for(row + 2, 22)
         last = frame.left + len(chunk) - 1
         first, end = (_utils.get_column_letter(n) for n in (frame.left, last))
-        page.ws.conditional_formatting.add(f"{first}{row + 1}:{end}{row + 1}", _heat())
-        row += 3
+        page.ws.conditional_formatting.add(f"{first}{row}:{end}{row}", _heat())
+        row += 2
     return row
 
 
@@ -1098,7 +1185,7 @@ def _facing(page: _Page, frame: _Frame, sides: tuple[list[Row], list[Row]]) -> i
         replace(frame, width=half),
         replace(frame, left=frame.left + half, width=frame.width - half),
     )
-    top = frame.top
+    top, end = frame.top, frame.top + 1
     for (stem, glyph, heading), side, own in zip(GLYPHS, sides, frames, strict=True):
         page.put(
             top,
@@ -1106,19 +1193,24 @@ def _facing(page: _Page, frame: _Frame, sides: tuple[list[Row], list[Row]]) -> i
             own.width,
             _Put(STRENGTHS, f"({stem} heading)", "Heading", LABEL, heading, "header"),
         )
-        _side(page, replace(own, top=top + 1), side, glyph)
-    return top + 1 + max(len(s) for s in sides)
+        end = max(end, _side(page, replace(own, top=top + 1), side, glyph))
+    return end
 
 
-def _side(page: _Page, frame: _Frame, rows: list[Row], glyph: str) -> None:
+def _side(page: _Page, frame: _Frame, rows: list[Row], glyph: str) -> int:
     spans = _spans([1, 3], frame.width - 1)
-    for k, (label, cells) in enumerate(rows):
-        row, col = frame.top + k, frame.left
-        page.put(row, col, 1, _Put(STRENGTHS, label, "Glyph", LABEL, glyph, LABEL))
-        col += 1
+    row = frame.top
+    for label, cells in rows:
+        col, placed = frame.left + 1, []
         for cell, span in zip(cells, spans, strict=True):
-            page.put(row, col, span, _as_put(cell))
+            placed.append((col, span, _as_put(cell)))
             col += span
+        down = page.rows_for(row, placed)
+        page.put(row, frame.left, 1, _Put(STRENGTHS, label, "Glyph", LABEL, glyph, LABEL), down)
+        for col, span, spec in placed:
+            page.put(row, col, span, spec, down)
+        row += down
+    return row
 
 
 def _body(page: _Page, inner: _Frame, block: snap.Block) -> int:
@@ -1245,20 +1337,32 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
     _grid_header(page, frame, table, spans)
     row = frame.top + 1
     for item in rows:
+        placed, col = [], frame.left
+        for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
+            cell = item.cells.get(column)
+            if cell is None and i == 0 and item.caption is not None:
+                own = PEER if _is_instrument_row(block, item.name) else LABEL
+                placed.append(
+                    (col, span, _Put(block, item.name, "Row label", LABEL, item.caption, own))
+                )
+            elif cell is not None and cell.kind != snap.BLANK:
+                placed.append((col, span, _as_put(cell)))
+            col += span
+        down = page.rows_for(row, placed)  # RD26: the standard rows this row stands on
         col = frame.left
         for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
             cell = item.cells.get(column)
             if cell is None and i == 0 and item.caption is not None:
                 own = PEER if _is_instrument_row(block, item.name) else LABEL
                 label = _Put(block, item.name, "Row label", LABEL, item.caption, own)
-                page.put(row, col, span, label)
+                page.put(row, col, span, label, down)
             elif cell is None:
                 units = i == 0 and any((c.block, c.column) in UNIT_COLUMNS for c in item.kept)
-                page.blank(row, col, span, UNIT if units else LABEL)  # RD24: its unit is listed
+                page.blank(row, col, span, UNIT if units else LABEL, down)  # RD24: unit is listed
             elif cell.kind == snap.BLANK:
-                page.held(row, col, span, cell)
+                page.held(row, col, span, cell, down)
             else:
-                page.put(row, col, span, _as_put(cell))
+                page.put(row, col, span, _as_put(cell), down)
                 if i == 0 and item.tagged:
                     page.listed(
                         row, col, _Put(block, item.name, "Row label", LABEL, item.name, LABEL)
@@ -1266,7 +1370,7 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
             col += span
         for cell in item.kept:
             _kept(page, row, frame.left, cell)
-        row += 1
+        row += down
     return row
 
 
@@ -1370,7 +1474,13 @@ def _ratings(page: _Page, frame: _Frame, block: snap.Block) -> int:
 
 def _tiles(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     """The KPI strip (CS-1, CS-10): one tile per column of the Value row, its name over its figure
-    and, where it has one, its second line."""
+    and, where it has one, its second line. Every row below it keeps the standard height (RD26)."""
+    end = _tiles_drawn(page, frame, blocks)
+    page.standard_from = end
+    return end
+
+
+def _tiles_drawn(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     block = blocks[0]
     rows = dict(_by_row(block.cells))
     values = rows.get("Value")
@@ -1570,8 +1680,36 @@ def _chart(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
     return top + CHART_ROWS
 
 
+def _history(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
+    """Historical performance (RD30): one merged cell holding the module-written passages exactly,
+    the bottom lines first, then the key findings, one passage to a line and no row heads. Each
+    passage keeps its own Sources row at the cell. A block that is a gap line, or holds a cell
+    that is not copied or analyst text, is drawn as an ordinary card."""
+    block = blocks[0]
+    rows = _by_row(block.cells)
+    plain = all(
+        len(cells) == 1 and cells[0].kind in (snap.COPIED, snap.ANALYST) for _, cells in rows
+    )
+    if _is_gap_line(block.cells) or not plain or not rows:
+        return _render(page, frame, block)
+    ordered = sorted(
+        rows, key=lambda r: r[0].startswith("Key findings")
+    )  # stable: bottom lines first
+    cells = [cells[0] for _, cells in ordered]
+    top = _title(page, frame, block.name)
+    specs = [_as_put(c) for c in cells]
+    joined = "\n".join(spec.text for spec in specs if spec.text)
+    shown = replace(specs[0], shown=joined) if joined else specs[0]
+    down = page.rows_for(top, [(frame.left, frame.width, shown)])
+    page.put(top, frame.left, frame.width, shown, down)
+    for spec in specs[1:]:
+        page.also(top, frame.left, spec)
+    return top + down
+
+
 _CARDS = {
     CHART_BLOCK: _chart,
+    "Historical performance": _history,
     HEADER_BLOCK: _profile,
     fx.KEY_FIGURES: _tiles,
     "Transaction summary": _transaction,
@@ -5023,7 +5161,9 @@ class _Book:
             cell.value = self.formula_text[sheet, address] = fx.resolve(formula, where)
             if sheet in READER_SHEETS and (formula.mirror is not None or formula.number_format):
                 _set_horizontal(cell, "right")  # RD21: a figure is right-aligned
-            if formula.mirror is not None and spec.look not in ("tile_value", UNIT):
+            if formula.mirror is not None and spec.look == "tile_value":
+                self._mirror_tile_gap(cell, formula.mirror, where)
+            elif formula.mirror is not None and spec.look != UNIT:
                 self._mirror_style(cell, formula.mirror, where, styles)
             if (sheet, spec.block, spec.column) == (SNAPSHOT, fx.RECOMMENDATION, "Recommendation"):
                 cell.fill = _fill(BLUE_TINT)  # RD27: the recommendation tiles' tint
@@ -5044,6 +5184,14 @@ class _Book:
                 if (s, p.block, p.column, p.kind) == (sheet, block, column, FORMULA)
             ]
             self._chips(sheet, where_chips)
+
+    def _mirror_tile_gap(self, cell: Any, target: fx.At, where: Mapping[Any, str]) -> None:
+        """RD38(a): a KPI tile that mirrors a Model gap is a gap tile: gap ink, its bold 14 and
+        right alignment kept. A tile that mirrors a figure keeps its own look."""
+        source, there = fx.place(target, where)
+        if self.workbook[source][there].value == fx.DASH:
+            font = cell.font
+            cell.font = _font(GAP_INK, bold=bool(font.bold), size=int(font.size))
 
     def _mirror_style(
         self, cell: Any, target: fx.At, where: Mapping[Any, str], styles: Mapping[str, Any]
