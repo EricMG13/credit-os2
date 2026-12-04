@@ -7,61 +7,37 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OutputEntry } from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 import { buildCalendar, Calendar } from "./Calendar";
+import { bottomLine, entry, section, table } from "./overview/rows.fixture";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-function handoff(bottomLine: string, state?: OutputEntry["output"]["state"]): OutputEntry {
-  return {
-    selected: true,
-    output: {
-      module: "CP-2D",
-      id: "CP-2D-1",
-      label: "CP-2D",
-      href: "",
-      sha256: "2".repeat(64),
-      events: [{ table: 20, lane: "Financing" }],
-      ...(state ? { state } : {}),
-    },
-    sections: [
+function handoff(words: string, state?: OutputEntry["output"]["state"]): OutputEntry {
+  const events = table(20, [...EVENT_HEADERS], [DUE]);
+  const base = entry(
+    "CP-2D",
+    [],
+    [
       { heading: "Findings", level: 2, line: 1, blocks: [] },
-      {
-        heading: "Bottom line",
-        level: 3,
-        line: 3,
-        blocks: [{ type: "text", line: 4, end: 4, text: bottomLine }],
-      },
-      {
-        heading: "Events: Financing",
-        level: 3,
-        line: 18,
-        blocks: [
-          {
-            type: "table",
-            line: 20,
-            headers: EVENT_HEADERS,
-            rows: [
-              {
-                line: 22,
-                cells: [
-                  "2027-06-30",
-                  "day",
-                  "2026-09-30",
-                  "Notes due",
-                  'Scheduled — "due June 2027"',
-                  "Synthetic source",
-                  "Wall",
-                ],
-              },
-            ],
-          },
-        ],
-      },
+      bottomLine(words),
+      section("Events: Financing", 18, events),
     ],
-  };
+  );
+  const output = { ...base.output, events: [{ table: 20, lane: "Financing" }] };
+  return { ...base, output: state ? { ...output, state } : output };
 }
+
+const DUE = [
+  "2027-06-30",
+  "day",
+  "2026-09-30",
+  "Notes due",
+  'Scheduled — "due June 2027"',
+  "Synthetic source",
+  "Wall",
+];
 
 describe("F-WRP2-072", () => {
   it.each([
