@@ -1124,13 +1124,7 @@ describe("F8: a double submit saves one screen", () => {
     fireEvent.click(button);
     return button as HTMLButtonElement;
   };
-
-  it("sends one request while pending, disables the button, then adds one chip", async () => {
-    const held = holdSave();
-    render(<Coverage />);
-    const button = await submitTwice();
-    expect(held.posts).toHaveLength(1);
-    expect(button.disabled).toBe(true);
+  const settleSaved = async (held: ReturnType<typeof holdSave>) => {
     await act(async () => {
       held.settle(
         new Response(JSON.stringify({ id: "s1", owner: "u", ...(held.posts[0] as object) }), {
@@ -1142,6 +1136,15 @@ describe("F8: a double submit saves one screen", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Watch")).toHaveLength(1);
     });
+  };
+
+  it("sends one request while pending, disables the button, then adds one chip", async () => {
+    const held = holdSave();
+    render(<Coverage />);
+    const button = await submitTwice();
+    expect(held.posts).toHaveLength(1);
+    expect(button.disabled).toBe(true);
+    await settleSaved(held);
     expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("");
   });
 
@@ -1152,17 +1155,7 @@ describe("F8: a double submit saves one screen", () => {
     fireEvent.change(screen.getByLabelText("Name for this screen"), {
       target: { value: "Watch 2" },
     });
-    await act(async () => {
-      held.settle(
-        new Response(JSON.stringify({ id: "s1", owner: "u", ...(held.posts[0] as object) }), {
-          status: 200,
-        }),
-      );
-      await Promise.resolve();
-    });
-    await waitFor(() => {
-      expect(screen.getAllByText("Watch")).toHaveLength(1);
-    });
+    await settleSaved(held);
     expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch 2");
   });
 
