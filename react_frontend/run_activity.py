@@ -272,19 +272,25 @@ def _texts_are_strings(record: runs.Record) -> bool:
 
 
 def _active_resumes(records: Sequence[runs.Record]) -> dict[str, str]:
-    """Map stopped run ID -> active (queued/running) resumed run ID."""
-    return {
-        item.resumed_from: item.id
+    """Map stopped run ID -> the active (queued/running) resumed run of its resume chain."""
+    chains = runs.resume_chains(records)
+    active = {
+        chains[item.id]: item.id
         for item in records
         if item.resumed_from and item.status in ("queued", "running")
+    }
+    return {
+        item.id: active[chains[item.id]]
+        for item in records
+        if item.status in runs.RESUMABLE_STATUSES and chains[item.id] in active
     }
 
 
 def _finished_resumes(records: Sequence[runs.Record]) -> frozenset[str]:
-    """Return stopped run IDs that already have a finished resumed child run."""
-    return frozenset(
-        item.resumed_from for item in records if item.resumed_from and item.status == "finished"
-    )
+    """Return the run IDs whose resume chain holds a finished resumed run."""
+    chains = runs.resume_chains(records)
+    done = {chains[item.id] for item in records if item.resumed_from and item.status == "finished"}
+    return frozenset(item.id for item in records if chains[item.id] in done)
 
 
 def _resume_fields_for_live(record: runs.Record) -> dict[str, Any]:
