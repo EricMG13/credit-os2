@@ -406,9 +406,11 @@ class MarketSheet:
 
 @dataclass(frozen=True)
 class MarketGap:
-    """The run's sources are not read (the workflow pin did not verify): why, logged."""
+    """No market data sheet is read: why, logged. `refused`, when a supplied sheet's header was
+    refused, is what the gap says of it; `reason` then names each file, for Sources."""
 
     reason: str
+    refused: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1180,6 +1182,8 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Every sheet row of the run's RV worksheet that names the issuer (names compared ignoring
     case and spaces), nine columns as entered. No prices, moves or ratings."""
     sheets = run.run.market
+    if isinstance(sheets, MarketGap) and sheets.refused:
+        return [mk.gap("Gap", "Text", sheets.refused, sheets.reason)]
     if isinstance(sheets, MarketGap) or not sheets:
         return [mk.gap("Gap", "Text", NO_MARKET)]
     matched = run.matched()
@@ -2650,22 +2654,35 @@ def _market_sheets(
     whose first non-empty row has `FIGI`, `Bloomberg ID` (or `Bloomberg`) and `Company` or
     `Borrower Name` headers.
     A source that cannot be read as a sheet is skipped with a logged reason (the documented
-    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet."""
+    fail-open: a PDF or a text file is a source too); a pin that did not verify gives no sheet.
+    With no sheet read, one refused for a repeated column is a gap that says so."""
     if isinstance(sources, str):
         reason = f"{sources}, so the sources it pins are not trusted"
         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
         return MarketGap(reason)
     found = []
+    refused: list[tuple[str, str]] = []  # (the file or its worksheet, why)
     for name, pin in sources.items():
-        sheet = None if name == "context" else _market_source(folder, name, pin)
+        sheet = None if name == "context" else _market_source(folder, name, pin, refused)
         if sheet is not None:
             found.append(sheet)
-    if not found and (gap := _failed_rv_gap(folder)) is not None:
-        return gap
-    return tuple(found)
+    if found:
+        return tuple(found)
+    failed = _failed_rv_gap(folder)
+    return _refused_gap(refused, failed) if refused else failed or ()
 
 
-def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
+def _refused_gap(refused: Sequence[tuple[str, str]], failed: MarketGap | None) -> MarketGap:
+    why = "; ".join(dict.fromkeys(reason for _, reason in refused))
+    named = [f"{where}: {reason}" for where, reason in refused]
+    if failed is not None:
+        named.append(failed.reason)
+    return MarketGap("; ".join(named), f"market data sheet supplied and not read: {why}")
+
+
+def _market_source(
+    folder: Path, name: str, pin: object, refused: list[tuple[str, str]]
+) -> MarketSheet | None:
     digest = pin.get("sha256") if isinstance(pin, dict) else None
     if not isinstance(digest, str) or not _SHA.match(digest):
         _LOG.warning("credit snapshot: source %s is skipped: its pin is malformed", name)
@@ -2678,7 +2695,12 @@ def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
     try:
-        with pe.reading():  # this workbook is parsed once, then released before the next source
+        # This workbook is parsed once, then released before the next source.
+        with pe.reading(cached_formulas=True):
+            for tab, why in _refused_headers(raw):
+                where = file if tab is None else f"{file} [worksheet {tab}]"
+                _LOG.warning("credit snapshot: RV sheet is not read: %s: %s", where, why)
+                refused.append((where, why))
             for tab, rows in _source_rows(raw):
                 sheet = market_sheet(file, digest, rows, tab=tab)
                 if sheet is not None:
@@ -2693,6 +2715,20 @@ def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
 
 
 Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
+
+
+def _refused_headers(raw: bytes) -> list[tuple[str | None, str]]:
+    """The source's sheets refused for a repeated RV column, as (worksheet title, None for a CSV;
+    why). The sheets looked at are those `_source_rows` tests: each worksheet's, or the CSV's,
+    first row with text."""
+    heads: list[tuple[str | None, Sequence[pe.Cell]]]
+    if raw.startswith(b"PK\x03\x04"):
+        heads = [(name, cells) for name, _, cells in srv.first_rows(raw)]
+    else:
+        text = decode_csv_text(raw).removeprefix("\ufeff")
+        rows = ([pe.Cell(cell) for cell in row] for row in csv.reader(io.StringIO(text)))
+        heads = [(None, next(filter(_filled, rows), []))]
+    return [(tab, why) for tab, cells in heads if (why := srv.repeat_refusal(cells)) is not None]
 
 
 def _filled(cells: Sequence[pe.Cell]) -> bool:

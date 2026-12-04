@@ -199,6 +199,7 @@ class SectorRvCheck:
     snapshots: Mapping[str, bytes] = field(default_factory=lambda: MappingProxyType({}))
     case_kind: str = ""
     refresh_configured: bool = False
+    refused: tuple[str, ...] = ()  # the inspection's sheets not read; not in the receipt
 
 
 NOT_APPLICABLE = SectorRvCheck(
@@ -225,9 +226,10 @@ class SectorRvInspection:
     workbooks: tuple[InspectedWorkbook, ...]
     case_kind: str
     refresh_configured: bool
+    refused: tuple[str, ...] = ()  # "<file> [worksheet <tab>]: <why>" per sheet not read
 
     def as_check(self) -> SectorRvCheck:
-        if not self.workbooks:
+        if not self.workbooks and not self.refused:
             return NOT_APPLICABLE
         receipts = tuple(
             RefreshReceipt(
@@ -248,6 +250,7 @@ class SectorRvInspection:
             snapshots=MappingProxyType({}),
             case_kind=self.case_kind,
             refresh_configured=self.refresh_configured,
+            refused=self.refused,
         )
 
 
@@ -444,29 +447,48 @@ def _validate_xlsx_bounds(raw: bytes) -> None:
         raise _OverLimit(f"workbook exceeds {MAX_ZIP_MEMBERS:,} ZIP members")
 
 
-def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
-    """Index RV columns, or return None for missing required or repeated recognized headers."""
+def _column_hits(head: Sequence[pe.Cell]) -> dict[str, list[int]]:
+    """Each RV column's positions in a header row."""
     heads = [_fold(cell.text) for cell in head]
-    index: dict[str, int] = {}
+    hits: dict[str, list[int]] = {}
     for column in MARKET_COLUMNS:
         forms = BLOOMBERG_HEADERS if column in BLOOMBERG_HEADERS else (column,)
         folded = {_fold(form) for form in forms}
-        hits = [i for i, name in enumerate(heads) if name in folded]
-        if len(hits) > 1:
-            return None
-        if hits:
-            index[column] = hits[0]
-    if (
-        not {"FIGI", "Bloomberg ID"} <= index.keys()
-        or not {"Company", "Borrower Name"} & index.keys()
-    ):
+        hits[column] = [i for i, name in enumerate(heads) if name in folded]
+    return hits
+
+
+def _holds_required(hits: Mapping[str, list[int]]) -> bool:
+    named = hits["Company"] or hits["Borrower Name"]
+    return bool(hits["FIGI"] and hits["Bloomberg ID"] and named)
+
+
+def market_index(head: Sequence[pe.Cell]) -> dict[str, int] | None:
+    """Index RV columns, or return None for missing required or repeated recognized headers."""
+    hits = _column_hits(head)
+    if any(len(found) > 1 for found in hits.values()) or not _holds_required(hits):
         return None
-    return index
+    return {column: found[0] for column, found in hits.items() if found}
 
 
-def _rv_header_rows(raw: bytes) -> dict[str, int]:
-    """Map RV sheet title -> 1-based header row number."""
-    found: dict[str, int] = {}
+def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
+    """Why a header holding every required RV column is refused: each column it repeats, with the
+    cells as headed. None for a header that is read, and for one lacking a required column, which
+    is not told apart from a sheet that is no RV sheet."""
+    hits = _column_hits(head)
+    if not _holds_required(hits):
+        return None
+    repeated = [
+        f"{column} (headed {', '.join(' '.join(head[i].text.split()) for i in found)})"
+        for column, found in hits.items()
+        if len(found) > 1
+    ]
+    return f"its header row repeats {'; '.join(repeated)}" if repeated else None
+
+
+def first_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
+    """Each sheet's first non-empty row: sheet title, 1-based row number, cells."""
+    found: list[tuple[str, int, Sequence[pe.Cell]]] = []
     with pe.reading(cached_formulas=True):
         for name in pe.workbook_sheets(raw):
             rows = pe.sheet_rows(raw, name, exact=True)
@@ -476,8 +498,25 @@ def _rv_header_rows(raw: bytes) -> dict[str, int]:
                 ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
                 None,
             )
-            if first is not None and market_index(first[1]) is not None:
-                found[name] = first[0]
+            if first is not None:
+                found.append((name, *first))
+    return found
+
+
+def _rv_header_rows(raw: bytes) -> dict[str, int]:
+    """Map RV sheet title -> 1-based header row number."""
+    return {name: num for name, num, cells in first_rows(raw) if market_index(cells) is not None}
+
+
+def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
+    """The workbook's sheets refused for a repeated RV column, each named with why, and logged."""
+    found = [
+        f"{source_name} [worksheet {name}]: {why}"
+        for name, _, cells in first_rows(raw)
+        if (why := repeat_refusal(cells)) is not None
+    ]
+    for said in found:
+        _LOG.warning("sector rv: sheet not read as a Sector RV sheet: %s", said)
     return found
 
 
@@ -596,13 +635,16 @@ def inspect_sources(
 ) -> SectorRvInspection:
     """Pure offline inspection of `.xlsx` sources (bounded; zero disk writes or subprocesses)."""
     books: list[InspectedWorkbook] = []
+    refused: list[str] = []
     for name in sorted(files):
         if not name.lower().endswith(".xlsx"):
             continue
         raw = files[name]
         _validate_xlsx_bounds(raw)
         extraction = xlsx_content(raw)
-        rv_headers = _rv_header_rows(raw)
+        with pe.reading(cached_formulas=True):  # one parse for both looks at the headers
+            refused += _refused_sheets(name, raw)
+            rv_headers = _rv_header_rows(raw)
         if not rv_headers:
             continue
         formula_cells = _bloomberg_formula_cells(extraction)
@@ -623,6 +665,7 @@ def inspect_sources(
         workbooks=tuple(books),
         case_kind=case_kind,
         refresh_configured=refresh_configured,
+        refused=tuple(refused),
     )
 
 
@@ -839,7 +882,7 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
     configured = not is_unconfigured(active_refresher)
     inspection = inspect_sources(files, case_kind=case_kind, refresh_configured=configured)
     if not inspection.workbooks:
-        return NOT_APPLICABLE
+        return inspection.as_check()
     receipts: list[RefreshReceipt] = []
     snapshots: dict[str, bytes] = {}
     for book in inspection.workbooks:
@@ -870,6 +913,7 @@ def prepare_sources(  # noqa: PLR0913 - explicit run metadata and test clock inj
         snapshots=MappingProxyType(snapshots),
         case_kind=case_kind,
         refresh_configured=configured,
+        refused=inspection.refused,
     )
 
 
@@ -937,9 +981,7 @@ def instructions(check: SectorRvCheck, module: str) -> str:
 
 
 def readiness_lines(check: SectorRvCheck) -> tuple[str, ...]:
-    if not check.workbooks:
-        return ()
-    lines: list[str] = []
+    lines = [f"SectorRV: not read as a Sector RV sheet: {said}" for said in check.refused]
     for item in check.workbooks:
         if item.status == "refreshed":
             obs = ", ".join(item.observation_dates) if item.observation_dates else "none stated"

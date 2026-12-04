@@ -21,7 +21,7 @@ from test_sector_rv_refresh import _context_file
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import rv_book
 from deploy_workflow import sector_rv_refresh as srv
-from deploy_workflow.owners.cpos_launch import _readiness, prepare
+from deploy_workflow.owners.cpos_launch import _readiness, _resume_sector_rv, prepare
 
 HEADERS = ("Bloomberg ID", "Bloomberg")
 
@@ -154,3 +154,13 @@ def test_the_inspection_states_nothing_for_a_workbook_that_is_no_rv_sheet(tmp_pa
     )
     assert found.as_check() == srv.NOT_APPLICABLE
     assert srv.readiness_lines(found.as_check()) == ()
+
+
+def test_a_refresh_launch_and_a_resume_carry_the_refused_sheet(tmp_path: Path) -> None:
+    book = _desk_book(tmp_path, *HEADERS)
+    files = {book.name: book.read_bytes()}
+    inspection = srv.inspect_sources(files, case_kind="private", refresh_configured=False)
+    refreshed = srv.prepare_sources(files, run_id="r", as_of="2025-03-31", case_kind="private")
+    resumed = _resume_sector_rv(tmp_path, inspection, refresh_rv=True)
+    assert refreshed.refused == resumed.refused == (f"rv.xlsx [worksheet Chemicals]: {REPEATED}",)
+    assert refreshed.workbooks == resumed.workbooks == ()
