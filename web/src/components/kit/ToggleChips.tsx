@@ -6,7 +6,7 @@ const CHIP =
   "inline-flex min-h-8 cursor-pointer items-center rounded-ds-xs border px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
 const ON = "border-border-container bg-surface-selected text-text-primary";
 const OFF = "border-border-hairline bg-surface-card text-text-secondary";
-const DISABLED = "gap-hatch cursor-not-allowed border-border-hairline text-text-tertiary";
+const DISABLED = "gap-hatch cursor-not-allowed border-border-hairline text-text-disabled";
 
 export interface ToggleChipsProps<T extends string> {
   /** The group's accessible name, e.g. "Case". */
@@ -25,8 +25,9 @@ export function ToggleChips<T extends string>({
 }: ToggleChipsProps<T>): ReactElement | null {
   const group = useRef<HTMLDivElement>(null);
   if (options.length === 0) return null;
-  // The tab stop is the selected chip, or the first when the value is not among the options.
-  const stop = options.some((option) => option.value === value)
+  // The tab stop is the selected chip, or the first enabled chip when the value is not an enabled option.
+  // A disabled chip is never the tab stop.
+  const stop = options.some((option) => option.value === value && !option.disabled)
     ? value
     : options.find((option) => !option.disabled)?.value;
 

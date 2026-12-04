@@ -6,7 +6,13 @@ afterEach(cleanup);
 
 const CASES = [
   { name: "Base", rawGroup: "Base", hatched: false },
-  { name: "Upside", rawGroup: "Upside", hatched: true, absent: "not in this run" },
+  {
+    name: "Upside",
+    rawGroup: "Upside",
+    hatched: true,
+    absent: "not in this run",
+    mode: "missing" as const,
+  },
   { name: "Downside", rawGroup: "Downside", hatched: false },
 ];
 

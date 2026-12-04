@@ -69,10 +69,11 @@ export function ForecastCaseSwitch({
         onChange={onSelect}
         // A chip is text only: it carries the case's unique name, and a hatched case also its
         // absence reason, so the marker is words, not a glyph.
-        options={cases.map(({ key, name, hatched, absent }) => ({
+        options={cases.map(({ key, name, hatched, absent, mode }) => ({
           value: key ?? name,
           label: hatched ? `${name}: ${absent ?? ""}` : name,
-          disabled: hatched,
+          // Only a case the model lacks is disabled; a held case with no leverage figure is not.
+          disabled: mode === "missing",
         }))}
       />
     </div>
