@@ -646,6 +646,9 @@ export function contextFormValues(forms: Forms, context: Context) {
 /** The refusal of a draft the service lost: the files fetched from the SEC went with it. */
 export const REFETCH = " Add the SEC filings again.";
 
+/** Said when the analyst starts over (carry, or another issuer) from a draft with fetched filings. */
+export const FILINGS_LEFT = `The SEC filings fetched for the previous draft were dropped.${REFETCH}`;
+
 /** A draft refusal's words, and when it took fetched files with it, that they must be added again. */
 export function lostDraftText(failure: unknown, heldFetched: boolean) {
   const lost =
