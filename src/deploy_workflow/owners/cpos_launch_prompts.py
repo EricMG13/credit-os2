@@ -5,15 +5,16 @@ launcher re-exports every name.
 
 import functools
 from collections.abc import Sequence
-from typing import get_args
+from typing import cast, get_args
 
 from deploy_vii.business_context import Category
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
+from deploy_workflow.context import RunContext
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cp2g, cpos_forecast
+from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_launch_tables import (
@@ -310,6 +311,39 @@ STRESS_BLOCK = (
     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
 )
+# CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
+# compares T2DS.1 with the pins only where the instructions carry this marker.
+CP2A_SCENARIOS_PIN = "CP-2A pinned scenarios contract v1"
+
+
+def cp2a_pinned_block(context: RunContext) -> str:
+    """The analyst's pinned scenarios as CP-2A is told them; empty when none are pinned."""
+    piece = context.assumptions.cp2a
+    form = pins.form_from_context("CP-2A", context)
+    if piece is None or form is None:
+        return ""
+    rows = cast("list[dict[str, str]]", form["scenarios"])
+    listed = "".join(
+        f"- scenario {number}: EBITDA decline `{row['ebitda_decline']}` "
+        f"({typed.ebitda_decline_pct}%), cash-interest rate increase "
+        f"`{row['interest_increase']}` ({typed.interest_increase_pct}%)\n"
+        for number, (row, typed) in enumerate(zip(rows, piece.scenarios, strict=True), 1)
+    )
+    return (
+        f"{CP2A_SCENARIOS_PIN}. The analyst pinned the stress scenarios in the run settings "
+        "(assumptions.cp2a). This governs over any text above or in the method sections that "
+        "leaves the scenarios or shock sizes to you; the base period and the watch levels stay "
+        "yours. Run exactly these scenarios, in this order, and no other besides the unstressed "
+        f"control:\n{listed}"
+        "They are the analyst's user-supplied assumptions: label them so, not as your own "
+        "judgement or issuer evidence. Write table T2DS.1 once, with `<!-- table-id: T2DS.1 -->` "
+        "on its own line before it, one row per pinned scenario in the order above (the control "
+        "row, both shocks 0, may come first), with one column headed `EBITDA decline` and one "
+        "headed `Cash-interest increase`, each cell holding the fraction as listed. A "
+        "handoff whose T2DS.1 shocks differ from these is rejected.\n\n"
+    )
+
+
 # CP-0 only. The skill's preparation phase assumes a runtime that lists and hashes the sources
 # itself; here the launcher did, before the call. The two rules after it are the later Deploy V
 # corrections in the caos-databricks copy of the skill (D31 V4, G1-18); the skill sent is older.
