@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useReducer, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { StaleMark } from "@/components/gap/StaleMark";
@@ -286,14 +287,16 @@ function Dashboard({ data: served }: { data: Reply }) {
                 </Chip>
               ))
             ) : (
-              <span className="text-small text-text-small-strong">
+              <span
+                className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
+              >
                 {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
               </span>
             )}
             {screens.error && (
-              <button type="button" onClick={screens.retry}>
+              <Button color="link-gray" onPress={screens.retry}>
                 Try again
-              </button>
+              </Button>
             )}
             <form
               className="cs-cov-save"
@@ -324,7 +327,7 @@ function Dashboard({ data: served }: { data: Reply }) {
               )}
             </form>
             {saveError && (
-              <span role="alert" className="text-small text-gap-text">
+              <span role="alert" className="text-small text-error-text">
                 {saveError}
               </span>
             )}
@@ -391,14 +394,15 @@ function Dashboard({ data: served }: { data: Reply }) {
         {linkUnknown && (
           <p role="status" className="text-small text-text-small-strong">
             The issuer in this link is not in Coverage.{" "}
-            <button
-              type="button"
-              onClick={() => {
+            <Button
+              color="link-gray"
+              className="ml-2"
+              onPress={() => {
                 setLinkUnknown(false);
               }}
             >
               Dismiss
-            </button>
+            </Button>
           </p>
         )}
         {notice && (
@@ -546,6 +550,16 @@ function Dashboard({ data: served }: { data: Reply }) {
   );
 }
 
+/** The service's sentence can be the title again; the card then shows it once. */
+function sameAsTitle(sentence: string, title: string) {
+  const bare = (text: string) =>
+    text
+      .trim()
+      .replace(/[.!?]$/, "")
+      .toLowerCase();
+  return bare(sentence) === bare(title);
+}
+
 export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
   const { value, error, retry } = useResource(getCoverage);
   const empty = value === null || value?.issuers.length === 0;
@@ -558,7 +572,7 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
         {error && (
           <CleanErrorState
             title="Coverage could not be loaded"
-            description={error}
+            description={sameAsTitle(error, "Coverage could not be loaded") ? undefined : error}
             onRetry={retry}
           />
         )}
