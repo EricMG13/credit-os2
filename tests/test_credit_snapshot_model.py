@@ -646,3 +646,94 @@ def test_template_styles_are_the_five_the_plan_names():
         w["style"] for w in key["snapshot_financials"]
     }
     assert styles <= set(key["styles"]) == {"plain", "subtotal", "ratio", "memo", "indent"}
+
+
+# --- RD53 (key fix 28): YoY across scenarios and LTM, register over app ratio -----------------
+
+
+def _cell(block, row, col, text, source=("CP-1", "T4.4 Income statement", 10)):
+    module, section, line = source
+    return snap.SnapshotCell("Model", block, row, col, snap.COPIED, text, module, section, line)
+
+
+APP = ("Model output", "calculation.json", None)
+
+
+def _projected(cells_by_block, periods, named):
+    found = {
+        ("Model", name): snap.Block("Model", name, tuple(cells))
+        for name, cells in cells_by_block.items()
+    }
+    blocks = model.project(found, writer._ModelAxis(periods, {}), named, {})
+    return {(b.name, c.row, c.column): c for b in blocks for c in b.cells}
+
+
+def test_a_forecast_year_yoy_compares_with_the_same_scenarios_previous_year():
+    """By hand: Base 1386/1320-1 = 0.05, Downside 1178/1240-1 = -0.05; the first forecast year
+    compares with the last historic year (1320/1260-1 = 0.047619, 1240/1260-1 = -0.015873)."""
+    figures = (
+        ("FY2024", "1200.0", ("CP-1", "T4.4 Income statement", 10)),
+        ("FY2025", "1260.0", ("CP-1", "T4.4 Income statement", 10)),
+        ("Base FY2026", "1320.0", APP),
+        ("Base FY2027", "1386.0", APP),
+        ("Downside FY2026", "1240.0", APP),
+        ("Downside FY2027", "1178.0", APP),
+    )
+    cells = [_cell("Financials", "Revenue", col, text, src) for col, text, src in figures]
+    got = _projected(
+        {"Financials": cells}, tuple(f[0] for f in figures), {"revenue": ("Revenue", "FY2025")}
+    )
+    for col, want in (
+        ("Base FY2026", "0.047619"),
+        ("Base FY2027", "0.050000"),
+        ("Downside FY2026", "-0.015873"),
+        ("Downside FY2027", "-0.050000"),
+    ):
+        assert got[("Income statement", "Revenue YoY", col)].text == want, col
+
+
+def test_ltm_yoy_compares_with_prior_ltm_when_on_the_sheet_and_is_a_gap_otherwise():
+    """By hand: 1260/1180-1 = 0.067797 with Prior LTM; without it a dash with its reason."""
+    figures = (
+        ("FY2024", "1180.0"),
+        ("FY2025", "1260.0"),
+        ("Prior LTM", "1180.0"),
+        ("LTM Q3 2025", "1260.0"),
+    )
+    cells = [_cell("Financials", "Revenue", col, text, APP) for col, text in figures]
+    got = _projected({"Financials": cells}, tuple(f[0] for f in figures), {})
+    cell = got[("Income statement", "Revenue YoY", "LTM Q3 2025")]
+    assert cell.kind == snap.COMPUTED
+    assert cell.text == "0.067797"
+    bare = _projected(
+        {"Financials": [c for c in cells if c.column != "Prior LTM"]},
+        ("FY2024", "FY2025", "LTM Q3 2025"),
+        {},
+    )
+    gap = bare[("Income statement", "Revenue YoY", "LTM Q3 2025")]
+    assert gap.kind == snap.GAP
+    assert gap.written == "the year-earlier column is not on the sheet"
+
+
+def test_a_credit_metric_takes_the_t49_register_figure_over_the_app_ratio_and_the_app_fills_a_gap():
+    """CS-R3: register (step 2) before the app's ratio (step 4). By hand: register 4.71 wins over
+    the app's 4.69 in FY2025; FY2024 has no register figure, so the app's 4.80 fills it."""
+    ratio = "Total leverage (debt / EBITDA)"
+    balance = ("CP-1", "T4.6 Balance sheet", 30)
+    register = ("CP-1", "T4.9 Calculation register", 40)
+    fin = [
+        _cell("Financials", "EBITDA (Reported)", "FY2025", "308.0", ("CP-1", "T4.4", 20)),
+        _cell("Financials", "Total Debt", "FY2025", "1450.0", balance),
+        _cell("Financials", ratio, "FY2025", "4.69", APP),
+        _cell("Financials", ratio, "FY2024", "4.80", APP),
+    ]
+    src = [_cell("Source financials", "Total Debt / EBITDA", "FY2025", "4.71", register)]
+    got = _projected(
+        {"Financials": fin, "Source financials": src},
+        ("FY2024", "FY2025"),
+        {"ebitda": ("EBITDA (Reported)", "FY2025"), "debt": ("Total Debt", "FY2025")},
+    )
+    won = got[("Credit metrics", "Total leverage", "FY2025")]
+    assert won.text == "4.71"
+    assert (won.module, won.section) == ("CP-1", "T4.9 Calculation register")
+    assert got[("Credit metrics", "Total leverage", "FY2024")].text == "4.80"

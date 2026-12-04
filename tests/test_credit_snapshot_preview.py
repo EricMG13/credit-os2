@@ -293,14 +293,14 @@ def test_a_negative_number_shown_in_brackets_is_the_stored_number_in_brackets(bo
     assert seen > 0, "the sample holds no bracketed negative; the key's case changed"
 
 
-def test_the_stored_minus_102_5_in_zero_point_one_brackets_shows_102_5_in_brackets(book, pages):
-    """By hand: -102.5 under `0.0;(0.0)` is `(102.5)`."""
+def test_the_stored_minus_102_5_in_grouped_brackets_shows_102_5_in_brackets(book, pages):
+    """By hand: -102.5 under `#,##0.0;(#,##0.0)` is `(102.5)`."""
     cells = [
         cell
         for name in ("Model",)
         for row in book[name].iter_rows()
         for cell in row
-        if cell.value == -102.5 and cell.number_format == "0.0;(0.0)"
+        if cell.value == -102.5 and cell.number_format == "#,##0.0;(#,##0.0)"
     ]
     assert cells, "the sample holds no -102.5 in that format; the key's case changed"
     for cell in cells:
