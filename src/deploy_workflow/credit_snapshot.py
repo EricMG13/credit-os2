@@ -1746,14 +1746,15 @@ def _pro_forma_date(mk: _Maker, table: _Table, row: _Row, label: str) -> Snapsho
     )
 
 
-def _pro_forma(run: _Run, mk: _Maker) -> dict[str, list[SnapshotCell]]:
+def _pro_forma(run: _Run, mk: _Maker, *, trace: bool = False) -> dict[str, list[SnapshotCell]]:
     """The two Totals rows `Pro forma interest` and `Pro forma interest cover`, from CP-1's `Pro
     forma interest and cover` table: the figures of its `Reported EBITDA` row (the one whose Basis
     and limitation opens with those words; no such row, no figures: the Totals rows name no EBITDA
     basis, so an Adjusted-basis cover is never shown under them), each by the reader's ordinary
     copied path. As of comes from the same row. A cell that states no figure is `not in handoff`.
     So is every row when the table, the row or a column is missing. A table that is present but
-    unreadable or written twice is logged."""
+    unreadable or written twice is logged. `trace` adds each figure's own copy of the table's
+    Reporting unit (RD55b: the Model keeps it on Sources whatever unit the Totals row draws)."""
     labels = ("Pro forma interest", "Pro forma interest cover")
     doc = run.doc("CP-1")
     written = sum(1 for line in doc.lines if line.strip() == f"### {PRO_FORMA_TABLE}")
@@ -1802,6 +1803,8 @@ def _pro_forma(run: _Run, mk: _Maker) -> dict[str, list[SnapshotCell]]:
                 if _stated_gap(unit)
                 else mk.copied(where, label, "Unit", unit)
             )
+        if trace and not _stated_gap(row.cells[at["Reporting unit"]]):
+            cells.append(mk.copied(where, label, "Reporting unit", row.cells[at["Reporting unit"]]))
         found[label] = [*cells, _pro_forma_date(mk, table, row, label)]
     return found
 
@@ -1810,10 +1813,10 @@ def _model_pro_forma(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """The written pro forma interest and cover as Model cells of the `PF LTM` column (CS-R9, G2):
     the figures the Totals rows carry, none for a figure the table does not state."""
     return [
-        replace(cell, column="PF LTM")
-        for cells in _pro_forma(run, mk).values()
+        replace(cell, column="PF LTM") if cell.column == "Value" else cell
+        for cells in _pro_forma(run, mk, trace=True).values()
         for cell in cells
-        if cell.column == "Value" and cell.kind != GAP
+        if cell.column in ("Value", "Reporting unit", "As of") and cell.kind != GAP
     ]
 
 

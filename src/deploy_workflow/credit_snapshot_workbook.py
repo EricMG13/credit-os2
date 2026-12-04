@@ -4186,6 +4186,7 @@ _STATES_NOTHING = (
     "not calculable",
     "not in handoff",
 )
+CREDIT_METRICS_BASE = "on Adj. EBITDA; quarterly, YTD and prior YTD on trailing four quarters"
 MODEL_LEGEND = (
     "Light blue columns are forecasts and grey is pro forma. A dash means no figure; its reason "
     "is on the Sources sheet."
@@ -5259,6 +5260,10 @@ class _Book:
         title = _Put(block.name, "(title)", "Title", LABEL, block.name, "title")
         page.put(row, 1, span - 1 + 1, title)
         row += 1
+        if block.name == pm.CM:  # RD55a: the block names its base once, under its head
+            base = _Put(block.name, "(base)", "Legend", LABEL, CREDIT_METRICS_BASE, "note")
+            page.put(row, 1, span, base)
+            row += 1
         rows = _by_row(block.cells)
         styles = _row_styles(block.name, [name for name, _ in rows])
         lines: list[snap.SnapshotCell] = []
@@ -5740,6 +5745,8 @@ class _Book:
             ws.append(self._basis_row(ws.max_row + 1, line))
         for item in (*self.bases, *self._undrawn_bases()):
             ws.append(self._row_basis(ws.max_row + 1, item, "Row basis", item.basis))
+        for item in self._pro_forma_trace():
+            ws.append(self._row_basis(ws.max_row + 1, item, item.column, item.text))
         for item in self.writtens:
             column = "Reason" if item.kind == snap.GAP else "As written"
             if item.sheet == MODEL and item.kind == snap.COMPUTED:
@@ -5757,12 +5764,28 @@ class _Book:
         """The saved pro forma figures' basis (RD17): the Snapshot no longer draws `Capital
         structure totals` (CS-R15) and the Model's cells hold the figures, but a limitation the
         handoff wrote is never dropped, so its exact text is a Sources row."""
+        held = (
+            c
+            for b in self.snapshot.blocks
+            if (b.sheet, b.name)
+            in {(SNAPSHOT, "Capital structure totals"), (MODEL, snap.PRO_FORMA_TABLE)}
+            for c in b.cells
+            if c.basis
+        )
+        found: dict[tuple[Any, ...], snap.SnapshotCell] = {}
+        for c in held:  # one row per figure, whichever block holds it (RD55b)
+            found.setdefault((c.row, c.module, c.section, c.line, c.basis), c)
+        return list(found.values())
+
+    def _pro_forma_trace(self) -> list[snap.SnapshotCell]:
+        """The saved pro forma figures' Reporting unit and As of, as the table wrote them (RD55b):
+        the Model draws the figure alone, so its unit and date stay on its trace."""
         return [
             c
             for b in self.snapshot.blocks
-            if (b.sheet, b.name) == (SNAPSHOT, "Capital structure totals")
+            if (b.sheet, b.name) == (MODEL, snap.PRO_FORMA_TABLE)
             for c in b.cells
-            if c.basis
+            if c.column in ("Reporting unit", "As of")
         ]
 
     def _source_row(self, sheet: str, address: str, spec: _Put) -> list[Any]:

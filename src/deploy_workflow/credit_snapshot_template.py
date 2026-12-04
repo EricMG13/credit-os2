@@ -388,7 +388,7 @@ MODEL_SECTIONS: tuple[ModelSection, ...] = (
             ),
             ModelRow(
                 "Total leverage on Structuring EBITDA",
-                "Total leverage",
+                "Total leverage on Structuring EBITDA",
                 "memo",
                 "computed:ratio",
                 None,
@@ -396,7 +396,7 @@ MODEL_SECTIONS: tuple[ModelSection, ...] = (
             ),
             ModelRow(
                 "Net leverage on Structuring EBITDA",
-                "Net leverage",
+                "Net leverage on Structuring EBITDA",
                 "memo",
                 "computed:ratio",
                 None,
@@ -404,7 +404,7 @@ MODEL_SECTIONS: tuple[ModelSection, ...] = (
             ),
             ModelRow(
                 "Interest cover on Structuring EBITDA",
-                "Interest cover",
+                "Interest cover on Structuring EBITDA",
                 "memo",
                 "computed:ratio",
                 None,
