@@ -480,9 +480,9 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
         try:
             runs._load(layout.state / f"{run_id}.json")
         except ValueError as error:
-            cause = type(error.__cause__ or error).__name__
+            cause = f"cause {type(error.__cause__ or error).__name__}"
         else:
-            cause = "ValueError"  # readable on a second look: the first read still failed
+            cause = "unreadable at the first read; readable on re-read"
         _LOG.error("run %s: its record cannot be read (%s)", run_id, cause)
         raise http_base.refuse(500, _UNREADABLE_RECORD)
     record = next((item for item in readable if item.id == run_id), None)
