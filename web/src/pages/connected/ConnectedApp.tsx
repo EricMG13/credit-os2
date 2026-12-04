@@ -1,4 +1,12 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState, type ComponentType } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+} from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -9,9 +17,9 @@ import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
 import { LandingPage } from "../../clean-sheet/LandingPage";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { AdminConsole } from "../../clean-sheet/AdminConsole";
-import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
-import type { Mode } from "./api";
+import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
@@ -161,6 +169,7 @@ function routeOf(path: string, signal: boolean, signedIn = false): Route {
  * request once the file arrives, while React draws the page.
  */
 export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
+  watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
   const route = routeOf(path, signal && !readOnly);
   const reads = (address: string) => () => {
     askAhead(address);
@@ -178,6 +187,33 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
   if (route.kind === "run") return RunProgress.ask().catch(unloaded);
   if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
   return Promise.resolve();
+}
+
+/**
+ * The page region once a data request has answered 401 under sign-in. Local work-PC mode (the
+ * account the service reports carries `local`) has no sign-in page, so it offers Reload instead.
+ */
+function SessionEnded({ bleed }: { bleed: boolean }) {
+  const [local, setLocal] = useState<boolean>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void readAccount(controller.signal).then(
+      (account) => {
+        if (!controller.signal.aborted) setLocal(account?.local === true);
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        // Fail-open, logged: with the mode unknown the standard sign-in card is shown.
+        console.warn("Could not read the account to choose the session-ended card", error);
+        setLocal(false);
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, []);
+  if (local === undefined) return <LoadingPage bleed={bleed} />;
+  return <SessionExpiredRecovery local={local} />;
 }
 
 function areaOf(route: Route): Area | null {
@@ -315,6 +351,10 @@ export function ConnectedApp({
 }) {
   const signedIn = signIn && mode === "live" && !readOnly;
   const hasSignal = signal && mode === "live" && !readOnly;
+  const sessionEnded = useSyncExternalStore(
+    sessionEndedStore.subscribe,
+    sessionEndedStore.snapshot,
+  );
   const route = routeOf(path, hasSignal, signedIn);
   const prior = new URLSearchParams(search).get("from");
   const title = routeTitle(route);
@@ -326,6 +366,7 @@ export function ConnectedApp({
     signedIn,
     `${String(signalProfileRevision)}:${String(accountRestores)}`,
   );
+  useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
       if (!signedIn || !event.persisted) return;
@@ -393,19 +434,23 @@ export function ConnectedApp({
       }
     >
       <PreviewReport value={setPreview}>
-        <Suspense fallback={<LoadingPage bleed={bleed} />}>
-          <CurrentPage
-            route={route}
-            prior={prior}
-            mode={mode}
-            readOnly={readOnly}
-            navigate={navigate}
-            signalProfileRevision={signalProfileRevision}
-            signIn={signIn}
-            signedIn={signedIn}
-            signal={hasSignal}
-          />
-        </Suspense>
+        {signedIn && sessionEnded ? (
+          <SessionEnded bleed={bleed} />
+        ) : (
+          <Suspense fallback={<LoadingPage bleed={bleed} />}>
+            <CurrentPage
+              route={route}
+              prior={prior}
+              mode={mode}
+              readOnly={readOnly}
+              navigate={navigate}
+              signalProfileRevision={signalProfileRevision}
+              signIn={signIn}
+              signedIn={signedIn}
+              signal={hasSignal}
+            />
+          </Suspense>
+        )}
       </PreviewReport>
     </CleanShell>
   );

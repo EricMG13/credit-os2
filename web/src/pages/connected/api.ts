@@ -354,6 +354,54 @@ export async function request<T>(
   return body as T;
 }
 
+// The one place a 401 on a connected page's data request is noticed. Pages read through `request`,
+// `requestAhead` and plain `fetch`, so the notice is taken from `fetch` itself: every GET of
+// `/connected/` or `/api/` that answers 401 ends the session for the whole app, once, here.
+let sessionEnded = false;
+const sessionListeners = new Set<() => void>();
+
+export const sessionEndedStore = {
+  subscribe: (listener: () => void) => {
+    sessionListeners.add(listener);
+    return () => {
+      sessionListeners.delete(listener);
+    };
+  },
+  snapshot: () => sessionEnded,
+  /** Clears the notice; the app does this only in tests, a real session ends until reload. */
+  reset: () => {
+    sessionEnded = false;
+  },
+};
+
+function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (method !== "GET") return false;
+  const href = input instanceof Request ? input.url : String(input);
+  const { pathname } = new URL(href, window.location.href);
+  return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
+}
+
+const watchedFetch = Symbol("sessionWatchedFetch");
+
+/** Wraps `fetch` once so a 401 on a connected data read is reported to `sessionEndedStore`. */
+export function watchSessionEnd() {
+  const inner = globalThis.fetch;
+  if ((inner as unknown as Record<symbol, boolean>)[watchedFetch]) return;
+  const watched: typeof fetch = async (input, init) => {
+    const response = await inner(input, init);
+    if (response.status === 401 && isConnectedRead(input, init) && !sessionEnded) {
+      sessionEnded = true;
+      sessionListeners.forEach((listener) => {
+        listener();
+      });
+    }
+    return response;
+  };
+  (watched as unknown as Record<symbol, boolean>)[watchedFetch] = true;
+  globalThis.fetch = watched;
+}
+
 export function postJson(payload: unknown): RequestInit {
   return {
     method: "POST",
@@ -573,8 +621,28 @@ export const getSummary = (id: string, answers: Answers, shownCap: string) =>
   request<Summary>(`${submission(id)}/summary`, postShownCap(answers, shownCap));
 export const submit = (id: string, answers: Answers, digest: string, shownCap: string) =>
   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
-export const getActivity = (signal: AbortSignal) =>
-  request<Activity>("/connected/activity", { signal });
+/** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
+ * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */
+function isActivity(value: unknown): value is Activity {
+  if (typeof value !== "object" || value === null) return false;
+  const { runs, ended } = value as { runs?: unknown; ended?: unknown };
+  return (
+    Array.isArray(runs) &&
+    runs.every(
+      (row) =>
+        typeof row === "object" &&
+        row !== null &&
+        Array.isArray((row as { modules?: unknown }).modules),
+    ) &&
+    (ended === undefined || ended === null || Array.isArray(ended))
+  );
+}
+
+export async function getActivity(signal: AbortSignal) {
+  const activity = await request<unknown>("/connected/activity", { signal });
+  if (!isActivity(activity)) throw new RequestError("Run activity could not be read.", 502);
+  return activity;
+}
 export const getRun = (id: string, signal: AbortSignal) =>
   request<ConnectedRun>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
 export const getReport = (id: string, signal: AbortSignal) =>
