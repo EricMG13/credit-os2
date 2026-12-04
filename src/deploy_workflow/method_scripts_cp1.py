@@ -140,10 +140,14 @@ _GROWTH_WORDS = re.compile(r"\bgrowth\b|\bchange\b|\byoy\b|year on year")
 # The Formula multiplies by 100: percent only. A `%` or `per cent` in the words (`EBITDA margin %`)
 # does not say which: the value is then a fraction or a percentage.
 _PERCENT = re.compile(r"[x×*]\s*100\b")
-# Words that leave a percentage open on a leverage or coverage quotient (`_is_multiple`).
-_PERCENT_WORDS = re.compile(r"%|\bper ?cent")
+# Words that leave a percentage open on a leverage or coverage quotient (`_is_multiple`); after a
+# figure they quote a rate (`the 4.0% Senior Notes`) and say nothing about the row.
+_PERCENT_WORDS = re.compile(r"(?<!\d)(?<!\d )(?:%|\bper ?cent)")
 _DEBT_WORDS = re.compile(r"\b(?:debt|principal|borrowings)\b")
+# A numerator that is a payment or a maturity profile, not a debt balance.
+_DEBT_FLOW_WORDS = re.compile(r"\binterest\b|\bdebt (?:service|maturit)")
 _EBIT_WORDS = re.compile(r"\bebit")  # EBIT, EBITDA, EBITDAR; not `debit`
+_INTEREST_COVER = re.compile(r"\binterest cover")
 _POSITIVE_FAMILY = re.compile(r"leverage|cover|/[^|]*\b(?:ebitda|interest|debt)\b")
 _QUOTIENT = re.compile(r"/|÷|\bdivided by\b|\bover\b|\bratio\b|\bmargin\b|\bconversion\b")
 
@@ -222,8 +226,12 @@ def _reads_growth(formula: str, words: str, n: float | None = None, d: float | N
 
 
 def _is_multiple(words: str) -> bool:
-    """The row's name or Formula divides debt or principal by EBITDA (leverage), or EBIT or EBITDA
-    by interest (coverage): a quotient that is read as a multiple."""
+    """The row's name or Formula says interest cover, or divides debt or principal by EBITDA
+    (leverage) or EBIT or EBITDA by interest (coverage): a quotient that is read as a multiple.
+    Debt service and debt maturities over EBITDA, and interest-bearing debt as a denominator, are
+    not."""
+    if _INTEREST_COVER.search(words):
+        return True
     for part in words.split("|"):
         halves = _NUMERATOR_END.split(part, maxsplit=1)
         if len(halves) == 1:
@@ -231,9 +239,9 @@ def _is_multiple(words: str) -> bool:
         if len(halves) == 1:
             continue
         top, bottom = halves
-        if _DEBT_WORDS.search(top) and "interest" not in top and "ebitda" in bottom:
+        if _DEBT_WORDS.search(top) and not _DEBT_FLOW_WORDS.search(top) and "ebitda" in bottom:
             return True
-        if _EBIT_WORDS.search(top) and "interest" in bottom:
+        if _EBIT_WORDS.search(top) and "interest" in bottom.replace("interest bearing", ""):
             return True
     return False
 

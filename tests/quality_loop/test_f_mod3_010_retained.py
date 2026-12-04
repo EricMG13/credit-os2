@@ -12,28 +12,26 @@ FFO_FORMULA = "(FFO + cash interest paid) / cash interest paid"
 
 
 @pytest.mark.parametrize(
-    ("name", "formula", "n", "d", "stated", "status"),
+    ("name", "formula", "operands", "stated", "status"),
     [
         # By hand 2,500 / 400 = 6.25. Wordings of retained CP-1 handoffs.
-        ("FFO interest cover", FFO_FORMULA, "2,500", "400", "625", "disagreed"),
-        ("FFO interest cover", "Numerator / Denominator", "2,500", "400", "625", "disagreed"),
+        ("FFO interest cover", FFO_FORMULA, ("2,500", "400"), "625", "disagreed"),
+        ("FFO interest cover", "Numerator / Denominator", ("2,500", "400"), "625", "disagreed"),
         (
             "FFO proxy interest cover",
             "(FFO proxy + cash interest) / cash interest",
-            "2,500",
-            "400",
+            ("2,500", "400"),
             "625",
             "disagreed",
         ),
-        ("FFO interest cover", FFO_FORMULA, "2,500", "400", "6.25", "agreed"),
+        ("FFO interest cover", FFO_FORMULA, ("2,500", "400"), "6.25", "agreed"),
         # By hand 1,538.5 / 90 = 17.0944. A coupon rate in the name is not the row saying percent.
-        (COUPON_NAME, COUPON_FORMULA, "1,538.5", "90", "1709", "disagreed"),
-        (COUPON_NAME, COUPON_FORMULA, "1,538.5", "90", "17.09", "agreed"),
+        (COUPON_NAME, COUPON_FORMULA, ("1,538.5", "90"), "1709", "disagreed"),
+        (COUPON_NAME, COUPON_FORMULA, ("1,538.5", "90"), "17.09", "agreed"),
         (
             "Principal / EBITDA, 4 per cent notes",
             "Numerator / Denominator",
-            "2,500",
-            "400",
+            ("2,500", "400"),
             "625",
             "disagreed",
         ),
@@ -41,30 +39,30 @@ FFO_FORMULA = "(FFO + cash interest paid) / cash interest paid"
         (
             "EBITDA / interest-bearing debt",
             "EBITDA / interest-bearing debt",
-            "400",
-            "2,500",
+            ("400", "2,500"),
             "16",
             "agreed",
         ),
         (
             "Debt service / EBITDA",
             "(Cash interest + scheduled principal) / EBITDA",
-            "100",
-            "400",
+            ("100", "400"),
             "25",
             "agreed",
         ),
         (
             "Debt maturities within 12 months / EBITDA",
             "Debt maturities within 12 months / EBITDA",
-            "100",
-            "400",
+            ("100", "400"),
             "25",
             "agreed",
         ),
     ],
 )
-def test_review_rows(name: str, formula: str, n: str, d: str, stated: str, status: str) -> None:
+def test_review_rows(
+    name: str, formula: str, operands: tuple[str, str], stated: str, status: str
+) -> None:
+    n, d = operands
     row = (
         f"| {name} | {formula} | {n} | S1 | {d} | S1 | FY2024 | USD | millions | {stated} "
         "| Calculated | A | — |"
