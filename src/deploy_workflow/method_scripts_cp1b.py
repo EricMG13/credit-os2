@@ -307,7 +307,7 @@ def _t46(text: str) -> list[_Pair] | str:
 
 def _two_units(unit: str) -> bool:
     """Whether unit words name more than one scale (`m` then `bn`) or currency (`USD`, `EUR`)."""
-    words = re.findall(r"[a-z]+", core.unscaled_periods(unit).replace("us$", " "))
+    words = re.findall(r"[a-z]+", core.unscaled_periods(unit, heading=True).replace("us$", " "))
     scales = {core._SCALES[w] for w in words if w in core._SCALES}
     codes = {c for c in re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![A-Z])", unit) if c in ISO_4217}
     codes |= {code for symbol, code in core._SYMBOLS.items() if symbol in unit.casefold()}

@@ -346,33 +346,33 @@ def figure(cell: str, tables: types.ModuleType, suffix: str = "") -> tuple[float
     return float(value), (len(digits) - decimal - 1 if decimal >= 0 else 0)
 
 
-_MONTHS = r"(?<![\d.,])(?:1|3|6|9|12|15|18|24|36)\s?m(?![a-z])"
-# A month count is a period, not millions, after a period word (`next 12m`, `LTM 12m`) or the
-# comma that ends a unit (`EUR, 12m`), or before one (`12m forward`) unless a currency leads it.
-_MONTHS_AFTER = re.compile(
-    r"(?:\b(?:next|last|past|prior|coming|following|trailing|forward|rolling|first|ltm|ntm)"
-    rf"(?:\s+the)?[\s-]*|(?<=[,;]\s)){_MONTHS}"
-)
-_MONTHS_BEFORE = re.compile(
-    rf"{_MONTHS}(?=[\s-]*(?:ltm|ntm|forward|fwd|trailing|period|horizon|window|ahead)\b)"
-)
+_MONTHS = re.compile(r"(?<![\d.,])(?:1|3|6|9|12|15|18|24|36)\s?m(?![a-z])", re.IGNORECASE)
+_AMOUNT_LEAD = re.compile(r"\s*[(+\-−–]*\s*")  # what may stand between a currency and its figure
+_UNIT_END = re.compile(r"[,;]\s+$")
 
 
-def unscaled_periods(text: str) -> str:
-    """The casefolded text with each period written in months (`next 12m`) taken out."""
+def unscaled_periods(text: str, *, heading: bool = False) -> str:
+    """The casefolded text without the month counts (`12m`) that are periods, not millions. One
+    written against a currency (`EUR 12m`, `12m EUR`) is an amount. Any other is a period when the
+    text names a currency apart from it or ends a unit with a comma before it, and always in a
+    column ``heading``, which is never an amount; else it is the cell's amount (`LTM 12m`)."""
+    marks = [c.span() for c in _CODE.finditer(text) if not c[0].isalpha() or c[0] in ISO_4217]
 
     def period(found: re.Match[str]) -> str:
-        lead = re.search(r"(?:([$€£])|(?<![a-z])([a-z]{3}))[\s(-]*$", found.string[: found.start()])
-        money = lead is not None and (lead[1] is not None or lead[2].upper() in ISO_4217)
-        return found[0] if money else "|"
+        start, end = found.span()
+        led = any(b <= start and _AMOUNT_LEAD.fullmatch(text[b:start]) for _, b in marks)
+        if led or any(a >= end and not text[end:a].strip() for a, _ in marks):
+            return found[0]
+        apart = heading or bool(marks) or _UNIT_END.search(text[:start]) is not None
+        return "|" if apart else found[0]
 
-    return _MONTHS_BEFORE.sub(period, _MONTHS_AFTER.sub("|", text.casefold()))
+    return _MONTHS.sub(period, text).casefold()
 
 
-def scale_of(cell: str) -> str | None:
-    """`m`, `bn`, `k` or `units` as a Scale cell (or the end of a currency-and-scale cell) states
-    it; None when it states none of them. A period written in months states no scale."""
-    text = unscaled_periods(_plain(cell))
+def scale_of(cell: str, *, heading: bool = False) -> str | None:
+    """`m`, `bn`, `k` or `units` as a Scale cell (or the end of a currency-and-scale cell, or a
+    column ``heading``) states it; None when it states none of them. A period states no scale."""
+    text = unscaled_periods(_plain(cell), heading=heading)
     words = re.findall(r"[a-z]+", text.replace("us$", " "))
     found = {_SCALES[w] for w in words if w in _SCALES}
     glued = re.search(r"(?:[$€£]|\b[a-z]{3})(m|mn|bn|k)$", text.replace(" ", ""))
@@ -511,7 +511,7 @@ def money(cell: str, header: str, tables: types.ModuleType) -> Amount:
         return Amount(None, None, cell)
     text = _plain(cell)
     own = (currency_of(text), scale_of(text))
-    head = (currency_of(header), scale_of(header))
+    head = (currency_of(header), scale_of(header, heading=True))
     currency, scale = own[0] or head[0], own[1] or head[1]
     if currency is None or scale is None:
         raise _NotChecked(f"`{cell}` states no currency and scale, nor does its column")

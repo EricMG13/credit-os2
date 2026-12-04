@@ -949,7 +949,7 @@ def _row_operands(
             present.add(key)
             unit = (
                 currency_of(row[idx]) or currency_of(hdr[idx]) or u_c,
-                scale_of(row[idx]) or scale_of(hdr[idx]) or u_s,
+                scale_of(row[idx]) or scale_of(hdr[idx], heading=True) or u_s,
             )
             ops[key] = _parse_operand(row[idx], period_raw, tables, unit=unit)
     if mult_aliases and (m_idx := _col_index(hdr, mult_aliases)) is not None:
