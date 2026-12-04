@@ -477,6 +477,67 @@ def test_exit_check_names_each_gap(
     assert "exit criteria met" not in printed
 
 
+REASON = "D152: no product path reaches it"
+
+
+def unreached(repo: Fixture, outcome: str, **over: Any) -> None:
+    """A finished candidate plus F-SVC-002, inventory only, with one existing case that ran."""
+    finished(repo)
+    spare = feature(2, scope="inventory", anchors=[], files=[], inventory_reason=REASON, **over)
+    repo.rows("SVC", "features", [feature(), spare])
+    kept = case("E01", id="T-SVC-002-E01", feature_id="F-SVC-002", origin="existing")
+    repo.rows(
+        "SVC",
+        "cases",
+        [
+            case("H01", ref=REF),
+            case("E01", disposition="Waived:needs-paid-run"),
+            {**kept, "ref": "tests/test_a.py::test_kept"},
+        ],
+    )
+    evidence(repo, "pytest.xml", pytest_xml(("test_ok", "pass"), ("test_kept", outcome)), code=1)
+    assert results(repo) == 0
+
+
+def test_exit_check_asks_no_happy_pass_of_an_unreached_feature_and_lists_it(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finished(repo)
+    spare = feature(2, anchors=[], files=[], name="Spare")
+    repo.rows("SVC", "features", [feature(), spare])
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert "F-SVC-002: status is Untested" in printed
+    assert "F-SVC-002: no executed happy case passed" in printed
+    assert "inventory-only features outside INV: 0" in printed
+    spare = {**spare, "scope": "inventory"}
+    repo.rows("SVC", "features", [feature(), spare])  # the scope alone buys nothing
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert "needs inventory_reason" in printed
+    assert "exit criteria met" not in printed
+    repo.rows("SVC", "features", [feature(), {**spare, "inventory_reason": REASON}])
+    assert repo.run("exit-check") == 0
+    printed = capsys.readouterr().out
+    assert "inventory-only features outside INV: 1" in printed
+    assert f"inventory-only F-SVC-002 Spare: {REASON}" in printed
+    assert "exit criteria met" in printed
+
+
+def test_a_failing_existing_case_of_an_unreached_feature_blocks_exit(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    unreached(repo, "fail")
+    assert statuses(repo) == ["Pass", "Pass", "Pass", "Fail"]  # by case id
+    capsys.readouterr()
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert "case T-SVC-002-E01 is Fail" in printed
+    assert "F-SVC-002: status is" not in printed
+    assert "F-SVC-002: no executed happy case" not in printed
+    assert "exit criteria met" not in printed
+
+
 def test_there_is_no_sha_argument(repo: Fixture) -> None:
     with pytest.raises(SystemExit):
         ql.main(["results", "--iteration", "1", "--sha", "a" * 40, "x"])

@@ -67,7 +67,7 @@ def _schema(text: str, lists: str = "", **enums: tuple[str, ...]) -> dict[str, A
 
 SCHEMAS: dict[str, dict[str, Any]] = {
     "features": _schema(
-        "id name user_story expected notes",
+        "id name user_story expected notes inventory_reason",
         "edge_cases dependencies assumptions anchors files",
         scope=("shipped", "inventory"),
     ),
@@ -93,6 +93,8 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "source": dict,
     },
 }
+
+OPTIONAL = ("inventory_reason",)  # asked only of an inventory feature outside area INV
 
 type Row = dict[str, Any]
 type Found = list[tuple[str, str, int]]  # anchor, file, line
@@ -575,7 +577,7 @@ def read_rows(path: Path, kind: str, where: str, problems: list[str]) -> list[Ro
         if not isinstance(row, dict):
             problems.append(f"{at}: not an object")
             continue
-        found = [f"missing field {key}" for key in schema if key not in row]
+        found = [f"missing field {key}" for key in schema if key not in {*row, *OPTIONAL}]
         found += [f"unknown field {key}" for key in row if key not in schema]
         checks = (_field_problem(k, v, row[k]) for k, v in schema.items() if k in row)
         found += [problem for problem in checks if problem]
@@ -629,6 +631,28 @@ def _removed(feature: Row) -> bool:
     return bool(re.match(r"Removed: \S", feature["notes"]))
 
 
+def _unreached(feature: Row) -> bool:
+    """Inventory only outside area INV: a feature of a shipped area that no product path reaches
+    (owner decision D152). It covers its anchors and files, its existing tests still run, and it
+    owes no happy pass."""
+    return bool(feature["scope"] == "inventory" and feature["_area"] != "INV")
+
+
+def _reason(feature: Row) -> str:
+    return " ".join(str(feature.get("inventory_reason", "")).split())
+
+
+def _scope_problems(row: Row) -> list[str]:
+    problems = []
+    if row["_area"] == "INV" and row["scope"] != "inventory":
+        problems.append("area INV holds inventory scope only")
+    if _unreached(row) and not _reason(row):
+        problems.append("inventory scope outside INV needs inventory_reason (ruling or evidence)")
+    if row["scope"] == "shipped" and _reason(row):
+        problems.append("inventory_reason on a shipped feature")
+    return [f"{row['_at']}: {problem}" for problem in problems]
+
+
 def _link_problems(row: Row, features: dict[str, Row]) -> list[str]:
     feature = features.get(row["feature_id"])
     if feature is None:
@@ -645,8 +669,13 @@ def _case_problems(row: Row, features: dict[str, Row]) -> list[str]:
         problems.append(f"{row['_at']}: disposition {row['disposition']!r} is not allowed")
     if "\n" in row["title"]:
         problems.append(f"{row['_at']}: title must be one line")
-    if features.get(row["feature_id"], {}).get("scope") == "inventory":
-        problems.append(f"{row['_at']}: inventory feature {row['feature_id']} carries cases")
+    feature = features.get(row["feature_id"])
+    if feature and feature["scope"] == "inventory":
+        at = f"{row['_at']}: inventory feature {row['feature_id']}"
+        if feature["_area"] == "INV":
+            problems.append(f"{at} carries cases")
+        elif (row["origin"], row["disposition"]) == ("new", "run"):
+            problems.append(f"{at} carries a new run case; remove it")
     return problems
 
 
@@ -656,6 +685,10 @@ def _defect_problems(row: Row, features: dict[str, Row], cases: dict[str, Row]) 
         problems.append(f"{row['_at']}: unknown case {row['case_id']}")
     elif row["case_id"] and cases[row["case_id"]]["feature_id"] != row["feature_id"]:
         problems.append(f"{row['_at']}: case {row['case_id']} is of another feature")
+    feature = features.get(row["feature_id"])
+    if feature and _unreached(feature) and row["severity"] != "Low":
+        at = f"{row['_at']}: inventory feature {row['feature_id']}"
+        problems.append(f"{at} has a {row['severity']} defect; its defects are Low")
     if row["status"] == "Waived" and row["kind"] == "ordinary":
         problems.append(f"{row['_at']}: Waived needs a waiver code in kind")
     return problems
@@ -668,8 +701,7 @@ def records(repo: Repo, problems: list[str]) -> tuple[dict[str, Row], list[Row],
     cases = _by_id(rows["cases"], _case_pattern, problems)
     _by_id(rows["defects"], lambda row: rf"D-{row['_area']}-\d{{3}}", problems)
     for row in features.values():
-        if (row["_area"] == "INV") != (row["scope"] == "inventory"):
-            problems.append(f"{row['_at']}: inventory scope belongs to INV and only to it")
+        problems += _scope_problems(row)
         if not _removed(row):
             missing = sorted(set(row["files"]) - set(repo.tracked))
             problems += [f"{row['_at']}: untracked file {name}" for name in missing]
@@ -734,7 +766,7 @@ def _number(path: Path) -> int:
 
 def coverage_problems(repo: Repo, features: dict[str, Row], controls: list[Row]) -> list[str]:
     live = [row for row in features.values() if not _removed(row)]
-    ships = [row for row in live if row["scope"] == "shipped"]  # inventory covers inventory only
+    ships = [row for row in live if row["_area"] != "INV"]  # INV covers inventory paths only
     anchored = {anchor for row in ships for anchor in row["anchors"]}
     listed = {anchor for row in live for anchor in row["anchors"]}
     found, problems = anchors(repo)
@@ -748,7 +780,7 @@ def coverage_problems(repo: Repo, features: dict[str, Row], controls: list[Row])
         if control not in (listed if row["_area"] == "INV" else anchored):
             problems.append(f"{row['_at']}: no feature anchors {control}")
     shipped = repo.shipped()
-    inventoried = {name for row in live if row not in ships for name in row["files"]}
+    inventoried = {name for row in live if row["_area"] == "INV" for name in row["files"]}
     problems += [
         f"no inventory row cites {name}"
         for name in repo.product
@@ -809,6 +841,7 @@ def _csv_row(
         ("Dependencies: ", "; ".join(feature["dependencies"])),
         ("Assumptions: ", "; ".join(feature["assumptions"])),
         ("Scope: ", feature["scope"]),
+        ("Inventory reason: ", _reason(feature)),
         ("Anchors: ", "; ".join(feature["anchors"])),
         ("", feature["notes"]),
     ]
@@ -1307,7 +1340,7 @@ def _case_gaps(features: list[Row], pairs: Pairs) -> list[str]:
 
 
 def _coverage_counts(repo: Repo, features: list[Row], controls: list[Row]) -> None:
-    anchored = {anchor for f in features if f["scope"] == "shipped" for anchor in f["anchors"]}
+    anchored = {anchor for f in features if f["_area"] != "INV" for anchor in f["anchors"]}
     listed = {anchor for f in features for anchor in f["anchors"]}
     found = anchors(repo)[0]
     print(f"anchors covered: {sum(a['anchor'] in anchored for a in found)}/{len(found)}")
@@ -1344,6 +1377,14 @@ def _record_counts(
     print(f"waived and N/A cases: {_tally(excused)}")
 
 
+def _print_unreached(features: list[Row]) -> None:
+    """Every feature excused from a happy pass by inventory scope, named with its reason."""
+    found = [f for f in features if _unreached(f)]
+    print(f"inventory-only features outside INV: {len(found)}")
+    for feature in found:
+        print(f"inventory-only {feature['id']} {feature['name']}: {_reason(feature)}")
+
+
 def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
     """Plan section 10. Prints the counts, and the exit statement only when nothing is missing."""
     gaps: list[str] = []
@@ -1372,6 +1413,7 @@ def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
     print(f"base: {merged.stdout.decode().strip() or f'not resolved from {against}'}")
     _coverage_counts(repo, live, controls)
     _record_counts(live, pairs, defects, history)
+    _print_unreached(live)
     for number in sorted({r["iteration"] for rows in history.values() for r in rows}):
         paths = sorted((base / str(number)).glob("manifest-*.json"))
         rows = {p.stem.removeprefix("manifest-"): _load_manifest(p) or {} for p in paths}

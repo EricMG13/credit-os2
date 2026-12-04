@@ -369,7 +369,7 @@ def test_a_file_without_a_citation_is_named_unless_dependency_only(
         ("features", feature(2, scope="other"), "scope 'other'"),
         ("features", feature(2, id="F-SVC-2"), "bad id F-SVC-2"),
         ("features", feature(2, id="F-WSH-002"), "bad id F-WSH-002"),
-        ("features", feature(2, scope="inventory"), "inventory scope belongs to INV"),
+        ("features", feature(2, scope="inventory"), "needs inventory_reason"),
         ("features", feature(2, files=["gone.py"]), "untracked file gone.py"),
         ("cases", case(feature_id="F-SVC-009"), "unknown feature F-SVC-009"),
         ("cases", case(id="T-SVC-002-H01"), "bad id T-SVC-002-H01"),
@@ -409,6 +409,78 @@ def test_an_inventory_row_covers_no_shipped_anchor_file_or_control(
     repo.rows("INV", "features", [tool])
     repo.rows("SVC", "controls", [control])
     fails(repo, capsys, "uncovered anchor", f"no feature cites {SERVER}", "no feature anchors")
+
+
+# --- inventory only outside INV: a feature no product path reaches (owner decision D152) -------
+
+REASON = "D152: no product path reaches it (react_frontend/__init__.py:1)"
+
+
+def unreached(number: int = 1, **over: Any) -> dict[str, Any]:
+    return feature(number, scope="inventory", inventory_reason=REASON, **over)
+
+
+def test_an_unreached_feature_covers_its_anchors_files_and_controls(repo: Fixture) -> None:
+    control = "control:s|button|Go"
+    repo.rows("SVC", "features", [unreached(anchors=[COVERAGE, control])])
+    repo.rows("SVC", "controls", [{"screen": "s", "state": "", "role": "button", "name": "Go"}])
+    assert repo.run() == 0
+    row = repo.table()[0]
+    assert row["Current Status"] == "Inventory only"
+    assert f"Scope: inventory\nInventory reason: {REASON}\n" in row["Notes"]
+
+
+def test_an_unreached_feature_covers_no_inventory_area_file(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put("web/scripts/tool.mjs", "export {};\n")
+    repo.rows("SVC", "features", [unreached(files=[SERVER, "web/scripts/tool.mjs"])])
+    fails(repo, capsys, "no inventory row cites web/scripts/tool.mjs")
+
+
+@pytest.mark.parametrize("over", [{}, {"inventory_reason": ""}, {"inventory_reason": " \n "}])
+def test_inventory_scope_outside_inv_needs_a_reason(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], over: dict[str, str]
+) -> None:
+    repo.rows("SVC", "features", [feature(scope="inventory", **over)])
+    fails(repo, capsys, "fragments/SVC/features.jsonl:1: inventory scope outside INV needs")
+
+
+def test_a_shipped_feature_carries_no_inventory_reason(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [feature(inventory_reason=REASON)])
+    fails(repo, capsys, "inventory_reason on a shipped feature")
+
+
+def test_area_inv_holds_inventory_scope_only(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("INV", "features", [feature(id="F-INV-001", anchors=[], files=[])])
+    fails(repo, capsys, "area INV holds inventory scope only")
+
+
+def test_an_unreached_feature_keeps_existing_cases_and_no_new_run_case(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    kept = [case("H01", origin="existing"), case("R01", disposition="N/A:desktop-only")]
+    repo.rows("SVC", "cases", kept)
+    assert repo.run() == 0
+    assert "T-SVC-001-H01 [happy] title H01 — Not run" in repo.table()[0]["Test Cases"]
+    repo.rows("SVC", "cases", [*kept, case("E01")])
+    fails(repo, capsys, "cases.jsonl:3: inventory feature F-SVC-001 carries a new run case")
+
+
+@pytest.mark.parametrize("severity", ["Critical", "High", "Medium", "UX"])
+def test_a_defect_of_an_unreached_feature_is_low(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], severity: str
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    repo.rows("SVC", "defects", [defect(1, "Low", "Open")])
+    assert repo.run() == 0
+    repo.rows("SVC", "defects", [defect(1, severity, "Open")])
+    fails(repo, capsys, f"defects.jsonl:1: inventory feature F-SVC-001 has a {severity} defect")
 
 
 def test_every_inventory_file_has_an_inventory_row(
