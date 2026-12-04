@@ -5358,23 +5358,48 @@ class _Book:
         )
         groups = _period_groups(model.axis)
         by_period = {cell.column: cell for cell in cells}
-        # a record with no period: its one gap is the `Period not stated` line, not a gap per column
-        no_period = any(i.column == PERIOD_NOT_STATED for i in model.context.get(where, []))
+        # RD52a: a gap record with no period fills every period cell of its row with `–`; each
+        # keeps the record's reason and says the period was not stated
+        unstated = next(
+            (i for i in model.context.get(where, []) if i.column == PERIOD_NOT_STATED), None
+        )
         for label, col in columns.items():
             tint = MODEL_TINTS.get(groups[label])
             cell = by_period.get(label)
-            if cell is None or (cell.kind == snap.GAP and no_period):
-                page.blank(row, col, 1, _model_key(style, LABEL, tint))
-                continue
-            written = model.columns[title, name, label]
+            if (
+                unstated is not None
+                and unstated.kind == snap.GAP
+                and (cell is None or cell.kind == snap.GAP)
+            ):
+                held = unstated.written
+                cell = replace(
+                    unstated,
+                    column=label,
+                    written=f"{PERIOD_NOT_STATED}: {held}" if held else PERIOD_NOT_STATED,
+                )
+            elif cell is None:
+                # RD52: a period the handoff wrote nothing for is a gap, never a blank cell
+                cell = snap.SnapshotCell(
+                    MODEL,
+                    title,
+                    name,
+                    label,
+                    snap.GAP,
+                    snap.NOT_IN_HANDOFF,
+                    cells[0].module if cells else None,
+                    cells[0].section if cells else None,
+                )
+            written = model.columns.get((title, name, label), label)
             key = _model_key(style, cell.kind, tint)
             spec = _Put(title, name, written, cell.kind, cell.text, key, cell)
             page.put(row, col, 1, spec)  # a gap's reason is its comment and its Sources row
         if unit is not None and (suffix or title == pm.AS_REPORTED):
             page.listed(row, 1, _Put(title, name, "Unit", CONTEXT, unit.text, "label", unit))
         for item in model.context.get(where, []):
-            kind = snap.GAP if item.column == PERIOD_NOT_STATED else CONTEXT
-            page.listed(row, 1, _Put(title, name, item.column, kind, item.text, "label", item))
+            if item.column != PERIOD_NOT_STATED:  # its gap is drawn in each period cell (RD52a)
+                page.listed(
+                    row, 1, _Put(title, name, item.column, CONTEXT, item.text, "label", item)
+                )
 
     def _finish(self) -> None:
         """Every cell is placed: write the formulas with their names turned into addresses, then
