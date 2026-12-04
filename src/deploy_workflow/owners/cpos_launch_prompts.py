@@ -336,11 +336,14 @@ def cp2a_pinned_block(context: RunContext) -> str:
         "yours. Run exactly these scenarios, in this order, and no other besides the unstressed "
         f"control:\n{listed}"
         "They are the analyst's user-supplied assumptions: label them so, not as your own "
-        "judgement or issuer evidence. Write table T2DS.1 once, with `<!-- table-id: T2DS.1 -->` "
-        "on its own line before it, one row per pinned scenario in the order above (the control "
-        "row, both shocks 0, may come first), with one column headed `EBITDA decline` and one "
-        "headed `Cash-interest increase`, each cell holding the fraction as listed. A "
-        "handoff whose T2DS.1 shocks differ from these is rejected.\n\n"
+        "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
+        "`T2DS.1 Scenarios`, with `<!-- table-id: T2DS.1 -->` on its own line between that "
+        "heading and the table, and exactly these columns, in this order: "
+        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
+        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
+        "scenario in the order above (the control row, both shocks 0, may come first), each "
+        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
+        "these is rejected.\n\n"
     )
 
 

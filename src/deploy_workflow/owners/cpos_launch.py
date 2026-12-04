@@ -2490,27 +2490,22 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-# The two T2DS.1 columns as the pin check finds them; the second also as `interest rate increase`.
-_PIN_COLUMNS = (
-    ("ebitda_decline", r"ebitda decline"),
-    ("interest_increase", r"interest (?:rate )?increase"),
-)
-
-
 def _written_shocks(text: str) -> list[dict[str, str]] | str:
-    """T2DS.1's rows as `pins` compares them, or why they are not read. A cell that does not open
-    with a Share is passed on as typed, which equals no pin."""
+    """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
+    `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
+    passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
+    is a mismatch."""
     table = method_scripts.register_table(text, "T2DS.1")
     if isinstance(table, str):
         return table
     header, rows = table
-    columns: dict[str, int] = {}
-    for key, name in _PIN_COLUMNS:
-        found = [i for i, cell in enumerate(header) if re.search(name, cell, re.IGNORECASE)]
-        if len(found) != 1:
-            return "the header lacks exactly one EBITDA decline and one interest increase column"
-        columns[key] = found[0]
-    return [{key: _share(row[at]) or row[at] for key, at in columns.items()} for row in rows]
+    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
+    if columns is None:
+        return "the header lacks exactly one EBITDA decline and one interest increase column"
+    keys = ("ebitda_decline", "interest_increase")
+    return [
+        {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
+    ]
 
 
 def _is_control(row: dict[str, str]) -> bool:

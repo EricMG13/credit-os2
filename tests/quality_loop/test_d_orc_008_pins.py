@@ -1,15 +1,19 @@
 """D-ORC-008: the CP-2A instructions state the pinned scenarios and acceptance holds them."""
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from deploy_workflow.method_scripts import register_table
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners.cpos import HandoffTask
 from deploy_workflow.owners.cpos_launch import Prepared, checker, prepare
 from tests.test_cpos_launch import context_file, issuer_folder
+
+ROOT = Path(__file__).resolve().parents[2]
 
 # SYNTHETIC pins: two scenarios. The expected fractions are the percentages over 100, by hand.
 PINS = {
@@ -142,3 +146,52 @@ def test_only_cp_2a_is_compared(tmp_path: Path) -> None:
     other = replace(task, module_id="CP-2")
     issues = checker(prepared.layout)(other, b"## Findings\n")
     assert not [issue for issue in issues if issue.startswith("Pinned scenarios")]
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "<!-- table-id: T2DS.1 -->\n\n#### T2DS.1 Scenarios\n\n",
+        "#### T2DS.1 Scenarios\n\n<!-- table-id: T2DS.1 -->\n\n",
+    ],
+    ids=["tag then heading", "heading then tag"],
+)
+def test_the_tag_and_the_heading_in_either_order_open_one_table(opening: str) -> None:
+    table = register_table(f"## Findings\n\n{opening}| A |\n|---|\n| b |\n", "T2DS.1")
+    assert table == (["A"], [["b"]])
+
+
+def test_the_proof_handoff_with_its_own_scenarios_pinned_is_accepted(tmp_path: Path) -> None:
+    # Answer key: proof/handoffs/CP-2A.md writes s01 10% / 0 and s02 20% / 5% beside the control.
+    pins = {
+        "scenarios": [
+            {"ebitda_decline_pct": "10", "interest_increase_pct": "0"},
+            {"ebitda_decline_pct": "20", "interest_increase_pct": "5"},
+        ],
+        "rationale": "Committee stress cases",
+    }
+    prepared, context = _prepared(tmp_path, pins)
+    proof = (ROOT / "proof/handoffs/CP-2A.md").read_text(encoding="utf-8")
+    assert _pin_issues(prepared, context, proof) == []
+
+
+def _page_list(path: str, name: str) -> list[str]:
+    """The strings of the page's `const <name> = [...]`."""
+    page = (ROOT / path).read_text(encoding="utf-8")
+    found = re.search(rf"^const {name} = \[(.*?)\]", page, re.MULTILINE | re.DOTALL)
+    assert found is not None, name
+    return re.findall(r'"([^"]+)"', found[1])
+
+
+def test_the_pinned_table_is_headed_as_the_library_pages_read_it(tmp_path: Path) -> None:
+    """The Overview reads `SHOCKS` (overview/stressData.ts) and the Downside page the whole of
+    `SCENARIOS` (Downside.tsx) by exact header; the block and the pages are held together here."""
+    prepared, context = _prepared(tmp_path, PINS)
+    block = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0].partition(MARKER)[2]
+    shocks = _page_list("web/src/pages/connected/report/overview/stressData.ts", "SHOCKS")
+    columns = _page_list("web/src/pages/connected/report/Downside.tsx", "SCENARIOS")
+    assert len(shocks) == 2 and set(shocks) <= set(columns)
+    assert f"`{' | '.join(columns)}`" in block
+    assert "heading `T2DS.1 Scenarios`" in block
+    rows = ("s01 | n | 0.20 | 0.10 | a | b | c | d", "s02 | n | 0.35 | 0.125 | a | b | c | d")
+    assert _pin_issues(prepared, context, _answer(*rows, header=" | ".join(columns))) == []
