@@ -94,18 +94,24 @@ function ReadLine({ state, stale }: { state: DeskState; stale: boolean }) {
   );
 }
 
+const SAVE_BLOCKED = "Saved screens must load before a screen can be saved.";
+
 /** R18-2: `/coverage?issuer=<key>` opens with that issuer selected, in a period group that holds it. */
-function arrival(data: Reply): { issuer: string | null; group: string | null } {
+function arrival(data: Reply): {
+  issuer: string | null;
+  group: string | null;
+  unknown: boolean;
+} {
   const issuer = new URLSearchParams(window.location.search).get("issuer");
   const groups = data.periodGroups?.groups ?? [];
   if (!issuer || !data.issuers.some((item) => item.key === issuer))
-    return { issuer: null, group: null };
+    return { issuer: null, group: null, unknown: Boolean(issuer) };
   const holds = (id: string | undefined) =>
     groups.find((item) => item.id === id)?.members.some((member) => member.issuer === issuer) ??
     false;
   const opens = data.periodGroups?.opens ?? undefined;
   const found = holds(opens) ? opens : groups.find((item) => holds(item.id))?.id;
-  return { issuer, group: found ?? null };
+  return { issuer, group: found ?? null, unknown: false };
 }
 
 /** The screen-defining part of the page's state (the search box is not stored with a screen). */
@@ -132,6 +138,7 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
   const [notice, setNotice] = useState("");
+  const [linkUnknown, setLinkUnknown] = useState(start.unknown);
   const [added, setAdded] = useState<ScreenRecord[]>([]);
   // The screen last applied and the page state it produced: its chip stays pressed while the page shows it.
   const [applied, setApplied] = useState<{ id: string; seen: string } | null>(null);
@@ -283,6 +290,11 @@ function Dashboard({ data: served }: { data: Reply }) {
                 {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
               </span>
             )}
+            {screens.error && (
+              <button type="button" onClick={screens.retry}>
+                Try again
+              </button>
+            )}
             <form
               className="cs-cov-save"
               onSubmit={(event) => {
@@ -298,9 +310,14 @@ function Dashboard({ data: served }: { data: Reply }) {
                   setName(event.target.value);
                 }}
               />
-              <button type="submit" disabled={!name.trim()}>
+              <button
+                type="submit"
+                disabled={!name.trim() || Boolean(screens.error)}
+                title={screens.error ? SAVE_BLOCKED : undefined}
+              >
                 Save screen
               </button>
+              {screens.error && <span className="sr-only">{SAVE_BLOCKED}</span>}
             </form>
             {saveError && (
               <span role="alert" className="text-small text-gap-text">
@@ -365,6 +382,19 @@ function Dashboard({ data: served }: { data: Reply }) {
         {desk.kind === "not known" && (
           <p role="status" className="text-small text-text-small-strong">
             {`Sector, DM and YTM are not known: ${desk.why}.`}
+          </p>
+        )}
+        {linkUnknown && (
+          <p role="status" className="text-small text-text-small-strong">
+            The issuer in this link is not in Coverage.{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setLinkUnknown(false);
+              }}
+            >
+              Dismiss
+            </button>
           </p>
         )}
         {notice && (

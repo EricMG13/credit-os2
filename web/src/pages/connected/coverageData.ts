@@ -1,4 +1,5 @@
 import { requestAhead } from "./ahead";
+import { asSentence } from "./useResource";
 import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
 
 /**
@@ -241,7 +242,16 @@ export const COVERAGE_ADDRESS = "/connected/coverage";
 
 export async function getCoverage(signal: AbortSignal): Promise<Coverage | null> {
   const response = await requestAhead(COVERAGE_ADDRESS, signal);
-  if (!response.ok) throw new Error("Coverage could not be loaded.");
+  if (!response.ok) {
+    // The service's own sentence when the reply carries one; the title already says what failed.
+    const body: unknown = await response.json().catch(() => null);
+    const said = (body as { error?: unknown } | null)?.error;
+    throw new Error(
+      typeof said === "string" && said.trim()
+        ? asSentence(said)
+        : `The service could not complete this request (${String(response.status)}).`,
+    );
+  }
   return (await response.json()) as Coverage | null;
 }
 
