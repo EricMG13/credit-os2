@@ -72,9 +72,9 @@
    {"label": "Capex to revenue", "display": "Capex to revenue", "style": "ratio", "source": "computed:ratio"},
    {"issuer": "operating KPI", "style": "plain", "when": "RC5: one row per operating KPI of the Operating KPIs table, as written; a wholly absent table keeps its one-sentence gap line (row Gap, column Text)"},
    {"label": "LTM Structuring EBITDA", "display": "LTM Structuring EBITDA", "style": "memo", "source": "computed:window sum or own column"},
-   {"label": "Total leverage on Structuring EBITDA", "display": "Total leverage", "style": "memo", "source": "computed:ratio"},
-   {"label": "Net leverage on Structuring EBITDA", "display": "Net leverage", "style": "memo", "source": "computed:ratio"},
-   {"label": "Interest cover on Structuring EBITDA", "display": "Interest cover", "style": "memo", "source": "computed:ratio"},
+   {"label": "Total leverage on Structuring EBITDA", "display": "Total leverage on Structuring EBITDA", "style": "memo", "source": "computed:ratio"},
+   {"label": "Net leverage on Structuring EBITDA", "display": "Net leverage on Structuring EBITDA", "style": "memo", "source": "computed:ratio"},
+   {"label": "Interest cover on Structuring EBITDA", "display": "Interest cover on Structuring EBITDA", "style": "memo", "source": "computed:ratio"},
    {"label": "Total-debt Structuring multiple", "display": "Total-debt Structuring multiple", "style": "memo", "source": "computed:LTM column only"},
    {"label": "Total-debt Multiple", "display": "Total-debt Multiple", "style": "memo", "source": "computed:LTM column only"}
   ]},
