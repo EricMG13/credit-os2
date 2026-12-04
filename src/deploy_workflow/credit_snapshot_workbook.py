@@ -51,7 +51,7 @@ from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import period_order
-from deploy_workflow.method_scripts import _register_start
+from deploy_workflow.method_scripts import _register_start, currency_of
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
 from deploy_workflow.owners.cpos_periods import period_of
 from deploy_workflow.recommendation import RECOMMENDATION_NAMES
@@ -637,7 +637,7 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         caption = (
             "Liquidity (cash)"
             if (block, column) == (fx.KEY_FIGURES, "Liquidity")
-            else page.book.debt_captions.get((block, column), column)
+            else _debt_caption(page, block, column)
         )
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
@@ -859,24 +859,97 @@ def _measure_captions(snapshot: snap.Snapshot) -> dict[str, str]:
     }
 
 
+# T4.18 columns that hold money, and how a figure in one starts when it is not money.
+_DEBT_MONEY = {
+    *("carryingvalue", "principal", "drawn", "drawnamount", "outstanding", "commitment"),
+    *("reportingcurrencyamount", "annualamortisation", "annualamortization"),
+}
+_NOT_MONEY = re.compile(r"\s*[(+-]?[\d.,]+\)?\s*(?:%|bps?\b|per ?cent)", re.IGNORECASE)
+
+
 def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
-    """The Principal and Drawn headings that carry the unit T4.18 writes, `<column> (<unit>)`, by
-    (block, column). Capital structure takes it only from the handoff the run pinned."""
+    """The debt money headings that carry a written unit, `<column> (<unit>)`, by (block, column).
+    Capital structure takes it only from the handoff the run pinned."""
     raw = snapshot.model_handoffs.get("CP-1")
     if raw is None:
         return {}
     doc = snap._doc("CP-1", raw)
-    unit = fx.principal_unit(doc)
-    if unit is None:
-        return {}
-    blocks = [DEBT_FACILITIES]
-    if doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
-        blocks.append(fx.CAPITAL)
+    declared = fx.debt_heading_unit(doc)
+    units: dict[tuple[str, str], str] = {}
+    if declared is not None and doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
+        units = {(fx.CAPITAL, column): declared for column in ("Principal", "Drawn")}
+    block = _model_handoff_blocks(snapshot).get((MODEL, DEBT_FACILITIES))
+    if block is not None:
+        units.update(_model_debt_units(doc, block.cells, declared))
+    return {key: f"{key[1]} ({unit})" for key, unit in units.items()}
+
+
+def _model_debt_units(
+    doc: snap._Doc, cells: Sequence[snap.SnapshotCell], declared: str | None
+) -> dict[tuple[str, str], str]:
+    """The unit of each Model Debt instruments money column. A dated table's columns take each
+    row's own period unit; a column gets a unit only when all its figures share it."""
+    dated = _dated_debt_row_units(doc, declared)
+    found: dict[str, set[str | None]] = {}
+    for cell in cells:
+        if cell.kind != snap.COPIED:
+            continue
+        if dated is None:
+            money, unit = _clean_label(cell.column) in _DEBT_MONEY, declared
+        else:
+            period, _, term = cell.column.partition(" / ")
+            money = (cell.line, period) in dated and (not term or _clean_label(term) in _DEBT_MONEY)
+            unit = dated.get((cell.line, period))
+        if money:
+            found.setdefault(cell.column, set()).add(None if _NOT_MONEY.match(cell.text) else unit)
     return {
-        (block, column): f"{column} ({unit})"
-        for block in blocks
-        for column in ("Principal", "Drawn")
+        (DEBT_FACILITIES, column): unit
+        for column, units in found.items()
+        if len(units) == 1 and (unit := next(iter(units))) is not None
     }
+
+
+def _dated_debt_row_units(
+    doc: snap._Doc, declared: str | None
+) -> dict[tuple[int | None, str], str | None] | None:
+    """The unit of each dated T4.18 row by (line, period label); None for an undated table."""
+    try:
+        table = doc.register("T4.18")
+    except (snap._Absent, ValueError):
+        return None
+    indexes = {_clean_label(header): index for index, header in enumerate(table.headers)}
+    if "periodid" not in indexes:
+        return None
+    periods = _period_register(doc)
+    found: dict[tuple[int | None, str], str | None] = {}
+    for row in table.rows:
+        period = periods.get(_period_field(row, indexes, "periodid"))
+        if period is not None:
+            currency = _period_field(row, indexes, "currency")
+            found[row.line, period.label] = _period_debt_unit(declared, period.unit, currency)
+    return found
+
+
+def _period_debt_unit(declared: str | None, registered: str | None, currency: str) -> str | None:
+    """The T4.18 declaration, else the T4.14 period's currency and unit. None when the two write
+    different money units, or the period's unit is in another currency than the debt row."""
+    period = snap._money_unit_parts(registered) if registered else None
+    if period is None:
+        return declared
+    if declared is not None:
+        return declared if snap._money_unit_parts(declared) == period else None
+    return registered if not currency or currency_of(currency) == period[0] else None
+
+
+def _debt_caption(page: _Page, block: str, column: str) -> str:
+    """The heading for `column`: a debt money column with its unit, also where the Model axis
+    draws the column under its dated label."""
+    aliases = page.model_axis.aliases if page.model_axis is not None else {}
+    for name in (column, *(short for short, full in aliases.items() if full == column)):
+        caption = page.book.debt_captions.get((block, name))
+        if caption is not None:
+            return caption.replace(name, column, 1)
+    return column
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:

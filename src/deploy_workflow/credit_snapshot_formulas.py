@@ -126,6 +126,10 @@ _MARK = re.compile("⟦([0-9]+)⟧")
 _END = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _A1 = re.compile(r"([A-Z]+)([0-9]+)")
 NO_DEBT_UNIT = "Net debt reporting unit unavailable"
+_UNIT_TALK = re.compile(
+    r"(?i:million|billion|thousand|hundred|\bunits?\b|\bbn\b|\bmm?\b|\bk\b|currenc|dollar"
+    r"|sterling|pound|euro|scale|except|unless|other than|per ?cent)|[$€£%]|\b[A-Z]{3}\b"
+)
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
     "Individual term-tranche carrying values are not allocated; their combined carrying value "
@@ -435,6 +439,32 @@ def _label(sheet: str, block: str, row: str, column: str, text: str) -> snap.Sna
 def principal_unit(doc: snap._Doc) -> str | None:
     """T4.18 principal is as printed: only its own explicit money declaration sets its scale. The
     declared unit as written; None when the register or its declaration states none."""
+    found = _debt_declaration(doc)
+    # The retained reconciliation describes carrying-value allocation without changing units.
+    if found is None or found[1] not in {"", _DEBT_RECONCILIATION_NOTE}:
+        return None
+    return _money_unit(r"All money columns below are (.+?)(?: at the annual end)?", found[0])
+
+
+def debt_heading_unit(doc: snap._Doc) -> str | None:
+    """The unit the T4.18 money headings carry: `principal_unit`, or the `All monetary entries in
+    this table are` wording when no later sentence speaks of a unit or an exception. The wider
+    wording heads columns only; % EV still reads `principal_unit`."""
+    strict = principal_unit(doc)
+    found = _debt_declaration(doc)
+    if strict is not None or found is None or _UNIT_TALK.search(found[1]):
+        return strict
+    return _money_unit(r"All monetary entries in this table are (.+)", found[0])
+
+
+def _money_unit(pattern: str, sentence: str) -> str | None:
+    match = re.fullmatch(pattern, sentence)
+    return match[1] if match and snap._money_unit_parts(match[1]) else None
+
+
+def _debt_declaration(doc: snap._Doc) -> tuple[str, str] | None:
+    """The first sentence and the rest of T4.18's one prose line above its table (citation lines
+    aside); None when the register or such a line is not there."""
     try:
         table = doc.register("T4.18")
         section = doc.prose(table.section)
@@ -458,11 +488,7 @@ def principal_unit(doc: snap._Doc) -> str | None:
     if len(notes) != 1 or notes[0][0] >= start:
         return None
     sentence, _, rest = notes[0][1].partition(".")
-    # The retained reconciliation describes carrying-value allocation without changing units.
-    if rest.strip() not in {"", _DEBT_RECONCILIATION_NOTE}:
-        return None
-    match = re.fullmatch(r"All money columns below are (.+?)(?: at the annual end)?", sentence)
-    return match[1] if match and snap._money_unit_parts(match[1]) else None
+    return sentence, rest.strip()
 
 
 @dataclass
