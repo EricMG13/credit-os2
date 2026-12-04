@@ -14,6 +14,7 @@ import {
   sectionParagraphs,
   uniqueColumnOf,
   withStatedUnit,
+  withoutInstrumentCode,
 } from "./read";
 
 const LEGACY = [
@@ -127,7 +128,7 @@ function terms(table: Table, headers: readonly string[], cells: string[]) {
 function instrumentRows(table: Table, indexes: number[], agencies?: string[]) {
   return table.rows.map(({ line, cells }, at) => {
     const written = cell(cells, indexes[0]);
-    const name = agencies ? written : written.replace(/(sheet) BL\d+ Corp$/, "$1");
+    const name = agencies ? written : withoutInstrumentCode(written);
     return {
       line,
       name: rowName(readerCell(name), at),

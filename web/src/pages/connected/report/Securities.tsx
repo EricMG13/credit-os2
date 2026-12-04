@@ -25,6 +25,7 @@ import {
   registerTable,
   rowName,
   sectionParagraphs,
+  withoutInstrumentCode,
   type Paragraph,
 } from "./leads/read";
 import { pricesAsOf, type InstrumentRow } from "./leads/instrumentRows";
@@ -705,7 +706,8 @@ export function SecurityBasis({
   );
 }
 
-/** Peer and benchmark levels against the instrument, the module's passage and table as written. */
+/** Peer and benchmark levels against the instrument, the module's passage and table as written; a
+ * market identifier closing a cell is left to the row's trace. */
 export function PeerLevels({
   peers,
   href,
@@ -714,7 +716,9 @@ export function PeerLevels({
   href: EvidenceHref;
 }) {
   const label = "Comparables";
-  const written = writtenTable(sourceOf(peers.table), href);
+  const source = sourceOf(peers.table);
+  const rows = source.rows.map((cells) => cells.map(withoutInstrumentCode));
+  const written = writtenTable({ ...source, rows }, href);
   return (
     <Tile
       span={12}

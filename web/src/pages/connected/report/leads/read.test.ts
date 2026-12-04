@@ -15,6 +15,7 @@ import {
   registerTable,
   sectionParagraphs,
   statedInProse,
+  withoutInstrumentCode,
   withStatedUnit,
 } from "./read";
 
@@ -433,4 +434,20 @@ The module could not map this transmission.
 
 it("keeps the written minus sign and draws the money unit as a symbol", () => {
   expect(withStatedUnit("−25", "US$m")).toBe("−$25m");
+});
+
+// D-WRP2-107: a closing market identifier goes to the trace; a slash in a name stays.
+it.each([
+  ["Synthetic peer B1 / BL4793859", "Synthetic peer B1"],
+  ["Synthetic loan index / I38940US", "Synthetic loan index"],
+  ["Synthetic peer K / BL522943 Corp", "Synthetic peer K"],
+  [
+    "Synthetic tranche J; provisional sheet BL466719 Corp",
+    "Synthetic tranche J; provisional sheet",
+  ],
+  ["Synthetic Class I / II notes", "Synthetic Class I / II notes"],
+  ["Synthetic BL2 holdings", "Synthetic BL2 holdings"],
+  ["1,871", "1,871"],
+])("draws %j as %j without a closing market identifier", (written, drawn) => {
+  expect(withoutInstrumentCode(written)).toBe(drawn);
 });

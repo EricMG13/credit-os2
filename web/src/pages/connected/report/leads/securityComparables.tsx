@@ -15,6 +15,7 @@ import {
   sectionParagraphs,
   uniqueColumnOf,
   withStatedUnit,
+  withoutInstrumentCode,
 } from "./read";
 
 const GROUPS = { Issuer: "Issuer reference", Peer: "Peers", Benchmark: "Benchmarks" } as const;
@@ -173,7 +174,7 @@ function legacyRow(line: number, cells: string[]): Comparable {
   return {
     line,
     fields: {
-      Comparator: name.replace(/ \/ (?:BL\d+|I\d+US)$/, ""),
+      Comparator: withoutInstrumentCode(name),
       Kind: basis.includes("aggregate, not a peer loan") ? "Benchmark" : "",
       Reference: "",
       Rank: rank === "Distinct 1L facility" ? "1L" : rank,
