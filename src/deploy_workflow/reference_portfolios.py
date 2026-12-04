@@ -582,8 +582,12 @@ def _template_table(files: Mapping[str, bytes]) -> _Table | None:
         columns = dict(table.columns)
         if "weight" not in columns and weight is not None:
             columns["weight"] = weight
+        # README: cells right of the last header are not read, so a row is blank or a position
+        # by its cells within the header's width only (S6 R1)
+        width = max((i + 1 for i, text in enumerate(table.header) if text), default=0)
         return replace(
             table,
+            rows=[(n, cells[:width] if n > table.start else cells) for n, cells in table.rows],
             columns=columns,
             whole=True,  # the template's sheet is one table: blank rows between positions skip
             far=pe.far_cells(raw, _TEMPLATE_HOLDINGS),

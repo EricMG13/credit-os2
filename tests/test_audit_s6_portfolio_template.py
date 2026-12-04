@@ -217,3 +217,20 @@ def test_blank_rows_between_the_templates_positions_do_not_end_the_holdings():
         assert position.market_value == Decimal(str(row[4]))
         assert position.weight == Decimal(str(row[5]))
     assert "Below the holdings table" not in reason(found)
+
+
+@pytest.mark.parametrize("cell", ["K7", "K10", "K3"])
+def test_cells_right_of_the_templates_last_header_are_not_read(cell):
+    path = BOOKS[0]
+    rows, _ = cells(path)
+    book = load_workbook(path)
+    book["Holdings_Detail"][cell] = "checked"  # right of the last header (J `maturity`)
+    found = read(saved(book))
+    assert len(found.positions) == len(rows) == 5
+    assert [p.borrower for p in found.positions] == [r[0] for r in rows]
+    if cell == "K3":
+        position, row = found.positions[1], rows[1]
+        assert position.par == Decimal(str(row[3]))
+        assert position.market_value == Decimal(str(row[4]))
+        assert position.weight == Decimal(str(row[5]))
+    assert "Below the holdings table" not in reason(found)
