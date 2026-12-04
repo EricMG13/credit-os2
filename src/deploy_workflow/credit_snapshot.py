@@ -305,6 +305,30 @@ def drawn_text(text: str, names: Mapping[str, str]) -> str:
     return reader_text(words, names) if words else SOURCE_REFERENCE
 
 
+_BRACKET_NOTE = re.compile(r"\s*[(\[【][^()\[\]【】]*[)\]】]")
+_LABEL_TAIL = re.compile(r"(?:(?:^|\s+)(?:per|see|from|source))?[\s,;:|/·–—-]*$", re.IGNORECASE)
+
+
+def label_text(text: str, names: Mapping[str, str]) -> str:
+    """A row name or column heading as the reader sheets draw it. A label is one phrase, so only
+    the reference goes: each bracketed note that holds one, then the fewest words that still hold
+    one. Empty when no words of its own remain."""
+    if not contains_reference(text):
+        return reader_text(text, names)
+    kept = _BRACKET_NOTE.sub(lambda note: "" if contains_reference(note[0]) else note[0], text)
+    words = kept.split()
+    while contains_reference(" ".join(words)):
+        start, end = next(
+            (start, start + size)
+            for size in range(1, len(words) + 1)
+            for start in range(len(words) - size + 1)
+            if contains_reference(" ".join(words[start : start + size]))
+        )
+        del words[start:end]
+    own = _LABEL_TAIL.sub("", " ".join(words)).lstrip(" ,;:|/·–—-")
+    return reader_text(own, names) if re.search(_LETTER, own) else ""
+
+
 # --- The data model -----------------------------------------------------------------------------
 
 

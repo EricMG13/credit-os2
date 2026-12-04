@@ -330,6 +330,7 @@ class _Page:
         self.model_axis = axis
         self.headers: Counter[str] = Counter()
         self.names = chips.module_names(book.snapshot.pathway)
+        self.captions: dict[tuple[str, str], dict[str, str]] = {}  # (block, axis) -> shown names
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
@@ -376,10 +377,26 @@ class _Page:
         )
         return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
 
-    def heading(self, text: str) -> str:
-        """A row name or column heading as shown. Model's are module text the writer copies, so
-        they are drawn by the reader rule; the Sources row keeps the name as written."""
-        return snap.drawn_text(text, self.names) if self.layout.sheet == MODEL else text
+    def heading(self, block: str, axis: str, text: str) -> str:
+        """A row name or column heading (`axis`) as shown. Model's are module text the writer
+        copies: drawn without source references, and no two names of a block alike (a later one
+        is numbered). The Sources row keeps the name as written."""
+        if self.layout.sheet != MODEL:
+            return text
+        if (block, axis) not in self.captions:
+            written = (getattr(c, axis) for c in self.book.plan.found[MODEL, block].cells)
+            self.captions[block, axis] = {
+                name: name for name in written if snap.label_text(name, self.names) == name
+            }
+        shown = self.captions[block, axis]
+        if text not in shown:
+            base = snap.label_text(text, self.names) or f"Unnamed {axis}, name on Sources"
+            caption, number = base, 1
+            while caption in shown.values():
+                number += 1
+                caption = f"{base} ({number})"
+            shown[text] = caption
+        return shown[text]
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
@@ -613,7 +630,7 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
         liquidity = (block, column) == (fx.KEY_FIGURES, "Liquidity")
-        caption = "Liquidity (cash)" if liquidity else page.heading(column)
+        caption = "Liquidity (cash)" if liquidity else page.heading(block, "column", column)
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
 
@@ -636,7 +653,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
             caption = (
                 EQUITY_CAPTIONS.get(label, label)
                 if block == fx.EQUITY
-                else fx.RULE_CAPTIONS.get((block, label), page.heading(label))
+                else fx.RULE_CAPTIONS.get((block, label), page.heading(block, "row", label))
             )
             spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
             page.put(row, col, spans[0], spec)
