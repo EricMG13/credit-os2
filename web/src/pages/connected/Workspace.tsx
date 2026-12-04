@@ -48,7 +48,7 @@ function statDisplay(value: number | null, loaded: boolean): string {
   return loaded ? "Unavailable" : "Loading…";
 }
 
-export function Workspace({ signal }: { signal: boolean }) {
+export function Workspace({ signal, admin }: { signal: boolean; admin: boolean }) {
   const stats = useWorkspaceStats(true);
 
   return (
@@ -107,7 +107,7 @@ export function Workspace({ signal }: { signal: boolean }) {
       <nav aria-label="Workspace destinations">
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {destinations
-            .filter(({ href }) => signal || href !== "/signal")
+            .filter(({ href }) => (signal || href !== "/signal") && (admin || href !== "/admin"))
             .map(({ title, href, description, icon: Icon }) => (
               <li key={href}>
                 <a

@@ -239,6 +239,8 @@ function CurrentPage({
   signIn,
   signedIn,
   signal,
+  admin,
+  adminPending,
 }: {
   route: Route;
   prior: string | null;
@@ -249,7 +251,10 @@ function CurrentPage({
   signIn: boolean;
   signedIn: boolean;
   signal: boolean;
+  admin: boolean;
+  adminPending: boolean;
 }) {
+  if (route.kind === "admin" && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -260,7 +265,7 @@ function CurrentPage({
       />
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
-  if (route.kind === "workspace") return <Workspace signal={route.signal} />;
+  if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
   if (route.kind === "landing")
     return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
   if (route.kind === "admin")
@@ -288,27 +293,37 @@ function CurrentPage({
   return <PageNotFound readOnly={readOnly} />;
 }
 
-function useAdminNavigation(signedIn: boolean, revision: string) {
-  const [adminRevision, setAdminRevision] = useState<string | null>(null);
+/**
+ * The one Admin rule: the rail's Admin link, the Workspace Admin card and the /admin page all
+ * read it. `loading` and a failed or refused profile read never reach `admin` (fail closed);
+ * `off` is sign-in off, where the rail shows no Admin link and /admin opens as before.
+ */
+type AdminAccess = "off" | "loading" | "admin" | "other";
+
+function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
+  const [verdict, setVerdict] = useState<{ revision: string; admin: boolean } | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
     void readAccount(controller.signal).then(
       (account) => {
-        if (!controller.signal.aborted) if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
-        setAdminRevision(account?.profile_type === "admin" ? revision : null);
+        if (controller.signal.aborted) return;
+        if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
+        setVerdict({ revision, admin: account?.profile_type === "admin" });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("Could not verify the profile for Admin navigation", error);
-        setAdminRevision(null);
+        setVerdict({ revision, admin: false });
       },
     );
     return () => {
       controller.abort();
     };
   }, [signedIn, revision]);
-  return signedIn && adminRevision === revision;
+  if (!signedIn) return "off";
+  if (verdict?.revision !== revision) return "loading";
+  return verdict.admin ? "admin" : "other";
 }
 
 export function ConnectedApp({
@@ -336,17 +351,21 @@ export function ConnectedApp({
     sessionEndedStore.subscribe,
     sessionEndedStore.snapshot,
   );
-  const route = routeOf(path, hasSignal, signedIn);
-  const prior = new URLSearchParams(search).get("from");
-  const title = routeTitle(route);
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
   const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   const [accountRestores, setAccountRestores] = useState(0);
-  const admin = useAdminNavigation(
+  const adminAccess = useAdminAccess(
     signedIn,
     `${String(signalProfileRevision)}:${String(accountRestores)}`,
   );
+  const admin = adminAccess === "admin";
+  const routed = routeOf(path, hasSignal, signedIn);
+  // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
+  const route: Route =
+    routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
+  const prior = new URLSearchParams(search).get("from");
+  const title = routeTitle(route);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
@@ -429,6 +448,8 @@ export function ConnectedApp({
               signIn={signIn}
               signedIn={signedIn}
               signal={hasSignal}
+              admin={admin}
+              adminPending={adminAccess === "loading"}
             />
           </Suspense>
         )}
