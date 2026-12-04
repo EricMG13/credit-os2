@@ -72,7 +72,7 @@ describe("Topics (frame 4)", () => {
 });
 
 describe("Digests (frame 5)", () => {
-  it("draws the form as the frame does: the digest's name as the heading, then its fields", () => {
+  it("draws the form as the frame does: the heading is Digests, then its fields", () => {
     show("/signal/main/settings/digests");
     expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
     expect(
@@ -122,7 +122,7 @@ describe("Digests (frame 5)", () => {
     expect(page().getByRole("button", { name: /Schedule/ }).textContent).toContain("Daily, 07:00");
     expect(page().getByRole("button", { name: /Length/ }).textContent).toContain("Up to 8 points");
     expect(page().getByRole("button", { name: /Covers/ }).textContent).toContain("Topic: Shipping");
-    // The heading is the delivered name: editing the field does not rename the saved digest.
+    // The heading stays "Digests" while the name field is edited.
     expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
   }, 20000);
 

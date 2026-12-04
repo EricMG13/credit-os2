@@ -219,7 +219,13 @@ export function DigestsSection({
   const edited = digests.find((digest) => digest.id === editing) ?? null;
   const missing = editing !== null && edited === null;
   // Save with no name shows the sentence on the field and sends nothing; typing takes it away.
-  const [unnamed, setUnnamed] = useState(false);
+  const [refused, setRefused] = useState(false);
+  // The sentence belongs to a refused Save of a blank name: a filled name never sits beside it.
+  const unnamed = refused && value.name.trim() === "";
+  const switchEdit = (edit: Edit) => {
+    setRefused(false);
+    onEdit(edit);
+  };
   return (
     <Section
       title="Digests"
@@ -230,8 +236,9 @@ export function DigestsSection({
           <DigestList
             digests={digests}
             page={page}
-            onEdit={onEdit}
+            onEdit={switchEdit}
             onDelete={(id) => {
+              setRefused(false);
               onWrite(writes.dropDigest(id), editing === id);
             }}
             form={form}
@@ -243,7 +250,7 @@ export function DigestsSection({
           isInvalid={unnamed}
           hint={unnamed ? "Enter the digest's name." : undefined}
           onChange={(text) => {
-            setUnnamed(false);
+            setRefused(false);
             onChange("name", text);
           }}
         />
@@ -296,14 +303,14 @@ export function DigestsSection({
               ? undefined
               : () => {
                   if (value.name.trim() === "") {
-                    setUnnamed(true);
+                    setRefused(true);
                     return;
                   }
                   onWrite(writes.digest(editing, bodyOf(edited, value)), true);
                 }
           }
           onCancel={() => {
-            onEdit(null);
+            switchEdit(null);
           }}
         />
       </div>

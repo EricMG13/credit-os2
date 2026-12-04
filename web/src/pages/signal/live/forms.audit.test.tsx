@@ -122,3 +122,21 @@ describe("S14.1 L1: an automatic read does not clear a shown refusal", () => {
     expect(screen.getByText("topic is closed")).toBeInTheDocument();
   });
 });
+
+describe("E-SG-10: the name sentence goes with the blank name", () => {
+  it("Edit on a named digest fills the name and takes the sentence away", async () => {
+    serve(
+      currentWith((s: Snapshot) => {
+        expect(s.digests.length).toBeGreaterThan(0);
+      }),
+    );
+    showLive(DIGESTS);
+    const save = await screen.findByRole("button", { name: "Save digest" });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "" } });
+    fireEvent.click(save);
+    expect(await screen.findByText("Enter the digest's name.")).toBeVisible();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Edit: / }).slice(0, 1)[0] ?? save);
+    expect(screen.getByRole("textbox", { name: /^Name/ })).not.toHaveValue("");
+    expect(screen.queryByText("Enter the digest's name.")).toBeNull();
+  });
+});
