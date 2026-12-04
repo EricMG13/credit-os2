@@ -38,7 +38,9 @@ function legacyFacts(formula: string) {
 const CAPACITY = ["Estimated Capacity", "Usage"] as const;
 
 /** A basket's name as the CP-4 checker compares it with T4C.5: without Markdown marks. */
-const basketName = (cell: string) => cell.replace(/[*`]/g, "").trim();
+// \x60 is the backtick: written literally here, the class guard (scripts/classes.mjs) reads it as
+// the start of a template and misreads the class names below.
+const basketName = (cell: string) => cell.replace(/[*\x60]/g, "").trim();
 
 /**
  * Formula, capacity and usage as written in the one T4C.5 row that names this basket exactly;

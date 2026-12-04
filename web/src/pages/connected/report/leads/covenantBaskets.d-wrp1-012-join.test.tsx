@@ -50,10 +50,13 @@ describe("typed baskets take capacity and usage from the T4C.5 row of the same n
     expect(drawn).toEqual({ usage: USAGE, capacity: "At most USD 120 millions before conditions" });
   });
 
-  it("reads the name without Markdown marks, as the CP-4 checker does", () => {
-    const rows = [register("General debt basket", USAGE, "Not supplied: covenant EBITDA")];
-    expect(cells(rows, "**General debt basket**").usage).toBe(USAGE);
-  });
+  it.each(["**General debt basket**", "`General debt basket`"])(
+    "reads the name %s without Markdown marks, as the CP-4 checker does",
+    (basket) => {
+      const rows = [register("General debt basket", USAGE, "Not supplied: covenant EBITDA")];
+      expect(cells(rows, basket).usage).toBe(USAGE);
+    },
+  );
 
   it("dashes unstated cells and a capacity that only repeats the formula", () => {
     const unstated = register("General debt basket", "Not supplied: allocations", FORMULA);
