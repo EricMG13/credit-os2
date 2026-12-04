@@ -86,7 +86,8 @@ CITATION_RULE = (
     "curly quotes or dashes in ASCII; every other character is copied exactly, and the quote "
     "must be in the span its locator names. Copy a run that is contiguous in the SOURCE block "
     "as printed; never reassemble a sentence across interleaved table text. Never continue a "
-    "quote onto the next page."
+    "quote onto the next page. Start and end each quote at a word boundary; never begin or end "
+    "partway through a number (quote `4.50x`, not `50x`)."
 )
 # S13 A04: what `prose.bare_figures` refuses beyond a numeric token outside a label.
 FIGURE_WORDS_RULE = (
@@ -367,9 +368,10 @@ CP1A_CONFLICT_RULE = (
 )
 CP1A_PROHIBITED_RULE = (
     "No peer ranking, no instrument recommendation and no recovery conclusion in any text "
-    "field (for example: ranks above peers, top quartile, we recommend, the notes would "
-    "recover, expected recovery); recovery prospects as a credit mechanic and an operating "
-    "recovery (visitation will recover) are allowed, a recommendation only as a cited "
+    "field (for example: ranks above peers, top quartile, we recommend, buy the notes, "
+    "investors should hold, we would sell, we rate the notes a hold, recovery will be 40%, the "
+    "notes would recover, expected recoveries); recovery prospects as a credit mechanic and an "
+    "operating recovery (visitation will recover) are allowed, a recommendation only as a cited "
     "Documentary Fact or Management Language row (the board's recommendation to holders), and "
     "a peer claim such as best-in-class only as a cited Management Language row."
 )
@@ -595,7 +597,9 @@ CP2_RUN_TEXT_RULE = (
 )
 CP2_PROHIBITED_RULE = (
     "No peer ranking, no instrument recommendation and no recovery conclusion in any text field "
-    "(for example: ranks above peers, we recommend, the notes would recover): relative value "
+    "(for example: ranks above peers, we recommend, buy the notes, investors should hold, we "
+    "would sell, we rate the notes a hold, recovery will be 40%, the notes would recover, "
+    "expected recoveries): relative value "
     "belongs to CP-3 and the action bias to CP-6; recovery prospects may appear as a credit "
     "mechanic."
 )
@@ -630,7 +634,8 @@ CP4_METRIC_RULE = (
 CP4_HEADROOM_RULE = (
     "Python computes every headroom and every within-threshold result from the quoted threshold "
     "and the CP-1 metric: never state compliance, a breach or an amount of headroom or cushion "
-    "in any text."
+    "in any text, including negated or past forms (is not in compliance, has not breached, was "
+    "in breach)."
 )
 CP4_RUN_TEXT_RULE = (
     "Every text field is nonblank run text: labels only (period, filing and section labels); a "
@@ -695,8 +700,9 @@ CP3_RUN_TEXT_RULE = (
 CP3_PROHIBITED_RULE = (
     "No instrument action, peer ranking or recovery conclusion in any text field: never buy, "
     "sell, overweight, underweight, recommend or switch into or out of an instrument, never rank "
-    "the issuer against peers and never state an expected recovery; an intra-issuer preference "
-    "(preferred, prefer the term loan) is allowed."
+    "the issuer against peers and never state an expected recovery (buy the notes, we would "
+    "sell, recovery will be 40% and expected recoveries are all refused); an intra-issuer "
+    "preference (preferred, prefer the term loan) is allowed."
 )
 INTEGRITY_BLOCK_ID = "integrity-scope"
 CP5_METHOD = _method("cp5.md")

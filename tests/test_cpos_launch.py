@@ -2626,7 +2626,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
 # and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "07e012b2744713caff7505a4280c9ab85369dc4c7ef8fdf4776836c56d00c585"
+    "ea498f07d1e40115a95e1d00b7c7931f55f0749b4af6b6dd6bab5d7fd8a6cab2"
 )
 
 
@@ -6056,7 +6056,7 @@ def test_the_forecast_instructions_lock_the_entry_values_the_method_would_ask_fo
     assert "[forecast horizon: the three fiscal years after the base period]" in block
     assert "[base period: the current period the context names]" in block
     assert "[cases: base/upside/downside]" in block
-    assert "do not ask for them and do not block the forecast for them" in block
+    assert "do not ask for them or block the forecast on them" in block
     # The helper scripts are a transport mechanic here, not an analytical gate.
     for script in ("prepare_invocation.py", "validate_handoff.py"):
         assert script in block
@@ -7946,7 +7946,7 @@ def test_a_refusal_that_mentions_base_later_in_its_text_is_not_an_operand_refusa
 def test_both_forecast_instructions_ask_for_the_scale():
     forward, layer1 = cpos_launch.FORECAST_BLOCK, cpos_launch.LAYER1_FORECAST_BLOCK
     assert "`scale` is `1` for millions and `1000` for thousands" in forward
-    assert "Python publishes its own calculations in millions" in forward
+    assert "Python publishes its calculations in millions" in forward
     assert (
         "block's stated currency and scale without rounding or shifting a decimal point" in forward
     )
@@ -11530,7 +11530,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "6.375%",
             "MW, GW, tonnes",
             "$250mm",
-            "`## Calculations`, write one clean numeric expression per row",
+            "`## Calculations`, write one expression per row of digits and `+ - × / ( )` only",
             "Single cutoff disclosure:",
         ):
             assert phrase in head, (module, phrase)
