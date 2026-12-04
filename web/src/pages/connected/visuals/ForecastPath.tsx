@@ -1455,8 +1455,10 @@ export function LeveragePath({
   const pageNotes = measure && selected ? notes(measure, drawn, slots, schedule) : [];
   const noteControl = noteTrace && pageNotes.length > 0 ? noteTrace(pageNotes) : undefined;
   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
+  // Each end compacts on its own: an end with no parsable date ("LTM", "Thereafter") keeps its label.
+  const first = slots[0];
   const span = forecast.length
-    ? `, ${periodLabel(`${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`)}`
+    ? `, ${periodLabel(first?.label ?? "")}${first && isForecast(first) ? "–" : " → "}${periodLabel(forecast.at(-1)?.label ?? "")}`
     : "";
   return (
     <Tile
