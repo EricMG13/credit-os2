@@ -11,7 +11,6 @@ import json
 import logging
 from pathlib import Path
 
-import pytest
 from library_fixtures import make_run
 from test_audit_s9_run_kind import synthetic_calls, write_calls
 
