@@ -29,10 +29,11 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, Overflow
@@ -43,7 +44,10 @@ from urllib.parse import quote
 from deploy_vii.contracts import Run
 from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
+from deploy_workflow.model.record import CallRecord
 from deploy_workflow.reader_summary import TABLES, reader_tables
+
+_LOG = logging.getLogger(__name__)
 
 REPORT_KIND = "cpos-markdown-delivery/1"
 MAX_FILE_BYTES = 64 << 20  # The library's one file limit, as in its discovery contract.
@@ -52,7 +56,7 @@ EXECUTION_WORDS = {
     "live-provider": "Model provider",
     "host-session": "Host session",
     "retained-response-replay": "Reused from an earlier run",
-    "synthetic": "Synthetic",
+    "synthetic": "Synthetic test",
 }
 _COMPLETED = re.compile(r"^completed-([0-9a-f]{64})\.json$")
 _RESPONSE = re.compile(r"^requests/([A-Z0-9-]+)/([0-9a-f]{64})/([1-9][0-9]*)\.response\.md$")
@@ -613,6 +617,104 @@ def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     return raw, workflow, run
 
 
+_MAX_CALLS = 1000
+_SYNTHETIC = "synthetic"
+
+
+def _is_marked(call: CallRecord) -> bool:
+    return _SYNTHETIC in (call.reported_model, call.request_id)
+
+
+def _parse(raw_calls: bytes) -> list[CallRecord]:
+    lines = raw_calls.splitlines()
+    # ponytail: the cap guards a log that may hold marked calls; a tokenless (real) log of any
+    # length is still parsed and validated in full on each Library build. A mark written only
+    # with JSON unicode escapes is not seen by the token test and is read as not capped.
+    if len(lines) > _MAX_CALLS and _SYNTHETIC.encode() in raw_calls:
+        raise Refused("too many execution call records")
+    return [CallRecord.model_validate_json(line) for line in lines if line.strip()]
+
+
+def has_synthetic_mark(raw_calls: bytes) -> bool:
+    """Whether any call in the log is marked synthetic (a malformed log raises)."""
+    return any(_is_marked(call) for call in _parse(raw_calls))
+
+
+def synthetic_run(
+    raw_calls: bytes | None, run: Mapping[str, object], modules: Collection[str]
+) -> bool:
+    """True when the run's call log shows adapter calls only.
+
+    ``raw_calls`` is ``live/calls.jsonl`` as read by the caller (None when the file is absent: a
+    legacy or not-yet-started run, not synthetic). ``run`` is the pinned workflow's run identity
+    and ``modules`` the workflow's planned modules. A log with no synthetic mark is not synthetic;
+    a log that mixes marked and unmarked calls, or whose calls belong to another run, raises
+    ``Refused`` and the caller keeps the recorded execution and logs it. No guess."""
+    if raw_calls is None:
+        return False
+    calls = _parse(raw_calls)
+    if not any(_is_marked(call) for call in calls):
+        return False
+    run_id, issuer, pathway, as_of = (
+        run.get(key) for key in ("run_id", "issuer_id", "pathway", "as_of")
+    )
+    if not all(isinstance(v, str) for v in (run_id, issuer, pathway, as_of)):
+        raise Refused("workflow run identity is incomplete")
+    # The run id is ``<issuer>-<as-of>-<pathway>-<config>``; a run begun before the Copilot cutover
+    # carries the configuration without its ``copilot-`` prefix.
+    prefix = f"{issuer}-{as_of}-{pathway}-"
+    config = str(run_id).removeprefix(prefix)
+    # A run id without that shape (a hand-built fixture) names its own configuration.
+    configs = (
+        {config}
+        if config == run_id or config.startswith("copilot-")
+        else {config, f"copilot-{config}"}
+    )
+    for call in calls:
+        if (
+            call.reported_model != _SYNTHETIC
+            or call.request_id != _SYNTHETIC
+            or call.run_id != run_id
+            or call.case_id != issuer
+            or call.pathway != pathway
+            or call.config_id not in configs
+            or call.module_id not in modules
+        ):
+            raise Refused("synthetic adapter call provenance is inconsistent")
+    return True
+
+
+def displayed_execution(
+    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
+) -> dict[str, Any]:
+    """The modules' execution as readers describe it. A run whose call log shows adapter calls only
+    made no provider call: each module the files record as ``live-provider`` reads ``synthetic``,
+    the one rule the app, the Library and the workbook share (`synthetic_run`). Nothing recorded is
+    rewritten. A log that is missing leaves the record as it is; one that is unreadable or
+    inconsistent does the same and is logged, never guessed at."""
+    run, instructions = workflow.get("run"), workflow.get("instructions")
+    if not isinstance(run, dict) or not os.path.lexists(folder / "live" / "calls.jsonl"):
+        return dict(execution)
+    try:
+        synthetic = synthetic_run(
+            read_inside(folder, "live/calls.jsonl"),
+            run,
+            instructions if isinstance(instructions, dict) else (),
+        )
+    except (Refused, OSError, ValueError, RecursionError) as error:
+        _LOG.warning(
+            "run %s: call log not read as synthetic: %s: %s",
+            folder.name,
+            type(error).__name__,
+            error,
+        )
+        return dict(execution)
+    return {
+        module: "synthetic" if synthetic and how == "live-provider" else how
+        for module, how in execution.items()
+    }
+
+
 def admit_run(
     folder: Path,
     page_dir: Path,
@@ -645,7 +747,13 @@ def admit_run(
         "requested_modules": [m for m in requested if isinstance(m, str)]
         if isinstance(requested, list)
         else [],
-        "modules": module_entries(folder, page_dir, delivered, execution, identity["pathway"]),
+        "modules": module_entries(
+            folder,
+            page_dir,
+            delivered,
+            displayed_execution(folder, workflow, execution),
+            identity["pathway"],
+        ),
         "scope": text_or_none(completion.get("scope")) or "",
         "cap_usd": cap if decimal_text(cap) is not None else None,
         # Only an earlier run has a rendered report page; a later run's report is the library's.
