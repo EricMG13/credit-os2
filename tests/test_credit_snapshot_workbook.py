@@ -17,6 +17,7 @@ from pathlib import Path
 import credit_snapshot_case as cs
 import pytest
 from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.cell_range import CellRange
 
 from deploy_workflow import credit_snapshot as snap
@@ -1203,7 +1204,14 @@ def test_the_heat_strip_is_one_cell_per_factor_with_a_three_colour_scale_and_no_
         assert not (red >= 0xF0 and green >= 0xE0 and blue <= min(red, green) - 0x10), colour
     scale = next(item.sqref for item in sheet.conditional_formatting if item.rules[0].colorScale)
     strip = CellRange(str(scale))
-    assert {(sheet[r["Cell"]].row, sheet[r["Cell"]].column) for r in levels} == set(strip.cells)
+    # RD39b: the heat range covers the level merge rows; all 17 level cells share those rows
+    cells = [sheet[r["Cell"]] for r in levels]
+    assert len({c.row for c in cells}) == 1
+    anchors = {(m.min_row, m.min_col): m.max_row for m in sheet.merged_cells.ranges}
+    last = {anchors.get((c.row, c.column), c.row) for c in cells}
+    assert len(last) == 1, last  # every level cell stands on the same merged rows
+    assert (strip.min_row, strip.max_row) == (cells[0].row, last.pop()), str(strip)
+    assert {c.column for c in cells} == set(range(strip.min_col, strip.max_col + 1))
     # RD25, RD38b: no name row above the levels (the full name is in the level's comment)
     for r in levels:
         above = sheet.cell(sheet[r["Cell"]].row - 1, sheet[r["Cell"]].column)
@@ -1746,13 +1754,30 @@ def test_text_keeps_the_general_format_and_no_range_merges_a_single_cell(book):
             )
 
 
+def wrapped_lines(text: str, limit: float) -> int:
+    """Lines of `text` at `limit` characters a line, greedy word wrap (the key's own count)."""
+    total = 0
+    for paragraph in text.split("\n"):
+        used, lines = 0, 1
+        for word in paragraph.split():
+            need = len(word) + (1 if used else 0)
+            if used and used + need > limit:
+                lines, used = lines + 1, 0
+                need = len(word)
+            while need > limit:
+                lines, need = lines + 1, need - int(limit)
+            used += need
+        total += lines
+    return total
+
+
 PROSE_COLUMNS = ("Value", "Mechanism", "Text", "Event", "Credit relevance")  # RD26's cards
 
 
 def test_a_long_copied_text_makes_its_row_taller_than_a_single_line(book):
     """RD26, RD38c: on the Snapshot every row has the one standard height (the most common one
     below the KPI strip) and a longer copied text spans more merged rows than a shorter one of the
-    same merge width (a one-line text spans one row)."""
+    same merge width, by wrapped line count (RD39b: the key's own `wrapped_lines`)."""
     sheet = book["Snapshot"]
     strip = max(sheet[r["Cell"]].row for r in listed(book, "Key figures") if r["Kind"] != "context")
     default = sheet.sheet_format.defaultRowHeight or 15
@@ -1761,7 +1786,8 @@ def test_a_long_copied_text_makes_its_row_taller_than_a_single_line(book):
     }
     standard = max(set(heights.values()), key=list(heights.values()).count)
     assert {row: h for row, h in heights.items() if h != standard} == {}
-    spans = []  # (merge width, text length, merged rows)
+    spans = []  # (merge width in grid columns, wrapped lines, merged rows)
+    widths = {i: sheet.column_dimensions[get_column_letter(i)].width or 8.43 for i in range(1, 60)}
     for row, cell in text_cells(book):
         text = row["Handoff text"] or ""
         if row["Sheet"] != "Snapshot" or row["Kind"] != "copied" or "\n" in text:
@@ -1770,14 +1796,14 @@ def test_a_long_copied_text_makes_its_row_taller_than_a_single_line(book):
             continue
         merge = next((m for m in sheet.merged_cells.ranges if cell.coordinate in m), None)
         if merge is not None and merge.min_row > strip:
-            spans.append(
-                (merge.max_col - merge.min_col + 1, len(text), merge.max_row - merge.min_row + 1)
-            )
+            width = sum(widths[i] for i in range(merge.min_col, merge.max_col + 1))
+            lines = wrapped_lines(text, width * writer.CHARS_PER_UNIT)
+            spans.append((round(width, 2), lines, merge.max_row - merge.min_row + 1))
     stricter = 0
-    for width, length, rows in spans:
-        for other_width, other_length, other_rows in spans:
-            if width == other_width and length > other_length:
-                assert rows >= other_rows, (width, length, rows, other_length, other_rows)
+    for width, lines, rows in spans:
+        for other_width, other_lines, other_rows in spans:
+            if width == other_width and lines > other_lines:
+                assert rows >= other_rows, (width, lines, rows, other_lines, other_rows)
                 stricter += rows > other_rows
     assert stricter > 0
 

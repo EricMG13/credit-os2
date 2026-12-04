@@ -953,7 +953,7 @@ def test_a_negative_stored_figure_is_drawn_in_brackets_including_bridge_amounts(
 
 def test_the_scorecard_strip_is_seventeen_cells_with_short_labels_and_a_basis_comment(full):
     """CS-R10, mock: 17 level cells in one row of the right half, each with its fixed short label
-    in the cell below and the basis in a comment. Fails until D3."""
+    in the first cell below its merge and the basis in a comment. Fails until D3."""
     sheet = full.book["Snapshot"]
     levels = [
         sheet[full.one(block="Scorecard", row=factor, column="Level")["Cell"]]
@@ -969,7 +969,10 @@ def test_the_scorecard_strip_is_seventeen_cells_with_short_labels_and_a_basis_co
     assert [c.column for c in levels] == sorted(c.column for c in levels)
     assert levels[0].column > HALF
     for cell, short in zip(levels, SNAP["short_labels"], strict=True):
-        assert sheet.cell(row=cell.row + 1, column=cell.column).value == short
+        # RD39a, RD39b: a wrapped level row stands on merged rows; the short label is on the
+        # first row below the level merge
+        below = full.box("Snapshot", cell.coordinate)[2] + 1
+        assert sheet.cell(row=below, column=cell.column).value == short
         assert cell.comment is not None and cell.comment.text.strip()
 
 
