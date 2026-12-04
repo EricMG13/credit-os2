@@ -285,10 +285,18 @@ def reply(
     try:
         run = credit_snapshot.load_run(path, _stores(layout, folder))
         data = _cached_workbook(run)
-        issuer_id = library_index.workflow_run(path)[2].get("issuer_id")
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
+    try:
+        issuer_id = library_index.workflow_run(path)[2].get("issuer_id")
+    except (library_index.Refused, OSError) as reason:
+        # The file name never costs the download: the workbook is verified and built, so a
+        # workflow.json that fails only now gives the plain name.
+        _LOG.warning(
+            "credit snapshot for run %r: the file name falls back to plain: %s", folder, reason
+        )
+        issuer_id = None
     return http_base.Reply(
         200,
         data,
