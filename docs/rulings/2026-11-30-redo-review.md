@@ -261,8 +261,10 @@ was merged to `main` when this was written. It is display only.
   re-key the two tests that assert both headings". Branch `ql/fix-high-stress-lanes`: the Stress
   flow figure draws the map in one lane headed "Stress paths". The "Supports credit" and
   "Pressures credit" headings and the sentence "No supporting paths in this stress map." are no
-  longer drawn. The row of `web/src/pages/connected/report/leads/draws.test.tsx` that asserted
-  both headings asserts the one heading and the absence of the two.
+  longer drawn. Of the two tests the quoted line names, the row of
+  `web/src/pages/connected/report/leads/draws.test.tsx` is D202's: it asserted both headings and
+  asserts the one heading and the absence of the two. The other, in `cp1a.test.tsx`, is re-keyed
+  on the D212 branch.
 - **D212, the operating model (Business).** Owner: "Yes: one neutral lane unless the handoff states
   a side". Branch `ql/fix-medium-operating-flow`: "Operating model to credit" draws its paths in
   one lane headed "Operating paths", and no relationship wording is read to place a path on a

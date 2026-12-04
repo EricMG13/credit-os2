@@ -66,13 +66,15 @@ This amendment authorises no paid call. Refusal events still omit the raw blocke
   field of the two SEC tools, for a number SEC's own company search returned in this run". Branch
   `ql/fix-medium-inputs-2`: in the `cik` field of `sec_filing_list` and `sec_concept_facts`, a
   number that `sec_company_search` returned earlier in the same run is not refused as a source
-  figure. The other fields of those tools and every other tool keep the rule of decision 3, and a
+  figure. The other fields of those tools and every other tool do not get this exception, and a
   number that matches a source file name is still refused. The returned numbers are held in the
   run's process only, so a resumed run searches again before the number is accepted.
 - **D200, letters do not shield a figure.** Owner: "A: letters never shield a figure, on both
   source and outgoing sides; drop 0x425 from that test row". Branch `ql/fix-high-tag-figure-r1`: a
   figure is read whether or not letters are written directly against it, in the outgoing text and
   in the run's files alike; the earlier reading of a figure that stands alone is kept beside it.
+  On the outgoing side only, the run's declared names, and words in them, that mix letters and
+  digits are left out of the letter-free reading.
   The clean-query row `Northbridge Holdings cp2 t4 0x425` in `tests/test_cpdr_websearch.py`
   becomes `Northbridge Holdings cp2 t4`.
 - **D208, generic document words.** Owner: "Exempt a short fixed list of generic document words;
@@ -84,10 +86,14 @@ This amendment authorises no paid call. Refusal events still omit the raw blocke
   as its own web search returned it; keep the strict rule for everything the model writes". Same
   branch: `fetch_page` does not refuse, as carrying a source figure, an address that is character
   for character one `web_search` returned in the same run. Any other address, and the text of
-  every other tool call, keeps the rule of decision 3; an address that matches a source file name
-  is still refused. The returned addresses are held in the run's process only. The fetch rules of
-  decision 2 are unchanged.
+  every other tool call, does not get this exception and is screened under decision 3 as this
+  amendment otherwise changes it (D169 for the `cik` field of the two SEC tools; D200, D208 and
+  D213 for what is read as a figure or a file name word). An address that matches a source file
+  name is still refused. The returned addresses are held in the run's process only. The fetch
+  rules of decision 2 are unchanged.
 - **D213, dot grouping.** Owner: "Yes: read dot grouping only with two or more dots or a comma
   decimal tail". Same branch: a number written with dots as thousands separators is read as one
   whole figure only when it has two or more dots, or a comma followed by decimals; one dot
-  followed by three digits is read as a decimal.
+  followed by three digits is read as a decimal. Numbers written with spaces or apostrophes as
+  thousands separators are read as whole figures too, one separator being enough (declared names
+  aside).

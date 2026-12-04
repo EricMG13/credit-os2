@@ -9,8 +9,9 @@ quoted line is the option the owner chose. The wording of the record is the draf
 The behaviour stated is what the named local branch does; neither branch was merged to `main`
 when this was written.
 
-It holds the two decisions of that loop that amend no file under `docs/rulings/`. The others are
-dated amendments in the rulings they change, listed at the end.
+It holds D206 and D220, which amend no file under `docs/rulings/`. It is not an index of all of
+the loop's decisions: the table at the end covers only the other decisions that the same change
+records as dated amendments.
 
 ## D206: a checker stop records a reason from a closed list
 
@@ -25,12 +26,14 @@ Built on branch `ql/fix-medium-checker-stop-reason`:
   check that refused. The list has one entry: no agreement was chosen under Legal documents and
   the legal and covenant review did not stop there.
 - When a check with a listed reason refuses a draft, the run's event log records that reason's
-  code with the refused draft and with the stop. The log holds the code, never the checker's
-  text. What the model is sent, and what is retained, are unchanged.
+  code with the refused draft. The stop carries the code only when the last refused draft has the
+  listed issue. The log holds the code, never the checker's text. What the model is sent, and
+  what is retained, are unchanged.
 - The run activity page sends one fixed sentence per code, written for the analyst. A stop with
   no code, an unknown code or an older log keeps the general checker sentence, which claims no
-  cause. A log that cannot be read does the same and the failure is logged (a documented
-  fail-open, display only).
+  cause. A log that is there but cannot be read does the same and the failure is logged (a
+  documented fail-open, display only). A missing log, or a run folder or log reached through a
+  symbolic link, also keeps the general sentence, and nothing is logged.
 
 ## D220: preparation refuses a source that resolves outside the sources folder
 
@@ -42,7 +45,7 @@ refuses if any entry under the folder resolves to a location outside the resolve
 refusal names each such entry. An entry that resolves inside the folder, and a sources folder that
 is itself reached through a link, are read as before. Nothing outside the folder is read.
 
-## The loop's other decisions, and where each is recorded
+## Other decisions recorded by the same change
 
 | Decision | Amendment of 2026-12-04 in |
 | :--- | :--- |
@@ -50,7 +53,7 @@ is itself reached through a link, are read as before. Nothing outside the folder
 | D169, D200, D208, D209, D213 | `2026-11-29-cpdr-host-web-search-and-pdf.md` |
 | D170 | `2026-11-15-method-script-checks.md` |
 | D202, D212 | `2026-11-30-redo-review.md` |
-| D203, D216 | `2026-11-11-reader-and-issuer-report.md` |
+| D203, D216, D228, D230 | `2026-11-11-reader-and-issuer-report.md` |
 
 ## Evidence scope
 

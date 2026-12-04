@@ -415,22 +415,34 @@ rounding in reader passages only, with strict exact copy preserved in `CP-L10` K
 the addition of Check 11 (banning legacy textbook headings under `## Findings`).
 
 
-## Amendment, 2026-12-04: forecast inputs on Evidence, and Bloomberg codes in names (owner decisions D203, D216)
+## Amendment, 2026-12-04: forecast inputs, and Bloomberg codes in names (owner decisions D203, D216, D228, D230)
 
-Two owner decisions taken in the quality loop. Each quoted line is the option the owner chose.
-Both are display only.
+Owner decisions taken in the quality loop. Each quoted line is the option the owner chose. They
+concern display only.
 
-- **D203, forecast inputs are an Evidence-only exception.** Owner: "Record it as an Evidence-only
-  exception in a ruling and waive the defect". The Forecast module (CP-2G) writes a section headed
-  "Forecast inputs (machine-readable)" for the calculation. The rule is that text written for
-  another module is drawn nowhere. The exception: the Evidence page may search and draw that one
-  section, as the model's recorded inputs. No other page draws it, and every other section written
-  for another module is still drawn nowhere. This is the behaviour already on `main`
-  (`web/src/pages/connected/report/evidenceDrawn.ts`), which existing tests assert; nothing is
-  built for it. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived. `AGENTS.md`
-  still says "text written for another module is drawn nowhere" without naming this exception;
-  this record does not change that sentence.
+- **D203 and D230, the forecast inputs are an exception.** Owner (D203): "Record it as an
+  Evidence-only exception in a ruling and waive the defect". Owner (D230): "Record all three as
+  they work today: raw block on Evidence and the trace drawer, parsed assumptions on Forecast".
+  The Forecast module (CP-2G) writes a section headed "Forecast inputs (machine-readable)" for
+  the calculation. The rule is that text written for another module is drawn nowhere. The
+  exception, as `main` works when this was written:
+  - the Evidence page searches and draws the raw section (drawn when the address targets it; the
+    view of the whole handoff leaves it out);
+  - the trace drawer can open its lines, including from other pages that link them;
+  - the Forecast views draw the recorded assumptions parsed from it.
+
+  Every other section written for another module is still drawn nowhere. No code is changed for
+  these two decisions. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived.
 - **D216, a closing Bloomberg code in a name.** Owner: "Yes: strip the closing Bloomberg code from
-  names everywhere outside Evidence and the trace drawer, and re-key that test". This records the
-  decision only: the code was still being written on branch `ql/fix-medium-report-ids` when this
-  was recorded, so no built behaviour is stated here.
+  names everywhere outside Evidence and the trace drawer, and re-key that test". Branch
+  `ql/fix-medium-report-ids` (commit `aaca42bc7`), not merged to `main` when this was written: in
+  the tables of a handoff as the issuer library's pages draw them, a Bloomberg code that closes a
+  name, in one of the written forms the code lists (`web/src/pages/connected/drawnNames.ts`), is
+  left off; a name that is only a code, opens with one or lists several stays as written. Evidence
+  and the trace drawer read the cell as written. Where leaving codes off would make names in a
+  column (or in the header row) alike, repeats are numbered after the name (" · 2" onwards), by
+  the order in which the handoff first writes each code; a name the column also writes without a
+  code keeps the unnumbered form.
+- **D228, the project instructions.** Owner: "Yes: add one sentence for each to the
+  ruling-amendment pull request". `AGENTS.md` names the forecast inputs exception and D216 in its
+  list of delivery exceptions.

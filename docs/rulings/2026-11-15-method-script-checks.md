@@ -616,4 +616,5 @@ comparability check contradicts a peer period that lags the issuer's LTM end by 
 months only when both period ends are written as calendar dates (a day, month and year, or a
 month and year). Where either is a fiscal label alone (a fiscal year, half, nine months or
 quarter), no lag is computed and the peer's row is reported "not checked", with the reason that a
-fiscal label states no year end.
+fiscal label states no year end. The ends are read from the period cell and from CP-1's end cell;
+a year end stated anywhere else is not used.

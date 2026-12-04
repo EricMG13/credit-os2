@@ -74,7 +74,7 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
   sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
   identifier, group periods by the calendar quarter they end in, and draw a composite rating
-  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio.
+  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched and drawn raw on Evidence, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): the closing Bloomberg code is removed from names outside Evidence and the trace drawer, and repeats are numbered after the name.
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
   them, not just successful handoff generation. Once the Deliverables page is built,
