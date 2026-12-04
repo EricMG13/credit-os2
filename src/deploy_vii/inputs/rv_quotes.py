@@ -91,6 +91,8 @@ FIX: Mapping[str, str] = {
         "repeated value"
     ),
     "formula": "replace the formula with its value (Paste Special, Values)",
+    "error_cell": "enter the real value in place of the error, or leave an optional cell empty",
+    "boolean_cell": "enter text or a plain number, not TRUE or FALSE",
     "header": f"set row 1 to exactly: {HEADER_ROW}",
     "rows": "add one row per quote, starting in row 2",
     "empty": f"set row 1 to exactly: {HEADER_ROW}, then add one row per quote from row 2",
@@ -370,6 +372,9 @@ def row_findings(
             )
             findings.append((f"{LETTERS[column - 1]}{row}", problem, FIX["formula"]))
             flagged.add(name)
+        elif span is not None and (typed := typed_cell_problem(name, span)) is not None:
+            findings.append((f"{LETTERS[column - 1]}{row}", *typed))
+            flagged.add(name)
         elif span is not None and name in LEVELS and percent_formatted(span):
             # Excel stores `8.5%` as 0.085 and the frozen lexeme drops the display scale.
             problem = f"{name} '{echo(values[name])}' is formatted as a percentage"
@@ -387,6 +392,17 @@ def row_findings(
     if not flagged & set(KEY):
         key = tuple(folded(values[name]) if name in FOLDED_KEY else values[name] for name in KEY)
     return findings, key
+
+
+def typed_cell_problem(name: str, span: Span) -> tuple[str, str] | None:
+    """As (problem, fix), a cell that holds no value whatever its column: an Excel error
+    (`t="e"`, e.g. #N/A) or TRUE/FALSE (`t="b"`, stored as 1 or 0, which would read as a
+    number). The `rv_quotes` and portfolio workbook checks share it."""
+    if span.data_type == "e":
+        return f"{name} holds the Excel error '{echo(span.text.strip())}'", FIX["error_cell"]
+    if span.data_type == "b":
+        return f"{name} holds a TRUE/FALSE cell", FIX["boolean_cell"]
+    return None
 
 
 def column_problem(name: str, values: Mapping[str, str]) -> tuple[str, str] | None:
