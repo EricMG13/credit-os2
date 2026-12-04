@@ -516,21 +516,27 @@ function statement(entry: OutputEntry): Statement {
 const PERCENT_CELL = /^(-?\d+(?:\.\d+)?)\s*%$/;
 const isMargin = (label: string) => /margin/i.test(label);
 
-// The heading's sentence states the unit of money amounts only. A row is not one where its label
-// names a ratio, rate, count or per-unit figure, or a cell carries its own x, % or bps mark.
+// The heading's sentence states the unit of money amounts only, and the table has no unit per row.
+// Fail closed: a row takes that unit only where its label is a money line item (CP-1B T4.4,
+// REF_CP-1B_05) that names no ratio, rate, count or per-unit figure, and no cell carries its own
+// x, % or bps mark. Any other row states no unit.
+const MONEY_LABEL =
+  /\b(?:revenue|sales|cogs|cost of|gross profit|sg&a|opex|operating (?:expenses?|profit|income)|ebitda|ebit|d&a|depreciation|amorti[sz]ation|interest (?:paid|expense|income)|cash interest|tax(?:es)? paid|cash taxes|capex|capital expenditure|working[- ]capital|wc change|cash flow|ocf|fcf|dcf|net income|income|profit|debt|cash|liquidity)\b/i;
+// Takes precedence over the money label.
 const NOT_MONEY_LABELS = [
   /\b(?:leverage|coverage|cover|ratio|multiple|dscr|fccr|icr|ltv|dso|dpo|dio|eps|arpu)\b/i,
-  /\b(?:headcount|count|number of|days|yield|cash conversion)\b/i,
-  /\((?:x|%|bps)\)|\bper (?:share|unit|user|subscriber|customer|employee|store)\b/i,
+  /\b(?:headcount|count|number of|days|yield|conversion|gearing|intensity)\b|\bto[- ]bill\b/i,
+  /%|\((?:x|bps)\)|\bper (?:share|unit|user|subscriber|customer|employee|store)\b/i,
   /(?<!run[- ])\brate\b|\bgrowth(?: rate)?\s*(?:$|[(,])/i,
   /\bdebt[\s-]*(?:\/|to[\s-])\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|equity|capital|assets)\b/i,
-  /\/\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|interest|(?:total|net|gross) debt|fixed charges)\b/i,
-  /^(?:total )?(?:employees|subscribers|customers|stores|shares outstanding)$/i,
+  /\/\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|interest|debt|fixed charges)\b/i,
+  /\bto[\s-]+(?:(?:total|net|gross|adjusted)\s+)?debt\b/i,
 ];
 const MARKED_CELL = /^[(+\-−\s]*\d[\d,]*(?:\.\d+)?\s*\)?\s*(?:%|×|x\b|bps\b)/i;
 
 const isMoney = (label: string, cells: readonly (string | undefined)[]) =>
-  !NOT_MONEY_LABELS.some((pattern) => pattern.test(label.trim())) &&
+  MONEY_LABEL.test(label) &&
+  !NOT_MONEY_LABELS.some((pattern) => pattern.test(label)) &&
   !cells.some((cell) => MARKED_CELL.test((cell ?? "").trim()));
 
 function percentSide(cell: string | undefined): Side {

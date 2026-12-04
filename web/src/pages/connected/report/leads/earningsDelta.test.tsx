@@ -1599,19 +1599,40 @@ describe("rows that are no money amount under the unit sentence", () => {
     "Store count",
     "Employees",
     "Dividend per share",
+    "FCF to debt",
+    "Cash flow to total debt",
+    // Fail closed (ruling D156): a slash before debt, or a label that is no listed line item.
+    "Short-term / long-term debt",
+    "Employee costs",
+    "Corporate costs",
+    "Occupancy",
   ])("gives %s no money unit", (label) => {
     expect(unitOf(label)).toBe("");
   });
 
+  // The 19 lines of CP-1B's T4.4 (REF_CP-1B_05) but its two margins, and money rows near a denial.
   it.each([
     "Revenue",
+    "COGS",
+    "Gross Profit",
+    "SG&A",
+    "EBITDA",
+    "D&A",
+    "EBIT",
+    "Cash Interest Paid",
+    "Cash Taxes Paid",
+    "Total Capex",
+    "Maint Capex",
+    "Growth Capex",
+    "WC Change",
+    "OCF",
+    "FCF",
+    "DCF",
+    "Net Income",
+    "Intangible amortization",
     "Levered FCF",
-    "Growth capex",
     "Run-rate EBITDA",
-    "Employee costs",
     "Adjustments to EBITDA",
-    "Short-term / long-term debt",
-    "Corporate costs",
     "Total capex, signed outflow",
   ])("keeps the money unit on %s", (label) => {
     expect(unitOf(label)).toBe("$m");
