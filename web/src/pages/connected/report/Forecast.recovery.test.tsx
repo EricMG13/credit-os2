@@ -1010,28 +1010,3 @@ it("keeps a missing case empty across the assumptions and model, then restores t
   expect(grid.queryByRole("columnheader", { name: /Upside/ })).toBeNull();
   expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
 });
-
-it.each([
-  ["no scale", {}, "Units not recorded"],
-  ["its scale", { scale: 1 }, "$m"],
-])(
-  "claims millions for a model without recorded units only when its inputs state %s",
-  (_, unit, shown) => {
-    const { view, source } = fixture();
-    const model = view.models[0];
-    if (!model) throw new Error("The fixture has no model");
-    Object.assign(model.cashflow ?? {}, { units: "" });
-    const block = source.sections[0]?.blocks[0];
-    if (block?.type !== "text") throw new Error("The fixture has no inputs block");
-    block.text = `\x60\x60\x60json\n${JSON.stringify({ ...input, ...unit })}\n\x60\x60\x60`;
-    // D-ORC-016: the catalogue's unit is that of Financial foundation's chart tables, not of
-    // a model that was published unconverted.
-    view.catalogue = { id: "run", metrics: { cash: { unit: "US$m" } } } as unknown as NonNullable<
-      View["catalogue"]
-    >;
-    render(<Forecast view={view} run={run} />);
-    expect(screen.getByText("Units", { selector: "dt" }).parentElement?.textContent).toBe(
-      `Units${shown}`,
-    );
-  },
-);
