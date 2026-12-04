@@ -741,33 +741,32 @@ def _log_execution(folder: Path, run: object, instructions: object) -> str | Non
         )
     except (Refused, OSError, ValueError, RecursionError) as error:
         _LOG.warning(
-            "run %s: call log not read as synthetic: %s: %s",
-            folder.name,
-            type(error).__name__,
-            error,
+            "run %s: call log not read as synthetic (%s)", folder.name, type(error).__name__
         )
         return None
     return "synthetic" if marked else "live-provider"
 
 
 def _folder_execution(folder: Path, run: object) -> str | None:
-    """One ancestor's run kind from its own files, None when they cannot be read. A log of adapter
-    calls only counts only if the ancestor is the same run as ``run`` (the one being shown)."""
+    """One ancestor's run kind from its own files, None when they cannot be read. The ancestor must
+    be the same run as ``run`` (the one being shown) whatever kind it records; a ``run`` that is
+    not a mapping names no run, so no ancestor can be shown to be it."""
     try:
         _, workflow, own = workflow_run(folder)
+        if not isinstance(run, dict):
+            _LOG.warning("run %s: the shown run's identity is not stated", folder.name)
+            return None
+        same_identity(own, run_identity(run), f"{folder.name}'s workflow.json")
         mode = workflow.get("execution")
         if mode not in _EXECUTION_MODES:
             _LOG.warning("run %s: ancestor records no known execution", folder.name)
             return None
         if mode != "live-provider":
             return str(mode)
-        found = _log_execution(folder, own, workflow.get("instructions"))
-        if found == "synthetic" and isinstance(run, dict):
-            same_identity(own, run_identity(run), f"{folder.name}'s workflow.json")
+        return _log_execution(folder, own, workflow.get("instructions"))
     except (Refused, OSError, ValueError, RecursionError) as error:
-        _LOG.warning("run %s: ancestor not read: %s: %s", folder.name, type(error).__name__, error)
+        _LOG.warning("run %s: ancestor not read (%s)", folder.name, type(error).__name__)
         return None
-    return found
 
 
 def _ancestor_modes(folder: Path, run: object, modes: set[str]) -> set[str] | None:
@@ -812,9 +811,7 @@ def chain_execution(folder: Path, direct: str | None, run: object) -> str | None
             return None
         modes = _ancestor_modes(folder, run, {direct} if _has_calls_file(folder) else set())
     except (Refused, OSError, ValueError, RecursionError) as error:
-        _LOG.warning(
-            "run %s: resume chain not read: %s: %s", folder.name, type(error).__name__, error
-        )
+        _LOG.warning("run %s: resume chain not read (%s)", folder.name, type(error).__name__)
         return None
     if modes is None or len(modes) > 1:
         if modes is not None:

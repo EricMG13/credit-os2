@@ -24,6 +24,7 @@ from deploy_workflow.inbox.layout import ensure_layout
 from deploy_workflow.library_index import (
     EXECUTION_WORDS,
     build_library,
+    chain_execution,
     displayed_execution,
     workflow_run,
 )
@@ -156,14 +157,24 @@ def test_a_run_outside_a_runs_folder_reads_as_today(tmp_path, caplog):
     assert caplog.records == []
 
 
-def short_root() -> Path:
-    return Path(tempfile.mkdtemp(prefix="s95"))
+@pytest.fixture
+def short_root(request):
+    """A short root for socket-length paths, removed when the test ends."""
+    roots: list[Path] = []
+
+    def make() -> Path:
+        roots.append(Path(tempfile.mkdtemp(prefix="s95")))
+        return roots[-1]
+
+    request.addfinalizer(lambda: [shutil.rmtree(r, ignore_errors=True) for r in roots])
+    return make
 
 
 def test_a_delivery_only_resume_of_a_synthetic_run_delivers_the_synthetic_words(
     tmp_path,
     synthetic_marks,  # noqa: F811
     monkeypatch,
+    short_root,
 ):
     """Adapted from the S9.4 adversary's probe_chain.py, which has no inbox record for B."""
     real_deliver, failed = cpos.deliver, []
@@ -233,3 +244,179 @@ def test_a_delivery_only_resume_of_a_synthetic_run_delivers_the_synthetic_words(
     assert rows == {EXECUTION_WORDS["synthetic"]}, rows
     assert set(snap.load_run(b, []).execution.values()) == {"synthetic"}
     assert LIVE not in "".join(p.read_text() for p in delivery.rglob("*.md"))
+
+
+# --- S9.5 fix 1: every ancestor is the same run; mutation survivors killed (probe K1-K15) ---
+
+
+def set_mode(folder: Path, mode: str = "live-provider") -> None:
+    path = folder / "workflow.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "execution": mode}))
+
+
+def run_of(folder: Path) -> dict:
+    return workflow_run(folder)[2]
+
+
+def chain(folder: Path, run: object = "own") -> str | None:
+    return chain_execution(folder, "live-provider", run_of(folder) if run == "own" else run)
+
+
+def synthetic_pair(workspace: Path, **parent_spec: str) -> tuple[Path, Path]:
+    """Parent a is marked synthetic (spec may make it another issuer's); b has no log."""
+    a = make_run(workspace, "run-a", **parent_spec)
+    synthetic_calls(a)
+    b = make_run(workspace, "run-b")
+    set_mode(a)
+    set_mode(b)
+    (b / "live" / "calls.jsonl").unlink()
+    state(workspace, "run-b", "run-a")
+    return a, b
+
+
+def test_k1_a_state_record_that_is_not_the_runs_own_keeps_the_record(tmp_path):
+    _, b = synthetic_pair(tmp_path)
+    (tmp_path / "state" / "run-b.json").write_text(
+        json.dumps({"id": "other", "resumed_from": "run-a"})
+    )
+    assert chain(b) is None
+
+
+@pytest.mark.parametrize("odd", [7, ["run-a"], {"x": 1}])
+def test_k2_a_non_string_resumed_from_refuses_without_raising(tmp_path, odd):
+    _, b = synthetic_pair(tmp_path)
+    (tmp_path / "state" / "run-b.json").write_text(json.dumps({"id": "run-b", "resumed_from": odd}))
+    assert chain(b) is None
+
+
+def test_k3_a_hidden_parent_name_keeps_the_record(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    shutil.copytree(a, tmp_path / "runs" / ".hidden")
+    state(tmp_path, "run-b", ".hidden")
+    assert chain(b) is None
+
+
+def test_k4_another_runs_marked_ancestor_keeps_the_record(tmp_path):
+    _, b = synthetic_pair(tmp_path, as_of="2020-01-01")
+    assert chain(b) is None
+
+
+def test_k5_a_garbage_ancestor_log_keeps_the_record(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    write_calls(a, ["{not json"])
+    assert chain(b) is None
+
+
+def test_k6_an_unknown_recorded_mode_keeps_the_record(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    set_mode(a, "weird")
+    assert chain(b) is None
+
+
+@pytest.mark.parametrize("run", ["own", None, "not a mapping"])
+def test_k7_k8_m1_a_foreign_ancestor_never_reads_synthetic(tmp_path, caplog, run):
+    """Another issuer's run, recorded synthetic or marked by its log, is not this run's ancestor;
+    with no shown run (the app passes ``manifest.get('run')``) none can be shown to be."""
+    a, b = synthetic_pair(tmp_path, issuer_id="zzz", issuer_name="Other")
+    set_mode(a, "synthetic")
+    (a / "live" / "calls.jsonl").unlink()
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        assert chain(b, run) is None
+    assert caplog.records
+
+
+@pytest.mark.parametrize("run", ["own", None])
+def test_m1_a_foreign_marked_ancestor_never_reads_synthetic(tmp_path, run):
+    _, b = synthetic_pair(tmp_path, issuer_id="zzz", issuer_name="Other")
+    assert chain(b, run) is None
+
+
+def test_m1_the_same_runs_recorded_synthetic_ancestor_still_reads_synthetic(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    set_mode(a, "synthetic")
+    (a / "live" / "calls.jsonl").unlink()
+    assert chain(b) == "synthetic"
+
+
+def test_k9_a_synthetic_run_resumed_from_a_real_one_is_mixed(tmp_path):
+    parent, child = make_run(tmp_path, "run-a"), make_run(tmp_path, "run-b")
+    set_mode(parent)
+    set_mode(child)
+    synthetic_calls(child)
+    state(tmp_path, "run-b", "run-a")
+    assert chain_execution(child, "synthetic", run_of(child)) is None
+
+
+def test_k10_a_linked_live_folder_keeps_the_record(tmp_path):
+    _, b = synthetic_pair(tmp_path)
+    shutil.rmtree(b / "live")
+    (tmp_path / "elsewhere").mkdir()
+    (b / "live").symlink_to(tmp_path / "elsewhere")
+    assert chain(b) is None
+
+
+def _synthetic_root_chain(workspace: Path, names: list[str]) -> Path:
+    """names[0] made synthetic calls; every later run was resumed and made none."""
+    for index, name in enumerate(names):
+        folder = make_run(workspace, name)
+        set_mode(folder)
+        if index == 0:
+            synthetic_calls(folder)
+        else:
+            (folder / "live" / "calls.jsonl").unlink()
+            state(workspace, name, names[index - 1])
+    return workspace / "runs" / names[-1]
+
+
+def test_k11_a_real_root_without_a_log_under_a_synthetic_run_is_mixed(tmp_path):
+    root, middle, last = (make_run(tmp_path, n) for n in ("run-r", "run-s", "run-c"))
+    for folder in (root, middle, last):
+        set_mode(folder)
+    (root / "live" / "calls.jsonl").unlink()
+    synthetic_calls(middle)
+    (last / "live" / "calls.jsonl").unlink()
+    state(tmp_path, "run-s", "run-r")
+    state(tmp_path, "run-c", "run-s")
+    assert chain(last) is None
+
+
+def test_k12_a_three_hop_chain_to_a_synthetic_root_reads_synthetic(tmp_path):
+    last = _synthetic_root_chain(tmp_path, ["r0", "r1", "r2"])
+    assert chain(last) == "synthetic"
+
+
+def test_k13_a_real_grandparent_with_its_log_makes_the_chain_mixed(tmp_path):
+    grand, parent, child = (make_run(tmp_path, n) for n in ("r0", "r1", "r2"))
+    for folder in (grand, parent, child):
+        set_mode(folder)
+    synthetic_calls(parent)
+    (child / "live" / "calls.jsonl").unlink()
+    state(tmp_path, "r1", "r0")
+    state(tmp_path, "r2", "r1")
+    assert chain(child) is None
+
+
+def test_k14_a_cycle_keeps_the_record(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    (a / "live" / "calls.jsonl").unlink()
+    state(tmp_path, "run-a", "run-b")
+    assert chain(b) is None
+
+
+def test_k15_a_replay_ancestor_keeps_the_recorded_replay_kind(tmp_path):
+    a, b = synthetic_pair(tmp_path)
+    set_mode(a, "retained-response-replay")
+    (a / "live" / "calls.jsonl").unlink()
+    assert chain(b) == "retained-response-replay"
+
+
+def test_l1_warnings_carry_no_absolute_path(tmp_path, caplog):
+    a, b = synthetic_pair(tmp_path)
+    (a / "workflow.json").chmod(0)
+    try:
+        with caplog.at_level(logging.WARNING, logger=LOGGER):
+            assert chain(b) is None
+    finally:
+        (a / "workflow.json").chmod(0o600)
+    assert caplog.records
+    assert all(str(tmp_path) not in r.getMessage() for r in caplog.records)
