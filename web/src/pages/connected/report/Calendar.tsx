@@ -33,17 +33,16 @@ import {
 } from "../visuals/EventLane";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
-import { foldRows, recordedBy, recordingModules, type FoldedEvent } from "./overview/DatesRow";
+import {
+  type CalendarRow,
+  type EventLocation,
+  type FoldedEvent,
+  foldRows,
+  recordedBy,
+  recordingModules,
+} from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
-type EventLocation = { owner: string; href: string };
-/** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
-export type CalendarRow = EventLocation & {
-  cells: string[];
-  written: { status: string; source: string };
-  from: number;
-  to: number;
-};
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
 type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
 
