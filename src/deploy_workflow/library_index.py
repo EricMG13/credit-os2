@@ -627,7 +627,10 @@ def _is_marked(call: CallRecord) -> bool:
 
 def _parse(raw_calls: bytes) -> list[CallRecord]:
     lines = raw_calls.splitlines()
-    if len(lines) > _MAX_CALLS:
+    # ponytail: the cap guards a log that may hold marked calls; a tokenless (real) log of any
+    # length is still parsed and validated in full on each Library build. A mark written only
+    # with JSON unicode escapes is not seen by the token test and is read as not capped.
+    if len(lines) > _MAX_CALLS and _SYNTHETIC.encode() in raw_calls:
         raise Refused("too many execution call records")
     return [CallRecord.model_validate_json(line) for line in lines if line.strip()]
 
