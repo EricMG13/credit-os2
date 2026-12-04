@@ -90,7 +90,9 @@ def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
     return _visible_scope(layout, None)
 
 
-def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str, Any] | None]:
+def _visible_scope(
+    layout: Layout, folder: str | None, desk: market.Desk | None = None
+) -> tuple[bytes, dict[str, Any] | None]:
     admitted = _admitted_scope(layout, folder)
     if admitted is None:
         return b"null", None
@@ -105,6 +107,7 @@ def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str,
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
     visible["catalogue"] = _without_workspace(visible["catalogue"])
+    visible.update(coverage.credit_bands(desk))
     return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
 
 
@@ -384,7 +387,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
-        payload, _ = _visible_scope(layout, folder)
+        payload, _ = _visible_scope(layout, folder, market_desk)
         return http_base.Reply(
             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
         )

@@ -39,3 +39,25 @@ def test_the_report_reply_carries_the_saved_bands(tmp_path: Path) -> None:
     desk.configure(Options(bands=dict(BANDS)))
     sent = _snapshot(tmp_path, market_desk=desk)["creditBands"]
     assert sent == {key: list(pair) for key, pair in BANDS.items()}
+
+
+def test_without_a_desk_the_reply_names_no_bands(tmp_path: Path) -> None:
+    assert "creditBands" not in _snapshot(tmp_path)
+
+
+def test_unchanged_bands_leave_the_reply_as_published(tmp_path: Path) -> None:
+    assert "creditBands" not in _snapshot(tmp_path, market_desk=Desk(tmp_path / "desk"))
+
+
+class _BrokenDesk:
+    def bands(self) -> dict[str, tuple[float, float]]:
+        raise sqlite3.OperationalError("database is locked")
+
+
+def test_an_unreadable_market_store_still_serves_the_report_and_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.ERROR):
+        body = _snapshot(tmp_path, market_desk=_BrokenDesk())
+    assert "creditBands" not in body and body["workspace"]["runs"] is not None
+    assert "the temperature bands could not be read" in caplog.text

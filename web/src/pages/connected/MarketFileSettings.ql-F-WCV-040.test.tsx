@@ -2,8 +2,10 @@
 // them as `creditBands`; the expected marks and band words are worked by hand from the pairs here.
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
 import { ReportReader } from "./ReportLibrary";
 import { section, table } from "./report/overview/rows.fixture";
+import { ForecastStatement } from "./visuals/ForecastStatement";
 
 const SHA1 = "1".repeat(64);
 
@@ -79,5 +81,49 @@ describe("ql F-WCV-040", () => {
       "data-band",
       "3.0x–4.0x warm band",
     );
+  });
+
+  it("marks the forecast grid by the open report's bands", () => {
+    const model = {
+      cashflow: {
+        units: "USD millions",
+        columns: [{ label: "FY2026E", group: "Base case" }],
+        rows: [
+          {
+            label: "Net leverage (net debt / EBITDA)",
+            band: "Credit metrics",
+            kind: "multiple",
+            total: false,
+            cells: [{ status: "value", exact: "3.50", display: "3.50x" }],
+          },
+        ],
+      },
+    };
+    render(
+      <ReportBands value={deskBands({ leverage: [3, 4] })}>
+        <ForecastStatement model={model} caseMode="one" selectedRawGroup="Base case" />
+      </ReportBands>,
+    );
+    expect(screen.getByText("Warm").parentElement).toHaveAttribute("data-temperature", "warm");
+  });
+
+  it("words the server's default pairs exactly as the built-in defaults", () => {
+    // react_frontend/market.py DEFAULT_BANDS, as JSON delivers them.
+    const sent = deskBands({
+      leverage: [5.5, 7],
+      cover: [2.5, 2],
+      fcf_debt: [5, 0],
+      liquidity: [1.5, 1],
+      covenant_headroom: [15, 5],
+    });
+    for (const [metric, value] of [
+      ["grossLeverage", "7.1"],
+      ["netLeverage", "5.6"],
+      ["interestCover", "1.9"],
+      ["fcfDebt", "3"],
+      ["liquidityCoverage", "0.9"],
+      ["covenantHeadroom", "4"],
+    ] as const)
+      expect(temperatureMark(metric, value, sent)).toEqual(temperatureMark(metric, value));
   });
 });

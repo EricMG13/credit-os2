@@ -20,8 +20,8 @@ describe("F-WRP2-063", () => {
       cells: ["EBITDA / cash interest (x)", "1.70", "1.00", "Filing p.2"],
     });
     const data = downsideView(source);
-    if (!data) throw new Error("Test scenario matrix was rejected");
-    render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+    expect(data?.cases).toHaveLength(2);
+    if (data) render(<Downside data={data} href={String} />);
 
     const tile = screen.getByRole("region", { name: "Downside scenarios" });
     const row = within(tile).getByRole("row", { name: /^Cover/ });

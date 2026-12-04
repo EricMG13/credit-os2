@@ -46,6 +46,7 @@ import { ANCHOR } from "./report/ModuleFrame";
 import { Modules } from "./report/Modules";
 import { PublishedTraceProvider } from "./report/PublishedTrace";
 import { PortfolioBasisProvider } from "./report/PortfolioBasis";
+import { deskBands, ReportBands } from "@/utils/creditColour";
 import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
@@ -386,12 +387,14 @@ const ReportPage = memo(function ReportPage({
             />
           )}
           {tab === "forecast" && (
-            <Forecast
-              run={run}
-              view={view}
-              section={parts[0]}
-              preview={Boolean(snapshot.preview)}
-            />
+            <ReportBands value={deskBands(snapshot.creditBands)}>
+              <Forecast
+                run={run}
+                view={view}
+                section={parts[0]}
+                preview={Boolean(snapshot.preview)}
+              />
+            </ReportBands>
           )}
           {tab === "evidence" && (
             <ReportEvidence
