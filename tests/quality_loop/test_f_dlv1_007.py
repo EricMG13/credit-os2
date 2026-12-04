@@ -8,14 +8,18 @@ Synthetic issuer Northbridge Holdings plc; its Term Loan B matures 31-Mar-31 in 
 
 from __future__ import annotations
 
+import hashlib
+import io
 from dataclasses import replace
 from pathlib import Path
 
 import credit_snapshot_case as cs
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from test_credit_snapshot import LOAN_B, RV_HEADER, ids, rv_file, rv_row, where
 
 from deploy_workflow import credit_snapshot as snap
+from deploy_workflow import credit_snapshot_workbook as writer
+from deploy_workflow import sector_rv_refresh as srv
 
 
 def _two_tab_book(path: Path) -> tuple[str, Path]:
@@ -46,3 +50,32 @@ def test_second_rv_tab_rows_are_listed(tmp_path: Path) -> None:
         ("ABCDEFGHIJK1", section),
         ("SYN1", section),
     ]
+
+
+def _failed_receipt(folder: Path, name: str, reason: str) -> None:
+    """The receipt the launcher writes beside a run whose formula workbook failed to refresh (the
+    workbook itself is withheld from the pinned sources)."""
+    receipt = srv.RefreshReceipt(
+        status="failed",
+        source_name=name,
+        original_sha256=hashlib.sha256(name.encode()).hexdigest(),
+        reason=reason,
+    )
+    check = srv.SectorRvCheck(case_kind="private", refresh_configured=True, workbooks=(receipt,))
+    (folder / srv.RECEIPT_FILENAME).write_bytes(srv.receipt_json_bytes(check))
+
+
+def _texts(snapshot: snap.Snapshot) -> list[str]:
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    return [str(v) for sheet in book.worksheets for row in sheet.values for v in row if v]
+
+
+def test_market_gap_states_failed_refresh(tmp_path: Path) -> None:
+    # No RV sheet among the sources: the failed workbook is withheld from them.
+    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
+    _failed_receipt(built.folder, "sector_rv.xlsx", "down")
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    (gap,) = where(snapshot, "Market identifiers")
+    texts = _texts(snapshot)
+    assert any("refresh failed" in text for text in texts), (gap.text, gap.written)
+    assert "no market data sheet supplied" not in gap.text
