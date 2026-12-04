@@ -62,6 +62,9 @@ async function toContext(pathway: string | null = "Deep credit assessment", name
 const ADMIN = "An Admin must set your analyst name before you can review a run.";
 const LOCAL =
   'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
+/** The sentence is split by its flag's code tag: match the slot by its whole text. */
+const slotText = (text: string) => (_: string, node: Element | null) =>
+  node?.getAttribute("data-field") === "submitted_by" && node.textContent === text;
 
 function signedIn(local: boolean) {
   return serve({
@@ -102,13 +105,13 @@ describe("E-ST-04: local work-PC mode with no analyst name", () => {
   it("says how to restart with a first and last name and does not mention an Admin", async () => {
     signedIn(true);
     render(<ConnectedApp path="/start" mode="live" signIn />);
-    expect(await screen.findByText(LOCAL, {}, { timeout: 5000 })).toBeVisible();
+    expect(await screen.findByText(slotText(LOCAL), {}, { timeout: 5000 })).toBeVisible();
     expect(screen.queryByText(/Admin/)).toBeNull();
     await toContext(null, false);
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     expect(await screen.findByRole("button", { name: new RegExp("--local-user") })).toBeVisible();
     await waitFor(() => {
-      expect(screen.getByText(LOCAL)).toHaveFocus();
+      expect(screen.getByText(slotText(LOCAL))).toHaveFocus();
     });
   }, 30000);
 });
@@ -218,13 +221,13 @@ describe("E-ST-04: the account read", () => {
     render(<ConnectedApp path="/start" mode="live" signIn />);
     await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
     expect(screen.queryByText(ADMIN)).toBeNull();
-    expect(screen.queryByText(LOCAL)).toBeNull();
+    expect(screen.queryByText(slotText(LOCAL))).toBeNull();
     release(
       Response.json({
         account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
       }),
     );
-    expect(await screen.findByText(LOCAL)).toBeVisible();
+    expect(await screen.findByText(slotText(LOCAL))).toBeVisible();
     expect(screen.queryByText(ADMIN)).toBeNull();
   }, 30000);
 

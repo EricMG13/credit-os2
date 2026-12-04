@@ -25,6 +25,12 @@ import { ComparisonPortfolio } from "./ComparisonPortfolio";
 import { StandingPortfolios } from "./StandingPortfolios";
 import { PublicFilings } from "./PublicFilings";
 
+/** The refusal of a `?from=` ID the service holds no run for (`StartRun`): drawn at the step's top. */
+/** The restart flag the local sentence names. */
+const LOCAL_FLAG = '--local-user "First Last"';
+
+const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
+
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
 const FIELD = cx(field, "text-body", TARGET);
@@ -364,8 +370,17 @@ export function DocumentFields({
   const root = useRef<HTMLDivElement>(null);
   const removing = useFocusAfterRemove(root, view.documentRows.length);
   const legend = familyLegend(view);
+  const refusedFrom = view.priorNote === FROM_REFUSAL;
   return (
     <>
+      {refusedFrom && (
+        <div className="grid gap-1 rounded-ds-lg border border-border-subtle bg-surface-card p-4 sm:col-span-2">
+          <h2 className="text-small font-medium text-text-primary">Starting from an earlier run</h2>
+          <p role="status" className="text-small text-text-secondary">
+            {view.priorNote}
+          </p>
+        </div>
+      )}
       <FileUpload.Root ref={root} className="sm:col-span-2">
         <FileUpload.DropZone
           inputLabel="Documents"
@@ -479,7 +494,7 @@ export function DocumentFields({
             </Button>
           </>
         )}
-        {view.priorNote && (
+        {view.priorNote && !refusedFrom && (
           <p role="status" className="text-small text-text-small-strong">
             {view.priorNote}
           </p>
@@ -537,9 +552,11 @@ export function DocumentFields({
             </Button>
           </div>
         )}
-        <p className="text-small text-text-small-strong">
-          Letters a–z, digits and hyphens, up to 40 characters.
-        </p>
+        {problemOn(view.problem, "issuer_id") === undefined && (
+          <p className="text-small text-text-small-strong">
+            Letters a–z, digits and hyphens, up to 40 characters.
+          </p>
+        )}
         {view.issuerNotice && (
           <p className="text-small text-text-small-strong">{view.issuerNotice}</p>
         )}
@@ -631,14 +648,32 @@ function AnalystNameGapNote({ problem }: { problem: IntakeView["problem"] }) {
   // The slot is drawn whenever Review run has refused on it, so the focus has somewhere to land.
   const sentence = useAnalystNameGap() || problemOn(problem, "submitted_by");
   if (!sentence) return null;
+  // The restart flag is drawn as code on one line: a wrapped flag reads as two.
+  const [before, after] = sentence.split(LOCAL_FLAG);
   return (
-    <p
-      role="alert"
-      tabIndex={-1}
-      data-field="submitted_by"
-      className="text-small text-warning-text"
-    >
-      {sentence}
-    </p>
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-small font-medium text-text-primary">Your name</span>
+        <span className="text-caption font-medium whitespace-nowrap text-text-small-strong">
+          Required
+        </span>
+      </div>
+      <p
+        role="alert"
+        tabIndex={-1}
+        data-field="submitted_by"
+        className="text-small text-warning-text"
+      >
+        {after === undefined ? (
+          sentence
+        ) : (
+          <>
+            {before}
+            <code className="font-mono whitespace-nowrap">{LOCAL_FLAG}</code>
+            {after}
+          </>
+        )}
+      </p>
+    </div>
   );
 }

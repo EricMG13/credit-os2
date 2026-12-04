@@ -24,26 +24,36 @@ const base = {
 
 it("E-ST-11: the Custom card note lists the four documented cases with issuer, date and files", () => {
   render(<PurposeFields view={{ ...base, synthetic: true } as unknown as IntakeView} />);
-  const note = screen.getByRole("list", { name: "Custom selection walkthroughs" });
-  const text = (name: string) =>
-    within(note).getByText(new RegExp(`^${name}`), { selector: "li" }).textContent;
-  expect(text("Structural priority")).toBe(
-    "Structural priority: Northbridge Synthetic Group, 2025-03-31; northbridge-filing.txt and northbridge-credit-agreement.txt, the agreement marked executed.",
-  );
-  expect(text("Ratings & triggers")).toBe(
-    "Ratings & triggers: Example Synthetic Group, 2025-04-30; northbridge-filing.txt only, no legal documents.",
-  );
-  expect(text("Market-implied risk")).toBe(
-    "Market-implied risk: Example Synthetic Group, 2025-04-30; northbridge-filing.txt only, no legal documents.",
-  );
-  expect(text("Recovery & fulcrum")).toBe(
-    "Recovery & fulcrum: Northbridge Synthetic Group, 2025-04-30; northbridge-filing.txt, northbridge-credit-agreement.txt (marked executed) and northbridge-restructuring-notice.txt.",
-  );
+  const note = screen.getByRole("table", { name: "Custom selection walkthroughs" });
+  const cells = (name: string) => {
+    const row = within(note).getByRole("rowheader", { name }).closest("tr") as HTMLElement;
+    return [
+      ...within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ];
+  };
+  expect(cells("Structural priority")).toEqual([
+    "Northbridge Synthetic Group2025-03-31",
+    "northbridge-filing.txtnorthbridge-credit-agreement.txtexecuted",
+  ]);
+  expect(cells("Ratings & triggers")).toEqual([
+    "Example Synthetic Group2025-04-30",
+    "northbridge-filing.txtonly, no legal documents",
+  ]);
+  expect(cells("Market-implied risk")).toEqual([
+    "Example Synthetic Group2025-04-30",
+    "northbridge-filing.txtonly, no legal documents",
+  ]);
+  expect(cells("Recovery & fulcrum")).toEqual([
+    "Northbridge Synthetic Group2025-04-30",
+    "northbridge-filing.txtnorthbridge-credit-agreement.txtexecutednorthbridge-restructuring-notice.txt",
+  ]);
 });
 
 it("E-ST-11: no walkthrough note off the synthetic server", () => {
   render(<PurposeFields view={{ ...base, synthetic: false } as unknown as IntakeView} />);
-  expect(screen.queryByRole("list", { name: "Custom selection walkthroughs" })).toBeNull();
+  expect(screen.queryByRole("table", { name: "Custom selection walkthroughs" })).toBeNull();
 });
 
 it("E-ST-12: module cards keep their own height when a neighbour expands", () => {
@@ -56,6 +66,6 @@ it("E-ST-11: the general synthetic note agrees with the four-case list", () => {
   render(<PurposeFields view={{ ...base, synthetic: true } as unknown as IntakeView} />);
   expect(document.body.textContent).not.toContain("covers only");
   expect(document.body.textContent).toContain(
-    "The Custom selection walkthroughs cover four documented first runs: Structural priority, Ratings & triggers, Market-implied risk, and Recovery & fulcrum",
+    "The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files",
   );
 });
