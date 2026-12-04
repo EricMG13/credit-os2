@@ -914,8 +914,8 @@ export const NO_FILTERS: Filters = {
   news7d: false,
 };
 
-/** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
-export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
+/** The Library's report-state words a run carries (R17-18, D194), in the Library's `RUN_STATES` order. */
+export const REPORT_STATES = ["Delivered", "Partial", "Unverified", "Test preview"] as const;
 
 /** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
 export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {
