@@ -5,7 +5,7 @@
 // On a service the form adds a digest or changes one of the viewer's, which are listed above it
 // with Run once now, Edit and Delete; what a run did is the service's own sentence. No model is
 // called by the page: the service decides, and says, whether an issue was written.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Select } from "@/components/base/select/select";
@@ -220,6 +220,7 @@ export function DigestsSection({
   const missing = editing !== null && edited === null;
   // Save with no name shows the sentence on the field and sends nothing; typing takes it away.
   const [refused, setRefused] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
   // The sentence belongs to a refused Save of a blank name: a filled name never sits beside it.
   const unnamed = refused && value.name.trim() === "";
   const switchEdit = (edit: Edit) => {
@@ -245,7 +246,9 @@ export function DigestsSection({
           />
         )}
         <Input
+          ref={nameRef}
           label="Name"
+          isRequired
           value={value.name}
           isInvalid={unnamed}
           hint={unnamed ? "Enter the digest's name." : undefined}
@@ -304,6 +307,7 @@ export function DigestsSection({
               : () => {
                   if (value.name.trim() === "") {
                     setRefused(true);
+                    nameRef.current?.focus();
                     return;
                   }
                   onWrite(writes.digest(editing, bodyOf(edited, value)), true);

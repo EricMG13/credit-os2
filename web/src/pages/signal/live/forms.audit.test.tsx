@@ -140,3 +140,28 @@ describe("E-SG-10: the name sentence goes with the blank name", () => {
     expect(screen.queryByText("Enter the digest's name.")).toBeNull();
   });
 });
+
+describe("S14 M1: a refused form focuses the first empty field", () => {
+  it("a refused Add topic focuses Keywords and shows the hint beside the error", async () => {
+    const { dialog, fill } = await newTopic();
+    fill(/^Name/, "Focus kw");
+    fireEvent.click(dialog.getByRole("button", { name: "Add topic" }));
+    const keywords = await dialog.findByRole("textbox", { name: /^Keywords/ });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(keywords);
+    });
+    expect(dialog.getByText(/Enter at least one keyword\./)).toBeVisible();
+    expect(dialog.getByText(new RegExp(HINT))).toBeVisible();
+  });
+
+  it("a refused Save digest focuses Name", async () => {
+    serve(currentWith());
+    showLive(DIGESTS);
+    const save = await screen.findByRole("button", { name: "Save digest" });
+    const name = screen.getByRole("textbox", { name: /^Name/ });
+    fireEvent.change(name, { target: { value: "" } });
+    fireEvent.click(save);
+    await screen.findByText("Enter the digest's name.");
+    expect(document.activeElement).toBe(name);
+  });
+});
