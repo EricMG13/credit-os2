@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
+import { FROM_REFUSAL } from "../StartRun";
 import { setUpConnectedPage, standingApart } from "./connectedTesting";
 import type { IntakeView, Review } from "./intake";
 import { PurposeFields } from "./PurposeStep";
@@ -91,7 +92,12 @@ describe("M1 (E-ST-11): the Custom walkthroughs as a grid in a Well", () => {
 });
 
 describe("M2 (E-ST-13): the ?from= refusal at the top of Documents", () => {
-  const sentence = "No earlier run was found with that ID. The form is empty.";
+  // The one shared constant: a drift between StartRun and the step breaks the first test below.
+  const sentence = FROM_REFUSAL;
+
+  it("says the sentence the answer key names, whatever the constant", () => {
+    expect(FROM_REFUSAL).toBe("No earlier run was found with that ID. The form is empty.");
+  });
 
   it("sits above the document drop zone, outside Issuer and case date", async () => {
     const refused = () => Response.json({ error: "unknown run" }, { status: 404 });

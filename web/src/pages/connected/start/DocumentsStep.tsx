@@ -8,6 +8,7 @@ import { cx } from "@/utils/cx";
 import { field } from "../layout";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { serviceText } from "../api";
+import { FROM_REFUSAL } from "../StartRun";
 import { ISSUE_CLASSES, ISSUE_CLASSIFICATION, ISSUER_ID, storedName } from "./plain";
 import type { LimitGroup } from "./limits";
 import { OUTCOME_STATE, moduleNames } from "./limitWords";
@@ -25,11 +26,8 @@ import { ComparisonPortfolio } from "./ComparisonPortfolio";
 import { StandingPortfolios } from "./StandingPortfolios";
 import { PublicFilings } from "./PublicFilings";
 
-/** The refusal of a `?from=` ID the service holds no run for (`StartRun`): drawn at the step's top. */
-/** The restart flag the local sentence names. */
+/** The restart flag the local analyst-name sentence names. */
 const LOCAL_FLAG = '--local-user "First Last"';
-
-const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
 
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";

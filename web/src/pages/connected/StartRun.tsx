@@ -257,6 +257,9 @@ function useIntakeReviewState() {
   };
 }
 
+/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
+export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
+
 export function StartRun({
   mode,
   navigate,
@@ -288,9 +291,7 @@ export function StartRun({
         const unknown = failure instanceof RequestError && failure.status === 404;
         return {
           ...runOptions,
-          warning: unknown
-            ? "No earlier run was found with that ID. The form is empty."
-            : errorText(failure),
+          warning: unknown ? FROM_REFUSAL : errorText(failure),
           profileRevision,
         };
       }
