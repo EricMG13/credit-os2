@@ -15,6 +15,7 @@ from test_react_frontend import SNAPSHOT_PATH, _publish_run, hosted, request, ro
 
 from deploy_workflow import library_index as li
 from deploy_workflow.handoff_delivery import DeliveryRequest, HandoffInput
+from react_frontend import deliverables
 from react_frontend.deliverables import snapshot_filename
 
 __all__ = ["hosted", "root", "web"]  # fixtures hosted in test_react_frontend
@@ -55,10 +56,20 @@ def test_a_late_workflow_failure_never_costs_the_download(hosted, root, monkeypa
     folder = built.case.run_id
     _publish_run(root, folder)
 
-    def boom(path: Path) -> None:
-        raise failure
+    class LateReadFails:
+        """`deliverables.library_index` with only its workflow read failing.
 
-    monkeypatch.setattr(li, "workflow_run", boom)
+        The patch sits on the deliverables module's own reference, so `load_run` (which reads
+        the workflow through `credit_snapshot`) still loads the run; only the reply's late read fails.
+        """
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(li, name)
+
+        def workflow_run(self, path: Path) -> None:
+            raise failure
+
+    monkeypatch.setattr(deliverables, "library_index", LateReadFails())
     status, _, headers = request(hosted, SNAPSHOT_PATH.format(folder))
     assert status == 200
     assert headers["Content-Disposition"] == 'attachment; filename="credit-snapshot.xlsx"'

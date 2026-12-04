@@ -17,8 +17,9 @@ holds them is drawn without them on the other sheets. A `Basis:` line is kept on
 its paragraph and is never a cell of the four reader sheets; a scorecard row's own Basis cell is
 the comment on its level cell.
 
-A figure is stored as a number only when `credit_snapshot.figure` says so (the plain-decimal rule),
-with the number format it returns, so the cell shows the handoff's digits; everything else is text.
+A computed figure is written as a number rounded to 15 significant digits (owner D144), with the
+number format `credit_snapshot.figure` returns, so the cell shows the handoff's digits; every other
+figure and all other cells are text, as before.
 Analyst cells are blank, pale yellow, and the only cells filled yellow: no conditional format uses
 yellow. A formula cell holds no cached value (openpyxl stores none), so a program that does not
 calculate shows it empty; the plain values the app computed (Credit Score, medians) stay beside.
