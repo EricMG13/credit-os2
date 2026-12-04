@@ -76,6 +76,7 @@ it("E-CV-13: a panel already on screen does not move the page", async () => {
 it("E-CV-15: the Issuers card spans its own rows; the side stack's extra rows are an empty spacer", async () => {
   serve(() => new Response('{"screens":[]}', { status: 200 }));
   // Content 100px in the Issuers card, 400px in each side card (and 400px of card around it).
+  const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
     configurable: true,
     get(this: HTMLElement) {
@@ -91,6 +92,15 @@ it("E-CV-15: the Issuers card spans its own rows; the side stack's extra rows ar
     const spacer = document.querySelector<HTMLElement>("[aria-hidden='true'].col-span-8");
     expect(Number(spacer?.style.gridRow.replace("span ", ""))).toBeGreaterThan(3);
   } finally {
-    Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+    if (real) Object.defineProperty(HTMLElement.prototype, "offsetHeight", real);
   }
+});
+
+it("E-CV-15: the Issuers card is drawn at its natural height inside its row span (self-start)", async () => {
+  serve(() => new Response('{"screens":[]}', { status: 200 }));
+  render(<Coverage />);
+  const card = (await screen.findByRole("region", { name: "Issuers" })).closest("section");
+  const rule = "[&>section>section[aria-label='Issuers']]:self-start";
+  expect(card?.parentElement?.parentElement?.className).toContain(rule);
+  expect(card?.parentElement?.getAttribute("aria-label")).toBe("Coverage");
 });

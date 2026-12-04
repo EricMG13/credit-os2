@@ -517,28 +517,32 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
 
   return (
-    <BentoGrid density="terminal" label="Coverage">
-      {layoutOrder(layout).map((id) => {
-        if (id === "strip") return strip;
-        if (id === "grid") {
-          // E-CV-15: the card keeps its own rows; the rows the side stack needs beyond them are an empty
-          // spacer, so the 4-span cards stay in their column and no card draws empty space.
-          return (
-            <Fragment key="grid">
-              {issuers}
-              {issuers && reserve > 0 && (
-                <div
-                  aria-hidden="true"
-                  className="col-span-8"
-                  style={{ gridRow: `span ${String(reserve)}` }}
-                />
-              )}
-            </Fragment>
-          );
-        }
-        return panel(id);
-      })}
-    </BentoGrid>
+    // E-CV-15: the Issuers card is drawn at its natural height inside its row span, so the rounding up to
+    // whole rows is empty grid, not empty card (BentoCard takes no class, so the grid's wrapper reaches it).
+    <div className="[&>section>section[aria-label='Issuers']]:self-start">
+      <BentoGrid density="terminal" label="Coverage">
+        {layoutOrder(layout).map((id) => {
+          if (id === "strip") return strip;
+          if (id === "grid") {
+            // E-CV-15: the card keeps its own rows; the rows the side stack needs beyond them are an empty
+            // spacer, so the 4-span cards stay in their column and no card draws empty space.
+            return (
+              <Fragment key="grid">
+                {issuers}
+                {issuers && reserve > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="col-span-8"
+                    style={{ gridRow: `span ${String(reserve)}` }}
+                  />
+                )}
+              </Fragment>
+            );
+          }
+          return panel(id);
+        })}
+      </BentoGrid>
+    </div>
   );
 }
 
