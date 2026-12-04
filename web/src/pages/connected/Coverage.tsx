@@ -313,11 +313,15 @@ function Dashboard({ data: served }: { data: Reply }) {
               <button
                 type="submit"
                 disabled={!name.trim() || Boolean(screens.error)}
-                title={screens.error ? SAVE_BLOCKED : undefined}
+                aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
               >
                 Save screen
               </button>
-              {screens.error && <span className="sr-only">{SAVE_BLOCKED}</span>}
+              {screens.error && (
+                <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
+                  {SAVE_BLOCKED}
+                </span>
+              )}
             </form>
             {saveError && (
               <span role="alert" className="text-small text-gap-text">
