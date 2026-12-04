@@ -369,6 +369,9 @@ class Client:
             connection.close()
 
 
+MARKET_PATH = "/connected/admin/market"
+
+
 def _own_path(path: str) -> str:
     """The path the server routes on: the query dropped, and leading slashes collapsed to one
     as ``http.server`` does before routing."""
@@ -384,6 +387,19 @@ def _under_signal_api(path: str) -> bool:
 # -- the answer key's rows (hand-written) ----------------------------------------------------------
 
 
+def _market_own_answer(path: str, method: str) -> bool:
+    """CV-069 (#390): PATCH, PUT, HEAD and OPTIONS on the market path are answered by the market
+    route itself, not the server's 501. Without a session the gate still answers first (401); with
+    a reader's session the route's own account check answers 403 (never 405, which needs an
+    Admin). No other path or method is special-cased."""
+    return method in ("PATCH", "PUT", "HEAD", "OPTIONS") and _own_path(path) == MARKET_PATH
+
+
+def _closed_status(path: str, method: str) -> int:
+    """The status a session-holding reader gets on a row with no handler of its own."""
+    return 403 if _market_own_answer(path, method) else 501
+
+
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
     if method == "GET":
@@ -394,8 +410,8 @@ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | N
         if path in DATA_401:
             return 401
         return None
-    if method in ("POST", "DELETE"):
-        return 401
+    if method in ("POST", "DELETE") or _market_own_answer(path, method):
+        return 401  # CV-069: the market route's four methods meet the gate first
     # PUT, PATCH, HEAD, OPTIONS: the 501 is sent before the gate unless Signal's route table
     # answers them, which only a hosted Signal under /signal/api/ does (the gate comes first there)
     return 401 if hosted and _under_signal_api(path) else 501
@@ -673,7 +689,7 @@ def _assert_configured_session_row(
     elif _under_signal_api(path):
         assert calls == ["divert"], row
     else:
-        assert calls == [] and status == 501, row
+        assert calls == [] and status == _closed_status(path, method), row
 
 
 @pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
@@ -783,9 +799,9 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         elif hosted and _under_signal_api(path):
             assert calls == ["divert"], row
         else:
-            assert calls == [] and status == 501, row
+            assert calls == [] and status == _closed_status(path, method), row
         fired += bool(calls)
-        refused += status == 501
+        refused += status == _closed_status(path, method)
     assert fired == client.sent - refused
     assert refused > 0
 
