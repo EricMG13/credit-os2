@@ -72,3 +72,25 @@ it("E-CV-13: a panel already on screen does not move the page", async () => {
   await screen.findByRole("heading", { level: 2, name: "Quartiles and peers" });
   expect(scroll).not.toHaveBeenCalled();
 });
+
+it("E-CV-15: the Issuers card spans its own rows; the side stack's extra rows are an empty spacer", async () => {
+  serve(() => new Response('{"screens":[]}', { status: 200 }));
+  // Content 100px in the Issuers card, 400px in each side card (and 400px of card around it).
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.closest("section[aria-label='Issuers']") ? 100 : 400;
+    },
+  });
+  try {
+    render(<Coverage />);
+    const card = (await screen.findByRole("region", { name: "Issuers" })).closest("section");
+    await waitFor(() => {
+      expect(card?.style.gridRow).toBe("span 3"); // 100px needs three 32px rows with their gaps
+    });
+    const spacer = document.querySelector<HTMLElement>("[aria-hidden='true'].col-span-8");
+    expect(Number(spacer?.style.gridRow.replace("span ", ""))).toBeGreaterThan(3);
+  } finally {
+    Reflect.deleteProperty(HTMLElement.prototype, "offsetHeight");
+  }
+});

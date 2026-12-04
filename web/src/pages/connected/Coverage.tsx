@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
@@ -127,7 +127,7 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [start] = useState(() => arrival(served));
   const catalogue = useMemo(() => allColumns(data), [data]);
   const [layout, dispatch] = useReducer(layoutReducer, undefined, initialLayout);
-  const { rows: cardRows, measure } = useRowUnits(layout.expanded);
+  const { rows: cardRows, reserve, measure } = useRowUnits(layout.expanded);
   const [pick, setPick] = useState<string | null>(start.group);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [columnIds, setColumnIds] = useState<readonly string[]>(DEFAULT_COLUMNS);
@@ -417,7 +417,7 @@ function Dashboard({ data: served }: { data: Reply }) {
 
   const issuers = !sentence && (
     <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
-      <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
+      <div ref={measure("grid")} className="flex min-h-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-4">
           <h2 className="flex items-center gap-2 font-display text-h3">
             Issuers
@@ -520,7 +520,22 @@ function Dashboard({ data: served }: { data: Reply }) {
     <BentoGrid density="terminal" label="Coverage">
       {layoutOrder(layout).map((id) => {
         if (id === "strip") return strip;
-        if (id === "grid") return issuers;
+        if (id === "grid") {
+          // E-CV-15: the card keeps its own rows; the rows the side stack needs beyond them are an empty
+          // spacer, so the 4-span cards stay in their column and no card draws empty space.
+          return (
+            <Fragment key="grid">
+              {issuers}
+              {issuers && reserve > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="col-span-8"
+                  style={{ gridRow: `span ${String(reserve)}` }}
+                />
+              )}
+            </Fragment>
+          );
+        }
         return panel(id);
       })}
     </BentoGrid>
