@@ -215,9 +215,9 @@ async function checkMobileDocuments(page, channel, paidPreview) {
   await page.setViewportSize(desktop);
 }
 
-// The synthetic Desk refuses every fetch and stores the failure in the shared root, so both
-// browsers show it: the ensure POST answered 200 and the Desk is the synthetic one.
-async function checkStandingRefusal(page) {
+// E-ST-01: a synthetic run offers no standing-portfolio fetch. Opening Optional portfolios shows the
+// plain note and a disabled Fetch on each fund, and no stored failure or alert.
+async function checkStandingNoFetch(page) {
   // The answer key is src/deploy_workflow/reference_portfolios.py: the two funds have a holdings
   // address; the CLO portfolio has none, so it has no fetch button.
   const fetchable = ["High-yield bond fund (JNK)", "Loan index fund (LVLN)"];
@@ -238,12 +238,17 @@ async function checkStandingRefusal(page) {
     fetchable.map((name) => `Fetch latest holdings: ${name}`),
   );
   for (const name of fetchable) {
-    await panel
-      .getByRole("listitem")
-      .filter({ hasText: name })
-      .getByText(/The last fetch failed: .*\(a synthetic run fetches nothing\)/u)
-      .waitFor();
+    const row = panel.getByRole("listitem").filter({ hasText: name });
+    await row.getByText("A no-cost test fetches no holdings.", { exact: true }).waitFor();
+    assert.equal(
+      await row
+        .getByRole("button", { name: `Fetch latest holdings: ${name}`, exact: true })
+        .isDisabled(),
+      true,
+    );
   }
+  assert.equal(await panel.getByText(/The last fetch failed/u).count(), 0);
+  assert.equal(await panel.getByRole("alert").count(), 0);
   const clo = panel.getByRole("listitem").filter({ hasText: "CLO portfolio" });
   await clo.waitFor();
   assert.equal(await clo.getByRole("button", { name: /^Fetch latest holdings/u }).count(), 0);
@@ -429,7 +434,7 @@ async function submit(page, channel, paidPreview = false) {
   });
   await checkRunDocuments(page, channel, paidPreview);
   // The paid-dialog page presents the synthetic service as live, so it is not the panel under test.
-  if (!paidPreview) await checkStandingRefusal(page);
+  if (!paidPreview) await checkStandingNoFetch(page);
   await uploadRunDocuments(page);
   const submitButton = await approveRunInputs(page, paidPreview);
   const consent = page.getByRole("checkbox", {
