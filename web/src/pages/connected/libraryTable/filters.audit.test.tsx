@@ -2,7 +2,7 @@
  * Audit S1.2 (E-LB-06, E-LB-07), answer key SPEC-targets.md `### LB-042` and `### LB-046`.
  * Expected texts are literals written from the SPEC, not from the code.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ReportLibrary } from "../LibraryIndex";
 
@@ -66,6 +66,15 @@ describe("E-LB-06 period choices follow the Pathway filter", () => {
     const period = screen.getByRole("button", { name: /Period/ });
     expect(period).toHaveTextContent("FY20");
     expect(period).not.toHaveTextContent("(unavailable)");
+    // Alpha's Lite run is FY20 and no other run is Lite: the list is exactly All and FY20.
+    const pointer = { button: 0, pointerType: "mouse", pointerId: 1 };
+    fireEvent.pointerDown(period, pointer);
+    fireEvent.pointerUp(period, pointer);
+    fireEvent.click(period);
+    const listed = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent.trim());
+    expect(listed).toEqual(["All", "FY20"]);
   });
   it("marks a held period that no row under the pathway carries", async () => {
     await open("pathway=Lite+credit+assessment&period=FY24");
