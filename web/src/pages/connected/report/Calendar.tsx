@@ -1,7 +1,8 @@
+import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Missing } from "@/components/gap/Missing";
-import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import {
@@ -25,7 +26,7 @@ import {
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
 import { foldRows, type FoldedEvent } from "./overview/DatesRow";
-import { PublishedSource, type PublishedTraceContext } from "./PublishedTrace";
+import { PublishedSource } from "./PublishedTrace";
 
 type EventLocation = { owner: string; href: string };
 /** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
@@ -279,38 +280,95 @@ function statusLane(status: string | undefined) {
   return EVENT_LANES.find((lane) => status === lane || status.startsWith(`${lane} — `));
 }
 
-function EventSource({
-  href,
-  name,
-  context,
-}: {
-  href: string;
-  name: string;
-  context?: PublishedTraceContext;
-}) {
+function EventSource({ href, name }: { href: string; name: string }) {
   return (
-    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`} context={context}>
+    <PublishedSource href={href} name={name} linkLabel={`Source for ${name}`}>
       View source
     </PublishedSource>
   );
 }
 
+/** The written date, status and source of each recording module's row, in that order. */
+function writtenFields({ cells, written }: CalendarRow) {
+  return [
+    cells[0] ? eventDateLabel(cells[0]) : "",
+    readerText(written.status),
+    readerText(written.source),
+  ];
+}
+
 /**
- * One trace control for a folded event. It opens the first recording module's row; the drawer lists
- * every recording module's written row, by module name, so none is lost behind the one control.
+ * One trace control for a folded event. No single module's row heads it: the drawer says how many
+ * modules recorded the event, shows what they all wrote once, and gives each module a link to its
+ * own Evidence row with only what that module wrote differently.
  */
-function foldedTrace(rows: CalendarRow[], name: string): PublishedTraceContext | undefined {
-  if (rows.length < 2) return undefined;
-  return {
-    heading: name,
-    statement: "",
-    details: rows.map(({ owner, cells, written }) => ({
-      label: `Recorded by ${owner}`,
-      value: [cells[0] && eventDateLabel(cells[0]), written.status, written.source]
-        .filter(Boolean)
-        .join(" · "),
-    })),
+function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
+  const [isOpen, setOpen] = useState(false);
+  const fields = rows.map(writtenFields);
+  const shared = (at: number) => {
+    const first = fields[0]?.[at] ?? "";
+    return first !== "" && fields.every((field) => field[at] === first);
   };
+  const close = () => {
+    setOpen(false);
+  };
+  return (
+    <>
+      <TraceButton
+        label={`Show sources for ${name}`}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      <SlideoutMenu
+        isOpen={isOpen}
+        onOpenChange={setOpen}
+        isDismissable
+        aria-label={`Sources for ${name}`}
+      >
+        <SlideoutMenu.Header onClose={close}>
+          <p className="pr-10 text-caption text-text-tertiary">{`Recorded by ${String(rows.length)} modules`}</p>
+          <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
+        </SlideoutMenu.Header>
+        <SlideoutMenu.Content>
+          <p className="flex flex-wrap gap-x-2 text-small text-text-secondary">
+            {(fields[0] ?? []).flatMap((value, at) =>
+              shared(at)
+                ? [
+                    <span key={at} className="whitespace-nowrap">
+                      {value}
+                    </span>,
+                  ]
+                : [],
+            )}
+          </p>
+          <ul className="grid gap-3">
+            {rows.map((row, index) => (
+              <li
+                key={row.href}
+                className="flex flex-col gap-1 border-t border-border-hairline pt-3"
+              >
+                <a
+                  href={row.href}
+                  onClick={close}
+                  className="text-small font-medium text-pastel-blue-ink underline"
+                >
+                  {`Recorded by ${row.owner}`}
+                </a>
+                {(fields[index] ?? []).map((value, at) =>
+                  shared(at) || fields.every((field) => field[at] === "") ? null : (
+                    <span key={at} className="text-small text-text-secondary">
+                      {value || <Missing />}
+                    </span>
+                  ),
+                )}
+              </li>
+            ))}
+          </ul>
+        </SlideoutMenu.Content>
+      </SlideoutMenu>
+    </>
+  );
 }
 
 const TABLE_HEAD = ["Event", "Date", "Status", "Credit relevance", "Module", "Evidence trace"];
@@ -425,14 +483,15 @@ function EventsTable({
                 <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
               </td>
               <td data-label="Evidence trace" className={CELL}>
-                {rows[0] && (
-                  <EventSource
-                    href={rows[0].href}
-                    name={
-                      rows.length > 1 ? eventName(cells) : `${eventName(cells)} · ${rows[0].owner}`
-                    }
-                    context={foldedTrace(rows, eventName(cells))}
-                  />
+                {rows.length > 1 ? (
+                  <FoldedSources rows={rows} name={eventName(cells)} />
+                ) : (
+                  rows[0] && (
+                    <EventSource
+                      href={rows[0].href}
+                      name={`${eventName(cells)} · ${rows[0].owner}`}
+                    />
+                  )
                 )}
               </td>
             </tr>

@@ -65,6 +65,9 @@ it("confirms a copy with Copied in a polite live region for about two seconds, a
     expect(screen.getByText("Copied")).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(200));
     expect(screen.queryByText("Copied")).toBeNull();
+    // The status keeps its width when empty, so the hash and the button do not move (layout is
+    // measured in the browser screenshots; jsdom has none).
+    expect(copied.closest("[aria-live]")).toHaveClass("min-w-[11ch]");
 
     writeText.mockImplementationOnce(() => Promise.reject(new Error("denied")));
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

@@ -49,7 +49,7 @@ it("draws an event several modules record once, names the recorders and draws on
   expect(table.getAllByRole("rowheader", { name: "Notes due" })).toHaveLength(1);
   expect(table.getByText("Recorded by 3 modules")).toBeInTheDocument();
   expect(screen.getByText(/^1 dated event\b/)).toBeInTheDocument();
-  expect(table.getAllByRole("link", { name: /^Source for Notes due/ })).toHaveLength(1);
+  expect(table.getAllByRole("button", { name: /^Show sources for Notes due/ })).toHaveLength(1);
 });
 
 it("names the one recording module and never folds events that differ in date or precision", () => {

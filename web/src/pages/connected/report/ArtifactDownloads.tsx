@@ -52,7 +52,10 @@ function FileHash({ value, name }: { value: string; name: string }) {
       >
         Copy
       </Button>
-      <span aria-live="polite" className="text-caption text-text-secondary">
+      <span
+        aria-live="polite"
+        className="inline-block min-w-[11ch] text-caption text-text-secondary"
+      >
         {state === "copied" ? "Copied" : state === "failed" ? "Copy failed" : ""}
       </span>
     </span>
