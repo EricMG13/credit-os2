@@ -223,6 +223,19 @@ it("states the position passages as not shown under the committee hold alone (D1
   expect(overview?.restriction?.reason).toContain(PASSAGES_NOT_SHOWN);
 });
 
+it("still offers and states the report when the unprinted position passages cite a page", () => {
+  const snapshot = portfolio();
+  const output = snapshot.workspace.outputs[`${folder}/CP-3-selected.md`];
+  for (const { blocks } of snapshot.workspace.handoffs[output?.sha256 ?? ""] ?? [])
+    for (const block of blocks) if (block.type === "text") block.text += " (Filing p.4)";
+  const run = snapshot.workspace.runs[folder];
+  if (!run) throw new Error("Missing run");
+  open(snapshot, "portfolio-decision");
+  expect(screen.getByText(PASSAGES_NOT_SHOWN)).toBeVisible();
+  const overview = specialistOverview(buildReportView(snapshot, folder, run), run, (t) => t);
+  expect(overview?.restriction?.reason).toContain(PASSAGES_NOT_SHOWN);
+});
+
 it("offers no portfolio PDF for written passages without a recorded hold", () => {
   expect(reportExports(portfolio(undefined, false), folder, "live").options).toEqual([]);
 });
