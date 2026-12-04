@@ -33,7 +33,7 @@ import {
 import { namedTable, type ReportView } from "../reportView";
 import { plainText, richParts } from "../richText";
 import { LegacyVisuals } from "../visuals";
-import { qualificationBlocks } from "../visuals/drawnQualifications";
+import { citesSource, drawnAmount, qualificationBlocks } from "../visuals/drawnQualifications";
 import { portfolioLimits } from "../visuals/PortfolioLimits";
 import { amount, distinct, rangeTicks } from "../visuals/visualData";
 import { printableTable } from "./printTable";
@@ -920,6 +920,39 @@ function publishedCharts(
   );
 }
 
+/**
+ * The reference check for what a module wrote in or beside a table. A register row id passes the
+ * publication check, so text that still cites a source as `drawnAs` shows it is refused too (D165).
+ */
+function uncited(safe: SafeText, drawnAs: (text: string) => string): SafeText {
+  return (text) => (citesSource(drawnAs(text)) ? "" : safe(text));
+}
+
+/** The table with each bracket that only cites left out of its headings and cells (`drawnAmount`). */
+function withoutIds(table: Table): Table {
+  const drawn = (text: string) => drawnAmount(text) ?? text;
+  return {
+    ...table,
+    headers: table.headers.map(drawn),
+    rows: table.rows.map((row) => ({ ...row, cells: row.cells.map(drawn) })),
+  };
+}
+
+/**
+ * A table a module wrote under a looked-for heading, without register ids: what still cites after
+ * the module codes are drawn as names reads "Withheld" or is left out, and the exhibit says so.
+ */
+function writtenExhibit(
+  table: Table,
+  title: string,
+  safe: SafeText,
+  qualifications: readonly string[],
+  withhold: boolean,
+) {
+  const check = uncited(safe, readerText);
+  return exhibit(withoutIds(table), title, check, undefined, qualifications, withhold);
+}
+
 // The sentence a table note opens with when it states the reporting unit of the table's amounts.
 const UNIT_NOTE = /^Amounts are .+? unless stated otherwise\./;
 
@@ -936,7 +969,8 @@ function tableNotes(entry: OutputEntry | undefined, table: Table | undefined, sa
   if (!section || section.blocks.filter(({ type }) => type === "table").length !== 1)
     return { notes: [], released: false };
   const notes = sectionParagraphs(section).map(({ body }) => body);
-  if (!notes.every((body) => Boolean(safe(body)))) return { notes: [], released: false };
+  const check = uncited(safe, readerText);
+  if (!notes.every((body) => Boolean(check(body)))) return { notes: [], released: false };
   return { notes, released: UNIT_NOTE.test(plainText(notes[0] ?? "")) };
 }
 
@@ -980,7 +1014,7 @@ function qualified(safe: SafeText): BuildExhibit {
     const notes = section ? sectionParagraphs(section).map(({ body }) => body) : [];
     const shared =
       notes.length > 0 && section?.blocks.filter((b) => b.type === "table").length !== 1;
-    return exhibit(table, title, safe, undefined, shared ? [] : notes, shared);
+    return writtenExhibit(table, title, safe, shared ? [] : notes, shared);
   };
 }
 
@@ -1018,7 +1052,7 @@ export function covenantRefinancing(
     "Liquidity and cash runway",
     (entry, table, title) => {
       const { notes, released } = tableNotes(entry, table, safe);
-      return exhibit(table, title, safe, undefined, released ? notes : [], !released);
+      return writtenExhibit(table, title, safe, released ? notes : [], !released);
     },
   );
   const illustrations = writtenExhibits(
@@ -1027,7 +1061,7 @@ export function covenantRefinancing(
     "Funding gap illustrations",
     (entry, table, title) => {
       const { notes, released } = tableNotes(entry, table, safe);
-      return exhibit(table, title, safe, undefined, notes, !released);
+      return writtenExhibit(table, title, safe, notes, !released);
     },
   );
   const gaps = [
