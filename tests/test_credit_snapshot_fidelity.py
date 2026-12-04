@@ -1112,8 +1112,22 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
     ]
     assert start["Handoff text"].startswith("2024-01-01 to ")
     assert (start["Section"], start["Line"]) == ("T4.14 Model Period Register", 7)
-    (missing,) = [row for row in sources if row["Row"] == "Other facility" and row["Kind"] == "gap"]
-    assert missing["Column"] == "Period not stated"
+    # RD52a: the no-period gap record keeps its reason (pinned from the pre-RD52 single row at
+    # c95a2ad11) in a dash with a Sources row in every drawn period cell of its row
+    pinned = "A period label is unavailable for this source row."
+    periods = {
+        row["Column"] for row in sources if row["Block"] == "Header" and row["Row"] == "Period"
+    }
+    missing = [row for row in sources if row["Row"] == "Other facility" and row["Kind"] == "gap"]
+    assert periods and missing
+    assert {row["Column"] for row in missing} == periods
+    assert len(missing) == len(periods)
+    for row in missing:
+        assert row["Handoff text"] == pinned, row
+        assert model[row["Cell"]].value == "–", row
+        comment = model[row["Cell"]].comment
+        assert comment is not None, row
+        assert pinned in comment.text and "Period not stated" in comment.text, row
     assert not any(
         value in {"year_a", "year_b", "unknown_window"} for row in model.values for value in row
     )
