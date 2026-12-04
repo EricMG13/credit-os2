@@ -1791,6 +1791,8 @@ def _grouped_numbers(text: str, cleared: set[str]) -> list[str]:
     for match in _GROUPED.finditer(text):
         written, separator, tail = match.groups()
         groups = written.split(separator)
+        if separator == "." and len(groups) == 2 and not tail:
+            continue  # "4.125" is a decimal: a dot grouping needs a second dot or a comma tail
         found += [
             "".join(groups[:size])
             for size in range(2, len(groups) + 1)
