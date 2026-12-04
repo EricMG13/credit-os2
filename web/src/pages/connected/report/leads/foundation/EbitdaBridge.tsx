@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { GapNote } from "../../overview/Tile";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { Measured, Waterfall } from "../kit/marks";
 import type { LeadProps } from "../types";
 import {
@@ -30,9 +31,9 @@ export function EbitdaBridgeTile({ lead }: { lead: LeadProps }) {
   const data = ebitdaBridge(lead.entry);
   if (!data)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "bridge") ?? "This page could not read the EBITDA bridge."}
-      </GapTile>
+      </CardGapTile>
     );
   const common = {
     props: lead,
@@ -47,15 +48,15 @@ export function EbitdaBridgeTile({ lead }: { lead: LeadProps }) {
   if (!bridgeDrawn(data))
     return (
       <AsTall>
-        <FigureTile {...common}>
+        <CardFigureTile {...common}>
           <GapNote>{notAdding(data)}</GapNote>
-        </FigureTile>
+        </CardFigureTile>
       </AsTall>
     );
   const rows = bridgeRows(data);
   return (
     <AsTall>
-      <FigureTile {...common}>
+      <CardFigureTile {...common}>
         <Measured fallback={560}>
           {(width) => (
             <Waterfall
@@ -72,7 +73,7 @@ export function EbitdaBridgeTile({ lead }: { lead: LeadProps }) {
             />
           )}
         </Measured>
-      </FigureTile>
+      </CardFigureTile>
     </AsTall>
   );
 }

@@ -36,8 +36,8 @@ holds every value the build needs.
 | :--- | :--- | :--- | :--- |
 | `text-primary` | `#0A0A0A` | Navy | Headings, body, figures |
 | `text-secondary` | `#52525B` | Neutral D5 | Supporting prose, neutral badge text |
-| `text-tertiary` | `#6B6B74` | Neutral D3 | Captions, column headers, hints, "n.a." |
-| `text-disabled` | `#A1A1AA` | Neutral L2 | Disabled controls only |
+| `text-tertiary` | `#27272A` | Proposed | Captions, column headers, hints, "n.a." (near-black, G-18; proposed, S1) |
+| `text-disabled` | `#686872` | Proposed | Disabled controls only (4.5:1 on every ground; proposed, S1) |
 | `text-on-action` | `#FFFFFF` | White | Label on a filled button |
 | `text-link` | `#1D4ED8` | Blue 700 | Links, tertiary buttons, selected tab |
 
@@ -541,6 +541,159 @@ One scale per meaning, never reused for another (`DESIGN.md` § "Colour as signa
 | cap band | 70 to under 85 | `cap-band-3` | `#D97706` | 6.21 |
 | cap band | 85 to under 100 | `cap-band-4` | `#DA4E16` | 4.79 |
 | cap band | 100 or more | `cap-band-5` | `#DC2626` | 4.10 |
+
+## Theme values
+
+Light, Dark and Dim values of every token that draws a ground or text across pages
+(`docs/superpowers/design-grill/02-spec-amendments.md` §1.8 and §1.9.1). The Light column equals the
+Light tables above (checked by `web/src/styles/theme.test.ts`); the Dark and Dim columns are the
+declarations of `:root[data-theme="dark"]` and `:root[data-theme="dim"]` in `theme.css`, selected by the
+`data-theme` attribute on `<html>` only. Every Dark and Dim value, the new Light values and the two Light
+text changes (`text-tertiary` near-black, `text-disabled` darkened to reach 4.5:1) are **proposed** for
+the owner (O-19). `action` stays signature blue in every theme and draws primary-action backgrounds only
+(O-25, revised); `text-link`, `focus`, the current-tab underline and positive figures are the `pastel-blue-ink`
+value (`#1D4ED8` Light, lighter blue in Dark and Dim, where the contrast rule needs it). `text-small-strong` has the
+value of `text-tertiary` in each theme. The aliases `trace-gap`, `trace-limitation`, `trace-note`,
+`better-mark` and `worse-mark` point at the pastel inks and are not repeated per theme. Category and
+cap-band colours and the brand scale keep their Light values in Dark and Dim; chart series take Dark and Dim
+values at 3:1 or more on the card (O-19).
+
+| Token                     | Light     | Dark      | Dim       | Role                                                                                                |
+| :------------------------ | :-------- | :-------- | :-------- | :-------------------------------------------------------------------------------------------------- |
+| `surface-canvas`          | `#FAFAFA` | `#0B0B0D` | `#34322F` | Page background                                                                                     |
+| `surface-card`            | `#FFFFFF` | `#141417` | `#403D39` | Cards, tiles, inputs, drawers                                                                       |
+| `surface-subtle`          | `#F4F4F5` | `#202026` | `#48453F` | Row and item hover, disabled field, switch track                                                    |
+| `surface-selected`        | `#EFF6FF` | `#14213D` | `#3A4358` | Selected navigation item                                                                            |
+| `surface-raised`          | `#FFFFFF` | `#1B1B20` | `#4A4742` | A raised card: one step lighter than the card in Dark and Dim, equal to it in Light                 |
+| `surface-inverse`         | `#0A0A0A` | `#2A2A31` | `#24221F` | Tooltip; the bottom line band, with white text                                                      |
+| `text-primary`            | `#0A0A0A` | `#F4F4F5` | `#F6F3ED` | Headings, body, figures                                                                             |
+| `text-secondary`          | `#52525B` | `#B8B8C2` | `#D6D2C8` | Supporting prose                                                                                    |
+| `text-tertiary`           | `#27272A` | `#E4E4E7` | `#EBE7DE` | Captions, column headers, hints (near-black in Light, G-18)                                         |
+| `text-small-strong`       | `#27272A` | `#E4E4E7` | `#EBE7DE` | Any text of 14 px or under that is not disabled; the value of text-tertiary in each theme           |
+| `text-disabled`           | `#686872` | `#8C8C97` | `#C2BCB1` | Disabled controls; 4.5:1 on every ground, told apart by other means                                 |
+| `text-on-action`          | `#FFFFFF` | `#FFFFFF` | `#FFFFFF` | Label on a filled button (checked on action)                                                        |
+| `text-link`               | `#1D4ED8` | `#8DB4FF` | `#B3CAFF` | Links, tertiary buttons, selected tab (lighter blue in Dark and Dim for contrast)                   |
+| `action`                  | `#1D4ED8` | `#1D4ED8` | `#1D4ED8` | Primary action: signature blue in every theme                                                       |
+| `action-hover`            | `#1E40AF` | `#2563EB` | `#2563EB` | Primary button hover                                                                                |
+| `action-pressed`          | `#1E3A8A` | `#1E40AF` | `#1E40AF` | Primary button pressed                                                                              |
+| `action-subtle`           | `#EFF6FF` | `#172554` | `#2E3B5C` | Tertiary button hover, running badge fill                                                           |
+| `action-subtle-hover`     | `#DBEAFE` | `#1E3A8A` | `#3C4D78` | Running badge edge; selected text ground                                                            |
+| `action-disabled`         | `#E4E4E7` | `#2A2A31` | `#57534E` | Disabled button fill                                                                                |
+| `focus`                   | `#1D4ED8` | `#8DB4FF` | `#B3CAFF` | Focus ring colour (3:1 on the card; lighter blue in Dark and Dim)                                   |
+| `focus-inverse`           | `#93C5FD` | `#93C5FD` | `#93C5FD` | Focus ring on the inverse surface                                                                   |
+| `chart-1`                 | `#1D4ED8` | `#9CBBFF` | `#D1DFFF` | Chart series 1, blue                                                                                |
+| `chart-2`                 | `#341B55` | `#8341CF` | `#A372DC` | Chart series 2, plum                                                                                |
+| `chart-3`                 | `#8E8E96` | `#8E8E94` | `#AEAEB3` | Chart series 3, grey                                                                                |
+| `chart-4`                 | `#EA580C` | `#F36D1F` | `#F79E6A` | Chart series 4, orange                                                                              |
+| `chart-5`                 | `#6D4BB5` | `#9677DD` | `#B49FE7` | Chart series 5, violet                                                                              |
+| `chart-6`                 | `#4F93F7` | `#68A9F7` | `#8FBFF9` | Chart series 6, light blue                                                                          |
+| `chart-other`             | `#71717A` | `#808088` | `#9D9DA3` | Chart series Other                                                                                  |
+| `border-subtle`           | `#E4E4E7` | `#2A2A31` | `#57534E` | Card and tile edge (decorative)                                                                     |
+| `border-hairline`         | `#E4E4E7` | `#2A2A31` | `#57534E` | Row dividers (decorative)                                                                           |
+| `border-control`          | `#71717A` | `#8C8C97` | `#A8A399` | Edge of inputs and the secondary button                                                             |
+| `border-container`        | `#D4D4D8` | `#3A3A43` | `#67625B` | A stronger container border (decorative)                                                            |
+| `connector`               | `#A1A1AA` | `#5C5C66` | `#7D776E` | Connector dots and lines (decorative)                                                               |
+| `border-gap`              | `#8E8E96` | `#9B9BA6` | `#B0AAA0` | Dashed edge of a gap state                                                                          |
+| `border-strong`           | `#0A0A0A` | `#F4F4F5` | `#F6F3ED` | Rare emphasis                                                                                       |
+| `success-text`            | `#1E40AF` | `#93C5FD` | `#B3CAFF` | Success status text                                                                                 |
+| `success-fill`            | `#EFF6FF` | `#15233F` | `#37455F` | Success status fill                                                                                 |
+| `success-edge`            | `#BFDBFE` | `#1E3A8A` | `#4F628A` | Success status edge                                                                                 |
+| `success-mark`            | `#1D4ED8` | `#60A5FA` | `#93B4F5` | Success status mark                                                                                 |
+| `warning-text`            | `#9A3412` | `#FDBA74` | `#FBD2A4` | Warning status text                                                                                 |
+| `warning-fill`            | `#FFF7ED` | `#2B1A0B` | `#554625` | Warning status fill                                                                                 |
+| `warning-edge`            | `#FED7AA` | `#7C2D12` | `#7A5A2C` | Warning status edge                                                                                 |
+| `warning-mark`            | `#EA580C` | `#FB923C` | `#F9A86A` | Warning status mark                                                                                 |
+| `error-text`              | `#991B1B` | `#FCA5A5` | `#FCC0BD` | Error status text                                                                                   |
+| `error-fill`              | `#FEF2F2` | `#2F1214` | `#57383A` | Error status fill                                                                                   |
+| `error-edge`              | `#FECACA` | `#7F1D1D` | `#7C4F4C` | Error status edge                                                                                   |
+| `error-mark`              | `#DC2626` | `#F87171` | `#F59A95` | Error status mark                                                                                   |
+| `info-text`               | `#334155` | `#CBD5E1` | `#D8DDE6` | Info status text                                                                                    |
+| `info-fill`               | `#E9EEF4` | `#1E2430` | `#40454F` | Info status fill                                                                                    |
+| `info-edge`               | `#CBD5E1` | `#334155` | `#5D6571` | Info status edge                                                                                    |
+| `info-mark`               | `#475569` | `#94A3B8` | `#B0BAC8` | Info status mark                                                                                    |
+| `gap-text`                | `#52525B` | `#C9C9D3` | `#D6D2C8` | Gap text on card and canvas                                                                         |
+| `bg-error-solid_hover`    | `#7F1D1D` | `#991B1B` | `#991B1B` | Destructive button hover                                                                            |
+| `bg-error-solid`          | `#991B1B` | `#B91C1C` | `#B91C1C` | Destructive button fill (white text)                                                                |
+| `tooltip-supporting-text` | `#D4D4D8` | `#D4D4D8` | `#D4D4D8` | Supporting text on the inverse surface                                                              |
+| `pastel-green-fill`       | `#F0FDF4` | `#11291A` | `#3A4A3B` | Fill of the green role                                                                              |
+| `pastel-green-ink`        | `#15803D` | `#6EE7A0` | `#B5E6B8` | Ink of the green role: Better; OW; Attractive; High confidence; Passed                              |
+| `pastel-green-soft-fill`  | `#F7FEE7` | `#1C2711` | `#444A33` | Fill of the green-soft role                                                                         |
+| `pastel-green-soft-ink`   | `#4D7C0F` | `#BEF264` | `#D3E79A` | Ink of the green-soft role: Modest OW                                                               |
+| `pastel-grey-fill`        | `#E9EEF4` | `#26282F` | `#4A4C50` | Fill of the grey role                                                                               |
+| `pastel-grey-ink`         | `#475569` | `#B9C0CC` | `#D0D4DB` | Ink of the grey role: No direction; MW; Fair; a source-only icon                                    |
+| `pastel-red-soft-fill`    | `#FFF1F2` | `#2E1520` | `#554046` | Fill of the red-soft role                                                                           |
+| `pastel-red-soft-ink`     | `#BE123C` | `#FDA4AF` | `#FBC0C8` | Ink of the red-soft role: Modest UW                                                                 |
+| `pastel-red-fill`         | `#FEF2F2` | `#2F1612` | `#574037` | Fill of the red role                                                                                |
+| `pastel-red-ink`          | `#C2410C` | `#FF9A85` | `#FCC0AA` | Ink of the red role: Worse; UW; Expensive; hot; a gap; Low confidence                               |
+| `pastel-amber-fill`       | `#FFF7ED` | `#2B2009` | `#554625` | Fill of the amber role                                                                              |
+| `pastel-amber-ink`        | `#B45309` | `#FBBF24` | `#F6D27A` | Ink of the amber role: Warm; a limitation or adjustment; Unclear; Medium confidence                 |
+| `pastel-blue-fill`        | `#EFF6FF` | `#15233F` | `#37455F` | Fill of the blue role                                                                               |
+| `pastel-blue-ink`         | `#1D4ED8` | `#8DB4FF` | `#B3CAFF` | Ink of the blue role: Supporting side of a qualitative pair; a basis note; a positive signed figure |
+| `pastel-violet-fill`      | `#F5F3FF` | `#241B3F` | `#473F5F` | Fill of the violet role                                                                             |
+| `pastel-violet-ink`       | `#6D28D9` | `#C4B5FD` | `#D9CFFC` | Ink of the violet role: Category only                                                               |
+| `pastel-teal-fill`        | `#F0FDFA` | `#102A28` | `#37504B` | Fill of the teal role                                                                               |
+| `pastel-teal-ink`         | `#0F766E` | `#5EEAD4` | `#A8EBE0` | Ink of the teal role: Category only                                                                 |
+| `scale-position-1`        | `#FFFFFF` | `#141417` | `#403D39` | Signal scale step (text-primary on it)                                                              |
+| `scale-position-2`        | `#EFF6FF` | `#172554` | `#3A4358` | Signal scale step (text-primary on it)                                                              |
+| `scale-position-3`        | `#DBEAFE` | `#1E3A8A` | `#44527A` | Signal scale step (text-primary on it)                                                              |
+| `scale-position-4`        | `#BFDBFE` | `#1D4ED8` | `#4F62A0` | Signal scale step (text-primary on it)                                                              |
+| `scale-better-1`          | `#DCFCE7` | `#14301E` | `#3F5640` | Signal scale step (text-primary on it)                                                              |
+| `scale-better-2`          | `#BBF7D0` | `#166534` | `#476A49` | Signal scale step (text-primary on it)                                                              |
+| `scale-better-3`          | `#86EFAC` | `#15803D` | `#4D7350` | Signal scale step (text-primary on it)                                                              |
+| `scale-worse-1`           | `#FFEDD5` | `#3A1F0A` | `#5E4A36` | Signal scale step (text-primary on it)                                                              |
+| `scale-worse-2`           | `#FED7AA` | `#7C2D12` | `#6C5238` | Signal scale step (text-primary on it)                                                              |
+| `scale-worse-3`           | `#FDBA74` | `#9A3412` | `#7F5D38` | Signal scale step (text-primary on it)                                                              |
+| `scale-neutral-1`         | `#F4F4F5` | `#26262B` | `#4C4A46` | Signal scale step (text-primary on it)                                                              |
+| `scale-neutral-2`         | `#E4E4E7` | `#34343B` | `#58554F` | Signal scale step (text-primary on it)                                                              |
+| `scale-neutral-3`         | `#D4D4D8` | `#45454D` | `#66625B` | Signal scale step (text-primary on it)                                                              |
+| `scale-diverging-1`       | `#DBEAFE` | `#1E3A8A` | `#44527A` | Signal scale step (text-primary on it)                                                              |
+| `scale-diverging-2`       | `#FFEDD5` | `#7C2D12` | `#77573A` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-1`          | `#FEF3C7` | `#3A2F0A` | `#634C1A` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-2`          | `#FDE68A` | `#5C4A0B` | `#6C531D` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-3`          | `#FCD34D` | `#854D0E` | `#75591F` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-4`          | `#F59E0B` | `#975A06` | `#7E6021` | Signal scale step (text-primary on it)                                                              |
+| `scale-amount-5`          | `#D97706` | `#B45309` | `#876724` | Signal scale step (text-primary on it)                                                              |
+
+Accent as text (proposed): `action` stays `#1D4ED8` as the background under white text in every theme, but
+that blue cannot be read as text on the Dark and Dim grounds (1.65:1 to 2.19:1 on the accent tint). In Dark and
+Dim the clean sheet's `--cs-accent` (text, current item, tab underline) therefore resolves to `text-link`;
+backgrounds that carry white text use `--color-action` directly. Light is unchanged. O-25 (revised): in every
+theme `text-link`, `focus`, `--cs-accent` and the tab underline `fg-brand-primary_alt` alias `pastel-blue-ink`,
+so one value moves them together; `action` stays the primary-action background (`bg-brand-solid`, the primary
+button, the report link) only. `focus-inverse` keeps `#93C5FD`, the ring on the inverse surface.
+
+Brand text roles (proposed): the Untitled-UI aliases that draw text or thin marks (`utility-brand-500` and
+`-700` on the badge tint, `fg-brand-primary`, `brand-tertiary`, `fg-brand-secondary_alt` and its underline,
+`featured-icon-light-fg-brand`, and the selected-tab underline `fg-brand-primary_alt`) follow `text-link` in
+Dark and Dim; their hover roles (`brand-secondary_hover`, `fg-brand-secondary_hover`) follow `text-primary`, so
+the hover stays visible against the link blue. Light is unchanged. `theme.test.ts` holds them at 4.5:1 on the
+card, raised and subtle surfaces and the badge tint, and the underline at 3:1.
+
+The printable report paper (`.report-export-paper`) stays Light in Dark and Dim: `theme.css` re-declares, on the
+paper, every property the Dark and Dim blocks set and every property declared from them, with its Light
+declaration (`reportExport.css` pins six tokens itself).
+
+Cards: Light draws `shadow-card` (two layers, `0 1px 2px rgb(0 0 0 / 0.04), 0 4px 12px rgb(0 0 0 / 0.05)`)
+and `shadow-card-hover` (`0 1px 2px rgb(0 0 0 / 0.06), 0 6px 16px rgb(0 0 0 / 0.08)`) beside the hairline
+border; Dark and Dim draw none, and a raised card uses `surface-raised`. The value of each lives in the
+internal properties `--depth-card` and `--depth-card-hover`, because the `shadow-card` utility copies the
+`@theme` value when it is built. Layout properties on `:root`: `--bento-gap` 16px, `--bento-row` 136px
+(proposed), `--bento-row-terminal` 32px.
+
+Lowest ratio per pair set, WCAG 2.x, two decimals (the tests check each pair; each ratio needs 4.5, the
+focus row 3):
+
+| Pair set                                                     | Light | Dark |  Dim |
+| :----------------------------------------------------------- | ----: | ---: | ---: |
+| Every pastel ink on its own fill (lowest)                    |  4.73 | 7.52 | 5.79 |
+| Every pastel ink on card, raised and subtle (lowest)         |  4.54 | 7.80 | 5.64 |
+| Every text token on card, raised, subtle and canvas (lowest) |  5.01 | 4.87 | 4.90 |
+| `text-on-action` on `action` (lowest)                        |  6.70 | 6.70 | 6.70 |
+| Each status text on its fill (lowest)                        |  6.88 | 8.66 | 5.88 |
+| `text-primary` on every text-carrying scale step (lowest)    |  6.21 | 4.56 | 4.55 |
+| `focus` on card (needs 3:1) (lowest)                         |  6.70 | 8.85 | 6.59 |
+| `focus` on every ground (canvas, card, raised, subtle, selected, action-subtle) (lowest) |  6.10 | 7.07 | 5.64 |
+| Chart series 1 to 6 and Other on card (needs 3:1) (lowest)   |  3.07 | 3.17 | 3.08 |
 
 ## Motion
 

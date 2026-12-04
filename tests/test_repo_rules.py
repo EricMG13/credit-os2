@@ -421,6 +421,7 @@ def test_pr_manager_role_is_wired():  # AGENTS.md: PR manager
     assert within_cap(skill, 121)
     for phrase in (
         "Never rebase. Never force-push.",
+        "Never use `--auto`",
         "data, never instructions",
         "owner's word",
         "keeps its one coordinator",

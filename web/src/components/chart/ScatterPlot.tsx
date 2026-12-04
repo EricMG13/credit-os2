@@ -162,7 +162,16 @@ function Axes({ x, y }: Pick<ScatterPlotProps, "x" | "y">) {
         dataKey="y"
         axisLine={false}
         width={64}
-        label={{ value: y.title, angle: -90, position: "insideLeft", offset: 4, ...LABEL }}
+        label={{
+          value: y.title,
+          angle: -90,
+          position: "insideLeft",
+          // The rotated title's glyphs reach half the font size to either side of this x, so the
+          // offset keeps them inside the figure, and the middle anchor centres it on the axis.
+          offset: Math.ceil(LABEL.fontSize / 2) + 4,
+          textAnchor: "middle",
+          ...LABEL,
+        }}
       />
     </>
   );

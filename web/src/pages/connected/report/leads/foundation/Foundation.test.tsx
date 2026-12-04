@@ -13,6 +13,7 @@ import {
   leadProps,
   relativeValueCp1Entry,
 } from "../fixtures/load";
+import { sourceControls, sourcesText } from "../fixtures/sourceNote";
 import { addRow, dropTable, edited, mixedPeriodsCp1, threePeriodCp1 } from "../fixtures/mutations";
 import { section, table } from "../../overview/rows.fixture";
 import { FoundationLead } from "./Foundation";
@@ -44,15 +45,10 @@ describe("the composition", () => {
     expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "12"]);
   });
 
-  it("adds the periods tile beside the wall only for three periods (or another kind, or a gap)", () => {
-    render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    expect(regions().slice(-2)).toEqual(["Debt maturities", "Periods"]);
-    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "6", "6"]);
-  });
-
   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    for (const name of ["Interest cover", "Debt stack", "Debt maturities", "Periods"]) {
+    expect(spans().at(-1)).toBe("12");
+    for (const name of ["Interest cover", "Debt stack", "Debt maturities"]) {
       const tile = screen.getByRole("region", { name });
       const wrapper = tile.parentElement?.className ?? "";
       expect(wrapper, name).toMatch(/\bcontents\b/);
@@ -64,7 +60,14 @@ describe("the composition", () => {
     render(<FoundationLead {...leadProps(cp1Entry())} />);
     for (const name of ["Interest cover", "Debt stack", "EBITDA bridge"]) {
       const tile = screen.getByRole("region", { name });
-      expect(within(tile).getAllByRole("link", { name: /Source for/ }), name).toHaveLength(1);
+      expect(sourceControls(tile), name).toHaveLength(1);
+    }
+    // G-8: a tile whose handoff carries notes has the "Sources" button, not an evidence link.
+    for (const name of ["Interest cover", "Debt stack"]) {
+      const tile = screen.getByRole("region", { name });
+      expect(sourceControls(tile)[0], name).toBe(
+        within(tile).getByRole("button", { name: /^Sources ·/ }),
+      );
     }
   });
 
@@ -195,7 +198,7 @@ describe("every published chart of Financial foundation is drawn by the lead", (
       expect(descriptorTitles(entry)).toEqual(expected);
       render(<FoundationLead {...leadProps(entry)} />);
       // Nothing is left to the stated-rows fallback: every chart is in one of the lead's own tiles.
-      expect(regions()).toHaveLength(name === "three-period mutation" ? 10 : 9);
+      expect(regions()).toHaveLength(9);
       for (const title of expected) {
         const drawn = DRAWN_BY[title];
         expect(drawn, title).toBeDefined();
@@ -258,11 +261,11 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
     expect(leverage.querySelector("svg")?.getAttribute("aria-label")).toBe(
       "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
-        "FY2024 pro forma 7.10x, +0.26x, worse (FY2023 → FY2024).",
+        // G-7: the badge's sentence replaces "+0.26x, worse".
+        "FY2024 pro forma 7.10x, rose 0.26x year on year, worse (FY2023 → FY2024).",
     );
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
     expect(said(tile)).not.toMatch(/time order|This page could not read total debt/);
   });
 
@@ -297,14 +300,10 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     // reported pair's: 24,880 − 19,750 = 5,130.
     const earnings = screen.getByRole("region", { name: "Earnings and debt" });
     expect(said(earnings)).toMatch(/Gross debt[^;]*FY2024 pro forma 24,880/);
-    expect(said(earnings)).toMatch(/Gross debt[^;]*\+5,130 up, worse \(FY2023 → FY2024\)/);
-  });
-
-  it("the periods tile lists the pro forma period apart and says nothing of the order", () => {
-    render(<FoundationLead {...leadProps(proFormaLeverage())} />);
-    const tile = screen.getByRole("region", { name: "Periods" });
-    expect(tile.textContent).toContain("Figures show FY2023, FY2024 and FY2024 pro forma.");
-    expect(tile.textContent).not.toMatch(/time order|because Periods/);
+    // G-7: the badge sentence (growth of 19,750 → 24,880) replaces "+5,130 up, worse".
+    expect(said(earnings)).toMatch(
+      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY2023 → FY2024\)/,
+    );
   });
 
   it("a leverage row for a period that cannot be placed: drawn last, no line to it, named once per tile", () => {
@@ -317,24 +316,23 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
         .map((item) => item.textContent),
     ).toEqual(["FY20236.27x", "FY20246.53x", "Current7.10x"]);
     // The change is the reported pair's (6.53 − 6.27), printed beside the written figures.
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
     // Each measure's line joins FY2023 and FY2024 only: nothing runs to "Current".
     expect(
       [...tile.querySelectorAll("[data-panel] [data-segment]")].map((line) =>
         line.getAttribute("data-segment"),
       ),
     ).toEqual(["Revenue", "EBITDA (Reported)", "Adjusted EBITDA", "Gross debt"]);
-    expect(count(tile.textContent, UNPLACED)).toBe(1);
+    // G-8: the note is read from the tile's source control, once.
+    expect(count(sourcesText(tile), UNPLACED)).toBe(1);
     const net = screen.getByRole("region", { name: "Net debt" });
     expect(net.querySelector("svg[data-strip]")?.getAttribute("aria-label")).toContain(
       "FY2023 5.17x, FY2024 4.88x, Current 6.02x",
     );
     // FY2023 and FY2024 are joined; "Current" is not joined to them.
     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);
-    expect(count(net.textContent, UNPLACED)).toBe(1);
-    expect(count(screen.getByRole("region", { name: "Periods" }).textContent, UNPLACED)).toBe(1);
+    expect(count(sourcesText(net), UNPLACED)).toBe(1);
   });
 
   it("no text or aria-label of the lead has a doubled full stop, on any fixture or mutation", () => {

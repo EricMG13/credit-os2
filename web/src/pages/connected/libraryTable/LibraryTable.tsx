@@ -1,0 +1,466 @@
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { DataTable, type DataTableSort } from "@/components/application/table/data-table";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
+import { StatusChip, type PastelRole } from "@/components/kit/StatusChip";
+import { TextLink, textLinkClass } from "@/pages/run/TextLink";
+import { asOfDate } from "../runFigures";
+import { evidenceHref, evidenceToken, reportPath } from "../publishedReport";
+import type { IssuerGroup } from "../libraryRows/group";
+import type { DirectSource } from "../libraryRows/figureTrace";
+import { useHasSignal } from "../../../clean-sheet/CleanShell";
+import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
+import { changeSign, changeText, tone } from "../signal";
+import { libraryColumns, type LibraryCellRender } from "./columns";
+import { FigureTrace } from "./FigureTrace";
+import { qualifierSentences } from "./qualifiers";
+import { openName } from "./openName";
+import { NoteMark } from "./NoteMark";
+import { useGridKeys } from "./gridKeys";
+import {
+  FIRST_MEASURE,
+  readMeasured,
+  readRunsHeights,
+  sameHeights,
+  sameMeasure,
+  type Measured,
+} from "./measure";
+import {
+  groupLibraryRows,
+  libraryDisplayRows,
+  runsNewestFirst,
+  sortLibraryRows,
+  type FigureCell,
+  type LibraryDisplayRow,
+  type LibrarySort,
+  type LibrarySortColumn,
+  type LibraryTableRow,
+} from "./model";
+import { GroupHeader, RUN_LINE_HEIGHT, RunsPart } from "./parts";
+import { useRowWindow } from "./useRowWindow";
+
+const ISSUER_ROW_HEIGHT = 36;
+/** Space kept under the table inside the viewport, px. */
+const BOTTOM_GAP = 16;
+const MIN_BOX_HEIGHT = 240;
+
+const FIGURE_NAMES: Readonly<Record<string, string>> = {
+  leverage: "Total lev",
+  secured_leverage: "Secured lev",
+  net_leverage: "Net lev",
+  coverage: "Int cover",
+};
+
+/** The column a gap's `field` is drawn in. */
+const GAP_FIELDS: Readonly<Record<string, string>> = {
+  securedLev: "Secured lev",
+  sectorL1: "Sector L1",
+  sectorL2: "Sector L2",
+  rating: "Rating",
+};
+
+const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
+  Delivered: "green",
+  Partial: "amber",
+  "Test preview": "blue",
+  "No report published": "grey",
+};
+
+const SORT_COLUMNS: readonly LibrarySortColumn[] = [
+  "issuer",
+  "sectorL1",
+  "sectorL2",
+  "report",
+  "totalLev",
+  "securedLev",
+  "netLev",
+  "intCover",
+  "rating",
+  "nextEvent",
+];
+
+function toLibrarySort({ column, direction }: DataTableSort): LibrarySort {
+  const known = SORT_COLUMNS.find((each) => each === column);
+  if (known === undefined) throw new RangeError(`Library cannot sort by column "${column}"`);
+  return { column: known, direction };
+}
+
+function Delta({ figure }: { figure: FigureCell }): ReactElement | null {
+  const { change, prior } = figure;
+  if (change === undefined || prior === undefined) return null;
+  const sign = changeSign(change);
+  if (sign === null) return null;
+  // The reader's YoY notation (§1.9.2); a change it cannot word keeps the exact written value.
+  const text =
+    changeText(change, figure.unit, {
+      priorPeriod: prior.period,
+      currentPeriod: figure.period,
+      priorValue: prior.value,
+    }) ?? changeText(change, figure.unit);
+  const moved = tone(figure.key, change, figure.value, prior.value);
+  const name = FIGURE_NAMES[figure.key] ?? figure.key;
+  const verdict = moved === "better" || moved === "worse" ? `, ${moved}` : "";
+  return (
+    <DeltaBadge
+      text={text}
+      sign={sign}
+      tone={moved}
+      label={`${name} change, ${prior.period} to ${figure.period}: ${text}${verdict}`}
+    />
+  );
+}
+
+type RenderContext = {
+  groupOf: ReadonlyMap<string, IssuerGroup>;
+  /** Signal is hosted: an opened row offers "Discuss in Signal". */
+  hasSignal: boolean;
+  toggleRow: (id: string) => void;
+};
+
+function groupFor(context: RenderContext, row: LibraryTableRow): IssuerGroup {
+  const group = context.groupOf.get(row.id);
+  if (!group) throw new Error(`Library row "${row.id}" has no issuer group`);
+  return group;
+}
+
+function OpenLinks({ row, group }: { row: LibraryTableRow; group: IssuerGroup }) {
+  const linked = group.linked;
+  return (
+    <span className="inline-flex items-center gap-3">
+      {linked && (
+        <a
+          href={reportPath(linked.id)}
+          aria-label={openName(row.issuer, group)}
+          className={textLinkClass()}
+        >
+          <span data-text>Open</span>
+        </a>
+      )}
+      {row.coverageKey && (
+        <TextLink href={`/coverage?issuer=${encodeURIComponent(row.coverageKey)}`}>
+          View in Coverage
+        </TextLink>
+      )}
+    </span>
+  );
+}
+
+/** The evidence address of a row the reply names: the same address `evidencePath` writes. */
+const directSource = (
+  folder: string,
+  source: { output: string; sha256: string },
+  line: number,
+): DirectSource => ({
+  href: evidenceHref(
+    folder,
+    evidenceToken({ output: { id: source.output, sha256: source.sha256 } }, line),
+  ),
+});
+
+function cellRender(
+  context: RenderContext,
+  load: ReturnType<typeof useScopedSnapshots>,
+): LibraryCellRender {
+  return {
+    delta: (figure) => <Delta figure={figure} />,
+    state: (row) => <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>,
+    expand: (display) => (
+      <button
+        type="button"
+        aria-expanded={display.expanded}
+        aria-label={`${display.expanded ? "Hide" : "Show"} runs of ${display.row.issuer}`}
+        onClick={() => {
+          context.toggleRow(display.row.id);
+        }}
+        className="size-8 cursor-pointer rounded-ds-xs text-text-tertiary outline-focus-ring focus-visible:outline-2"
+      >
+        <span aria-hidden="true">{display.expanded ? "▾" : "▸"}</span>
+      </button>
+    ),
+    open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
+    trace: (figure, row) =>
+      figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (
+        // The reply names no source line for this Secured lev (O-19, proposed words).
+        <NoteMark
+          state="note"
+          label={`Show sources for Secured lev, ${row.issuer}`}
+          text="Source line not carried yet"
+        />
+      ) : (
+        <FigureTrace
+          catalogue={groupFor(context, row).newest}
+          load={load}
+          metricKey={figure.key}
+          name={FIGURE_NAMES[figure.key] ?? figure.key}
+          issuer={row.issuer}
+          {...(figure.source && figure.line !== undefined
+            ? { direct: directSource(groupFor(context, row).newest.id, figure.source, figure.line) }
+            : {})}
+        />
+      ),
+    gap: (row, field, reason) => (
+      <NoteMark
+        state="gap"
+        dash
+        label={`${row.issuer} ${GAP_FIELDS[field] ?? field}: gap`}
+        text={reason}
+      />
+    ),
+    qualified: (row, sentences) => (
+      <NoteMark state="note" label={`Date qualified, ${row.issuer}`} text={sentences} />
+    ),
+    nextSource: (row) =>
+      row.nextEvent?.href === undefined ? null : (
+        <FigureTrace
+          catalogue={groupFor(context, row).newest}
+          load={load}
+          metricKey="next_event"
+          name="next event"
+          issuer={row.issuer}
+          label={`Show source for the next event, ${row.issuer}`}
+          direct={{ href: row.nextEvent.href }}
+        />
+      ),
+    unreadable: (row) => (
+      <NoteMark
+        state="note"
+        dash
+        label={`${row.issuer} next event: not known`}
+        text="Next event not known"
+      />
+    ),
+  };
+}
+
+function runLabel(run: { pathway: string; period: string; date: string }) {
+  return [run.pathway, run.period, asOfDate(run.date)].filter(Boolean).join(" · ");
+}
+
+function runsOf(row: LibraryTableRow, group: IssuerGroup) {
+  return runsNewestFirst(row).map((run) => {
+    const base = reportPath(run.id);
+    const published = group.openable.has(run.id);
+    return {
+      id: run.id,
+      label: runLabel(run),
+      ...(published
+        ? { changesHref: `${base}#changes`, deliverablesHref: `${base}#deliverables` }
+        : {}),
+    };
+  });
+}
+
+/** The full-row content of a group header or an expanded issuer's runs; undefined for an issuer row. */
+function fullRowOf(
+  display: LibraryDisplayRow,
+  context: RenderContext,
+  toggleGroup: (l1: string) => void,
+) {
+  if (display.kind === "group") {
+    return (
+      <div data-full-row="group">
+        <GroupHeader
+          l1={display.l1}
+          count={display.count}
+          collapsed={display.collapsed}
+          onToggle={() => {
+            toggleGroup(display.l1);
+          }}
+        />
+      </div>
+    );
+  }
+  if (display.kind === "runs") {
+    return (
+      <div data-full-row="runs" data-row-id={display.id} className="py-2">
+        <RunsPart
+          runs={runsOf(display.row, groupFor(context, display.row))}
+          {...(display.row.runSector === undefined ? {} : { runSector: display.row.runSector })}
+          {...(qualifierSentences(display.row.nextEvent).length > 0
+            ? {
+                qualifiers: {
+                  sentences: qualifierSentences(display.row.nextEvent),
+                  calendarHref: `${reportPath(groupFor(context, display.row).newest.id)}#calendar`,
+                },
+              }
+            : {})}
+          {...(context.hasSignal
+            ? {
+                signal: {
+                  issuer: display.row.issuer,
+                  href: `/signal?issuer=${encodeURIComponent(display.row.issuer)}`,
+                },
+              }
+            : {})}
+        />
+      </div>
+    );
+  }
+  return undefined;
+}
+
+const toggled = (set: ReadonlySet<string>, id: string) => {
+  const next = new Set(set);
+  if (!next.delete(id)) next.add(id);
+  return next;
+};
+
+/**
+ * The Library on the table: rows sorted, grouped by Sector L1 and windowed inside one scroll box, so
+ * a 300-issuer library draws a few dozen rows.
+ */
+export function LibraryTable({
+  rows,
+  groupOf,
+}: {
+  rows: readonly LibraryTableRow[];
+  groupOf: ReadonlyMap<string, IssuerGroup>;
+}): ReactElement {
+  const [sort, setSort] = useState<LibrarySort | null>(null);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [measured, setMeasured] = useState<Measured>(FIRST_MEASURE);
+  const [runsHeights, setRunsHeights] = useState<Record<string, number>>({});
+  const [boxHeight, setBoxHeight] = useState(MIN_BOX_HEIGHT);
+  const load = useScopedSnapshots();
+  const hasSignal = useHasSignal();
+
+  const display = useMemo(
+    () =>
+      libraryDisplayRows(
+        groupLibraryRows(
+          sortLibraryRows(rows, sort),
+          sort?.column === "sectorL1" ? sort.direction : "ascending",
+        ),
+        { collapsed, expanded },
+      ),
+    [rows, sort, collapsed, expanded],
+  );
+  const heightOf = useCallback(
+    (index: number) => {
+      const shown = display[index];
+      if (shown?.kind === "group") return measured.group;
+      if (shown?.kind === "runs")
+        return (
+          runsHeights[shown.id] ??
+          measured.runsPad +
+            (shown.runs.length +
+              qualifierSentences(shown.row.nextEvent).length +
+              (shown.row.runSector === undefined ? 0 : 1)) *
+              RUN_LINE_HEIGHT
+        );
+      return ISSUER_ROW_HEIGHT;
+    },
+    [display, measured, runsHeights],
+  );
+  const rowWindow = useRowWindow({ count: display.length, heightOf, offset: measured.header });
+  const box = useRef<HTMLDivElement | null>(null);
+  const { scrollRef } = rowWindow;
+  const setBox = useCallback(
+    (element: HTMLDivElement | null) => {
+      box.current = element;
+      scrollRef(element);
+    },
+    [scrollRef],
+  );
+
+  // The drawn heights are read after a draw that changes them; an equal read changes nothing.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const next = readMeasured(element, measured);
+    if (!sameMeasure(next, measured)) setMeasured(next);
+    const heights = readRunsHeights(element);
+    if (!sameHeights(runsHeights, heights)) setRunsHeights((held) => ({ ...held, ...heights }));
+  }, [measured, runsHeights, display, rowWindow.start, rowWindow.end]);
+
+  // The box fills the viewport below the filters, and follows the window's size.
+  useLayoutEffect(() => {
+    const fit = () => {
+      const element = box.current;
+      if (!element) return;
+      const room = Math.floor(
+        window.innerHeight - element.getBoundingClientRect().top - BOTTOM_GAP,
+      );
+      setBoxHeight(Math.max(MIN_BOX_HEIGHT, room));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    // Anything drawn above the box (the notice, the filter bar as it wraps) moves its top.
+    const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    for (
+      let above = box.current?.previousElementSibling;
+      above;
+      above = above.previousElementSibling
+    )
+      resizes?.observe(above);
+    return () => {
+      window.removeEventListener("resize", fit);
+      resizes?.disconnect();
+    };
+  }, []);
+
+  const context = useMemo<RenderContext>(
+    () => ({
+      groupOf,
+      hasSignal,
+      toggleRow: (id) => {
+        setExpanded((held) => toggled(held, id));
+      },
+    }),
+    [groupOf, hasSignal],
+  );
+  const toggleGroup = (l1: string) => {
+    setCollapsed((held) => toggled(held, l1));
+  };
+  const columns = useMemo(() => libraryColumns(cellRender(context, load)), [context, load]);
+  const slice = display.slice(rowWindow.start, rowWindow.end);
+  /** `aria-rowindex`: 1 is the header, so the first display row is 2. */
+  const indexOf = useMemo(() => new Map(display.map((shown, i) => [shown.id, i + 2])), [display]);
+  const ariaIndex = (shown: LibraryDisplayRow) => {
+    const index = indexOf.get(shown.id);
+    if (index === undefined)
+      throw new Error(`Library row "${shown.id}" is not in the display list`);
+    return index;
+  };
+  const keys = useGridKeys({
+    box,
+    count: display.length,
+    scrollToIndex: rowWindow.scrollToIndex,
+    drawn: `${String(rowWindow.start)}:${String(rowWindow.end)}`,
+  });
+
+  return (
+    <div
+      ref={setBox}
+      role="region"
+      aria-label="Library"
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      style={{
+        height: boxHeight,
+        ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
+      }}
+      // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
+      className="overflow-auto outline-focus-ring focus-visible:outline-2 [overflow-anchor:none]"
+      {...keys}
+    >
+      <div aria-hidden="true" style={{ height: rowWindow.before }} />
+      <DataTable
+        label="Library"
+        columns={columns}
+        rows={slice}
+        rowId={(shown) => shown.id}
+        sort={sort}
+        onSortChange={(next) => {
+          setSort(toLibrarySort(next));
+        }}
+        rowHeight={36}
+        stickyHeader
+        fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+        rowCount={display.length + 1}
+        rowIndex={ariaIndex}
+      />
+      <div aria-hidden="true" style={{ height: rowWindow.after }} />
+    </div>
+  );
+}

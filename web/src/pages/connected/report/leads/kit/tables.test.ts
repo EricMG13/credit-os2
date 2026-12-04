@@ -350,8 +350,23 @@ describe("unionPeriods and comparisonOf", () => {
   it("compares only periods exactly one year apart", () => {
     expect(comparisonOf([p("FY2022"), p("FY2024")])).toBeNull();
     expect(comparisonOf([p("FY23"), p("FY24")])).toEqual({ from: "FY23", to: "FY24" });
-    expect(comparisonOf([p("Q1 2024"), p("Q2 2025"), p("Q1 2025")])).toBeNull();
+    // C-S2-OI1: Q1 2025 → Q2 2025 is now a QoQ pair (no year-apart pair exists in this pool).
+    expect(comparisonOf([p("Q1 2024"), p("Q2 2025"), p("Q1 2025")])).toEqual({
+      from: "Q1 2025",
+      to: "Q2 2025",
+    });
+    // C-S2-OI1: Q1 2024 → Q3 2025 is neither a year nor a quarter apart.
+    expect(comparisonOf([p("Q1 2024"), p("Q3 2025")])).toBeNull();
   });
+  it.each([["LTM Dec-2024"], ["H2 2024"], ["FY2024"]])(
+    "C-S2-OI1: pairs Q3 → Q4 2024 beside %s, which is not a year-apart pair",
+    (other) => {
+      expect(comparisonOf([p("Q3 2024"), p("Q4 2024"), p(other)])).toEqual({
+        from: "Q3 2024",
+        to: "Q4 2024",
+      });
+    },
+  );
   it("compares reported periods only: never to or from a pro forma or a forecast", () => {
     expect(comparisonOf([p("Q1 2026E"), p("Q1 2025"), p("Q1 2024")])).toEqual({
       from: "Q1 2024",

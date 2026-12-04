@@ -2,11 +2,12 @@
 // metadata the store publishes for it: every chart table states a gap (typed from the handoff).
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry } from "../../publishedReport";
 import { recoveryPage } from "./recovery.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -39,7 +40,7 @@ function real(): OutputEntry {
 
 it("draws no scenario switch when the handoff says no second or third scenario exists", () => {
   render(recoveryPage(real()));
-  const tile = screen.getByRole("region", { name: "Value allocation" });
+  const tile = regionNamed("Value allocation"); // G-6
   expect(within(tile).queryByRole("group", { name: "Scenario" })).toBeNull();
   for (const name of ["Scenario 1", "Scenario 2", "Scenario 3"])
     expect(within(tile).queryByRole("button", { name })).toBeNull();
@@ -47,7 +48,7 @@ it("draws no scenario switch when the handoff says no second or third scenario e
 
 it("keeps the module's own stated gap for the one allocation it draws", () => {
   render(recoveryPage(real()));
-  const tile = screen.getByRole("region", { name: "Value allocation" });
+  const tile = regionNamed("Value allocation"); // G-6
   expect(within(tile).getByText("Distress gate not met")).toBeVisible();
   expect(tile.textContent).not.toMatch(/could not read the value allocation/);
 });

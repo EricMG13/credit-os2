@@ -27,7 +27,7 @@ from deploy_vii.financial_periods import (
     _value,
     historical_report,
 )
-from deploy_vii.financial_validation import records
+from deploy_vii.financial_validation import find_book, records
 from deploy_vii.model import history, metrics
 from deploy_vii.model._cells import ABSENT, CONTEXT, calc, join_notes
 from deploy_vii.model.frame import Cell, Column, Frame
@@ -410,8 +410,7 @@ def canonical_kpis(
     """The KPI report of one book. `regs` are the book's `kernel_registers`, when the caller
     already built them from this pack and review."""
     regs = regs or kernel_registers(pack, review, book_id)
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next(b for b in review.books if b.book_id == book_id)
+    review, book = find_book(review, book_id)
     observations = {o.observation_id: o for o in records(book, Observation)}
     historical = historical_report(pack, review, book_id, regs=regs)
     columns = history.historical_columns(regs)

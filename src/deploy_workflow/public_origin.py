@@ -23,10 +23,11 @@ whose rows have no ``kind``, still reads as ``sec``):
 
 Public names: ``Origin``, ``Written``, ``Answer``, ``Record``, ``KIND_SEC``, ``KIND_WRITTEN``,
 ``PROVIDER_SEC``, ``PROVIDER_RATES``, ``PROVIDER_GLEIF``, ``WRITTEN_HOSTS``, ``SCHEMA``, ``FOLDER``,
-``SUBMISSION_FILE``, ``SUBMISSION_ANSWERS``, ``parse``, ``dumps``, ``loads``, ``read_file``,
-``file_sha256``, ``read_verified``, ``still_held``, ``sec_only``, ``pinned_name``,
+``SUBMISSION_FILE``, ``SUBMISSION_ANSWERS``, ``parse``, ``dumps``, ``loads``, ``loads_all``,
+``read_file``, ``file_sha256``, ``read_verified``, ``still_held``, ``sec_only``, ``pinned_name``,
 ``submission_records``, ``submission_answers``, ``run_file``, ``answers_folder``, ``write_atomic``,
-``plain_folder``, ``copy_answers``, ``copy_run``, ``read_run``.
+``plain_folder``, ``copy_answers``, ``copy_run``, ``run_bytes``, ``read_run``;
+errors ``RecordsUnreadable`` and ``AnswersChanged``.
 """
 
 from __future__ import annotations
@@ -271,6 +272,20 @@ def loads(raw: bytes) -> list[Record]:
     return [origin for origin in records if names.count(origin.name) == 1]  # a name twice: neither
 
 
+def loads_all(raw: bytes) -> list[Record]:
+    """The records of a document, as ``loads`` reads them; ``RecordsUnreadable`` unless every row
+    is read (a row not well formed, or a name that appears twice, is not left out silently)."""
+    try:
+        document: Any = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise RecordsUnreadable("the records are not a records document") from None
+    rows = document.get("files") if isinstance(document, dict) else None
+    records = loads(raw)
+    if not isinstance(rows, list) or len(records) != len(rows):
+        raise RecordsUnreadable("a record cannot be read")
+    return records
+
+
 def sec_only(records: Sequence[Record]) -> list[Origin]:
     """The ``sec`` records among ``records``."""
     return [r for r in records if isinstance(r, Origin)]
@@ -389,16 +404,36 @@ def copy_answers(record: Record, source: Path, target: Path) -> None:
     if not isinstance(record, Written):
         return
     if source.is_symlink() or source.parent.is_symlink():
-        raise OSError(f"the kept answers of {record.name} are a link: {source}")
+        raise AnswersChanged(f"the kept answers of {record.name} are a link: {source}")
     for answer in record.answers:
         data = read_verified(source / answer.sha256, answer.sha256)
         if data is None:
-            raise OSError(f"an answer of {record.name} is missing or changed: {answer.sha256}")
+            raise AnswersChanged(
+                f"an answer of {record.name} is missing or changed: {answer.sha256}"
+            )
         write_atomic(plain_folder(target) / answer.sha256, data)
+
+
+class AnswersChanged(OSError):
+    """A kept answer is missing, linked or not the bytes its name says (not a write failure)."""
 
 
 class RecordsUnreadable(OSError):
     """A run's record file is a link or cannot be read (not an answer problem)."""
+
+
+def run_bytes(engine: Path, run_id: str) -> bytes | None:
+    """The bytes of a run's record file; None when it has none. ``RecordsUnreadable`` when it is
+    a link or cannot be read."""
+    source = run_file(engine, run_id)
+    if source.is_symlink():
+        raise RecordsUnreadable(f"the run's records are a link: {source.name}")
+    if not source.is_file():
+        return None
+    try:
+        return source.read_bytes()
+    except OSError as error:
+        raise RecordsUnreadable(f"the run's records cannot be read: {error}") from error
 
 
 def copy_run(engine: Path, earlier: str, later: str) -> None:
@@ -408,17 +443,9 @@ def copy_run(engine: Path, earlier: str, later: str) -> None:
     raises ``OSError`` (the resume is refused); a record file that is a link or cannot be read
     raises its subclass ``RecordsUnreadable``. The record file is copied last, byte for byte; its
     records are checked against the later run's own drop folder whenever they are read."""
-    source = run_file(engine, earlier)
-    if source.is_symlink():
-        raise RecordsUnreadable(f"the earlier run's records are a link: {source.name}")
-    if not source.is_file():
-        return
-    try:
-        raw = source.read_bytes()
-    except OSError as error:
-        raise RecordsUnreadable(f"the earlier run's records cannot be read: {error}") from error
-    records = loads(raw)
-    if not records:
+    raw = run_bytes(engine, earlier)
+    records = loads(raw or b"")
+    if raw is None or not records:
         return
     target = run_file(engine, later)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -427,7 +454,7 @@ def copy_run(engine: Path, earlier: str, later: str) -> None:
     write_atomic(target, raw)
 
 
-def read_run(engine: Path, run_id: str) -> list[Record]:
+def read_run(engine: Path, run_id: str, *, answers: bool = True) -> list[Record]:
     """A run's records whose file in the run's drop folder still has the recorded bytes (and, for
     a written one, whose answers are kept); [] when the run has none, or its record file cannot be
     read."""
@@ -435,4 +462,7 @@ def read_run(engine: Path, run_id: str) -> list[Record]:
         path = run_file(engine, run_id)
     except ValueError:
         return []
-    return still_held(read_file(path), engine / "drops" / run_id, answers_folder(engine, run_id))
+    drop = engine / "drops" / run_id
+    if not answers:
+        return file_held(read_file(path), drop)
+    return still_held(read_file(path), drop, answers_folder(engine, run_id))

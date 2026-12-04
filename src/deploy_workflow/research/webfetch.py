@@ -87,9 +87,6 @@ class FetchRecord:
     reason: str | None
 
 
-FetchOutcome = FetchRecord
-
-
 class ResponseLike(Protocol):
     status: int
 

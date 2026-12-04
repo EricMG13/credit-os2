@@ -294,7 +294,7 @@ def replay(
     executor = _executor(folder, stand_in, case, args)
     task = case.task(module, text)
     try:
-        cpos._handoff(task, folder, executor, executor.check, 1)
+        cpos._handoff(task, folder, executor, executor.check, 1, fresh=False)
         outcome = "accepted"
     except (ValueError, RuntimeError) as stop:
         outcome = f"not accepted: {str(stop)[:200]}"

@@ -10,7 +10,7 @@ import { cp5Entry } from "./fixtures/load";
 import { fixtureEntry } from "./markdown.fixture";
 import { ClearanceLead } from "./validation";
 import { renderValidationSlots } from "./validation.fixture";
-import { clearance, gapRegister, issues, moduleIntegrity } from "./validationData";
+import { clearance, gapRegister, issues, moduleIntegrity, withoutCounts } from "./validationData";
 
 afterEach(cleanup);
 
@@ -127,6 +127,114 @@ describe("clearance", () => {
   });
 });
 
+describe("the clearance decision's count clauses", () => {
+  const limit = (rest: string) =>
+    clearance(cp5(text("Clearance decision", "CLEARANCE DECISION: Fail. " + rest)))?.limit?.text;
+  it("cuts count clauses by span and keeps every other character as written", () => {
+    expect(limit("Cover is 3.1x. Critical Issues: 1.")).toBe("Cover is 3.1x.");
+    expect(limit("U.S. holders excluded. Minor Issues: 2.")).toBe("U.S. holders excluded.");
+    expect(limit("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
+      "Cover is 3.1x. Committee Use: Blocked.",
+    );
+    expect(limit("Material Issues: 1 (covenant). Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(limit("Critical Issues: one. Committee Use: Blocked.")).toBe("Committee Use: Blocked.");
+    expect(limit("Critical Issues: 1; Material Issues: 1. Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+  });
+  it("keeps clauses that are not severity counts", () => {
+    expect(limit("Critical path: 3.")).toBe("Critical path: 3.");
+    expect(limit("Minor amendments were made.")).toBe("Minor amendments were made.");
+    expect(limit("Cover is 3.1x. Held for the U.S. notes; review again.")).toBe(
+      "Cover is 3.1x. Held for the U.S. notes; review again.",
+    );
+  });
+  it("draws no limit when only counts follow the status", () => {
+    expect(
+      clearance(
+        cp5(
+          text(
+            "Clearance decision",
+            "CLEARANCE DECISION: Fail. Critical Issues: 1. Material Issues: 1.",
+          ),
+        ),
+      )?.limit,
+    ).toBeNull();
+    expect(clearance(cp5(text("Clearance decision", REAL_CLEARANCE)))?.limit?.text).toBe(
+      "Committee Use: Blocked.",
+    );
+  });
+  it("does not end a count clause at a decimal point", () => {
+    for (const s of [
+      "Minor: 2.5x covenant headroom. Committee Use: Blocked.",
+      "Cover is 3.1x. Material: 3.2% of revenue at risk.",
+      "Critical Issues: 1.5x cover.",
+    ]) {
+      expect(withoutCounts(s)).toBe(s);
+    }
+    expect(limit("Minor: 2.5x covenant headroom. Committee Use: Blocked.")).toBe(
+      "Minor: 2.5x covenant headroom. Committee Use: Blocked.",
+    );
+    expect(limit("Critical Issues: 1. Minor: 2.5x covenant headroom.")).toBe(
+      "Minor: 2.5x covenant headroom.",
+    );
+  });
+  it("cuts comma-joined and bracketed count clauses whole (S3-L3c-1)", () => {
+    expect(withoutCounts("Critical Issues: 1, Material Issues: 2.")).toBe("");
+    expect(withoutCounts("Critical Issues: 1, Material Issues: 2. Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(withoutCounts("(Critical Issues: 1 (blocking))")).toBe("");
+    expect(withoutCounts("(Critical Issues: 1 (blocking)). Committee Use: Blocked.")).toBe(
+      "Committee Use: Blocked.",
+    );
+    expect(withoutCounts("Cover 3.1x; (Material Issues: 2 (cover 3.1x)); review.")).toBe(
+      "Cover 3.1x; review.",
+    );
+  });
+  it("keeps a count followed by a digit-led sentence whole rather than guess a decimal (S3-L3c-1)", () => {
+    const s = "Critical Issues: 1.2025 review.";
+    expect(withoutCounts(s)).toBe(s);
+    expect(withoutCounts("Critical Issues: 1. 2025 review.")).toBe("2025 review.");
+  });
+  it("keeps a bracketed count that runs on into a sentence whole (S3-L3c-1)", () => {
+    for (const s of [
+      "(Material: 2) remain open in the covenant test.",
+      "(Material Issues: 2), of which one is the leverage covenant at 6.5x.",
+      "(Critical: 1).5x cover.",
+    ]) {
+      expect(withoutCounts(s)).toBe(s);
+    }
+  });
+  it("removes no digit outside a count clause (S3-L3c-1)", () => {
+    const rest = "Cover 3.1x, 2025 notes (4 of 5); Committee Use: Blocked.";
+    for (const s of [
+      `Critical Issues: 1, Material Issues: 2. ${rest}`,
+      `(Critical Issues: 1 (blocking)) ${rest}`,
+      `${rest} Critical Issues: 1.`,
+    ]) {
+      const kept = withoutCounts(s);
+      const digits = (t: string) => t.replace(/\D/g, "");
+      expect(digits(kept)).toBe(digits(rest));
+    }
+  });
+  it("withoutCounts rewrites nothing but the count clauses", () => {
+    expect(withoutCounts("Cover is 3.1x.\nCritical Issues: 1.\nCommittee Use: Blocked.")).toBe(
+      "Cover is 3.1x.\nCommittee Use: Blocked.",
+    );
+    const s = "Cover is 3.1x.  Held for the U.S. notes;\nreview again.";
+    expect(withoutCounts(s)).toBe(s);
+    expect(
+      withoutCounts("Critical Issues: 1 (cover 3.1x, U.S. notes). Committee Use: Blocked."),
+    ).toBe("Committee Use: Blocked.");
+    const held = "Critical Issues: 1 for U.S. holders. Committee Use: Blocked.";
+    expect(withoutCounts(held)).toBe(held);
+    expect(withoutCounts("Cover thin; Critical Issues: 1.")).toBe("Cover thin;");
+  });
+});
+
 function remediation(entry: OutputEntry) {
   const { gaps } = gapRegister(entry);
   return gaps.state === "rows" ? gaps.issues : null;
@@ -226,10 +334,10 @@ describe("issues", () => {
   });
   it("treats the synthetic Item | Value placeholders as no register, with their reason kept", () => {
     const found = issues(cp5Entry());
-    expect(found.gaps.state).toBe("absent");
+    expect(found.gaps.state).toBe("rows"); // G-16: was "absent"; the tracked CP-5 now has a register
     expect(found.contradictions.state).toBe("absent");
-    expect(found.total).toBe(0);
-    expect(found.placeholders).toEqual([{ line: 49, reason: "nothing to report" }]);
+    expect(found.total).toBe(2); // G-16: was 0
+    expect(found.placeholders).toEqual([{ line: 53, reason: "nothing to report" }]); // G-16: line 49 → 53, the fixture is rebuilt from the tracked CP-5 (lead lines)
   });
   it("refuses a duplicated register instead of choosing one", () => {
     const twice = cp5(CONTRADICTIONS, CONTRADICTIONS);
@@ -339,12 +447,8 @@ describe("ClearanceLead", () => {
   it("prints no count of issues: not as a figure, not in a label, not in the table view", () => {
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
-    // The only image is the status mark, named for its shape: no issue image, so no count label.
-    expect(
-      within(tile)
-        .queryAllByRole("img")
-        .map((img) => img.getAttribute("aria-label")),
-    ).toEqual(["half-filled circle"]);
+    // G-17: the status is a chip, not a named image: the tile has no image, so no count label.
+    expect(within(tile).queryAllByRole("img")).toEqual([]); // G-17
     expect(container.innerHTML).not.toMatch(
       /listed|Counted from|\d+ (?:issues|gaps|contradictions)/i,
     );
@@ -412,7 +516,12 @@ describe("ClearanceLead", () => {
     expect(tile.textContent).not.toMatch(/priority|first/i);
   });
   it("says the page could not read a list of issues, without inferring issue rows for the thin synthetic handoff", () => {
-    const { container } = render5(cp5Entry());
+    // G-16: the thin handoff is the tracked CP-5 as it was before O-5 (no register).
+    const thin = fixtureEntry(
+      "CP-5",
+      path.resolve(import.meta.dirname, "fixtures", "cp5_tracked_pre_g16.md"),
+    );
+    const { container } = render5(thin); // G-16: was render5(cp5Entry())
     expect(container.querySelectorAll("[data-pip]")).toHaveLength(0);
     expect(
       screen.getByText("This page could not read a list of gaps. It reads: nothing to report."),
@@ -540,6 +649,7 @@ describe("only exact words get a mark", () => {
   it("gives a mark only to an exact status word; any other wording is drawn as written, neutral", () => {
     expect(status("Accepted")).toBe("filled");
     expect(status("Cleared")).toBe("filled");
+    expect(status("Passed")).toBe("filled"); // G-17: the ruled role table has Passed green
     expect(status("Restricted")).toBe("half");
     expect(status("Accepted with restrictions")).toBe("ring");
     expect(status("Not restricted")).toBe("ring");
@@ -559,8 +669,9 @@ describe("only exact words get a mark", () => {
     expect(container.querySelector("[data-clearance]")?.textContent).toBe(
       "Accepted with restrictions",
     );
-    expect(container.querySelector('[data-shape="filled"]')).toBeNull();
-    expect(container.querySelector('[data-shape="ring"]')).not.toBeNull();
+    // G-17: the status is a chip; an unranked word is an outline chip, never the green one.
+    expect(container.querySelector('[data-clearance] [data-role="green"]')).toBeNull(); // G-17
+    expect(container.querySelector('[data-clearance] [data-role="outline"]')).not.toBeNull(); // G-17
   });
   it("sends an action or opening sentence that names a register id to Evidence", () => {
     const { container } = render5(
@@ -668,11 +779,13 @@ describe("round 4 status text", () => {
     expect(figureText()).toContain("This page could not read a clearance status.");
     expect(figureText()).not.toContain("Evidence is thin.");
   });
-  it("keeps the shape's name in the accessible name, not in the visible text", () => {
+  it("draws the status as a chip, with no shape name in the visible text", () => {
+    // G-17
     const { container } = render5(full());
     const tile = screen.getByRole("region", { name: "Clearance" });
-    const mark = within(tile).getByRole("img", { name: "half-filled circle" });
-    expect(mark).toBeVisible();
+    // G-17: the status chip (amber for the half shape) replaces the named image.
+    const mark = tile.querySelector('[data-clearance] [data-role="amber"]');
+    expect(mark).toHaveTextContent(/^Restricted$/);
     // Visible text: everything but screen-reader-only spans, and SVG labels are not text.
     expect(container.textContent).not.toMatch(/half-filled circle|filled circle|struck circle/);
     for (const hidden of container.querySelectorAll(".sr-only"))
@@ -733,9 +846,7 @@ describe("the replayed handoff's shapes", () => {
     render5(cp5(text("Clearance decision", REAL_CLEARANCE), REAL_GAPS));
     const tile = screen.getByRole("region", { name: "Clearance" });
     expect(within(tile).getAllByText("Fail").length).toBeGreaterThan(0);
-    expect(tile.textContent).toContain(
-      "Critical Issues: 1. Material Issues: 1. Minor Issues: 1. Committee Use: Blocked.",
-    );
+    expect(tile.textContent).toContain("Committee Use: Blocked."); // G-16: O-6, the written counts are not drawn
     expect(tile.textContent).not.toContain("could not read a clearance status");
   });
   it("reads the gaps register under the module's own headings, severity as written", () => {
@@ -769,6 +880,29 @@ it("reads the whole replayed handoff: its clearance sentence and its three gaps"
   expect(groups.slice(0, 3)).toEqual(["CRITICAL; Open", "MATERIAL; Open", "MINOR; Open"]);
   expect(groups).toHaveLength(7);
   expect(groups).toContain("Review boundary; no additional exception assigned");
+});
+
+it("draws no module-written severity count in the clearance card, in either view", () => {
+  render5(fixtureEntry("CP-5", path.resolve(import.meta.dirname, "fixtures", "cp5_tdg_replay.md")));
+  const tile = () => screen.getByRole("region", { name: "Clearance" });
+  const chips = () =>
+    Object.fromEntries(
+      // G-17: the counts are chips ("Critical 1"), not dt/dd rows.
+      within(tile())
+        .getAllByRole("button", { name: /^(?:Critical|Material|Minor|Scope limit)\s*\d+$/ })
+        .map((chip): [string, string] => {
+          const [, word = "", count = ""] = /^(.*?)\s*(\d+)$/.exec(chip.textContent.trim()) ?? []; // G-17
+          return [word, count];
+        }),
+    );
+  const clean = () => {
+    expect(tile().textContent).not.toMatch(/(critical|material|minor) issues:\s*\d/i);
+    expect(tile().textContent).toContain("Committee Use: Blocked");
+  };
+  clean();
+  expect(chips()).toMatchObject({ Critical: "1", Material: "1", Minor: "5" });
+  fireEvent.click(within(tile()).getByRole("button", { name: /Table view: Clearance status/ }));
+  clean();
 });
 
 // The replayed handoff writes no contradictions register: its "Map: support and contradiction" table

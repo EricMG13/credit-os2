@@ -10,7 +10,12 @@ TABLES = (
 )
 
 
-def _cells(line: str) -> list[str]:
+def crlf_lines(text: str) -> list[str]:
+    """Split on LF after folding CRLF; a lone CR is kept (unlike physical_lines)."""
+    return text.replace("\r\n", "\n").split("\n")
+
+
+def cells(line: str) -> list[str]:
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip()[1:-1])]
 
 
@@ -29,15 +34,15 @@ def _tables(section: str) -> list[list[list[str]]]:
     for line in section.splitlines():
         is_row = line.lstrip().startswith("|") and line.rstrip().endswith("|")
         if is_row:
-            cells = _cells(line)
-            delimiter = header_only and all(_DELIMITER_CELL.fullmatch(cell) for cell in cells)
+            row = cells(line)
+            delimiter = header_only and all(_DELIMITER_CELL.fullmatch(cell) for cell in row)
             header_only = False
-            if delimiter or all(_RULE_CELL.fullmatch(cell) for cell in cells):
+            if delimiter or all(_RULE_CELL.fullmatch(cell) for cell in row):
                 continue
             if not in_table:
                 tables.append([])
                 header_only = True
-            tables[-1].append(cells)
+            tables[-1].append(row)
         in_table = is_row
     return tables
 

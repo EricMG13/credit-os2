@@ -3,8 +3,24 @@ import { afterEach, expect, it } from "vitest";
 import { marketPage } from "./market.fixture";
 import { markdownHandoff, tableLineOf } from "./lead.fixture";
 import { sectionsOf } from "./markdown.fixture";
+import { regionNamed, tileNamed } from "../regionQueries";
 
 afterEach(cleanup);
+
+/** The yield slot withholds its comparison for different quote bases: the message is drawn. */
+function quoteBasesTile() {
+  const tile = within(regionNamed("Yield against maturity")); // G-6
+  expect(
+    tile.getByText("The yields have different quote bases and cannot be compared here."),
+  ).toBeVisible();
+  return tile;
+}
+
+function withheldYieldTile() {
+  const tile = quoteBasesTile();
+  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  return tile;
+}
 
 const handoff = (markdown: string, output: Record<string, unknown> = {}) =>
   markdownHandoff("CP-3D", markdown, output);
@@ -65,7 +81,7 @@ const points = (figure: HTMLElement) =>
 
 it("draws each quoted instrument as a point on a true maturity-date axis, labelled as written", () => {
   render(marketPage(market()));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   // Ruling (a): the title is the subject.
   expect(within(tile).getByRole("heading", { level: 3 })).toHaveTextContent(
     /^Yield against maturity$/,
@@ -113,7 +129,7 @@ it("lists two quoted instruments as figures, with no date axis under three point
   const two = market();
   two.sections = sectionsOf(MARKET.replace(/\| Synthetic senior notes 2031 .*\n/, ""));
   render(marketPage(two));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   expect(tile.querySelectorAll("[data-point]")).toHaveLength(0);
   expect(within(tile).queryByRole("img")).toBeNull();
   const list = within(tile).getByRole("list", { name: "Instruments by maturity" });
@@ -166,7 +182,7 @@ The synthetic notes have different yields by rank and maturity.
 
 it("shows only the comparable USD last trades and keeps their written precision in the trace", () => {
   render(marketPage(market(R07)));
-  const yieldTile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const yieldTile = within(regionNamed("Yield against maturity")); // G-6
   const placed = within(yieldTile.getByRole("list", { name: "Instruments by maturity" }));
   for (const value of ["7.0%", "8.9%", "Jun-30", "Dec-32"]) {
     expect(placed.getByText(value)).toBeVisible();
@@ -185,7 +201,7 @@ it("shows only the comparable USD last trades and keeps their written precision 
   expect(curveTrace).toHaveTextContent("YTM 7.0100%");
   fireEvent.click(within(curveTrace).getByRole("button", { name: "Close" }));
 
-  const implied = screen.getByRole("region", { name: "Market-implied default" });
+  const implied = regionNamed("Market-implied default"); // G-6
   expect(implied).toHaveTextContent("Not applied");
   expect(implied).toHaveTextContent("No default horizon");
   expect(implied).toHaveTextContent("No recovery assumption");
@@ -219,7 +235,7 @@ it.each([
   ["with the legacy chart alone", distinctCitation.replace(/### T3E\.1[\s\S]*?(?=### T3E\.3)/, "")],
 ])("keeps comparable USD yields when only the citation differs %s", (_, markdown) => {
   render(marketPage(market(markdown)));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const tile = within(regionNamed("Yield against maturity")); // G-6
   const placed = within(tile.getByRole("list", { name: "Instruments by maturity" }));
   expect(placed.getByText("7.0%")).toBeVisible();
   expect(placed.getByText("8.9%")).toBeVisible();
@@ -239,7 +255,7 @@ it("uses the authored typed yield basis when a row adds a liquidity qualificatio
     "Synthetic USD last trade. No observed size (northbridge",
   );
   render(marketPage(market(markdown)));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const tile = within(regionNamed("Yield against maturity")); // G-6
   expect(tile.getByRole("list", { name: "Instruments by maturity" })).toHaveTextContent("8.9%");
   expect(tile.getByText(/No observed size/)).toBeVisible();
 });
@@ -251,11 +267,7 @@ it("retains meaningful words inside a source-bearing legacy parenthetical", () =
     "(indicative bid from northbridge-filing.txt, lines 3 and 5)",
   );
   render(marketPage(market(markdown)));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 it.each([
@@ -287,11 +299,7 @@ it.each([
 ])("does not let typed YTM erase %s", (_, before, after, qualification) => {
   const markdown = unsecuredObservation(distinctCitation, before, after);
   render(marketPage(market(markdown)));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  const tile = withheldYieldTile();
   expect(tile.queryByRole("img")).toBeNull();
   fireEvent.click(tile.getByRole("button", { name: "Table" }));
   const row = within(tile.getByRole("row", { name: /^Synthetic unsecured notes/ }));
@@ -312,11 +320,7 @@ it("does not compare a written clean price with a dirty price", () => {
     "Synthetic USD last trade. Clean price (",
   );
   render(marketPage(market(unsecuredObservation(clean, "Clean price", "Dirty price"))));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 it("does not treat a typed yield-basis difference as citation-only", () => {
@@ -325,11 +329,7 @@ it("does not treat a typed yield-basis difference as citation-only", () => {
       market(unsecuredObservation(distinctCitation, "Yield basis: YTM", "Yield basis: YTC")),
     ),
   );
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
-  expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
+  withheldYieldTile();
 });
 
 function equivalentChartBasis(input: string) {
@@ -370,10 +370,7 @@ it.each([
       ),
     ),
   );
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
+  const tile = quoteBasesTile();
   expect(tile.queryByRole("img")).toBeNull();
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
   fireEvent.click(tile.getByRole("button", { name: "Table" }));
@@ -394,7 +391,7 @@ it.each([
   ],
 ])("withholds a comparison with %s in the observation register", (_, before, after) => {
   render(marketPage(market(R07.replace(before, after))));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const tile = within(regionNamed("Yield against maturity")); // G-6
   expect(
     tile.getByText("A currency and quote type could not be matched to every yield."),
   ).toBeVisible();
@@ -407,10 +404,7 @@ it.each([
   ["observation basis", "Yield to maturity from last trades.", "Yield to call."],
 ])("requires the written %s to agree on a legacy handoff", (_, before, after) => {
   render(marketPage(market(MARKET.replace(before, after))));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
-  expect(
-    tile.getByText("The yields have different quote bases and cannot be compared here."),
-  ).toBeVisible();
+  const tile = quoteBasesTile();
   expect(tile.queryByRole("img")).toBeNull();
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
 });
@@ -437,7 +431,7 @@ No market observations were established.
       }),
     ),
   );
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const tile = within(regionNamed("Yield against maturity")); // G-6
   expect(tile.queryByText(/quotes\.pdf/)).toBeNull();
   const source = tile.getByRole("button", { name: /^Sources ·/ });
   fireEvent.click(source);
@@ -448,7 +442,7 @@ No market observations were established.
 
 it("keeps a withheld chart's records available without plotting them", () => {
   render(marketPage(handoff(MARKET)));
-  const tile = within(screen.getByRole("region", { name: "Yield against maturity" }));
+  const tile = within(regionNamed("Yield against maturity")); // G-6
   expect(tile.queryByRole("img")).toBeNull();
   expect(tile.queryByRole("list", { name: "Instruments by maturity" })).toBeNull();
   fireEvent.click(tile.getByText("The table as written"));
@@ -457,7 +451,7 @@ it("keeps a withheld chart's records available without plotting them", () => {
 
 it("lists an unquoted instrument with its reason and draws the issuer curve gap in its place", () => {
   render(marketPage(market()));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   const unplaced = within(tile).getByRole("list", { name: "Instruments not placed" });
   const [loan] = within(unplaced).getAllByRole("listitem");
   if (!loan) throw new Error("one unplaced row");
@@ -473,7 +467,7 @@ it("lists an unquoted instrument with its reason and draws the issuer curve gap 
 
 it("gives spread and quote date in the table view, as written", () => {
   render(marketPage(market()));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
   expect(within(tile).getByRole("cell", { name: "185 bp" })).toBeVisible();
   expect(within(tile).getByRole("cell", { name: "2025-03-28" })).toBeVisible();
@@ -494,7 +488,7 @@ it("gives spread and quote date in the table view, as written", () => {
 
 it("draws the market-implied default as written with its model and horizon", () => {
   render(marketPage(market()));
-  const tile = screen.getByRole("region", { name: "Market-implied default" });
+  const tile = regionNamed("Market-implied default"); // G-6
   expect(within(tile).getByText("Synthetic subordinated notes 2027")).toBeVisible();
   expect(within(tile).getByText("Credit triangle")).toBeVisible();
   expect(within(tile).getByText("3 years")).toBeVisible();
@@ -526,22 +520,24 @@ it.each([
     handoff("## Findings\n\n### Bottom line\n\nNot assessable: no market quotes were supplied.\n"),
     "no market quotes were supplied",
   ],
-])("keeps both slots and a reason when the handoff is %s", (_, output, reason) => {
-  render(marketPage(output));
-  const figure = screen.getByRole("region", { name: "Yield against maturity" });
-  const implied = screen.getByRole("region", { name: "Market-implied default" });
-  if (reason === "not in this run") {
-    expect(figure).toHaveTextContent("Value not available");
-    fireEvent.click(within(figure).getByRole("button", { name: "Sources · 1 gap" }));
-    expect(screen.getByRole("dialog")).toHaveTextContent(reason);
-  } else {
-    expect(figure).toHaveTextContent(reason);
-  }
-  expect(implied).toHaveTextContent("Value not available");
-  if (output.output.parseError)
-    expect(screen.getByText(/output could not be read into sections/i)).toBeVisible();
-  expect(within(figure).queryByRole("img")).toBeNull();
-});
+])(
+  "draws no slot card and keeps the module's reason when the handoff is %s",
+  (_, output, reason) => {
+    render(marketPage(output));
+    // G-6: a slot that read nothing draws no card. A blocked module's yield slot still draws its own
+    // reason; its implied-default slot read nothing.
+    expect(screen.queryByRole("region", { name: "Market-implied default" })).toBeNull(); // G-6
+    if (reason === "not in this run") {
+      expect(screen.queryByRole("region", { name: "Yield against maturity" })).toBeNull(); // G-6
+    } else {
+      const figure = regionNamed("Yield against maturity"); // G-6
+      expect(figure).toHaveTextContent(reason);
+      expect(within(figure).queryByRole("img")).toBeNull();
+    }
+    if (output.output.parseError)
+      expect(screen.getByText(/output could not be read into sections/i)).toBeVisible();
+  },
+);
 
 it("labels the earliest and latest maturity dates when the points fall within one year", () => {
   const near = MARKET.replace("| 2028-08-15 |", "| 2027-06-01 |")
@@ -550,7 +546,8 @@ it("labels the earliest and latest maturity dates when the points fall within on
   const made = market();
   made.sections = sectionsOf(near);
   render(marketPage(made));
-  const figure = within(screen.getByRole("region", { name: "Yield against maturity" })).getByRole(
+  const figure = within(regionNamed("Yield against maturity")).getByRole(
+    // G-6
     "img",
   );
   expect(within(figure).getByText("2027-06-01")).toBeInTheDocument();
@@ -566,7 +563,7 @@ it("places no point when the yields are in more than one unit, and says so", () 
   const made = market();
   made.sections = sectionsOf(mixed);
   render(marketPage(made));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   expect(tile.querySelectorAll("[data-point]")).toHaveLength(0);
   expect(within(tile).getByText("The yields are stated in more than one unit.")).toBeVisible();
   expect(within(tile).queryByText(/could not read the issuer curve/)).toBeNull();
@@ -585,7 +582,7 @@ it("gives a yield below zero its own reason, and draws no source reference in a 
     ),
   );
   render(marketPage(made));
-  const tile = screen.getByRole("region", { name: "Yield against maturity" });
+  const tile = regionNamed("Yield against maturity"); // G-6
   const unplaced = within(tile).getByRole("list", { name: "Instruments not placed" });
   expect(within(unplaced).getByText("Synthetic subordinated notes 2027")).toBeVisible();
   expect(within(unplaced).getByText("Stated yield below zero; not placed.")).toBeVisible();
@@ -601,7 +598,7 @@ it("names an implied-risk row without a security by its place", () => {
     ),
   );
   render(marketPage(made));
-  const tile = screen.getByRole("region", { name: "Market-implied default" });
+  const tile = regionNamed("Market-implied default"); // G-6
   expect(within(tile).getByText("Row 1")).toBeVisible();
   expect(within(tile).getByRole("button", { name: "Show sources for Row 1" })).toBeVisible();
 });
@@ -609,11 +606,12 @@ it("names an implied-risk row without a security by its place", () => {
 // Review 4, Q6 and Q5: a long key above its value; the lone shorter tile takes the full row.
 it("puts the implied default's long keys above their values, in a full row under the yields", () => {
   render(marketPage(market()));
-  const tile = screen.getByRole("region", { name: "Market-implied default" });
+  const tile = tileNamed("Market-implied default"); // G-6 one region per card
   const key = within(tile).getByText("implied default/loss/break-even");
   expect(key.closest("dl")).toHaveClass("grid-cols-1");
   expect(tile).toHaveClass("lg:col-span-12");
-  expect(screen.getByRole("region", { name: "Yield against maturity" })).toHaveClass(
+  expect(tileNamed("Yield against maturity")).toHaveClass(
+    // G-6
     "lg:col-span-12",
   );
   // Filled columns use the available row; a single estimate leaves no empty columns.

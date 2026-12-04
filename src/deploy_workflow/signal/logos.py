@@ -267,12 +267,21 @@ def _store(db: sqlite3.Connection, source_id: int, now: datetime, got: _Got) -> 
         )
 
 
+def _resolved(source_url: str, declared: str | None) -> str:
+    """``address``, with its ValueError for a malformed declared address as a LogoError."""
+    try:
+        return address(source_url, declared)
+    except ValueError as error:
+        raise LogoError(f"the declared image address is malformed ({error})") from error
+
+
 def fetch_one(
     db: sqlite3.Connection, source: sqlite3.Row, now: datetime, fetch_fn: LogoFetch
 ) -> Outcome:
     """Fetch and record one source's icon; whatever the fetch or the file raises is the note."""
-    url = address(str(source["url"]), source["declared"])
+    url = str(source["declared"] or source["url"])  # the declared text until it resolves
     try:
+        url = _resolved(str(source["url"]), source["declared"])
         check_form(url)
         body = fetch_fn(url).body or b""
         kind = sniff(body)

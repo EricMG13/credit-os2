@@ -20,7 +20,7 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -797,7 +797,11 @@ def _same_content(
 
 
 def carry(
-    layout: Layout, sid: str, source: Path, leave_out: Collection[str] = ()
+    layout: Layout,
+    sid: str,
+    source: Path,
+    leave_out: Collection[str] = (),
+    before_copy: Callable[[list[str]], None] | None = None,
 ) -> dict[str, Any]:
     """Copy each file under ``source`` (but its context.json) into the submission.
 
@@ -806,7 +810,9 @@ def carry(
     replaced, and is reported as kept. An earlier file with the same bytes as a file already in
     the draft under another name is not copied: ``same_content`` ({earlier name: stored name},
     present only when not empty) reports it. Only uploads made before the carry are compared.
-    Nothing is copied when a link is found or a limit would be passed; a copy that fails
+    ``before_copy(names)``, when given, runs once before the first copy with the names to copy and
+    may refuse (nothing is then copied). Nothing is copied when a link is found or a limit would be
+    passed; a copy that fails
     part-way removes the files this call created. Returns the names carried and the names kept,
     each sorted."""
     folder = _folder(layout, sid)
@@ -821,10 +827,13 @@ def carry(
     with _LOCK:
         root = _usable_root(folder)
         names, kept = _check_carry(root, sid, wanted)
+    if before_copy is not None and names:
+        before_copy(names)  # may refuse; the files' records go first, so none is copied without
     # ponytail: the pre-check and the copies are not one atomic step. Each copy is created without
     # replacing (``_place`` refuses a name taken since, and the file is then kept), ``add_file``
     # re-checks the limits, and a failure removes only what this call created. A seal landing
-    # between two copies leaves the earlier ones in the sealed folder (a wider lock is needed).
+    # between two copies leaves the earlier ones in the sealed folder with their records
+    # (``before_copy`` wrote them first).
     made: list[tuple[str, int]] = []
     try:
         for name in names:
@@ -1631,6 +1640,7 @@ class AcceptedHandoff:
     review_sha256: str
     compaction_sha256: str
     method_checks_sha256: str
+    cash_bridge_sha256: str
 
 
 @dataclass(frozen=True)
@@ -1982,7 +1992,7 @@ def _optional_artifact_sha(fp_dir: Path, filename: str) -> str:
 
 def _read_accepted_fp(
     fp_dir: Path, expected_req: bytes
-) -> tuple[bytes, bytes, bytes, str, str] | None:
+) -> tuple[bytes, bytes, bytes, str, str, str] | None:
     req_path = fp_dir / "1.request.json"
     resp_path = fp_dir / "1.response.md"
     review_path = fp_dir / "1.review.json"
@@ -2008,7 +2018,8 @@ def _read_accepted_fp(
         return None
     compaction_sha = _optional_artifact_sha(fp_dir, f"1{cpos.COMPACTION_NOTE}")
     method_checks_sha = _optional_artifact_sha(fp_dir, f"1{method_scripts.RECORD_SUFFIX}")
-    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha
+    cash_bridge_sha = _optional_artifact_sha(fp_dir, f"1{cpos.CASH_BRIDGE_NOTE}")
+    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, cash_bridge_sha
 
 
 def _module_task_inputs(
@@ -2077,7 +2088,7 @@ def _collect_accepted_prefix(
         loaded = _read_accepted_fp(fp_dir, expected_req)
         if loaded is None:
             break
-        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha = loaded
+        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, bridge_sha = loaded
         task = cpos.HandoffTask(
             prepared.plan.run,
             module_id,
@@ -2110,6 +2121,7 @@ def _collect_accepted_prefix(
                 review_sha256=_sha256_bytes(review_bytes),
                 compaction_sha256=compaction_sha,
                 method_checks_sha256=method_checks_sha,
+                cash_bridge_sha256=bridge_sha,
             )
         )
         accepted_bytes[module_id] = resp_bytes
@@ -2213,7 +2225,7 @@ class _ResumeDigestInput:
     prior_choice: str
     cap: str
     newest_document_date: str
-    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str], ...]
+    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str, str], ...]
     live_web_files: tuple[tuple[str, str], ...]
     reference_portfolio_files: tuple[tuple[str, str], ...]
     prior_handoffs: tuple[tuple[str, str], ...] = ()
@@ -2234,7 +2246,11 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         "prior_handoffs": [[name, sha] for name, sha in sorted(data.prior_handoffs)],
         "cap": data.cap,
         "retained_modules": [item[0] for item in data.accepted_tuples],
-        "accepted_handoffs": [list(item) for item in data.accepted_tuples],
+        # The cash bridge sha joins only where a note exists, so a folder without one hashes as it
+        # did before the note was added.
+        "accepted_handoffs": [
+            list(item if any(item[7:]) else item[:7]) for item in data.accepted_tuples
+        ],
         "live_web": [[name, sha] for name, sha in sorted(data.live_web_files)],
         "reference_portfolio": [[rel, sha] for rel, sha in sorted(data.reference_portfolio_files)],
     }
@@ -2369,6 +2385,7 @@ def _build_resume_plan(
             h.review_sha256,
             h.compaction_sha256,
             h.method_checks_sha256,
+            h.cash_bridge_sha256,
         )
         for h in accepted_list
     )
@@ -2618,6 +2635,8 @@ def _stage_accepted_handoffs(run_stage: Path, accepted: tuple[AcceptedHandoff, .
             files.append((f"1{cpos.COMPACTION_NOTE}", handoff.compaction_sha256))
         if handoff.method_checks_sha256:
             files.append((f"1{method_scripts.RECORD_SUFFIX}", handoff.method_checks_sha256))
+        if handoff.cash_bridge_sha256:
+            files.append((f"1{cpos.CASH_BRIDGE_NOTE}", handoff.cash_bridge_sha256))
         for name, sha in files:
             _refuse_links(handoff.folder, [name])
             _copy_verified(handoff.folder / name, dst_fp / name, sha)
@@ -2743,10 +2762,15 @@ def stage_resume_files(
             raise Refused(
                 "The earlier run's origin records cannot be read, so it cannot be resumed."
             ) from None
-        except OSError as error:
+        except public_origin.AnswersChanged as error:
             log.warning("resume %s: the kept records were not copied: %s", old_id, error)
             raise Refused(
                 "The earlier run's kept answers are missing or changed, so it cannot be resumed."
+            ) from None
+        except OSError as error:
+            log.warning("resume %s: the kept records were not copied: %s", old_id, error)
+            raise Refused(
+                "The earlier run's origin records could not be copied; try again."
             ) from None
         return drop_final, run_final, ref_final
     except BaseException:
@@ -2759,7 +2783,7 @@ def stage_resume_files(
 
 def _read_staged_handoff(
     req_root: Path, module_id: str
-) -> tuple[str, str, str, str, str, str, str]:
+) -> tuple[str, str, str, str, str, str, str, str]:
     mod_dir = req_root / module_id
     if mod_dir.is_symlink() or not mod_dir.is_dir():
         raise Refused("staged module folder missing")
@@ -2770,7 +2794,8 @@ def _read_staged_handoff(
     required = {"1.request.json", "1.response.md", "1.review.json"}
     compaction_name = f"1{cpos.COMPACTION_NOTE}"
     checks_name = f"1{method_scripts.RECORD_SUFFIX}"
-    allowed = required | {compaction_name, checks_name}
+    bridge_name = f"1{cpos.CASH_BRIDGE_NOTE}"
+    allowed = required | {compaction_name, checks_name, bridge_name}
     hashes: dict[str, str] = {}
     for item in fp_dir.iterdir():
         if item.is_symlink() or item.is_dir() or not item.is_file() or item.name not in allowed:
@@ -2786,6 +2811,7 @@ def _read_staged_handoff(
         hashes["1.review.json"],
         hashes.get(compaction_name, ""),
         hashes.get(checks_name, ""),
+        hashes.get(bridge_name, ""),
     )
 
 

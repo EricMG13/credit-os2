@@ -15,7 +15,9 @@ import argparse
 import hashlib
 import json
 import re
+from collections.abc import Callable, Mapping
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -37,6 +39,7 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
+from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
 from deploy_workflow.handoff_contract import HEADINGS
@@ -86,6 +89,22 @@ class ModelDelivery(Contract):
     extra_handoffs: dict[str, HandoffInput] = Field(default_factory=dict)
     forecast_exact: HandoffInput | None = None
     derived: DerivedRows | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+def model_inputs(
+    model: ModelDelivery, handoffs: Mapping[str, HandoffInput]
+) -> dict[str, HandoffInput]:
+    """The CP-MODEL builder's inputs, in their fixed order; an unknown extra role is refused."""
+    if set(model.extra_handoffs) - {"quarter", "forecast"}:
+        raise ValueError("model_inputs: unknown extra handoff role")
+    inputs = {
+        "annual": handoffs["CP-1"],
+        "current_synthesis": handoffs["CP-2"],
+        **model.extra_handoffs,
+    }
+    if model.forecast_exact is not None:
+        inputs["forecast_exact"] = model.forecast_exact
+    return inputs
 
 
 class MarkdownRoute(Contract):
@@ -171,6 +190,11 @@ SOURCE_NUMBER = re.compile(
 )
 
 
+def source_decimal(lexeme: str) -> Decimal:
+    """A SOURCE_NUMBER spelling as its exact Decimal; a bracketed or signed zero is zero."""
+    return no_negative_zero(Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", "")))
+
+
 def is_gap(token: str) -> bool:
     """Whether a copied table cell is an explicit gap (blank, dash or an authored not-supplied)."""
     return token in {"", "—", "Insufficient Information", "Not reconstructed"} or token.startswith(
@@ -209,6 +233,8 @@ def comment_opener(line: str) -> int | None:
     """Index of the `<!--` that is still open at the end of `line`, else None: the first `<!--`
     after the last `-->`, anywhere in the line (a later nested one is inside the comment). Inline
     code spans are blanked first, as Markdown reads `<!--` inside them literally."""
+    if "<!--" not in line:
+        return None
     plain_text = re.sub(r"(`+).+?\1", lambda m: "x" * len(m[0]), line)
     closed = plain_text.rfind("-->")
     opener = plain_text.find("<!--", 0 if closed < 0 else closed + 3)
@@ -231,7 +257,7 @@ def refuse_structural_tail(tail: str, number: int, name: str) -> None:
         )
 
 
-_CODE_OR_COMMENT = re.compile(r"(`+).+?\1|<!--.*?-->")
+CODE_OR_COMMENT = re.compile(r"(`+).+?\1|<!--.*?-->")
 
 
 def _strip_inline(line: str, number: int, name: str) -> str:
@@ -239,7 +265,7 @@ def _strip_inline(line: str, number: int, name: str) -> str:
     first_tail: str | None = None
     out: list[str] = []
     pos = 0
-    for match in _CODE_OR_COMMENT.finditer(line):
+    for match in CODE_OR_COMMENT.finditer(line):
         if match[0][0] == "`":
             continue
         out.append(line[pos : match.start()])
@@ -492,9 +518,73 @@ def _group_faults(group: list[tuple[int, str]]) -> list[str]:
     return [fault for _, fault in sorted(faults, key=lambda item: item[0])]
 
 
-def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 statements at base)
-    module_id: str, raw: bytes
-) -> tuple[ModuleView, Source]:
+def _map_cp1a(shown: list[str], add: Callable[..., None]) -> None:
+    headers, rows = table(section(shown, "Company, business and revenue model"))
+
+    # Live handoffs may prefix these labels with stable evidence-row IDs.
+    # Normalize only selection; add() retains the literal label and source line.
+    def business_label(row: tuple[int, str, list[str]]) -> str:
+        return re.sub(r"^C\d+\s+", "", plain(row[2][0]))
+
+    company_rows = [r for r in rows if business_label(r) == "Company description"]
+    if len(company_rows) != 1:
+        raise ValueError("CP-1A: expected the company-description row")
+    add("company_description", "Company", headers, company_rows, company=True)
+    mix_names = {
+        "Product mix",
+        "Revenue-channel estimate",
+        "Aftermarket margin/stability characterization",
+        "End markets / concentration",
+    }
+    add(
+        "revenue_business_mix",
+        "Revenue and business mix",
+        headers,
+        [r for r in rows if business_label(r) in mix_names],
+    )
+    add(
+        "operating_model",
+        "Operating model",
+        headers,
+        [r for r in rows if business_label(r) not in mix_names | {"Company description"}],
+    )
+    for heading, table_id, prose in (
+        ("Ownership and control", "ownership_register", False),
+        ("Transaction and capital allocation summary", "transaction_summary", True),
+        ("Timeline and governance behavior (absorbed CP-2C)", "events_timeline", True),
+    ):
+        headers, rows = table(section(shown, heading))
+        add(table_id, heading, headers, rows, prose=prose)
+
+
+def _map_cp2(
+    shown: list[str],
+    prose_rows: Callable[[str, str, str], None],
+    add: Callable[..., None],
+) -> list[str]:
+    for prefix, table_id, title in (
+        ("**Assessment —", "cp2.key_findings", "Fundamental assessment"),
+        ("**Thesis —", "cp2.thesis", "Thesis"),
+    ):
+        prose_rows(prefix, table_id, title)
+    ranked = section(shown, "Ranked strengths, weaknesses and key risks")
+    direction = ""
+    groups: dict[str, list[tuple[int, str, list[str]]]] = {"Strengths": [], "Weaknesses": []}
+    for i, line in ranked:
+        if line in {"**Strengths**", "**Weaknesses**"}:
+            direction = plain(line)
+        elif re.match(r"\d+\. ", line) and direction:
+            groups[direction].append((i, line, [direction, re.sub(r"^\d+\. ", "", line)]))
+    for name, rows in groups.items():
+        if not rows:
+            raise ValueError(f"CP-2: missing ranked {name}")
+        add(f"cp2.{name.lower()}", name, ["Item", "Text"], rows)
+    # The shipped CP-2 bindings hold strengths and weaknesses only; the rated key-risk line
+    # is kept literally among the module's limitations rather than dropped.
+    return [plain(line) for _, line in ranked if line.startswith("**Key risks")]
+
+
+def mapped_module(module_id: str, raw: bytes) -> tuple[ModuleView, Source]:
     """Map this handoff revision's named sections without reinterpreting analysis."""
     text = raw.decode("utf-8")
     lines = physical_lines(text)
@@ -601,64 +691,10 @@ def mapped_module(  # noqa: C901, PLR0915 - pre-existing size (C901 18, 62 state
         )
         gap_id = "T4.12"
     elif module_id == "CP-1A":
-        headers, rows = table(section(shown, "Company, business and revenue model"))
-
-        # Live handoffs may prefix these labels with stable evidence-row IDs.
-        # Normalize only selection; add() retains the literal label and source line.
-        def business_label(row: tuple[int, str, list[str]]) -> str:
-            return re.sub(r"^C\d+\s+", "", plain(row[2][0]))
-
-        company_rows = [r for r in rows if business_label(r) == "Company description"]
-        if len(company_rows) != 1:
-            raise ValueError("CP-1A: expected the company-description row")
-        add("company_description", "Company", headers, company_rows, company=True)
-        mix_names = {
-            "Product mix",
-            "Revenue-channel estimate",
-            "Aftermarket margin/stability characterization",
-            "End markets / concentration",
-        }
-        add(
-            "revenue_business_mix",
-            "Revenue and business mix",
-            headers,
-            [r for r in rows if business_label(r) in mix_names],
-        )
-        add(
-            "operating_model",
-            "Operating model",
-            headers,
-            [r for r in rows if business_label(r) not in mix_names | {"Company description"}],
-        )
-        for heading, table_id, prose in (
-            ("Ownership and control", "ownership_register", False),
-            ("Transaction and capital allocation summary", "transaction_summary", True),
-            ("Timeline and governance behavior (absorbed CP-2C)", "events_timeline", True),
-        ):
-            headers, rows = table(section(shown, heading))
-            add(table_id, heading, headers, rows, prose=prose)
+        _map_cp1a(shown, add)
         gap_id = "gaps_ledger"
     else:
-        for prefix, table_id, title in (
-            ("**Assessment —", "cp2.key_findings", "Fundamental assessment"),
-            ("**Thesis —", "cp2.thesis", "Thesis"),
-        ):
-            prose_rows(prefix, table_id, title)
-        ranked = section(shown, "Ranked strengths, weaknesses and key risks")
-        direction = ""
-        groups: dict[str, list[tuple[int, str, list[str]]]] = {"Strengths": [], "Weaknesses": []}
-        for i, line in ranked:
-            if line in {"**Strengths**", "**Weaknesses**"}:
-                direction = plain(line)
-            elif re.match(r"\d+\. ", line) and direction:
-                groups[direction].append((i, line, [direction, re.sub(r"^\d+\. ", "", line)]))
-        for name, rows in groups.items():
-            if not rows:
-                raise ValueError(f"CP-2: missing ranked {name}")
-            add(f"cp2.{name.lower()}", name, ["Item", "Text"], rows)
-        # The shipped CP-2 bindings hold strengths and weaknesses only; the rated key-risk line
-        # is kept literally among the module's limitations rather than dropped.
-        key_risks = [plain(line) for _, line in ranked if line.startswith("**Key risks")]
+        key_risks = _map_cp2(shown, prose_rows, add)
         gap_id = "T2.12"
     headers, gaps = table(section(shown, "Gaps"))
     add(gap_id, "Gaps and restrictions from the handoff", headers, gaps)
@@ -721,15 +757,7 @@ def prepare(manifest: Path) -> tuple[View, ReportView, dict[str, bytes]]:
     else:
         from deploy_workflow.model_handoff_delivery import build_model
 
-        if set(request.model.extra_handoffs) - {"quarter", "forecast"}:
-            raise ValueError("model_inputs: unknown extra handoff role")
-        inputs = {
-            "annual": request.handoffs["CP-1"],
-            "current_synthesis": request.handoffs["CP-2"],
-            **request.model.extra_handoffs,
-        }
-        if request.model.forecast_exact is not None:
-            inputs["forecast_exact"] = request.model.forecast_exact
+        inputs = model_inputs(request.model, request.handoffs)
         raw_inputs = {
             key: (manifest.parent / spec.path).read_bytes() for key, spec in inputs.items()
         }
@@ -764,6 +792,15 @@ def prepare(manifest: Path) -> tuple[View, ReportView, dict[str, bytes]]:
     return view, report, copies
 
 
+def with_receipt(files: dict[str, bytes], record: dict[str, object]) -> dict[str, bytes]:
+    """Return `files` plus the `delivery.json` receipt: `record` then each file's SHA-256."""
+    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}
+    return {
+        **files,
+        "delivery.json": (json.dumps({**record, "files": hashes}, indent=2) + "\n").encode(),
+    }
+
+
 def delivery_files(manifest: Path) -> dict[str, bytes]:
     """Build the exact publication bytes without writing or executing analysis."""
     request = DeliveryRequest.model_validate_json(manifest.read_bytes())
@@ -775,18 +812,16 @@ def delivery_files(manifest: Path) -> dict[str, bytes]:
     has_model = "model.html" in copies
     files = {
         **copies,
-        "view.json": view.model_dump_json(indent=2).encode(),
-        "report-view.json": report.model_dump_json(indent=2).encode(),
+        "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
     }
-    record = {
+    record: dict[str, object] = {
         "kind": "manual_handoff_delivery",
         "scope": (*SECTIONS, "HTML Model", "charts", "calculation JSON") if has_model else SECTIONS,
         "analytical_runtime_executed": False,
         "cp_model_published": has_model,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(record, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, record)
 
 
 def verify_files(destination: Path, expected: dict[str, bytes]) -> Path:
@@ -809,9 +844,9 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
     """Publish the checked CP-8 answer; input hashes retain prior/current lineage."""
     response_sha = hashlib.sha256(response).hexdigest()
     from deploy_vii.report_view import _refs_by_fact, _slot
-    from deploy_workflow.model_handoff_delivery import _literal_tables
+    from deploy_workflow.model_handoff_delivery import literal_tables
 
-    source, facts, tables, _ = _literal_tables("CP-8", response, response_sha)
+    source, facts, tables, _ = literal_tables("CP-8", response, response_sha)
     titles: dict[str | None, str] = {
         "Bundle": "Selected prior and current publications",
         "Dimension": "Eight requested comparison dimensions",
@@ -922,18 +957,16 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
     )
     files = {
         "CP-8.md": response,
-        "view.json": view.model_dump_json(indent=2).encode(),
-        "report-view.json": report.model_dump_json(indent=2).encode(),
+        "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "comparison-inputs.json": (json.dumps(inputs, sort_keys=True, indent=2) + "\n").encode(),
     }
     receipt = {
         "kind": "checked_deliverable_comparison",
         "scope": scope,
         "analytical_runtime_executed": False,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(receipt, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, receipt)
 
 
 def deliver(manifest: Path, destination: Path) -> Path:

@@ -35,6 +35,7 @@ candidate in the same call, as `submit_cp1a_step` does; it needs no registry ent
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -46,12 +47,15 @@ from deploy_vii.business_context import (
     NONE_STATED,
     Category,
     Cell,
+    ComposerText,
     Confidence,
     Register,
     Severity,
+    bound_module,
     prohibited_issues,
     referencable,
     spelled,
+    stale_issues,
 )
 from deploy_vii.contracts import (
     Claim,
@@ -335,11 +339,7 @@ class Upstream:
         return () if self.cp1a_status == "blocked" else cp2_signals(self.cp1a)
 
 
-def _bound_module(store: Execution, attempt: Attempt, module_id: str) -> Module:
-    item = next((i for i in attempt.inputs if i.input_id == module_id), None)
-    if item is None:
-        raise ValueError(f"The CP-2 attempt binds no {module_id} input")
-    return store.result(item.sha256)
+_bound_module = partial(bound_module, module="CP-2")
 
 
 def cp2_upstream(store: Execution, attempt: Attempt) -> Upstream:
@@ -395,22 +395,6 @@ def _figures(row: BaseModel, bound: Mapping[str, Fact]) -> list[Fact]:
             continue
         found += [bound[r.text] for r in runs if r.kind == "ref" and r.figure and r.text in bound]
     return list({fact.fact_id: fact for fact in found}.values())
-
-
-def _stale_issues(upstream: Upstream) -> list[str]:
-    if isinstance(upstream.current, str):
-        return [f"Stale inputs: {upstream.current}"]
-    bound = {item.input_id: item for item in upstream.bound}
-    current = {item.input_id: item for item in upstream.current}
-
-    def state(item: Input | None) -> str:
-        return "absent" if item is None else f"{item.status} {item.sha256[:12]}"
-
-    return [
-        f"Stale input {key}: bound {state(bound.get(key))}, current {state(current.get(key))}"
-        for key in dict.fromkeys((*bound, *current))
-        if bound.get(key) != current.get(key)
-    ]
 
 
 def _provenance_issues(upstream: Upstream) -> list[str]:
@@ -484,7 +468,7 @@ def validate_credit_synthesis(
     bound = prose.bind(referencable(upstream.cp1.facts))
     catalogue = upstream.catalogue
     names = (pack.run.issuer_name,)
-    issues = [*_stale_issues(upstream), *_provenance_issues(upstream)]
+    issues = [*stale_issues(upstream), *_provenance_issues(upstream)]
     for path, row in _rows(submission):
         for ref in row.cp1a_refs:
             if ref not in catalogue:
@@ -579,7 +563,7 @@ class _Row:
     cells: Sequence[Cell]
 
 
-class _Composer:
+class _Composer(ComposerText):
     """Writes the tables: cells from validated rows, figures spelled by Python."""
 
     def __init__(self, bound: Mapping[str, Fact], catalogue: Mapping[str, CatalogueRow]) -> None:
@@ -589,18 +573,6 @@ class _Composer:
         self.facts: list[Fact] = []
         self.limitations: list[str] = []
         self.referenced: dict[str, Fact] = {}
-
-    def text(self, value: str) -> str:
-        """Validated run text with each figure reference spelled by Python (`spelled`)."""
-        out: list[str] = []
-        for run in prose.tokenize(value):
-            if run.kind == "text":
-                out.append(run.text)
-                continue
-            fact = self.bound[run.text]
-            self.referenced.setdefault(fact.fact_id, fact)
-            out.append(spelled(fact))
-        return "".join(out)
 
     def said(self, value: str) -> Cell:
         return Cell(self.text(value), judged=True)

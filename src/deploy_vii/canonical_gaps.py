@@ -4,7 +4,7 @@ This register does not grant consumer readiness or analytical acceptance.
 """
 
 from datetime import date
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from deploy_vii.canonical_audit import (
     CanonicalAuditReport,
@@ -20,7 +20,7 @@ from deploy_vii.context_binding import FinancialContextBinding, validate_financi
 from deploy_vii.contracts import Citation, Contract, Hash, Identifier, Text
 from deploy_vii.financial_adapter import kernel_registers
 from deploy_vii.financial_contracts import FinancialReview
-from deploy_vii.financial_periods import PeriodValue, _id
+from deploy_vii.financial_periods import HistoricalReport, PeriodValue, _id
 from deploy_vii.financial_validation import records
 from deploy_vii.period_reconciliation import PeriodReconciliationReport, reconcile_periods
 from deploy_vii.preparation import PreparedPack
@@ -66,14 +66,25 @@ class CanonicalGapReport(Contract):
     limitations: tuple[Text, ...]
 
 
+class _Absent(NamedTuple):
+    """Per-book context deciding whether an absent input is a limitation."""
+
+    public: bool
+    conflicting: frozenset[str]
+    shadowed: frozenset[str]
+    normalised: frozenset[str]
+
+
+class _Where(NamedTuple):
+    origin: str
+    artifact: str
+    reference: str
+    metric: str | None
+    periods: tuple[GapPeriod, ...]
+
+
 def _calculation_gaps(
-    kpis: CanonicalKpiReport,
-    reconciliation: PeriodReconciliationReport,
-    *,
-    public: bool,
-    conflicting: frozenset[str],
-    shadowed: frozenset[str],
-    normalised: frozenset[str],
+    kpis: CanonicalKpiReport, reconciliation: PeriodReconciliationReport, absent: _Absent
 ) -> tuple[GapDetail, ...]:
     """Keep calculation failures, caveats and original basis identities together."""
     historical = kpis.historical
@@ -112,25 +123,41 @@ def _calculation_gaps(
         )
         for p in historical.periods
     }
-    result: list[GapDetail] = []
+    result = _Sink()
+    _columns_gap(result, historical, historical_hash)
+    _input_gaps(result, historical, historical_hash, source_periods)
+    _construction_gaps(result, historical, historical_hash, constructions)
+    _historical_value_gaps(result, historical, historical_hash, constructions, source_periods)
+    _check_gaps(result, reconciliation, check_hash, constructions, absent)
+    _basis_gaps(result, kpis, kpi_hash, bases)
+    _kpi_gaps(result, kpis, kpi_hash, bases)
+    for origin, report, report_hash in (
+        ("historical", historical, historical_hash),
+        ("canonical_kpis", kpis, kpi_hash),
+        ("period_reconciliation", reconciliation, check_hash),
+    ):
+        for limitation in report.limitations:
+            result.add(_Where("report_limitation", report_hash, origin, None, ()), limitation)
+    return tuple(result)
 
-    def append(
-        origin: str,
-        artifact: str,
-        reference: str,
-        metric: str | None,
-        periods: tuple[GapPeriod, ...],
+
+class _Sink(list[GapDetail]):
+    """Gaps in the order they are found."""
+
+    def add(
+        self,
+        where: _Where,
         description: str,
         severity: Literal["WARN", "BLOCK"] = "WARN",
         citations: tuple[Citation, ...] = (),
     ) -> None:
-        result.append(
+        super().append(
             GapDetail(
-                origin=origin,
-                artifact_sha256=artifact,
-                reference=reference,
-                metric=metric,
-                periods=periods,
+                origin=where.origin,
+                artifact_sha256=where.artifact,
+                reference=where.reference,
+                metric=where.metric,
+                periods=where.periods,
                 description=description,
                 severity=severity,
                 citations=citations,
@@ -141,31 +168,20 @@ def _calculation_gaps(
             )
         )
 
-    def value_gap(
-        origin: str,
-        artifact: str,
-        reference: str,
-        metric: str,
-        periods: tuple[GapPeriod, ...],
-        value: PeriodValue,
-    ) -> None:
+    def value_gap(self, where: _Where, value: PeriodValue) -> None:
         if (
             value.amount is None
             or value.reason
             or value.note
             or value.calculation_status not in {"Verified", "Calculated"}
         ):
-            append(
-                origin,
-                artifact,
-                reference,
-                metric,
-                periods,
+            self.add(
+                where,
                 "; ".join(
                     dict.fromkeys(
                         part
                         for part in (
-                            f"{metric}: {value.calculation_status}",
+                            f"{where.metric}: {value.calculation_status}",
                             value.reason,
                             value.note,
                             "Value unavailable" if value.amount is None else None,
@@ -177,16 +193,22 @@ def _calculation_gaps(
                 value.citations,
             )
 
+
+def _columns_gap(result: _Sink, historical: HistoricalReport, historical_hash: str) -> None:
     if not historical.columns:
-        append(
-            "construction",
-            historical_hash,
-            "display-periods",
-            None,
-            (),
+        result.add(
+            _Where("construction", historical_hash, "display-periods", None, ()),
             "No historical display periods could be constructed",
             "BLOCK",
         )
+
+
+def _input_gaps(
+    result: _Sink,
+    historical: HistoricalReport,
+    historical_hash: str,
+    source_periods: dict[str, GapPeriod],
+) -> None:
     observations = {o.observation_id: o for o in historical.observations}
     normalizations = {n.normalization_id: n for n in historical.facility_normalizations}
     for i, input_row in enumerate(historical.input_rows):
@@ -195,12 +217,14 @@ def _calculation_gaps(
             observation = (
                 observations.get(input_row.observation_id) if input_row.observation_id else None
             )
-            append(
-                "historical_input",
-                historical_hash,
-                f"input:{i}",
-                input_row.series_key,
-                (source_periods[input_row.period_id],),
+            result.add(
+                _Where(
+                    "historical_input",
+                    historical_hash,
+                    f"input:{i}",
+                    input_row.series_key,
+                    (source_periods[input_row.period_id],),
+                ),
                 normalization.reason
                 if normalization and normalization.reason
                 else observation.reason
@@ -215,6 +239,14 @@ def _calculation_gaps(
                 if observation
                 else (),
             )
+
+
+def _construction_gaps(
+    result: _Sink,
+    historical: HistoricalReport,
+    historical_hash: str,
+    constructions: dict[str, GapPeriod],
+) -> None:
     for node in historical.constructions:
         period = constructions[node.construction_id]
         for text in (
@@ -227,12 +259,23 @@ def _calculation_gaps(
             else None,
         ):
             if text:
-                append("construction", historical_hash, node.construction_id, None, (period,), text)
+                where = _Where(
+                    "construction", historical_hash, node.construction_id, None, (period,)
+                )
+                result.add(where, text)
+
+
+def _historical_value_gaps(
+    result: _Sink,
+    historical: HistoricalReport,
+    historical_hash: str,
+    constructions: dict[str, GapPeriod],
+    source_periods: dict[str, GapPeriod],
+) -> None:
     for row in historical.values:
         period = constructions[row.construction_id]
-        value_gap(
-            "historical_value", historical_hash, row.value_id, row.series_key, (period,), row.value
-        )
+        where = _Where("historical_value", historical_hash, row.value_id, row.series_key, (period,))
+        result.value_gap(where, row.value)
         for i, operand in enumerate(row.operands):
             ref = operand.reference
             operand_period = (
@@ -242,14 +285,29 @@ def _calculation_gaps(
                 if ref.kind == "construction" and ref.reference
                 else None
             )
-            value_gap(
-                "historical_operand",
-                historical_hash,
-                f"{row.value_id}:{i}",
-                row.series_key,
-                tuple(dict.fromkeys((period, operand_period))) if operand_period else (period,),
+            periods = (
+                tuple(dict.fromkeys((period, operand_period))) if operand_period else (period,)
+            )
+            result.value_gap(
+                _Where(
+                    "historical_operand",
+                    historical_hash,
+                    f"{row.value_id}:{i}",
+                    row.series_key,
+                    periods,
+                ),
                 operand.value,
             )
+
+
+def _check_gaps(
+    result: _Sink,
+    reconciliation: PeriodReconciliationReport,
+    check_hash: str,
+    constructions: dict[str, GapPeriod],
+    absent: _Absent,
+) -> None:
+    public, conflicting, shadowed, normalised = absent
     for check in reconciliation.checks:
         if check.status != "PASS":
             limitation = absent_input_limitation(
@@ -259,16 +317,23 @@ def _calculation_gaps(
                 shadowed=shadowed,
                 normalised=normalised,
             )
-            append(
-                "period_reconciliation",
-                check_hash,
-                check.check_id,
-                check.metric_id,
-                (constructions[check.construction_id],),
+            result.add(
+                _Where(
+                    "period_reconciliation",
+                    check_hash,
+                    check.check_id,
+                    check.metric_id,
+                    (constructions[check.construction_id],),
+                ),
                 check.explanation if limitation is None else limitation,
                 check.status if limitation is None else "WARN",
                 tuple(dict.fromkeys(records(check, Citation))),
             )
+
+
+def _basis_gaps(
+    result: _Sink, kpis: CanonicalKpiReport, kpi_hash: str, bases: dict[str, GapPeriod]
+) -> None:
     for basis in kpis.bases:
         for text in (
             basis.limitation,
@@ -277,16 +342,18 @@ def _calculation_gaps(
             else None,
         ):
             if text:
-                append("basis", kpi_hash, basis.basis_id, None, (bases[basis.basis_id],), text)
+                where = _Where("basis", kpi_hash, basis.basis_id, None, (bases[basis.basis_id],))
+                result.add(where, text)
+
+
+def _kpi_gaps(
+    result: _Sink, kpis: CanonicalKpiReport, kpi_hash: str, bases: dict[str, GapPeriod]
+) -> None:
     for value in kpis.values:
-        value_gap(
-            "canonical_value",
-            kpi_hash,
-            value.value_id,
-            value.key,
-            (bases[value.basis_id],),
-            value.value,
+        where = _Where(
+            "canonical_value", kpi_hash, value.value_id, value.key, (bases[value.basis_id],)
         )
+        result.value_gap(where, value.value)
     values = {v.value_id: v for v in kpis.values}
     for kpi in kpis.kpis:
         period = bases[kpi.display_basis_id]
@@ -303,25 +370,10 @@ def _calculation_gaps(
                 )
             )
         )
-        value_gap("kpi", kpi_hash, kpi.calculation_id, kpi.key, affected, kpi.value)
+        result.value_gap(_Where("kpi", kpi_hash, kpi.calculation_id, kpi.key, affected), kpi.value)
         if kpi.evidence_quality_tier is None:
-            append(
-                "kpi_evidence",
-                kpi_hash,
-                kpi.calculation_id,
-                kpi.key,
-                (period,),
-                kpi.evidence_limitation,
-                citations=kpi.value.citations,
-            )
-    for origin, report, report_hash in (
-        ("historical", historical, historical_hash),
-        ("canonical_kpis", kpis, kpi_hash),
-        ("period_reconciliation", reconciliation, check_hash),
-    ):
-        for limitation in report.limitations:
-            append("report_limitation", report_hash, origin, None, (), limitation)
-    return tuple(result)
+            where = _Where("kpi_evidence", kpi_hash, kpi.calculation_id, kpi.key, (period,))
+            result.add(where, kpi.evidence_limitation, citations=kpi.value.citations)
 
 
 def canonical_gaps(
@@ -456,10 +508,12 @@ def canonical_gaps(
             _calculation_gaps(
                 kpis,
                 reconciliation,
-                public=pack.run.case_kind == "public",
-                conflicting=conflicting_observation_ids(book),
-                shadowed=shadowed_account_ids(book),
-                normalised=fx_normalised_ids(book),
+                _Absent(
+                    pack.run.case_kind == "public",
+                    conflicting_observation_ids(book),
+                    shadowed_account_ids(book),
+                    fx_normalised_ids(book),
+                ),
             )
         )
     for origin, report, report_hash in (

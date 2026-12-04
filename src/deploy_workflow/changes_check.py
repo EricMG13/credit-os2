@@ -83,6 +83,7 @@ from deploy_workflow.credit_os_chips import (
     module_names,
 )
 from deploy_workflow.method_scripts import currency_of, scale_of
+from deploy_workflow.reader_summary import cells, crlf_lines
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
@@ -313,9 +314,9 @@ def _section(lines: list[str], title: str) -> tuple[list[str], list[list[str]]] 
             break
         text = line.strip()
         if text.startswith("|") and text.endswith("|"):
-            cells = [c.strip() for c in re.split(r"(?<!\\)\|", text[1:-1])]
-            if not set("".join(cells)) <= set("-: "):
-                rows.append(cells)
+            row = cells(text)
+            if not set("".join(row)) <= set("-: "):
+                rows.append(row)
     if not rows:
         return f"`### {title}` holds no table."
     return rows[0], rows[1:]
@@ -647,7 +648,7 @@ def _alnum(text: str) -> str:
 
 
 def _issuer_issues(
-    rows: list[list[str]], pack: Mapping[str, Any], held: frozenset[Decimal] = frozenset()
+    rows: list[list[str]], pack: Mapping[str, Any], held: frozenset[Decimal]
 ) -> list[str]:
     issues: list[str] = []
     if not rows:
@@ -1491,15 +1492,19 @@ _COUNT_NOUN = (
 )
 _REFERENCES = frozenset(("page", "note", "section", "table", "row", "item", "step", "appendix"))
 _COUNT_AFTER = re.compile(rf"\s+{_COUNT_NOUN}(?![\u2010-\u2015\w-])", re.IGNORECASE)
-_REFERENCE_BEFORE = re.compile(rf"\b(?:{'|'.join(_REFERENCES)})\s+$", re.IGNORECASE)
+_REFERENCE_BEFORE = re.compile(rf"\b(?:{'|'.join(_REFERENCES)})$", re.IGNORECASE)
+_LONGEST = max(map(len, _REFERENCES))
 
 
 def _counted(text: str, figure: Figure) -> bool:
     """Whether the digits of `figure` in `text` are a count: directly followed by a count noun, or
     directly after a reference word (`page 30`)."""
-    return bool(
-        _COUNT_AFTER.match(text, figure.end) or _REFERENCE_BEFORE.search(text[: figure.start])
-    )
+    if _COUNT_AFTER.match(text, figure.end):
+        return True
+    gap = figure.start
+    while gap > 0 and text[gap - 1].isspace():
+        gap -= 1
+    return gap < figure.start and bool(_REFERENCE_BEFORE.search(text, max(0, gap - _LONGEST), gap))
 
 
 def _blanks(match: re.Match[str]) -> str:
@@ -1651,9 +1656,7 @@ def _name_issue(item: str, code: str, name: str, earlier: bool, pathway: str) ->
     return f"{issue} For `{code}` write `{listed} ({code}){', earlier run' if earlier else ''}`."
 
 
-def _basis_item_issue(
-    item: str, ran: Mapping[str, tuple[bool, bool]], pathway: str = ""
-) -> str | None:
+def _basis_item_issue(item: str, ran: Mapping[str, tuple[bool, bool]], pathway: str) -> str | None:
     """Why a Basis item is refused, or None: `Run comparison`, `<plain module name> (<code>)` for a
     handoff of this run, or the same with `, earlier run` for a handoff of the earlier run."""
     if item == BASIS_COMPARISON:
@@ -1702,7 +1705,7 @@ def _held_sizes(texts: Sequence[str]) -> frozenset[Decimal]:
     row holds no year as a figure)."""
     found: set[Decimal] = set()
     for text in texts:
-        lines = text.replace("\r\n", "\n").split("\n")
+        lines = crlf_lines(text)
         headers = _header_rows(lines)
         for i, line in enumerate(lines):
             found |= {f.size for f in _figures(line, header=i in headers)}
@@ -1716,7 +1719,7 @@ def cp8_issues(
 ) -> tuple[str, ...]:
     """Every failure of the CP-8 handoff `text` against its comparison pack (none: accepted).
     `held` is the texts CP-8 was sent beside the pack: this run's handoffs and the earlier run's."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text)
     tables: dict[str, tuple[list[str], list[list[str]]]] = {}
     issues: list[str] = []
     for title in COLUMNS:
@@ -1821,7 +1824,7 @@ def page_verdicts(text: str | None, pack: Mapping[str, Any]) -> dict[str, Any]:
       and `why`;
     - `ledger`: the count of ledger rows per status (`LEDGER_STATUSES`, then `Other`), or None when
       the ledger has no readable table."""
-    lines = (text or "").replace("\r\n", "\n").split("\n")
+    lines = crlf_lines(text or "")
 
     def rows_of(title: str) -> list[list[str]] | None:
         found = _section(lines, title)

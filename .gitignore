@@ -27,9 +27,10 @@ private/
 
 # React build and synthetic browser proof
 /node_modules/
-/web/node_modules/
+/web/node_modules
 /web/dist/
 /web/coverage/
+/web/.vitest-reports/
 /proof-artifacts/
 /delivery/
 .claude/settings.local.json

@@ -9,9 +9,18 @@ import {
   Signal01,
   UserCircle,
 } from "@untitledui/icons";
-import { Button, Dialog, DialogTrigger, Popover } from "react-aria-components";
+import {
+  Button,
+  Dialog,
+  DialogTrigger,
+  Popover,
+  RadioButton,
+  RadioField,
+  RadioGroup,
+} from "react-aria-components";
 import { safeHref } from "../clean-sheet/CommandPalette";
 import type { Area } from "./Shell";
+import type { ThemeChoice } from "./theme";
 import { UTILITY_AREAS } from "./utilityAreas";
 
 const PRIMARY_AREAS = [
@@ -64,18 +73,29 @@ function RailLinks({ items, current }: { items: readonly RailLink[]; current: Ar
   );
 }
 
+const THEME_OPTIONS: readonly { value: ThemeChoice; label: string }[] = [
+  { value: "system", label: "System" },
+  { value: "light", label: "Light" },
+  { value: "dark", label: "Dark" },
+  { value: "dim", label: "Dim" },
+];
+
 function AccountMenu({
   account,
   open,
   setOpen,
   compact,
   toggleDensity,
+  theme,
+  setTheme,
 }: {
   account: ReactNode;
   open: boolean;
   setOpen: (open: boolean) => void;
   compact: boolean;
   toggleDensity: () => void;
+  theme: ThemeChoice;
+  setTheme: (theme: ThemeChoice) => void;
 }) {
   return (
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
@@ -85,6 +105,27 @@ function AccountMenu({
       </Button>
       <Popover placement="right bottom" className="cs-account-popover">
         <Dialog aria-label="Account menu" className="grid gap-3 outline-none">
+          <RadioGroup
+            aria-label="Theme"
+            value={theme}
+            onChange={(value) => {
+              setTheme(
+                THEME_OPTIONS.find(({ value: option }) => option === value)?.value ?? "system",
+              );
+            }}
+            className="grid gap-1"
+          >
+            <p className="text-small font-semibold" aria-hidden>
+              Theme
+            </p>
+            {THEME_OPTIONS.map(({ value, label }) => (
+              <RadioField key={value} value={value} aria-label={label}>
+                <RadioButton className="flex min-h-8 accent-[var(--color-action)] [&_input]:outline-none [&>span:first-child]:static! [&>span:first-child]:m-0! [&>span:first-child]:h-auto! [&>span:first-child]:w-auto! [&>span:first-child]:overflow-visible! [&>span:first-child]:[clip-path:none]! [&>span:first-child]:[clip:auto]! cursor-pointer items-center gap-2 rounded-ds-sm px-1 text-small data-[focus-visible]:outline-2 data-[focus-visible]:outline-offset-2 data-[focus-visible]:outline-brand">
+                  {label}
+                </RadioButton>
+              </RadioField>
+            ))}
+          </RadioGroup>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-small font-semibold">Display density</p>
             <button
@@ -110,7 +151,10 @@ export function NavigationRail({
   togglePinned,
   compact,
   toggleDensity,
+  theme,
+  setTheme,
   account,
+  symbol,
 }: {
   links: ReturnType<typeof railLinks>;
   current: Area | null;
@@ -118,7 +162,10 @@ export function NavigationRail({
   togglePinned: () => void;
   compact: boolean;
   toggleDensity: () => void;
+  theme: ThemeChoice;
+  setTheme: (theme: ThemeChoice) => void;
   account: ReactNode;
+  symbol: string;
 }) {
   const railId = useId();
   const [hovered, setHovered] = useState(false);
@@ -130,6 +177,7 @@ export function NavigationRail({
       aria-label="Areas"
       className="cs-rail"
       data-expanded={expanded}
+      data-pinned={String(pinned)}
       onPointerEnter={(event) => {
         if (event.pointerType !== "touch") setHovered(true);
       }}
@@ -144,6 +192,14 @@ export function NavigationRail({
       }}
     >
       <div id={railId} className="cs-rail-content">
+        <a
+          className="cs-rail-item cs-rail-logo"
+          href={safeHref("/coverage")}
+          aria-label="Credit OS home"
+        >
+          <img src={symbol} alt="" className="size-6 shrink-0" />
+          <span className="cs-rail-label">Credit OS</span>
+        </a>
         <RailLinks items={links.primary} current={current} />
         <div className="cs-rail-footer">
           <RailLinks items={links.utilities} current={current} />
@@ -153,6 +209,8 @@ export function NavigationRail({
             setOpen={setAccountOpen}
             compact={compact}
             toggleDensity={toggleDensity}
+            theme={theme}
+            setTheme={setTheme}
           />
           {links.admin.length > 0 && <RailLinks items={links.admin} current={current} />}
           <button

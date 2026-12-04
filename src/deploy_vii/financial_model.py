@@ -23,7 +23,7 @@ from deploy_vii.financial_periods import (
     _value,
     historical_report,
 )
-from deploy_vii.financial_validation import records
+from deploy_vii.financial_validation import find_book, records
 from deploy_vii.model import history, metrics
 from deploy_vii.model._cells import CONTEXT, calc
 from deploy_vii.model.frame import Cell, Column, Frame
@@ -269,8 +269,7 @@ def model_report(
 ) -> ModelReport:
     """Calculate historical Model output; the house variant must be selected explicitly."""
     regs = kernel_registers(pack, review, book_id)
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next(book for book in review.books if book.book_id == book_id)
+    review, book = find_book(review, book_id)
     historical = historical_report(pack, review, book_id, regs=regs)
     columns = history.historical_columns(regs)
     rolling_columns = history.ltm_columns(regs, columns)

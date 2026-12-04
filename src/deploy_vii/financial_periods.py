@@ -19,7 +19,7 @@ from deploy_vii.financial_contracts import (
     FinancialReview,
     Observation,
 )
-from deploy_vii.financial_validation import records
+from deploy_vii.financial_validation import find_book, records
 from deploy_vii.model import history
 from deploy_vii.model._cells import CONTEXT, CONVERTED
 from deploy_vii.model.frame import Cell, SourceRef
@@ -327,8 +327,7 @@ def historical_report(
     """The constructed periods of one book. `regs` are the book's `kernel_registers`, when the
     caller already built them from this pack and review."""
     regs = regs or kernel_registers(pack, review, book_id)
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next(book for book in review.books if book.book_id == book_id)
+    review, book = find_book(review, book_id)
     observations = {value.observation_id: value for value in records(book, Observation)}
     normalizations = {n.normalization_id: n for n in normalize_facilities(book)}
     evidence = _evidence(book, normalizations)

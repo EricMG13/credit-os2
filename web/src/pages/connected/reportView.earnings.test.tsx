@@ -101,7 +101,7 @@ it("labels the published earnings lead and renders its conclusion once", async (
     within(call).getByRole("heading", { level: 3, name: "The call · Earnings changes" }),
   ).toBeVisible();
   // The Modules tab provides access to the run's modules.
-  expect(screen.getByRole("link", { name: "Modules 1" })).toHaveAttribute("href", "#modules");
+  expect(screen.getByRole("link", { name: "Modules" })).toHaveAttribute("href", "#modules"); // G-10: tab labels carry no count
   expect(screen.getAllByText("Published earnings conclusion.")).toHaveLength(1);
   expect(within(call).getByText("Published earnings conclusion.")).toBeVisible();
   window.history.replaceState(null, "", "/#modules");

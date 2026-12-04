@@ -80,8 +80,34 @@ TYPED_DIRECTION: Mapping[str, Mapping[str, str]] = {
     "cp-4": {"tightest test headroom": "higher"},
     "cp-2h": {"notches to next trigger": "higher"},
 }
+# The fields that carry the endpoint rule (spec 2026-11-30 section 1.9.2, "The direction rule"):
+# with an endpoint below zero they have no better or worse. The same ids as the
+# `endpointRule` rows of `web/src/pages/connected/directionRule.ts`: the three
+# multiples (total and net leverage, EBITDA / cash interest).
+ENDPOINT_RULE_FIELDS = frozenset(
+    {
+        "cp-1/leverage/total-debt-ebitda",
+        "cp-1/coverage-data/gross-leverage",
+        "cp-1/leverage/net-debt-ebitda",
+        "cp-1/coverage-data/net-leverage",
+        "cp-1/interest-cover/ebitda-cash-interest",
+        "cp-1/coverage-data/interest-cover",
+    }
+)
 _SLUG = re.compile(r"[^a-z0-9]+")
+# A bare base name ("net leverage") resolves in any module, so it carries the endpoint rule when
+# its slug is the tail of an endpoint-rule typed id, as `ruleOfField` (section 1.9.2).
+_ENDPOINT_BARE_SLUGS = frozenset(
+    f.split("/", 2)[2] for f in ENDPOINT_RULE_FIELDS if "/coverage-data/" in f
+)
 TENOR_3Y = "3 to 5 years"
+# S4 cut-over (P-7, amended C-S4-P7a/b/e): a baseline written while the market was the flat file
+# has no `feed` mark. A screen that reads the market keeps that baseline's levels and stories. An
+# issuer's first matched read is silent (`_first_reads`) only while it is in the store's
+# `pending` (the publication at the cut-over) and not yet in its `matched` record (C-S4-P7e); a
+# feed-less baseline is silent for every matched issuer in `pending` (A1). Unknown is per input
+# (C-S4-P7d).
+FEED = "rv-book"
 _SENIORITY = ("1l", "2l", "secured", "unsecured")
 LIQUIDITY = "liquidity"
 _CASH = "cp-1/coverage-data/cash"
@@ -123,6 +149,8 @@ class _Reply:
         market = reply.get("market") or {}
         self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
         self.instruments: list[Mapping[str, Any]] = market.get("instruments") or []
+        # The classification is read only with a market read (rules 2 and 5 of C9s).
+        self.sectors: Mapping[str, Any] = {} if _no_market(reply) else market.get("sectors") or {}
 
     def _in(self, facts: Sequence[Mapping[str, Any]], group: str | None) -> list[Mapping[str, Any]]:
         return [f for f in facts if group is None or f.get("group") == group]
@@ -155,13 +183,21 @@ class _Reply:
 
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
-        the `3 to 5 years` bucket (larger size, then earlier file row); None where there is none."""
-        held = [one for one in self.instruments if one.get("issuer") == issuer]
+        the `3 to 5 years` bucket (larger size, then book order); None where there is none."""
+        held = [
+            (place, one)
+            for place, one in enumerate(self.instruments)
+            if one.get("issuer") == issuer
+        ]
         if not held:
             return None
-        top = _rank(min(held, key=_senior))
-        same = [one for one in held if _rank(one) == top and one.get("tenor") == TENOR_3Y]
-        return min(same, key=_senior, default=None)
+        top = _rank(min(held, key=_senior)[1])
+        same = [
+            (place, one)
+            for place, one in held
+            if _rank(one) == top and one.get("tenor") == TENOR_3Y
+        ]
+        return min(same, key=_senior, default=(0, None))[1]
 
     @staticmethod
     def direction(field: str) -> str | None:
@@ -208,8 +244,11 @@ class _Reply:
         wanted = self.direction(field)
         if wanted is None:
             return None
-        if wanted == "lower" and (current < 0 or before < 0):
-            return None  # a negative multiple has no better or worse
+        bare = (
+            "/" not in field and _SLUG.sub("-", field.casefold()).strip("-") in _ENDPOINT_BARE_SLUGS
+        )
+        if (field in ENDPOINT_RULE_FIELDS or bare) and (current < 0 or before < 0):
+            return None  # a negative multiple or cover has no better or worse
         return "better" if (change < 0) == (wanted == "lower") else "worse"
 
 
@@ -247,14 +286,17 @@ def _rank(instrument: Mapping[str, Any]) -> int:
     return _SENIORITY.index(word) if word in _SENIORITY else len(_SENIORITY)
 
 
-def _senior(instrument: Mapping[str, Any]) -> tuple[int, bool, Decimal, int]:
-    """More senior first, the larger size next (a missing size last), the earlier file row last."""
+def _senior(held: tuple[int, Mapping[str, Any]]) -> tuple[int, bool, Decimal, int]:
+    """More senior first, the larger size next (a missing size last), the earlier book row last.
+    `held` is (place in the reply's instruments, instrument): the reply sends them in book order
+    (tab, then line), and a `line` alone is not unique across tabs."""
+    place, instrument = held
     size = _number((instrument.get("size") or {}).get("text"))
     return (
         _rank(instrument),
         size is None,
         -size if size is not None else Decimal(0),
-        int(instrument.get("line", 0)),
+        place,
     )
 
 
@@ -298,6 +340,16 @@ def _range_figure(
     return cell[0] if cell is not None and (unit is None or cell[1] == unit) else None
 
 
+def _level_ok(view: _Reply, issuer: str, level: str, wanted: Sequence[str]) -> bool:
+    """A sector level list keeps an issuer only when the read's `sectors` has its entry and the
+    entry's level (`l1` or `l2`, null being in no list), case folded, is in the list. An empty list
+    filters nothing."""
+    if not wanted:
+        return True
+    value = (view.sectors.get(issuer) or {}).get(level)
+    return isinstance(value, str) and value.casefold() in {w.casefold() for w in wanted}
+
+
 def _issuer_ok(
     view: _Reply, issuer: Mapping[str, Any], filters: Mapping[str, Any], news: Mapping[str, Any]
 ) -> bool:
@@ -305,6 +357,9 @@ def _issuer_ok(
     latest = (issuer.get("runs") or [{}])[0]
     sectors = {s.casefold() for s in filters["sector"]}
     checks = (
+        # A record stored before sector levels existed has neither key: that is the only default.
+        _level_ok(view, key, "l1", filters.get("sectorL1", [])),
+        _level_ok(view, key, "l2", filters.get("sectorL2", [])),
         filters["rating"] is None or _rating_ok(view, key, filters["rating"]),
         not sectors or (issuer.get("sector") or "").casefold() in sectors,
         not filters["pathway"] or latest.get("pathway") in filters["pathway"],
@@ -344,10 +399,17 @@ def _side(op: str, value: Decimal, level: Decimal) -> bool:
     return value < level if op == "below" else value > level
 
 
-def _needs_market(filters: Mapping[str, Any]) -> bool:
+def _reads_first(filters: Mapping[str, Any]) -> bool:
+    """True when the screen has a rating, a tenor or a market range: only then is an issuer's
+    first matched read silent (C-S4-P7e, rule 9 of C9s)."""
     return bool(
         filters["rating"] or filters["tenor"] or set(filters["ranges"]) & set(MARKET_MEASURES)
     )
+
+
+def _needs_market(filters: Mapping[str, Any]) -> bool:
+    # A record stored before sector levels existed has neither key (rule 1 of C9s).
+    return _reads_first(filters) or bool(filters.get("sectorL1", []) or filters.get("sectorL2", []))
 
 
 def _no_market(reply: Mapping[str, Any]) -> bool:
@@ -384,12 +446,13 @@ def _new_stories(
     ]
 
 
-def evaluate(
+def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is measured against
     screen: Mapping[str, Any],
     reply: Mapping[str, Any],
     news: Mapping[str, Any] | None,
     baseline: Mapping[str, Any] | None,
     now: datetime | None = None,
+    marks: store_mod.MarketMarks | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, str]]] | None:
     """(new baseline, notifications) for one screen, or None when its inputs are not available
     (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
@@ -417,7 +480,19 @@ def evaluate(
         "names": {k: names[k] for k in sorted(now_members)},
         "values": values,
         "stories": {key: _recent_ids(item) for key, item in (news or {}).items()},
+        "feed": FEED,
     }
+    before = set(baseline["members"]) if baseline is not None else set()
+    first_known: set[str] = set()
+    if _needs_market(filters):
+        now_members = _market_members(now_members, names, baseline, reply, screen, news)
+        # A sector-only screen takes no silent read, so it has no `left_pending` to keep (rule 9).
+        if baseline is not None and _reads_first(filters):
+            first_known, state["left_pending"] = _first_reads(
+                names, baseline, reply, marks, before - now_members
+            )
+        state["members"] = sorted(now_members)
+        state["names"] = {k: names[k] for k in sorted(now_members)}
     if baseline is None:
         return state, []
     notes: list[dict[str, str]] = []
@@ -426,11 +501,10 @@ def evaluate(
         said = names.get(issuer) or baseline.get("names", {}).get(issuer) or issuer
         notes.append({"kind": kind, "issuer": issuer, "issuerName": said, "message": message})
 
-    before = set(baseline["members"])
     if notify["membership"]:
-        for key in sorted(now_members - before):
+        for key in sorted(now_members - before - first_known):
             note("entered", key, f"{names[key]} entered {screen['name']}")
-        for key in sorted(before - now_members):
+        for key in sorted(before - now_members - first_known):
             gone = names.get(key) or baseline.get("names", {}).get(key) or key
             note("left", key, f"{gone} left {screen['name']}")
     if baseline.get("group") == view.group:  # a different period is not a crossing
@@ -450,6 +524,133 @@ def evaluate(
             if fresh:
                 note("story", key, f"{names[key]} has a new Signal story: {fresh[0]['headline']}")
     return state, notes
+
+
+def _known_now(
+    names: Mapping[str, str], filters: Mapping[str, Any], reply: Mapping[str, Any]
+) -> set[str]:
+    """The issuers whose membership of the screen is known this pass (C-S4-P7d, unknown is per
+    input). Tenor, dm, yield and a rating whose `source` is the market are market-only inputs:
+    known only for an issuer a read has matched (`market.matched`; a reply with no such list
+    matches nobody). A rating whose `source` is anything else (entered at run start) is known
+    whether or not the issuer is matched, and is diffed normally. A sector level list is known
+    for every issuer the read classifies (`market.sectors`), matched or not. Spread is known for
+    nobody, matched or not: the RV book writes none (C-S4-T5b-L3), so a screen with a spread
+    range has no known issuer. A member must pass every filter, so an issuer's membership is
+    known when every filter the screen applies has a known input for it; otherwise it is unknown
+    and keeps its last known membership, `_market_members` re-checking it on the inputs that are
+    known for it (a spread is never one of them)."""
+    market = reply.get("market") or {}
+    matched = _matched(reply, names)
+    issuers = market.get("issuers") or {}
+    ranges = set(filters["ranges"]) & set(MARKET_MEASURES)
+    market_only = bool(filters["tenor"] or ranges - {"spread"})
+    # A record stored before sector levels existed has neither key: that is the only default.
+    levels = bool(filters.get("sectorL1", []) or filters.get("sectorL2", []))
+    known = set(names)
+    applied = False
+    if "spread" in ranges:  # the RV book writes no spread: nobody's spread is known (C-S4-T5b-L3)
+        known, applied = set(), True
+    if market_only:
+        known, applied = known & matched, True
+    elif filters["rating"]:
+        known &= matched | {
+            key for key in names if (issuers.get(key) or {}).get("source") not in (None, "market")
+        }
+        applied = True
+    if levels:  # known for every issuer the read classifies, matched or not (C3-Q1 (a))
+        known, applied = known & _classified(reply, names), True
+    return known if applied else matched
+
+
+def _classified(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> set[str]:
+    """The listed issuers the read's `market.sectors` has an entry for; nobody without a read."""
+    if _no_market(reply):
+        return set()
+    return set(reply["market"].get("sectors") or ()) & set(names)
+
+
+def _matched(reply: Mapping[str, Any], names: Mapping[str, str] | set[str]) -> set[str]:
+    """The listed issuers this reply's market read has matched; nobody without a read or without
+    a `matched` list (C-S4-T5b-F)."""
+    if _no_market(reply):
+        return set()
+    return set(reply["market"].get("matched") or ()) & set(names)
+
+
+def _market_members(  # noqa: PLR0913 - the pass's reply, news and baseline decide who is held
+    computed: set[str],
+    names: Mapping[str, str],
+    baseline: Mapping[str, Any] | None,
+    reply: Mapping[str, Any],
+    screen: Mapping[str, Any],
+    news: Mapping[str, Any] | None,
+) -> set[str]:
+    """The members of a screen that reads the market. An issuer
+    whose inputs for this screen are not known now (`_known_now`) keeps the baseline's membership
+    of it only while it passes every filter whose input is known for it (C-S4-P7f): a known filter
+    that fails, such as a leverage range, takes it out with a normal "left". An unknown issuer
+    that was not a member stays out."""
+    filters = screen["filters"]
+    known_now = _known_now(names, filters, reply)
+    before = set(baseline["members"]) if baseline is not None else set()
+    held = {key for key in names if key not in known_now} & before
+    view = _Reply(reply, screen.get("periodGroup"))
+    market_issuers = (reply.get("market") or {}).get("issuers") or {}
+    classified = _classified(reply, names)
+    matched = _matched(reply, names)
+    kept = set()
+    for issuer in reply.get("issuers", []):
+        key = str(issuer["key"])
+        if key not in held:
+            continue
+        # Unknown is per input: a matched issuer's tenor, dm, yield and market rating are known
+        # (C-S4-P7d); spread is known for nobody (C-S4-T5b-L3), so it is never re-checked.
+        is_matched = key in matched
+        rating_known = is_matched or (market_issuers.get(key) or {}).get("source") not in (
+            None,
+            "market",
+        )
+        has_entry = key in classified
+        known = {
+            **filters,
+            "sectorL1": filters.get("sectorL1", []) if has_entry else [],
+            "sectorL2": filters.get("sectorL2", []) if has_entry else [],
+            "tenor": filters["tenor"] if is_matched else [],
+            "ranges": {
+                f: b
+                for f, b in filters["ranges"].items()
+                if f not in MARKET_MEASURES or (is_matched and f != "spread")
+            },
+            "rating": filters["rating"] if rating_known else None,
+        }
+        if _issuer_ok(view, issuer, known, news or {}):
+            kept.add(key)
+    return (computed & known_now) | kept
+
+
+def _first_reads(
+    names: Mapping[str, str],
+    baseline: Mapping[str, Any],
+    reply: Mapping[str, Any],
+    marks: store_mod.MarketMarks | None,
+    left: set[str],
+) -> tuple[set[str], list[str]]:
+    """(the issuers whose first matched read is silent (C-S4-P7e), the screen's new
+    `left_pending`). `left` is every issuer that was a member and is not now. One that is still
+    pending and was not itself a silent first read is on the list (C-S4-P7f-M1b), told "left"
+    whatever the route (a failed known filter, a known run-start rating, leaving the
+    publication): its first matched read on this screen is diffed normally, and it leaves the
+    list then, or when it is no longer pending (a screen skipped on that pass). A baseline
+    written as `p7f_left` is read as `left_pending`; one with neither reads as empty."""
+    if marks is None:
+        raise TypeError("a market screen with a baseline is measured against the market marks")
+    pending = marks.pending if marks.pending is not None else frozenset(names)
+    if baseline.get("feed") == FEED:
+        pending = pending - marks.matched
+    first = _matched(reply, names) & pending
+    told = set(baseline.get("left_pending", baseline.get("p7f_left", ())))
+    return first - told, sorted(((told | left) - first) & pending)
 
 
 def _unit_suffix(unit: str) -> str:
@@ -525,7 +726,12 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     `only_new` passes alike."""
     if reply is None:
         return 0, False
-    listed = store.to_evaluate()
+    listed, marks = store.evaluation_inputs()
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    adds = store_mod.MarketMarks(
+        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
+        frozenset(_matched(reply, names)),
+    )
     told = {} if skipped is None else skipped  # each screen's last logged skip reason
     listed_ids = {item["screen"]["id"] for item in listed}
     for gone in set(streaks) - listed_ids:
@@ -540,14 +746,15 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
         screen_id = item["screen"]["id"]
         streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
         try:
-            found = evaluate(item["screen"], reply, news, item["baseline"], now)
+            found = evaluate(item["screen"], reply, news, item["baseline"], now, marks)
             if found is None:
                 _log_skip(screen_id, item["screen"], reply, news, told)
             else:
                 told.pop(screen_id, None)
                 state, notes = found
-                if store.record_evaluation(screen_id, item["revision"], state, notes, now):
+                if store.record_evaluation(screen_id, item["revision"], state, notes, now, adds):
                     stored += len(notes)
+                    _log_cut_over(screen_id, item["screen"], item["baseline"])
                 streak.succeeded(f"Screen {screen_id} evaluated again")
         except Exception as error:  # noqa: BLE001 - one screen's failure is logged, the rest go on
             failed = True
@@ -555,6 +762,20 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
             level = logging.WARNING if data else logging.ERROR
             streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
     return stored, failed
+
+
+def _log_cut_over(
+    screen_id: str, screen: Mapping[str, Any], baseline: Mapping[str, Any] | None
+) -> None:
+    """Say, once the new baseline is stored, that a market screen's membership was reset per
+    issuer at the RV book cut-over (logged after the commit, so a lost write does not log it
+    twice: the stored baseline now carries the `feed` mark)."""
+    if baseline is not None and _needs_market(screen["filters"]) and baseline.get("feed") != FEED:
+        _LOGGER.info(
+            "Screen %s: its baseline was written before the RV book cut-over; each issuer's "
+            "membership is measured from its first known read, without a notification.",
+            screen_id,
+        )
 
 
 def _log_skip(
@@ -768,10 +989,23 @@ def _market_read_at(sources: Sources) -> str | None:
         return MARKET_UNREADABLE
 
 
+def _catalog_version(sources: Sources) -> int | str | None:
+    """The desk's `catalog_version` (an alias, mapping or binding edit raises it), None without a
+    desk, `MARKET_UNREADABLE` when the store cannot be read: the same documented fail-open as
+    `_market_read_at`, whose read of the failure is the pass's own coverage read."""
+    if sources.desk is None:
+        return None
+    try:
+        return sources.desk.snapshot().catalog_version
+    except (sqlite3.Error, OSError, StoreError, MarketStoreCorrupt) as error:
+        _LOGGER.debug("The market catalogue version could not be read: %r", error)
+        return MARKET_UNREADABLE
+
+
 def probe(sources: Sources) -> str:
-    """Changes when a publication is admitted, the market is read, Signal stores a story or its
-    links change (an issuer or Library identity edited), and each hour (stories age out of the
-    seven-day window)."""
+    """Changes when a publication is admitted, the market is read or its catalogue (aliases,
+    mapping, bindings) is edited, Signal stores a story or its links change (an issuer or Library
+    identity edited), and each hour (stories age out of the seven-day window)."""
     scope = sources.scope()
     published = [run["id"] for run in scope["catalogue"]["real"]] if scope else None
     raw = http_base.read_regular(sources.publication)
@@ -793,6 +1027,7 @@ def probe(sources: Sources) -> str:
         digest,
         published,
         _market_read_at(sources),
+        _catalog_version(sources),
         stories,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),

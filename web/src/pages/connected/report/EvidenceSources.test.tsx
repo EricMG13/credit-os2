@@ -78,7 +78,9 @@ it("draws the used and the supplied-not-used files as separate tables with exact
   expect(used.getByText("Issuer.txt")).toBeVisible();
   expect(used.getByText(sha)).toBeVisible();
   expect(used.getByText("Cited pages 2–3")).toBeVisible();
-  expect(used.getByText("Read by Financial foundation")).toBeVisible();
+  // Used by is the count alone, no "Read by …" words.
+  expect(used.queryByText(/Read by/)).toBeNull();
+  expect(used.getByText("1")).toHaveAttribute("data-part", "used-by-count");
   expect(spare.queryByText("Issuer.txt")).toBeNull();
   expect(spare.getByText("Not read by any module")).toBeVisible();
   expect(spare.getByText("Spare.txt")).toBeVisible();
@@ -125,7 +127,7 @@ it("keeps a short document type on one line, so `md` is never drawn as m over d"
   expect(within(screen.getByRole("table")).getByText("md")).toHaveClass("whitespace-nowrap");
 });
 
-it("names a file read by every module once", () => {
+it("draws a file read by every module as its count alone", () => {
   render(
     <EvidenceSources
       folder="case"
@@ -137,7 +139,8 @@ it("names a file read by every module once", () => {
       snapshot={snapshot({})}
     />,
   );
-  expect(screen.getByText("Read by all 2 modules")).toBeVisible();
+  expect(screen.queryByText(/Read by/)).toBeNull();
+  expect(screen.getByText("2")).toHaveAttribute("data-part", "used-by-count");
 });
 
 it("filters to one module's files and says so when it has none", () => {

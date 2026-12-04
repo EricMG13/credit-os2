@@ -1,74 +1,74 @@
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
-import { blocked } from "../../publishedReport";
+import { blocked, type OutputEntry } from "../../publishedReport";
+import type { GapReaderRow } from "../gapReader";
 import type { ReportView } from "../../reportView";
-import { changeText, exactDifference, tone } from "../../signal";
+import {
+  foundationGaugeGaps,
+  foundationGaugeReading,
+  gaugeChange,
+  readFigure,
+} from "../leads/foundation/Gauges";
 import { figureSource } from "./figureData";
 import { basisNoteList } from "./notes";
-import { entryOf, readSeries, timeline, type Point } from "./read";
+import { entryOf, type Point } from "./read";
 import { headroomTests, type HeadroomTest } from "./stressData";
 
-const RATIOS = {
-  gross: ["leverage", /^Total debt \/ EBITDA$/, "Gross leverage", "leverage"],
-  net: ["leverage", /^Net debt \/ EBITDA$/, "Net leverage", "net_leverage"],
-  cover: ["interest cover", /^EBITDA \/ cash interest$/, "Interest cover", "coverage"],
+const DIRECTION = {
+  gross: "leverage",
+  net: "net_leverage",
+  cover: "coverage",
+  cash: "liquidity",
+  undrawn: "undrawn",
 } as const;
 
-const CASH = ["liquidity", /^Cash$/, "Cash", "liquidity"] as const;
-const UNDRAWN = [
-  "liquidity",
-  /^Undrawn committed facilities$/,
-  "Undrawn facilities",
-  "undrawn",
-] as const;
+const figureOf = (written: string, ratio: boolean) => {
+  const read = readFigure(written, ratio);
+  return read.kind === "number" ? read.text : null;
+};
 
-type Descriptor = readonly [chart: string, heading: RegExp, label: string, direction: string];
-
-export function overviewCreditReading(
-  view: ReportView,
-  metric: keyof typeof RATIOS | "cash" | "undrawn",
-) {
-  const [chart, heading, label, direction]: Descriptor =
-    metric === "cash" ? CASH : metric === "undrawn" ? UNDRAWN : RATIOS[metric];
+/**
+ * One CP-1 credit figure as the module page reads it (`foundationGaugeReading`: typed Coverage
+ * data first, the chart table second), with the basis and pro forma of the source actually read.
+ */
+export function overviewCreditReading(view: ReportView, metric: keyof typeof DIRECTION) {
   const entry = entryOf(view, "CP-1");
   if (!entry || blocked(entry))
     return { entry, gap: "No financial foundation figures in this run." };
-  const found = readSeries(entry, chart, heading, label);
-  if ("reason" in found) return { entry, line: found.line, gap: found.reason };
-  const selected = timeline(found.series, entry);
-  if (!selected)
-    return { entry, line: found.series.line, gap: "The reported periods could not be ordered." };
-  const { latest, prior } = selected;
-  const { unit } = found.series;
+  const read = foundationGaugeReading(entry, metric);
+  const { latest, prior: before } = read;
+  if (!latest) return { entry, line: read.line, gap: read.reason };
+  const point = (at: typeof latest, figure: string | null): Point => ({
+    period: at.period,
+    cell: at.written,
+    figure,
+    accounting: false,
+    value: figure === null ? null : Number(figure),
+    basis: at.basis,
+    order: undefined,
+    line: at.line,
+  });
+  const { unit } = latest;
+  const now = point(latest, read.place);
+  const prior =
+    before?.unit === unit ? point(before, figureOf(before.written, read.ratio)) : undefined;
   return {
     entry,
     line: latest.line,
     unit,
-    latest,
+    latest: now,
     prior,
-    gap: latest.figure === null ? latest.cell || "No value stated." : undefined,
-    change: yearChange(latest, prior, unit, direction),
+    gap: read.reason,
+    change:
+      now.figure === null
+        ? undefined
+        : (gaugeChange(latest, before, DIRECTION[metric], read.ratio) ?? undefined),
     comparisonNote:
-      latest.figure !== null && prior && (latest.basis ?? "").trim() !== (prior.basis ?? "").trim()
+      now.figure !== null && prior && (now.basis ?? "").trim() !== (prior.basis ?? "").trim()
         ? "The written bases differ. No movement is drawn."
         : undefined,
   };
-}
-
-function yearChange(latest: Point, prior: Point | undefined, unit: string, direction: string) {
-  if (latest.figure === null || !prior || prior.figure === null) return undefined;
-  if ((latest.basis ?? "").trim() !== (prior.basis ?? "").trim()) return undefined;
-  const difference = exactDifference(latest.figure, prior.figure);
-  if (difference === null) return undefined;
-  const text = changeText(difference, unit, {
-    priorPeriod: prior.period,
-    currentPeriod: latest.period,
-    priorValue: prior.figure,
-  });
-  if (text === null) return undefined;
-  const signal = tone(direction, difference, latest.figure, prior.figure);
-  return { text, direction: signal === "none" ? ("flat" as const) : signal };
 }
 
 /** The written labels that make a pro forma figure a net one: the label names it directly, or the
@@ -110,6 +110,19 @@ function compareRoom(a: RelativeRoom, b: RelativeRoom) {
   );
 }
 
+const HEADROOM_PLACES = 12;
+
+/**
+ * The headroom as a percentage of its limit, rounded down at twelve places. Both band edges
+ * (5 and 15) sit on that grid, so rounding down never moves a value across an edge.
+ */
+function headroomPercent({ numerator, denominator }: RelativeRoom) {
+  const scaled =
+    numerator.n * 10n ** BigInt(denominator.places + HEADROOM_PLACES) -
+    (numerator.n < 0n ? denominator.n * 10n ** BigInt(numerator.places) - 1n : 0n);
+  return decimalText(scaled / (denominator.n * 10n ** BigInt(numerator.places)), HEADROOM_PLACES);
+}
+
 /** Use the closest stated test by relative headroom, or the ordinary maintenance level when
  * current comparisons are absent. Conditional incurrence limits cannot stand in for it. */
 export function overviewCovenant(view: ReportView) {
@@ -138,10 +151,10 @@ export function overviewCovenant(view: ReportView) {
     entry: source.entry,
     line: test?.line ?? source.table.line,
     test,
+    /** Whether the table writes any test the gauge could draw: an `x` unit with a threshold. */
+    drawable: tests.length > 0,
     qualifiers,
-    numerator: closest && decimalText(closest.room.numerator.n, closest.room.numerator.places),
-    denominator:
-      closest && decimalText(closest.room.denominator.n, closest.room.denominator.places),
+    headroom: closest && headroomPercent(closest.room),
     gap: !test
       ? "No comparable covenant headroom was stated."
       : test.current.value === null
@@ -193,8 +206,46 @@ export function overviewGauges(view: ReportView) {
     },
     changes: {
       gross: inMultiple(gross) ? gross.change : undefined,
+      net: inMultiple(net) ? net.change : undefined,
       cover: inMultiple(cover) ? cover.change : undefined,
       cash: inMoney(cash) ? cash.change : undefined,
+      undrawn: inMoney(undrawn) ? undrawn.change : undefined,
     },
   };
 }
+
+type UndrawnFigure = { row: GapReaderRow; label: string; line?: number };
+
+/**
+ * The credit gauge figures a module's handoff gave no figure for (G-5, §1.9.6 rule 3: counted on
+ * the module's source icon and listed in Evidence > What's missing). One per figure, labelled as
+ * the module page's tile is (Financial foundation: its reader, typed Coverage data first; Legal &
+ * covenants: "Covenant test"), `<label>: <the reason>`, with one `dedupKey` however many pages ask.
+ * Each figure's handoff line is kept beside its row, for Evidence only. A blocked handoff draws
+ * none of them and its state says so.
+ */
+export function undrawnGaugeFigures(entry: OutputEntry): UndrawnFigure[] {
+  const { module } = entry.output;
+  if ((module !== "CP-1" && module !== "CP-4") || blocked(entry)) return [];
+  const figure = (label: string, reason: string, line?: number): UndrawnFigure => ({
+    label,
+    line,
+    row: {
+      kind: "unfilled-slot",
+      module,
+      severity: null,
+      reason: `${label}: ${reason}`,
+      dedupKey: `${module}|unfilled-slot|gauge:${label}`,
+    },
+  });
+  if (module === "CP-1")
+    return foundationGaugeGaps(entry).map(({ label, reason, line }) => figure(label, reason, line));
+  const view = { entries: [{ ...entry, selected: true }] } as unknown as ReportView;
+  const covenant = overviewCovenant(view);
+  return covenant.drawable || !covenant.gap
+    ? []
+    : [figure("Covenant test", covenant.gap, covenant.line)];
+}
+
+export const gaugeGapRows = (entry: OutputEntry): GapReaderRow[] =>
+  undrawnGaugeFigures(entry).map(({ row }) => row);

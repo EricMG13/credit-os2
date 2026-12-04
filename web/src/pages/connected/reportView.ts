@@ -218,7 +218,7 @@ export function moduleBottomLines(view: ReportView, run: PublishedRun) {
 // Dash variants are one sign. A mark closing a clause ("5.", "5,") is punctuation.
 const FIGURE_MARK =
   /(?<keep>(?<=\d)[.,/](?=\d)|(?<=\d)%|(?<=\d)[-–−](?=[$£€¥]?\d)|(?<![\p{L}\p{N}])[+\-–−(](?=[$£€¥]?\d)|[$£€¥](?=\d))|[^\p{L}\p{N}\s]/gu;
-const sameLimitation = (text: string) =>
+export const sameLimitation = (text: string) =>
   text
     .toLowerCase()
     .replace(FIGURE_MARK, (mark, keep: string | undefined) =>

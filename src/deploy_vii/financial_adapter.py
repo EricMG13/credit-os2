@@ -23,7 +23,7 @@ from deploy_vii.financial_contracts import (
     FinancialReview,
     Observation,
 )
-from deploy_vii.financial_validation import records, validate_financial_review
+from deploy_vii.financial_validation import find_book, records, validated_book
 from deploy_vii.model._cells import CONVERTED
 from deploy_vii.model.frame import SourceRef
 from deploy_vii.model.history import BALANCE_METRICS, OUTFLOW_METRICS, SPARSE_ACCOUNTS
@@ -38,7 +38,7 @@ from deploy_vii.model.registers import (
     SegmentRow,
 )
 from deploy_vii.preparation import PreparedPack
-from deploy_vii.statement_validation import account_outflow, effective_accounts
+from deploy_vii.statement_validation import account_outflow, effective_accounts, outflow_amount
 
 
 def _ref(value: Observation | None) -> SourceRef | None:
@@ -97,7 +97,7 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
                 # Keep SourceRef.cell_text as the original observation. The
                 # statement normalization register records this extra convention;
                 # standard outflows remain normalized by the existing kernel.
-                value = value.copy_abs().copy_negate()
+                value = outflow_amount(value)
             if _is_conflicted(conflicted, metric, period):
                 value = None
             status = "VERIFIED" if value is not None else "PARTIAL"
@@ -107,7 +107,7 @@ def _accounts(book: FinancialBook) -> tuple[AccountRow, ...]:
             if metric == "opex_including_da" and (observation is None or value is not None):
                 calculation = opex_composition(book, period.period_id)
                 if calculation is not None:
-                    if value is not None and value.copy_abs().copy_negate() != calculation.value:
+                    if value is not None and outflow_amount(value) != calculation.value:
                         raise ValueError("OPEX disagrees with source expense composition")
                     value, status = calculation.value, "CALCULATED"
             result.append(
@@ -302,14 +302,7 @@ def _kpis(book: FinancialBook) -> tuple[KpiRow, ...]:
 
 def kernel_registers(pack: PreparedPack, review: FinancialReview, book_id: str) -> Cp1Registers:
     """Build one validated book. Unknown rows are explicit nulls, never inferred zeros."""
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    # Round-trip again to retain validation even if a caller used model_copy/model_construct.
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((item for item in review.books if item.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     adjustments = tuple(
         PfAdjustmentRow(
             row.adjustment_id,
@@ -358,7 +351,7 @@ def source_citations(review: FinancialReview, refs: tuple[SourceRef, ...]) -> tu
             )
         elif ref.source_locator.startswith("facility-issuance:"):
             book_id = ref.source_locator.removeprefix("facility-issuance:")
-            book = next(book for book in review.books if book.book_id == book_id)
+            _, book = find_book(review, book_id)
             matching = [
                 row for row in book.facilities if row.facility_id == ref.source_id and row.issued_on
             ]

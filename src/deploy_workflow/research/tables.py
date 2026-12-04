@@ -176,6 +176,13 @@ class _Table:
         )
 
 
+# Public names for the builders `peers` composes its TDR.4-6 tables with (function-local import).
+Table = _Table
+fact = _fact
+text = _text
+unsettled = _unsettled
+
+
 def _tdr1(brief: ResearchBrief) -> _Table:
     table = _Table("TDR.1", "Locked questions and recipients", "question_id", TDR1_COLUMNS)
     for q in brief.questions:

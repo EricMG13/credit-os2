@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { displayNumber } from "@/utils/displayNumber";
 import { Segmented } from "@/components/kit/Segmented";
 import type { OutputEntry, Table } from "../publishedReport";
 import { namedTable } from "../reportView";
@@ -264,12 +265,13 @@ export function Ladder({
           {ticks.map((tick, index) => (
             <span
               key={tick.at}
+              data-axis-tick
               className={`absolute font-mono text-caption text-text-tertiary tabular-nums ${
                 index === 0
                   ? ""
                   : index === ticks.length - 1
                     ? "-translate-x-full"
-                    : "-translate-x-1/2"
+                    : "-translate-x-1/2 hidden @2xl:block"
               }`}
               style={{ left: share(tick.at) }}
             >
@@ -367,7 +369,7 @@ export function BreakPointsTile({
         label: row.label,
         detail: row.status,
         at: row.value === null ? null : row.value / scale.top,
-        words: row.text || "Not stated",
+        words: row.text || displayNumber(null),
         figure: row.value === null ? "" : row.text,
         bar: row.value === null ? undefined : { "data-decline": String(row.value) },
       }))}

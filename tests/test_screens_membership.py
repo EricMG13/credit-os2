@@ -857,8 +857,14 @@ class _Outage:
             facts = [_fact(LEV, k, "3.0") for k in ("a", "b")]
             market = {
                 "readAt": "2026-12-01T08:00:00+00:00",
+                "matched": ["a", "b"],
                 "issuers": {
-                    k: {"composite": "BB", "bucket": "BB", "agencies": []} for k in self.members
+                    k: {
+                        "composite": "BB" if k in self.members else "B",
+                        "bucket": "BB" if k in self.members else "B",
+                        "agencies": [],
+                    }
+                    for k in ("a", "b")
                 },
                 "instruments": [],
             }

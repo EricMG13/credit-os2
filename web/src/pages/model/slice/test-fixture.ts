@@ -1,4 +1,6 @@
+import { fireEvent, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
+import { expect } from "vitest";
 import path from "node:path";
 import type { SliceResult } from "../../route-table";
 import { readSlice } from "./read";
@@ -36,4 +38,15 @@ export function readRuns(source: unknown): SliceResult<ModelSlice> {
   const result = readSlice(source);
   const first = result.kind === "ok" ? result.data.unreadable[0] : undefined;
   return first === undefined ? result : { kind: "invalid", reason: first.reason };
+}
+
+/**
+ * G-8: a chart's note is read from its source control, not under the chart. Opens the control in
+ * `chart`, asserts the note text exactly in the dialog, and closes it.
+ */
+export function chartNote(chart: HTMLElement, note: string): void {
+  fireEvent.click(within(chart).getByRole("button", { name: /^Sources ·/ }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(note)).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: /close/i }));
 }

@@ -393,7 +393,7 @@ it("fills each maturity bar in the amount scale by its share of the largest, wit
     "var(--color-scale-amount-2)",
     "var(--color-scale-amount-1)",
   ]);
-  expect(within(wall).getByText("Amount due: darker is larger")).toBeVisible();
+  expect(within(wall).getByText("Amount due: stronger colour is larger")).toBeVisible();
   expect(wall.innerHTML).not.toMatch(FILLS);
 });
 

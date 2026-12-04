@@ -1,3 +1,4 @@
+import { displayMinus } from "@/utils/displayNumber";
 import {
   classifySections,
   displayColumns,
@@ -134,7 +135,7 @@ export function figureShown(point: Point, unit: string) {
   const written = point.cell.trim();
   if (point.accounting && unit && written.endsWith(unit)) return written;
   return point.accounting
-    ? `(${withUnit(point.figure.slice(1), unit)})`
+    ? displayMinus(withUnit(point.figure.slice(1), unit), "table")
     : withUnit(point.figure, unit);
 }
 

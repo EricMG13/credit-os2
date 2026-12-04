@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -14,7 +13,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from deploy_workflow.prose_checks import _physical_lines, _strip_comments
-from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.contracts import ResearchError, write_bytes_atomic
 
 log = logging.getLogger(__name__)
 
@@ -244,19 +243,8 @@ def validate_research_plan(
 
 
 def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
     raw = (json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    try:
-        with tmp.open("wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        if tmp.exists():
-            tmp.unlink()
-        raise
+    write_bytes_atomic(path, raw)
 
 
 def save_research_plan(path: Path, plan: ResearchPlan) -> None:
@@ -560,6 +548,3 @@ class DepthTracker:
                 "log searched gaps before submitting."
             )
         return issues
-
-
-_DepthTracker = DepthTracker

@@ -23,10 +23,11 @@ describe("negative multiples are neutral", () => {
     expect(tone("coverage", "0.50", "-0.20", "-0.70")).toBe("none");
   });
 
-  it("uses the positive-only leverage rule and the non-negative cover rule", () => {
+  it("the three multiples need endpoints at or above zero", () => {
+    // C-D5-2 (c)
     expect(tone("net_leverage", "-0.75", "2.25", "3.00")).toBe("better");
-    expect(tone("net_leverage", "0.50", "0.50", "0.00")).toBe("none");
-    expect(tone("leverage", "-0.50", "0.00", "0.50")).toBe("none");
+    expect(tone("net_leverage", "0.50", "0.50", "0.00")).toBe("worse"); // C-D5-2 (c): zero endpoint judged
+    expect(tone("leverage", "-0.50", "0.00", "0.50")).toBe("better"); // C-D5-2 (c): zero endpoint judged
     expect(tone("coverage", "0.50", "0.50", "0.00")).toBe("better");
     expect(tone("leverage", "-0.50", "0.75", " ")).toBe("none");
     expect(tone("leverage", "-0.50", "unknown", "0.75")).toBe("none");

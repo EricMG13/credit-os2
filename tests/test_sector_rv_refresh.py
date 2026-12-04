@@ -1295,3 +1295,19 @@ def test_resume_failed_folder_and_reject_source_modification_on_resume(tmp_path:
         prepare(
             ctx, src, out, config="sol-medium", cap="30", refresh_rv=True, rv_refresher=refresher
         )
+
+
+def test_a_failed_ooxml_inspection_keeps_the_error_text_out_of_the_reason(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "private-path-/Users/analyst/book.xlsx"
+
+    def refuse(_output: bytes) -> None:
+        raise ValueError(secret)
+
+    monkeypatch.setattr(srv, "_validate_xlsx_bounds", refuse)
+    with caplog.at_level("WARNING", logger=srv.__name__):
+        _, reason, _, _ = srv._verify_output_content(b"changed bytes", "0" * 64)
+    assert reason == "refreshed workbook failed OOXML inspection"
+    assert secret not in (reason or "")
+    assert secret in caplog.text

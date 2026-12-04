@@ -17,7 +17,7 @@ import {
   distinct,
   items,
   rangeTicks,
-  ticks,
+  signedTicks,
   word,
   type SourceTable,
 } from "./visualData";
@@ -129,7 +129,7 @@ function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame) {
       {...frame}
       periods={groups}
       series={series}
-      yTicks={ticks(values, true)}
+      yTicks={signedTicks(values, true)}
       table={series.map((entry, at) => ({
         name: entry.name,
         cells: table.rows.map((row) => row[columns[at] ?? 0] || null),
@@ -216,7 +216,7 @@ function waterfall(table: SourceTable, descriptor: Descriptor, frame: Frame) {
     <WaterfallChart
       {...frame}
       steps={steps}
-      yTicks={ticks(
+      yTicks={signedTicks(
         [0, ...steps.flatMap((step) => (step.kind === "missing" ? [] : [step.from, step.to]))],
         true,
       )}
@@ -289,7 +289,7 @@ function pairedColumns(
       {...frame}
       groups={labels}
       series={series}
-      yTicks={ticks(values, true)}
+      yTicks={signedTicks(values, true)}
       table={{
         head: [table.headers[labelColumn] ?? "", ...names],
         rows: table.rows.map((row, at) => ({
@@ -554,7 +554,7 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
       {...frame}
       groups={groups}
       series={series}
-      yTicks={ticks(values, true)}
+      yTicks={signedTicks(values, true)}
       table={{
         head: [table.headers[label] ?? "", ...names],
         rows: groups.map((group) => ({
