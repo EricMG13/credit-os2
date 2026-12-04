@@ -1580,6 +1580,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     test_adaptations: Sequence[str] = (),
     reading_notes: Path | None = None,
     high_modules: Sequence[str] = (),
+    named_high: Sequence[str] = (),
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     web_lookup: str = "default",
@@ -1606,7 +1607,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``."""
+    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
+
+    ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
+    refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
+    modules outside a run are meant to be dropped."""
     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
@@ -1638,6 +1643,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             test_adaptations=tuple(test_adaptations),
             reading_notes=reading_notes,
             high_modules=tuple(high_modules),
+            named_high=tuple(named_high),
             refresh_rv=refresh_rv,
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
@@ -1753,6 +1759,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     test_adaptations: tuple[str, ...],
     reading_notes: Path | None = None,
     high_modules: tuple[str, ...] = (),
+    named_high: tuple[str, ...] = (),
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
@@ -1811,6 +1818,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
     requested = requested or ordered
+    _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
@@ -2848,10 +2856,14 @@ BALANCED_HIGH_MODULES = (
 )
 
 
+def _refuse_stray_high(modules: Sequence[str], ordered: Sequence[str]) -> None:
+    if stray := [m for m in modules if m not in ordered]:
+        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
+
+
 def _high_efforts(
     config: str,
     modules: Sequence[str],
-    ordered: Sequence[str] | None = None,
     flag: str = "--high-modules",
 ) -> dict[str, str]:
     """The per-module effort map for ``flag``; refuses what the model cannot run."""
@@ -2860,8 +2872,6 @@ def _high_efforts(
         raise LaunchRefused(
             f"{flag} needs a config whose model allows high and runs another effort, not {config}"
         )
-    if ordered is not None and (stray := [m for m in modules if m not in ordered]):
-        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
     return {m: "high" for m in modules}
 
 
@@ -3105,6 +3115,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             test_adaptations=adaptations,
             reading_notes=args.reading_notes,
             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
+            named_high=tuple(args.high_modules),
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
         )
@@ -3115,7 +3126,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
                 flag="--balanced",
             )
             if args.balanced
-            else _high_efforts(args.config, args.high_modules, prepared.ordered)
+            else _high_efforts(args.config, args.high_modules)
             if args.high_modules
             else {}
         )
