@@ -4,6 +4,7 @@ import type { StandingPortfolio } from "../api";
 import {
   STANDING_EXPLANATION,
   STANDING_TITLE,
+  SYNTHETIC_FETCH_NOTE,
   failureLine,
   standingFacts,
   type StandingView,
@@ -24,6 +25,9 @@ function StandingLine({ entry, view }: { entry: StandingPortfolio; view: Standin
         <div className="grid min-w-0 flex-1 gap-0.5">
           <p className="font-medium wrap-anywhere text-text-primary">{entry.name}</p>
           <p className="text-text-secondary">{standingFacts(entry)}</p>
+          {view.synthetic && entry.fetchable && (
+            <p className="text-text-secondary">{SYNTHETIC_FETCH_NOTE}</p>
+          )}
         </div>
         {entry.fetchable && (
           <Button
