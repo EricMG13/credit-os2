@@ -1263,23 +1263,36 @@ function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) 
   const clean = printableTable(table);
   const notes = chartNotes(entry, table);
   const basis = clean.table.headers.indexOf("Basis and limitation");
+  const drawn = limitsAsDrawn(clean.table, run.pathway);
+  // What still cites as drawn, such as a row id in a limit's name, leaves the chart not shown.
+  const asDrawn = uncited(safe, (text) => text);
   if (
     clean.withheld ||
     !safeTable(clean.table, safe) ||
+    !safeTable(drawn, asDrawn) ||
     !clean.table.rows.every(({ cells }) => currentBasis(cells[basis] ?? "", run.asOf)) ||
-    notes.some((note) => !safe(note) || !currentBasis(note, run.asOf))
+    notes.some((note) => !uncited(safe, readerText)(note) || !currentBasis(note, run.asOf))
   )
     return [];
-  const proposal = clean.table.headers.indexOf("Proposed exposure");
-  const rows = clean.table.rows.map((row) => ({
-    ...row,
-    cells: row.cells.map((cell, at) => (at === proposal ? "Withheld" : cell)),
-  }));
   return [
     <PortfolioBasisProvider key={heading} folder={run.folder} enabled>
-      <PortfolioExhibit entry={entry} run={run} table={{ ...clean.table, rows }} notes={notes} />
+      <PortfolioExhibit entry={entry} run={run} table={drawn} notes={notes} />
     </PortfolioBasisProvider>,
   ];
+}
+
+/**
+ * The limits table as the chart draws it, which is text as given: the proposed exposure withheld,
+ * brackets that only cite left out and module codes named (D165).
+ */
+function limitsAsDrawn(table: Table, pathway?: string | null): Table {
+  const proposal = table.headers.indexOf("Proposed exposure");
+  const cited = withoutIds(table);
+  const rows = cited.rows.map((row) => ({
+    ...row,
+    cells: row.cells.map((cell, at) => (at === proposal ? "Withheld" : readerText(cell, pathway))),
+  }));
+  return { ...cited, rows };
 }
 
 // The readers from here to `archivedPortfolio` serve only earlier-format runs: their passages hold
