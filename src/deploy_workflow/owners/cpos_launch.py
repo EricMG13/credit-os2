@@ -2239,7 +2239,10 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += _method_issues(task, text)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
-        return (*issues, *_forecast_issues(task, text, require_lines=require_lines))
+        forecast = _forecast_issues(
+            task, text, require_lines=require_lines, accepted_before=task.accepted_before
+        )
+        return (*issues, *forecast)
 
     return check
 
@@ -2365,7 +2368,7 @@ def _reported_year_issues(
 
 
 def _forecast_issues(
-    task: HandoffTask, text: str, *, require_lines: bool = False
+    task: HandoffTask, text: str, *, require_lines: bool = False, accepted_before: bool = False
 ) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
@@ -2407,6 +2410,7 @@ def _forecast_issues(
         _unnamed_flow_issues(inputs)
         or _reported_year_issues(task, inputs)
         or (
+            *(() if accepted_before else _unstated_scale(task, inputs)),
             *_unstated_currency(inputs),
             *_shock_issues(task, inputs),
             *_downside_issues(task, text, inputs),
@@ -2632,6 +2636,21 @@ def _unstated_currency(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
         return ()
     asked = "state `currency`: the three-letter code of the currency CP-1 reports its figures in"
     return (f"Forecast inputs: {asked}.",)
+
+
+def _unstated_scale(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+    """A new block without `scale` is read as millions: over a CP-1 in another unit it is sent
+    back, whatever its pinned instructions asked (a run prepared before them and resumed)."""
+    if not cpos_forecast.unscaled_other_unit(inputs, task.handoffs["CP-1"].decode("utf-8")):
+        return ()
+    asked = (
+        "CP-1 states figures in a unit other than millions and the block states no `scale`, so "
+        "its amounts would be read as millions; state `scale` (1000 for amounts in thousands as "
+        "CP-1 prints them, 1 for amounts in millions) and `currency`: the three-letter code of "
+        "the currency CP-1 reports its figures in. If you cannot, set every driver's values to "
+        "[null, null, null] and say why in scope_limits."
+    )
+    return (f"Forecast inputs: {asked}",)
 
 
 def _cap(text: str) -> Decimal:

@@ -355,6 +355,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
             previous = json.loads(review_path.read_bytes())
             if previous["response_sha256"] != _sha(response):
                 raise ValueError(f"cpos_response_changed: {task.module_id}")
+            current = replace(current, accepted_before=previous.get("issues") == [])
         feedback = _checked_handoff(current, response, check)
         review = {"response_sha256": _sha(response), "issues": feedback}
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
