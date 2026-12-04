@@ -3044,6 +3044,20 @@ def _record_own_pid() -> None:
     platform_io.write_atomic(Path(target), str(os.getpid()), sync=True)
 
 
+def _offline_hint(prepared: Prepared) -> str:
+    """What an offline launch says next. A formula-bearing Sector RV workbook it left unrefreshed
+    (``not_applicable``) makes `_resume_sector_rv` refuse --live on this folder, for every case
+    kind that --live refreshes (all but synthetic)."""
+    unrefreshed = any(r.status == "not_applicable" for r in prepared.sector_rv.workbooks)
+    if unrefreshed and prepared.plan.run.case_kind != "synthetic":
+        return (
+            "No provider was called. --live will refuse this folder: its formula-bearing Sector RV "
+            "workbook was not refreshed. Start the paid run with --live --ruling <file> and a "
+            "new --out."
+        )
+    return "No provider was called. Add --live --ruling <file> to start the paid run."
+
+
 def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
     if live:
         _require_live_route(config)
@@ -3149,7 +3163,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             flush=True,
         )
     if not args.live:
-        print("No provider was called. Add --live --ruling <file> to start the paid run.")
+        print(_offline_hint(prepared))
         return 0
     if width > 1:
         print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)
