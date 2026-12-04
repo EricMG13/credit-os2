@@ -14,3 +14,20 @@ def test_company_press_release() -> None:
     found = _by_figure(text)
     assert FIGURE not in found, (found[FIGURE].status, found[FIGURE].reason)
     assert not [issue for issue in ms.issues("CP-1C", text) if "Tier-2" in issue]
+
+
+def test_issuer_releases_are_not_press_reporting() -> None:
+    for source in ("Company press releases", "Issuer news release", "Press-release dated 2024"):
+        assert FIGURE not in _by_figure(_doc(_t49_basic(source=source))), source
+
+
+def test_press_reporting_still_needs_the_disclosure() -> None:
+    for source in (
+        "Press reports",
+        "Reuters press release summary",
+        "Company press release and press reports",
+        "News article",
+        "Media coverage",
+    ):
+        found = _by_figure(_doc(_t49_basic(source=source)))
+        assert found[FIGURE].status == "contradicted", source

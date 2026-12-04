@@ -1173,9 +1173,9 @@ _NON_EBITDA_ADJ_RE = re.compile(
     r"ffo|cov(?:erage)?|rev(?:enue)?|margin|capex|cash|fcf|free\s+cash\s+flow)\b",
     re.IGNORECASE,
 )
-_TIER2_CUE = re.compile(
+_TIER2_CUE = re.compile(  # a `press`, `news` or `media` release is its issuer's own document
     r"\b(?:tier2_open|tier[- ]?2|reuters|bloomberg|financial\s+times|wsj|"
-    r"wall\s+street\s+journal|press|news|media|article)\b",
+    r"wall\s+street\s+journal|(?:press|news|media)(?![\s-]+releases?\b)|article)\b",
     re.IGNORECASE,
 )
 _TIER2_DISCLOSURE = re.compile(
