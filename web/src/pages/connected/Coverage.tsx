@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useReducer, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { Callout } from "@/components/alert/Alert";
@@ -138,6 +138,8 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [blockPick, setBlockPick] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
   const [notice, setNotice] = useState("");
   const [linkUnknown, setLinkUnknown] = useState(start.unknown);
   const [added, setAdded] = useState<ScreenRecord[]>([]);
@@ -200,7 +202,9 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
   const save = () => {
     const title = name.trim();
-    if (!title) return;
+    if (!title || savingNow.current) return;
+    savingNow.current = true;
+    setSaving(true);
     setSaveError("");
     saveScreen(
       recordOf(title, {
@@ -213,10 +217,14 @@ function Dashboard({ data: served }: { data: Reply }) {
     ).then(
       (saved) => {
         setAdded((list) => [...list, saved]);
-        setName("");
+        setName((current) => (current.trim() === title ? "" : current));
+        savingNow.current = false;
+        setSaving(false);
       },
       (error: unknown) => {
         setSaveError(error instanceof Error ? error.message : "The screen could not be saved.");
+        savingNow.current = false;
+        setSaving(false);
       },
     );
   };
@@ -315,7 +323,7 @@ function Dashboard({ data: served }: { data: Reply }) {
               />
               <button
                 type="submit"
-                disabled={!name.trim() || Boolean(screens.error)}
+                disabled={saving || !name.trim() || Boolean(screens.error)}
                 aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
               >
                 Save screen
