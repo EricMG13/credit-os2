@@ -265,6 +265,8 @@ Owner's words are quoted; the rest is the coordinating session's or the PR's con
   2026-11-25: "update it").
 - Not amended: the deactivation of the short credit snapshot (`short_snapshot`). Credit Screening
   (R12) is a new pathway; how it relates to that id is PR 6's to settle.
+- `2026-12-03-credit-snapshot-redesign.md` amends R2, R4, R9a and R10 and the 2026-11-26 lines on
+  market fields and the page (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`); no rule text above is rewritten.
 
 ## Boundaries that stay
 
