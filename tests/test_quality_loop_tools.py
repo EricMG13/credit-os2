@@ -472,6 +472,36 @@ def test_an_unreached_feature_keeps_existing_cases_and_no_new_run_case(
     fails(repo, capsys, "cases.jsonl:3: inventory feature F-SVC-001 carries a new run case")
 
 
+@pytest.mark.parametrize(
+    ("ran", "status"),
+    [
+        ([("H01", "Pass"), ("E01", "Fail")], "Fail"),
+        ([("E01", "Fail")], "Fail"),
+        ([("H01", "Pass"), ("E01", "Blocked")], "Partial"),
+        ([("H01", "Pass")], "Partial"),
+        ([], "Partial"),
+        ([("H01", "Pass"), ("E01", "Pass")], "Inventory only"),
+    ],
+)
+def test_an_unreached_feature_shows_fail_or_partial_before_inventory_only(
+    repo: Fixture, ran: list[tuple[str, str]], status: str
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    repo.rows("SVC", "cases", [case(key, origin="existing") for key in ("H01", "E01")])
+    repo.results([result(key, state) for key, state in ran])
+    assert repo.run() == 0
+    assert repo.table()[0]["Current Status"] == status
+
+
+@pytest.mark.parametrize("reason", [{}, {"inventory_reason": REASON}])
+def test_a_journey_is_never_inventory(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], reason: dict[str, str]
+) -> None:
+    walk = feature(id="F-JNY-01", anchors=[], files=[], scope="inventory", **reason)
+    repo.rows("JNY", "features", [walk])
+    fails(repo, capsys, "fragments/JNY/features.jsonl:1: a journey is a product path")
+
+
 @pytest.mark.parametrize("severity", ["Critical", "High", "Medium", "UX"])
 def test_a_defect_of_an_unreached_feature_is_low(
     repo: Fixture, capsys: pytest.CaptureFixture[str], severity: str

@@ -533,8 +533,23 @@ def test_a_failing_existing_case_of_an_unreached_feature_blocks_exit(
     assert repo.run("exit-check") == 1
     printed = capsys.readouterr().out
     assert "case T-SVC-002-E01 is Fail" in printed
+    assert "features by status: Fail 1, Pass 2" in printed
     assert "F-SVC-002: status is" not in printed
     assert "F-SVC-002: no executed happy case" not in printed
+    assert "exit criteria met" not in printed
+
+
+def test_a_journey_cannot_leave_exit_check_as_inventory(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    finished(repo)
+    first = feature(id="F-JNY-01", anchors=[], files=[])
+    unrun = feature(id="F-JNY-02", anchors=[], files=[], scope="inventory", inventory_reason=REASON)
+    repo.rows("JNY", "features", [first, unrun])
+    capsys.readouterr()
+    assert repo.run("exit-check") == 1
+    printed = capsys.readouterr().out
+    assert "a journey is a product path" in printed
     assert "exit criteria met" not in printed
 
 

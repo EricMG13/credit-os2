@@ -646,7 +646,9 @@ def _scope_problems(row: Row) -> list[str]:
     problems = []
     if row["_area"] == "INV" and row["scope"] != "inventory":
         problems.append("area INV holds inventory scope only")
-    if _unreached(row) and not _reason(row):
+    if row["_area"] == "JNY" and row["scope"] != "shipped":
+        problems.append("a journey is a product path: area JNY holds shipped scope only")
+    elif _unreached(row) and not _reason(row):
         problems.append("inventory scope outside INV needs inventory_reason (ruling or evidence)")
     if row["scope"] == "shipped" and _reason(row):
         problems.append("inventory_reason on a shipped feature")
@@ -816,13 +818,13 @@ def case_status(case: Row, history: list[Row], candidate: str) -> str:
 def feature_status(feature: Row, cases: list[tuple[Row, str]]) -> str:
     if _removed(feature):
         return "Removed"
-    if feature["scope"] == "inventory":
-        return "Inventory only"
     states = {status.partition(":")[0] for _, status in cases} - {"N/A"}
     if "Fail" in states:
         return "Fail"
     if states & {"Not run", "Blocked"}:
         return "Partial"
+    if feature["scope"] == "inventory":  # nothing failing or unrun; never reads as Pass
+        return "Inventory only"
     if "Pass" in states:
         happy = any(case["category"] == "happy" and status == "Pass" for case, status in cases)
         return "Pass" if happy else "Partial"
