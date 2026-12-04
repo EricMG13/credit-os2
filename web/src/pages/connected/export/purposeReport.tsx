@@ -1048,8 +1048,11 @@ function registerExhibit(
 ) {
   const table = entry && registerTable(entry, id, headers);
   if (!entry || !table?.rows.every(({ cells }) => cells.length === table.headers.length)) return [];
+  // A register is held to its text as written, so a module code in it still cites: the row's cells
+  // read "Withheld" and a citing note is left out, each stated by the exhibit.
+  const asWritten = uncited(safe, (text) => text);
   // The section's notes are found by the table as written; the copy without ids is what is drawn.
-  return qualified(safe, scenarioKey)(entry, table, title);
+  return qualified(asWritten, scenarioKey)(entry, table, title);
 }
 
 type Slot = readonly [name: string, drawn: Exhibit[]];
