@@ -663,6 +663,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
             assert b"credit-os-signal" not in page  # a proof run hosts no Signal
             expected = _form_template()
             expected["run"]["case_kind"] = "synthetic"
+            expected["run"]["as_of"] = "2025-04-30"  # a date the canned handoffs support
             expected["copilot_models"] = {
                 "gpt": ["fast", "balanced", "high"],
                 "claude": ["fast", "balanced", "high"],
