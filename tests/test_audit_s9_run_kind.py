@@ -177,3 +177,12 @@ def test_a_run_id_that_names_a_copilot_configuration_accepts_only_that_configura
     assert synthetic_run(pure(ok), run, ["CP-1"]) is True
     with pytest.raises(Refused):
         synthetic_run(pure({**ok, "config_id": "copilot-copilot-sol"}), run, ["CP-1"])
+
+
+def test_a_run_id_without_the_usual_shape_accepts_only_itself_as_the_configuration():
+    run = {**RUN, "run_id": "hand-built-run"}
+    ok = {**call(run, "CP-1"), "config_id": "hand-built-run"}
+    assert synthetic_run(pure(ok), run, ["CP-1"]) is True
+    for bad in ("other", "copilot-hand-built-run"):
+        with pytest.raises(Refused):
+            synthetic_run(pure({**ok, "config_id": bad}), run, ["CP-1"])

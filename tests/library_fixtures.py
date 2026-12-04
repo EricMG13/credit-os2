@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 METHOD = {
@@ -144,7 +145,7 @@ def model_call(run: Mapping[str, object], module: str, **changes: object) -> dic
         "requested_effort": "medium",
         "invocation_digest": "a" * 64,
         "request_id": "req_1",
-        "http_status": 200,
+        "http_status": None,
         "started_at": stamp,
         "first_byte_at": stamp,
         "finished_at": stamp,
@@ -281,7 +282,8 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
             run,
             modules[i % len(modules)],
             call_index=i,
-            started_at=spec.first_call or f"2026-11-0{i + 1}T10:00:00Z",
+            started_at=spec.first_call
+            or (date(2026, 11, 1) + timedelta(days=i)).isoformat() + "T10:00:00Z",
             settled_usd=amount,
             cost_status="unknown" if amount is None else "computed",
         )
