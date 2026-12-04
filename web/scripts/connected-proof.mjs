@@ -844,22 +844,24 @@ async function checkCalendar(report, artifacts, channel, page) {
       .textContent()) ?? "",
     /^Recorded by 10 modules/u,
   );
-  // The folded row's sources control still reaches the evidence of each of the 10 modules.
-  const sources = folded.getByRole("button", { name: /^Show sources for Synthetic note ·/u });
-  assert.equal(await sources.count(), 10);
-  const reached = new Set();
-  for (let index = 0; index < 10; index += 1) {
-    reached.add(await checkTraceFocus(page, sources.nth(index), /Filing p\.1/u));
-  }
-  assert.equal(reached.size, 10);
+  // S7b: the folded row has one sources control. Its drawer states the 10 recording modules and
+  // gives each a link to its own Evidence row.
   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
-  const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
-  const href = await checkTraceFocus(page, source, /Filing p\.1/u);
-  assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
-  await table.waitFor();
+  const source = folded.getByRole("button", {
+    name: "Show sources for Synthetic note",
+    exact: true,
+  });
+  assert.equal(await source.count(), 1);
   await source.press("Enter");
-  await page.getByRole("dialog").getByRole("link", { name: "Open in Evidence" }).click();
-  await page.waitForURL(new URL(href, page.url()).href);
+  const drawer = page.getByRole("dialog");
+  await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
+  const links = drawer.getByRole("link", { name: /^Recorded by /u });
+  assert.equal(await links.count(), 10);
+  const hrefs = await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
+  assert.equal(new Set(hrefs).size, 10);
+  for (const href of hrefs) assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
+  await links.first().click();
+  await page.waitForURL(new URL(hrefs[0], page.url()).href);
   await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
 }
 
