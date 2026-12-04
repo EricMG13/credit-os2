@@ -304,7 +304,8 @@ def _lines(text: str, chars: float) -> int:
 def rounded_figure(text: str) -> snap.Figure | None:
     """A plain decimal beyond `snap.MAX_DIGITS` significant digits as a number rounded half-even to
     that many (owner D144): the figure a computed cell holds, its exact text kept on Sources. None
-    for text that is not a plain decimal or already fits (`snap.figure` takes those)."""
+    for text that is not a plain decimal or already fits (`snap.figure` takes those). Its number
+    format is General here; `_Page.settle` gives it its row's format."""
     if snap._PLAIN.fullmatch(text) is None or snap.figure(text) is not None:
         return None
     plain = text.replace(",", "")
@@ -312,11 +313,12 @@ def rounded_figure(text: str) -> snap.Figure | None:
         return None
     rounded = Context(prec=snap.MAX_DIGITS, rounding=ROUND_HALF_EVEN).plus(Decimal(plain))
     exponent = int(rounded.as_tuple().exponent)
-    decimals = max(0, -exponent)
-    return snap.Figure(
-        float(rounded) if decimals else int(rounded),
-        ("#,##0" if "," in text else "0") + (f".{'0' * decimals}" if decimals else ""),
-    )
+    return snap.Figure(float(rounded) if exponent < 0 else int(rounded), "General")
+
+
+def _decimals(number_format: str) -> int:
+    """The decimals the first section of a number format shows."""
+    return len(number_format.split(";")[0].partition(".")[2])
 
 
 def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
@@ -347,28 +349,37 @@ class _Page:
         self.book, self.ws, self.layout = book, ws, layout
         self.model_axis = axis
         self.headers: Counter[str] = Counter()
+        self.rounded: list[tuple[Any, tuple[str, str]]] = []  # rounded cells, formatted by settle
+        self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
         item = spec.item
+        rounded = False
         if spec.kind == RULE:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
         else:
             figure = item.figure if item is not None else None
             if figure is None and item is not None and item.kind == snap.COMPUTED:
                 figure = rounded_figure(item.text)  # D144: a computed figure is a number
+                rounded = figure is not None
         value = _cell_value(spec, figure)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
-        if figure is not None:
+        if figure is not None and not rounded:
             fmt = figure.number_format
             first.number_format = _bracketed(fmt) if spec.block == FINANCIALS else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
-        self._height(row, "" if spec.kind == FORMULA else spec.text, span)
+        if rounded and item is not None and item.number_format is None:
+            self.rounded.append((first, (spec.block, spec.row)))
+        elif isinstance(value, int | float):
+            self.numbers.setdefault((spec.block, spec.row), []).append(first)
+        drawn = "" if rounded else spec.text  # a number is drawn on one line, whatever its text
+        self._height(row, "" if spec.kind == FORMULA else drawn, span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -411,6 +422,17 @@ class _Page:
                 look.border,
                 align,
             )
+
+    def settle(self) -> None:
+        """Give each rounded cell the number format of its row (its block's row): the one with the
+        most decimals among the row's other number cells, else General. A percentage keeps its own
+        format."""
+        for cell, row in self.rounded:
+            formats = [
+                c.number_format for c in self.numbers.get(row, []) if c.number_format != "General"
+            ]
+            cell.number_format = max(formats, key=_decimals, default="General")
+        self.rounded.clear()
 
     def _height(self, row: int, text: str, span: int) -> None:
         chars = span * self.layout.column_width * CHARS_PER_UNIT
@@ -2973,6 +2995,7 @@ class _Book:
                 layout = _model_layout(layout, self.plan.found, axis)
             page = _Page(self, ws, layout, axis if layout.sheet == MODEL else None)
             self._sheet(page, self.plan.found)
+            page.settle()
         self._finish()
         self._sources(self.workbook.create_sheet(SOURCES))
         self.workbook.properties.creator = "Credit Snapshot"

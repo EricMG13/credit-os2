@@ -22,12 +22,23 @@ HISTORY = {
     "coverage": ("0.1234567890123445", 0.123456789012344),  # a tie, the 15th digit even: stays
     "closing_debt": ("487.5", 487.5),  # a number today: unchanged
 }
-FORMATS = {  # the Financials block adds the bracketed negative form
-    "total_leverage": f"0.{'0' * 14};(0.{'0' * 14})",
-    "net_leverage": f"0.{'0' * 15};(0.{'0' * 15})",
-    "coverage": f"0.{'0' * 15};(0.{'0' * 15})",
-    "closing_debt": "0.0;(0.0)",
+# The ruling: a rounded cell takes the format with the most decimals among the same row's other
+# number cells (written by hand from the earlier periods below); the Financials block brackets it.
+EARLIER = {  # FY2023 and FY2024 values of each row, plain numbers whose formats the row offers
+    "total_leverage": ("7.5", "7.25"),  # 0.0 and 0.00: the row takes 0.00
+    "net_leverage": ("6.5", "6.5"),  # 0.0 only
+    "coverage": ("2.125", "2"),  # 0.000 and 0: the row takes 0.000
+    "closing_debt": ("480.25", "480.25"),
+    "fcf_to_debt": ("0.24", "0.24"),
 }
+FORMATS = {
+    "total_leverage": "0.00;(0.00)",
+    "net_leverage": "0.0;(0.0)",
+    "coverage": "0.000;(0.000)",
+    "closing_debt": "0.0;(0.0)",  # a number today: its own format, unchanged
+}
+NEGATIVE_ZERO = "-0.0000000000000000"  # 16 decimals of zero: text, never a number
+THOUSANDS = ("1,234,567,890,123,456.789", 1234567890123460)  # 19 digits, 15 kept
 PERCENT = ("0.08333333333333333333333333333333333333", 0.0833333333333333)
 
 
@@ -37,6 +48,16 @@ def case(tmp_path_factory):
     shot = snap.gather(snap.load_run(built.folder, built.stores.both()))
     values = {k: {"amount": text, "reason": None} for k, (text, _) in HISTORY.items()}
     values["fcf_to_debt"] = {"amount": PERCENT[0], "reason": None}
+    values["interest"] = {"amount": NEGATIVE_ZERO, "reason": None}
+    values["ebitda"] = {"amount": THOUSANDS[0], "reason": None}
+    earlier = [
+        {
+            key: {"amount": pair[i], "reason": None}
+            for key, pair in EARLIER.items()
+            if key != "fcf_to_debt" or i == 0
+        }
+        for i in (0, 1)
+    ]
     exact = json.dumps(
         {
             "schema_version": "cpos-forecast-exact/1",
@@ -53,6 +74,18 @@ def case(tmp_path_factory):
         "history": {
             "schema_version": "cpos-history/1",
             "columns": [
+                {
+                    "id": f"FY{2023 + i}",
+                    "label": f"FY{2023 + i}",
+                    "kind": "FY",
+                    "reason": None,
+                    "start": f"{2023 + i}-01-01",
+                    "end": f"{2023 + i}-12-31",
+                    "values": earlier[i],
+                }
+                for i in (0, 1)
+            ]
+            + [
                 {
                     "id": "FY2025",
                     "label": "FY2025",
@@ -100,7 +133,7 @@ def test_a_computed_ratio_is_a_number_of_15_significant_digits(case, key):
     assert cell.data_type == "n"
     assert cell.value == wanted
     assert cell.alignment.horizontal == "right"
-    assert cell.number_format == FORMATS[key]  # shows the 15 digits written to it
+    assert cell.number_format == FORMATS[key]
     assert row["Handoff text"] == text  # Sources keeps the exact text
 
 
@@ -124,3 +157,25 @@ def test_a_copied_figure_beyond_15_digits_stays_exact_text(case):
     ]
     cell = case["Model"][row["Cell"]]
     assert (cell.data_type, cell.value, row["Kind"]) == ("s", "298.12345678901234567", "copied")
+
+
+def test_a_rounded_cell_with_no_other_number_in_its_row_is_general(case):
+    _, cell = _at(case, THOUSANDS[0])
+    assert (cell.data_type, cell.value, cell.number_format) == ("n", THOUSANDS[1], "General")
+
+
+def test_a_rounded_cell_is_a_whole_number_when_its_digits_end_before_the_point(case):
+    _, cell = _at(case, THOUSANDS[0])
+    assert isinstance(cell.value, int)
+
+
+def test_a_negative_zero_stays_exact_text(case):
+    _, cell = _at(case, NEGATIVE_ZERO)
+    assert (cell.data_type, cell.value) == ("s", NEGATIVE_ZERO)
+
+
+def test_a_rounded_cells_row_is_one_line_high(case):
+    # drawn: a number is one 12-point line (15 with its margin); the 25-character exact text of
+    # the EBITDA cell would need two lines (27) in its 12-wide column
+    _, cell = _at(case, THOUSANDS[0])
+    assert case["Model"].row_dimensions[cell.row].height == 15.0
