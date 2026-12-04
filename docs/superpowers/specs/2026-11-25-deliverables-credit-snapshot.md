@@ -2,23 +2,24 @@
 
 Status: approved by the owner 2026-11-25 ("Approve, start"). Nothing here is built yet.
 Mock-up: `docs/superpowers/specs/2026-11-25-credit-snapshot-mockup.html`.
+Amended 2026-12-03 by `../../rulings/2026-12-03-credit-snapshot-redesign.md` (the firm's template at full width); each amended passage below is marked with its CS id.
 
 ## 1. Owner rulings this design rests on (2026-11-25)
 
 | # | Ruling |
 |---|---|
 | R1 | The Export PDF button is replaced by a Deliverables page inside an issuer's report. It lists files to download and does not display their contents (like Evidence does for handoffs). |
-| R2 | First deliverable: Credit Snapshot, a one-page credit summary for portfolio managers, as an XLSX file. Same information as the owner's reference screenshots; layout and design are new ("look like an app but Excel canvas"). Investment Thesis is left blank for the analyst. |
+| R2 | First deliverable: Credit Snapshot, a one-page credit summary for portfolio managers, as an XLSX file. Same information as the owner's reference screenshots; layout and design follow the firm's template at full width, one landscape page (amended 2026-12-03, CS-1). Investment Thesis is left blank for the analyst. |
 | R3 | The five purpose reports move into Deliverables as tiles that open the browser print dialog. The Credit Snapshot PDF is dropped in favour of the workbook. |
-| R4 | Bloomberg-fed cells keep Bloomberg formulas and yellow FIGI input cells in the XLSX. Where the run supplies the value, the cell holds the value instead. |
+| R4 | Bloomberg-fed cells keep Bloomberg formulas and FIGI input cells in the XLSX; there is no yellow anywhere: an analyst cell has no fill, a dotted blue bottom border and a grey italic placeholder, and market fields drawn in blue text are Bloomberg formulas keyed on the FIGI, added on the work PC. Where the run supplies the value, the cell holds the value instead (amended 2026-12-03, CS-2, CS-9). |
 | R5 | The app proposes recommendations; the analyst confirms (in the workbook). |
 | R6 | Credit Score and Valuation combine through an owner-approved 5×5 table (section 4.3). |
 | R7 | Valuation is computed when prices are supplied, otherwise blank for the analyst. |
 | R8 | Portfolios differ by instrument, reference and limits; a limit breach caps that portfolio's recommendation at 3 - MW. |
 | R9 | CP-2 writes a scorecard table using the owner's Risk Rubric: 17 factors (Probability of default dropped), each 1-5 with a one-line basis. Code averages them (section 4.2). |
-| R9a | Structuring EBITDA is reported EBITDA plus all add-backs. House EBITDA is Structuring EBITDA less unrealised add-backs. |
+| R9a | Structuring EBITDA is reported EBITDA plus all add-backs. Adj. EBITDA is Structuring EBITDA less unrealised add-backs (amended 2026-12-03, CS-4). |
 | R9b | The loan and bond relative value sections appear only when the issuer has loans, bonds or both. FIGI / Bloomberg IDs are extracted from the RV book and drive the other fields. |
-| R10 | App styling, no third-party logo, neutral labels ("House EBITDA", "House multiple"). |
+| R10 | App styling; the firm's logo is drawn in the title band of the Snapshot and the Model, left of the issuer name, and issuer logos are still not drawn; labels "Adj. EBITDA" and "Multiple" ("Structuring multiple" unchanged) (amended 2026-12-03, CS-3, CS-4, CS-5). |
 | R11 | Reference portfolios: the app fetches the SSGA daily holdings files or the analyst provides files. Analysis is not limited to the three named portfolios; a different portfolio can be supplied at the launcher. |
 | R12 | New pathway Credit Screening: CP-0, CP-1, CP-L10 run with its original five screens (L10, L20, L23, L30, L40), plus CP-DR. |
 | R13 | Custom routing: the analyst picks modules from the full list within handoff rules, and for a module with aliases chooses the full module or an alias phase, each with an explanation. Specialised presets are also built but appear only under Advanced. |
@@ -30,7 +31,7 @@ module-written scores through an owner-approved table, always labelled proposed)
 
 ## 2. Module input map
 
-Every cell is one of: **M** module handoff (copied exactly), **A** analyst cell (yellow, blank),
+Every cell is one of: **M** module handoff (copied exactly), **A** analyst cell (no fill, dotted blue bottom border, grey italic placeholder; blank on Sources) (amended 2026-12-03, CS-2),
 **B** Bloomberg formula keyed on a FIGI cell (value instead when the run supplies it), **C** computed
 by ruled arithmetic, **R** reference portfolio file.
 
@@ -56,7 +57,7 @@ by ruled arithmetic, **R** reference portfolio file.
 | Capital structure | Senior, unsecured, total debt, cash, multiples | M | CP-1 T4.6 and T4.9, net debt data; senior and unsecured debt and leverage only from a row of that name, with its unit, else the gap `not in handoff` (PR 4) | Partly |
 | Capital structure | Equity value or EV multiple, % EV | B or A, then C | Bloomberg equity value if listed; analyst multiple if not | n/a |
 | Capital structure | Pro forma interest and cover | M | CP-1 `Pro forma interest and cover` table (PR 120), its `Reported EBITDA` row only, else `not in handoff` (PR 4); cash flow model output where the pathway holds it | Partly |
-| EBITDA bridge | Reported EBITDA, each add-back, Structuring EBITDA (reported plus all add-backs), less unrealised add-backs, House EBITDA (structuring less unrealised add-backs) | M | Amounts: CP-1 T4.17 EBITDA bridge. Realised or unrealised: CP-1D T1D.1 add-back register and T1D.2 achievability ("Run-Rate Claimed" against "Realized To Date"), joined on Add-Back ID (owner, 2026-11-25: "add back are covered in cp-1d"); until CP-1D carries the ids, the split is the gap `needs add-back ids in the bridge` (PR 4) | Amounts yes; the split once CP-1D carries the ids; an add-back CP-1D marks Insufficient Information is shown unclassified, not assumed realised |
+| EBITDA bridge | Reported EBITDA, each add-back, Structuring EBITDA (reported plus all add-backs), less unrealised add-backs, Adj. EBITDA (structuring less unrealised add-backs) (amended 2026-12-03, CS-4) | M | Amounts: CP-1 T4.17 EBITDA bridge. Realised or unrealised: CP-1D T1D.1 add-back register and T1D.2 achievability ("Run-Rate Claimed" against "Realized To Date"), joined on Add-Back ID (owner, 2026-11-25: "add back are covered in cp-1d"); until CP-1D carries the ids, the split is the gap `needs add-back ids in the bridge` (PR 4) | Amounts yes; the split once CP-1D carries the ids; an add-back CP-1D marks Insufficient Information is shown unclassified, not assumed realised |
 | Business | Description | M | CP-1A company and operating model | Yes |
 | Thesis | Investment thesis | A | blank by ruling R2 | n/a |
 | Thesis | Catalysts and near-term events | M | CP-1A `events_timeline`; CP-2 T2.12 monitoring triggers | Yes |
@@ -73,8 +74,8 @@ by ruled arithmetic, **R** reference portfolio file.
 | Relative value | Peer loans and bonds: names | M | CP-1C peers, CP-DR peer pack, CP-3 relative value | Yes once CP-1C is in every pathway |
 | Relative value | Peer pricing | A (B later) | analyst cells, one row per named peer | n/a |
 
-Kept from the original: every block above. Dropped: the logo, "State Street" labels, the
-guidance notes column. Added: the 17-factor scorecard strip, proposed-versus-confirmed state on
+Kept from the original: every block above. Dropped: issuer logos, "State Street" labels, the
+guidance notes column; the firm's logo is drawn in the title band (amended 2026-12-03, CS-3). Added: the 17-factor scorecard strip, proposed-versus-confirmed state on
 each recommendation, an as-of date for every reference portfolio, and a Sources sheet carrying the
 trace for each M cell (source references stay off the Snapshot sheet, per the reader ruling).
 
@@ -92,9 +93,9 @@ One file, five sheets. Sheet 1 fits one landscape page.
 
 | Sheet | Contents |
 |---|---|
-| Snapshot | The one-pager (see mock-up). Gridlines off, frozen title band, cards built from bordered ranges. |
+| Snapshot | The one-pager at full width in the firm template's order (CS-1); one landscape page. Gridlines off, frozen title band, cards built from bordered ranges (amended 2026-12-03, CS-1). |
 | Model | The full cash flow model (section 7). |
-| Inputs | FIGI cells, analyst overrides, portfolio selection. All yellow cells live here or are mirrored from here. |
+| Inputs | FIGI cells, analyst overrides, portfolio selection. All analyst cells live here or are mirrored from here (amended 2026-12-03, CS-2). |
 | Matrix | The 5×5 table, the rubric, valuation bands. The Snapshot's recommendation cells are lookups into it, so an analyst edit to a score re-derives the proposal in Excel. |
 | Sources | One row per M cell: module, section, run, as-of. |
 
@@ -108,10 +109,10 @@ Presentation by data type, so no component repeats for different information:
 | Financials by period | Table, all periods; negative in brackets; missing shown as "–" |
 | Leverage and cover over time | Native Excel line chart, periods on X |
 | Capital structure | Table with data bars on % EV and a per-instrument recommendation dropdown |
-| EBITDA bridge | Stepped rows (reported, adjustments indented, house, structuring) |
+| EBITDA bridge | Stepped rows (reported, realised add-backs indented, Adj. EBITDA); unrealised add-backs and Structuring EBITDA below them as grey memo rows (amended 2026-12-03, CS-7) |
 | Strengths and weaknesses | Two facing columns with ▲ / ▼ glyphs in place of repeated words |
 | 1M and YTD price moves | Green/red conditional fill |
-| Analyst cells | Pale yellow fill, the only yellow on the sheet |
+| Analyst cells | No fill, dotted blue bottom border, grey italic placeholder; no yellow anywhere (amended 2026-12-03, CS-2) |
 
 Built with `openpyxl` 3.1.5, already pinned; no new dependency. Prior art: the predecessor's
 `cp_model_v3/workbook.py` `_render_snapshot` (cp-os, read-only) is adapted, not copied blind; its
@@ -172,7 +173,7 @@ Quarterly (all supplied quarters) · YTD and prior YTD · Historic fiscal years 
 forecast · Downside forecast. The PF block is omitted when the issuer has no pro forma period.
 Forecast blocks are omitted where the pathway holds no cash flow model.
 
-Rows are data-driven, not a fixed template:
+Rows follow the firm's Model template: statement order Income statement, Cash flow, Balance sheet, Credit metrics, Assumptions; the template's fixed rows are drawn for every issuer and read `–` when the run does not report them, and issuer-specific rows (segment revenue, add-backs, debt facilities, operating KPIs) are drawn only when reported. Statement rows no fixed row took are kept in an "As reported" block below Assumptions. The table lists the sources; its block order is superseded (amended 2026-12-03, CS-6, CS-R1, CS-R4):
 
 | Block | Rows | Source |
 |---|---|---|
@@ -184,7 +185,7 @@ Rows are data-driven, not a fixed template:
 | Credit KPIs | Senior, total and net leverage, interest cover, FCF to debt, cost ratios, days, tax rate, capex to revenue | CP-1 T4.9 |
 | Assumptions | Base rates and forecast drivers | calculation JSON |
 
-A line the issuer does not report is absent, not blank or zero. Historic cells are values copied
+An issuer-specific line the issuer does not report is absent, not blank or zero; a fixed template row reads `–`, which is text and never the number zero (amended 2026-12-03, CS-R1). Historic cells are values copied
 exactly. Forecast cells are values too, matching the app's model exactly (owner, 2026-11-25: "Values").
 
 ## 8. Custom routing: full module or alias phase (proposal, PR 7)
