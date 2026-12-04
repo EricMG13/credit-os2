@@ -700,8 +700,8 @@ CP3_RUN_TEXT_RULE = (
 CP3_PROHIBITED_RULE = (
     "No instrument action, peer ranking or recovery conclusion in any text field: never buy, "
     "sell, overweight, underweight, recommend or switch into or out of an instrument, never rank "
-    "the issuer against peers and never state an expected recovery (buy the notes, we would "
-    "sell, recovery will be 40% and expected recoveries are all refused); an intra-issuer "
+    "the issuer against peers (buy the notes, we would sell) and never state an expected "
+    "recovery (recovery will be 40%, expected recoveries); an intra-issuer "
     "preference (preferred, prefer the term loan) is allowed."
 )
 INTEGRITY_BLOCK_ID = "integrity-scope"

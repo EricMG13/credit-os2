@@ -155,10 +155,10 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # block matches the immediate R07 base byte for byte. The preceding pins were
 # from before the R06 metadata and Coverage contracts.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (74872, "59fa8f094a5ec7c0a58a9c62d2ac0566e1dbf0df18157a3032f92734a5f6c54c"),
+    "CP-0": (74873, "32344029228e7b859667448a2de44471f4245f1197780f448555743dc0170a23"),
     "CP-1": (
-        65631,
-        "10066467131f172e60b2c00e6c563200d92b4841c06028b21961c5b6d7d77838",
+        65618,
+        "2968f3341c3ab7598265c9ea6e776a9e8be23df0497d6630cb24c4b75adeaadf",
     ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12)
 }
 

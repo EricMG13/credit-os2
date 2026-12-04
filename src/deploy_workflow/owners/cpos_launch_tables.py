@@ -203,12 +203,12 @@ LEGAL_COVERAGE_PERIOD_RULE = (
     "Use one Period for the current assessment. Name the tightest applicable test "
     "with the exact Test label in Chart data: covenant headroom. Copy its Threshold, "
     "Headroom (no `+`; a negative keeps `-`) and Reporting unit. Use x for gap units with no "
-    "named test. Copy the stated available restricted-payment and debt capacity. "
+    "named test. Copy the stated currently available restricted-payment and debt capacity. "
     "For each known amount, record the Coverage Field as its exact Basket / Test label "
     "on a T4C.5 summary row, with Remaining Capacity as amount and reporting unit "
     "(e.g. 0 US$m). Give the method's overlap and usage basis. A floor, possible "
-    "ratio route, or estimated ceiling is not available room. "
-    "Keep the MFN qualifier and status as written. Give gaps for missing "
+    "ratio route or estimated ceiling is not available room. "
+    "Keep the MFN qualifier and status as written. Give explicit gaps for missing "
     "evidence or out-of-scope work. If the source gate blocks analysis, all values "
     "are gaps with the gate reason. "
 )
@@ -281,7 +281,7 @@ CASH_BRIDGE_RULE = (
     "`Other Operating Items` and `Capital Expenditures` signed as cash flows (an outflow "
     "as `-40`, not `(40)`); `Net Cash from Operating Activities`; and `Free Cash Flow` (after "
     "capital expenditures). Write `Not supplied: <reason>` for an unstated step. Never "
-    "compute a step or a residual to make the bridge add up. Write the Coverage data "
+    "compute a step or residual to balance it. Write the Coverage data "
     "`working capital` field as the period's change in working capital as written.\n\n"
 )
 

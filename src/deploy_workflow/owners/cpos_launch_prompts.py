@@ -164,7 +164,7 @@ _VOICE_HEAD = (
     "ratios, percentages, and decimal durations (`6.0x` "
     "from `6.02x`, `16.3%` from `16.29%`, `3.8 years` from `3.75 years`), while full exact "
     "figures stay in tables and `## Calculations` (never round a non-zero figure to zero).\n"
-    "- In `## Calculations`, write one expression per row of digits and `+ - × / ( )` only, no "
+    "- In `## Calculations`, write one expression per row of numbers and `+ - × / ( )` only, no "
     "word operators, at most one `=` (`Formula` `3,085 + 894`, `Result` `3,979`).\n"
     "- Single cutoff disclosure: `CP-0` (`Intake & scope` / Source readiness) owns the single "
     "run-level retrospective / as-of-date cutoff note; later modules do not repeat the run-level "
@@ -419,7 +419,7 @@ FORECAST_BLOCK = (
     "Put separately stated forecast figures in `forecast_lines` with their own basis. "
     "`currency` is the three-letter code of the currency CP-1's statement tables are printed in "
     "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. Use that "
-    "currency and unit for every amount. Python publishes its calculations "
+    "currency and unit for every amount in the block. Python publishes its calculations "
     "in millions. Do not convert a CP-1 amount yourself. "
     + UNIT_RULE
     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", '
@@ -716,7 +716,7 @@ CP8_BLOCK = (
     "module and every limitation ref of the pack for exactly one row, and the fixed Status and "
     "Cause lists, and sends the handoff back if one fails. A difference stated without a "
     "direction word is written in pack notation with a leading minus on the number (`-30 US$m` "
-    "or `-30 EURm`, `-0.60x`); after rose, fell or by it carries no sign. The earlier run's "
+    "or `-30 EURm`, `-0.60x`); after rose or fell it carries no sign. The earlier run's "
     "handoffs and the pack are evidence for this module alone.\n"
     "For this module the Basis item forms above are replaced by these three: `<plain module "
     "name> (<code>)` for a handoff of this run, `<plain module name> (<code>), earlier run` for "
