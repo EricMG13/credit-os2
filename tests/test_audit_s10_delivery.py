@@ -60,7 +60,7 @@ def test_a_late_workflow_failure_never_costs_the_download(hosted, root, monkeypa
         """`deliverables.library_index` with only its workflow read failing.
 
         The patch sits on the deliverables module's own reference, so `load_run` (which reads
-        the workflow through `credit_snapshot`) still loads the run; only the reply's late read fails.
+        the workflow through `credit_snapshot`) still loads the run; only the late read fails.
         """
 
         def __getattr__(self, name: str) -> object:
