@@ -327,10 +327,16 @@ function SubmissionCost({
   const opens = disabled ? "" : "Submit opens a confirmation. ";
   if (synthetic)
     return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
+  const unverified =
+    "Submit is unavailable: this model and effort are not verified for this service.";
   if (capText === null)
-    return <>The spending cap is unavailable. Reopen the form to load it before submitting.</>;
-  if (!modelVerified)
-    return <>Submit is unavailable: this model and effort are not verified for this service.</>;
+    return (
+      <>
+        The spending cap is unavailable. Reopen the form to load it before submitting.
+        {!modelVerified && ` ${unverified}`}
+      </>
+    );
+  if (!modelVerified) return <>{unverified}</>;
   return (
     <>
       {opens}Once confirmed, this run can spend up to{" "}

@@ -92,4 +92,13 @@ describe("E-ST-05 cost line", () => {
       "The spending cap is unavailable. Reopen the form to load it before submitting.",
     );
   });
+
+  it("gives both reasons when the cap is unavailable and the pair is unverified", () => {
+    const { cost } = show({ capText: null, modelVerified: false });
+    const cap = "The spending cap is unavailable. Reopen the form to load it before submitting.";
+    const pair = "Submit is unavailable: this model and effort are not verified for this service.";
+    expect(cost).toContain(cap);
+    expect(cost).toContain(pair);
+    expect(cost.indexOf(cap)).toBeLessThan(cost.indexOf(pair));
+  });
 });

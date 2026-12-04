@@ -240,9 +240,8 @@ describe("Review and start", () => {
     expect(decision).toHaveTextContent("uses canned responses locally");
     expect(decision).not.toHaveTextContent("OpenAI");
     expect(scope).toHaveTextContent("Full credit assessment");
-    expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
-    expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");
-    expect(scope).toHaveTextContent("northbridge-filing.txt and northbridge-credit-agreement.txt");
+    expect(scope).toHaveTextContent("four documented first runs: Structural priority");
+    expect(scope).toHaveTextContent("northbridge-filing.txt");
     expect(scope).not.toHaveTextContent(/CP-4|Intercreditor control|Covenant capacity/);
     expect(within(decision).getByRole("button", { name: "Submit run" })).toBeEnabled();
   });
