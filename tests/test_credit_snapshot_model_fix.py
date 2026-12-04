@@ -243,9 +243,9 @@ def snapshot_source(book, block, row, column):
 def test_the_net_debt_tables_gross_debt_is_not_drawn_again_and_the_snapshot_links_total_debt(full):
     """RC39, 13.3 item 20, case `full`: Net debt data `Gross debt` FY2025 1,450.0 equals T4.6 `Total
     Debt` FY2025 1,450.0, so As reported holds no `Gross debt` row and the Snapshot's Financials
-    `Gross debt` FY2025 mirrored the Balance sheet `Total debt` FY2025 cell. Key fix 11 (CS-R9, RD14:
-    the Financials `Gross debt` row is no longer drawn): the Snapshot's `Balance sheet and credit
-    metrics` `Total debt` FY2025 is that mirror."""
+    `Gross debt` FY2025 mirrored the Balance sheet `Total debt` FY2025 cell. Key fix 11 (CS-R9,
+    RD14: the Financials `Gross debt` row is no longer drawn): the Snapshot's `Balance sheet and
+    credit metrics` `Total debt` FY2025 is that mirror."""
     assert not [key for key in full.sources if key[:2] == ("As reported", "Gross debt")]
     total = full.sources["Balance sheet", "Total debt", "FY2025"][0]["Cell"]
     mirror = snapshot_source(full.book, "Balance sheet and credit metrics", "Total debt", "FY2025")

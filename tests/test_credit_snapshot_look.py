@@ -773,6 +773,8 @@ def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
             where = (vis.case.name, name, r["Cell"], r["Block"], r["Row"], r["Column"])
             assert rgb6(cell.font.color) == GAP_INK, where
             assert not cell.font.i, (where, "italic")
+            if r["Block"] == "Key figures":  # the RD21 tile test owns tile alignment (RD35a, RD37)
+                continue
             if (r["Block"], r["Column"]) in numeric:
                 assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
             else:
@@ -782,7 +784,8 @@ def test_rd22_no_cell_has_a_dashed_border_and_a_gap_is_a_quiet_dash(vis):
         if style == TARGET_GAP and vis.book["Model"][mirror[1] + mirror[2]].value == "–":
             where = (vis.case.name, r["Cell"], r["Block"], r["Row"], r["Column"])
             assert not cell.font.i, (where, "italic")
-            assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
+            if r["Block"] != "Key figures":  # tiles: RD21 tile test (RD37)
+                assert cell.alignment.horizontal == "right", (where, cell.alignment.horizontal)
 
 
 def reader_text(v: Visual):
