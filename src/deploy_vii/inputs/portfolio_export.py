@@ -3084,9 +3084,9 @@ def mandate_findings(
     export: Export, claims: Mapping[str, Claim], findings: Findings
 ) -> list[tuple[str, date]]:
     """The capital structure against its stated total and the collateral; returns the mandate's
-    as-of dates for staleness. A capital-structure cell that cannot be read as an amount is
-    reported, never taken as zero: with a tranche unread, the total is not compared with the
-    tranches' sum."""
+    as-of dates for staleness. A missing amount (`_missing_amount`) is reported, never taken as
+    zero: with a tranche's amount missing, the total is not compared with the tranches' sum. Any
+    other row without an amount (a currency, a date, the rating agencies) is left alone."""
     file = export.files.get("mandate", "")
     tranches: list[tuple[int, Quantity]] = []
     total: tuple[int, str, Quantity] | None = None
@@ -3102,12 +3102,14 @@ def mandate_findings(
         kind = _capital_kind(name)
         amount = leading_amount(value)
         if amount is None or (kind == "total" and amount.percent):
+            if (missing := _missing_amount(name, value)) is None:
+                continue
             problem = (
                 f"the capital structure row {name} '{value}' cannot be read as an amount; not "
-                f"coerced, so {_UNREAD_CAPITAL[kind]}"
+                f"coerced, so {_UNREAD_CAPITAL[missing]}"
             )
             findings.add(file, "Mandate", f"row {number}", problem, "unit")
-            complete = complete and kind != "tranche"
+            complete = complete and missing != "tranche"
         elif amount.percent:
             continue
         elif kind == "total":
@@ -3137,6 +3139,39 @@ def _capital_kind(name: str) -> str:
     if any(word in folded(name) for word in ("nav", "collateral", "par")):
         return "collateral"
     return "tranche"
+
+
+# A folded field name, bracketed words and a `due ...` tail left out, that ends by naming the
+# collateral amount, or a tranche (`Class A-1`, `Subordinated Notes / Equity`, `Term Loan B`).
+_FIELD_ASIDE = re.compile(r"\([^()]*\)|\bdue\b.*$")
+_COLLATERAL_FIELD = re.compile(
+    r"\b(?:nav|par|collateral(?:\s+(?:principal\s+)?(?:amount|balance|value))?)$"
+)
+_TRANCHE_FIELD = re.compile(
+    r"\b(?:notes?|loans?|bonds?|shares|equity|debt|facility|revolver|tranche|mezzanine)"
+    r"(?:\s+[a-z]{1,2}(?:-?\d+)?)?$|^class\s+\S+$"
+)
+# A value written as an amount that `leading_amount` cannot read: a currency before a digit, or
+# digits grouped in thousands.
+_WRITTEN_AMOUNT = re.compile(
+    r"^~?\s*(?:(?:USD|EUR|GBP|\$|€|£)\s*~?\s*\(?\s*\d|\(?\d{1,3}(?:[,.]\d{3})+(?!\d))",
+    re.IGNORECASE,
+)
+
+
+def _missing_amount(name: str, value: str) -> str | None:
+    """The kind of a capital-structure row whose amount is missing, or None for a row that owes
+    none. A row owes an amount when its field names a total, the collateral amount or a tranche,
+    or when its value is a vendor error token or is written as an amount."""
+    kind = _capital_kind(name)
+    if kind == "total":
+        return kind
+    said = _FIELD_ASIDE.sub(" ", folded(name)).strip()
+    if _COLLATERAL_FIELD.search(said):
+        return "collateral"
+    if _TRANCHE_FIELD.search(said):
+        return "tranche"
+    return kind if TOKEN.match(value) or _WRITTEN_AMOUNT.match(value) else None
 
 
 def _capital(

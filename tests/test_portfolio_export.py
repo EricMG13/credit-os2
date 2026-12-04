@@ -2462,3 +2462,51 @@ def test_an_unread_collateral_amount_is_reported():
     problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
     assert len(problems) == 1
     assert "Collateral Par '#N/A N/A' cannot be read" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("Currency", "USD"),
+        ("Reinvestment Period End", "15-Jan-2029"),
+        ("Reinvestment Period", "15-Mar-2025 to 15-Mar-2027"),
+        ("Rating Agencies", "Moody's / S&P"),
+        ("Collateral Manager", "Example Manager LLP (fictional)"),
+        ("Notes Currency", "USD"),
+        ("Facility Agent", "Example Bank (fictional)"),
+        ("Class A Payment Dates", "Quarterly"),
+    ],
+)
+def test_a_capital_structure_row_that_is_not_an_amount_changes_nothing(field, value):
+    spec = synth.clean()
+    spec.mandate.insert(3, ["Capital Structure", field, value, ""])
+    assert findings(spec) == []
+    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
+    total[2] = "$90,000,000"
+    assert any("is not its 7 tranches' sum" in f[3] for f in findings(spec))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("Class B Notes", "SOFR + 190bps"),
+        ("Class A-1 (AAA/Aaa)", "see schedule"),
+        ("Class X", ""),
+        ("Class A-2 Notes due 2038", "TBC"),
+        ("Subordinated Notes (Equity)", "—"),
+        ("Term Loan B", "15-Jan-2029"),
+        ("Senior Revolving Facility", "n/a"),
+        ("A-3", "#N/A N/A"),
+        ("A-3", "$10.000.000"),
+        ("A-3", "USD ~5,000,000"),
+        ("A-3", "10.000.000"),
+    ],
+)
+def test_a_missing_tranche_amount_is_reported_and_stops_the_sum_check(field, value):
+    spec = synth.clean()
+    spec.mandate.insert(3, ["Capital Structure", field, value, ""])
+    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
+    total[2] = "$99,000,000"
+    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
+    assert len(problems) == 1, problems
+    assert "cannot be read as an amount" in problems[0]
