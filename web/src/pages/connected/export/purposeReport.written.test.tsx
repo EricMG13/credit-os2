@@ -4,6 +4,9 @@
 import { cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { context, date, folder, open, publication, table, text } from "./purposeReport.fixture";
+import type { Snapshot } from "../publishedReport";
+import { buildReportView } from "../reportView";
+import { specialistOverview } from "./purposeReport";
 import { reportExports } from "./reportExport";
 
 afterEach(() => {
@@ -219,6 +222,58 @@ it("draws the limits chart for a basis of any wording that states no figure but 
 
 it("draws no limits chart when the basis states a figure that could be the withheld proposal", () => {
   open(portfolio("The monitor supports moving to 1.90% of NAV."), "portfolio-decision");
+  expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
+  expect(screen.queryByText("1.10%")).toBeNull();
+});
+
+const POSITION_NOT_SHOWN = "No portfolio passage or table of the security selection module is shown.";
+
+/** The portfolio publication with a hold recorded on the position module too. */
+function holdPosition(snapshot: Snapshot) {
+  const run = snapshot.workspace.runs[folder];
+  const output = snapshot.workspace.outputs[`${folder}/CP-3-selected.md`];
+  if (!run || !output) throw new Error("Missing position fixture");
+  run.actionTreatment = {
+    ...run.actionTreatment,
+    "CP-3": {
+      output: output.id,
+      sha256: output.sha256,
+      scope: "instrument",
+      state: "withheld",
+      reason: "Instrument preference requires more work.",
+    },
+  };
+  return run;
+}
+
+it("prints nothing the position module wrote while it carries a hold, in the PDF or Overview", () => {
+  const snapshot = portfolio();
+  const run = holdPosition(snapshot);
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(container.textContent).not.toMatch(/USD 1,000,000|USD 600,000/);
+  expect(screen.getByText(POSITION_NOT_SHOWN)).toBeVisible();
+  expect(screen.getByText("Instrument preference requires more work.")).toBeVisible();
+  expect(screen.getByText("Instrument preference withheld")).toBeVisible();
+  const overview = specialistOverview(buildReportView(snapshot, folder, run), run, (t) => t);
+  expect(overview?.findings).toEqual([]);
+  expect(overview?.restriction?.reason).toContain(POSITION_NOT_SHOWN);
+});
+
+it("offers no portfolio PDF for an earlier-format run the retained readers decline", () => {
+  const snapshot = portfolio();
+  const run = snapshot.workspace.runs[folder];
+  if (!run) throw new Error("Missing run");
+  run.assessmentScope = "unverified";
+  run.methodChanges = ["Earlier methods"];
+  expect(reportExports(snapshot, folder, "live").options).toEqual([]);
+});
+
+it.each([
+  "Compliance monitor dated 2024-06-30.",
+  `Compliance monitor dated ${date}, restating 2024-06-30.`,
+  "Compliance monitor, undated.",
+])("draws no limits chart for a basis not dated the run's as-of date: %s", (basis) => {
+  open(portfolio(basis), "portfolio-decision");
   expect(screen.getByText("No portfolio limits chart is shown in this report.")).toBeVisible();
   expect(screen.queryByText("1.10%")).toBeNull();
 });
