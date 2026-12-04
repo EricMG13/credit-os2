@@ -15,6 +15,19 @@ RECOVERY_NOTICE = Path(__file__).with_name("northbridge-restructuring-notice.txt
 RATINGS_MODULES = ("CP-0", "CP-1", "CP-2A", "CP-2G", "CP-2H")
 MARKET_MODULES = ("CP-0", "CP-1", "CP-3D")
 RECOVERY_MODULES = ("CP-0", "CP-1", "CP-2A", "CP-4", "CP-2G", "CP-4C")
+STRUCTURAL_MODULES = ("CP-0", "CP-1", "CP-4")
+# The dates the canned handoffs' Period cells support: April as written, March by the launcher's
+# rewrite. A Full run on any other date fails CP-3's Period-equals-as-of rule, so Review refuses it.
+FULL_DATES = ("2025-03-31", "2025-04-30")
+CUSTOM_CASES = (
+    "Custom walkthroughs cover only these documented cases. Structural priority (within Legal & "
+    f"covenants): Northbridge Synthetic Group, 2025-03-31, {FILING.name} and {AGREEMENT.name} "
+    "with the agreement marked executed. Ratings & triggers or Market-implied risk: Example "
+    f"Synthetic Group, 2025-04-30, {FILING.name} only with no legal documents. Recovery & "
+    "fulcrum: Northbridge Synthetic Group, 2025-04-30, "
+    f"{FILING.name}, {AGREEMENT.name} and {RECOVERY_NOTICE.name} with the agreement marked "
+    "executed."
+)
 
 
 def verify_upload(sources: Path, context: Path) -> str:
@@ -49,6 +62,11 @@ def verify_case(
         raise ValueError("Walkthroughs require a first run with no earlier comparison.")
     if context.run.pathway not in {"credit_snapshot", "custom"}:
         raise ValueError("This pathway is for exploration only. Choose Full for a walkthrough.")
+    if context.run.pathway == "credit_snapshot" and context.run.as_of not in FULL_DATES:
+        raise ValueError(
+            "A Full walkthrough supports only the as-of dates "
+            f"{FULL_DATES[0]} and {FULL_DATES[1]}; the canned handoffs carry no other period."
+        )
     digest = verify_upload(sources, context_path)
     has_recovery_notice = (sources / RECOVERY_NOTICE.name).is_file()
     if has_recovery_notice and context.run.pathway != "custom":
@@ -88,10 +106,13 @@ def verify_case(
             and not (sources / PORTFOLIO.name).is_file()
         )
         if not (recovery or ((structural or filing_only) and not has_recovery_notice)):
-            raise ValueError(
-                "Custom walkthroughs require the documented Structural priority, "
-                "Ratings & triggers, Market-implied risk, or Recovery & fulcrum case."
+            hint = (
+                " Your selection is the whole Legal & covenants module: choose the Structural "
+                "priority scope."
+                if selection.modules == STRUCTURAL_MODULES and not selection.phases
+                else ""
             )
+            raise ValueError(CUSTOM_CASES + hint)
     return digest
 
 

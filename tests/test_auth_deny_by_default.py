@@ -332,6 +332,18 @@ class Spies:
         for name in ("_get", "_post", "_delete"):
             monkeypatch.setattr(handler, name, self._wrap(name, getattr(handler, name)))
         monkeypatch.setattr(signal_host, "divert", self._wrap("divert", signal_host.divert))
+        # the market route answers its own anonymous 401, so without this spy a gate bypass on
+        # its four own-answer rows (CV-069) would leave calls == [] (#390 review M1)
+        # (GET, POST and DELETE reach it on every request, and their rows pin their own calls)
+        original = react_frontend._market_request
+        calls = self.calls
+
+        def market_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
+            if handler.command in ("PATCH", "PUT", "HEAD", "OPTIONS"):
+                calls.append("market")
+            return original(handler, *args, **kwargs)
+
+        monkeypatch.setattr(react_frontend, "_market_request", market_spy)
 
     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
         calls = self.calls
@@ -369,6 +381,9 @@ class Client:
             connection.close()
 
 
+MARKET_PATH = "/connected/admin/market"
+
+
 def _own_path(path: str) -> str:
     """The path the server routes on: the query dropped, and leading slashes collapsed to one
     as ``http.server`` does before routing."""
@@ -384,6 +399,22 @@ def _under_signal_api(path: str) -> bool:
 # -- the answer key's rows (hand-written) ----------------------------------------------------------
 
 
+def _market_own_answer(path: str, method: str) -> bool:
+    """CV-069 (#390): PATCH, PUT, HEAD and OPTIONS on the market path are answered by the market
+    route itself, not the server's 501. Without a session the gate still answers first (401); with
+    a reader's session the route's own account check answers 403 (never 405, which needs an
+    Admin). No other path or method is special-cased.
+    Ruling: docs/rulings/2026-12-04-market-route-other-methods.md."""
+    return method in ("PATCH", "PUT", "HEAD", "OPTIONS") and _own_path(path) == MARKET_PATH
+
+
+def _closed_row(path: str, method: str) -> tuple[list[str], int]:
+    """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
+    row outside Signal's table: the market route runs and refuses a non-admin (403); every other
+    path gets the server's 501 with no route run."""
+    return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
+
+
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
     if method == "GET":
@@ -394,8 +425,8 @@ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | N
         if path in DATA_401:
             return 401
         return None
-    if method in ("POST", "DELETE"):
-        return 401
+    if method in ("POST", "DELETE") or _market_own_answer(path, method):
+        return 401  # CV-069: the market route's four methods meet the gate first
     # PUT, PATCH, HEAD, OPTIONS: the 501 is sent before the gate unless Signal's route table
     # answers them, which only a hosted Signal under /signal/api/ does (the gate comes first there)
     return 401 if hosted and _under_signal_api(path) else 501
@@ -673,7 +704,7 @@ def _assert_configured_session_row(
     elif _under_signal_api(path):
         assert calls == ["divert"], row
     else:
-        assert calls == [] and status == 501, row
+        assert (calls, status) == _closed_row(path, method), row
 
 
 @pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
@@ -783,7 +814,7 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         elif hosted and _under_signal_api(path):
             assert calls == ["divert"], row
         else:
-            assert calls == [] and status == 501, row
+            assert (calls, status) == _closed_row(path, method), row
         fired += bool(calls)
         refused += status == 501
     assert fired == client.sent - refused
