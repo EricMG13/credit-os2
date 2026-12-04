@@ -582,24 +582,19 @@ function emptySentence(calendar: Pick<ReturnType<typeof buildCalendar>, "gaps">)
     : "No dated events were published for this run.";
 }
 
-/**
- * The run whose routine-signature filter is checked. The Calendar unmounts when the reader leaves
- * its tab, so the choice lives here: it survives returning to the same report and a different run
- * starts unchecked.
- */
-let hidingSignaturesFor: string | null = null;
-
 export function Calendar({
   calendar,
   asOf,
+  initialHidden = false,
+  onHiddenChange,
 }: {
   calendar: Omit<ReturnType<typeof buildCalendar>, "folder"> & { folder?: string };
   asOf?: string | null;
+  /** The filter's state when the tab opens; the open report keeps it while the tab is away. */
+  initialHidden?: boolean;
+  onHiddenChange?: (hidden: boolean) => void;
 }) {
-  const folder = calendar.folder ?? "";
-  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(
-    () => hidingSignaturesFor === folder,
-  );
+  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(initialHidden);
   const visibleRows = hideRoutineSignatures
     ? calendar.rows.filter((row) => !isRoutineFilingSignature(row))
     : calendar.rows;
@@ -615,7 +610,7 @@ export function Calendar({
                 checked={hideRoutineSignatures}
                 onChange={(event) => {
                   const { checked } = event.currentTarget;
-                  hidingSignaturesFor = checked ? folder : null;
+                  onHiddenChange?.(checked);
                   setHideRoutineSignatures(checked);
                 }}
                 className="size-4 rounded-ds-xs border border-border-control accent-[var(--cs-accent)]"

@@ -81,22 +81,16 @@ const SIGNATURE = [
   "Administrative filing",
 ];
 
-it("keeps the routine-signature filter checked on return to the same run, and clears it on another", () => {
+it("seeds the routine-signature filter from its owner and reports each change", () => {
   sequence = 0;
-  const first = buildCalendar([entry("CP-1", SIGNATURE), entry("CP-2D", NOTES)], "run one");
-  const view = render(<Calendar calendar={first} />);
-  fireEvent.click(screen.getByRole("checkbox", { name: "Hide routine filing signatures" }));
+  const calendar = buildCalendar([entry("CP-1", SIGNATURE), entry("CP-2D", NOTES)], "run one");
+  const changes: boolean[] = [];
+  render(<Calendar calendar={calendar} initialHidden onHiddenChange={(h) => changes.push(h)} />);
+  const toggle = screen.getByRole("checkbox", { name: "Hide routine filing signatures" });
+  expect(toggle).toBeChecked();
   expect(screen.queryByRole("rowheader", { name: "10-K filing signature" })).toBeNull();
-  view.unmount();
-  render(<Calendar calendar={first} />);
-  expect(screen.getByRole("checkbox", { name: "Hide routine filing signatures" })).toBeChecked();
-  expect(screen.queryByRole("rowheader", { name: "10-K filing signature" })).toBeNull();
-  cleanup();
-  const other = buildCalendar([entry("CP-1", SIGNATURE), entry("CP-2D", NOTES)], "run two");
-  render(<Calendar calendar={other} />);
-  expect(
-    screen.getByRole("checkbox", { name: "Hide routine filing signatures" }),
-  ).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(changes).toEqual([false]);
   expect(screen.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
 });
 
