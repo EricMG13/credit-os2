@@ -61,6 +61,7 @@ const GAP_FIELDS: Readonly<Record<string, string>> = {
 const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
   Delivered: "green",
   Partial: "amber",
+  Unverified: "amber",
   "Test preview": "blue",
   "No report published": "grey",
 };
