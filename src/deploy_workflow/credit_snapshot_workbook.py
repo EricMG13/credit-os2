@@ -739,22 +739,18 @@ class _Page:
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
-        bracketed = spec.block in (FINANCIALS, BRIDGE) or self.layout.sheet == MODEL
         if figure is not None:
-            fmt = figure.number_format
+            sheet, fmt = self.layout.sheet, figure.number_format
+            bracketed = spec.block in (FINANCIALS, BRIDGE) or sheet == MODEL
             first.number_format = _bracketed(fmt) if bracketed else fmt
-        if item is not None and item.number_format is not None and figure is not None:
-            first.number_format = item.number_format
-        if (
-            figure is not None
-            and self.layout.sheet == SNAPSHOT
-            and (spec.block, spec.column) in THOUSANDS_COLUMNS
-        ):
-            first.number_format = _thousands(first.number_format)
-        if figure is not None and spec.kind == snap.COMPUTED and self.layout.sheet == MODEL:
-            ruled = tpl.display_format(spec.block, spec.row)  # RC40: a ratio's display only
-            if ruled is not None:
-                first.number_format = ruled
+            if item is not None and item.number_format is not None:
+                first.number_format = item.number_format
+            if sheet == SNAPSHOT and (spec.block, spec.column) in THOUSANDS_COLUMNS:
+                first.number_format = _thousands(first.number_format)
+            if spec.kind == snap.COMPUTED and sheet == MODEL:
+                ruled = tpl.display_format(spec.block, spec.row)  # RC40: a ratio's display only
+                if ruled is not None:
+                    first.number_format = ruled
         shown = spec.text if spec.shown is None else spec.shown
         shown = shown if face is None else face
         self._height(row, "" if spec.kind == FORMULA else shown, col, span)
@@ -1533,46 +1529,42 @@ def _grid(page: _Page, frame: _Frame, table: _Spec, rows: Sequence[_GridRow]) ->
     spans = _grid_spans(table, rows, frame.width)
     row = frame.top + _grid_header(page, frame, table, spans)
     for item in rows:
-        placed, col = [], frame.left
-        for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
-            cell = item.cells.get(column)
-            if cell is None and i == 0 and item.caption is not None:
-                own = _label_look(block, item.name)
-                placed.append(
-                    (col, span, _Put(block, item.name, "Row label", LABEL, item.caption, own))
-                )
-            elif cell is not None and cell.kind != snap.BLANK:
-                placed.append((col, span, _as_put(cell)))
-            col += span
-        down = page.rows_for(row, placed)  # RD26: the standard rows this row stands on
+        # each column's start, its cell and what it writes (its caption, its cell, or nothing)
+        slots: list[tuple[int, int, snap.SnapshotCell | None, _Put | None]] = []
         col = frame.left
         for i, (column, span) in enumerate(zip(columns, spans, strict=True)):
-            cell = item.cells.get(column)
+            cell, put = item.cells.get(column), None
             if cell is None and i == 0 and item.caption is not None:
                 own = _label_look(block, item.name)
-                label = _Put(block, item.name, "Row label", LABEL, item.caption, own)
-                page.put(row, col, span, label, down)
+                put = _Put(block, item.name, "Row label", LABEL, item.caption, own)
+            elif cell is not None and cell.kind != snap.BLANK:
+                put = _as_put(cell)
+            slots.append((col, span, cell, put))
+            col += span
+        # RD26: the standard rows this row stands on
+        down = page.rows_for(row, [(c, s, p) for c, s, _, p in slots if p is not None])
+        for i, (col, span, cell, put) in enumerate(slots):
+            if put is not None:
+                at = page.put(row, col, span, put, down)
+                if cell is not None:
+                    _note_neighbours(
+                        page,
+                        (block, item.name, cell),
+                        (row, col, span, down),
+                        (at, columns[i - 1] if i else ""),
+                    )
+                    if i == 0 and item.tagged:
+                        page.listed(
+                            row, col, _Put(block, item.name, "Row label", LABEL, item.name, LABEL)
+                        )
             elif cell is None:
                 units = i == 0 and any((c.block, c.column) in UNIT_COLUMNS for c in item.kept)
                 look = (
                     PEER if _is_instrument_row(block, item.name) else LABEL
                 )  # RD46: no gap in the tint
                 page.blank(row, col, span, UNIT if units else look, down)  # RD24: unit is listed
-            elif cell.kind == snap.BLANK:
-                page.held(row, col, span, cell, down)
             else:
-                at = page.put(row, col, span, _as_put(cell), down)
-                _note_neighbours(
-                    page,
-                    (block, item.name, cell),
-                    (row, col, span, down),
-                    (at, columns[i - 1] if i else ""),
-                )
-                if i == 0 and item.tagged:
-                    page.listed(
-                        row, col, _Put(block, item.name, "Row label", LABEL, item.name, LABEL)
-                    )
-            col += span
+                page.held(row, col, span, cell, down)
         for cell in item.kept:
             _kept(page, row, frame.left, cell)
         row += down
@@ -1655,14 +1647,10 @@ def _profile(page: _Page, frame: _Frame, blocks: Sequence[snap.Block]) -> int:
                 row += 1
         else:
             row = _ratings(page, inner, block)
-    if "Issuer FIGI" in header:
-        _field(
-            page, frame, row, (HEADER_BLOCK, "Issuer FIGI"), list(header["Issuer FIGI"].values())
-        )
-        row += 1
-    for name, named in header.items():
-        if name not in drawn and name not in ("Company", "Sector", "Country"):
-            _field(page, frame, row, (HEADER_BLOCK, name), list(named.values()))
+    rest = [n for n in header if n not in {*drawn, "Company", "Sector", "Country"}]
+    for name in ("Issuer FIGI", *rest):
+        if name in header:
+            _field(page, frame, row, (HEADER_BLOCK, name), list(header[name].values()))
             row += 1
     return row
 
@@ -4736,11 +4724,6 @@ def _column_tables(index: _Legacy, blocks: Sequence[snap.Block]) -> tuple[_Colum
     shows: the instrument table's attribute columns always (RC33), any other block's figures
     only when nothing on the Model has them (RC35), so none is lost."""
     shown = {(c.module, c.section, c.line, c.text) for b in blocks for c in b.cells if c.line}
-    numeric: dict[str, set[str]] = {}
-    for (name, _), cells in index.cells.items():
-        for c in cells:
-            if _is_context(c.column) and c.kind == snap.COPIED and snap.figure(c.text):
-                numeric.setdefault(name, set()).add(c.column)
     by_block: dict[str, dict[str, dict[str, snap.SnapshotCell]]] = {}
     for (name, row), cells in index.cells.items():
         if name == "Period dates" or (name, row) == (FINANCIALS, "Period dates"):
