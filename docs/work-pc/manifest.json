@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "044ff26eedf7c2c9ee8d8186ef7774725ad60726",
+  "VERIFICATION.md": "20af92a51bd40b3a6a7fe632c6ec11c867190e0a",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -5733,7 +5733,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "27e3a7ff753e69f52f13fcf5833fc96594e3bbef",
- "head_date": "2026-12-04T15:19:43Z",
- "last_pack": 129
+ "head": "eaee780d37b0521ec824133930b0da3e608d56d5",
+ "head_date": "2026-12-04T15:51:58Z",
+ "last_pack": 130
 }
