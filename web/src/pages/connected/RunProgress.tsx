@@ -45,7 +45,7 @@ import {
   spendFigure,
   spendParts,
 } from "./runFigures";
-import { isUnreachable } from "./useResource";
+import { asSentence, isUnreachable } from "./useResource";
 
 const WORDS = {
   queued: "Queued",
@@ -158,6 +158,8 @@ export function RunProgress({
   // Reading the run and reading its report fail apart, so one poll never clears the other's
   // alert: an alert that is removed and inserted again is announced again.
   const [problem, setProblem] = useState<Problem>();
+  // The service's own sentence for an HTTP error reply, shown before the page's retry note.
+  const [why, setWhy] = useState("");
   const [report, setReport] = useState<ReportState>("pending");
   const [notAssessable, setNotAssessable] = useState<string[]>([]);
   // Counts of presses of "Try again" (the run) and "Check for report" (the report); each restarts the poll.
@@ -180,19 +182,20 @@ export function RunProgress({
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
-    function watchForResume() {
+    // Every re-read waits its turn, and a tab hidden by then reads once when it is shown.
+    function readAfter(ms: number) {
       if (cancelled()) return;
       timer = setTimeout(() => {
         if (document.visibilityState === "hidden") waitingForTab = true;
         else void poll();
-      }, RESUME_WATCH_MS);
+      }, ms);
     }
-    function schedule() {
-      if (!cancelled())
-        timer = setTimeout(() => {
-          void poll();
-        }, POLL_MS);
-    }
+    const watchForResume = () => {
+      readAfter(RESUME_WATCH_MS);
+    };
+    const schedule = () => {
+      readAfter(POLL_MS);
+    };
     async function reportState(giveUp: boolean): Promise<ReportState> {
       try {
         const publication = await getReport(id, signal);
@@ -217,6 +220,7 @@ export function RunProgress({
             .map((output) => output.module),
         );
         setProblem(undefined);
+        setWhy("");
         if (next.status === "queued" || next.status === "running") {
           schedule();
         } else if (RESTARTABLE.includes(next.status)) {
@@ -236,6 +240,9 @@ export function RunProgress({
         if (cancelled()) return;
         const found = problemOf(failure);
         setProblem(found);
+        setWhy(
+          found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "",
+        );
         if (found !== "missing") schedule();
       }
     }
@@ -370,7 +377,7 @@ export function RunProgress({
               )
             }
           >
-            {runProblem.text}
+            {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
           </Alert>
         </div>
       )}

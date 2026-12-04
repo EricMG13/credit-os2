@@ -218,7 +218,7 @@ def test_a_launcher_exit_reaches_the_page_in_the_readers_words(tmp_path, code):
 
 @pytest.mark.parametrize(
     "stored",
-    ["stopped at the cap", "the run's process ended without a result", "Provider error"],
+    ["the run's process ended without a result", "Provider error"],
 )
 def test_a_reason_that_is_already_plain_or_unknown_is_sent_as_stored(tmp_path, stored):
     layout = Layout(tmp_path)

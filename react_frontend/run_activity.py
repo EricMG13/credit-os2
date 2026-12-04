@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -28,6 +29,7 @@ _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected
 _RUN_EVENTS = frozenset(
     {"delivery_started", "delivered", "stopped", "changes_not_produced", "model_not_published"}
 )
+_LOG = logging.getLogger(__name__)
 _FEED_LIMIT = 80
 _ENDED: tuple[runs.Status, ...] = ("failed", "capped", "rejected", "interrupted")
 _ENDED_SHOWN = 20
@@ -185,6 +187,12 @@ _NOT_REBUILT = (
     "tries again on each check; if this stays, ask whoever runs the service to check the "
     "service's log."
 )
+# What ``runs.outcome`` stores as "stopped at the cap" and the scheduler as "approval not in place".
+_CAPPED = f"The run reached its spending cap and stopped before the report. {_TRY_AGAIN}"
+_REJECTED = "The run was not started because its approval was not in place."
+_UNREADABLE_RECORD = (
+    "this run's record cannot be read; ask whoever runs the service to check its log"
+)
 _STOPPED = re.compile(r"stopped: (?P<kind>.*)", re.DOTALL)  # ``outcome``: the log's stop kind
 _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "capped", not here)
     "provider": (
@@ -203,6 +211,8 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
 # reader's sentence. The stored text, with its exit code, log path, file and module codes, stays
 # in the run record.
 _REASONS = (
+    (re.compile(r"stopped at the cap"), _CAPPED),
+    (re.compile(r"approval not in place"), _REJECTED),
     (re.compile(r"launcher exited -?\d+; see logs/\S+\.log"), _NO_REASON),  # -N: signal N
     (re.compile(r"not listed: .*", re.DOTALL), _NOT_LISTED),
     (re.compile(r"expected one deliveries/\*/delivery\.json, found \d+"), _DELIVERIES),
@@ -465,8 +475,16 @@ def listing(layout: Layout) -> http_base.Reply:
 def reply(layout: Layout, run_id: str) -> http_base.Reply:
     readable, bad_files = runs.load_readable(layout)
     if f"{run_id}.json" in bad_files:
-        # As before: a run whose own record cannot be read is an error, not an answer.
-        raise ValueError(f"{run_id}.json: unreadable run record")
+        # A run whose own record cannot be read is an error, not an answer: the page is told in
+        # words, and the cause (the exception's class, not its text or path) goes to the log.
+        try:
+            runs._load(layout.state / f"{run_id}.json")
+        except ValueError as error:
+            cause = type(error.__cause__ or error).__name__
+        else:
+            cause = "ValueError"  # readable on a second look: the first read still failed
+        _LOG.error("run %s: its record cannot be read (%s)", run_id, cause)
+        raise http_base.refuse(500, _UNREADABLE_RECORD)
     record = next((item for item in readable if item.id == run_id), None)
     if record is None:
         raise http_base.refuse(404, "unknown run")
