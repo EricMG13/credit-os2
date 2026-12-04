@@ -1,8 +1,11 @@
-"""The quality loop's records tool: `anchors` and `merge [--check]` (plan sections 3 to 5).
+"""The quality loop's records tool: `anchors`, `merge [--check]`, `run` and `results`
+(plan sections 3 to 5 and 12).
 
 `anchors` reads the entry points out of the code (`anchor-sources.json`). `merge` validates the
 per-area fragments, checks that anchors, crawled controls and product files are covered, derives
-statuses and writes `quality-loop.csv`. Every problem is printed and any problem exits 1.
+statuses and writes `quality-loop.csv`. `run` is the only way a suite is executed (offline, from a
+clean tree, leaving a manifest) and `results` derives result rows from that evidence. Every problem
+is printed and any problem exits 1.
 Standard library only. Anchors are a floor: an entry point built from computed strings is missed.
 """
 
@@ -11,17 +14,22 @@ from __future__ import annotations
 import argparse
 import ast
 import csv
+import hashlib
 import io
 import itertools
 import json
+import os
 import re
+import shutil
 import subprocess  # nosec B404
 import sys
 import tomllib
+import xml.etree.ElementTree as ET  # nosec B405
+from collections import Counter
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 AUDIT = "docs/audit/2026-12-04-quality-loop"
 HEADER_LINE = (
@@ -680,6 +688,8 @@ def _result_problems(row: Row, number: str) -> list[str]:
         problems.append("sha must be 40 hex digits")
     ran = row["status"] in ("Pass", "Fail")
     path, digest = (str(row["source"].get(key, "")) for key in ("path", "sha256"))
+    if path and not re.fullmatch(rf"{re.escape(number)}/[^/]+", path):
+        problems.append(f"source path must be {number}/<result file>, in the evidence folder")
     if ran and not (path and re.fullmatch(r"[0-9a-f]{64}", digest)):
         problems.append(f"{row['status']} needs a result file and its sha256")
     if ran or row["executed_at"]:
@@ -840,7 +850,336 @@ def merge(repo: Repo, check: bool) -> list[str]:
     return []
 
 
-def main(argv: list[str] | None = None) -> int:
+# --- evidence: run and results ---------------------------------------------------------------
+
+EVIDENCE = ".superpowers/sdd/quality-loop/evidence"  # gitignored; one folder per iteration
+KEY_VARIABLES = (
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "COPILOT_GITHUB_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "COPILOT_USE_GH_LOGIN",
+)
+# pytest options that run part of a parametrised test, which would then pass on that part.
+NARROWING = re.compile(
+    r".*::.*|-[qvs]*[xk].*"
+    r"|--(?:exitfirst|maxfail|deselect|lf|last-failed|sw|stepwise|sw-skip|stepwise-skip)(?:=.*)?"
+)
+PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")  # a loopback proxy would leave the sandbox
+OUTPUTS = (".xml", ".json", ".tap")
+MANIFEST = {"iteration": int, "exit_code": int, "clean": bool, "clean_after": bool}
+MANIFEST |= {"root": str, "head": str, "head_after": str, "ended": str}
+MANIFEST |= {"command": list, "shard": list, "results": dict}
+WORST = ("Fail", "Blocked", "Not run", "Pass")
+
+RUN_HELP = """The full run of one iteration (plan section 12), from the worktree root, with
+QL="uv run python docs/audit/2026-12-04-quality-loop/tools/ql.py" and
+E="$PWD/.superpowers/sdd/quality-loop/evidence/<n>", each line as
+`$QL run --iteration <n> --name <group> -- <command>` (a result file is named after its group):
+
+pytest-<i>, i = 0 to 5, three at a time:
+  env CI=true PYTEST_SHARD_TOTAL=6 PYTEST_SHARD_INDEX=<i> uv run pytest -q -p no:cacheprovider
+  -m "not live and not browser" --basetemp=/tmp/ql-pt<i> --junitxml=$E/pytest-<i>.xml
+  tests proof/test_launcher.py
+pytest-browser, alone:
+  env CI=true uv run pytest -q -p no:cacheprovider -m "browser and not live"
+  --basetemp=/tmp/ql-ptb --junitxml=$E/pytest-browser.xml tests
+(--basetemp stays short: the default macOS temp root exceeds the application's 80 characters.)
+vitest:
+  npm --prefix web test -- --maxWorkers=6 --coverage.thresholds.lines=0
+  --reporter=default --reporter=junit --outputFile.junit=$E/vitest.xml
+web-scripts:
+  sh -c 'cd web && node --test --test-reporter=junit
+  --test-reporter-destination="$QL_EVIDENCE/web-scripts.xml"
+  "scripts/*.test.mjs" "../docs/design/preview/*.test.cjs"'
+journey-<id>: node web/scripts/ql-journey-<id>.mjs, which writes $QL_EVIDENCE/journey-<id>.json:
+  {"script": "web/scripts/ql-journey-<id>.mjs",
+   "tests": [{"name": "...", "status": "passed|failed|skipped"}], "complete": true}
+  "complete": true goes in only after the last step; without it nothing in the file passes.
+No result rows: from-disk (npm --prefix web run test:file:gates), proof (npm --prefix web run
+proof:connected), uv run python tools/quality_gate.py --checks code|imports, npm --prefix web run
+lint|format:check|typecheck|unused|duplication, bash tools/gitleaks_tracked.sh.
+quality_gate.py --checks security needs the network, so it cannot run under `run`.
+
+When a run's passes count: exit 0; for pytest and a journey also exit 1 with a failing test in
+that file. A vitest or node run must exit 0: their files do not show an unhandled error beside
+a real failure, so after exit 1 their passes read Blocked.
+
+A case's ref: pytest, the node id; vitest and node-test, <test file>::<suite > test name>;
+browser, <journey script> (every test in it) or <journey script>::<name>."""
+
+
+def _git(root: Path, *args: str) -> str:
+    command = ["git", "-C", str(root), *args]
+    done = subprocess.run(command, capture_output=True, check=True)  # nosec B603
+    return done.stdout.decode("utf-8")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _refusals(root: Path, name: str, command: list[str]) -> list[str]:
+    problems = [
+        f"{key} is set; strip the key variables" for key in KEY_VARIABLES if key in os.environ
+    ]
+    if _git(root, "status", "--porcelain"):
+        problems.append("working tree is not clean")
+    if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", name) or name.startswith("manifest"):
+        problems.append(f"bad group name {name!r}")
+    names = [PurePosixPath(word).name for word in command]
+    after = command[names.index("pytest") + 1 :] if "pytest" in names else []
+    problems += [f"{word} narrows a pytest run" for word in after if NARROWING.fullmatch(word)]
+    return problems
+
+
+def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
+    """Runs one suite offline from a clean tree and records what ran in `manifest-<name>.json`."""
+    sandbox = shutil.which("sandbox-exec")
+    problems = _refusals(root, name, command)
+    if sandbox is None:
+        problems.append("sandbox-exec not found: nothing runs without the offline sandbox")
+    if sandbox is None or problems:
+        print("\n".join([*problems, f"run: {len(problems)} problem(s), nothing was run"]))
+        return 1
+    folder = root.resolve() / EVIDENCE / str(iteration)
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = folder / f"manifest-{name}.json"
+    outputs = [folder / f"{name}{suffix}" for suffix in OUTPUTS]
+    for path in (manifest, *outputs):  # an earlier run's file must not pass as this run's
+        path.unlink(missing_ok=True)
+    tools = Path(__file__).resolve().parent
+    env = {k: v for k, v in os.environ.items() if k.upper() not in PROXIES}
+    env["QL_EVIDENCE"] = str(folder)
+    plugin = any(PurePosixPath(word).name == "pytest" for word in command)
+    if plugin:
+        env["PYTEST_ADDOPTS"] = "-p ql_pytest"
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tools), env.get("PYTHONPATH")]))
+    given = {**env, **dict(w.split("=", 1) for w in command if re.match(r"PYTEST_SHARD_\w+=", w))}
+    head = _git(root, "rev-parse", "HEAD").strip()
+    started = _now()
+    wrapped = [sandbox, "-f", str(tools / "offline.sb"), *command]
+    code = subprocess.run(wrapped, cwd=root, env=env, check=False).returncode  # nosec B603
+    record = {
+        "iteration": iteration,
+        "root": str(root.resolve()),
+        "head": head,
+        "head_after": _git(root, "rev-parse", "HEAD").strip(),
+        "clean": True,  # refused above otherwise
+        "clean_after": not _git(root, "status", "--porcelain", "--untracked-files=no"),
+        "command": command,
+        "started": started,
+        "ended": _now(),
+        "exit_code": code,
+        "xpass_plugin": plugin,
+        "shard": [int(given.get(f"PYTEST_SHARD_{k}", d)) for k, d in (("INDEX", 0), ("TOTAL", 1))],
+        "results": {p.name: _digest(p) for p in outputs if p.is_file()},
+    }
+    manifest.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    print(f"run: {name} exit {code}, manifest {manifest}")
+    return code if code >= 0 else 1
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Hit(NamedTuple):
+    method: str
+    file: str  # the test file; for pytest the dotted module, with any test class
+    name: str  # "" for a whole file that was skipped or did not load
+    status: str
+    source: str  # result file name
+
+
+def _outcome(case: ET.Element) -> str:
+    if case.find("skipped") is not None:  # skip, xfail, xpass (see ql_pytest) and todo
+        return "Not run"
+    failed = case.find("failure") is not None or case.find("error") is not None
+    return "Fail" if failed else "Pass"
+
+
+def _pytest_hit(case: ET.Element) -> tuple[str, str, str, str]:
+    module, name = case.get("classname", ""), case.get("name", "")
+    if module:
+        return "pytest", module, name, _outcome(case)
+    return "pytest", name, "", "Blocked" if case.find("error") is not None else _outcome(case)
+
+
+def _xml_hits(data: bytes) -> list[tuple[str, str, str, str]]:
+    top = ET.fromstring(data)  # nosec B314
+    if top.find("testsuite[@name='pytest']") is None:
+        raise ValueError("not a pytest JUnit file")
+    return [_pytest_hit(case) for case in top.iter("testcase")]
+
+
+def _load_manifest(path: Path) -> Row | None:
+    """The manifest, or None where it is not one."""
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    typed = isinstance(row, dict) and all(type(row.get(k)) is t for k, t in MANIFEST.items())
+    return row if typed and [type(n) for n in row["shard"]] == [int, int] else None
+
+
+def _finished(code: int, found: list[tuple[str, str, str, str]]) -> bool:
+    """Whether the run behind a result file ran to its end. pytest and a journey exit 1 for a
+    failing test. vitest and node also do for an unhandled error, which their files do not show
+    beside a real failure, so for them only 0 counts."""
+    own = all(hit[0] in ("pytest", "browser") for hit in found)
+    return code == 0 or (code == 1 and own and any(h[3] in ("Fail", "Blocked") for h in found))
+
+
+class Evidence:
+    """One iteration's evidence folder: its run manifests and the testcases of its result files.
+    A testcase passes only from a file its run wrote, in a run that finished."""
+
+    def __init__(self, repo: Repo, folder: Path, iteration: int) -> None:
+        self.repo, self.iteration = repo, iteration
+        self.problems: list[str] = []
+        self.hits: list[Hit] = []
+        self.digests: dict[str, str] = {}
+        self.ended: dict[str, str] = {}
+        self.manifests: dict[str, Row] = {}
+        self.finished: set[str] = set()  # result files of runs that ran to their end
+        for path in sorted(folder.glob("manifest-*.json")):
+            self._manifest(path)
+        heads = sorted({str(m["head"]) for m in self.manifests.values()})
+        self.sha = heads[0] if heads else ""
+        if len(heads) != 1:
+            wrong = f"manifests name more than one HEAD: {heads}" if heads else "no run manifest"
+            self.problems.append(wrong)
+        for path in sorted(folder.glob("*")):
+            if path.suffix == ".xml":
+                self._read(path)
+        self.missing_shards = self._missing_shards()
+
+    def _manifest(self, path: Path) -> None:
+        row = _load_manifest(path)
+        if row is None:
+            self.problems.append(f"{path.name}: malformed manifest")
+            return
+        self.manifests[path.stem.removeprefix("manifest-")] = row
+        if not (row["clean"] and row["clean_after"] and row["head"] == row["head_after"]):
+            self.problems.append(f"{path.name}: not a clean tree at one HEAD")
+        if row["iteration"] != self.iteration:
+            self.problems.append(f"{path.name}: iteration {row['iteration']}")
+
+    def _read(self, path: Path) -> None:
+        data = path.read_bytes()
+        self.digests[path.name] = hashlib.sha256(data).hexdigest()
+        manifest = self.manifests.get(path.stem)
+        if manifest and manifest["results"].get(path.name) != self.digests[path.name]:
+            self.problems.append(f"{path.name} is not the file its run wrote")
+        try:
+            found = _xml_hits(data)
+        except (ValueError, ET.ParseError) as error:
+            self.problems.append(f"{path.name}: cannot be read: {error}")
+            return
+        if manifest:
+            self.ended[path.name] = str(manifest["ended"])
+            if any(hit[0] == "pytest" for hit in found) and not manifest.get("xpass_plugin"):
+                self.problems.append(f"{path.name}: pytest ran without the xpass plugin")
+        done = manifest is not None and _finished(manifest["exit_code"], found)
+        self.finished |= {path.stem} if done else set()
+        for method, file, name, status in found:
+            if not manifest or (not done and status == "Pass"):
+                status = "Blocked"
+            self.hits.append(Hit(method, file, name, status, path.name))
+
+    def _missing_shards(self) -> bool:
+        done: dict[int, set[int]] = {}
+        for name, manifest in self.manifests.items():
+            index, total = manifest["shard"]
+            if total > 1:
+                ran = done.setdefault(total, set())
+                if name in self.finished:
+                    ran.add(index)
+        return any(ran != set(range(total)) for total, ran in done.items())
+
+    def judge(self, case: Row) -> tuple[str, str, str]:
+        """The status of a case, the result file that shows it, and an error if its ref is wrong."""
+        method, ref = case["method"], case["ref"]
+        path, _, name = ref.partition("::")
+        if not ref:
+            return "Not run", "", ""
+        if method != "browser" and not name:
+            return "", "", f"{case['id']}: ref {ref} names no test"
+        module = file = path
+        if method == "pytest":
+            head, bracket, tail = name.partition("[")
+            *classes, last = head.split("::")
+            module = path.removesuffix(".py").replace("/", ".")
+            file, name = ".".join([module, *classes]), last + bracket + tail
+        here = [h for h in self.hits if h.method == method]
+        classes_of = module + "." if method == "pytest" else None  # its test classes
+        here = [
+            h for h in here if h.file == module or (classes_of and h.file.startswith(classes_of))
+        ]
+        family = name + "[" if method == "pytest" and "[" not in name else None
+        found = [
+            h
+            for h in here
+            if h.name
+            and h.file == file
+            and (h.name == name or not name or (family and h.name.startswith(family)))
+        ]
+        split = method == "pytest" and self.missing_shards
+        split = split and (not found or any(h.name != name for h in found))
+        found += [h for h in here if not h.name]  # the whole file was skipped or did not load
+        if not found:
+            if split:
+                return "Blocked", "", ""
+            wrong = f"{case['id']}: ref {ref} matches no testcase in {path}, which ran"
+            return ("", "", wrong) if here else ("Not run", "", "")
+        states = {h.status for h in found} | ({"Blocked"} if split else set())
+        status = min(states, key=WORST.index)
+        return status, next((h.source for h in found if h.status == status), found[0].source), ""
+
+    def row(self, case: Row) -> tuple[Row, str]:
+        status, source, error = self.judge(case)
+        where = f"{self.iteration}/{source}" if source else ""
+        return {
+            "case_id": case["id"],
+            "iteration": self.iteration,
+            "sha": self.sha,
+            "status": status,
+            "source": {"path": where, "sha256": self.digests.get(source, "")},
+            "executed_at": self.ended.get(source, ""),
+        }, error
+
+
+def write_results(repo: Repo, iteration: int, folder: Path) -> list[str]:
+    problems: list[str] = []
+    cases = records(repo, problems)[1]
+    if folder.name != str(iteration) or not folder.is_dir():
+        return [*problems, f"{folder} is not the evidence folder of iteration {iteration}"]
+    evidence = Evidence(repo, folder, iteration)
+    rows = []
+    for case in sorted(cases, key=lambda c: str(c["id"])):
+        if case["disposition"] == "run":
+            row, error = evidence.row(case)
+            rows.append(row)
+            problems += [error] if error else []
+    problems += evidence.problems
+    if problems:
+        return problems
+    path = repo.audit / "results" / f"{iteration}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    counts = _tally(Counter(row["status"] for row in rows))
+    print(f"results: {len(rows)} rows for candidate {evidence.sha}: {counts}")
+    return []
+
+
+def _tally(counts: Counter[str]) -> str:
+    return ", ".join(f"{key} {number}" for key, number in sorted(counts.items())) or "none"
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ql", description="Quality loop records.")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[4])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -848,10 +1187,30 @@ def main(argv: list[str] | None = None) -> int:
     extract.add_argument("--out", type=Path, help="default: anchors.json in the audit folder")
     merged = commands.add_parser("merge", help="validate the fragments and write the CSV")
     merged.add_argument("--check", action="store_true", help="compare with the tracked CSV")
-    args = parser.parse_args(argv)
+    ran = commands.add_parser(
+        "run",
+        help="run a suite offline and record it",
+        epilog=RUN_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ran.add_argument("--name", required=True, help="group: names the manifest and result file")
+    ran.add_argument("argv", nargs="+", metavar="command", help="after --")
+    derived = commands.add_parser("results", help="derive result rows from an evidence folder")
+    derived.add_argument("folder", type=Path, help="the evidence folder of the iteration")
+    for command in (ran, derived):
+        command.add_argument("--iteration", type=int, required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if args.command == "run":
+        return run(args.root, args.iteration, args.name, args.argv)
     repo = Repo(args.root)
     if args.command == "merge":
         problems = merge(repo, args.check)
+    elif args.command == "results":
+        problems = write_results(repo, args.iteration, args.folder)
     else:
         rows, problems = anchors(repo)
         out = args.out or repo.audit / "anchors.json"

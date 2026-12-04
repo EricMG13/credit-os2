@@ -1,0 +1,6 @@
+; `ql.py run` applies this with sandbox-exec: no outbound network except loopback, so no
+; provider call and no DNS lookup (macOS resolves names over a local socket, denied here too).
+(version 1)
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))

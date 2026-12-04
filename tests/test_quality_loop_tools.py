@@ -97,7 +97,7 @@ def result(key: str, status: str, iteration: int = 1, sha: str = SHA) -> dict[st
         "iteration": iteration,
         "sha": sha,
         "status": status,
-        "source": {"path": "evidence/pytest.xml", "sha256": DIGEST},
+        "source": {"path": f"{iteration}/pytest.xml", "sha256": DIGEST},
         "executed_at": f"2026-12-0{iteration}T10:00:00+00:00",
     }
 
