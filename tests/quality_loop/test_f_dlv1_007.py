@@ -14,11 +14,14 @@ from pathlib import Path
 import credit_snapshot_case as cs
 import pytest
 from openpyxl import Workbook
-from test_credit_snapshot import LOAN_B, ids, rv_row, where
+from test_cpos_launch import issuer_folder
+from test_credit_snapshot import LOAN_B, ids, rv_file, rv_row, where
+from test_sector_rv_refresh import _context_file
 
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import rv_book
 from deploy_workflow import sector_rv_refresh as srv
+from deploy_workflow.owners.cpos_launch import _readiness, prepare
 
 HEADERS = ("Bloomberg ID", "Bloomberg")
 
@@ -86,3 +89,68 @@ def test_a_tab_with_both_bloomberg_headers_repeats_one_header_for_every_reader(
     assert (tab.result, tab.rows) == ("header changed: repeated Bloomberg", ())
     assert _inspected(book) == []
     assert "SYN1" not in {c.text for c in where(_snapshot(tmp_path, book), "Market identifiers")}
+
+
+# A refused sheet is stated as refused (review of D-DLV1-005, M2-1).
+REPEATED = "its header row repeats Bloomberg ID (headed Bloomberg ID, Bloomberg)"
+
+
+def _market(snapshot: snap.Snapshot) -> snap.SnapshotCell:
+    (cell,) = where(snapshot, "Market identifiers")
+    return cell
+
+
+def test_the_snapshot_gap_says_a_supplied_sheet_was_refused_and_why(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    cell = _market(_snapshot(tmp_path, _desk_book(tmp_path, *HEADERS)))
+    assert (cell.kind, cell.text) == ("gap", f"market data sheet supplied and not read: {REPEATED}")
+    assert cell.written == f"rv.xlsx [worksheet Chemicals]: {REPEATED}"  # drawn on Sources
+    assert [
+        r for r in caplog.records if r.levelname == "WARNING" and cell.written in r.getMessage()
+    ]
+
+
+def test_the_snapshot_gap_says_the_same_of_a_csv_repeating_another_column(tmp_path: Path) -> None:
+    columns = {"Company": "Company", "Bloomberg ID": "Bloomberg ID", "FIGI": "FIGI", "x": "figi"}
+    source = rv_file(tmp_path, [rv_row("SYN1", "ABCDEFGHIJK1")], header=columns)
+    built = cs.build_case(tmp_path / "case", replace(cs.CASES["full"], sources=(source,)))
+    cell = _market(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    why = "its header row repeats FIGI (headed FIGI, figi)"
+    assert cell.text == f"market data sheet supplied and not read: {why}"
+    assert cell.written == f"rv.csv: {why}"
+
+
+def test_the_snapshot_gap_is_unchanged_where_no_rv_sheet_was_supplied(tmp_path: Path) -> None:
+    built = cs.build_case(tmp_path, replace(cs.CASES["full"], sources=()))
+    cell = _market(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    assert (cell.text, cell.written) == (snap.NO_MARKET, None)
+
+
+def test_the_inspection_states_the_refused_sheet_at_run_start(tmp_path: Path) -> None:
+    sources = issuer_folder(tmp_path)
+    _desk_book(sources, *HEADERS)
+    context = _context_file(tmp_path, "credit_snapshot", case_kind="private")
+    prepared = prepare(context, sources, tmp_path / "out", config="sol-medium", cap="30")
+    said = f"rv.xlsx [worksheet Chemicals]: {REPEATED}"
+    assert f"SectorRV: not read as a Sector RV sheet: {said}" in _readiness(prepared, "sol-medium")
+    (item,) = [i for i in prepared.expectations if i["id"] == "run:sector-rv-refused"]
+    assert (item["outcome"], item["reason"]) == (
+        "check",
+        f"Supplied sheet not read as a Sector RV sheet: {said}.",
+    )
+
+
+def test_the_inspection_states_nothing_for_a_workbook_that_is_no_rv_sheet(tmp_path: Path) -> None:
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["Company", "Revenue", "Revenue"])
+    book.save(tmp_path / "other.xlsx")
+    found = srv.inspect_sources(
+        {"other.xlsx": (tmp_path / "other.xlsx").read_bytes()},
+        case_kind="private",
+        refresh_configured=False,
+    )
+    assert found.as_check() == srv.NOT_APPLICABLE
+    assert srv.readiness_lines(found.as_check()) == ()
