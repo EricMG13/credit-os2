@@ -73,7 +73,7 @@ describe("Library batch findings", () => {
     reply(library);
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
-    expect(row.getByText("Delivered")).toBeVisible();
+    expect(row.getByText("Unverified")).toBeVisible();
     // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
     expect(row.getByText("Sector not known")).toBeVisible();
     expect(document.body).not.toHaveTextContent("raw-north-key");
