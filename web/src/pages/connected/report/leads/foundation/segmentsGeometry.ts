@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { fittingTicks, NARROW, niceAxis, SIZE, textWidth, wrap } from "../kit/marks";
 import { group } from "../kit/numbers";
 import { written as safeText } from "./periodsData";
@@ -94,7 +95,9 @@ const numbers = (values: readonly SegmentValue[]) =>
   values.flatMap((value) => (value.kind === "number" ? [value.value] : []));
 
 const priorText = (prior: string, value: SegmentValue) =>
-  value.kind === "number" ? `${prior} ${value.text}` : `${prior}: ${value.text}`;
+  value.kind === "number"
+    ? `${periodLabel(prior)} ${value.text}`
+    : `${periodLabel(prior)}: ${value.text}`;
 
 /** Segment blocks on one scale from zero at `width` px; names left (wide) or above (narrow). */
 export function segmentLayout(

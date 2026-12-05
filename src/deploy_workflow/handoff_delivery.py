@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
@@ -982,6 +983,9 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.output.exists():
+        print(f"delivery_files: the output folder already exists: {args.output}", file=sys.stderr)
+        raise SystemExit(2)
     print(deliver(args.manifest, args.output))
 
 
