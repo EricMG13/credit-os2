@@ -73,6 +73,58 @@ def test_legacy_peer_rows_do_not_match_coverage_issuers(tmp_path: Path) -> None:
     assert {row["tab"] for row in reply["instruments"]} <= {tab["tab"] for tab in reply["tabs"]}
 
 
+def test_legacy_peer_sector_averages_are_excluded_from_market_reply(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    from deploy_workflow import rv_book
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    sw = wb.create_sheet("software")
+    sw.append(list(rv_book.ISSUER_HEADERS))
+    sw.append(
+        [
+            "Acme",
+            "Acme Corp",
+            "",
+            "",
+            "",
+            "",
+            "SYN1",
+            "BBG001",
+            "TLB",
+            "1L",
+            "B2 / B",
+            100,
+            300,
+            date(2030, 6, 15),
+            99.5,
+            100.0,
+            *([0] * 7),
+            7.0,
+            400,
+        ]
+    )
+    sw.append([])
+    sw.append(list(rv_book.SECTOR_AVERAGE_COLUMNS))
+    sw.append(["B2", 4, *([None] * 14)])
+
+    peers = wb.create_sheet("chemicals")
+    peers.append(["Group", "Company", "Bloomberg", "Ranking", "Rating", "Maturity", "Bid"])
+    peers.append(["Specialty", "Marlow Ridge", "SYN2", "1L", "B2 / B", date(2030, 6, 15), 99.0])
+    peers.append([])
+    peers.append(list(rv_book.SECTOR_AVERAGE_COLUMNS))
+    peers.append(["B2", 9, *([None] * 14)])
+
+    book_path = tmp_path / "book.xlsx"
+    wb.save(str(book_path))
+    desk = Desk(tmp_path / "root", lambda: NOW)
+    desk.configure(Options(str(book_path), 60, True))
+    desk.refresh_due()
+    reply = cm.market_reply(desk.snapshot(), DEFAULT_BANDS, IDENTITIES, {})
+    assert {block["tab"] for block in reply["sectorAverages"]} == {"software"}
+
+
 def test_only_the_matched_borrowers_rows_are_sent_and_none_is_called_unmatched(
     tmp_path: Path,
 ) -> None:

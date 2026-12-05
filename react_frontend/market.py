@@ -1173,7 +1173,7 @@ def _versions(state: Mapping[str, Any]) -> tuple[object, ...]:
 def _match_of(
     snapshot: Snapshot, issuers: Sequence[MarketIssuer], stored: Sequence[Mapping[str, Any]]
 ) -> MatchResult:
-    rows = () if snapshot.book is None else snapshot.book.rows()
+    rows = () if snapshot.book is None else snapshot.book.issuer_rows()
     return match_issuers(
         rows, rv_issuers(issuers), snapshot.aliases, snapshot.mapping, _stored_figis(stored)
     )
@@ -1273,7 +1273,7 @@ class _Matched:
 
 def _openfigi_status(matched: _Matched, running: bool, did_not_finish: bool) -> dict[str, object]:
     snapshot = matched.snapshot
-    held = _figi_rows(() if snapshot.book is None else snapshot.book.rows())
+    held = _figi_rows(() if snapshot.book is None else snapshot.book.issuer_rows())
     ran_at, checked_read_at, failures = _last_check(
         None if matched.stored is None else matched.stored.last_check
     )
@@ -1343,7 +1343,7 @@ def _computed_sections(
         "unmatched_borrowers": [] if match is None else list(match.unmatched_borrowers),
         "sector_notes": [
             {"tab": n.tab, "line": n.line, "l1": n.l1, "l2": n.l2, "reason": n.reason}
-            for n in admin_notes(() if book is None else book.rows())
+            for n in admin_notes(() if book is None else book.issuer_rows())
         ],
         "openfigi": _openfigi_status(matched, running, did_not_finish),
     }
@@ -1658,7 +1658,7 @@ class Desk:
 
     def _figi_entries(self, matched: _Matched) -> list[FigiEntry]:
         book = matched.snapshot.book
-        held = _figi_rows(() if book is None else book.rows())
+        held = _figi_rows(() if book is None else book.issuer_rows())
         owners = _owners(matched.match)
         return [
             FigiEntry(

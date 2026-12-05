@@ -267,6 +267,14 @@ class RvBookRead:
     def rows(self) -> tuple[RvRow, ...]:
         return tuple(row for found in self.tabs for row in found.rows)
 
+    def issuer_tabs(self) -> tuple[TabRead, ...]:
+        """Tabs eligible for covered-issuer matching and status (excludes `legacy_peer`)."""
+        return tuple(found for found in self.tabs if found.tab_kind != TAB_KIND_LEGACY_PEER)
+
+    def issuer_rows(self) -> tuple[RvRow, ...]:
+        """Rows from `issuer_tabs()`, excluding `legacy_peer` tabs."""
+        return tuple(row for found in self.issuer_tabs() for row in found.rows)
+
     def header_changes(self) -> tuple[str, ...]:
         """One line per tab whose header changed, and per kept tab that lost its table."""
         lines: list[str] = []
@@ -306,6 +314,11 @@ def _row_text(row: RvRow, name: str) -> str:
     return ""
 
 
+def _notice_text(text: str) -> str:
+    """Replace control or line-break characters so untrusted titles or IDs stay on one line."""
+    return "".join(" " if not ch.isprintable() else ch for ch in text)
+
+
 def _signature(row: RvRow) -> tuple[str, str, str]:
     entity = _row_text(row, "Borrower Name") or _row_text(row, "Company")
     maturity = row.values.get("Maturity", RvValue(None)).value
@@ -336,7 +349,9 @@ def assign_tranche_identities(rows: Sequence[RvRow]) -> tuple[TrancheIdentity, .
             digest = sha256("\x1f".join((*fields, str(occurrence))).encode()).hexdigest()[:16]
             candidates.append((IDENTITY_UNRESOLVED_EPHEMERAL, f"ephemeral:{digest}"))
     return tuple(
-        TrancheIdentity(None, IDENTITY_ID_CONFLICT, f"{_CONFLICT_NOTICE}{kind}: {key}")
+        TrancheIdentity(
+            None, IDENTITY_ID_CONFLICT, f"{_CONFLICT_NOTICE}{kind}: {_notice_text(key)}"
+        )
         if len(signatures.get((kind, key), ())) > 1
         else TrancheIdentity(key, kind)
         for kind, key in candidates
@@ -677,6 +692,18 @@ def _v2_headers(headers: list[_Header], *, explicit_index: bool) -> list[_Header
     return indexes if explicit_index else headers
 
 
+def _kept_in_cutover(
+    headers: list[_Header], *, in_universe: bool, in_index_tab: bool, has_index_tabs: bool
+) -> bool:
+    if in_universe or in_index_tab:
+        return True
+    if has_index_tabs:
+        return False
+    return any(h.kind == TAB_KIND_INDEX for h in headers) and not any(
+        h.kind in _ROW_KINDS for h in headers
+    )
+
+
 def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
     """Read saved values and refuse invalid v2 headers before publishing any tabs."""
     sheets = _workbook_rows(raw)
@@ -692,19 +719,24 @@ def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
     day = None
     notices: list[str] = []
     for title, rows in sheets:
-        headers = _limited(_headers(rows, universe=title in universe))
+        in_universe = title in universe
+        in_index_tab = title in index_tabs
+        headers = _limited(_headers(rows, universe=in_universe))
         if universe:
-            headers = _v2_headers(headers, explicit_index=title in index_tabs)
+            if not _kept_in_cutover(
+                headers,
+                in_universe=in_universe,
+                in_index_tab=in_index_tab,
+                has_index_tabs=bool(index_tabs),
+            ):
+                notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
+                continue
+            headers = _v2_headers(headers, explicit_index=in_index_tab)
         tab = _tab(title, rows, read_at, headers)
-        if title in universe:
+        if in_universe:
             if tab.tab_kind != TAB_KIND_UNIVERSE or tab.result != READ:
                 raise MarketFileError(f"RV book Universe: {tab.result}.")
             day = _banner_date(rows, next(h.number for h in headers if h.kind == TAB_KIND_UNIVERSE))
-        elif universe and (
-            tab.tab_kind != TAB_KIND_INDEX or (index_tabs and title not in index_tabs)
-        ):
-            notices.append(f"Ignored tab during Universe cutover: {title}")
-            continue
         tabs.append(tab)
     book = RvBookRead(
         read_at,
