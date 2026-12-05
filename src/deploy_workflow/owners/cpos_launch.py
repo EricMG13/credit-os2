@@ -1735,15 +1735,14 @@ def pin_rv_history_for_plan(
     market_db: Path, run_dir: Path, plan: HandoffPlan, *, issuer_names: Sequence[str] = ()
 ) -> tuple[RvSnapshotPin, ...]:
     """Opt in to RV pins for the current run and its frozen history."""
+    admitted = plan.prior_runs or ((plan.prior,) if plan.prior is not None else ())
     return rv_history_pin.pin_run_rv_snapshots(
         market_db,
         run_dir,
         rv_history_pin.PinRequest(
             current_folder=run_dir.name,
             current_as_of=plan.run.as_of,
-            prior_runs=tuple(
-                (prior.folder, date.fromisoformat(prior.as_of)) for prior in plan.prior_runs
-            ),
+            prior_runs=tuple((prior.folder, date.fromisoformat(prior.as_of)) for prior in admitted),
             issuer_names=tuple(issuer_names) or (plan.run.issuer_name,),
         ),
     )

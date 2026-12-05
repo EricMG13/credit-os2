@@ -210,6 +210,24 @@ class HandoffPlan(Contract):
         )(sources, supplied)
 
     @model_validator(mode="after")
+    def rv_pins_match_history(self) -> "HandoffPlan":
+        if not self.rv_snapshot_pins:
+            return self
+        current = [pin for pin in self.rv_snapshot_pins if pin.role == "current"]
+        cutoff = self.run.as_of.isoformat()
+        if len(current) > 1 or any(pin.requested_as_of != cutoff for pin in current):
+            raise ValueError("rv_snapshot: current pin must match the run cutoff")
+        priors = [pin for pin in self.rv_snapshot_pins if pin.role == "prior"]
+        folders = {pin.folder for pin in priors}
+        if len(priors) > rv_history_pin.MAX_PRIOR_PINS or len(folders) != len(priors):
+            raise ValueError("rv_snapshot: expected at most 25 distinct prior folders")
+        admitted = self.prior_runs or ((self.prior,) if self.prior is not None else ())
+        allowed = {(prior.folder, prior.as_of) for prior in admitted}
+        if any((pin.folder, pin.requested_as_of) not in allowed for pin in priors):
+            raise ValueError("rv_snapshot: prior pin must match an admitted prior and cutoff")
+        return self
+
+    @model_validator(mode="after")
     def execution_budget(self) -> "HandoffPlan":
         if self.execution == "live-provider":
             if self.provider_cap_usd <= 0 or self.max_attempts != 1:

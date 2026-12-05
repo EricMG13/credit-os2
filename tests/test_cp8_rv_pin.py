@@ -4,16 +4,19 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 from test_changes import two_priors
 from test_cp8_rv_pin_answer_key import _seed_market_db
+from test_market_history_answer_key import _book, _row
 
 from deploy_workflow import rv_history_pin as rv
 from deploy_workflow.owners import cpos_history, cpos_launch
 from deploy_workflow.owners.cpos import HandoffPlan
+from deploy_workflow.rv_book import RvRow, RvValue
+from react_frontend import market_history
 
 _CUTOFF = date(2026, 9, 30)
 
@@ -35,16 +38,25 @@ def test_symlink_paths_are_refused(tmp_path: Path) -> None:
     market = tmp_path / "market.sqlite"
     market.symlink_to(tmp_path / "missing.sqlite")
     request = rv.PinRequest("run", _CUTOFF)
-    with pytest.raises(ValueError, match="market store must not be a symlink"):
+    with pytest.raises(ValueError, match="market store must not traverse a symlink"):
         rv.pin_run_rv_snapshots(market, tmp_path, request)
     market.unlink()
-    (tmp_path / "inputs").symlink_to(tmp_path / "historical", target_is_directory=True)
-    with pytest.raises(ValueError, match="inputs must not be symlinks"):
+    inputs = tmp_path / "inputs"
+    inputs.symlink_to(tmp_path / "historical", target_is_directory=True)
+    with pytest.raises(ValueError, match="inputs must not traverse a symlink"):
         rv.pin_run_rv_snapshots(market, tmp_path, request)
+    inputs.unlink()
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="market store must not traverse a symlink"):
+        rv.pin_run_rv_snapshots(alias / "market.sqlite", tmp_path, request)
+    with pytest.raises(ValueError, match="inputs must not traverse a symlink"):
+        rv.pin_run_rv_snapshots(market, alias / "run", request)
 
 
 @pytest.mark.parametrize(
-    ("prior_count", "window", "message"), [(26, 7, "25 priors"), (0, -1, "window_days")]
+    ("prior_count", "window", "message"),
+    [(26, 7, "25 priors"), *((0, days, "window_days") for days in (-1, True, False, 8, 1.5))],
 )
 def test_pin_request_bounds(tmp_path: Path, prior_count: int, window: int, message: str) -> None:
     request = rv.PinRequest("run", _CUTOFF, (("prior", _CUTOFF),) * prior_count, window_days=window)
@@ -75,7 +87,7 @@ def test_stale_conflicted_and_invalid_quotes_do_not_displace_a_valid_snapshot(
     for pin in pins:
         body = json.loads((tmp_path / str(pin.path)).read_bytes())
         assert [tranche["trancheKey"] for tranche in body["tranches"]] == ["figi:BBG000BLNNH6"]
-        assert body["sourceWorkbookSha256"] == "sha-sep28"
+        assert body["snapshotContentSha256"] == "sha-sep28"
         payload_hash = body.pop("contentSha256")
         payload = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
         assert payload_hash == hashlib.sha256(payload).hexdigest()
@@ -87,9 +99,9 @@ def test_durable_tranches_are_ordered_and_market_bytes_are_preserved(tmp_path: P
     with closing(sqlite3.connect(market)) as db, db:
         db.executemany(
             """INSERT INTO rv_history_instruments VALUES
-            ('2026-09-28', ?, 'bloomberg', 'Alpha Corp', NULL, 'USD', 'B2', 15,
+            ('2026-09-28', ?, 'bloomberg_id', 'Alpha Corp', NULL, 'USD', 'B2', 15,
             '{"Mid YTM":"6.50"}', 'sig', ?, ?)""",
-            [("bloomberg:z", "2026-09-30", 1), ("bloomberg:a", "2026-09-29", 2)],
+            [("bbg:z", "2026-09-30", 1), ("bbg:a", "2026-09-29", 2)],
         )
     before = market.read_bytes()
     request = rv.PinRequest("run", _CUTOFF, issuer_names=("Alpha Corp",))
@@ -97,14 +109,33 @@ def test_durable_tranches_are_ordered_and_market_bytes_are_preserved(tmp_path: P
     assert pin.max_quote_date == "2026-09-30"
     body = json.loads((tmp_path / str(pin.path)).read_bytes())
     assert [row["trancheKey"] for row in body["tranches"]] == [
-        "bloomberg:z",
+        "bbg:z",
         "figi:BBG000BLNNH6",
-        "bloomberg:a",
+        "bbg:a",
     ]
     assert body["tranches"][0]["metrics"] == {"Mid YTM": "6.50"}
     (unmatched,) = rv.pin_run_rv_snapshots(market, tmp_path, rv.PinRequest("run", _CUTOFF))
     assert unmatched.gap == "No stored RV snapshot in window for 2026-09-30"
     assert market.read_bytes() == before
+
+
+def test_pin_bloomberg_id_from_history_writer_prefers_borrower(tmp_path: Path) -> None:
+    market = tmp_path / "market.sqlite"
+    alpha_values = _row(3, "Alpha Corp", "350").values
+    beta_values = _row(4, "Beta Corp", "500", figi="BBG000BLNNH6").values
+    rows = (
+        RvRow("Universe", 3, {**alpha_values, "Bloomberg": RvValue("LN999999")}),
+        RvRow("Universe", 4, {**beta_values, "Company": RvValue("Alpha Corp")}),
+    )
+    book = _book(_CUTOFF, datetime(2026, 9, 30, 18, tzinfo=UTC), rows)
+    with closing(sqlite3.connect(market)) as db, db:
+        market_history.ensure_history_schema(db)
+        assert market_history.record_snapshot(db, book)
+    request = rv.PinRequest("run", _CUTOFF, issuer_names=(" alpha CORP ",))
+    (pin,) = rv.pin_run_rv_snapshots(market, tmp_path, request)
+    assert pin.path is not None
+    body = json.loads((tmp_path / pin.path).read_bytes())
+    assert [row["trancheKey"] for row in body["tranches"]] == ["bbg:LN999999"]
 
 
 def test_manifest_and_verifier_refuse_traversal_and_artifact_symlinks(tmp_path: Path) -> None:
@@ -116,12 +147,32 @@ def test_manifest_and_verifier_refuse_traversal_and_artifact_symlinks(tmp_path: 
         rv.RvSnapshotPin.model_validate({**pin.model_dump(), "path": traversal})
     with pytest.raises(ValueError, match="rv_snapshot"):
         rv.verify_pinned_rv_snapshots(tmp_path, [pin.model_copy(update={"path": traversal})])
+    mismatch = pin.model_copy(update={"max_quote_date": "2026-09-29"})
+    with pytest.raises(ValueError, match="manifest metadata mismatches artifact"):
+        rv.verify_pinned_rv_snapshots(tmp_path, [mismatch])
     target = tmp_path / str(pin.path)
     copy = target.with_name("copy.json")
     target.rename(copy)
     target.symlink_to(copy)
     with pytest.raises(ValueError, match="rv_snapshot"):
         rv.verify_pinned_rv_snapshots(tmp_path, [pin])
+
+
+@pytest.mark.parametrize(
+    "metrics", ["null", "[]", '"6"', '{"DM":true}', '{"DM":"NaN"}', '{"DM":"x"}', '{"":"2"}']
+)
+def test_invalid_prior_metrics_leave_no_current_artifact(tmp_path: Path, metrics: str) -> None:
+    market = _seed_market_db(tmp_path / "market.sqlite")
+    with closing(sqlite3.connect(market)) as db, db:
+        db.execute("UPDATE rv_snapshots SET date_source = 'workbook_cell'")
+        db.execute(
+            "UPDATE rv_history_instruments SET metrics_json = ? WHERE quote_date = '2026-09-28'",
+            (metrics,),
+        )
+    request = rv.PinRequest("run", _CUTOFF, (("prior", date(2026, 9, 28)),), ("Alpha Corp",))
+    with pytest.raises(ValueError, match="invalid metrics_json"):
+        rv.pin_run_rv_snapshots(market, tmp_path, request)
+    assert not (tmp_path / "inputs").exists()
 
 
 def test_opt_in_pins_two_priors_and_resume_reuses_manifest_without_market_db(
@@ -141,7 +192,7 @@ def test_opt_in_pins_two_priors_and_resume_reuses_manifest_without_market_db(
         )
         db.executemany(
             """INSERT INTO rv_history_instruments VALUES
-            (?, 'bloomberg:key', 'bloomberg', ?, NULL, 'USD', NULL, NULL, '{}', 'sig', ?, 1)""",
+            (?, 'bbg:key', 'bloomberg_id', ?, NULL, 'USD', NULL, NULL, '{}', 'sig', ?, 1)""",
             [(day, started.plan.run.issuer_name, day) for day in days],
         )
     pins = cpos_launch.pin_rv_history_for_plan(market, directory, started.plan)
@@ -150,6 +201,11 @@ def test_opt_in_pins_two_priors_and_resume_reuses_manifest_without_market_db(
         ("prior", "older", "2024-09-30"),
         ("prior", "newer", "2024-12-31"),
     ]
+    legacy = started.plan.model_copy(update={"prior_runs": ()})
+    assert cpos_launch.pin_rv_history_for_plan(market, directory, legacy) == (pins[0], pins[-1])
+    fabricated = pins[-1].model_copy(update={"folder": "not-admitted"})
+    with pytest.raises(ValueError, match="prior pin must match an admitted prior"):
+        HandoffPlan.model_validate({**started.plan.model_dump(), "rv_snapshot_pins": (fabricated,)})
     plan = started.plan.model_copy(update={"rv_snapshot_pins": pins})
     started.manifest.write_text(plan.model_dump_json(indent=2))
     loaded = HandoffPlan.model_validate_json(started.manifest.read_bytes())

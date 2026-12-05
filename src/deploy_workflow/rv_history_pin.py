@@ -6,18 +6,21 @@ import hashlib
 import json
 import re
 import sqlite3
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import model_validator
 
 from deploy_vii.contracts import Contract
-from deploy_workflow.workflow import _put
+from deploy_workflow.library_index import json_object
+from deploy_workflow.workflow import WorkflowError, _put
 
 MAX_PRIOR_PINS = 25
 DEFAULT_WINDOW_DAYS = 7
@@ -38,14 +41,17 @@ class RvSnapshotPin(Contract):
 
     @model_validator(mode="after")
     def complete_pin(self) -> RvSnapshotPin:
+        as_of = _calendar_date(self.requested_as_of)
+        if as_of is None:
+            raise ValueError("rv_snapshot: requested_as_of must be an ISO date")
         fields = (self.selected_snapshot_date, self.max_quote_date, self.content_sha256, self.path)
-        if self.gap is not None and all(value is None for value in fields):
+        if self.gap and self.gap.strip() and all(value is None for value in fields):
             return self
         if (
             self.gap is None
-            and self.selected_snapshot_date
-            and self.max_quote_date
-            and re.fullmatch(r"[a-fA-F0-9]{64}", self.content_sha256 or "")
+            and _within_pin_window(self.selected_snapshot_date, as_of)
+            and _within_pin_window(self.max_quote_date, as_of)
+            and re.fullmatch(r"[0-9a-f]{64}", self.content_sha256 or "")
             and _PIN_PATH.fullmatch(self.path or "")
         ):
             return self
@@ -71,37 +77,59 @@ def _calendar_date(value: object) -> date | None:
     return day if day.isoformat() == value else None
 
 
+def _within_pin_window(value: str | None, as_of: date) -> bool:
+    day = _calendar_date(value)
+    return day is not None and 0 <= (as_of - day).days <= DEFAULT_WINDOW_DAYS
+
+
+def _validated_metrics(raw: str) -> dict[str, str]:
+    try:
+        metrics = json.loads(raw)
+        if isinstance(metrics, dict) and all(
+            isinstance(key, str) and key and isinstance(value, str) and Decimal(value).is_finite()
+            for key, value in metrics.items()
+        ):
+            return metrics
+    except (ValueError, InvalidOperation, TypeError) as error:
+        raise ValueError("rv_snapshot: invalid metrics_json") from error
+    raise ValueError("rv_snapshot: invalid metrics_json")
+
+
 def _eligible_tranches(
     db: sqlite3.Connection, snapshot_date: str, issuers: set[str], start: date, end: date
 ) -> list[_Tranche]:
     rows = db.execute(
         """SELECT * FROM rv_history_instruments WHERE workbook_as_of_date = ?
-        AND identity_kind IN ('figi', 'bloomberg') ORDER BY seniority_rank, tranche_key""",
+        AND identity_kind IN ('figi', 'bloomberg_id') ORDER BY seniority_rank, tranche_key""",
         (snapshot_date,),
     )
-    tranches = []
+    borrower_rows, company_rows = [], []
     for row in rows:
-        names = (row["borrower_name"], row["company"])
         quote = _calendar_date(row["quote_date"])
         if quote is None or not start <= quote <= end:
             continue
-        if not any(name is not None and name.strip().casefold() in issuers for name in names):
-            continue
-        tranches.append(
-            {
-                "trancheKey": row["tranche_key"],
-                "identityKind": row["identity_kind"],
-                "borrowerName": row["borrower_name"],
-                "company": row["company"],
-                "currency": row["currency"],
-                "compositeRating": row["composite_rating"],
-                "compositeRank": row["composite_rank"],
-                "quoteDate": quote.isoformat(),
-                "seniorityRank": row["seniority_rank"],
-                "metrics": json.loads(row["metrics_json"]),
-            }
-        )
-    return tranches
+        borrower = (row["borrower_name"] or "").strip().casefold()
+        if borrower in issuers:
+            borrower_rows.append(row)
+        elif (row["company"] or "").strip().casefold() in issuers:
+            company_rows.append((borrower, row))
+    if not borrower_rows and len({borrower for borrower, _ in company_rows}) != 1:
+        return []
+    return [
+        {
+            "trancheKey": row["tranche_key"],
+            "identityKind": row["identity_kind"],
+            "borrowerName": row["borrower_name"],
+            "company": row["company"],
+            "currency": row["currency"],
+            "compositeRating": row["composite_rating"],
+            "compositeRank": row["composite_rank"],
+            "quoteDate": row["quote_date"],
+            "seniorityRank": row["seniority_rank"],
+            "metrics": _validated_metrics(row["metrics_json"]),
+        }
+        for row in borrower_rows or [row for _, row in company_rows]
+    ]
 
 
 def _canonical_json(body: dict[str, Any]) -> bytes:
@@ -128,17 +156,19 @@ def _select_snapshot(
                 "requestedAsOf": requested,
                 "selectedSnapshotDate": snapshot_date,
                 "maxQuoteDate": max(tranche["quoteDate"] for tranche in tranches),
-                "sourceWorkbookSha256": source_hash,
+                "snapshotContentSha256": source_hash,
                 "tranches": tranches,
             }
     return None
 
 
-def _check_inputs(run_dir: Path) -> Path:
-    inputs = run_dir / "inputs"
-    if run_dir.is_symlink() or inputs.is_symlink():
-        raise ValueError("rv_snapshot: run directory and inputs must not be symlinks")
-    return inputs
+def _refuse_symlink_ancestors(path: Path, label: str) -> None:
+    path = path.absolute()
+    system_aliases = ("var", "tmp", "etc") if sys.platform == "darwin" else ()
+    system_links = {Path("/", name) for name in system_aliases}
+    parts = reversed((path, *path.parents))
+    if any(part.is_symlink() for part in parts if part not in system_links):
+        raise ValueError(f"rv_snapshot: {label} must not traverse a symlink")
 
 
 def _pin_path(role: _Role, folder: str, requested: str, used: Counter[str]) -> str:
@@ -164,6 +194,7 @@ def _pin_at_cutoffs(
     cutoffs.extend(("prior", folder, day) for folder, day in request.prior_runs)
     used: Counter[str] = Counter()
     pins = []
+    artifacts = []
     for role, folder, day in cutoffs:
         requested = day.isoformat()
         body = _select_snapshot(db, issuers, day, request.window_days) if db and issuers else None
@@ -176,7 +207,9 @@ def _pin_at_cutoffs(
         # The artifact hashes its canonical payload; the manifest hashes the full artifact.
         body["contentSha256"] = hashlib.sha256(_canonical_json(body)).hexdigest()
         raw = _canonical_json(body)
-        _put(target, raw)
+        if target.exists() and target.read_bytes() != raw:
+            raise WorkflowError("identity_mismatch")
+        artifacts.append((target, raw))
         pins.append(
             RvSnapshotPin(
                 role=role,
@@ -188,6 +221,8 @@ def _pin_at_cutoffs(
                 path=path,
             )
         )
+    for target, raw in artifacts:
+        _put(target, raw)
     return tuple(pins)
 
 
@@ -197,16 +232,18 @@ def pin_run_rv_snapshots(
     """Read one view of the market store and pin current and prior cutoffs in order."""
     if len(request.prior_runs) > MAX_PRIOR_PINS:
         raise ValueError(f"rv_snapshot: at most {MAX_PRIOR_PINS} priors may be pinned")
-    if request.window_days < 0:
-        raise ValueError("rv_snapshot: window_days must be nonnegative")
-    _check_inputs(run_dir)
-    if market_db.is_symlink():
-        raise ValueError("rv_snapshot: market store must not be a symlink")
+    if type(request.window_days) is not int or not 0 <= request.window_days <= DEFAULT_WINDOW_DAYS:
+        raise ValueError("rv_snapshot: window_days must be an integer from 0 to 7")
+    _refuse_symlink_ancestors(run_dir / "inputs", "inputs")
+    _refuse_symlink_ancestors(market_db, "market store")
     if not market_db.exists():
         return _pin_at_cutoffs(None, run_dir, request)
     uri = f"{market_db.absolute().as_uri()}?mode=ro"
+    if not any(Path(f"{market_db}-{suffix}").exists() for suffix in ("wal", "shm")):
+        uri += "&immutable=1"
     with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as db:
         db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only = ON")
         db.execute("BEGIN")
         rows = db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
         tables = {row[0] for row in rows}
@@ -217,10 +254,10 @@ def pin_run_rv_snapshots(
 def _target(run_dir: Path, path: str) -> Path:
     if not _PIN_PATH.fullmatch(path):
         raise ValueError("rv_snapshot: invalid path under inputs")
-    inputs = _check_inputs(run_dir)
     target = run_dir / path
-    if target.is_symlink() or not target.resolve().is_relative_to(inputs.resolve()):
-        raise ValueError("rv_snapshot: artifact path must stay inside inputs without symlinks")
+    _refuse_symlink_ancestors(target, "artifact path")
+    if not target.resolve().is_relative_to((run_dir / "inputs").resolve()):
+        raise ValueError("rv_snapshot: artifact path must stay inside inputs")
     if target.exists() and not target.is_file():
         raise ValueError("rv_snapshot: artifact must be a regular file")
     return target
@@ -228,6 +265,7 @@ def _target(run_dir: Path, path: str) -> Path:
 
 def verify_pinned_rv_snapshots(run_dir: Path, pins: Sequence[RvSnapshotPin]) -> None:
     """Verify retained file bytes without opening the market store."""
+    _refuse_symlink_ancestors(run_dir / "inputs", "inputs")
     for pin in pins:
         if pin.gap is not None:
             continue
@@ -237,3 +275,10 @@ def verify_pinned_rv_snapshots(run_dir: Path, pins: Sequence[RvSnapshotPin]) -> 
             raise ValueError("rv_snapshot: pinned artifact is missing or unreadable") from error
         if hashlib.sha256(raw).hexdigest() != pin.content_sha256:
             raise ValueError("rv_snapshot: pinned artifact SHA-256 changed")
+        body = json_object(raw, "rv_snapshot: artifact")
+        if (
+            body.get("requestedAsOf") != pin.requested_as_of
+            or body.get("selectedSnapshotDate") != pin.selected_snapshot_date
+            or body.get("maxQuoteDate") != pin.max_quote_date
+        ):
+            raise ValueError("rv_snapshot: manifest metadata mismatches artifact")
