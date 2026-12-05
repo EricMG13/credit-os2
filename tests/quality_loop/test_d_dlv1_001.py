@@ -271,3 +271,113 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
     written_rows = {r["Row"] for r in sources if r["Block"] == "Debt instruments"}
     assert {"Term Loan B (see p. 4) / BL1111111", "Term Loan B / BL2222222"} <= written_rows
     assert any(r["Handoff text"] == "First lien / BL9999999" for r in sources)
+
+
+def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: Path) -> None:
+    """M1 + L1: a synthesized `row_suffix` containing kept words and a citation strips the
+    citation without breaking closing Bloomberg code removal, and `_debt_caption` avoids
+    colliding with a non-money column sharing `<column> (<unit>)`."""
+    base = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    anchor = (
+        "| Closing Cash | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 55 |"
+    )
+    assert anchor in base
+    t44_add = (
+        f"{anchor}\n"
+        "| Tranche X / BL4444444 | 100 | 90 | USD millions | Reported | doc, p1 |\n"
+        "| Tranche X / BL4444444 | USD (p. 4) | 200 | EUR thousands | Reported | doc, p2 |\n"
+        "| Tranche X (see p. 5) / BL8888888 | 300 | 310 | USD millions | Reported | doc, p3 |\n"
+        "| Tranche X (see p. 5) / BL8888888 | USD (p. 6) | 400 | EUR thousands | Reported"
+        " | doc, p4 |\n"
+    )
+    raw = base.replace(anchor, t44_add, 1).split("### T4.18", 1)[0]
+    raw += (
+        "\n### T4.14 Period Register\n\n"
+        "| period_id | fiscal_year | period_type | start_date | end_date |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| fy24 | 2024 | FY | 2024-01-01 | 2024-12-31 |\n"
+        "\n### T4.18 Debt Facilities\n\n"
+        "All monetary entries in this table are GBP millions.\n\n"
+        "| facility_id | facility_name | period_id | principal"
+        " | Commitment (20261204-120000-01) | Commitment (GBP millions) | Coupon (p. 4) |\n"
+        "| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| f1 | Term Loan Z / BL5555555 | fy24 | 100 | 50 | note | 5% |\n"
+        "| f1 | Term Loan Z / BL5555555 | fy24 | | | | 6% |\n"
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(raw, encoding="utf-8")
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
+    built = cs.build_case(tmp_path / "ws", case)
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+
+    rows = iter(book["Sources"].values)
+    header = next(rows)
+    sources = [dict(zip(header, row, strict=True)) for row in rows]
+
+    model_strings = [
+        cell.value
+        for row in book["Model"].iter_rows()
+        for cell in row
+        if isinstance(cell.value, str)
+    ]
+    leaked_tokens = (
+        "BL4444444",
+        "BL5555555",
+        "BL8888888",
+        "p. 4",
+        "p. 5",
+        "p. 6",
+        "20261204-120000-01",
+    )
+    for leaked in leaked_tokens:
+        assert not [v for v in model_strings if leaked in v], (leaked, model_strings)
+
+    src_rows = {
+        r["Row"]: book["Model"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Model"
+        and r["Block"] == "Source financials"
+        and r["Column"] == "Row label"
+        and r["Row"].startswith("Tranche X")
+    }
+    assert src_rows == {
+        "Tranche X / BL4444444": "Tranche X",
+        "Tranche X / BL4444444 (USD (p. 4))": "Tranche X (USD)",
+        "Tranche X / BL4444444 (200)": "Tranche X (200)",
+        "Tranche X / BL4444444 (EUR thousands)": "Tranche X (EUR thousands)",
+        "Tranche X (see p. 5) / BL8888888": "Tranche X (2)",
+        "Tranche X (see p. 5) / BL8888888 (USD (p. 6))": "Tranche X (2) (USD)",
+        "Tranche X (see p. 5) / BL8888888 (400)": "Tranche X (400)",
+        "Tranche X (see p. 5) / BL8888888 (EUR thousands)": "Tranche X (2) (EUR thousands)",
+    }
+
+    debt_rows = {
+        r["Row"]: book["Model"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Model"
+        and r["Block"] == "Debt instruments"
+        and r["Column"] == "Row label"
+        and r["Row"].startswith("Term Loan Z")
+    }
+    assert debt_rows == {
+        "Term Loan Z / BL5555555": "Term Loan Z",
+        "Term Loan Z / BL5555555 (second FY2024 / Coupon (p. 4) value)": (
+            "Term Loan Z (second FY2024 / Coupon value)"
+        ),
+    }
+
+    # L1: Commitment (20261204-120000-01) with unit does not collide with non-money
+    # "Commitment (GBP millions)" on Model!Debt instruments.
+    debt_headers = {
+        r["Column"]: book["Model"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Model"
+        and r["Block"] == "Debt instruments"
+        and str(r["Row"]).startswith("(header")
+    }
+    literal_header = "FY2024 / Commitment (GBP millions)"
+    assert debt_headers[literal_header] == literal_header
+    commit_header = debt_headers["FY2024 / Commitment (20261204-120000-01)"]
+    assert commit_header != literal_header
+    assert "GBP millions" in commit_header

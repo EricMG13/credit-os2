@@ -349,6 +349,25 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
     return spec.text
 
 
+def _split_label(text: str, suffix: str) -> tuple[str, str]:
+    """Separate a synthesized `suffix` from the row's base name when `text` ends with it."""
+    if suffix and text.endswith(suffix):
+        return text[: -len(suffix)], suffix
+    return text, ""
+
+
+def _clean_suffix(suffix: str, names: Mapping[str, str]) -> str:
+    """Clean source references inside a synthesized `row_suffix` while preserving its outer
+    framing (such as ` (USD)` or ` (second ... value)`). Empty when only references remain."""
+    if not suffix:
+        return ""
+    if suffix.startswith(" (") and snap._balanced_brackets(suffix)[-1:] == [(1, len(suffix))]:
+        inner = snap.label_text(suffix[2:-1], names)
+        return f" ({inner})" if inner else ""
+    cleaned = snap.label_text(suffix.lstrip(), names)
+    return f"{' ' if suffix[0].isspace() else ''}{cleaned}" if cleaned else ""
+
+
 def _with_copy_number(text: str, number: int, suffix: str = "") -> str:
     """Append ` ({number})` before `suffix` and before any closing Bloomberg code so `Book.drawn`
     still strips the closing code and keeps the copy number."""
@@ -434,15 +453,20 @@ class _Page:
         )
         return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
 
+    def _clean_caption(self, axis: str, text: str, raw_suffix: str) -> tuple[str, str, str]:
+        raw_base, used_suffix = _split_label(text, raw_suffix)
+        clean_base = snap.label_text(raw_base, self.names)
+        drawn_suffix = _clean_suffix(used_suffix, self.names)
+        base = clean_base or f"Unnamed {axis}, name on Sources"
+        return f"{base}{drawn_suffix}", raw_base, drawn_suffix
+
     def _drawn_label(
-        self, caption: str, axis: str, raw: str, provenance: tuple[str | None, str | None, str]
+        self, caption: str, axis: str, provenance: tuple[str | None, str | None, str]
     ) -> str:
         source, written, suffix = provenance
         if axis == "row":
-            base = raw[: -len(suffix)] if suffix and raw.endswith(suffix) else raw
-            raw_written = written or (base if caption != raw else None)
-            return self.book.names.label(caption, source, raw_written, suffix=suffix)
-        return self.book.names.label(caption, source, written or (raw if caption != raw else None))
+            return self.book.names.label(caption, source, written, suffix=suffix)
+        return self.book.names.label(caption, source, written)
 
     def _block_captions(self, block: str, axis: str) -> tuple[dict[str, str], set[str]]:
         if (block, axis) not in self.captions:
@@ -468,8 +492,13 @@ class _Page:
                     meta[key] = (module, cell_written, cell.row_suffix or (prev[2] if prev else ""))
                 else:
                     meta.setdefault(key, (None, None, ""))
-            shown = {name: name for name in meta if snap.label_text(name, self.names) == name}
-            taken = {self._drawn_label(name, axis, name, meta[name]) for name in shown}
+            shown: dict[str, str] = {}
+            taken: set[str] = set()
+            for name, (source, cell_written, raw_suffix) in meta.items():
+                clean, _, drawn_suffix = self._clean_caption(axis, name, raw_suffix)
+                if clean == name:
+                    shown[name] = name
+                    taken.add(self._drawn_label(name, axis, (source, cell_written, drawn_suffix)))
             self.captions[block, axis] = shown
             self.taken_captions[block, axis] = taken
         return self.captions[block, axis], self.taken_captions[block, axis]
@@ -488,15 +517,15 @@ class _Page:
             return text
         shown, taken = self._block_captions(block, axis)
         if text not in shown:
-            stripped = snap.label_text(text, self.names)
-            base = stripped or f"Unnamed {axis}, name on Sources"
-            suffix = provenance[2] if stripped else ""
+            base, raw_base, drawn_suffix = self._clean_caption(axis, text, provenance[2])
+            raw_written = provenance[1] or (raw_base if base != text else None)
+            drawn_prov = (provenance[0], raw_written, drawn_suffix)
             caption, number = base, 1
-            drawn = self._drawn_label(caption, axis, text, provenance)
+            drawn = self._drawn_label(caption, axis, drawn_prov)
             while drawn in taken:
                 number += 1
-                caption = _with_copy_number(base, number, suffix)
-                drawn = self._drawn_label(caption, axis, text, provenance)
+                caption = _with_copy_number(base, number, drawn_suffix)
+                drawn = self._drawn_label(caption, axis, drawn_prov)
             shown[text] = caption
             taken.add(drawn)
         return shown[text]
@@ -822,15 +851,20 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
         if part.labelled:
             block = _block_of(part)
             provenance = _row_provenance(page, label, cells)
-            source, written, suffix = provenance
+            source, written, raw_suffix = provenance
             caption = (
                 EQUITY_CAPTIONS.get(label, label)
                 if block == fx.EQUITY
                 else fx.RULE_CAPTIONS.get((block, label))
                 or page.heading(block, "row", label, provenance)
             )
+            base, used_suffix = _split_label(label, raw_suffix)
+            drawn_suffix = (
+                _clean_suffix(used_suffix, page.names)
+                if page.layout.sheet == MODEL
+                else used_suffix
+            )
             if written is None and caption != label:
-                base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
                 written = base
             spec = _Put(
                 block,
@@ -841,7 +875,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 LABEL,
                 source=source,
                 written=written,
-                suffix=suffix,
+                suffix=drawn_suffix,
             )
             page.put(row, col, spans[0], _with_row_unit(page, spec))
             col, offset = col + spans[0], 1
@@ -1246,7 +1280,17 @@ def _debt_caption(page: _Page, block: str, column: str) -> str:
     """The heading for `column`: stripped of source references and with its debt money unit."""
     shown = page.heading(block, "column", column)
     unit = page.book.debt_units.get((block, column))
-    return shown if unit is None else f"{shown} ({unit})"
+    if unit is None:
+        return shown
+    candidate = f"{shown} ({unit})"
+    if page.layout.sheet == MODEL:
+        _, taken = page._block_captions(block, "column")
+        number = 1
+        while candidate in taken:
+            number += 1
+            candidate = f"{_with_copy_number(shown, number)} ({unit})"
+        taken.add(candidate)
+    return candidate
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
