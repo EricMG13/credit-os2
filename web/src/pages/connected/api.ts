@@ -503,6 +503,8 @@ export type PublicFilings = {
   later: number;
   /** Filings by the as-of date beyond the rows listed. */
   more: number;
+  /** Suggested filings listed although older than the newest rows; absent when there are none. */
+  kept_older?: number;
   rows: PublicFiling[];
 };
 export type PublicDocument = {

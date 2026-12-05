@@ -17,6 +17,7 @@ import {
 import { DIRECTION_RULES } from "../directionRule";
 import { changeText, tone } from "../signal";
 import {
+  compare,
   dec,
   sum,
   marketGroup,
@@ -1144,10 +1145,23 @@ export function peerWhy(
   return statesNet ? "closest net leverage" : "same period group";
 }
 
-/** The unit an issuer's net leverage is written in for the group; "" where it has no stated figure. */
+/**
+ * The unit an issuer's net leverage is written in for the group. Only facts that state a figure (as
+ * `cellOf` reads one) count, so words beside a figure do not hide its unit; "" where none states one,
+ * or the figures differ in value or in unit.
+ */
 export const netLeverageUnit = (rows: readonly Row[], issuer: string): string => {
   const row = rows.find((item) => item.issuer.key === issuer);
-  return (row && cellOf(row, F_NET, "net leverage")?.unit) || "";
+  const stated = (row?.facts.get(F_NET) ?? []).flatMap((fact) => {
+    const value = fact.gap || fact.at === null ? null : dec(fact.text);
+    return value === null ? [] : [{ value, unit: fact.unit ?? "" }];
+  });
+  const [first] = stated;
+  if (!first) return "";
+  const one = stated.every(
+    (item) => item.unit === first.unit && compare(item.value, first.value) === 0,
+  );
+  return one ? first.unit : "";
 };
 
 /** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */

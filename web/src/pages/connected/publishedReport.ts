@@ -1,3 +1,4 @@
+import type { DeskBands } from "@/utils/creditColour";
 import type { NumberContext } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
@@ -336,6 +337,8 @@ export type Snapshot = {
   };
   chips: Record<string, Chip[]>;
   preview?: { reason: string };
+  /** The temperature bands an admin changed; absent where the defaults stand. */
+  creditBands?: DeskBands;
 };
 
 export type LibraryIndex = {

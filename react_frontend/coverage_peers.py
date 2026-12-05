@@ -8,10 +8,11 @@ smallest absolute difference of net leverage, then name. Fewer than three says s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from react_frontend import coverage_typed
+from react_frontend.screens import _number as written_figure
 
 COUNT = 3
 NET_LEVERAGE = coverage_typed.field_id("CP-1", "net leverage")
@@ -69,25 +70,22 @@ def named_peers(sections: Sequence[Mapping[str, Any]]) -> list[str]:
     return []
 
 
-def _leverage(text: str) -> Decimal | None:
-    try:
-        value = Decimal(text.replace(",", ""))
-    except InvalidOperation:
-        return None
-    return value if value.is_finite() else None
-
-
 def _stated(facts: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], tuple[Decimal, str]]:
-    """(group, issuer) -> the stated net leverage as a number and as written."""
-    found: dict[tuple[str, str], tuple[Decimal, str]] = {}
+    """(group, issuer) -> the one stated net leverage as a number and as written. Text that is no
+    number is left out first; two different figures, or none, is no figure (the rule and the number
+    reader of `react_frontend.screens`)."""
+    written: dict[tuple[str, str], dict[str, Decimal]] = {}
     for fact in facts:
         if fact.get("field") != NET_LEVERAGE or fact.get("gap") or fact.get("row") is not None:
             continue
-        group = fact.get("group")
-        value = _leverage(str(fact.get("text", "")))
+        group, value = fact.get("group"), written_figure(fact.get("text"))
         if group and value is not None:
-            found.setdefault((group, fact["issuer"]), (value, fact["text"]))
-    return found
+            written.setdefault((group, fact["issuer"]), {})[fact["text"]] = value
+    return {
+        key: (next(iter(texts.values())), min(texts))
+        for key, texts in written.items()
+        if len(set(texts.values())) == 1
+    }
 
 
 def _fill(
