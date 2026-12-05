@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { containsReference, type Table } from "../publishedReport";
-import { tableWithCellWords } from "./moduleRecordsModel";
+import { proseWithoutMachinery, tableWithCellWords } from "./moduleRecordsModel";
 
 const one = (cell: string): Table => ({
   type: "table",
@@ -92,11 +92,21 @@ describe("D-WRP2-108: a cited register code leaves a cell, its figures kept", ()
     ["1,871 (restated, per T4.18)", "1,871 (restated)"],
     ["Term loan (restated; T4.18)", "Term loan (restated)"],
     ["Term loan (restated (T4.18))", "Term loan (restated)"],
+    ["Term loan; per T4.18, restated", "Term loan; restated"],
+    ["Term loan: per T4.18, restated", "Term loan: restated"],
+    ["Term loan - per T4.18, restated", "Term loan - restated"],
+    ["Term loan; per T4.18, per T5.2, restated", "Term loan; restated"],
     ["(see T4.18)", "(see T4.18)"],
     // Nothing but the code and the reference: the cell stays a reference, drawn "In Evidence".
     ["(T4.18, filing.pdf p. 3)", "(T4.18, filing.pdf p. 3)"],
     ["(see T4.18, filing.pdf p. 3)", "(see T4.18, filing.pdf p. 3)"],
   ])("%s", (cell, expected) => {
     expect(drawn(cell)).toBe(expected);
+  });
+
+  it("drops a dangling comma after a semicolon opener in prose", () => {
+    expect(proseWithoutMachinery("Leverage; per T4.18, restated figure.")).toBe(
+      "Leverage; restated figure.",
+    );
   });
 });

@@ -217,7 +217,7 @@ const CITATION = new RegExp(
  * a space or a second mark after punctuation, a stray possessive, or a sentence that opens on
  * punctuation. */
 const UNCLEAN =
-  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\(\s*[,;:.]|\(\s*(?:and|or|but|so|is|are|was|were|has|have|had|which|that)\b|\s[,;:.!?]|[,;:]\s*[.;:!?)]|(?:^|\s)['\u2019]|^[,;:.]/gi;
+  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\(\s*[,;:.]|\(\s*(?:and|or|but|so|is|are|was|were|has|have|had|which|that)\b|\s[,;:.!?]|[,;:]\s*[.,;:!?)]|[\u2013\u2014-]\s*,|(?:^|\s)['\u2019]|^[,;:.]/gi;
 /** Whether the cut added a mark of a broken sentence the module's own text did not have. */
 const brokenBy = (cut: string, text: string) =>
   [...cut.matchAll(UNCLEAN)].length > [...text.matchAll(UNCLEAN)].length;
@@ -257,16 +257,28 @@ function stripBracketsWithCodes(text: string, initialLocated = 0) {
 
 function withoutInlineCodes(text: string, initialLocated = 0) {
   let located = initialLocated;
-  const codeless = text
-    .replace(
-      CITATION,
-      (match: string, lead: string | undefined, trail: string | undefined, offset: number) => {
-        if (IN_OR_FROM.test(match)) located += 1;
-        if (lead || !trail) return "";
-        return offset > 0 && OPENER_BEFORE.test(text.slice(0, offset)) ? "" : ",";
-      },
-    )
-    .replace(LABEL_CODE, "");
+  let codeless = "";
+  let cursor = 0;
+  const pattern = new RegExp(CITATION);
+  for (let hit = pattern.exec(text); hit !== null; hit = pattern.exec(text)) {
+    const [match = "", lead, trail] = hit;
+    const offset = hit.index;
+    if (IN_OR_FROM.test(match)) located += 1;
+    codeless += text.slice(cursor, offset);
+    let end = offset + match.length;
+    const afterOpener = OPENER_BEFORE.test(codeless);
+    if (!lead && !trail && afterOpener) {
+      const comma = /^\s*,/.exec(text.slice(end));
+      if (comma) end += comma[0].length;
+    }
+    const replacement = lead || !trail || afterOpener ? "" : ",";
+    const spacing =
+      replacement === "" && /^\s/.test(match) && /^[^\s.,;:!?)]/.test(text.slice(end)) ? " " : "";
+    codeless += replacement + spacing;
+    cursor = end;
+    pattern.lastIndex = end;
+  }
+  codeless = (codeless + text.slice(cursor)).replace(LABEL_CODE, "");
   return located > 1 || holdsCode(codeless) ? null : codeless;
 }
 
