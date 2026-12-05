@@ -349,6 +349,37 @@ def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | N
     return spec.text
 
 
+def _split_label(text: str, suffix: str) -> tuple[str, str]:
+    """Separate a synthesized `suffix` from the row's base name when `text` ends with it."""
+    if suffix and text.endswith(suffix):
+        return text[: -len(suffix)], suffix
+    return text, ""
+
+
+def _clean_suffix(suffix: str, names: Mapping[str, str]) -> str:
+    """Clean source references inside a synthesized `row_suffix` while preserving its outer
+    framing (such as ` (USD)` or ` (second ... value)`). Empty when only references remain."""
+    if not suffix:
+        return ""
+    if suffix.startswith(" (") and snap._balanced_brackets(suffix)[-1:] == [(1, len(suffix))]:
+        inner = snap.label_text(suffix[2:-1], names)
+        return f" ({inner})" if inner else ""
+    cleaned = snap.label_text(suffix.lstrip(), names)
+    return f"{' ' if suffix[0].isspace() else ''}{cleaned}" if cleaned else ""
+
+
+def _with_copy_number(text: str, number: int, suffix: str = "") -> str:
+    """Append ` ({number})` before `suffix` and before any closing Bloomberg code so `Book.drawn`
+    still strips the closing code and keeps the copy number."""
+    if suffix and text.endswith(suffix):
+        return f"{_with_copy_number(text[: -len(suffix)], number)}{suffix}"
+    found = dn._closing(text)
+    if found is None:
+        return f"{text} ({number})"
+    base = found[0]
+    return f"{base} ({number}){text[len(base) :]}"
+
+
 class _Page:
     """One sheet being written: the cells, their heights, and the Sources rows they add."""
 
@@ -358,6 +389,9 @@ class _Page:
         self.book, self.ws, self.layout = book, ws, layout
         self.model_axis = axis
         self.headers: Counter[str] = Counter()
+        self.names = chips.module_names(book.snapshot.pathway)
+        self.captions: dict[tuple[str, str], dict[str, str]] = {}  # (block, axis) -> shown names
+        self.taken_captions: dict[tuple[str, str], set[str]] = {}  # (block, axis) -> drawn names
         self.rounded: list[tuple[Any, tuple[str, str]]] = []  # rounded cells, formatted by settle
         self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
 
@@ -418,6 +452,83 @@ class _Page:
             if (c.row, c.column) == (spec.item.row, spec.column)
         )
         return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
+
+    def _clean_caption(self, axis: str, text: str, raw_suffix: str) -> tuple[str, str, str]:
+        raw_base, used_suffix = _split_label(text, raw_suffix)
+        clean_base = snap.label_text(raw_base, self.names)
+        drawn_suffix = _clean_suffix(used_suffix, self.names)
+        base = clean_base or f"Unnamed {axis}, name on Sources"
+        return f"{base}{drawn_suffix}", raw_base, drawn_suffix
+
+    def _drawn_label(
+        self, caption: str, axis: str, provenance: tuple[str | None, str | None, str]
+    ) -> str:
+        source, written, suffix = provenance
+        if axis == "row":
+            return self.book.names.label(caption, source, written, suffix=suffix)
+        return self.book.names.label(caption, source, written)
+
+    def _block_captions(self, block: str, axis: str) -> tuple[dict[str, str], set[str]]:
+        if (block, axis) not in self.captions:
+            handoffs = self.book.snapshot.handoff_names
+            meta: dict[str, tuple[str | None, str | None, str]] = {}
+            for cell in self.book.plan.found[MODEL, block].cells:
+                key = getattr(cell, axis)
+                prev = meta.get(key)
+                if axis == "row":
+                    module = (
+                        cell.module
+                        if cell.module in handoffs
+                        else (prev[0] if prev else cell.module)
+                    )
+                    base = _base_row(cell)
+                    cell_written = (
+                        cell.written
+                        if cell.kind == snap.COPIED
+                        and cell.written is not None
+                        and cell.text == base
+                        else (prev[1] if prev else None)
+                    )
+                    meta[key] = (module, cell_written, cell.row_suffix or (prev[2] if prev else ""))
+                else:
+                    meta.setdefault(key, (None, None, ""))
+            shown: dict[str, str] = {}
+            taken: set[str] = set()
+            for name, (source, cell_written, raw_suffix) in meta.items():
+                clean, _, drawn_suffix = self._clean_caption(axis, name, raw_suffix)
+                if clean == name:
+                    shown[name] = name
+                    taken.add(self._drawn_label(name, axis, (source, cell_written, drawn_suffix)))
+            self.captions[block, axis] = shown
+            self.taken_captions[block, axis] = taken
+        return self.captions[block, axis], self.taken_captions[block, axis]
+
+    def heading(
+        self,
+        block: str,
+        axis: str,
+        text: str,
+        provenance: tuple[str | None, str | None, str] = (None, None, ""),
+    ) -> str:
+        """A row name or column heading (`axis`) as shown. Model's are module text the writer
+        copies: drawn without source references, and no two drawn names of a block alike (a later
+        one is numbered). The Sources row keeps the name as written."""
+        if self.layout.sheet != MODEL:
+            return text
+        shown, taken = self._block_captions(block, axis)
+        if text not in shown:
+            base, raw_base, drawn_suffix = self._clean_caption(axis, text, provenance[2])
+            raw_written = provenance[1] or (raw_base if base != text else None)
+            drawn_prov = (provenance[0], raw_written, drawn_suffix)
+            caption, number = base, 1
+            drawn = self._drawn_label(caption, axis, drawn_prov)
+            while drawn in taken:
+                number += 1
+                caption = _with_copy_number(base, number, drawn_suffix)
+                drawn = self._drawn_label(caption, axis, drawn_prov)
+            shown[text] = caption
+            taken.add(drawn)
+        return shown[text]
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
@@ -739,12 +850,22 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
         col, offset = frame.left, 0
         if part.labelled:
             block = _block_of(part)
+            provenance = _row_provenance(page, label, cells)
+            source, written, raw_suffix = provenance
             caption = (
                 EQUITY_CAPTIONS.get(label, label)
                 if block == fx.EQUITY
-                else fx.RULE_CAPTIONS.get((block, label), label)
+                else fx.RULE_CAPTIONS.get((block, label))
+                or page.heading(block, "row", label, provenance)
             )
-            source, written, suffix = _row_provenance(page, label, cells)
+            base, used_suffix = _split_label(label, raw_suffix)
+            drawn_suffix = (
+                _clean_suffix(used_suffix, page.names)
+                if page.layout.sheet == MODEL
+                else used_suffix
+            )
+            if written is None and caption != label:
+                written = base
             spec = _Put(
                 block,
                 label,
@@ -754,7 +875,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 LABEL,
                 source=source,
                 written=written,
-                suffix=suffix,
+                suffix=drawn_suffix,
             )
             page.put(row, col, spans[0], _with_row_unit(page, spec))
             col, offset = col + spans[0], 1
@@ -968,12 +1089,12 @@ _NOT_MONEY = re.compile(
 )
 
 
-def _debt_captions(
+def _debt_units(
     snapshot: snap.Snapshot,
     found_blocks: Mapping[tuple[str, str], snap.Block],
     axis: _ModelAxis,
 ) -> dict[tuple[str, str], str]:
-    """The debt money headings that carry a written unit, `<column> (<unit>)`, by (block, column).
+    """The debt money headings' written unit (`<unit>`), by `(block, raw_column)`.
     Capital structure takes it only from the handoff the run pinned."""
     raw = snapshot.model_handoffs.get("CP-1")
     if raw is None:
@@ -994,7 +1115,7 @@ def _debt_captions(
     if block is not None:
         found = _debt_column_units(block.cells, rows, declared, axis)
         units.update({(DEBT_FACILITIES, column): unit for column, unit in found.items()})
-    return {key: f"{key[1]} ({unit})" for key, unit in units.items()}
+    return units
 
 
 @dataclass(frozen=True)
@@ -1156,8 +1277,20 @@ def _in_row_currency(
 
 
 def _debt_caption(page: _Page, block: str, column: str) -> str:
-    """The heading for `column`: a debt money column with its unit."""
-    return page.book.debt_captions.get((block, column), column)
+    """The heading for `column`: stripped of source references and with its debt money unit."""
+    shown = page.heading(block, "column", column)
+    unit = page.book.debt_units.get((block, column))
+    if unit is None:
+        return shown
+    candidate = f"{shown} ({unit})"
+    if page.layout.sheet == MODEL:
+        _, taken = page._block_captions(block, "column")
+        number = 1
+        while candidate in taken:
+            number += 1
+            candidate = f"{_with_copy_number(shown, number)} ({unit})"
+        taken.add(candidate)
+    return candidate
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
@@ -1223,10 +1356,28 @@ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
     assumptions = _model_assumptions(snapshot)
     if assumptions is not None:
         found[MODEL, ASSUMPTIONS] = assumptions
+    names = chips.module_names(snapshot.pathway)
     for key, block in tuple(found.items()):
         if key[0] == MODEL:
-            found[key] = _clean(replace(snapshot, blocks=(block,))).blocks[0]
+            cleaned = _clean(replace(snapshot, blocks=(block,))).blocks[0]
+            cells = tuple(_reader_cell(cell, names) for cell in cleaned.cells)
+            found[key] = replace(cleaned, cells=cells)
     return found
+
+
+def _reader_cell(item: snap.SnapshotCell, names: Mapping[str, str]) -> snap.SnapshotCell:
+    """A copied cell the writer built from a handoff or model output, drawn as `_Maker.copied`
+    draws a gathered one: without source references or module codes, the exact text on Sources.
+    `Amount basis` is a column heading drawn as a LABEL cell, so it follows `label_text`."""
+    if item.kind == LABEL and item.column == "Amount basis":
+        shown = snap.label_text(item.text, names) or snap.SOURCE_REFERENCE
+        return item if shown == item.text else replace(item, text=shown, written=item.text)
+    if item.kind != snap.COPIED:
+        return item
+    shown = snap.drawn_text(item.text, names)
+    if shown == item.text:
+        return item
+    return replace(item, kind=snap.COMPUTED, text=shown, written=item.text)
 
 
 def _model_period_key(label: str) -> tuple[int, ...] | None:
@@ -2986,13 +3137,10 @@ def _model_assumptions(snapshot: snap.Snapshot) -> snap.Block | None:
     _append_driver_assumptions(cells, units_added, base_scope)
     _append_downside_assumptions(cells, units_added, forecast, outputs, base_scope)
     _append_facility_assumptions(cells, forecast)
-    names = chips.module_names(snapshot.pathway)
-    _append_forecast_limits(cells, forecast, names)
+    _append_forecast_limits(cells, forecast)
     history = calculation.get("history")
     if isinstance(history, dict):
-        _append_scope_limits(
-            cells, history.get("limits"), "History scope", "calculation.json", names
-        )
+        _append_scope_limits(cells, history.get("limits"), "History scope", "calculation.json")
     _append_downside_shock(cells, forecast)
     if not cells:
         return None
@@ -3059,35 +3207,29 @@ def _append_downside_shock(cells: list[snap.SnapshotCell], forecast: dict[str, A
                 )
 
 
-def _append_forecast_limits(
-    cells: list[snap.SnapshotCell], forecast: dict[str, Any], names: Mapping[str, str]
-) -> None:
+def _append_forecast_limits(cells: list[snap.SnapshotCell], forecast: dict[str, Any]) -> None:
     _append_scope_limits(
-        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json", names
+        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json"
     )
 
 
 def _append_scope_limits(
-    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str, names: Mapping[str, str]
+    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str
 ) -> None:
-    """The scope limits a model file states, a module code drawn as the module's name (the cell is
-    then computed and `written` keeps the exact text for Sources, as `_Maker.copied` does)."""
+    """The scope limits a model file states; `_blocks`'s `_reader_cell` applies the reader rule."""
     if isinstance(limits, list) and len(limits) <= 100:
         for index, limitation in enumerate(limits, start=1):
             if isinstance(limitation, str) and limitation.strip():
-                shown = snap.drawn_text(limitation, names)
-                changed = shown != limitation
                 cells.append(
                     snap.SnapshotCell(
                         MODEL,
                         ASSUMPTIONS,
                         f"{label} limit {index}",
                         label,
-                        snap.COMPUTED if changed else snap.COPIED,
-                        shown,
+                        snap.COPIED,
+                        limitation,
                         "Model output",
                         source,
-                        written=limitation if changed else None,
                     )
                 )
 
@@ -3394,7 +3536,7 @@ class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
         self.measure_captions = _measure_captions(snapshot)
-        self.debt_captions: dict[tuple[str, str], str] = {}
+        self.debt_units: dict[tuple[str, str], str] = {}
         self.sources: list[tuple[str, str, _Put]] = []
         self.bases: list[snap.SnapshotCell] = []
         self.writtens: list[snap.SnapshotCell] = []
@@ -3432,7 +3574,7 @@ class _Book:
         self.names = _drawn_names(self.snapshot, self.plan.found.values())
         self._link_financials_to_model()
         axis = _model_periods(self.plan.found)
-        self.debt_captions = _debt_captions(self.snapshot, self.plan.found, axis)
+        self.debt_units = _debt_units(self.snapshot, self.plan.found, axis)
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()
