@@ -1,24 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import type { PublishedRun, Section, Snapshot } from "../publishedReport";
-import { reportExports, type ExportId } from "./reportExport";
+import type { Section } from "../publishedReport";
+import { context, date, open, publication, text } from "./purposeReport.fixture";
 
-const folder = "verified-fixture";
-const date = "2025-11-30";
 const NOT_SHOWN = "1 passage in this section is not shown in this report.";
-
-function text(heading: string, value: string, line: number): Section {
-  return {
-    heading,
-    level: 3,
-    line: line - 1,
-    blocks: [{ type: "text", line, end: line, text: value }],
-  };
-}
-
-function context(heading: string): Section {
-  return { level: 2, heading, line: 3, blocks: [] };
-}
 
 function memo(rows: string[][]): Section {
   return {
@@ -36,51 +21,11 @@ function memo(rows: string[][]): Section {
   };
 }
 
-function publication(pathway: string) {
-  const run: PublishedRun = {
-    issuer: "Example Issuer",
-    pathway,
-    folder,
-    asOf: date,
-    period: "",
-    title: "",
-    publicationVerified: true,
-    assessmentScope: "unverified",
-    methodChanges: ["Earlier methods"],
-    modules: {},
-    evidence: {
-      sources: [],
-      unused: [],
-      unrecorded: [],
-      noSourcesModules: [],
-      handoffs: [],
-      zip: null,
-      downloads: [],
-      record: { hashes: [], instructions: [], calls: [], cap: null },
-    },
-  };
-  const snapshot: Snapshot = {
-    reportFolder: folder,
-    catalogue: { real: [] },
-    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
-    chips: {},
-  };
-  function add(module: string, sections: Section[]) {
-    const id = `${folder}/${module}-selected.md`;
-    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
-      .toString(16)
-      .padStart(64, "a");
-    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
-    snapshot.workspace.handoffs[sha256] = sections;
-    run.modules[module] = { outputs: [id], default: id };
-  }
-  return { snapshot, add };
-}
-
-function open(snapshot: Snapshot, id: ExportId) {
-  const report = reportExports(snapshot, folder, "live").resolve(id);
-  if (report.state !== "ready") throw new Error(report.reason);
-  return render(report.document.content);
+function earlier(pathway: string) {
+  const built = publication(pathway);
+  built.run.assessmentScope = "unverified";
+  built.run.methodChanges = ["Earlier methods"];
+  return built;
 }
 
 afterEach(cleanup);
@@ -93,7 +38,7 @@ const DIRTY =
   "If both equivalents are dirty, July's extra yield is18.522010bp and simple residual difference16.472695bp; rounding alone leaves that yield ordering positive. That is the strongest compensation countercase for July, but neither price basis nor executable depth is established.";
 
 function relativeValue(clean: string, dirty: string, more: Section[] = []) {
-  const { snapshot, add } = publication("relative_value");
+  const { snapshot, add } = earlier("relative_value");
   add("CP-3", [
     context("Findings"),
     text("Security-selection view", clean, 10),
@@ -199,7 +144,7 @@ function portfolio(parts: {
   rows?: string[][];
   position?: Section[];
 }) {
-  const { snapshot, add } = publication("portfolio_decision");
+  const { snapshot, add } = earlier("portfolio_decision");
   add("CP-6", [
     context("Findings"),
     text("Final Sizing Posture", parts.posture ?? POSTURE, 10),

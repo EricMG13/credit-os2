@@ -307,7 +307,7 @@ def _form(db: sqlite3.Connection, owner: str | None, *, issuers: bool) -> Json:
     them only when the snapshot delivers issuers)."""
     covers = digests.cover_options(db, owner, issuers=issuers)
     return {
-        "name": "New digest",
+        "name": "",
         "covers": covers[0],
         "coversOptions": covers,
         "schedule": digests.DEFAULT_SCHEDULE,

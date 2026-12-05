@@ -72,9 +72,9 @@ describe("Topics (frame 4)", () => {
 });
 
 describe("Digests (frame 5)", () => {
-  it("draws the form as the frame does: the digest's name as the heading, then its fields", () => {
+  it("draws the form as the frame does: the heading is Digests, then its fields", () => {
     show("/signal/main/settings/digests");
-    expect(page().getByRole("heading", { level: 2, name: "Weekly brief" })).toBeTruthy();
+    expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
     expect(
       page().getByText(
         "A digest is written by a model from the stories it covers, on its schedule.",
@@ -84,7 +84,9 @@ describe("Digests (frame 5)", () => {
     expect(page().getByRole("button", { name: /Covers/ }).textContent).toContain(
       "Group: Leveraged credit",
     );
-    expect(page().getByText("A group's topics, or a single topic.")).toBeTruthy();
+    expect(
+      page().getByText("All stories, a group's topics, a single topic, or an issuer."),
+    ).toBeTruthy();
     expect(page().getByRole("button", { name: /Schedule/ }).textContent).toContain(
       "Weekly, Friday 07:00",
     );
@@ -120,8 +122,8 @@ describe("Digests (frame 5)", () => {
     expect(page().getByRole("button", { name: /Schedule/ }).textContent).toContain("Daily, 07:00");
     expect(page().getByRole("button", { name: /Length/ }).textContent).toContain("Up to 8 points");
     expect(page().getByRole("button", { name: /Covers/ }).textContent).toContain("Topic: Shipping");
-    // The heading is the delivered name: editing the field does not rename the saved digest.
-    expect(page().getByRole("heading", { level: 2, name: "Weekly brief" })).toBeTruthy();
+    // The heading stays "Digests" while the name field is edited.
+    expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
   }, 20000);
 
   it("draws Run once now and Save digest disabled, each tied to its reason in view", () => {

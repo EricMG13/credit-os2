@@ -2756,3 +2756,18 @@ def test_h02_run_live_handoffs_completes_without_self_deadlock(tmp_path, monkeyp
         )
     )
     assert receipt.is_file() and progress(read_events(run_dir / EVENTS)).delivered
+
+
+def test_a_whole_event_missing_only_its_newline_is_kept_when_appended_to(tmp_path: Path) -> None:
+    (tmp_path / EVENTS).write_bytes(b'{"event": "first"}')
+    append_event(tmp_path, "second")
+    assert [e["event"] for e in read_events(tmp_path / EVENTS)] == ["first", "second"]
+
+
+def test_a_torn_only_line_is_cut_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / EVENTS).write_bytes(b'{"event": "fi')
+    append_event(tmp_path, "second")
+    assert [e["event"] for e in read_events(tmp_path / EVENTS)] == ["second"]
+    assert "torn line; 13 bytes dropped" in caplog.text

@@ -52,7 +52,8 @@ export type SignalMarketRow = {
   source: string;
   note: string | null;
 };
-export type SignalMarket = { asOf: string; rows: SignalMarketRow[] };
+/** `notices`: the attribution texts the rows' publishers require, as delivered; empty where none is owed. */
+export type SignalMarket = { asOf: string; rows: SignalMarketRow[]; notices: string[] };
 export type SignalStory = {
   id: string;
   kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market";
@@ -563,7 +564,11 @@ const marketRow: Reader<SignalMarketRow> = (v, path) => {
 };
 /** A series is listed once, and every series names its three changes as the first that has any does: the table has one heading row. */
 const marketTable: Reader<SignalMarket> = (v, path) => {
-  const got = shape<SignalMarket>({ asOf: str, rows: list(marketRow) })(v, path);
+  // `notices` is required: a licence duty, so a table that arrives without the list is refused.
+  const got = shape<SignalMarket>({ asOf: str, rows: list(marketRow), notices: list(str) })(
+    v,
+    path,
+  );
   if (!got.ok) return got;
   const { rows } = got.value;
   const again = repeatAt(rows.map((row) => row.id));

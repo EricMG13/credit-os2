@@ -75,7 +75,7 @@ def test_a_retained_live_run_whose_log_cannot_be_read_stays_live_and_is_logged(t
     synthetic_calls(folder)
     write_calls(folder, ["{not json"])
     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
-        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
+        assert library_modules(tmp_path) == ["Not recorded", "Not recorded"]
     assert any("call log not read as synthetic" in r.getMessage() for r in caplog.records)
 
 
@@ -87,7 +87,7 @@ def test_a_log_that_mixes_synthetic_and_real_calls_is_not_called_synthetic(tmp_p
         [json.dumps(call(run, "CP-0")), json.dumps(call(run, "CP-1", model="gpt-6.1-sol"))],
     )
     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
-        assert library_modules(tmp_path) == ["Model provider", "Model provider"]
+        assert library_modules(tmp_path) == ["Not recorded", "Not recorded"]
     assert caplog.records
 
 

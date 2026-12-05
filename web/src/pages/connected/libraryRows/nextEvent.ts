@@ -18,7 +18,7 @@ export type NextEvent = {
 };
 
 /**
- * The first dated event after the run's as-of date, by the Calendar's own reader. "none" only when
+ * The first dated event on or after the run's as-of date, by the Calendar's own reader. "none" only when
  * the Calendar read every event table and none is upcoming; "unknown" when it could not say: no
  * readable as-of date, the report is not in the snapshot, or event rows could not be read or placed.
  */

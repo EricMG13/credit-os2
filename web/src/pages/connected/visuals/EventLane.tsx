@@ -4,7 +4,7 @@ import { Button } from "@/components/base/buttons/button";
 import { StatusShape } from "@/components/status/shapes";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
-import type { SourceTable } from "./visualData";
+import type { Refuse, SourceTable } from "./visualData";
 
 export const EVENT_HEADERS = [
   "Event date",
@@ -95,31 +95,40 @@ function dateSpan(date: string, precision: string) {
   return { from, to: end.getTime() - DAY };
 }
 
+/** One row's event, or what stops it being read, in words that finish "… is not drawn because". */
+function eventRecord(
+  [
+    date = "",
+    precision = "",
+    published = "",
+    event = "",
+    status = "",
+    source = "",
+    relevance = "",
+  ]: string[],
+  index: number,
+) {
+  const category = EVENT_LANES.find((lane) => status === lane || status.startsWith(`${lane} — `));
+  const span = dateSpan(date, precision);
+  if (!span) return "an event’s date cannot be read at its stated precision";
+  if (!category) return "an event’s status is not one this page can place";
+  if (!event) return "an event in its table has no name";
+  return { index, date, precision, published, event, status, source, relevance, category, ...span };
+}
+
 export function eventRecords(table: SourceTable) {
   if (table.headers.join("\0") !== EVENT_HEADERS.join("\0")) return [];
-  return table.rows.flatMap(
-    (
-      [
-        date = "",
-        precision = "",
-        published = "",
-        event = "",
-        status = "",
-        source = "",
-        relevance = "",
-      ],
-      index,
-    ) => {
-      const category = EVENT_LANES.find(
-        (lane) => status === lane || status.startsWith(`${lane} — `),
-      );
-      const span = dateSpan(date, precision);
-      if (!category || !event || !span) return [];
-      return [
-        { index, date, precision, published, event, status, source, relevance, category, ...span },
-      ];
-    },
-  );
+  return table.rows.flatMap((row, index) => {
+    const record = eventRecord(row, index);
+    return typeof record === "string" ? [] : [record];
+  });
+}
+
+function eventProblem(table: SourceTable) {
+  if (table.headers.join("\0") !== EVENT_HEADERS.join("\0"))
+    return "its table does not have the columns of an event list";
+  const problem = table.rows.map(eventRecord).find((record) => typeof record === "string");
+  return problem ?? "its table lists no event";
 }
 
 export type EventRecord = ReturnType<typeof eventRecords>[number];
@@ -536,9 +545,13 @@ function EventDrawing({ events, evidenceInDrawer, rowDetail }: Drawing) {
   );
 }
 
-export function eventLane(table: SourceTable, rowDetail?: (index: number) => ReactNode) {
+export function eventLane(
+  table: SourceTable,
+  rowDetail?: (index: number) => ReactNode,
+  refuse: Refuse = () => null,
+) {
   const events = eventRecords(table);
-  if (!events.length || events.length !== table.rows.length) return null;
+  if (!events.length || events.length !== table.rows.length) return refuse(eventProblem(table));
   events.sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index);
   return (
     <EventDrawing

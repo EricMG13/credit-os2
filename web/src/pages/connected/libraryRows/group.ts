@@ -7,7 +7,6 @@ import {
 import {
   isIssuerAssessment,
   issuerGroups,
-  publicationState,
   relatedIssuerReports,
   reportDate,
   scopeLabel,
@@ -16,7 +15,7 @@ import {
 import { asOfDate, shortAsOfDate } from "../runFigures";
 
 export type RunState =
-  "Delivered" | "Unverified" | "Partial" | "Test preview" | "No report published";
+  "Delivered" | "Partial" | "Unverified" | "Test preview" | "No report published";
 
 /** Another published report of the issuer the row links to: newer, or of the same as-of date. */
 type RelatedReport = { catalogue: CatalogueRun; run: LibraryRun; timing: string };
@@ -54,8 +53,8 @@ export type IssuerGroup = {
 
 export const RUN_STATES: readonly RunState[] = [
   "Delivered",
-  "Unverified",
   "Partial",
+  "Unverified",
   "Test preview",
   "No report published",
 ];
@@ -143,11 +142,19 @@ export function groupIssuers(index: LibraryIndex, pathway = "all"): IssuerGroup[
       Boolean(published) &&
       (published?.assessmentScope === "partial" ||
         (published?.publicationVerified === true && !isIssuerAssessment(published)));
+    // D146: a publication that is not verified is never drawn as Delivered.
+    const isUnverified =
+      Boolean(published) &&
+      (published?.publicationVerified !== true || published.assessmentScope === "unverified");
     const state: RunState = !published
       ? "No report published"
-      : isPartial && !index.preview
-        ? "Partial"
-        : publicationState(published, Boolean(index.preview));
+      : index.preview
+        ? "Test preview"
+        : isUnverified
+          ? "Unverified"
+          : isPartial
+            ? "Partial"
+            : "Delivered";
     return [
       {
         key,

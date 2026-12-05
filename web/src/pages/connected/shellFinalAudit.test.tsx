@@ -73,7 +73,6 @@ describe("Library batch findings", () => {
     reply(library);
     render(<ReportLibrary />);
     const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
-    // The reply's run carries no verified publication, so it is not called Delivered (D-WCV-015).
     expect(row.getByText("Unverified")).toBeVisible();
     // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
     expect(row.getByText("Sector not known")).toBeVisible();
@@ -178,10 +177,10 @@ describe("Run activity batch findings", () => {
 });
 
 describe("Run progress batch findings", () => {
-  it("J2-009 says Use this run’s inputs opens a separate run with its own cap", async () => {
+  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
     reply(run);
     render(<RunProgress id={run.id} mode="synthetic" />);
-    expect(await screen.findByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
       "href",
       "/start?from=north-run",
     );

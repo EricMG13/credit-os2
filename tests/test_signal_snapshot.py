@@ -440,7 +440,7 @@ def test_everything_the_service_does_not_have_is_delivered_empty(sample):
         assert [story[key] for key in empty] == [None] * 6 and story["ratingMoves"] == []
     form = settings["digestForm"]  # its options meet the routes in test_signal_digest*
     assert [form[k] for k in ("name", "covers", "schedule", "length", "brief")] == [
-        "New digest",
+        "",
         "All stories",
         "Weekly, Friday 07:00 UTC",
         "Up to 5 points",
