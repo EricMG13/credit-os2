@@ -83,7 +83,8 @@ def _printable(value: object, limit: int, label: str) -> str:
 def _items(value: object) -> str:
     if not isinstance(value, list) or len(value) > MAX_ITEMS:
         raise WatchlistError(f"Items must be a list with at most {MAX_ITEMS} entries.")
-    return json.dumps(list(dict.fromkeys(_printable(item, MAX_ITEM_LEN, "Item") for item in value)))
+    items = dict.fromkeys(_printable(item, MAX_ITEM_LEN, "Item") for item in value)
+    return json.dumps(list(items), ensure_ascii=False)
 
 
 def _flag(payload: Mapping[str, Any], key: str, default: bool = False) -> bool:
@@ -137,7 +138,12 @@ def _update_values(account: Account, payload: Mapping[str, Any], row: sqlite3.Ro
     previous = bool(row["desk_default"]), bool(row["preset"])
     values = _validate(payload, (False, False) if admin else previous)
     content = values.name, values.kind, values.items_json, values.shared
-    if row["owner"] != account.id and content != (row["name"], row["kind"], row["items"], True):
+    if row["owner"] != account.id and content != (
+        row["name"],
+        row["kind"],
+        json.dumps(json.loads(row["items"]), ensure_ascii=False),
+        True,
+    ):
         raise Forbidden(
             "Admin can only change desk default or preset on another user's shared watchlist."
         )
@@ -208,15 +214,15 @@ class WatchlistStore:
         _check_active(account)
         with self._db() as db, db:
             if max_bytes is not None:
-                # Size check and row fetch must read the same SQLite snapshot.
+                # Use one SQLite snapshot. Legacy item escapes can triple the wire size.
                 db.execute("BEGIN")
                 estimated_bytes = db.execute(
-                    "SELECT COALESCE(SUM(LENGTH(CAST(items AS BLOB))"
-                    " + LENGTH(CAST(name AS BLOB)) + 160), 0)"
+                    "SELECT COALESCE(SUM(LENGTH(CAST(items AS BLOB)) / 3"
+                    " + LENGTH(CAST(name AS BLOB)) + 120), 0)"
                     " FROM watchlists WHERE owner = ? OR shared = 1",
                     (account.id,),
                 ).fetchone()[0]
-                if max(estimated_bytes, _SNAPSHOT_OVERHEAD) > max_bytes:
+                if estimated_bytes + _SNAPSHOT_OVERHEAD > max_bytes:
                     raise ResponseTooLarge(RESPONSE_LIMIT_MESSAGE)
             rows = db.execute(
                 "SELECT * FROM watchlists WHERE owner = ? OR shared = 1 ORDER BY id", (account.id,)

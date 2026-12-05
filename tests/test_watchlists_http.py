@@ -1,6 +1,7 @@
 """Watchlist requests through the application handler with in-memory HTTP streams."""
 
 import json
+from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
@@ -8,7 +9,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from test_http_base import parse
-from test_watchlists_http_answer_key import _mint_accounts
+from test_watchlists_http_answer_key import _mint_accounts, _wl
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import watchlists
@@ -211,31 +212,30 @@ RESPONSE_TOO_LARGE = {
 }
 
 
-def test_over_budget_collection_rejects_before_decoding(
-    signed_in: Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    items = [f"{index:03d}" + "x" * 117 for index in range(500)]
-    for index in range(68):
-        body = {"name": f"Core {index}", "kind": "issuers", "items": items}
-        assert signed_in.send("POST", COLLECTION, body)[0] == 201
-
-    def fail_if_decoded(row: object) -> None:
-        pytest.fail("Over-budget watchlists reached row decoding")
-
-    monkeypatch.setattr(watchlists, "_public", fail_if_decoded)
-    status, _, raw = signed_in.send("GET", COLLECTION)
+def test_preflight_413(signed_in: Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    items = [f"{index:03d}" + "x" * 117 for index in range(30)]
+    assert signed_in.send("POST", COLLECTION, _wl("Core", items))[0] == 201
+    statements: list[str] = []
+    with WatchlistStore(tmp_path / "accounts")._db() as db:
+        db.set_trace_callback(statements.append)
+        monkeypatch.setattr(WatchlistStore, "_db", Mock(return_value=nullcontext(db)))
+        monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", 1024)
+        status, _, raw = signed_in.send("GET", COLLECTION)
     assert (status, json.loads(raw)) == (413, RESPONSE_TOO_LARGE)
+    assert not any(sql.startswith("SELECT *") for sql in statements)
 
 
-def test_watchlist_collection_limit_counts_the_wire_envelope(
-    signed_in: Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    body = {"name": "Crédit", "kind": "issuers", "items": []}
-    assert signed_in.send("POST", COLLECTION, body)[0] == 201
+def test_legacy_unicode(signed_in: Client, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    items = ["é" * 120]
+    assert signed_in.send("POST", COLLECTION, _wl("Crédit", items))[0] == 201
     status, _, raw = signed_in.send("GET", COLLECTION)
-    assert status == 200
-    monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", len(raw), raising=False)
-    assert signed_in.send("GET", COLLECTION)[2] == raw
+    legacy = json.dumps(items, ensure_ascii=True)
+    assert len(legacy) > len(raw)
+    with WatchlistStore(tmp_path / "accounts")._write() as db:
+        db.execute("UPDATE watchlists SET items = ?", (legacy,))
+    monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", len(raw))
+    accepted, _, legacy_raw = signed_in.send("GET", COLLECTION)
+    assert (status, accepted, legacy_raw) == (200, 200, raw)
     monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", len(raw) - 1)
     status, _, error = signed_in.send("GET", COLLECTION)
     assert (status, json.loads(error)) == (413, RESPONSE_TOO_LARGE)
