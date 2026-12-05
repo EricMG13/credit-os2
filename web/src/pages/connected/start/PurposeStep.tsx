@@ -29,8 +29,16 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
 
 const WALKTHROUGHS: Record<string, string> = {
   credit_snapshot: "Full walkthrough · USD 0.00",
-  [CUSTOM]: "Structural priority walkthrough · USD 0.00",
+  [CUSTOM]: "Four documented walkthroughs · USD 0.00",
 };
+
+/** The Custom cases `proof/admission.py` admits: issuer, as-of date and files for each. */
+const CUSTOM_WALKTHROUGHS = [
+  "Structural priority: Northbridge Synthetic Group, 2025-03-31; northbridge-filing.txt and northbridge-credit-agreement.txt, the agreement marked executed.",
+  "Ratings & triggers: Example Synthetic Group, 2025-04-30; northbridge-filing.txt only, no legal documents.",
+  "Market-implied risk: Example Synthetic Group, 2025-04-30; northbridge-filing.txt only, no legal documents.",
+  "Recovery & fulcrum: Northbridge Synthetic Group, 2025-04-30; northbridge-filing.txt, northbridge-credit-agreement.txt (marked executed) and northbridge-restructuring-notice.txt.",
+];
 
 export function PurposeFields({ view }: { view: IntakeView }) {
   return (
@@ -66,6 +74,16 @@ export function PurposeFields({ view }: { view: IntakeView }) {
       </div>
       {view.synthetic && (
         <p className="text-small text-text-secondary sm:col-span-2">{SYNTHETIC_LIMITS}</p>
+      )}
+      {view.synthetic && view.level === "advanced" && (
+        <ul
+          aria-label="Custom selection walkthroughs"
+          className="grid list-disc gap-1 pl-5 text-small text-text-secondary sm:col-span-2"
+        >
+          {CUSTOM_WALKTHROUGHS.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       )}
       <Well className="flex flex-col gap-4 p-4 sm:col-span-2">
         <h3 className="text-h4 font-medium text-text-primary">Options</h3>

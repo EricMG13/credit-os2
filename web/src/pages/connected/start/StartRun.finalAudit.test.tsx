@@ -552,10 +552,7 @@ describe("final audit: connected intake", () => {
       "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
     );
     expect(limits).toHaveTextContent(
-      "only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31",
-    );
-    expect(limits).toHaveTextContent(
-      "Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed.",
+      "four documented first runs: Structural priority, Ratings & triggers, Market-implied risk, and Recovery & fulcrum",
     );
     expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
   });

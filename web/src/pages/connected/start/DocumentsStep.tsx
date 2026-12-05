@@ -18,7 +18,7 @@ import {
   documentsRead,
   carriedIntro,
 } from "./intake";
-import { FieldMessage, problemAttrs, problemOn, SelectField } from "./fields";
+import { FieldMessage, problemAttrs, problemOn, SelectField, useAnalystNameGap } from "./fields";
 import { Legend, type LegendColour, type LegendEntry } from "../report/leads/kit/marks/Legend";
 import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
 import { ComparisonPortfolio } from "./ComparisonPortfolio";
@@ -563,11 +563,11 @@ export function DocumentFields({
         <FieldMessage problem={view.problem} field="as_of" />
       </div>
       {view.signedIn ? (
-        <p className="text-small text-text-small-strong">
-          {view.submittedBy
-            ? `Your analyst name: ${view.submittedBy}`
-            : "an Admin must set your analyst name"}
-        </p>
+        view.submittedBy ? (
+          <p className="text-small text-text-small-strong">{`Your analyst name: ${view.submittedBy}`}</p>
+        ) : (
+          <AnalystNameGapNote problem={view.problem} />
+        )
       ) : (
         <div className="grid gap-1.5">
           <Labelled text="Your name">
@@ -623,5 +623,22 @@ export function DocumentFields({
       )}
       <OptionalPortfolios view={view} />
     </>
+  );
+}
+
+/** The analyst-name slot of a signed-in profile with no name: a warning, announced, that Review run points at. */
+function AnalystNameGapNote({ problem }: { problem: IntakeView["problem"] }) {
+  // The slot is drawn whenever Review run has refused on it, so the focus has somewhere to land.
+  const sentence = useAnalystNameGap() || problemOn(problem, "submitted_by");
+  if (!sentence) return null;
+  return (
+    <p
+      role="alert"
+      tabIndex={-1}
+      data-field="submitted_by"
+      className="text-small text-warning-text"
+    >
+      {sentence}
+    </p>
   );
 }
