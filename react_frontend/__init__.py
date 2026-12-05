@@ -471,7 +471,8 @@ class _SignalReplies(service.Handler):
             finally:
                 db.close()
             if account is None or account.disabled:
-                raise http_base.refuse(401, "sign in first")
+                # "mode" lets the page choose Reload: local mode has no sign-in page to link to.
+                raise http_base.Reply(401, {"error": "sign in first", "mode": "local"})
             self.account = account
             return
         if self.accounts is not None:

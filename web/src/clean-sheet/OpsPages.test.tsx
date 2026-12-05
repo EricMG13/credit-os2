@@ -281,6 +281,8 @@ describe("NotificationsBell screen notifications", () => {
 describe("AdminConsole", () => {
   it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
     stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
       "/connected/context": () =>
         Response.json({
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
@@ -297,7 +299,7 @@ describe("AdminConsole", () => {
         }),
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
-    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
     expect(await within(caps).findByText("USD 20.00")).toBeVisible();
     expect(within(caps).getByText("USD 30.00")).toBeVisible();
