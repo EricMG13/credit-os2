@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any
 
+import browser_helper
 import pytest
 from test_quality_loop_tools import AUDIT, Fixture, case, defect, feature, ql, result
 
@@ -26,6 +29,13 @@ KEYS = [
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "COPILOT_USE_GH_LOGIN",
+    "CREDIT_OS_SEARCH_API_KEY",
+    "OPENFIGI_API_KEY",
+    "CREDIT_OS_TEAMS_WEBHOOK",
+    "COPILOT_CLI_PATH",
+    "GEMINI_API_KEY",
+    "CREDIT_OS2_METERED_KEY",
+    "CREDIT_OS2_METERED_WORKER_TOKEN",
 ]
 SANDBOX = shutil.which("sandbox-exec")
 # A sandbox cannot be applied inside another one (as in a suite that `ql run` itself started).
@@ -52,8 +62,9 @@ def git(root: Path, *args: str) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fixture:
-    for name in KEYS:
-        monkeypatch.delenv(name, raising=False)
+    for name in list(os.environ):
+        if name.upper() in KEYS:
+            monkeypatch.delenv(name, raising=False)
     made = Fixture(tmp_path / "repo")
     made.put(".gitignore", ".superpowers/\n__pycache__/\n")
     commit(made)
@@ -581,11 +592,31 @@ def test_run_aborts_before_running_with_a_key_set(
     ("command", "needle"),
     [
         (("pytest", "-qx", "tests"), "-qx narrows a pytest run"),
+        (("pytest", "-lx", "tests"), "-lx narrows a pytest run"),
+        (("pytest", "-vxs", "tests"), "-vxs narrows a pytest run"),
+        (("pytest", "-qkl", "tests"), "-qkl narrows a pytest run"),
         (("uv", "run", "pytest", "-k", "a"), "-k narrows a pytest run"),
+        ((sys.executable, "-mpytest", "-lx", "tests"), "-lx narrows a pytest run"),
+        (("pytest", "-p", "no:ql_pytest", "tests"), "-p disables ql_pytest"),
+        (("pytest", "-pno:ql_pytest", "tests"), "-pno:ql_pytest disables ql_pytest"),
+        (("pytest", "-o", "addopts=-k a", "tests"), "-o narrows a pytest run"),
+        (("pytest", "--override-ini=addopts=-k a", "tests"), "--override-ini=addopts=-k a narrows"),
+        (("pytest", "-c", "empty.ini", "tests"), "-c narrows a pytest run"),
+        (("pytest", "--config-file=empty.ini", "tests"), "--config-file=empty.ini narrows"),
+        (("pytest", "--ignore=tests", "tests"), "--ignore=tests narrows"),
+        (("pytest", "--ignore-glob=*.py", "tests"), "--ignore-glob=*.py narrows"),
         (("pytest", "--deselect=tests/test_a.py"), "narrows a pytest run"),
         (("pytest", "--sw-skip"), "--sw-skip narrows a pytest run"),
         (("pytest", "--stepwise-skip"), "--stepwise-skip narrows a pytest run"),
         (("pytest", "tests/test_a.py::test_ok[1]"), "test_ok[1] narrows a pytest run"),
+        (("env", "PYTEST_ADDOPTS=-k a", "pytest", "tests"), "PYTEST_ADDOPTS is not allowed"),
+        (("env", "OPENAI_API_KEY=sk-dummy", "true"), "OPENAI_API_KEY must not be passed"),
+        (("env", "HTTP_PROXY=http://127.0.0.1:9", "true"), "HTTP_PROXY proxy variable"),
+        (("npm_config_proxy=http://127.0.0.1:9", "true"), "npm_config_proxy proxy variable"),
+        (("sh", "-c", "export HTTP_PROXY=http://127.0.0.1:9; true"), "HTTP_PROXY proxy variable"),
+        (("sh", "-c", "export GEMINI_API_KEY=dummy; true"), "GEMINI_API_KEY must not be passed"),
+        (("sh", "-c", "python -m pytest -p no:ql_pytest -k a tests"), "-p disables ql_pytest"),
+        (("env", "PYTEST_SHARD_INDEX=abc", "true"), "PYTEST_SHARD_INDEX='abc' must be an integer"),
         (("true",), "working tree is not clean"),
     ],
 )
@@ -599,6 +630,15 @@ def test_run_refuses(
     assert not folder(repo).exists()
 
 
+def test_run_refuses_lowercase_key_variable(
+    repo: Fixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("openai_api_key", "dummy")
+    assert run(repo, "true") == 1
+    assert "openai_api_key is set" in capsys.readouterr().out
+    assert not folder(repo).exists()
+
+
 def test_run_never_runs_without_the_sandbox(
     repo: Fixture, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -608,12 +648,36 @@ def test_run_never_runs_without_the_sandbox(
     assert not (repo.root.parent / "ran").exists()
 
 
-PROXIES = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]
+PROXIES = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "FTP_PROXY",
+    "SOCKS_PROXY",
+    "SOCKS5_PROXY",
+    "WS_PROXY",
+    "WSS_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "ftp_proxy",
+    "socks_proxy",
+    "npm_config_proxy",
+    "npm_config_http_proxy",
+    "npm_config_https_proxy",
+    "UV_HTTP_PROXY",
+    "UV_HTTPS_PROXY",
+    "proxy",
+]
 PROBE = """
 import os, socket, sys
-if left := [k for k in os.environ if k.upper() in
-            ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")]:
+if left := [k for k in os.environ
+            if k.lower() == "proxy" or k.lower().endswith(("_proxy", "-proxy"))]:
     sys.exit(f"proxy variables left: {left}")
+if "AWS_SECRET_ACCESS_KEY" in os.environ or "UNRELATED_TOKEN" in os.environ:
+    sys.exit("host secret leaked into child env")
+if os.environ.get("QL_OFFLINE_SANDBOX") != "1":
+    sys.exit("QL_OFFLINE_SANDBOX marker missing")
 server = socket.create_server(("127.0.0.1", 0))
 socket.create_connection(server.getsockname(), timeout=1).close()
 for family, address in ((socket.AF_INET, ("192.0.2.1", 9)),
@@ -635,6 +699,8 @@ def test_run_is_offline_and_records_what_it_ran(
 ) -> None:
     for name in PROXIES:
         monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "dummy-host-secret")
+    monkeypatch.setenv("UNRELATED_TOKEN", "dummy-host-token")
     folder(repo).mkdir(parents=True)
     (folder(repo) / "g.xml").write_text("left from an earlier run")
     assert run(repo, sys.executable, "-c", PROBE) == 7
@@ -646,6 +712,46 @@ def test_run_is_offline_and_records_what_it_ran(
     assert manifest["results"] == {}
     assert manifest["started"] <= manifest["ended"]
     assert not (folder(repo) / "g.xml").exists()
+
+
+@sandboxed
+def test_run_allows_shell_node_test_and_pytest_warning_filter(repo: Fixture) -> None:
+    assert run(repo, "sh", "-c", "cd . && /usr/bin/true") == 0
+    repo.put("tests/test_a.py", "def test_ok(): pass\n")
+    commit(repo)
+    xml = f"--junitxml={folder(repo) / 'pytest.xml'}"
+    assert (
+        run(
+            repo,
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-W",
+            "ignore::DeprecationWarning",
+            "-p",
+            "no:cacheprovider",
+            xml,
+            "tests",
+            name="pytest",
+        )
+        == 0
+    )
+
+
+@sandboxed
+def test_run_pins_usr_bin_sandbox_exec_over_path(
+    repo: Fixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_bin = tmp_path / "fakebin"
+    fake_bin.mkdir()
+    fake_sb = fake_bin / "sandbox-exec"
+    marker = tmp_path / "hijacked"
+    fake_sb.write_text(f"#!/bin/sh\ntouch {marker}\nexit 42\n", encoding="utf-8")
+    fake_sb.chmod(fake_sb.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv("PATH", f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+    assert run(repo, "/usr/bin/true") == 0
+    assert not marker.exists()
 
 
 @sandboxed
@@ -932,3 +1038,89 @@ def test_a_journey_case_not_written_still_blocks_exit(
     capsys.readouterr()
     assert repo.run("exit-check") == 1
     assert "case T-JNY-01-J02 is Not written: owner decision D193" in capsys.readouterr().out
+
+
+def test_exit_check_blocks_git_option_injection(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("DO_NOT_OVERWRITE", encoding="utf-8")
+    repo.rows("SVC", "cases", [case("H01", ref=REF)])
+    repo.results(
+        [
+            {
+                "case_id": "T-SVC-001-H01",
+                "iteration": 1,
+                "sha": f"--output={victim}",
+                "status": "Pass",
+                "source": {"path": "1/pytest.xml", "sha256": "a" * 64},
+                "executed_at": "2026-12-04T10:00:00+00:00",
+            }
+        ]
+    )
+    assert repo.run("exit-check") == 1
+    out = capsys.readouterr().out
+    assert "is not a 40-hex SHA" in out
+    assert victim.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+    assert repo.run("exit-check", f"--base=--output={victim}") == 1
+    assert "bad base ref" in capsys.readouterr().out
+    assert victim.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"
+
+
+@pytest.mark.parametrize(
+    "forged_cmd",
+    [
+        [],
+        ["env", "PYTEST_ADDOPTS=-k a", "pytest", "tests"],
+        ["pytest", "-p", "no:ql_pytest", "tests"],
+        ["pytest", "-lx", "tests"],
+        ["env", "OPENAI_API_KEY=sk-dummy", "true"],
+    ],
+)
+def test_manifest_command_revalidation_fails_closed(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], forged_cmd: list[str]
+) -> None:
+    cases_are(repo, REF)
+    evidence(repo, "pytest.xml", pytest_xml(("test_ok", "pass")), command=forged_cmd)
+    assert results(repo) == 1
+    assert "manifest-pytest.json:" in capsys.readouterr().out
+    assert not (repo.root / AUDIT / "results/1.jsonl").exists()
+
+
+def test_evidence_directory_named_xml_fails_without_crash(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases_are(repo, REF)
+    evidence(repo, "pytest.xml", pytest_xml(("test_ok", "pass")))
+    (folder(repo) / "bad.xml").mkdir()
+    assert results(repo) == 1
+    assert "bad.xml: cannot be read: not a regular file" in capsys.readouterr().out
+
+
+def test_browser_helper_passes_no_sandbox_under_ci_or_ql_offline_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    seen: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="<html/>", stderr="")
+
+    monkeypatch.setattr(browser_helper, "chrome", lambda: "/fake/chrome")
+    monkeypatch.setattr(browser_helper.subprocess, "run", fake_run)
+    page = tmp_path / "index.html"
+    page.write_text("<html/>", encoding="utf-8")
+
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("QL_OFFLINE_SANDBOX", raising=False)
+    browser_helper.visit(page)
+    assert "--no-sandbox" not in seen[-1]
+
+    monkeypatch.setenv("QL_OFFLINE_SANDBOX", "1")
+    browser_helper.visit(page)
+    assert "--no-sandbox" in seen[-1]
+
+    monkeypatch.delenv("QL_OFFLINE_SANDBOX", raising=False)
+    monkeypatch.setenv("CI", "true")
+    browser_helper.visit(page)
+    assert "--no-sandbox" in seen[-1]

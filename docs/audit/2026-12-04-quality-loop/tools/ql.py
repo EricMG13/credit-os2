@@ -23,13 +23,14 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess  # nosec B404
 import sys
 import tomllib
 import xml.etree.ElementTree as ET  # nosec B405
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
@@ -980,6 +981,8 @@ def merge(repo: Repo, check: bool, base: Path) -> list[str]:
 # --- evidence: run, results and exit-check ---------------------------------------------------
 
 EVIDENCE = ".superpowers/sdd/quality-loop/evidence"  # gitignored; one folder per iteration
+SANDBOX_EXEC = "/usr/bin/sandbox-exec"
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 KEY_VARIABLES = (
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
@@ -988,13 +991,60 @@ KEY_VARIABLES = (
     "GH_TOKEN",
     "GITHUB_TOKEN",
     "COPILOT_USE_GH_LOGIN",
+    "CREDIT_OS_SEARCH_API_KEY",
+    "OPENFIGI_API_KEY",
+    "CREDIT_OS_TEAMS_WEBHOOK",
+    "COPILOT_CLI_PATH",
+    "GEMINI_API_KEY",
+    "CREDIT_OS2_METERED_KEY",
+    "CREDIT_OS2_METERED_WORKER_TOKEN",
 )
-# pytest options that run part of a parametrised test, which would then pass on that part.
-NARROWING = re.compile(
-    r".*::.*|-[qvs]*[xk].*"
-    r"|--(?:exitfirst|maxfail|deselect|lf|last-failed|sw|stepwise|sw-skip|stepwise-skip)(?:=.*)?"
+KEY_VARIABLE_NAMES = frozenset(KEY_VARIABLES)
+# pytest options that narrow the run or disable ql_pytest, letting failures pass or skip.
+PYTEST_FORBIDDEN_LONG = frozenset(
+    {
+        "--exitfirst",
+        "--maxfail",
+        "--deselect",
+        "--lf",
+        "--last-failed",
+        "--sw",
+        "--stepwise",
+        "--sw-skip",
+        "--stepwise-skip",
+        "--override-ini",
+        "--config-file",
+        "--ignore",
+        "--ignore-glob",
+    }
 )
-PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")  # a loopback proxy would leave the sandbox
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+CONTROL_OPS = frozenset({";", "&&", "||", "|", "&"})
+SAFE_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "TZ",
+        "LANG",
+        "CI",
+        "PYTHONPATH",
+        "VIRTUAL_ENV",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "COLORTERM",
+    }
+)
+SAFE_ENV_PREFIXES = ("LC_", "UV_", "NODE_", "PLAYWRIGHT_", "QL_", "PYTEST_SHARD_")
+SECRET_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET", "_WEBHOOK", "_PASSWORD", "_PASSCODE")
 OUTPUTS = (".xml", ".json", ".tap")
 MANIFEST = {"iteration": int, "exit_code": int, "clean": bool, "clean_after": bool}
 MANIFEST |= {"root": str, "head": str, "head_after": str, "ended": str}
@@ -1048,24 +1098,192 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _refusals(root: Path, name: str, command: list[str]) -> list[str]:
+def _is_proxy_var(name: str) -> bool:
+    low = name.lower()
+    return low == "proxy" or low.endswith(("_proxy", "-proxy"))
+
+
+def _is_secret_var(name: str) -> bool:
+    up = name.upper()
+    return up in KEY_VARIABLE_NAMES or up.endswith(SECRET_SUFFIXES)
+
+
+def _is_pytest_token(word: str) -> bool:
+    name = PurePosixPath(word).name
+    return word == "-mpytest" or bool(re.fullmatch(r"py\.?test(?:-?\d+(?:\.\d+)*)?", name))
+
+
+def _expand_shell_script(
+    prefix: list[str], script: str, depth: int
+) -> tuple[list[list[str]], list[str]]:
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError as error:
+        return [], [f"unparseable shell command: {error}"]
+    segments: list[list[str]] = [prefix] if prefix else []
+    errors: list[str] = []
+    current: list[str] = []
+    for token in tokens:
+        if token in CONTROL_OPS:
+            if current:
+                sub_segs, sub_errs = _expand_command(current, depth)
+                segments.extend(sub_segs)
+                errors.extend(sub_errs)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        sub_segs, sub_errs = _expand_command(current, depth)
+        segments.extend(sub_segs)
+        errors.extend(sub_errs)
+    return segments, errors
+
+
+def _expand_command(argv: list[str], depth: int = 0) -> tuple[list[list[str]], list[str]]:
+    if depth > 5:
+        return [], ["shell command nesting exceeds limit"]
+    for idx, word in enumerate(argv):
+        if PurePosixPath(word).name not in SHELLS:
+            continue
+        for flag_idx in range(idx + 1, len(argv)):
+            token = argv[flag_idx]
+            if token == "--":
+                break
+            if re.fullmatch(r"-[A-Za-z]*c", token) and flag_idx + 1 < len(argv):
+                return _expand_shell_script(argv[:idx], argv[flag_idx + 1], depth + 1)
+    return [argv], []
+
+
+def _inline_assignment_problems(segments: list[list[str]]) -> list[str]:
+    problems: list[str] = []
+    for seg in segments:
+        for word in seg:
+            match = re.match(r"([A-Za-z_][A-Za-z0-9_-]*)=", word)
+            if not match:
+                continue
+            var = match.group(1)
+            up = var.upper()
+            if _is_secret_var(var):
+                problems.append(f"{var} must not be passed in command")
+            elif _is_proxy_var(var):
+                problems.append(f"{var} proxy variable is not allowed in command")
+            elif up == "PYTEST_ADDOPTS":
+                problems.append(f"{var} is not allowed in command")
+    return problems
+
+
+def _short_flag_problems(args: list[str], index: int, word: str) -> list[str]:
+    problems: list[str] = []
+    if word.startswith("-p"):
+        tail = word[2:].lstrip("=")
+        plugin_arg = args[index + 1] if word == "-p" and index + 1 < len(args) else tail
+        if plugin_arg.replace("-", "_") == "no:ql_pytest":
+            problems.append(f"{word} disables ql_pytest")
+        return problems
+    flags = word[1:].split("=", 1)[0]
+    if "p" in flags and not word.startswith(("-W", "-m")):
+        idx_p = flags.index("p")
+        rest = flags[idx_p + 1 :]
+        plugin_arg = rest if rest else (args[index + 1] if index + 1 < len(args) else "")
+        if plugin_arg.replace("-", "_") == "no:ql_pytest":
+            problems.append(f"{word} disables ql_pytest")
+        flags = flags[: idx_p + 1]
+    if not word.startswith(("-W", "-m")) and any(ch in "xkoc" for ch in flags):
+        problems.append(f"{word} narrows a pytest run")
+    return problems
+
+
+def _pytest_segment_problems(segment: list[str]) -> list[str]:
+    idx = next((i for i, word in enumerate(segment) if _is_pytest_token(word)), None)
+    if idx is None:
+        return []
+    args = segment[idx + 1 :]
+    problems: list[str] = []
+    for i, word in enumerate(args):
+        prev = args[i - 1] if i > 0 else ""
+        if "::" in word and not word.startswith("-W") and prev != "-W":
+            problems.append(f"{word} narrows a pytest run")
+        elif word.startswith("--"):
+            if word.split("=", 1)[0] in PYTEST_FORBIDDEN_LONG:
+                problems.append(f"{word} narrows a pytest run")
+        elif word.startswith("-") and len(word) > 1:
+            problems.extend(_short_flag_problems(args, i, word))
+    return problems
+
+
+def _command_problems(command: list[str]) -> tuple[list[list[str]], list[str]]:
+    segments, problems = _expand_command(command)
+    problems.extend(_inline_assignment_problems(segments))
+    for seg in segments:
+        problems.extend(_pytest_segment_problems(seg))
+    return segments, problems
+
+
+def _shard_values(segments: list[list[str]], env: Mapping[str, str]) -> tuple[list[int], list[str]]:
+    given: dict[str, str] = {k: v for k, v in env.items() if k.startswith("PYTEST_SHARD_")}
+    for seg in segments:
+        for word in seg:
+            if re.match(r"PYTEST_SHARD_\w+=", word):
+                key, val = word.split("=", 1)
+                given[key] = val
+    problems: list[str] = []
+    parsed: dict[str, int] = {}
+    for key, default in (("PYTEST_SHARD_INDEX", "0"), ("PYTEST_SHARD_TOTAL", "1")):
+        raw = given.get(key, default)
+        try:
+            parsed[key] = int(raw)
+        except ValueError:
+            problems.append(f"{key}={raw!r} must be an integer")
+    if problems:
+        return [0, 1], problems
+    idx, total = parsed["PYTEST_SHARD_INDEX"], parsed["PYTEST_SHARD_TOTAL"]
+    if total < 1 or idx < 0 or idx >= total:
+        problems.append(f"invalid shard {idx}/{total}")
+    return [idx, total], problems
+
+
+def _child_env(tools: Path, folder: Path, plugin: bool) -> dict[str, str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if (k in SAFE_ENV_KEYS or k.startswith(SAFE_ENV_PREFIXES))
+        and not _is_proxy_var(k)
+        and not _is_secret_var(k)
+    }
+    env["QL_EVIDENCE"] = str(folder)
+    env["QL_OFFLINE_SANDBOX"] = "1"
+    if plugin:
+        env["PYTEST_ADDOPTS"] = "-p ql_pytest"
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tools), env.get("PYTHONPATH")]))
+    return env
+
+
+def _refusals(
+    root: Path, name: str, command: list[str]
+) -> tuple[list[list[str]], list[int], list[str]]:
     problems = [
-        f"{key} is set; strip the key variables" for key in KEY_VARIABLES if key in os.environ
+        f"{key} is set; strip the key variables"
+        for key in sorted(os.environ)
+        if key.upper() in KEY_VARIABLE_NAMES
     ]
     if _git(root, "status", "--porcelain"):
         problems.append("working tree is not clean")
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", name) or name.startswith("manifest"):
         problems.append(f"bad group name {name!r}")
-    names = [PurePosixPath(word).name for word in command]
-    after = command[names.index("pytest") + 1 :] if "pytest" in names else []
-    problems += [f"{word} narrows a pytest run" for word in after if NARROWING.fullmatch(word)]
-    return problems
+    segments, cmd_problems = _command_problems(command)
+    problems.extend(cmd_problems)
+    shard, shard_problems = _shard_values(segments, os.environ)
+    problems.extend(shard_problems)
+    return segments, shard, problems
 
 
 def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
     """Runs one suite offline from a clean tree and records what ran in `manifest-<name>.json`."""
-    sandbox = shutil.which("sandbox-exec")
-    problems = _refusals(root, name, command)
+    found = shutil.which("sandbox-exec")
+    sandbox = SANDBOX_EXEC if (found and os.path.isfile(SANDBOX_EXEC)) else found
+    segments, shard, problems = _refusals(root, name, command)
     if sandbox is None:
         problems.append("sandbox-exec not found: nothing runs without the offline sandbox")
     if sandbox is None or problems:
@@ -1078,13 +1296,8 @@ def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
     for path in (manifest, *outputs):  # an earlier run's file must not pass as this run's
         path.unlink(missing_ok=True)
     tools = Path(__file__).resolve().parent
-    env = {k: v for k, v in os.environ.items() if k.upper() not in PROXIES}
-    env["QL_EVIDENCE"] = str(folder)
-    plugin = any(PurePosixPath(word).name == "pytest" for word in command)
-    if plugin:
-        env["PYTEST_ADDOPTS"] = "-p ql_pytest"
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tools), env.get("PYTHONPATH")]))
-    given = {**env, **dict(w.split("=", 1) for w in command if re.match(r"PYTEST_SHARD_\w+=", w))}
+    plugin = any(_is_pytest_token(word) for seg in segments for word in seg)
+    env = _child_env(tools, folder, plugin)
     head = _git(root, "rev-parse", "HEAD").strip()
     started = _now()
     wrapped = [sandbox, "-f", str(tools / "offline.sb"), *command]
@@ -1101,7 +1314,7 @@ def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
         "ended": _now(),
         "exit_code": code,
         "xpass_plugin": plugin,
-        "shard": [int(given.get(f"PYTEST_SHARD_{k}", d)) for k, d in (("INDEX", 0), ("TOTAL", 1))],
+        "shard": shard,
         "results": {p.name: _digest(p) for p in outputs if p.is_file()},
     }
     manifest.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
@@ -1172,9 +1385,11 @@ def _xml_hits(data: bytes, root: str) -> list[tuple[str, str, str, str]]:
 
 def _load_manifest(path: Path) -> Row | None:
     """The manifest, or None where it is not one."""
+    if not path.is_file():
+        return None
     try:
         row = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError:
+    except (OSError, ValueError):
         return None
     typed = isinstance(row, dict) and all(type(row.get(k)) is t for k, t in MANIFEST.items())
     return row if typed and [type(n) for n in row["shard"]] == [int, int] else None
@@ -1239,9 +1454,21 @@ class Evidence:
             self.problems.append(f"{path.name}: not a clean tree at one HEAD")
         if row["iteration"] != self.iteration:
             self.problems.append(f"{path.name}: iteration {row['iteration']}")
+        cmd = row["command"]
+        if not cmd or not all(isinstance(word, str) for word in cmd):
+            self.problems.append(f"{path.name}: malformed command")
+        else:
+            self.problems.extend(f"{path.name}: {p}" for p in _command_problems(cmd)[1])
 
     def _read(self, path: Path) -> None:
-        data = path.read_bytes()
+        if not path.is_file():
+            self.problems.append(f"{path.name}: cannot be read: not a regular file")
+            return
+        try:
+            data = path.read_bytes()
+        except OSError as error:
+            self.problems.append(f"{path.name}: cannot be read: {error}")
+            return
         self.digests[path.name] = hashlib.sha256(data).hexdigest()
         manifest = self.manifests.get(path.stem)
         if manifest and manifest["results"].get(path.name) != self.digests[path.name]:
@@ -1411,7 +1638,19 @@ def _tally(counts: Counter[str]) -> str:
 
 def _tree_gaps(repo: Repo, sha: str) -> list[str]:
     """Coverage is read from this checkout: its product and test files must be the candidate's."""
-    command = ["git", "-C", str(repo.root), "diff", "--name-only", "-z", sha, "--"]
+    if not SHA_RE.fullmatch(sha):
+        return [f"candidate {sha!r} is not a 40-hex SHA"]
+    command = [
+        "git",
+        "-C",
+        str(repo.root),
+        "diff",
+        "--name-only",
+        "-z",
+        "--end-of-options",
+        sha,
+        "--",
+    ]
     done = subprocess.run(command, capture_output=True, check=False)  # nosec B603
     if done.returncode:
         return [f"candidate {sha} cannot be compared: {done.stderr.decode('utf-8').strip()}"]
@@ -1490,9 +1729,22 @@ def _print_unreached(features: list[Row]) -> None:
         print(f"inventory-only {feature['id']} {feature['name']}: {_reason(feature)}")
 
 
+def _merge_base(root: Path, against: str, sha: str) -> str:
+    if against.startswith("-") or (sha and not SHA_RE.fullmatch(sha)):
+        return ""
+    merged = subprocess.run(  # nosec B603 B607
+        ["git", "-C", str(root), "merge-base", "--end-of-options", against, sha or "HEAD"],
+        capture_output=True,
+        check=False,
+    )
+    return merged.stdout.decode().strip()
+
+
 def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
     """Plan section 10. Prints the counts, and the exit statement only when nothing is missing."""
     gaps: list[str] = []
+    if against.startswith("-"):
+        gaps.append(f"bad base ref {against!r}")
     features, cases, defects, controls = records(repo, gaps)
     history, sha = results(repo, cases, gaps)
     gaps += coverage_problems(repo, features, controls)
@@ -1509,13 +1761,9 @@ def exit_check(repo: Repo, base: Path, against: str) -> list[str]:
             pairs[case["feature_id"]].append((case, state))
     gaps += _case_gaps(live, pairs)
     gaps += [f"defect {d['id']} is {d['status']}" for d in defects if d["status"] not in CLOSED]
-    merged = subprocess.run(  # nosec B603 B607
-        ["git", "-C", str(repo.root), "merge-base", against, sha or "HEAD"],
-        capture_output=True,
-        check=False,
-    )
+    base_sha = _merge_base(repo.root, against, sha)
     print(f"candidate: {sha or 'none'}")
-    print(f"base: {merged.stdout.decode().strip() or f'not resolved from {against}'}")
+    print(f"base: {base_sha or f'not resolved from {against}'}")
     _coverage_counts(repo, live, controls)
     _record_counts(live, pairs, defects, history)
     _print_unreached(live)
