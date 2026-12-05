@@ -113,18 +113,22 @@ import {
   useLeaveWarning,
   useIssuerNotice,
   useIntakeFocus,
+  useRvMatchPrefill,
 } from "./start/intakeHooks";
 
 function useIntakeIdentityState(
   template: Context,
   initial?: { run: string; prior: PriorInputs },
   warning?: string,
+  initialIssuer?: string,
 ) {
   const [copy, setCopy] = useState(initial);
   const [step, setStep] = useState<FormStep>("documents");
   const [purposeChosen, setPurposeChosen] = useState(false);
   const [priorNote, setPriorNote] = useState(initial?.prior.error || warning || "");
-  const [context, setContext] = useState<Context>(() => startingContext(template, initial?.prior));
+  const [context, setContext] = useState<Context>(() =>
+    startingContext(template, initial?.prior, initialIssuer),
+  );
   const [purposeTouched, setPurposeTouched] = useState(Boolean(initial?.prior.context));
   const [customSlug, setCustomSlug] = useState(initial?.prior.issuer_id);
   // The ID the review settled for a typed name whose usual ID another issuer already holds.
@@ -264,12 +268,14 @@ export function StartRun({
   mode,
   navigate,
   from,
+  initialIssuer,
   signIn = false,
   profileRevision = 0,
 }: {
   mode: Mode;
   navigate: (path: string) => void;
   from?: string;
+  initialIssuer?: string;
   signIn?: boolean;
   profileRevision?: number;
 }) {
@@ -326,6 +332,7 @@ export function StartRun({
             <IntakeForm
               mode={mode}
               navigate={navigate}
+              initialIssuer={initialIssuer}
               signIn={signIn}
               runAccess={writerOptions.runAccess}
               {...writerOptions}
@@ -487,6 +494,7 @@ function IntakeForm({
   warning,
   navigate,
   mode,
+  initialIssuer,
   signIn,
   runAccess,
 }: {
@@ -497,10 +505,11 @@ function IntakeForm({
   warning?: string;
   navigate: (path: string) => void;
   mode: Mode;
+  initialIssuer?: string;
   signIn: boolean;
   runAccess?: RunAccess;
 }) {
-  const identityState = useIntakeIdentityState(template, initial, warning);
+  const identityState = useIntakeIdentityState(template, initial, warning, initialIssuer);
   const documentState = useIntakeDocumentsState(initial);
   const runOptions = useIntakeRunOptions(initial);
   const reviewState = useIntakeReviewState();
@@ -617,6 +626,19 @@ function IntakeForm({
       effort,
     });
   const issuerNotice = useIssuerNotice(issuerId, identity.issuer_name);
+  const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector?.trim()));
+  const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
+    mode === "live" && step === "context" && review === undefined && busy === undefined,
+    identity.issuer_name,
+    manualSectorRef,
+    (suggested) => {
+      invalidateReview();
+      setContext((previous) => ({
+        ...previous,
+        identity: { ...previous.identity, sector: suggested },
+      }));
+    },
+  );
   const comparison = useComparisonPortfolio(() => {
     clearProblem("reference_portfolio");
   });
@@ -673,8 +695,20 @@ function IntakeForm({
     key: K,
     value: Context["identity"][K],
   ) {
+    const issuerChanged =
+      key === "issuer_name" && String(value).trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
-    setContext((previous) => ({ ...previous, identity: { ...previous.identity, [key]: value } }));
+    if (issuerChanged) clearRvMatch();
+    if (key === "sector") {
+      manualSectorRef.current = true;
+      markSectorOverridden();
+      invalidateReview();
+    }
+    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
+    setContext((previous) => ({
+      ...previous,
+      identity: { ...previous.identity, [key]: value, ...(clearSector ? { sector: "" } : {}) },
+    }));
   }
 
   function changeListedEquity(checked: boolean) {
@@ -951,6 +985,8 @@ function IntakeForm({
     setCopy({ run: latestRun, prior });
     setPriorNote(prior.error || "");
     setContext(startingContext(prior.context ? template : context, prior));
+    manualSectorRef.current = Boolean(prior.context?.identity.sector?.trim());
+    clearRvMatch();
     setPurposeTouched(Boolean(prior.context));
     setPurposeChosen(false);
     setCustomSlug(prior.issuer_id);
@@ -1405,6 +1441,8 @@ function IntakeForm({
     setCopy(undefined);
     reviewedRef.current = null;
     setContext(startingContext(template));
+    manualSectorRef.current = false;
+    clearRvMatch();
     setPurposeTouched(false);
     setPurposeChosen(false);
     setCustomSlug(undefined);
@@ -1601,6 +1639,7 @@ function IntakeForm({
     effort,
     caps,
     synthetic,
+    rvMatch,
     addFiles,
     comparison: {
       ...comparison,

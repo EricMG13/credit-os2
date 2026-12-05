@@ -48,6 +48,7 @@ from . import (
     coverage,
     deliverables,
     market,
+    market_match,
     portfolio,
     run_activity,
     screens,
@@ -622,6 +623,10 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
             routes.signal.loop.root if routes.signal is not None else None,
         ),
     )
+    if reply is None:
+        reply = market_match.match_reply(
+            handler, url, routes.market_desk, handler.accounts, handler.account
+        )
     if reply is not None:
         raise reply
 
@@ -650,7 +655,7 @@ def _other_method(
 ) -> None:
     """PATCH, PUT, HEAD, OPTIONS: the market route answers its own 405 (JSON, with Allow); every
     other path is Signal's (or the 501)."""
-    if urlsplit(handler.path).path == market.ADMIN_PATH:
+    if urlsplit(handler.path).path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
         handler.serve_request(lambda url: _market_request(handler, url, routes))
     else:
         signal_host.other_method(handler, signal)
