@@ -2616,6 +2616,25 @@ def _debt_caption(page: _Page, block: str, column: str) -> str:
     return candidate
 
 
+def _canonical_source_cells(block: snap.Block | None) -> set[tuple[str, str]]:
+    """The `(row, column)` pairs gathered from `T4.4`, `T4.5`, `T4.6` or `T4.9`, so
+    `Net debt data` or `Model output` cells never drop a statement row's `Unit` or figures."""
+    if block is None:
+        return set()
+    statement_rows = {
+        cell.row
+        for cell in block.cells
+        if cell.section is not None and cell.section[:4] in ("T4.4", "T4.5", "T4.6", "T4.9")
+    }
+    return {
+        (cell.row, cell.column)
+        for cell in block.cells
+        if cell.module != "Model output"
+        and cell.section != "Net debt data"
+        and (cell.section is not None or cell.row in statement_rows)
+    }
+
+
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
     """Every block by (sheet, name): the gathered ones, the analyst columns and rows the writer
     adds to some, and the writer's own blocks."""
@@ -2659,12 +2678,7 @@ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
             (*(financials.cells if financials is not None else ()), *additions),
         )
     found.update(_model_handoff_blocks(snapshot))
-    model_financials = found.get((MODEL, FINANCIALS))
-    canonical = (
-        {(cell.row, cell.column) for cell in model_financials.cells}
-        if model_financials is not None
-        else set()
-    )
+    canonical = _canonical_source_cells(found.get((MODEL, FINANCIALS)))
     source_financials = [
         cell
         for cell in _model_source_financials(snapshot)
@@ -4912,7 +4926,7 @@ class _Legacy:
     """The Model cells the readers found, indexed to trace a projected cell to its source: by
     handoff line and period, by row name and period; and by row, for the text written about it."""
 
-    by_line: dict[tuple[str | None, str | None, int, str], tuple[_Origin, snap.SnapshotCell]]
+    by_line: dict[tuple[str | None, str | None, int, str], list[tuple[_Origin, snap.SnapshotCell]]]
     by_name: dict[tuple[str, str], tuple[_Origin, snap.SnapshotCell]]
     rows: dict[str, list[_Origin]]
     cells: dict[_Origin, list[snap.SnapshotCell]]
@@ -4942,9 +4956,8 @@ def _legacy_index(found: Mapping[tuple[str, str], snap.Block], axis: _ModelAxis)
             label = axis.label(cell.column)
             index.by_name.setdefault((cell.row, label), (origin, cell))
             if cell.line is not None:
-                index.by_line.setdefault(
-                    (cell.module, cell.section, cell.line, label), (origin, cell)
-                )
+                key = (cell.module, cell.section, cell.line, label)
+                index.by_line.setdefault(key, []).append((origin, cell))
     return index
 
 
@@ -5000,9 +5013,11 @@ def _twin(
     line and period, else of the same name and period (including legacy Model output row names
     whose unit agrees), and in both the same text."""
     if cell.line is not None:
-        found = index.by_line.get((cell.module, cell.section, cell.line, cell.column))
-        if found is not None and found[1].text == cell.text:
-            return found
+        base = _base_row(cell)
+        key = (cell.module, cell.section, cell.line, cell.column)
+        matches = [entry for entry in index.by_line.get(key, ()) if entry[1].text == cell.text]
+        if matches:
+            return next((entry for entry in matches if entry[1].row == base), matches[0])
     found = index.by_name.get((cell.row, cell.column))
     if found is not None and found[1].text == cell.text:
         return found
@@ -5212,6 +5227,22 @@ def _statement_row_units(
     return units
 
 
+def _line_matched_origins(
+    index: _Legacy,
+    name: str,
+    lines: set[tuple[str | None, str | None, int]],
+) -> list[_Origin]:
+    """Origins of the same folded row name that share a handoff line with `lines`."""
+    return [
+        origin
+        for origin in index.rows.get(_folded_row(name), ())
+        if any(
+            c.line is not None and (c.module, c.section, c.line) in lines
+            for c in index.cells.get(origin, ())
+        )
+    ]
+
+
 def _row_origins(
     index: _Legacy,
     name: str,
@@ -5232,33 +5263,145 @@ def _row_origins(
         if twin is not None and twin[0] not in found:
             found.append(twin[0])
     if not found:
-        return list(index.rows.get(_folded_row(name), []))
-    for origin in index.rows.get(_folded_row(name), ()):
-        if origin not in found and any(
-            c.line is not None and (c.module, c.section, c.line) in lines
-            for c in index.cells.get(origin, ())
-        ):
+        candidates = list(index.rows.get(_folded_row(name), []))
+        return (_line_matched_origins(index, name, lines) or candidates) if lines else candidates
+    for origin in _line_matched_origins(index, name, lines):
+        if origin not in found:
             found.append(origin)
     return found
+
+
+@dataclass
+class _AsReportedRows:
+    """State of rows already held in `As reported`, split by source (`Net debt data` vs others)
+    and unit key so unplaced rows from different sources or currencies never merge."""
+
+    held: set[tuple[str, str]]
+    non_net_debt_units: dict[str, str]
+    net_debt_units: dict[str, str]
+
+
+def _as_reported_unit_fallback(index: _Legacy, cell: snap.SnapshotCell) -> str | None:
+    """Fallback unit for a `GAP`-only `As reported` row missing from `statement_units`."""
+    candidates = index.rows.get(_folded_row(cell.row), ())
+    if cell.line is not None:
+        key = (cell.module, cell.section, cell.line)
+        for origin in candidates:
+            origin_cells = index.cells.get(origin, ())
+            if (
+                any(
+                    c.line is not None and (c.module, c.section, c.line) == key
+                    for c in origin_cells
+                )
+                and (found := _row_unit(index, origin)) is not None
+            ):
+                return found.text
+    for origin in candidates:
+        if any(c.section == "Net debt data" for c in index.cells.get(origin, ())):
+            continue
+        if (found := _row_unit(index, origin)) is not None:
+            return found.text
+    return None
+
+
+def _as_reported_rows(
+    index: _Legacy,
+    blocks: Sequence[snap.Block],
+    statement_units: Mapping[tuple[str, str], str] | None,
+) -> _AsReportedRows:
+    held: set[tuple[str, str]] = set()
+    non_net_debt_units: dict[str, str] = {}
+    for block in blocks:
+        if block.name != pm.AS_REPORTED:
+            continue
+        for cell in block.cells:
+            held.add((cell.row, cell.column))
+            if cell.row in non_net_debt_units:
+                continue
+            unit = statement_units.get((pm.AS_REPORTED, cell.row)) if statement_units else None
+            if unit is None:
+                unit = _as_reported_unit_fallback(index, cell)
+            non_net_debt_units[cell.row] = _unit_key(unit) if unit else ""
+    return _AsReportedRows(held, non_net_debt_units, {})
+
+
+def _net_debt_unplaced_row(
+    cell: snap.SnapshotCell,
+    label: str,
+    state: _AsReportedRows,
+    net_debt_units: Mapping[int, str] | None,
+) -> tuple[str, str, str] | None:
+    """The `(row, row_suffix, unit_key)` an unplaced `Net debt data` cell uses in `As reported`."""
+    per_line = net_debt_units.get(cell.line) if net_debt_units and cell.line is not None else None
+    unit_key = _unit_key(per_line) if per_line else ""
+
+    def eligible(target: str) -> bool:
+        return (
+            (target, label) not in state.held
+            and target not in state.non_net_debt_units
+            and state.net_debt_units.get(target, unit_key) == unit_key
+        )
+
+    if eligible(cell.row):
+        return cell.row, "", unit_key
+    unit_suffix = f" ({per_line})" if per_line else " (Net debt data)"
+    candidate = f"{cell.row}{unit_suffix}"
+    if eligible(candidate):
+        return candidate, unit_suffix, unit_key
+    limit = len(state.held) + len(state.non_net_debt_units) + len(state.net_debt_units) + 3
+    for number in range(2, limit):
+        suffix = f"{unit_suffix} ({number})"
+        numbered = f"{cell.row}{suffix}"
+        if eligible(numbered):
+            return numbered, suffix, unit_key
+    return None
+
+
+def _other_unplaced_row(
+    cell: snap.SnapshotCell,
+    label: str,
+    state: _AsReportedRows,
+    origin_unit: snap.SnapshotCell | None,
+) -> tuple[str, str, str] | None:
+    """The `(row, row_suffix, unit_key)` an unplaced non-`Net debt data` cell uses."""
+    unit_key = _unit_key(origin_unit.text) if origin_unit is not None else ""
+
+    def clash(target: str) -> bool:
+        existing = state.non_net_debt_units.get(target)
+        return target in state.net_debt_units or (
+            bool(existing) and bool(unit_key) and existing != unit_key
+        )
+
+    if not clash(cell.row):
+        return None if (cell.row, label) in state.held else (cell.row, "", unit_key)
+    unit_suffix = (
+        f" ({origin_unit.text})"
+        if origin_unit is not None
+        else f" ({cell.section or cell.module or 'unplaced'})"
+    )
+    candidate = f"{cell.row}{unit_suffix}"
+    if (candidate, label) not in state.held and not clash(candidate):
+        return candidate, unit_suffix, unit_key
+    limit = len(state.held) + len(state.non_net_debt_units) + len(state.net_debt_units) + 3
+    for number in range(2, limit):
+        suffix = f"{unit_suffix} ({number})"
+        numbered = f"{cell.row}{suffix}"
+        if (numbered, label) not in state.held and not clash(numbered):
+            return numbered, suffix, unit_key
+    return None
 
 
 def _unplaced_row(
     cell: snap.SnapshotCell,
     label: str,
-    held: set[tuple[str, str]],
+    state: _AsReportedRows,
+    origin_unit: snap.SnapshotCell | None,
     net_debt_units: Mapping[int, str] | None,
-) -> tuple[str, str] | None:
-    """The `(row, row_suffix)` an unplaced cell uses in `As reported`, or None if already held.
-    A `Net debt data` row whose name collides with an existing statement row (e.g. `T4.6 Cash`)
-    keeps its line unit suffix instead of being dropped."""
-    if (cell.row, label) not in held:
-        return cell.row, ""
-    if cell.section != "Net debt data":
-        return None
-    per_line = net_debt_units.get(cell.line) if net_debt_units and cell.line is not None else None
-    suffix = f" ({per_line})" if per_line else " (Net debt data)"
-    target_row = f"{cell.row}{suffix}"
-    return None if (target_row, label) in held else (target_row, suffix)
+) -> tuple[str, str, str] | None:
+    """The `(row, row_suffix, unit_key)` an unplaced cell uses in `As reported`, or None."""
+    if cell.section == "Net debt data":
+        return _net_debt_unplaced_row(cell, label, state, net_debt_units)
+    return _other_unplaced_row(cell, label, state, origin_unit)
 
 
 class _UnitScope(NamedTuple):
@@ -5289,21 +5432,22 @@ def _with_unplaced(
         )
         is not None
     }
-    held = {(c.row, c.column) for b in blocks if b.name == pm.AS_REPORTED for c in b.cells}
+    state = _as_reported_rows(index, blocks, statement_units)
     extra: list[snap.SnapshotCell] = []
     for (name, row), cells in index.cells.items():
         if name == "Period dates" or (name, row) == (FINANCIALS, "Period dates"):
             continue
+        origin_unit = _row_unit(index, (name, row))
         for cell in cells:
             label = axis.label(cell.column)
             if _is_context(cell.column) or id(cell) in taken:
                 continue
             if _is_placed(index, blocks, cell, label, units):
                 continue
-            placed = _unplaced_row(cell, label, held, net_debt_units)
+            placed = _unplaced_row(cell, label, state, origin_unit, net_debt_units)
             if placed is None:
                 continue
-            target_row, suffix = placed
+            target_row, suffix, unit_key = placed
             extra.append(
                 replace(
                     cell,
@@ -5314,7 +5458,11 @@ def _with_unplaced(
                     column=label,
                 )
             )
-            held.add((target_row, label))
+            state.held.add((target_row, label))
+            if cell.section == "Net debt data":
+                state.net_debt_units[target_row] = unit_key
+            else:
+                state.non_net_debt_units.setdefault(target_row, unit_key)
     if not extra:
         return tuple(blocks)
     reported = next((b for b in blocks if b.name == pm.AS_REPORTED), None)
@@ -5761,19 +5909,23 @@ def _net_debt_as_reported_unit(
 ) -> snap.SnapshotCell | None:
     """Preserve a kept `Net debt data` row's exact line `Reporting unit` on `As reported` when its
     kept figures share one unit (rather than a `T4.6` namesake or `unit differs`)."""
-    if block_name != pm.AS_REPORTED:
+    if (
+        block_name != pm.AS_REPORTED
+        or not cells
+        or any(c.section != "Net debt data" for c in cells)
+    ):
+        return unit
+    valued = [c for c in cells if c.kind in (snap.COPIED, snap.COMPUTED)]
+    if not valued or any(c.line is None or c.line not in net_debt_units for c in valued):
         return unit
     found = {
-        net_debt_units[c.line]: c
-        for c in cells
-        if c.section == "Net debt data"
-        and c.line is not None
-        and c.line in net_debt_units
-        and c.kind == snap.COPIED
+        _unit_key(net_debt_units[c.line]): (net_debt_units[c.line], c)
+        for c in valued
+        if c.line is not None
     }
     if len(found) != 1:
         return unit
-    text, ref = next(iter(found.items()))
+    _, (text, ref) = next(iter(found.items()))
     return snap.SnapshotCell(
         MODEL, block_name, name, "Unit", snap.COPIED, text, ref.module, ref.section, line=ref.line
     )

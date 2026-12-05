@@ -2547,3 +2547,188 @@ def test_net_debt_data_usd_cash_kept_in_as_reported_even_when_t46_has_gbp_cash(t
         and r["Section"] == "Net debt data"
         for r in src_rows
     )
+    assert {r["Column"] for r in kept} == {"FY2024 / 2024-12-31", "FY2025 / 2025-12-31"}
+    assert any(
+        r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Row"] == "Cash"
+        and r["Column"] == "Unit"
+        and r["Handoff text"] == "GBP millions"
+        and r["Section"] == "T4.6 Balance sheet"
+        for r in src_rows
+    )
+
+
+def test_partial_period_t46_cash_and_net_debt_usd_cash_stay_separate_with_own_units(tmp_path):
+    """When T4.6 Cash has only FY2024 (GBP millions) and Net debt data has FY2025 Cash in USD
+    millions, they stay on separate As reported rows and keep their own Unit provenance."""
+    base_case = cs.CASES["full"]
+    t46_anchor = (
+        "| Cash & Equivalents | 174.3 | 150.0 | GBP millions | "
+        "Reported | NBG_annual_2025.pdf, page 38 |"
+    )
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("1,275.7 | GBP millions |", "1,275.7 | USD millions |")
+        .replace(
+            t46_anchor,
+            f"{t46_anchor}\n"
+            "| Cash |  | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 38 |",
+        )
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(base_case, handoffs={**base_case.handoffs, "CP-1": cp1_path}),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    src_rows = sources(book)
+    cash_rows = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model" and r["Block"] == "As reported" and r["Row"] == "Cash"
+    ]
+    assert any(
+        r["Column"] == "FY2024"
+        and r["Handoff text"] == "150.0"
+        and r["Section"] == "T4.6 Balance sheet"
+        for r in cash_rows
+    )
+    assert not any(r["Section"] == "Net debt data" for r in cash_rows)
+    assert any(
+        r["Column"] == "Unit"
+        and r["Handoff text"] == "GBP millions"
+        and r["Section"] == "T4.6 Balance sheet"
+        for r in cash_rows
+    )
+    usd_cash_rows = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Row"] == "Cash (USD millions)"
+    ]
+    assert any(
+        r["Column"] == "FY2025 / 2025-12-31"
+        and r["Handoff text"] == "174.3"
+        and r["Section"] == "Net debt data"
+        for r in usd_cash_rows
+    )
+    assert any(
+        r["Column"] == "Unit"
+        and r["Handoff text"] == "USD millions"
+        and r["Section"] == "Net debt data"
+        for r in usd_cash_rows
+    )
+
+
+def test_net_debt_data_mixed_currencies_do_not_merge_onto_one_as_reported_row(tmp_path):
+    """When Net debt data states Cash in USD millions for FY2025 and EUR millions for FY2024,
+    the two currencies do not merge onto one As reported row."""
+    base_case = cs.CASES["full"]
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("1,275.7 | GBP millions |", "1,275.7 | USD millions |")
+        .replace("1,230.0 | GBP millions |", "1,230.0 | EUR millions |")
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(base_case, handoffs={**base_case.handoffs, "CP-1": cp1_path}),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    src_rows = sources(book)
+    kept_cash = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Kind"] == "copied"
+        and r["Section"] == "Net debt data"
+        and "Cash" in str(r["Row"])
+    ]
+    assert len(kept_cash) == 2
+    assert len({r["Row"] for r in kept_cash}) == 2
+    units_by_row = {
+        r["Row"]: r["Handoff text"]
+        for r in src_rows
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Column"] == "Unit"
+        and r["Section"] == "Net debt data"
+        and r["Row"] in {k["Row"] for k in kept_cash}
+    }
+    assert set(units_by_row.values()) == {"USD millions", "EUR millions"}
+
+
+def test_partial_period_t46_cash_and_same_currency_net_debt_cash_stay_separate(tmp_path):
+    """When T4.6 Cash has only FY2024 (GBP millions) and Net debt data has FY2025 Cash with a
+    different figure also in GBP millions, they stay on separate As reported rows."""
+    base_case = cs.CASES["full"]
+    t46_anchor = (
+        "| Cash & Equivalents | 174.3 | 150.0 | GBP millions | "
+        "Reported | NBG_annual_2025.pdf, page 38 |"
+    )
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace(
+            "| FY2025 / 2025-12-31 | 1,450.0 | 174.3 | 1,275.7 | GBP millions |",
+            "| FY2025 / 2025-12-31 | 1,450.0 | 180.0 | 1,275.7 | GBP millions |",
+        )
+        .replace(
+            t46_anchor,
+            f"{t46_anchor}\n"
+            "| Cash |  | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 38 |",
+        )
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(base_case, handoffs={**base_case.handoffs, "CP-1": cp1_path}),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    src_rows = sources(book)
+    cash_rows = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model" and r["Block"] == "As reported" and r["Row"] == "Cash"
+    ]
+    assert any(
+        r["Column"] == "FY2024"
+        and r["Handoff text"] == "150.0"
+        and r["Section"] == "T4.6 Balance sheet"
+        for r in cash_rows
+    )
+    assert not any(r["Section"] == "Net debt data" for r in cash_rows)
+    net_debt_cash = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Kind"] == "copied"
+        and r["Section"] == "Net debt data"
+        and r["Row"] != "Cash"
+        and "Cash" in str(r["Row"])
+    ]
+    assert len(net_debt_cash) == 1
+    assert net_debt_cash[0]["Row"] == "Cash (GBP millions)"
+    assert net_debt_cash[0]["Column"] == "FY2025 / 2025-12-31"
+    assert net_debt_cash[0]["Handoff text"] == "180.0"
+    assert any(
+        r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Row"] == "Cash (GBP millions)"
+        and r["Column"] == "Unit"
+        and r["Handoff text"] == "GBP millions"
+        and r["Section"] == "Net debt data"
+        for r in src_rows
+    )
