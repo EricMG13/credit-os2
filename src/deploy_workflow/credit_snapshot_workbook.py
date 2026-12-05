@@ -17,8 +17,9 @@ holds them is drawn without them on the other sheets. A `Basis:` line is kept on
 its paragraph and is never a cell of the four reader sheets; a scorecard row's own Basis cell is
 the comment on its level cell.
 
-A figure is stored as a number only when `credit_snapshot.figure` says so (the plain-decimal rule),
-with the number format it returns, so the cell shows the handoff's digits; everything else is text.
+A computed figure is written as a number rounded to 15 significant digits (owner D144), with the
+number format `credit_snapshot.figure` returns, so the cell shows the handoff's digits; every other
+figure and all other cells are text, as before.
 Analyst cells are blank, pale yellow, and the only cells filled yellow: no conditional format uses
 yellow. A formula cell holds no cached value (openpyxl stores none), so a program that does not
 calculate shows it empty; the plain values the app computed (Credit Score, medians) stay beside.
@@ -40,10 +41,11 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from typing import Any
 
 from deploy_vii.period_order import PeriodClass, parse_period
+from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
@@ -300,6 +302,26 @@ def _lines(text: str, chars: float) -> int:
     return sum(max(1, math.ceil(len(part) / max(chars, 1.0))) for part in text.split("\n"))
 
 
+def rounded_figure(text: str) -> snap.Figure | None:
+    """A plain decimal beyond `snap.MAX_DIGITS` significant digits as a number rounded half-even to
+    that many (owner D144): the figure a computed cell holds, its exact text kept on Sources. None
+    for text that is not a plain decimal or already fits (`snap.figure` takes those). Its number
+    format is General here; `_Page.settle` gives it its row's format."""
+    if snap._PLAIN.fullmatch(text) is None or snap.figure(text) is not None:
+        return None
+    plain = text.replace(",", "")
+    if plain.startswith("-") and not Decimal(plain):
+        return None
+    rounded = Context(prec=snap.MAX_DIGITS, rounding=ROUND_HALF_EVEN).plus(Decimal(plain))
+    exponent = int(rounded.as_tuple().exponent)
+    return snap.Figure(float(rounded) if exponent < 0 else int(rounded), "General")
+
+
+def _decimals(number_format: str) -> int:
+    """The decimals the first section of a number format shows."""
+    return len(number_format.split(";")[0].partition(".")[2])
+
+
 def _cell_value(spec: _Put, figure: snap.Figure | None) -> int | float | str | None:
     if figure is not None:
         return figure.value
@@ -328,26 +350,38 @@ class _Page:
         self.book, self.ws, self.layout = book, ws, layout
         self.model_axis = axis
         self.headers: Counter[str] = Counter()
+        self.rounded: list[tuple[Any, tuple[str, str]]] = []  # rounded cells, formatted by settle
+        self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
         """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
         item = spec.item
+        rounded = False
         if spec.kind == RULE:
             figure = snap.figure(spec.text)  # a constant is a number where it is one
         else:
             figure = item.figure if item is not None else None
+            if figure is None and item is not None and item.kind == snap.COMPUTED:
+                figure = rounded_figure(item.text)  # D144: a computed figure is a number
+                rounded = figure is not None
         value = _cell_value(spec, figure)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
         first.value = value
         if isinstance(value, str):
             first.data_type = "s"  # copied text is never a formula or an error value
-        if figure is not None:
+        if figure is not None and not rounded:
             fmt = figure.number_format
             first.number_format = _bracketed(fmt) if spec.block == FINANCIALS else fmt
         if item is not None and item.number_format is not None and figure is not None:
             first.number_format = item.number_format
-        self._height(row, self._height_text(spec), span)
+        if rounded and item is not None and item.number_format is None:
+            self.rounded.append((first, (spec.block, spec.row)))
+        elif isinstance(value, int | float):
+            self.numbers.setdefault((spec.block, spec.row), []).append(first)
+        # A number is drawn on one line, whatever its text; a formula's height is _height_text's.
+        drawn = "" if rounded and spec.kind != FORMULA else self._height_text(spec)
+        self._height(row, drawn, span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -405,6 +439,17 @@ class _Page:
                 look.border,
                 align,
             )
+
+    def settle(self) -> None:
+        """Give each rounded cell the number format of its row (its block's row): the one with the
+        most decimals among the row's other number cells, else General. A percentage keeps its own
+        format."""
+        for cell, row in self.rounded:
+            formats = [
+                c.number_format for c in self.numbers.get(row, []) if c.number_format != "General"
+            ]
+            cell.number_format = max(formats, key=_decimals, default="General")
+        self.rounded.clear()
 
     def _height(self, row: int, text: str, span: int) -> None:
         chars = span * self.layout.column_width * CHARS_PER_UNIT
@@ -2551,10 +2596,13 @@ def _model_assumptions(snapshot: snap.Snapshot) -> snap.Block | None:
     _append_driver_assumptions(cells, units_added, base_scope)
     _append_downside_assumptions(cells, units_added, forecast, outputs, base_scope)
     _append_facility_assumptions(cells, forecast)
-    _append_forecast_limits(cells, forecast)
+    names = chips.module_names(snapshot.pathway)
+    _append_forecast_limits(cells, forecast, names)
     history = calculation.get("history")
     if isinstance(history, dict):
-        _append_scope_limits(cells, history.get("limits"), "History scope", "calculation.json")
+        _append_scope_limits(
+            cells, history.get("limits"), "History scope", "calculation.json", names
+        )
     _append_downside_shock(cells, forecast)
     if not cells:
         return None
@@ -2621,28 +2669,35 @@ def _append_downside_shock(cells: list[snap.SnapshotCell], forecast: dict[str, A
                 )
 
 
-def _append_forecast_limits(cells: list[snap.SnapshotCell], forecast: dict[str, Any]) -> None:
+def _append_forecast_limits(
+    cells: list[snap.SnapshotCell], forecast: dict[str, Any], names: Mapping[str, str]
+) -> None:
     _append_scope_limits(
-        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json"
+        cells, forecast.get("scope_limits"), "Forecast scope", "forecast_exact.json", names
     )
 
 
 def _append_scope_limits(
-    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str
+    cells: list[snap.SnapshotCell], limits: Any, label: str, source: str, names: Mapping[str, str]
 ) -> None:
+    """The scope limits a model file states, a module code drawn as the module's name (the cell is
+    then computed and `written` keeps the exact text for Sources, as `_Maker.copied` does)."""
     if isinstance(limits, list) and len(limits) <= 100:
         for index, limitation in enumerate(limits, start=1):
             if isinstance(limitation, str) and limitation.strip():
+                shown = snap.drawn_text(limitation, names)
+                changed = shown != limitation
                 cells.append(
                     snap.SnapshotCell(
                         MODEL,
                         ASSUMPTIONS,
                         f"{label} limit {index}",
                         label,
-                        snap.COPIED,
-                        limitation,
+                        snap.COMPUTED if changed else snap.COPIED,
+                        shown,
                         "Model output",
                         source,
+                        written=limitation if changed else None,
                     )
                 )
 
@@ -2864,7 +2919,8 @@ def _append_model_amount(
                 FINANCIALS,
                 row,
                 output.period,
-                snap.COPIED,
+                # The model computes these amounts: one beyond 15 digits is a computed number.
+                snap.COMPUTED if rounded_figure(output.amount) is not None else snap.COPIED,
                 output.amount,
                 "Model output",
                 output.source,
@@ -2956,6 +3012,7 @@ class _Book:
                 layout = _model_layout(layout, self.plan.found, axis)
             page = _Page(self, ws, layout, axis if layout.sheet == MODEL else None)
             self._sheet(page, self.plan.found)
+            page.settle()
         self._finish()
         self._sources(self.workbook.create_sheet(SOURCES))
         self.workbook.properties.creator = "Credit Snapshot"

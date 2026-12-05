@@ -102,10 +102,14 @@ const counted = (count: number, one: string, many: string) =>
 const comparisonDate = (portfolio: ReferencePortfolio) =>
   portfolio.as_of ? `As of ${portfolio.as_of}.` : "The file does not state an as-of date.";
 
+const PRICE_COLUMNS = ["Bid", "Ask", "Mid price", "Market value"];
+
 /** What the service read from a comparison portfolio's files, one sentence per line. */
 export function comparisonFacts(portfolio: ReferencePortfolio): string[] {
-  const priced = ["Bid", "Ask", "Mid price", "Market value"].some((name) =>
-    portfolio.found.includes(name),
+  const priced = PRICE_COLUMNS.some((name) => portfolio.found.includes(name));
+  // A price column is absent news only when some position went without a price from any column.
+  const absent = portfolio.not_found.filter(
+    (name) => portfolio.unpriced > 0 || !PRICE_COLUMNS.includes(name),
   );
   return [
     comparisonDate(portfolio),
@@ -118,9 +122,7 @@ export function comparisonFacts(portfolio: ReferencePortfolio): string[] {
     portfolio.limits > 0
       ? `${counted(portfolio.limits, "limit", "limits")} read.`
       : "No limits were read.",
-    ...(portfolio.not_found.length
-      ? [`Not found in the file: ${portfolio.not_found.join(", ")}.`]
-      : []),
+    ...(absent.length ? [`Optional columns not in the file: ${absent.join(", ")}.`] : []),
   ];
 }
 
