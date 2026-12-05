@@ -53,7 +53,7 @@ export const COVERAGE_COLUMNS: readonly CoverageColumn[] = [
   row(`delta:${SECURED}`, "Δ Secured lev YoY", "credit", "n"),
   row(`fact:${COVER}`, "Int cover", "credit", "dn"),
   row(`delta:${COVER}`, "Δ Int cover YoY", "credit", "n"),
-  row("liquidity", "Liquidity", "credit", "n"),
+  row("liquidity", "Liquidity (cash + undrawn)", "credit", "n"),
   row("mkt:size", "Size ($Mn)", "market", "n"),
   row("mkt:price", "3Y price", "market", "n"),
   row("mkt:spread", "3Y spread", "market", "n"),

@@ -1356,7 +1356,9 @@ def _delivered_execution(
 ) -> dict[str, Any]:
     """The words a delivered module carries: a run whose call log shows adapter calls only reads
     ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
-    workbook share (E-DL-08b). The completion record keeps the recorded value."""
+    workbook share (E-DL-08b). A run resumed from another run, with no call log of its own, reads
+    the kind its resume chain shows (E-DL-08c, `library_index.chain_execution`). The completion
+    record keeps the recorded value."""
     workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
     return displayed_execution(directory, workflow, execution)
 
