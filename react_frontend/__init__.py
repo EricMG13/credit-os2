@@ -590,6 +590,7 @@ class _AppRoutes(NamedTuple):
     watchlists: WatchlistStore | None = None
     coverage_v2: CoverageService | None = None
     preview: bool = False
+    coverage_gate: http_routes.AdmissionGate | None = None
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -649,7 +650,7 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
 def _coverage_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
     if preview:
         return Principal(handler.account, "preview")
-    if handler.accounts is None:
+    if handler.local_user_id is not None or handler.accounts is None:
         return Principal(handler.account, "local_user")
     return Principal(handler.account, "account")
 
@@ -659,9 +660,8 @@ def _coverage_v2_request(
 ) -> None:
     if not http_routes.is_coverage_v2_path(url.path):
         return
-    reply = http_routes.reply(
-        handler, url, routes.coverage_v2, _coverage_principal(handler, preview=preview)
-    )
+    principal = _coverage_principal(handler, preview=preview)
+    reply = http_routes.reply(handler, url, routes.coverage_v2, principal, routes.coverage_gate)
     if reply is not None:
         raise reply
 
@@ -1127,7 +1127,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 preview=preview,
             )
         )
-        with closing(cov_signal_reader):
+        with closing(cov_signal_reader), closing(http_routes.AdmissionGate()) as gate:
             handler = _handler(
                 _AppRoutes(
                     dist,
@@ -1141,6 +1141,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                     watchlist_store,
                     cov_service,
                     preview,
+                    gate,
                 ),
                 read_only=read_only,
                 accounts=accounts,

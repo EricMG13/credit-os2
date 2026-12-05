@@ -140,6 +140,7 @@ FIXED_ODD = (
     "/connected/coverage/unknown",
     "/connected/coverage/issuer/x/y",
     "/connected/coverage/issuer/%C3%A9",
+    "/connected/coverage/issuer/x%GG",
     "/connected/coverage/trace/x%2Fy",
     "/sign-in/",
 )
@@ -283,7 +284,12 @@ COVERAGE_METHODS = {
     "/connected/coverage/compare": "POST",
     "/connected/coverage/export": "POST",
     "/connected/coverage/issuer/x": "GET",
+    "/connected/coverage/issuer/id:acme": "GET",
+    "/connected/coverage/issuer/id%3Aacme": "GET",
+    "/connected/coverage/issuer/name%3AExample%20Name": "GET",
     "/connected/coverage/trace/x": "GET",
+    "/connected/coverage/trace/issuer-id:acme": "GET",
+    "/connected/coverage/trace/issuer-id%3Aacme": "GET",
 }
 ALL_PATHS = build_paths()
 SHARDS = _shards(ALL_PATHS)
@@ -481,7 +487,7 @@ def _coverage_own_answer(path: str) -> bool:
 
 def _coverage_allowed(path: str) -> str | None:
     own = _own_path(path)
-    if re.fullmatch(r"/connected/coverage/(issuer|trace)/[A-Za-z0-9._-]{1,128}", own):
+    if re.fullmatch(r"/connected/coverage/(issuer|trace)/[A-Za-z0-9._:%-]{1,256}", own):
         return "GET"
     return COVERAGE_METHODS.get(own)
 
@@ -493,6 +499,8 @@ def _assert_coverage_reader(
     suffix = _own_path(path).removeprefix(COVERAGE_PREFIX)
     on_verb = {"meta": 200, "issuer": 404}.get(suffix.split("/", 1)[0], 400)
     expected = 404 if allowed is None else 405 if method != allowed else on_verb
+    if suffix in {"issuer/x%GG", "trace/x%2Fy"}:
+        expected = 400
     entry = {"GET": "_get", "POST": "_post", "DELETE": "_delete"}.get(method)
     assert calls == ([entry, "coverage_v2"] if entry else ["coverage_v2"])
     assert status == expected, (method, path, status)
