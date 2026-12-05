@@ -89,7 +89,9 @@ def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
     return _visible_scope(layout, None)
 
 
-def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str, Any] | None]:
+def _visible_scope(
+    layout: Layout, folder: str | None, desk: market.Desk | None = None
+) -> tuple[bytes, dict[str, Any] | None]:
     admitted = _admitted_scope(layout, folder)
     if admitted is None:
         return b"null", None
@@ -104,6 +106,7 @@ def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str,
         if not record["publicationVerified"]:
             record.pop("actionTreatment", None)
     visible["catalogue"] = _without_workspace(visible["catalogue"])
+    visible.update(coverage.credit_bands(desk))
     return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
 
 
@@ -383,7 +386,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
     if path == "/connected/snapshot":
         folder = _scope_query(url.query)
-        payload, _ = _visible_scope(layout, folder)
+        payload, _ = _visible_scope(layout, folder, market_desk)
         return http_base.Reply(
             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
         )
@@ -622,6 +625,25 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
         raise reply
 
 
+_PAGE_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+}
+_NOT_ADDRESSES = ("/connected/", "/api/", "/signal/api/", "/auth/", "/library/", *STATIC_DIRS)
+_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/activity.js", "/sign-in", *STATIC_FILES})
+
+
+def _is_browser_address(path: str, accept: str) -> bool:
+    """Whether an unanswered GET is a page address a browser asked for (not an API or file path)."""
+    return (
+        "text/html" in accept.lower()
+        and path not in _NOT_ADDRESS_PATHS
+        and not path.startswith(_NOT_ADDRESSES)
+    )
+
+
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
@@ -645,16 +667,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if path in auth_gate.LIBRARY_PATHS:
         raise http_base.Reply(308, b"", {"Location": "/"})
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
-        raise http_base.Reply(
-            200,
-            routes.page,
-            {
-                "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": "frame-ancestors 'none'",
-                "X-Frame-Options": "DENY",
-                "Cache-Control": "no-store",
-            },
-        )
+        raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
@@ -675,6 +688,9 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         raise handler._file(base, relative, direct=direct, cache_control=cache)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
+    if _is_browser_address(path, handler.headers.get("Accept", "")):
+        # An unknown address typed in a browser: the app's own "Page not found" screen, still 404.
+        raise http_base.Reply(404, routes.page, _PAGE_HEADERS)
 
 
 def _handler(

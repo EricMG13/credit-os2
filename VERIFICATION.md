@@ -4,6 +4,60 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
+
+- Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
+- Fidelity: a CLO portfolio replaced with the template shows "As of 2026-05-29 · 5 positions" (browser); stored values equal their cells.
+- Gates: four portfolio test files 322 passed; quality gate 0; review probes `beyond_header`, `edges`, `pm2_blank_rows_two_readers`, `width_edges`, `red_check` exit 0.
+- Reviews: `mx-precise` PASS; `mx-adversary` M1 (mixing) fixed, re-review PASS; finish step 2 no High or Medium; pre-merge `mx-architect` F1 (blank rows truncated) fixed; its re-review found R1 (cells right of the header became a position), fixed via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium (PR comment at `04221b435`).
+- Ledger: `S6.1: agent=mx-feature fix-rounds=3 gates-first-pass=y`.
+- Not verified: a workbook saved by Excel; the export path right of its header; par typed as text ("1e7") reads as missing; the fallback as-of ignores the date-order setting; `facility_id` not read as an identifier; header cells holding formulas with no cached value; full suite (weekly CI) and Windows CI.
+
+## 2026-12-04 — Audit S10: Credit Snapshot file name, scope limits and 15-digit numbers (#415, `fix/audit-s10-workbook-delivery`, merged `9a488e427`)
+
+- Scope: E-DL-02 download name `credit-snapshot-<issuer_id>-<as_of>.xlsx` (a late workflow-read failure is logged and falls back); E-DL-06 existing output folder exits 2 with one line; E-DL-03 scope limits under the reader rule; E-DL-04 computed cells written as numbers rounded to 15 significant digits, half-even (D144), Sources keeps exact text. Module-written figures are never rounded.
+- Fidelity: base vs candidate cell dump of the three fixture cases identical; on the stressed model 7 cells text to number, each equal to an independent `Decimal.quantize` oracle (`p2_dump.py`, `p2_compare.py` exit 0).
+- Gates: S10, fidelity and formulas 235 passed; workbook and snapshot 545 passed; `test_react_frontend -k "snapshot or deliverable or workbook"` 31 passed; quality gate 0. Mutation: 20 mutants, 16 killed, 2 equivalent, 2 justified (thousands-comma formats, none in any workbook row).
+- Reviews: `mx-precise` per task PASS; `mx-adversary` S10.3 FAIL, fixed, PASS; finish step 2 PASS; pre-merge `mx-architect` one Medium (a test patched `workflow_run` globally) fixed, Opus re-review PASS; `/code-review` and `/security-review` no High or Medium.
+- Ledger: `S10.1: agent=mx-scaffold fix-rounds=1 gates-first-pass=y`; `S10.2: agent=mx-feature fix-rounds=0 gates-first-pass=n`; `S10.3: agent=mx-feature fix-rounds=1 gates-first-pass=n`.
+- Not verified: the workbook opened in Excel (no LibreOffice; cells checked by hand evaluation); a rounded median can draw whole (`675`, stored value unchanged; owner list); main's 500 on an OSError reading `workflow.json` (owner list); a 16-digit whole number in a General cell may draw in scientific notation (stored value right); a live download header; a real retained run.
+
+## 2026-12-04 — Audit S8: compact period labels on Overview, Forecast span and Financial foundation (#413 merged `85f7d1fbf`, #414 merged `287156035`)
+
+- Scope: E-RP-08, display only, under the period exception in `docs/rulings/2026-11-30-redo-review.md`. Draw sites use compact periods (`FY2026` to `FY26`); the Forecast span compacts each end, with an en dash when both are forecast (`FY25E–FY28E`), else an arrow. Keys, comparisons, drawer notes and gap reasons keep the written period. #414 also tightens two test negatives (`/FY(20)?24/`).
+- Fidelity: Impeccable finish review PASS on Overview structure, Forecast span, Foundation tiles, drawer and Evidence at `203d707a9`; split check: both parts together equal that tree merged onto main. `proof:connected` 2/2 (Chrome, Edge) on #414's head `2945c8871`, run by the coordinator after the debt-label key moved to `FY26` (not in the PR bodies).
+- Gates: vitest `report` and `visuals` 422 files, 4780 tests; tsc, eslint, prettier, quality gate 0.
+- Reviews: `mx-precise` PASS on S8.1 and its fix rounds; finish step 2 PASS; pre-merge `mx-architect` PASS; `/code-review` one Medium (the joined span compacted to "LTM FY28E") fixed in round 3 via an `mx-autonomous` plan and a fresh `mx-feature`, Opus re-review PASS; `/security-review` not run (display only).
+- Ledger: `S8.1: agent=mx-feature fix-rounds=3 gates-first-pass=n`; `S8 Low1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
+- Not verified: restated and original columns of one year compact to the same label (owner list); the compacted "Forecast years" basis value has no unit test (browser only); a browser run on the split heads (Impeccable ran on `203d707a9`); full web suite (weekly CI).
+
+## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
+
+- Scope: candidate `885838486` (head `88583848649`), stacked on #378 (S11) at `545aa193a`; open, not merged. Coverage "Report state" reads Unverified for a published run whose publication is not verified (D194, carrying owner D146); `run_state` in `react_frontend/coverage.py` follows the Library's order; the filter offers Delivered, Partial, Unverified, Test preview. The parity pin in `tests/test_screens_parity_round.py` is re-keyed from "Delivered" to "Unverified" for a not-verified record, as D194 requires. Merge order: after #377 (S1) and #378 (S11).
+- What changes for existing users: A screen saved with "Delivered" no longer matches unverified runs until "Unverified" is added to it, and such a screen with membership alerts will report those issuers as having left, once, at its next evaluation. Saved screens need no migration.
+- D211 context: this PR alone carries the Coverage "Unverified, not Delivered" fix; it was removed from #384. The quality-loop D-WCV-015 tests pass at `88583848649`: 4 pytest, 52 vitest (run in a scratch copy).
+- Reviews: `mx-precise` spec PASS, quality PASS, red at base confirmed; finish step 2 no High or Medium; browser filter list MATCH on a real server (listing checks route-intercepted); pre-merge `mx-architect` PASS, Lows parked; `/code-review` no High or Medium, one Low; Impeccable FIX on merge order only.
+- Ledger: S16.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
+- Not verified: a real unverified run end to end (no ordinary path produces one); Library and Coverage side by side in one app; `coverage/membership.test.ts` (fails to load at base, fixture path); the full web suite (weekly CI); gate exit codes (the PR body states none).
+
+## 2026-12-04 — Unknown addresses show "Page not found"; one Coverage screen per save (#360, `claude/production-scale-local-testing-f999aa`)
+
+- Scope: production-scale local test on stress-harness synthetic data (7 accounts, ~11.7k Signal stories, 24 run folders, 150-run index; real `web/dist`). F4: a signed-in browser GET no route answers (Accept `text/html`, outside API, asset, `/library/` and `/auth/` paths) gets 404 with the app page, so "Page not found" draws; JSON and file 404s and the auth gate unchanged. F8: Coverage "Save screen" sends one request per pending save. Candidate `53e02b27d`, base `2cb67cb4f`.
+- Fidelity (presentation change): browser on the candidate as reader, analyst and admin: `/nope`, `/covrage` draw Page not found (HTTP 404); JSON Accept keeps JSON 404; signed-out stays 401; double-click Save screen adds one screen; every app route 200 per role; permission matrix unchanged. Impeccable on both states: no material issue.
+- Gates: pytest `test_react_frontend`, `test_auth_deny_by_default`, `test_auth_gate` 165 passed; quality gate `--base 2cb67cb4f` 0; vitest Coverage 879 passed; tsc, eslint, prettier 0.
+- Reviews: tests first; `mx-precise` PASS per fix; `confidence-review` no defect; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS, one Low (`/sign-in` with sign-in on and no Entra, test-only configuration), fixed in `a543292c7` with the four `/code-review` nits (exclusions derived from `STATIC_DIRS`/`STATIC_FILES`, case-insensitive Accept, a name typed during a pending save kept, plain-404 test asserts the JSON body); `/security-review` no High or Medium.
+- Ledger: `F4 unknown address page: agent=mx-feature fix-rounds=0 gates-first-pass=y`; `F8 Coverage save guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
+- Parked: Lows (Admin copy, Signal badge counts, palette focus); owner decisions (`/admin` by URL for non-admins, Signal comment links, signed-out unknown address 401).
+- Not verified: the full suite (weekly CI); Entra sign-in and `/auth/*`; paid Submit/Resume; external fetches; `adversarial-reviewer` personas.
+
+## 2026-12-04 — Three flaky web tests made deterministic (C2-002, K7, C3-012; `claude/confident-elgamal-6d65d1`)
+
+- Scope: test-only, 3 files. Base `main` `3f5baf14a`. CI `web tests shard 2` failed at random on #332, #359, #360, #383, #387, #388 and #400. C3-012 (`report.auditFollowups`): `useReportTitle` writes the title in a passive effect; the test now awaits it as C1-014 does (reproduced 1/50 reading `Credit OS`). C2-002 (`ConnectedApp.leaving`): `useStepHistory` pushes a step's history entry in a passive effect, so Back could run first (reproduced 1/50, state `context` on the review sheet, CI's error); `atEntry(place)` waits for `history.state` before all ten Back/Forward calls. D231: test-side fix, no product change (the effect flushes long before a user can press Back). K7 (`ConnectedApp.options`): 5 s timeout, not a race; six whole-form label queries were ~1 s of ~2.7 s; scoped to the "Issuer market values" region, ~35% faster locally, same labels, values and expectation.
+- Gates: 50 repeats (`{ repeats: 49 }`, removed) of C3-012, both C2-002 tests and K7 pass at load average 80-250; the three files pass (102 tests); `npm --prefix web run lint`, `typecheck`, `format:check` 0. Reviews: `/advisor` (plan amended); `mx-precise` PASS (one Info: region scoping drops an incidental label-uniqueness check); pre-merge `mx-architect` (Fable 5.2, fallback review, skill not invocable) C3-012 and C2-002 PASS, one Medium on K7: the K/B group's shared setup still runs 2-4 s on CI (pre-fix B2 4.3 s, K4 4.2 s), so a timeout can move to a sibling. Fix round stopped with no change: the profile shows the shared cost is per-step render and fetch work, not query breadth (a scoped variant gave 4%, inside noise). Medium open to the owner; the evidence is this PR's shard 2 durations.
+- Ledger: `flaky C3-012: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`; `flaky C2-002: agent=mx-feature fix-rounds=0 gates-first-pass=n` (first whole-file run hit an unrelated CleanShell timeout); `flaky K7: agent=mx-feature fix-rounds=0 gates-first-pass=y` (the stopped round fixed nothing, so it is not counted).
+- Parked (pre-existing, owner): `StartRun.history.test.tsx:86,95` Back without waiting for the entry; 60 ms `settle()` before "Forward does not move" in the leaving file can false-pass; synchronous title checks in `ConnectedApp.reportLoadingTitle.test.tsx:29,37` and `ConnectedApp.leaveReportTitle.test.tsx:34`; the leaving file's CleanShell keyboard test (10 s `findByText` in a 5 s test); `Notifications could not read /connected/activity` noise from `StartRun.auth.test.tsx`.
+- Not verified: CI shard timings on this PR; the full web suite; a real browser (no product change); `confidence-review` beyond the two reviews, `rewrite-tournament` (test-only tweaks) and `/sweep refactoring discover changed-update` were not run.
+
 ## 2026-12-04 — Audit S5: run-start service entry point, local user, no-cost dates, unread documents (#390, `fix/audit-s5-start-service`)
 
 - Scope: merge `27e3a7ff7` landed on `e51b4a872`, candidate `e51e4e249` as merged (branch point `2cb67cb4f`). `python -m deploy_workflow.run_start` stops on Ctrl-C with no traceback; `--local-user` with no analyst name prints one line and the server starts; a no-cost test defaults to a supported case date and its refusal names the supported dates and four walkthroughs; `/connected/admin/market` answers PATCH, PUT, HEAD and OPTIONS with 405 and `Allow: GET, POST`; the reading reply lists `unread` by the launcher's own extractor (owner D188). Errors fixed: E-ST-04 (service part), E-ST-06, E-ST-07, E-ST-11 (service part), E-CV-06, E-ST-14 (server half).
@@ -918,62 +972,3 @@ security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-f
 
 - S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
 - Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
-
-## 2026-12-02 — Design grill D-4: end-batch docs items needing no further landing (`68e2a7dc3`)
-
-Spec and `02` (identical where quoted; `compare_1_9.py` identical, 468 lines each): §1.5 Recommendation row
-names §1.9.5's set (D-1b); C-R17 in §1.7.7; C-R18 and C-D4-3 in §4 Financial foundation; §3.2 item 6 names
-CP-2G's FY-only columns (C-D4-1); the §4 Forward credit model header example reads `<base>A | FY25E | …`
-(C-D4-2). C-R14 and C-R15 were already recorded (D-2e, D-2f). `01` records D-4 and C-D4-1 to C-D4-4; `03` §11
-no longer lists D-1b. `test_repo_rules.py` 32 passed. C-R13's final values wait for L-S2a.
-
-- D-4/D-4b docs: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00) effort=xhigh/unverified cost=subscription.
-- Not verified: the batched docs review (end); "vs LTM" examples in §1.2, §1.7.1 and §4 are inert for CP-2G under C-D4-1 and left as written; Markdown rendering.
-
-## 2026-12-02 — Design grill D-3: rulings since D-2f recorded (docs only)
-
-`01`, `02`, `03` and the spec record every coordinator ruling made since D-2f and the owner's T8 round-4
-ruling: C-R13 to C-R19, C-S7-6 to C-S7-9, C-S3-1, the S1/S3/S4/S5/S6 session rulings, the landing checklist
-additions, and the rulings on D-3's own contradiction checks (C-D3-1 to C-D3-8, C-D3b-1 to C-D3b-4: Next
-event sortable by the owner's G-19; the ladder's first level one fixed row with basis word tags; an unreadable
-desk keeps last good data with §6.2's stale mark; additive §1.9 amendments under the owner's /goal, reported
-to the owner). §1.9.8 gains `DataTable`'s optional `rowCount` and `rowIndex(row)` (S5 Q12), identical in `02`
-and the spec (`compare_1_9.py`: identical, 468 lines each). `03` §4/§6: L-S4b1 without T8, L-S4b1-T8 held
-for the owner, L-S7b lands with S3-T15; §5 adds the later routings; §11 lists the owner's open T8 findings.
-`test_repo_rules.py` 32 passed. No session branch edits these four files.
-
-- D-3/D-3b/D-3c docs passes: agent=mx-architect fix-rounds=0 gates-first-pass=y model=opus/claude-opus-5-5 (Fable limited until 07:00, owner routing 2026-12-01) effort=xhigh/unverified cost=subscription.
-- Not verified: the batched docs review (`mx-feature`) runs with the end-batch docs pass; Markdown rendering.
-
-## 2026-12-02 — Design grill L-S1c (token pass on unowned files, rail home link, class coverage in CI)
-
-`design/base` `41ed2788a` → `a965e8c0f`. `design/s1-foundation` `87f362da0`, `77f9f9de3`, `ece067ed6`, `b3472cbde`,
-`f5c531195` (S1's files tree-equal to `f5c531195`). T9a: `text-action` used as text → pastel blue ink, ≤14 px
-grey → `text-small-strong`, white → theme tokens, in the files no session owns (ruled to L-S1c) and the
-`clean-sheet-{ops,report,signal}.css` small text; one moved expectation marked `// O-25`
-(`ForecastStatement.test.tsx`). T9b: rail logo is the home link "Credit OS home" (Q3); `base/button-group`
-draws no shadow or ring (G-18). T9c: class coverage runs on the built stylesheets in `test:scripts`, so CI
-fails on a class with no rule (T9a's first commit had used a missing class in 42 places, which vitest and CI
-passed). Gates on `a965e8c0f`: `npm --prefix web run gates` 0 (754 files, 11,549 tests); `proof:connected`
-0 (Chrome and Edge, this Mac); quality gate `--base 41ed2788a` 0 (no Python); Fallow 0; gitleaks 0. S1's
-render check: 5 failures per theme, all S2's Overview summary rows (fixed on S2's branch, lands with L-S2a/b).
-
-- S1-T9a token pass: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=low/unverified wall=39m cost=subscription.
-- S1-T9b rail home link, button group: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified wall=16m cost=subscription.
-- S1-T9c class coverage in CI: agent=mx-feature+mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium+low/unverified wall=9m cost=subscription.
-- Not verified: the security job (red on `design/base` since the #313 merge for `rv_book.py` B405; S4 fixes it in L-S4b1); render check by the coordinator; Impeccable (end of run).
-
-## 2026-12-02 — Design grill: `origin/main` merge (#313, #316) into `design/base`
-
-`design/base` `a212449db` → `1b9f85120` (+ fix `ac0bdbd4d`), merging `origin/main` `f3512ed08` (#313 security-gates job: bandit,
-pip-audit, npm audit; #316 redo Low/Info batch: Coverage, Trend and Signal UI). Conflicts: `VERIFICATION.md`
-(both sides' new entries kept; main's 2026-12-01 Redo entries kept; the 2026-11-26 and 2026-11-27 entries
-trimmed to stay under the cap) and `web/src/styles/clean-sheet.css` (S1's `--cs-shadow-card: var(--shadow-card)`
-kept; main's new `--cs-edge-shade` added, used by `clean-sheet-coverage.css`). Gates on `1b9f85120`:
-`npm --prefix web run gates` 1 then 0: the theme key failed twice (#316's `--cs-edge-shade` depends on a token Dark and Dim set, so S1's export paper must re-declare it; fix `ac0bdbd4d`, mx-scaffold); on the rerun 11,545 of 11,546 passed, the one failure `ReportLibrary.design.test.tsx` (load-sensitive: 23 passed alone), and the steps after `test` (audit, unused, duplication, build, scripts, file gates) 0; `proof:connected` 0 (Chrome and Edge, this Mac); `tsc` 0; quality
-gate `--base a212449db` 0 (10 Python files, 1,561 lines in scope); targeted Python (coverage_typed, final
-audit tools, quality gate, r17d, screens membership, repo rules, react coverage) 268 passed; `lint-imports` 0;
-Fallow 0; gitleaks 0.
-
-- Merge fix (export paper token): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
-- Not verified: the CI run until written; #313's new security job on `design/base` (first run).

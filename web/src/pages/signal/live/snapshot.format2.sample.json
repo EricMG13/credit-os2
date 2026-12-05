@@ -225,6 +225,9 @@
                     "source": "Federal Reserve Bank of New York, via FRED",
                     "note": null
                   }
+                ],
+                "notices": [
+                  "Copyright, 2023, ICE Data Indices. Reproduction of this data in any form is prohibited except with the prior written permission of ICE Data Indices."
                 ]
               }
             },

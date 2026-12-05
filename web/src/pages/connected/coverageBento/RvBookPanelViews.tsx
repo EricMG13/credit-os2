@@ -10,6 +10,7 @@ import {
   SECTOR_AVERAGES_SCHEMA,
   blockTables,
   rvBookNotes,
+  mappedFirst,
   shownBlockId,
   type BlockTable,
   type RvDepth,
@@ -103,7 +104,7 @@ export function SectorAveragesPanel({
   depth: RvDepth;
   readAt?: string | null;
 }): ReactElement | null {
-  const tables = blockTables(blocks, SECTOR_AVERAGES_SCHEMA, depth);
+  const tables = blockTables(mappedFirst(blocks), SECTOR_AVERAGES_SCHEMA, depth);
   const shownId = shownBlockId(
     tables.map((table) => table.id),
     chosen,

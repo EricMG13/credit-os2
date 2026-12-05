@@ -2122,6 +2122,41 @@ def test_bear_query_token_boundaries_and_whitespace_ignored(tmp_path: Path) -> N
     assert tracker.bear_case_searched is True
 
 
+def test_a_query_no_provider_ran_is_kept_but_never_counts_after_a_reload(tmp_path: Path) -> None:
+    plan = validate_research_plan(_plan_payload(num_questions=4))
+    assert isinstance(plan, ResearchPlan)
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+    tracker = DepthTracker.load(attempt)
+    tracker.record_search("Northbridge Holdings covenant breach", executed=False)
+    tracker.set_plan(plan)
+    gaps = _handoff_doc(source_rows="", findings="ok", gaps="Q1, Q2, Q3, Q4: searched, none found.")
+    reloaded = DepthTracker.load(attempt)
+    for held in (tracker, reloaded):
+        assert held.search_queries == ["Northbridge Holdings covenant breach"]
+        assert held.bear_case_searched is False
+        missing, bear, uncovered = held.check_handoff(gaps)
+        assert "Run Pass 2 external searches" in missing and "bear-case" in bear
+        assert "Q1, Q2, Q3, Q4" in uncovered
+    # The same words sent to a source that does run them count.
+    reloaded.record_search("Northbridge Holdings covenant breach")
+    assert DepthTracker.load(attempt).check_handoff(gaps) == []
+
+
+def test_a_depth_state_written_before_the_lists_were_kept_apart_still_loads(
+    tmp_path: Path,
+) -> None:
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+    tracker = DepthTracker.load(attempt)
+    tracker.record_search("Northbridge Holdings covenant breach")
+    state_file = attempt / DEPTH_STATE_FILENAME
+    doc = json.loads(state_file.read_text(encoding="utf-8"))
+    del doc["executed_queries"]
+    state_file.write_text(json.dumps(doc), encoding="utf-8")
+    assert DepthTracker.load(attempt).executed_queries == tracker.search_queries
+
+
 def test_step_visible_line_table_token_and_check_handoff_boundaries(tmp_path: Path) -> None:
     plan = validate_research_plan(_plan_payload(num_questions=4))
     assert isinstance(plan, ResearchPlan)

@@ -26,6 +26,7 @@ import {
   marketText,
   marketUnit,
   MEASURES,
+  rvBookHasSpread,
   threeYear,
   instrumentsOf,
   type Measure,
@@ -321,14 +322,16 @@ export function ScatterView({
               setMeasure(event.target.value as Measure);
             }}
           >
-            {MEASURES.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
+            {MEASURES.filter((item) => item.id !== "spread" || rvBookHasSpread(data.market)).map(
+              (item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ),
+            )}
           </select>
         </label>
-        {!few && (
+        {points.length >= FEWEST && (
           <label className="flex min-h-8 items-center gap-2 text-small">
             <input
               type="checkbox"

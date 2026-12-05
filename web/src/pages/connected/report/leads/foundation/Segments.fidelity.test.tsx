@@ -23,9 +23,9 @@ it("keeps each segment's EBITDA definition and amount without a shared chart", (
   ]);
   render(<SegmentsTile lead={leadProps(input)} />);
   const tile = screen.getByRole("region", { name: "Segments" });
-  expect(tile).toHaveTextContent(/Division A.*Reported EBITDA.*FY2025 100/);
-  expect(tile).toHaveTextContent(/Division B.*Adjusted EBITDA.*FY2025 120/);
-  expect(tile).toHaveTextContent(/Division B.*EBITDA \(Reported\).*FY2025 75/);
+  expect(tile).toHaveTextContent(/Division A.*Reported EBITDA.*FY25 100/);
+  expect(tile).toHaveTextContent(/Division B.*Adjusted EBITDA.*FY25 120/);
+  expect(tile).toHaveTextContent(/Division B.*EBITDA \(Reported\).*FY25 75/);
   expect(within(tile).queryByRole("img")).toBeNull();
   expect(segmentView(input)?.comparison).toBeNull();
 
@@ -49,9 +49,9 @@ it("shows prior amounts and latest explicit gaps in the figure and table", () =>
   ]);
   render(<SegmentsTile lead={leadProps(input)} />);
   const tile = screen.getByRole("region", { name: "Segments" });
-  expect(tile).toHaveTextContent(/Net sales.*FY2024 100.*FY2025 Not supplied: no segment sales/);
+  expect(tile).toHaveTextContent(/Net sales.*FY24 100.*FY25 Not supplied: no segment sales/);
   expect(tile).toHaveTextContent(
-    /EBITDA As Defined.*FY2024 20.*FY2025 Not supplied: no segment EBITDA/,
+    /EBITDA As Defined.*FY24 20.*FY25 Not supplied: no segment EBITDA/,
   );
 
   fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
