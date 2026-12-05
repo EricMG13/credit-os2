@@ -49,3 +49,34 @@ describe("F-WRP1-032 defect", () => {
     expect(lane).toHaveTextContent("Cash covers the shortfall");
   });
 });
+
+const complete = ["Rate shock", "raises", "cost", "Interest expense", "Filing p.1"];
+const skipped = ["Interest expense", "reduces", "cash", "Not supplied: not tested", "Filing p.2"];
+
+/** The Stress flow card of a synthetic handoff whose stress map holds these rows. */
+function flowCard(rows: string[][]) {
+  const head = ["From", "Relationship", "Edge type", "To", "Evidence"];
+  const map = section("Map: stress scenario", 40, table(41, head, rows));
+  render(modulePage(entry("CP-2A", [], [map]), "CP-2A", "Downside pathway"));
+  return within(screen.getByRole("region", { name: "Stress flow" }));
+}
+
+describe("F-WRP1-032 stress flow", () => {
+  it("row gap marks the slot", () => {
+    const card = flowCard([complete, skipped]);
+    expect(screen.getByRole("button", { name: "Stress flow · gap" })).toBeInTheDocument();
+    const notDrawn = within(card.getByRole("list", { name: "Stress flow: rows not drawn" }));
+    expect(notDrawn.getByRole("listitem")).toHaveTextContent(/not tested/i);
+    expect(notDrawn.getByRole("link", { name: /row not drawn/ })).toHaveAttribute(
+      "href",
+      expect.stringContaining("#evidence/"),
+    );
+  });
+
+  it("a map with every row stated lists no skipped row", () => {
+    const card = flowCard([complete]);
+    expect(screen.queryByRole("button", { name: "Stress flow · gap" })).toBeNull();
+    expect(card.queryByRole("list", { name: "Stress flow: rows not drawn" })).toBeNull();
+    expect(card.queryByText(/Row not drawn/)).toBeNull();
+  });
+});
