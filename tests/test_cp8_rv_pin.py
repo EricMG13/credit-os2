@@ -72,7 +72,8 @@ def test_stale_conflicted_and_invalid_quotes_do_not_displace_a_valid_snapshot(
         db.execute("UPDATE rv_snapshots SET date_source = 'workbook_cell'")
         db.execute("UPDATE rv_history_instruments SET identity_kind = 'id_conflict'")
         db.execute("""UPDATE rv_history_instruments SET identity_kind = 'figi',
-            quote_date = '2026-09-22' WHERE tranche_key = 'figi:BBG000LOOK01'""")
+            quote_date = '2026-09-22', borrower_name = NULL
+            WHERE tranche_key = 'figi:BBG000LOOK01'""")
         db.execute("""UPDATE rv_history_instruments SET identity_kind = 'figi',
             quote_date = '2026-09-31' WHERE workbook_as_of_date = '2026-09-30'""")
         db.execute("""UPDATE rv_history_instruments SET identity_kind = 'figi',
@@ -95,7 +96,7 @@ def test_stale_conflicted_and_invalid_quotes_do_not_displace_a_valid_snapshot(
 
 
 def test_durable_tranches_are_ordered_and_market_bytes_are_preserved(tmp_path: Path) -> None:
-    market = _seed_market_db(tmp_path / "market ? history.sqlite")
+    market = _seed_market_db(tmp_path / "_engine" / "market ? history.sqlite")
     with closing(sqlite3.connect(market)) as db, db:
         db.executemany(
             """INSERT INTO rv_history_instruments VALUES
@@ -105,6 +106,11 @@ def test_durable_tranches_are_ordered_and_market_bytes_are_preserved(tmp_path: P
         )
     before = market.read_bytes()
     request = rv.PinRequest("run", _CUTOFF, issuer_names=("Alpha Corp",))
+    with closing(sqlite3.connect(market)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+            rv.pin_run_rv_snapshots(market, tmp_path, request)
+    market.chmod(0o444)
     (pin,) = rv.pin_run_rv_snapshots(market, tmp_path, request)
     assert pin.max_quote_date == "2026-09-30"
     body = json.loads((tmp_path / str(pin.path)).read_bytes())
@@ -117,11 +123,14 @@ def test_durable_tranches_are_ordered_and_market_bytes_are_preserved(tmp_path: P
     (unmatched,) = rv.pin_run_rv_snapshots(market, tmp_path, rv.PinRequest("run", _CUTOFF))
     assert unmatched.gap == "No stored RV snapshot in window for 2026-09-30"
     assert market.read_bytes() == before
+    assert list(market.parent.iterdir()) == [market]
 
 
-def test_pin_bloomberg_id_from_history_writer_prefers_borrower(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stale", [False, True])
+def test_pin_bloomberg_id_from_history_writer_prefers_borrower(tmp_path: Path, stale: bool) -> None:
     market = tmp_path / "market.sqlite"
-    alpha_values = _row(3, "Alpha Corp", "350").values
+    alpha_quote = date(2026, 9, 22) if stale else _CUTOFF
+    alpha_values = _row(3, "Alpha Corp", "350", qdate=alpha_quote).values
     beta_values = _row(4, "Beta Corp", "500", figi="BBG000BLNNH6").values
     rows = (
         RvRow("Universe", 3, {**alpha_values, "Bloomberg": RvValue("LN999999")}),
@@ -133,6 +142,9 @@ def test_pin_bloomberg_id_from_history_writer_prefers_borrower(tmp_path: Path) -
         assert market_history.record_snapshot(db, book)
     request = rv.PinRequest("run", _CUTOFF, issuer_names=(" alpha CORP ",))
     (pin,) = rv.pin_run_rv_snapshots(market, tmp_path, request)
+    if stale:
+        assert pin.gap == "No stored RV snapshot in window for 2026-09-30"
+        return
     assert pin.path is not None
     body = json.loads((tmp_path / pin.path).read_bytes())
     assert [row["trancheKey"] for row in body["tranches"]] == ["bbg:LN999999"]
@@ -204,8 +216,9 @@ def test_opt_in_pins_two_priors_and_resume_reuses_manifest_without_market_db(
     legacy = started.plan.model_copy(update={"prior_runs": ()})
     assert cpos_launch.pin_rv_history_for_plan(market, directory, legacy) == (pins[0], pins[-1])
     fabricated = pins[-1].model_copy(update={"folder": "not-admitted"})
-    with pytest.raises(ValueError, match="prior pin must match an admitted prior"):
-        HandoffPlan.model_validate({**started.plan.model_dump(), "rv_snapshot_pins": (fabricated,)})
+    for invalid in ((pins[0],), pins[1:], (pins[0], pins[1], fabricated)):
+        with pytest.raises(ValueError, match="rv_snapshot"):
+            HandoffPlan.model_validate({**started.plan.model_dump(), "rv_snapshot_pins": invalid})
     plan = started.plan.model_copy(update={"rv_snapshot_pins": pins})
     started.manifest.write_text(plan.model_dump_json(indent=2))
     loaded = HandoffPlan.model_validate_json(started.manifest.read_bytes())

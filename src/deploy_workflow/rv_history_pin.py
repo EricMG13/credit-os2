@@ -105,9 +105,6 @@ def _eligible_tranches(
     )
     borrower_rows, company_rows = [], []
     for row in rows:
-        quote = _calendar_date(row["quote_date"])
-        if quote is None or not start <= quote <= end:
-            continue
         borrower = (row["borrower_name"] or "").strip().casefold()
         if borrower in issuers:
             borrower_rows.append(row)
@@ -129,6 +126,7 @@ def _eligible_tranches(
             "metrics": _validated_metrics(row["metrics_json"]),
         }
         for row in borrower_rows or [row for _, row in company_rows]
+        if (quote := _calendar_date(row["quote_date"])) is not None and start <= quote <= end
     ]
 
 
@@ -239,8 +237,6 @@ def pin_run_rv_snapshots(
     if not market_db.exists():
         return _pin_at_cutoffs(None, run_dir, request)
     uri = f"{market_db.absolute().as_uri()}?mode=ro"
-    if not any(Path(f"{market_db}-{suffix}").exists() for suffix in ("wal", "shm")):
-        uri += "&immutable=1"
     with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only = ON")
