@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { Measured, wrap } from "../report/leads/kit/marks";
-import type { SourceTable } from "./visualData";
+import type { Refuse, SourceTable } from "./visualData";
 
 const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
 const STANDARD = { width: 170, height: 64, column: 320, row: 104, pad: 20 };
@@ -293,15 +293,21 @@ function EdgeFigure({
   );
 }
 
-export function edgeMap(table: SourceTable, { compactKey }: { compactKey?: boolean } = {}) {
-  if (table.headers.join("\0") !== MAP.join("\0")) return null;
+export function edgeMap(
+  table: SourceTable,
+  { compactKey, refuse = () => null }: { compactKey?: boolean; refuse?: Refuse } = {},
+) {
+  if (table.headers.join("\0") !== MAP.join("\0"))
+    return refuse("its table does not have the columns of a map");
   const edges = table.rows.flatMap(
     ([from = "", relationship = "", type = "", to = "", evidence = ""]) =>
       [from, to, type, relationship].some((value) => !value || value.startsWith("Not supplied:"))
         ? []
         : [{ from, relationship, type, to, evidence }],
   );
-  if (!edges.length || edges.length !== table.rows.length) return null;
+  if (!table.rows.length) return refuse("its table lists no link");
+  if (edges.length !== table.rows.length)
+    return refuse("a link in its table lacks its start, end, type or relationship");
   return (
     <EdgeDiagram edges={edges} evidenceInDrawer={table.evidenceInDrawer} compactKey={compactKey} />
   );
