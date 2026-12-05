@@ -161,6 +161,38 @@ def test_the_tag_and_the_heading_in_either_order_open_one_table(opening: str) ->
     assert table == (["A"], [["b"]])
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "### T2DS.1 First\n\nProse without a table.\n\n### T2DS.1 Second\n\n",
+        "<!-- table-id: T2DS.1 -->\n\n<!-- table-id: T2DS.1 -->\n\n",
+        "<!-- table-id: T2DS.1 -->\n\n### T2DS.1 First\n\n<!-- table-id: T2DS.1 -->\n\n",
+        "### T2DS.1 First\n\n<!-- table-id: T2DS.1 -->\n\n### T2DS.1 Second\n\n",
+    ],
+    ids=["two headings", "two tags", "tag heading tag", "heading tag heading"],
+)
+def test_repeated_starts_of_the_same_register_without_a_table_between_are_two_registers(
+    tmp_path: Path, opening: str
+) -> None:
+    body = (
+        f"## Findings\n\n{opening}"
+        "| Case | EBITDA decline | Cash-interest rate increase |\n"
+        f"|---|---|---|\n| {FIRST} |\n| {SECOND} |\n"
+    )
+    assert register_table(body, "T2DS.1") == "the handoff has 2 T2DS.1 registers"
+    prepared, context = _prepared(tmp_path, PINS)
+    (issue,) = _pin_issues(prepared, context, body)
+    assert "2 T2DS.1 registers" in issue
+
+
+def test_a_blocked_handoff_quoting_t2ds_1_inside_a_code_fence_is_not_sent_back(
+    tmp_path: Path,
+) -> None:
+    prepared, context = _prepared(tmp_path, PINS)
+    blocked = "---\nmodule_status: Blocked\n---\n## Findings\n\n```markdown\n### T2DS.1\n```\n"
+    assert _pin_issues(prepared, context, blocked) == []
+
+
 def test_the_proof_handoff_with_its_own_scenarios_pinned_is_accepted(tmp_path: Path) -> None:
     # Answer key: proof/handoffs/CP-2A.md writes s01 10% / 0 and s02 20% / 5% beside the control.
     pins = {

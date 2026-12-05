@@ -226,15 +226,23 @@ def _table_after(
 def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
     """A register's heading and its `<!-- table-id: ... -->` tag, with no table or other heading
     between them, are one start (the heading's, whichever comes first, so the table is looked for
-    after it); a start after a table or a heading is another."""
+    after it); a start after a table, a heading, or another start of the same kind is another."""
     kept: list[int] = []
+    paired = False
     for at in starts:
         between = lines[kept[-1] + 1 : at] if kept else []
-        if kept and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between):
+        if (
+            kept
+            and not paired
+            and bool(_HEADING.match(lines[kept[-1]])) != bool(_HEADING.match(lines[at]))
+            and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between)
+        ):
             if _HEADING.match(lines[at]):
                 kept[-1] = at
+            paired = True
             continue
         kept.append(at)
+        paired = False
     return kept
 
 

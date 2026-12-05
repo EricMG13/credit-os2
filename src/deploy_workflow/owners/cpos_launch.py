@@ -1082,7 +1082,8 @@ def _has_register(text: str, ident: str) -> bool:
     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
-    return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
+    body = "\n".join(method_scripts._unfenced(text))
+    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
 
 
 def _register_text(text: str, module: str) -> str:
