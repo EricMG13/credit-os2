@@ -3,7 +3,8 @@
 import hashlib
 import os
 import re
-from collections.abc import Iterator, Mapping
+import shutil
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import NoReturn, cast
 
@@ -15,6 +16,7 @@ from deploy_workflow.model.adapter import (
     LivePauseInForce,
     RecordedAdapter,
     check_live_gate,
+    check_ruling,
     live_adapter,
 )
 from deploy_workflow.model.redact import Redactor
@@ -129,39 +131,141 @@ def test_gate_refuses_a_directory(tmp_path: Path) -> None:
         check_live_gate(spec_for("sol-medium"), root, rulings_root=root)
 
 
-# The answer key: the only real ruling that lifts the pause, and the configs it lifts. A new
-# lifting ruling fails the test below until someone updates this on purpose.
+# The answer key, read by hand from each ruling's header: every real ruling that lifts the pause,
+# and exactly the configs (model configs and grants) it lifts. A new, widened, narrowed or missing
+# lifting ruling fails the tests below until someone updates this on purpose.
+_SOL_MEDIUM = frozenset({"sol-medium"})
+_SOL_MEDIUM_SEARCH = frozenset({"sol-medium", "web-search"})
+_COPILOT_SOL_MEDIUM = frozenset({"copilot-sol-medium"})
+_OPUS_MEDIUM = frozenset({"opus-medium"})
+_OPUS_HIGH = frozenset({"opus-high"})
+_RUN_START = frozenset(
+    {
+        "copilot-sol-medium",
+        "copilot-sol-high",
+        "copilot-opus-medium",
+        "copilot-opus-high",
+        "copilot-luna-xhigh",
+    }
+)
 LIFTING = {
-    "2026-11-02-model-testing-live.md": frozenset(
-        {"sol-medium", "sol-high", "opus-medium", "deepseek-max"}
-    )
+    "2026-11-04-live-module-tests.md": _SOL_MEDIUM,
+    "2026-11-05-cp2-reader-test.md": _SOL_MEDIUM,
+    "2026-11-05-launcher-live-retry.md": _SOL_MEDIUM,
+    "2026-11-05-launcher-live-test.md": _SOL_MEDIUM,
+    "2026-11-05-live-loop-tests.md": _SOL_MEDIUM,
+    "2026-11-05-remaining-modules.md": _SOL_MEDIUM,
+    "2026-11-06-reader-cp8-comparison.md": _SOL_MEDIUM,
+    "2026-11-09-copilot-small-test.md": _COPILOT_SOL_MEDIUM,
+    "2026-11-09-inbox-automation.md": _SOL_MEDIUM,
+    "2026-11-09-tdg-all-modules.md": _SOL_MEDIUM,
+    "2026-11-09-tdg-sol-high-test.md": frozenset({"sol-high"}),
+    "2026-11-10-all-modules-live-test.md": _SOL_MEDIUM,
+    "2026-11-10-cpdr-web-search-test.md": _SOL_MEDIUM_SEARCH,
+    "2026-11-10-short-live-test.md": _SOL_MEDIUM,
+    "2026-11-11-cpdr-web-search-live-test.md": _SOL_MEDIUM_SEARCH,
+    "2026-11-11-reader-format-live-test.md": _SOL_MEDIUM,
+    "2026-11-11-run-start-submit.md": _RUN_START,
+    "2026-11-12-credit-snapshot-claude-rerun.md": _OPUS_MEDIUM,
+    "2026-11-12-module-changes-proof-runs-claude.md": _OPUS_MEDIUM,
+    "2026-11-12-module-changes-proof-runs.md": _SOL_MEDIUM_SEARCH,
+    "2026-11-12-tdg-mixed-effort-to-cp2.md": _SOL_MEDIUM,
+    "2026-11-13-tdg-full-copilot-sol-high.md": _COPILOT_SOL_MEDIUM,
+    "2026-11-13-tdg-full-copilot-sol-rerun.md": _COPILOT_SOL_MEDIUM,
+    "2026-11-15-module-validation-live-test.md": _COPILOT_SOL_MEDIUM,
+    "2026-11-16-tdg-subset-copilot-sol.md": _COPILOT_SOL_MEDIUM,
+    "2026-11-25-instruction-length-trial-cp4.md": _OPUS_HIGH,
+    "2026-11-25-instruction-length-trial-pilot.md": _OPUS_HIGH,
+    "2026-11-25-signal-ai-pass.md": frozenset({"copilot-luna-xhigh"}),
+    "2026-11-25-tdg-all-modules-copilot-sol.md": _COPILOT_SOL_MEDIUM | {"test-assume-distress"},
 }
+RULINGS = REPO / "docs" / "rulings"
 
 
-def test_only_the_model_testing_ruling_lifts_the_pause() -> None:
-    root = REPO / "docs" / "rulings"
+def assert_rulings_match_pins(root: Path) -> None:
+    """Ask the gate about every file under ``root``: each model config, each pinned grant and each
+    token on the file's own ``configs:`` lines. What it lets through must be the pin table."""
     files = sorted(p for p in root.rglob("*") if p.is_file())
-    assert files, "the real docs/rulings must exist"
-    relative = {p: p.relative_to(root).as_posix() for p in files}
-    assert set(LIFTING) <= set(relative.values()), "a pinned lifting ruling is missing"
+    assert files, "the rulings folder must exist and hold files"
+    pinned = set[str]().union(*LIFTING.values())
+    lifted: dict[str, frozenset[str]] = {}
     for path in files:
-        lifted = LIFTING.get(relative[path], frozenset())
-        for config_id in CONFIG_MODELS:
-            if config_id in lifted:
-                result = check_live_gate(spec_for(config_id), path)
-                assert result.path == path.resolve()
-                assert str(result.date) == "2026-11-02"
-            else:
-                with pytest.raises(LivePauseInForce):
-                    check_live_gate(spec_for(config_id), path)
-    for name, lifted in LIFTING.items():
-        path = root / name
-        found = re.findall(
+        lines = re.findall(
             r"^[ \t]*configs:[ \t]*(.*?)[ \t]*$", path.read_text(encoding="utf-8"), re.MULTILINE
         )
-        assert len(found) == 1, "the ruling must have a single configs: line"
-        tokens = [t for t in re.split(r"[\s,]+", found[0]) if t]
-        assert set(tokens) == lifted and len(tokens) == len(lifted)
+        tokens = [t for line in lines for t in re.split(r"[\s,]+", line) if t]
+        passed = set[str]()
+        for config_id in sorted({*CONFIG_MODELS, *pinned, *tokens}):
+            try:
+                if config_id in CONFIG_MODELS:
+                    result = check_live_gate(spec_for(config_id), path, rulings_root=root)
+                else:
+                    result = check_ruling(config_id, path, rulings_root=root)
+            except LivePauseInForce:  # a refusal: the config stays out of this file's set
+                continue
+            assert result.path == path.resolve()
+            assert str(result.date) == path.name[:10], f"{path.name}: dated {result.date}"
+            passed.add(config_id)
+        if passed:
+            assert len(tokens) == len(set(tokens)), f"{path.name}: a config is listed twice"
+            lifted[path.relative_to(root).as_posix()] = frozenset(passed)
+    assert lifted == LIFTING
+
+
+def test_only_the_pinned_rulings_lift_the_pause() -> None:
+    assert adapter_module.LIVE_RULINGS_ROOT == RULINGS  # the folder live calls are gated on
+    assert_rulings_match_pins(RULINGS)
+
+
+def _lifting_ruling(path: Path, configs: str) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        f"lifts: live-provider-pause\nby: user\ndate: {path.name[:10]}\nconfigs: {configs}\n",
+        encoding="utf-8",
+    )
+
+
+def _widen(path: Path, extra: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    widened = text.replace("configs: sol-medium\n", f"configs: sol-medium {extra}\n")
+    assert widened != text
+    path.write_text(widened, encoding="utf-8")
+
+
+_PINNED = "2026-11-04-live-module-tests.md"
+_UNPINNED = "2026-11-13-negative-cash-not-calculable.md"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda root: _lifting_ruling(root / "2026-12-31-new.md", "sol-medium"),
+        lambda root: _lifting_ruling(root / "sub" / "2026-12-31-new.txt", "a-new-grant"),
+        lambda root: _lifting_ruling(root / _UNPINNED, "deepseek-max"),
+        lambda root: _widen(root / _PINNED, "opus-high"),
+        lambda root: _widen(root / _PINNED, "a-new-grant"),
+        lambda root: _lifting_ruling(root / _PINNED, "opus-medium"),
+        lambda root: (root / _PINNED).unlink(),
+    ],
+    ids=[
+        "new-ruling",
+        "new-nested-ruling-unknown-grant",
+        "unpinned-ruling-starts-lifting",
+        "widened",
+        "widened-unknown-grant",
+        "changed",
+        "pinned-missing",
+    ],
+)
+def test_the_pin_check_fails_when_the_rulings_move(
+    tmp_path: Path, change: Callable[[Path], object]
+) -> None:
+    root = tmp_path / "rulings"
+    shutil.copytree(RULINGS, root)
+    assert_rulings_match_pins(root)  # the unchanged copy passes, so the change is what fails
+    change(root)
+    with pytest.raises(AssertionError):
+        assert_rulings_match_pins(root)
 
 
 # ------------------------------------------------------------------ F11 trap

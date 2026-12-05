@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { TableViewData } from "../kit/LeadFrame";
@@ -95,12 +96,12 @@ export function coverLegend(cover: InterestCover): LegendEntry[] {
   const latest = cover.values[latestStated(cover, marks)];
   const others = cover.values
     .filter((value, at) => marks[at]?.kind === "value" && value !== latest)
-    .map((value) => value.label);
+    .map((value) => periodLabel(value.label));
   return [
     ...(others.length
       ? [{ kind: "ring" as const, tone: "prior" as const, text: others.join(", ") }]
       : []),
-    ...(latest && others.length ? [{ kind: "dot" as const, text: latest.label }] : []),
+    ...(latest && others.length ? [{ kind: "dot" as const, text: periodLabel(latest.label) }] : []),
     ...(marks.some((mark) => mark.kind === "gap")
       ? [{ kind: "hatch" as const, text: "Not stated" }]
       : []),
@@ -134,7 +135,10 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
   const axis = niceAxis([0, ...values], { zero: true, suffix: /^x$/i.test(cover.unit) ? "x" : "" });
   const from = Math.max(24, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 12;
   const count = Math.max(1, entries.length);
-  const need = Math.max(MIN_COL, ...entries.map((entry) => columnNeed(entry.label, entry.mark)));
+  const need = Math.max(
+    MIN_COL,
+    ...entries.map((entry) => columnNeed(periodLabel(entry.label), entry.mark)),
+  );
   const layoutWidth = Math.max(width, Math.ceil(from + count * need + RIGHT_PAD));
   const to = layoutWidth - RIGHT_PAD;
   const colWidth = (to - from) / count;
@@ -166,7 +170,7 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
     const item = content[at] ?? { lines: [], gapWidth: 0, gapHeight: 0 };
     return {
       ...entry,
-      labelLines: wrap(entry.label, Math.max(40, colWidth - 10), SIZE.label),
+      labelLines: wrap(periodLabel(entry.label), Math.max(40, colWidth - 10), SIZE.label),
       x: from + (at + 0.5) * colWidth,
       gapWidth: item.gapWidth,
       gapHeight: item.gapHeight,
@@ -217,7 +221,7 @@ export function coverChange(cover: InterestCover): CoverChange | null {
     ? change.text
     : coverText(signedText(group(change.text), value), cover.unit);
   return {
-    period: `${comparison.from} to ${comparison.to}`,
+    period: `${periodLabel(comparison.from)} to ${periodLabel(comparison.to)}`,
     text,
     badge:
       change.sign === null ? null : deltaBadgeProps({ text, sign: change.sign, tone: cover.tone }),
@@ -233,7 +237,7 @@ export const coverNotes = (cover: InterestCover) => [
 /** The figure's reading: every period with its figure as written, gaps with their reasons. */
 export function coverReading(cover: InterestCover) {
   const parts = marksOf(cover).map((mark, at) => {
-    const label = cover.values[at]?.label ?? "";
+    const label = periodLabel(cover.values[at]?.label ?? "");
     if (mark.kind === "value") return `${label} ${mark.text}`;
     if (mark.kind === "gap") return `${label} not stated: ${mark.reason}`;
     return `${label} ${mark.text}`;
@@ -250,7 +254,7 @@ export function coverTable(cover: InterestCover): TableViewData {
     caption: `${cover.label}, ${cover.unit}`,
     headers: ["Period", `${cover.label}, ${cover.unit}`, "Basis and limitation"],
     rows: cover.values.map((value, at) => [
-      value.label,
+      periodLabel(value.label),
       value.cell
         ? value.cell.kind === "number"
           ? group(value.cell.text)
