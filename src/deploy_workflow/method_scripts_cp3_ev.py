@@ -424,7 +424,7 @@ def _metric_in_cp3_unit(
     t410_m = borrower_metric(m_cell, tables)
     cell_curr, cell_scale = metric_unit(m_cell)
     m_curr = cell_curr or currency_of(metric_header)
-    m_scale = cell_scale or scale_of(metric_header)
+    m_scale = cell_scale or scale_of(metric_header, heading=True)
     cp3_curr, cp3_scale = cp3_unit
     if m_curr and cp3_curr and m_curr != cp3_curr:
         raise _NotChecked(
@@ -491,7 +491,7 @@ def _alt_ev_in_cp3_unit(
     if isinstance(ev, str):
         return None, 0.0, f"CP-1C T4.10's {alt_pool} Base EV (`{cell}`) could not be read"
     ev_curr = currency_of(cell) or currency_of(header)
-    ev_scale = scale_of(cell) or scale_of(header)
+    ev_scale = scale_of(cell) or scale_of(header, heading=True)
     cp3_curr, cp3_scale = currency_of(cp3_context.unit), scale_of(cp3_context.unit)
     if ev_curr and cp3_curr and ev_curr != cp3_curr:
         why = f"CP-1C T4.10's {alt_pool} EV is in {ev_curr} while CP-3's waterfall is in {cp3_curr}"
@@ -650,8 +650,8 @@ def _scale_factor(ev: tuple[str, str], metric: tuple[str, str]) -> float:
         raise _NotChecked(
             f"the implied EV is in {ev_currency} and the borrower metric in {metric_currency}"
         )
-    ev_scale = scale_of(ev[0]) or scale_of(ev[1])
-    metric_scale = metric_cell_scale or scale_of(metric[1])
+    ev_scale = scale_of(ev[0]) or scale_of(ev[1], heading=True)
+    metric_scale = metric_cell_scale or scale_of(metric[1], heading=True)
     if not (ev_scale and metric_scale):
         return 1.0
     return _SCALE_FACTOR[metric_scale] / _SCALE_FACTOR[ev_scale]

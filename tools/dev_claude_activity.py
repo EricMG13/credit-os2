@@ -15,7 +15,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.dev_ledger import event, project_database
+from tools.dev_ledger import event, parse_policy_json, policy_allows_client, project_database
 
 
 def pending_binding(db: sqlite3.Connection, session: str, role: str) -> sqlite3.Row | None:
@@ -42,35 +42,44 @@ def pending_binding(db: sqlite3.Connection, session: str, role: str) -> sqlite3.
 
 def bind(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute(
-        """SELECT 1 FROM attempts a JOIN runs r ON r.id=a.run
-           JOIN dispatch_policies p ON p.run=a.run LEFT JOIN deadlines d ON d.run=r.id
-           LEFT JOIN revalidated_attempts v
-           ON v.run=a.run AND v.attempt=a.id
-           WHERE a.run=? AND a.id=? AND a.state='active' AND r.state='approved'
-             AND coalesce(v.revision,a.revision)=r.revision
-             AND (d.expires IS NULL OR d.expires>unixepoch())
-             AND json_extract(p.policy,'$.client')='claude'""",
-        (args.run, args.attempt),
-    ).fetchone()
-    if row is None:
-        raise ValueError("binding requires a current reserved Claude attempt")
-    pending = pending_binding(db, args.session, args.role)
-    if pending is not None:
-        if (pending["run"], pending["attempt"]) == (args.run, args.attempt):
-            db.rollback()
-            return
-        raise ValueError(
-            "this Claude session already has an unfinished binding for that agent type"
+    try:
+        row = db.execute(
+            """SELECT p.policy FROM attempts a JOIN runs r ON r.id=a.run
+               JOIN dispatch_policies p ON p.run=a.run LEFT JOIN deadlines d ON d.run=r.id
+               LEFT JOIN revalidated_attempts v
+               ON v.run=a.run AND v.attempt=a.id
+               WHERE a.run=? AND a.id=? AND a.state='active' AND r.state='approved'
+                 AND coalesce(v.revision,a.revision)=r.revision
+                 AND (d.expires IS NULL OR d.expires>unixepoch())""",
+            (args.run, args.attempt),
+        ).fetchone()
+        if row is None:
+            raise ValueError("binding requires a current reserved Claude attempt")
+        try:
+            parsed = parse_policy_json(row["policy"])
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            raise ValueError("binding requires a current reserved Claude attempt") from exc
+        if not policy_allows_client(parsed, "claude"):
+            raise ValueError("binding requires a current reserved Claude attempt")
+        pending = pending_binding(db, args.session, args.role)
+        if pending is not None:
+            if (pending["run"], pending["attempt"]) == (args.run, args.attempt):
+                db.rollback()
+                return
+            raise ValueError(
+                "this Claude session already has an unfinished binding for that agent type"
+            )
+        event(
+            db,
+            args.run,
+            f"claude-bind:{args.attempt}",
+            "claude-bind",
+            {"attempt": args.attempt, "session": args.session, "role": args.role},
         )
-    event(
-        db,
-        args.run,
-        f"claude-bind:{args.attempt}",
-        "claude-bind",
-        {"attempt": args.attempt, "session": args.session, "role": args.role},
-    )
-    db.commit()
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
 
 
 def hook_token(value: object) -> str:

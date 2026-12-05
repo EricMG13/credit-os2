@@ -217,22 +217,82 @@ def start_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "run": args.run, "revision": 1, "state": "approved"})
 
 
-def approved_policy(args: argparse.Namespace) -> str | None:
-    if args.dispatch_policy is None and args.shown_policy is None:
+SUPPORTED_CLIENTS = ("codex", "claude", "gemini")
+SUPPORTED_SERVICE_TIERS = ("default", "fast", "ultrafast")
+DISPATCH_POLICY_FIELDS = frozenset({"client", "routes", "max_attempt_seconds", "unmetered"})
+
+
+def _valid_clients_list(policy: Mapping[str, object]) -> tuple[str, ...] | None:
+    clients = policy.get("clients")
+    if not isinstance(clients, list) or not clients:
         return None
-    if args.dispatch_policy is None or args.shown_policy is None:
-        raise ValueError("dispatch policy file and displayed digest are both required")
-    raw = args.dispatch_policy.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
-        raise ValueError("dispatch policy differs from the approved card")
-    policy = json.loads(raw)
-    fields = {"client", "routes", "max_attempt_seconds", "unmetered"}
-    if not isinstance(policy, dict) or set(policy) != fields:
-        raise ValueError("invalid dispatch policy fields")
-    if policy["client"] not in ("codex", "claude", "gemini") or policy["unmetered"] is not True:
-        raise ValueError("development dispatch requires a supported subscription client")
-    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
-        raise ValueError("max_attempt_seconds must be a positive integer")
+    normalized: list[str] = []
+    for item in clients:
+        if not isinstance(item, str) or item not in SUPPORTED_CLIENTS:
+            return None
+        normalized.append(item)
+    if len(set(normalized)) != len(normalized):
+        return None
+    primary = policy.get("client")
+    if (
+        not isinstance(primary, str)
+        or primary not in SUPPORTED_CLIENTS
+        or primary not in normalized
+    ):
+        return None
+    return tuple(normalized)
+
+
+def policy_clients(policy: Mapping[str, object]) -> tuple[str, ...]:
+    """Return the distinct supported clients authorized by a dispatch policy."""
+    if "clients" in policy:
+        explicit = _valid_clients_list(policy)
+        return explicit if explicit is not None else ()
+    primary = policy.get("client")
+    if isinstance(primary, str) and primary in SUPPORTED_CLIENTS:
+        return (primary,)
+    return ()
+
+
+def policy_allows_client(policy: Mapping[str, object], client: str) -> bool:
+    """Return True iff `client` is authorized by `policy`."""
+    return client in policy_clients(policy)
+
+
+def _route_matches_policy_item(
+    item: object,
+    default_client: object,
+    client: str,
+    route: Mapping[str, object],
+) -> bool:
+    if not isinstance(item, Mapping) or not valid_route(item):
+        return False
+    if item.get("model") != route.get("model") or item.get("effort") != route.get("effort"):
+        return False
+    if item.get("client", default_client) != client:
+        return False
+    if "service_tier" in route:
+        return bool(route["service_tier"] == item.get("service_tier", "default"))
+    return True
+
+
+def policy_allows_route(
+    policy: Mapping[str, object], client: str, route: Mapping[str, object]
+) -> bool:
+    """Return True iff `policy` authorizes `route` for `client`."""
+    clients = policy_clients(policy)
+    if client not in clients or not valid_route(route):
+        return False
+    if "client" in route and route["client"] != client:
+        return False
+    routes = policy.get("routes")
+    if not isinstance(routes, list):
+        return False
+    default_client = None if len(clients) > 1 else policy.get("client")
+    return any(_route_matches_policy_item(item, default_client, client, route) for item in routes)
+
+
+def _validate_policy_routes(policy: Mapping[str, object]) -> None:
     routes = policy["routes"]
     if (
         not isinstance(routes, list)
@@ -242,6 +302,36 @@ def approved_policy(args: argparse.Namespace) -> str | None:
         raise ValueError(
             "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
         )
+    allowed_clients = policy_clients(policy)
+    if len(allowed_clients) > 1:
+        if any(route.get("client") not in allowed_clients for route in routes):
+            raise ValueError(
+                "multi-client dispatch policies require each route to name an approved client"
+            )
+    elif any("client" in route and route["client"] != policy["client"] for route in routes):
+        raise ValueError("route client must match the approved dispatch policy client")
+
+
+def approved_policy(args: argparse.Namespace) -> str | None:
+    if args.dispatch_policy is None and args.shown_policy is None:
+        return None
+    if args.dispatch_policy is None or args.shown_policy is None:
+        raise ValueError("dispatch policy file and displayed digest are both required")
+    raw = args.dispatch_policy.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
+        raise ValueError("dispatch policy differs from the approved card")
+    policy = parse_policy_json(raw)
+    if set(policy) - {"clients"} != DISPATCH_POLICY_FIELDS:
+        raise ValueError("invalid dispatch policy fields")
+    if policy["client"] not in SUPPORTED_CLIENTS or policy["unmetered"] is not True:
+        raise ValueError("development dispatch requires a supported subscription client")
+    if "clients" in policy and _valid_clients_list(policy) is None:
+        raise ValueError(
+            "dispatch policy clients must be distinct supported clients including client"
+        )
+    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
+        raise ValueError("max_attempt_seconds must be a positive integer")
+    _validate_policy_routes(policy)
     return json.dumps(policy, sort_keys=True)
 
 
@@ -273,8 +363,16 @@ def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]
     keeps one value of the two."""
     keys = [key for key, _ in pairs]
     if len(keys) != len(set(keys)):
-        raise ValueError("metered policy repeats a key")
+        raise ValueError("policy repeats a key")
     return dict(pairs)
+
+
+def parse_policy_json(raw: str | bytes) -> dict[str, Any]:
+    """Parse a JSON object policy payload, refusing duplicate keys and non-object JSON."""
+    parsed = json.loads(raw, object_pairs_hook=_refuse_duplicate_keys)
+    if not isinstance(parsed, dict):
+        raise TypeError("policy must be a JSON object")
+    return parsed
 
 
 def metered_policy_json(args: argparse.Namespace) -> str:
@@ -466,17 +564,42 @@ def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "run": args.run, "expires": args.expires})
 
 
-def valid_route(route: object) -> bool:
+def _valid_route_fields(route: Mapping[object, object]) -> bool:
+    keys = set(route)
+    if not ({"model", "effort"} <= keys <= {"model", "effort", "client", "service_tier"}):
+        return False
+    model, effort = route["model"], route["effort"]
     if not (
-        isinstance(route, dict)
-        and set(route) == {"model", "effort"}
-        and all(isinstance(value, str) and bool(value.strip()) for value in route.values())
+        isinstance(model, str)
+        and bool(model)
+        and model == model.strip()
+        and isinstance(effort, str)
+        and bool(effort)
+        and effort == effort.strip()
     ):
         return False
-    model_parts = re.split(r"[^a-z]+", route["model"].lower())
-    effort: str = route["effort"]
+    if "client" in route and (
+        not isinstance(route["client"], str) or route["client"] not in SUPPORTED_CLIENTS
+    ):
+        return False
+    if "service_tier" not in route:
+        return True
+    tier = route["service_tier"]
+    return isinstance(tier, str) and tier in SUPPORTED_SERVICE_TIERS
+
+
+def valid_route(route: object) -> bool:
+    if not isinstance(route, Mapping) or not _valid_route_fields(route):
+        return False
+    model_parts = re.split(r"[^a-z]+", str(route["model"]).lower())
+    effort = str(route["effort"])
+    service_tier = route.get("service_tier", "default")
+    if service_tier in ("fast", "ultrafast") and (
+        "astra" in model_parts or effort.lower() == "xhigh"
+    ):
+        return False
     if "astra" in model_parts:
-        return effort == "medium"
+        return effort in ("medium", "high")
     if "fable" in model_parts:
         return effort == "high"
     return True

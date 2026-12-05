@@ -21,6 +21,7 @@ from urllib.parse import quote
 from deploy_vii.period_order import PeriodClass, parse_period, period_key
 from deploy_workflow.context import CONTEXT_SOURCE_ID, ContextRefused, RunContext, load_context
 from deploy_workflow.library_index import (
+    FORECAST_FIGURES,
     Library,
     Refused,
     delivery_folder,
@@ -322,6 +323,16 @@ def run_files(folder: Path, name: str, issues: list[str]) -> list[dict[str, str]
     return found
 
 
+def published_files(
+    found: list[dict[str, str]], verified: Mapping[str, Any] | None
+) -> list[dict[str, str]]:
+    """``found`` without the figures of a forecast model the delivery withholds (D256)."""
+    if verified is None or verified.get("forecast_withheld") is None:
+        return found
+    held = {f"{verified['folder']}/{name}" for name in FORECAST_FIGURES}
+    return [file for file in found if file["name"] not in held]
+
+
 def twin_of(column: str) -> str:
     """The adjusted twin of a reported chart column (`Total debt / EBITDA` -> `Total debt /
     adjusted EBITDA`); the column itself when it has none."""
@@ -521,7 +532,7 @@ def run_record(
         "gaps": gaps,
         "metrics": metrics,
         "artifacts": artifacts,
-        "files": run_files(workspace / "runs" / name, name, issues),
+        "files": published_files(run_files(workspace / "runs" / name, name, issues), verified),
         "completion": None,
         "checkpoints": None,
         "ratings": entered_ratings(pinned),

@@ -10,7 +10,7 @@ Tier-2 press-reported precedent deal disclosure.
 import calendar
 import re
 import types
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -769,6 +769,23 @@ def _parse_period_end(cell: str) -> date | None:
         return None
 
 
+@dataclass(frozen=True)
+class _PeriodEnd:
+    day: date
+    written: bool  # False: read from a fiscal label, which states no year end (D170)
+
+
+def _written_end(cell: str) -> date | None:
+    """The period end the cell writes as a calendar date; None for a fiscal label alone."""
+    return _parse_period_end(cell) if _parse_calendar_ymd(_plain(cell)) else None
+
+
+def _period_end(cell: str) -> _PeriodEnd | None:
+    if (day := _parse_period_end(cell)) is None:
+        return None
+    return _PeriodEnd(day, _written_end(cell) is not None)
+
+
 _PAREN_MULT_RE = re.compile(r"^\(\s*(\d[\d,]*(?:\.\d+)?)\s*([x×])\s*\)$", re.IGNORECASE)
 
 
@@ -949,7 +966,7 @@ def _row_operands(
             present.add(key)
             unit = (
                 currency_of(row[idx]) or currency_of(hdr[idx]) or u_c,
-                scale_of(row[idx]) or scale_of(hdr[idx]) or u_s,
+                scale_of(row[idx]) or scale_of(hdr[idx], heading=True) or u_s,
             )
             ops[key] = _parse_operand(row[idx], period_raw, tables, unit=unit)
     if mult_aliases and (m_idx := _col_index(hdr, mult_aliases)) is not None:
@@ -1173,9 +1190,9 @@ _NON_EBITDA_ADJ_RE = re.compile(
     r"ffo|cov(?:erage)?|rev(?:enue)?|margin|capex|cash|fcf|free\s+cash\s+flow)\b",
     re.IGNORECASE,
 )
-_TIER2_CUE = re.compile(
+_TIER2_CUE = re.compile(  # a `press`, `news` or `media` release is its issuer's own document
     r"\b(?:tier2_open|tier[- ]?2|reuters|bloomberg|financial\s+times|wsj|"
-    r"wall\s+street\s+journal|press|news|media|article)\b",
+    r"wall\s+street\s+journal|(?:press|news|media)(?![\s-]+releases?\b)|article)\b",
     re.IGNORECASE,
 )
 _TIER2_DISCLOSURE = re.compile(
@@ -1219,7 +1236,7 @@ class _BorrowerBasis:
 
 @dataclass(frozen=True)
 class _CompContext:
-    cp1_end: date | None
+    cp1_end: _PeriodEnd | None
     tdr4: dict[str, set[str]]
     tdr5: dict[str, str]
     doc_basis: _BorrowerBasis = _BorrowerBasis()
@@ -1229,7 +1246,7 @@ class _CompContext:
 class _TableContext:
     acct: str | None
     ebitda: str | None
-    anchor_end: date | None
+    anchor_end: _PeriodEnd | None
 
 
 @dataclass(frozen=True)
@@ -1250,26 +1267,37 @@ def _lags_over_six_months(peer_end: date, issuer_end: date) -> bool:
     return not both_eom and issuer_end.day > peer_end.day
 
 
-def _collect_cp1_dates(table: Table, bucket: tuple[list[date], list[date]]) -> None:
+def _collect_cp1_dates(
+    table: Table, bucket: tuple[list[date], list[date]], read: Callable[[str], date | None]
+) -> None:
     hdr = [_label(c) for c in table[0]]
     p_c, e_c = hdr.index("period"), hdr.index("end")
     for row in table[1]:
         if _FORECAST_PERIOD_RE.search(_plain(row[p_c])):
             continue
-        if (d := _parse_period_end(row[e_c])) is not None:
+        if (d := read(row[e_c])) is not None:
             bucket[1].append(d)
             if any(tok in _label(row[p_c]) for tok in ("ltm", "ttm")):
                 bucket[0].append(d)
 
 
-def _cp1_period_end(cp1_text: str) -> date | None:
+def _cp1_period_end(
+    cp1_text: str, read: Callable[[str], date | None] = _parse_period_end
+) -> date | None:
     best: tuple[list[date], list[date]] = ([], [])
     fb: tuple[list[date], list[date]] = ([], [])
     for item in _iter_tables(cp1_text):
         hdr = [_label(c) for c in item.table[0]]
         if "period" in hdr and "end" in hdr:
-            _collect_cp1_dates(item.table, best if "start" in hdr else fb)
+            _collect_cp1_dates(item.table, best if "start" in hdr else fb, read)
     return next((max(b) for b in (*best, *fb) if b), None)
+
+
+def _cp1_anchor(cp1_text: str) -> _PeriodEnd | None:
+    """CP-1's period end; written only if the written dates alone select the same day."""
+    if (day := _cp1_period_end(cp1_text)) is None:
+        return None
+    return _PeriodEnd(day, _cp1_period_end(cp1_text, _written_end) == day)
 
 
 def _tdr5_definitions(cpdr: str) -> dict[str, str]:
@@ -1350,11 +1378,11 @@ def _doc_borrower_basis(text: str, issuer: set[str]) -> _BorrowerBasis:
     return _BorrowerBasis(acct, ebitda)
 
 
-def _t42_borrower_end(table: Table, b_col: int) -> date | None:
+def _t42_borrower_end(table: Table, b_col: int) -> _PeriodEnd | None:
     is_combo = _label(table[0][b_col]) == "borrower value/period"
     for row in table[1]:
         raw = _plain(row[b_col]).split("/")[-1].strip() if is_combo else row[b_col]
-        if (d := _parse_period_end(raw)) is not None:
+        if (d := _period_end(raw)) is not None:
             return d
     return None
 
@@ -1376,7 +1404,7 @@ def _table_borrower_context(
         acct = acct or _accounting_basis(gen)
         ebitda = ebitda or _resolve_ebitda_basis(mdef, gen)
         if p_col is not None and b_end is None:
-            b_end = _parse_period_end(row[p_col])
+            b_end = _period_end(row[p_col])
     return _TableContext(
         acct or ctx.doc_basis.acct,
         ebitda or ctx.doc_basis.ebitda,
@@ -1448,22 +1476,38 @@ def _row_comparability_outcomes(
                 "an Adjusted vs Reported EBITDA mismatch",
             )
         )
-    if (
-        tctx.anchor_end is not None
-        and (peer_end := _parse_period_end(crow.period_raw)) is not None
-        and _lags_over_six_months(peer_end, tctx.anchor_end)
-    ):
-        out.append(
-            _comp_contradiction(
-                register,
-                crow.peer_name,
-                crow.comp_raw,
-                "period lag",
-                f"a peer period end ({peer_end.isoformat()}) lagging issuer LTM end "
-                f"({tctx.anchor_end.isoformat()}) by more than 6 months",
-            )
-        )
+    if (lag := _period_lag_outcome(register, crow, tctx.anchor_end)) is not None:
+        out.append(lag)
     return out
+
+
+def _period_lag_outcome(register: str, crow: _CompRow, anchor: _PeriodEnd | None) -> Outcome | None:
+    """A lag over six months contradicts only between two written period ends (D170); where
+    either is a fiscal label the lag is reported as not checked."""
+    if anchor is None or (peer := _period_end(crow.period_raw)) is None:
+        return None
+    if not (peer.written and anchor.written):
+        side = "the peer period" if not peer.written else "the issuer period end"
+        return Outcome(
+            "CP-1C",
+            PEER_STATISTICS,
+            f"Comparability (period lag): {crow.peer_name}",
+            register,
+            crow.peer_name,
+            "not checked",
+            stated=crow.period_raw,
+            reason=f"{side} is a fiscal label that states no year end, so no lag is computed",
+        )
+    if not _lags_over_six_months(peer.day, anchor.day):
+        return None
+    return _comp_contradiction(
+        register,
+        crow.peer_name,
+        crow.comp_raw,
+        "period lag",
+        f"a peer period end ({peer.day.isoformat()}) lagging issuer LTM end "
+        f"({anchor.day.isoformat()}) by more than 6 months",
+    )
 
 
 def _comparability_table_outcomes(
@@ -1600,7 +1644,7 @@ def _comparability_checks(
     issuer = _issuer(text)
     cpdr = upstream.get("CP-DR", "")
     ctx = _CompContext(
-        cp1_end=_cp1_period_end(upstream["CP-1"]) if "CP-1" in upstream else None,
+        cp1_end=_cp1_anchor(upstream["CP-1"]) if "CP-1" in upstream else None,
         tdr4=tdr4,
         tdr5=_tdr5_definitions(cpdr) if cpdr else {},
         doc_basis=_doc_borrower_basis(text, issuer),

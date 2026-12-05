@@ -4,6 +4,7 @@ import { StatusChip, recommendationRole, relativeValueRole } from "@/components/
 import { periodLabel } from "@/utils/periodLabel";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedTable } from "../../reportView";
+import { withoutInstrumentCode } from "../../drawnNames";
 import { SecurityBasis } from "../Securities";
 import { GapCell, LeadGap, LeadTile, Trace, statedGap } from "./parts";
 import {
@@ -126,8 +127,7 @@ function terms(table: Table, headers: readonly string[], cells: string[]) {
 
 function instrumentRows(table: Table, indexes: number[], agencies?: string[]) {
   return table.rows.map(({ line, cells }, at) => {
-    const written = cell(cells, indexes[0]);
-    const name = agencies ? written : written.replace(/(sheet) BL\d+ Corp$/, "$1");
+    const name = withoutInstrumentCode(cell(cells, indexes[0]));
     return {
       line,
       name: rowName(readerCell(name), at),
