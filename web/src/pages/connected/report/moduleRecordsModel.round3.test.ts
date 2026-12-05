@@ -83,8 +83,19 @@ describe("D-WRP2-108: a cited register code leaves a cell, its figures kept", ()
     ["1,871 per T4.18 (restated, filing.pdf p. 3)", "1,871 (restated)"],
     ["Undrawn in T4.18 (restated)", "Undrawn (restated)"],
     ["Undrawn in T4.18 (restated (IFRS 16)) (1,234)", "Undrawn (restated (IFRS 16)) (1,234)"],
+    // Parenthesized citations and code-plus-qualifier brackets strip cleanly without stray marks.
+    ["Term loan (per T4.18, restated)", "Term loan (restated)"],
+    ["Term loan (per T4.18 and T5.2, restated)", "Term loan (restated)"],
+    ["Term loan (see T4.18)", "Term loan"],
+    ["Term loan (T4.18, restated)", "Term loan (restated)"],
+    ["1,871 (T4.18, restated)", "1,871 (restated)"],
+    ["1,871 (restated, per T4.18)", "1,871 (restated)"],
+    ["Term loan (restated; T4.18)", "Term loan (restated)"],
+    ["Term loan (restated (T4.18))", "Term loan (restated)"],
+    ["(see T4.18)", "(see T4.18)"],
     // Nothing but the code and the reference: the cell stays a reference, drawn "In Evidence".
     ["(T4.18, filing.pdf p. 3)", "(T4.18, filing.pdf p. 3)"],
+    ["(see T4.18, filing.pdf p. 3)", "(see T4.18, filing.pdf p. 3)"],
   ])("%s", (cell, expected) => {
     expect(drawn(cell)).toBe(expected);
   });

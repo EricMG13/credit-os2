@@ -127,8 +127,7 @@ function terms(table: Table, headers: readonly string[], cells: string[]) {
 
 function instrumentRows(table: Table, indexes: number[], agencies?: string[]) {
   return table.rows.map(({ line, cells }, at) => {
-    const written = cell(cells, indexes[0]);
-    const name = agencies ? written : withoutInstrumentCode(written);
+    const name = withoutInstrumentCode(cell(cells, indexes[0]));
     return {
       line,
       name: rowName(readerCell(name), at),

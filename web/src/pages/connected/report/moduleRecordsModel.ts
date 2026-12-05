@@ -201,8 +201,10 @@ const LABEL_CODE = new RegExp(
 );
 /** A code read as a possessive ("T4.18's annex") leaves no sentence: it marks the cut unclean. */
 const POSSESSIVE_CODE = new RegExp(String.raw`${DOTTED}['\u2019]s\b`, "g");
-/** A bracket that holds nothing but codes: it goes whole. */
-const CODE_BRACKET = new RegExp(String.raw`\s*\(\s*${CODES}\s*\)`, "g");
+/** A bracket that holds nothing but codes (or a citation of them): it goes whole. */
+const CODE_LIST = new RegExp(String.raw`^${CODES}$`);
+const CITE_CUE = /^(?:in|per|see|from|cf\.?|according to)\s+/i;
+const OPENER_BEFORE = /[(;:\u2013\u2014-]\s*$/;
 /** A citation of codes by the word that governs it ("in T4.18", "per T4.18 and TDR.3", ", see
  * T4.18,"), where the codes end the phrase; a code that names the rows after it goes alone. */
 const CITATION = new RegExp(
@@ -211,10 +213,11 @@ const CITATION = new RegExp(
   "gi",
 );
 /** What a cut can leave that no sentence has: a dangling preposition or qualifier, a preposition
- * before a conjunction or verb, an empty bracket, a space or a second mark after punctuation, a
- * stray possessive, or a sentence that opens on punctuation. */
+ * before a conjunction or verb, an empty bracket, a bracket opening on punctuation or a joiner/verb,
+ * a space or a second mark after punctuation, a stray possessive, or a sentence that opens on
+ * punctuation. */
 const UNCLEAN =
-  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\s[,;:.!?]|[,;:]\s*[.;:!?]|(?:^|\s)['\u2019]|^[,;:.]/gi;
+  /\b(?:in|per|see|from|of|by|at|to|and|or|with|on|under|cf|not|no|nor|only|both|than|unlike|excluding|including|because|between|is|are|was|were|be|been|has|have|had)\s*(?=[,;:.!?)]|$)|\b(?:in|per|see|from|of|by|at|to|with|on|under)\s+(?:and|or|but|so|is|are|was|were)\b|\(\s*\)|\(\s*[,;:.]|\(\s*(?:and|or|but|so|is|are|was|were|has|have|had|which|that)\b|\s[,;:.!?]|[,;:]\s*[.;:!?)]|(?:^|\s)['\u2019]|^[,;:.]/gi;
 /** Whether the cut added a mark of a broken sentence the module's own text did not have. */
 const brokenBy = (cut: string, text: string) =>
   [...cut.matchAll(UNCLEAN)].length > [...text.matchAll(UNCLEAN)].length;
@@ -223,19 +226,55 @@ const IN_OR_FROM = /^[,\s]*(?:in|from)\b/i;
 /** Whether a text names a dotted register code. */
 export const holdsCode = (text: string) => ANY_CODE.test(text);
 
+function bracketWithoutCodes(group: string, countInFrom: () => void): string {
+  if (!holdsCode(group)) return group;
+  const open = group.indexOf("(");
+  const split = topLevelParts(group.slice(open + 1, group.lastIndexOf(")")));
+  if (!split) return group;
+  let kept = "";
+  for (const [at, part] of split.parts.entries()) {
+    let words = part.trim();
+    if (holdsCode(words))
+      words = words.replace(BRACKET, (inner) => bracketWithoutCodes(inner, countInFrom)).trim();
+    if (words && CODE_LIST.test(words.replace(CITE_CUE, ""))) {
+      if (IN_OR_FROM.test(words)) countInFrom();
+      continue;
+    }
+    if (words) kept += kept ? `${split.marks[at - 1] ?? ", "}${words}` : words;
+  }
+  return kept ? `${group.slice(0, open)}(${kept})` : "";
+}
+
+function stripBracketsWithCodes(text: string, initialLocated = 0) {
+  let located = initialLocated;
+  const stripped = text.replace(BRACKET, (group) =>
+    bracketWithoutCodes(group, () => {
+      located += 1;
+    }),
+  );
+  return { text: stripped, located };
+}
+
+function withoutInlineCodes(text: string, initialLocated = 0) {
+  let located = initialLocated;
+  const codeless = text
+    .replace(
+      CITATION,
+      (match: string, lead: string | undefined, trail: string | undefined, offset: number) => {
+        if (IN_OR_FROM.test(match)) located += 1;
+        if (lead || !trail) return "";
+        return offset > 0 && OPENER_BEFORE.test(text.slice(0, offset)) ? "" : ",";
+      },
+    )
+    .replace(LABEL_CODE, "");
+  return located > 1 || holdsCode(codeless) ? null : codeless;
+}
+
 /** The text without the register codes it brackets, cites or uses to name rows; null where a code
  * stays in it, or where more than one in/from citation would be cut. */
 function withoutCodes(text: string) {
-  let located = 0;
-  const codeless = text
-    .replace(POSSESSIVE_CODE, "()")
-    .replace(CODE_BRACKET, "")
-    .replace(CITATION, (match: string, lead?: string, trail?: string) => {
-      if (IN_OR_FROM.test(match)) located += 1;
-      return lead || !trail ? "" : ",";
-    })
-    .replace(LABEL_CODE, "");
-  return located > 1 || holdsCode(codeless) ? null : codeless;
+  const { text: bare, located } = stripBracketsWithCodes(text.replace(POSSESSIVE_CODE, "()"));
+  return withoutInlineCodes(bare, located);
 }
 
 /** Prose as the page draws it: without the source it cites and the register codes it names, each
@@ -405,23 +444,31 @@ function cellWords(cell: string) {
 /** The brackets that close a cell: a code cited before them ends its phrase ("in T4.18 (restated)"). */
 const CLOSING_BRACKETS = /(?:\s*\((?:[^()]|\([^()]*\))*\))+$/;
 
+const hasOwnWords = (text: string) =>
+  !containsReference(text) || Boolean(withoutReferences(text) || cellWords(text));
+
 /** A cell without the register codes it cites, under the prose rule, its closing brackets kept; as
  * written where that leaves no clean words, so a cell is never emptied or withheld for a code. */
 function cellWithoutCodes(cell: string) {
   if (!holdsCode(cell)) return cell;
-  const bare = cell.replace(CODE_BRACKET, "");
-  const closing = CLOSING_BRACKETS.exec(bare)?.[0] ?? "";
+  const { text: bare, located } = stripBracketsWithCodes(cell.replace(POSSESSIVE_CODE, "()"));
+  const trimmed = bare.trim();
+  const closing = CLOSING_BRACKETS.exec(trimmed)?.[0] ?? "";
   // Brackets that name a code, or are all the cell holds, are read with the words.
-  const kept = holdsCode(closing) || closing === bare ? "" : closing;
-  const cut = withoutCodes(bare.slice(0, bare.length - kept.length))
+  const kept = holdsCode(closing) || closing === trimmed ? "" : closing;
+  const cut = withoutInlineCodes(trimmed.slice(0, trimmed.length - kept.length), located)
     ?.replace(/\s{2,}/g, " ")
     .trim();
-  return cut && !brokenBy(cut, cell) ? `${cut}${kept}` : cell;
+  const drawn = `${cut ?? ""}${kept}`.replace(/\s{2,}/g, " ");
+  return cut && !brokenBy(drawn, cell) && hasOwnWords(drawn) ? drawn : cell;
 }
 
-/** Whether a text is register codes and punctuation, with no word or figure of its own. */
+/** Whether a text is register codes and punctuation (or nothing but a citation of them), with no
+ * word or figure of its own. */
 const onlyCodes = (text: string) =>
-  holdsCode(text) && !/[\p{L}\p{N}]/u.test(text.replace(new RegExp(DOTTED, "g"), ""));
+  holdsCode(text) &&
+  (!/[\p{L}\p{N}]/u.test(text.replace(new RegExp(DOTTED, "g"), "")) ||
+    withoutCodes(text)?.trim() === "");
 
 /** A cell that cites a source inside words of its own as those words; a cell that is only a
  * reference, or a reference and register codes, stays as written. */

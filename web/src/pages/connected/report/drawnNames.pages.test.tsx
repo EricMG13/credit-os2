@@ -8,6 +8,8 @@ import { outputEntries, type PublishedRun, type Snapshot } from "../publishedRep
 import { markdownHandoff } from "./leads/lead.fixture";
 import { sectionsOf } from "./leads/markdown.fixture";
 import { securityPage } from "./leads/security.fixture";
+import { instrumentMatrix } from "./leads/securityMatrix";
+import { entry, section, table } from "./overview/rows.fixture";
 import { regionNamed } from "./regionQueries";
 
 afterEach(cleanup);
@@ -103,4 +105,63 @@ Requires more work.
   expect(document.body).toHaveTextContent("Term loan K");
   expect(document.body).toHaveTextContent("1,699");
   expect(drawnPage()).not.toMatch(CODE);
+});
+
+it("strips closing Bloomberg codes when instrumentMatrix is called directly on typed Instrument data", () => {
+  const headers = [
+    "Instrument",
+    "Fundamental",
+    "RV",
+    "Structural",
+    "Bucket",
+    "Rationale",
+    "Rank",
+    "Coupon",
+    "Margin",
+    "Margin index",
+    "Maturity",
+    "Size",
+    "Size unit",
+    "Price",
+    "Price basis",
+    "Yield",
+    "Yield basis",
+    "DM",
+    "DM tenor",
+    "Spread",
+    "Spread basis",
+    "Quote date",
+    "Moody's",
+    "S&P",
+    "Fitch",
+  ];
+  const row = [
+    "Reference loan / BL9999999",
+    "Supportive",
+    "Fair",
+    "Senior",
+    "Neutral",
+    "Carry matches.",
+    "1L",
+    "–",
+    "250",
+    "SOFR",
+    "2031-12-31",
+    "500",
+    "USD million",
+    "99.5",
+    "Bid",
+    "6.0",
+    "YTM",
+    "260",
+    "3Y",
+    "250",
+    "OAS",
+    "2025-03-31",
+    "B1",
+    "B+",
+    "–",
+  ];
+  const raw = entry("CP-3", [], [section("Instrument data", 10, table(11, headers, [row]))]);
+  expect(instrumentMatrix(raw, null)?.rows[0]?.name).toBe("Reference loan");
 });
