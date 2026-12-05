@@ -322,7 +322,7 @@ it("draws only the selected case's own periods when the cases share none, and sa
   expect(screen.queryByText(/No figure for/)).toBeNull();
   const tile = within(screen.getByRole("region", { name: "Net leverage path" }));
   expect(tile.getByRole("heading", { name: "Net leverage, Base case" })).toBeInTheDocument();
-  expect(tile.getByText("FY2025E to FY2025E")).toBeInTheDocument();
+  expect(tile.getByText("FY25E–FY25E")).toBeInTheDocument();
   expect(
     screen.getByText("The cases publish no period in common, so no scenario comparison is drawn."),
   ).toBeInTheDocument();
@@ -514,9 +514,7 @@ it("puts LTM and PF after the fiscal years and before the forecast years on the 
   // Fiscal years are joined to the next fiscal year only; no line runs to YTD, LTM or PF.
   expect(container.querySelectorAll('[data-segment="history"]')).toHaveLength(1);
   expect(
-    within(screen.getByRole("region", { name: "Net leverage path" })).getByText(
-      "FY2023 to FY2026E",
-    ),
+    within(screen.getByRole("region", { name: "Net leverage path" })).getByText("FY23 → FY26E"),
   ).toBeVisible();
   expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
     "Net leverage by period. Reported and pro forma: FY2023 6.10x, FY2024 5.50x, YTD Jun 2025 5.40x, LTM Jun 2025 5.20x, PF LTM Jun 2025 4.90x; Base case: FY2025E 4.60x, FY2026E 4.10x; Downside case: FY2025E 5.00x, FY2026E 5.30x.",
