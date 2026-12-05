@@ -225,9 +225,10 @@ FORECAST_FIGURES = ("forecast_exact.json", "calculation.json")
 
 def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str | None:
     """Why the forecast model a delivery holds is not published (D256): it was computed from a
-    CP-2G block that states no `scale` over a CP-1 in another unit than millions. None when it is
-    published or the delivery holds no such model. The delivery is read, never rewritten."""
-    if not {"forecast_exact.json", "CP-1.md", "CP-2G.md"} <= set(files):
+    forecast block (CP-2G's, or CP-1's own layer-1 one) that states no `scale` over a CP-1 in
+    another unit than millions. None when it is published or the delivery holds no such model. The
+    delivery is read, never rewritten."""
+    if not {"forecast_exact.json", "CP-1.md"} <= set(files):
         return None
 
     def held(name: str) -> bytes:
@@ -237,13 +238,15 @@ def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str
     consumed = exact.get("consumed")
     if "scale" in exact or not isinstance(consumed, dict):
         return None
-    if consumed.get("CP-2G.md") != files["CP-2G.md"]:  # Not computed from this CP-2G block.
+    source = "CP-2G" if "CP-2G.md" in consumed else "CP-1"
+    name = f"{source}.md"
+    if consumed.get(name) is None or consumed[name] != files.get(name):  # Not from this block.
         return None
-    cp1, cp2g = held("CP-1.md"), held("CP-2G.md")
+    cp1, block = held("CP-1.md"), held(name)
     from deploy_workflow.owners.cpos_forecast import require_stated_scale
 
     try:
-        require_stated_scale(cp1, cp2g)
+        require_stated_scale(cp1, block, source)
     except ValueError as error:
         # Fail closed: a block that cannot be read now states no readable scale either. The model
         # is left out of what is published, with the reason logged and carried on the delivery.

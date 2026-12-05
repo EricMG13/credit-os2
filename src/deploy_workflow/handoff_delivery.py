@@ -971,14 +971,16 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
 
 
 def deliver(manifest: Path, destination: Path) -> Path:
-    """Write a new publication. One of CP-2G's forecast is refused where `delivery_files` would
-    still re-derive it for an earlier delivery (`cpos_forecast.require_stated_scale`)."""
+    """Write a new publication. A forecast (CP-2G's, or CP-1's layer-1 block) is refused where
+    `delivery_files` would still re-derive it for an earlier delivery
+    (`cpos_forecast.require_stated_scale`)."""
     request = DeliveryRequest.model_validate_json(manifest.read_bytes())
     files = delivery_files(manifest)
-    if request.forecast and "CP-2G" in request.handoffs:
+    if request.forecast:
         from deploy_workflow.owners.cpos_forecast import require_stated_scale
 
-        require_stated_scale(files["CP-1.md"], files["CP-2G.md"])
+        source = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"
+        require_stated_scale(files["CP-1.md"], files[f"{source}.md"], source)
     destination.mkdir(parents=True, exist_ok=False)
     for name, raw in files.items():
         (destination / name).write_bytes(raw)
