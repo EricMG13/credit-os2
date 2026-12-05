@@ -53,6 +53,7 @@ from deploy_workflow.method_scripts import (
     blank,
     currency_of,
     quotient_slack,
+    said_none,
     scale_of,
     share,
 )
@@ -274,7 +275,8 @@ def _read(table: Table, tables: types.ModuleType) -> _Waterfall:
                 raise _NotChecked(
                     f"{_HEADING} has a row the check does not read: `{row[cols['Line']]}`"
                 )
-            if not _is_total(kind) and not blank(row[cols["Amount"]], tables):
+            amount = row[cols["Amount"]]
+            if not _is_total(kind) and not (blank(amount, tables) or said_none(amount)):
                 raise _NotChecked(  # a claim or cost left out would make every recovery wrong
                     f"{_HEADING} has a row with an amount the check does not read: "
                     f"`{row[cols['Line']]}`"
