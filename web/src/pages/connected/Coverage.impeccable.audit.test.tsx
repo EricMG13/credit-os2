@@ -41,7 +41,7 @@ it("E-CV-04: Try again on a failed saved-screens read is a link-styled Button, a
 });
 
 it("E-CV-04: No saved screens keeps the quiet colour", async () => {
-  serve(() => new Response("{}", { status: 404 }));
+  serve(() => new Response(JSON.stringify({ screens: [] }), { status: 200 }));
   render(<Coverage />);
   const empty = await screen.findByText("No saved screens");
   expect(empty.className).not.toContain("text-error-text");
@@ -49,7 +49,7 @@ it("E-CV-04: No saved screens keeps the quiet colour", async () => {
 
 it("E-CV-04: the save-failed alert is in the error colour", async () => {
   serve(
-    () => new Response("{}", { status: 404 }),
+    () => new Response(JSON.stringify({ screens: [] }), { status: 200 }),
     () => new Response("{}", { status: 500 }),
   );
   render(<Coverage />);

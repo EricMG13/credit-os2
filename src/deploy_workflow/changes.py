@@ -88,6 +88,7 @@ from pydantic import Field
 from deploy_vii.contracts import Contract, Identifier, PathwayId
 from deploy_workflow import confidence as confidence_method
 from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
+from deploy_workflow.credit_os.source import describe as describe_error
 from deploy_workflow.credit_os_catalogue import (
     CHART_PREFIX,
     MixedPeriodForms,
@@ -431,7 +432,9 @@ def find_viable_priors(  # noqa: PLR0913 - the identity of the run and the libra
         except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
             log.warning("earlier run %s is not compared: %s", path.name, error)
             if skipped is not None:
-                skipped.append(f"{path.name}: {error}")
+                # The note is published: an OSError's own text holds the server's path.
+                why = describe_error(error) if isinstance(error, OSError) else error
+                skipped.append(f"{path.name}: {why}")
             continue
         if candidate is not None:
             prior = candidate[0]

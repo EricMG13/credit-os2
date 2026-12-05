@@ -451,7 +451,9 @@ class ReferenceView:
     is then the gap sentence. Limit outcomes are read through `recommendation.read_limits` once with
     no bucket and no price (`breached`, `not_read`), once per rating bucket and once at a price
     floor's own value: `rating_limits` is (parameter, ((bucket, outcome words), ...)) and
-    `price_floors` (parameter, floor). `kind` is the reference's kind and `eligible` the asset
+    `price_floors` (parameter, floor). `weight_note` is the gap sentence when `weight` is None; with
+    a weight it is empty, or says how many matched positions have no figure and are not in it.
+    `kind` is the reference's kind and `eligible` the asset
     types an issuer's instruments can be read in against it (methodology section 7)."""
 
     key: str
@@ -461,7 +463,7 @@ class ReferenceView:
     as_of: str | None
     medians: tuple[Median, ...]
     weight: Decimal | None
-    weight_gap: str
+    weight_note: str
     breached: tuple[str, ...]
     not_read: tuple[str, ...]
     rating_limits: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
@@ -2206,7 +2208,8 @@ def _medians(portfolio: rp.Portfolio) -> tuple[Median, ...]:
 
 
 def _weight(portfolio: rp.Portfolio, issuer: str) -> tuple[Decimal | None, str]:
-    """The issuer's weight, or the gap sentence: not held or matched, or held with no figure."""
+    """The issuer's weight and what it leaves out (empty when it covers every matched position),
+    or no weight and the gap sentence: not held or matched, or held with no figure."""
     try:
         weight = rp.issuer_weight(portfolio, borrower=issuer)
     except ValueError as error:  # an issuer name with no letters or digits matches nothing
@@ -2214,7 +2217,17 @@ def _weight(portfolio: rp.Portfolio, issuer: str) -> tuple[Decimal | None, str]:
         return None, NOT_HELD
     if not weight.matched:
         return None, NOT_HELD
-    return (weight.weight, "") if weight.weight is not None else (None, HELD_NO_WEIGHT)
+    if weight.weight is None:
+        return None, HELD_NO_WEIGHT
+    return weight.weight, _partial_weight(weight)
+
+
+def _partial_weight(weight: rp.Weight) -> str:
+    """What a sum leaves out; empty when every matched position has a figure."""
+    if not weight.unweighted:
+        return ""
+    verb = "has" if weight.unweighted == 1 else "have"
+    return f"{weight.unweighted} of {weight.matched} matched positions {verb} no weight figure"
 
 
 def _limits(
@@ -2319,12 +2332,18 @@ def _median_row(
 
 def _weights(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     return [
-        mk.computed(v.name, "Weight (%)", str(v.weight))
+        mk.computed(v.name, "Weight (%)", _weight_text(v.weight, v.weight_note))
         if v.weight is not None
-        else mk.gap(v.name, "Weight (%)", v.weight_gap)
+        else mk.gap(v.name, "Weight (%)", v.weight_note)
         for v in run.views()
         if v.state == "stored"
     ]
+
+
+def _weight_text(weight: Decimal, note: str) -> str:
+    """A partial sum says so in the cell itself, first word first: the cell is then text, and the
+    Recommendation block that refers to it shows the same words with the figure."""
+    return f"partial: {weight} ({note})" if note else str(weight)
 
 
 def _breached(run: _Run, mk: _Maker) -> list[SnapshotCell]:

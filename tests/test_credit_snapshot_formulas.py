@@ -1075,7 +1075,7 @@ def test_equity_and_cash_captions_identify_their_basis(book):
     sheet = book["Snapshot"]
     captions = {c.value for row in sheet.iter_rows() for c in row if c.data_type == "s"}
     assert "EV multiple (times)" in captions
-    assert "Liquidity (cash)" in captions
+    assert "Liquidity (cash) (GBP millions)" in captions
     assert "Equity value (selected net debt reporting unit)" in captions
     unit = cell_of(book, block="Capital structure totals", row="Net debt", column="Unit")
     assert unit.value == "GBP millions"
@@ -1152,6 +1152,32 @@ def test_market_value_weight_is_15_digit_number_and_sources_keeps_all_28_digits(
     (row,) = [r for r in sources(book) if (r["Sheet"], r["Cell"]) == ("Matrix", matrix.coordinate)]
     assert row["Handoff text"] == expected and row["Kind"] == "computed"
     assert text_of(book, "Snapshot", "Recommendation", CLO, "Weight (%)") == f"={absolute(matrix)}"
+
+
+def test_a_partial_weight_is_words_and_both_rows_are_tall_enough_to_show_them(tmp_path):
+    built = cs.build_case(tmp_path, cs.CASES["full"])
+    weights = (D("2.25"), None, None, D("97.75"))
+    names = (cs.ISSUER_NAME, cs.ISSUER_NAME, cs.ISSUER_NAME, "Another plc")
+    holdings = tuple(
+        rp.Position(at, borrower=name, weight=weight)
+        for at, (name, weight) in enumerate(zip(names, weights, strict=True), 1)
+    )
+    heights = {}
+    for label, positions in (("partial", holdings), ("whole", (holdings[0], holdings[3]))):
+        built.stores.standing.save(replace(cs.clo_portfolio(), positions=positions))
+        book = opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
+        matrix = cell_of(book, sheet="Matrix", block="Issuer weight", row=CLO, column="Weight (%)")
+        shown = cell_of(
+            book, sheet="Snapshot", block="Recommendation", row=CLO, column="Weight (%)"
+        )
+        assert shown.value == f"={absolute(matrix)}"
+        heights[label] = shown.parent.row_dimensions[shown.row].height
+        if label == "partial":
+            assert matrix.value == "partial: 2.25 (2 of 3 matched positions have no weight figure)"
+        else:
+            assert (matrix.data_type, matrix.value) == ("n", 2.25)
+    # 61 characters in one grid column of 10 units at 1.15 characters a unit: six lines of 12 pt.
+    assert heights["partial"] >= 75 > heights["whole"]
 
 
 def test_held_to_mw_unions_two_binding_rules_and_a_natural_mw_suppresses_them(tmp_path):

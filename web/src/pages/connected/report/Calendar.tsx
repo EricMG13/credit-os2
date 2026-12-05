@@ -44,7 +44,13 @@ import {
 import { PublishedSource } from "./PublishedTrace";
 
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
-type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
+type CalendarGap = EventLocation & {
+  title: string;
+  reason: string;
+  unplaced?: UnplacedEvent[];
+  /** The events are held back because of the analysis’s state, not because a row was unreadable. */
+  withheld?: boolean;
+};
 
 const UNPLACED_REASON = "The recorded event name, status, date or precision could not be plotted.";
 const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
@@ -178,25 +184,24 @@ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | nu
   const owner = [moduleName(output.module, pathway), output.state?.declared]
     .filter(Boolean)
     .join(" · ");
-  const assessable = output.state?.established !== false && !blocked(entry);
+  const withheld = withheldReason(entry);
   const tables = publishedTables(sections);
   const blocks = sections.flatMap((section) => section.blocks);
   const seen = new Set<number>();
   for (const descriptor of output.events) {
-    addCalendarEvent(
-      descriptor,
-      entry,
-      folder,
-      owner,
-      assessable,
-      tables,
-      blocks,
-      seen,
-      rows,
-      gaps,
-    );
+    addCalendarEvent(descriptor, entry, folder, owner, withheld, tables, blocks, seen, rows, gaps);
   }
   return { rows, gaps };
+}
+
+/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
+function withheldReason(entry: OutputEntry) {
+  const cause = blocked(entry)
+    ? "this analysis is not assessable"
+    : entry.output.state?.established === false
+      ? "the state of this analysis is not established"
+      : "";
+  return cause && `These dated events are withheld because ${cause}.`;
 }
 
 function addCalendarEvent(
@@ -204,7 +209,7 @@ function addCalendarEvent(
   entry: OutputEntry,
   folder: string,
   owner: string,
-  assessable: boolean,
+  withheld: string,
   tables: ReturnType<typeof publishedTables>,
   blocks: Block[],
   seen: Set<number>,
@@ -220,11 +225,11 @@ function addCalendarEvent(
   if (!gap && !block.rows.length) return;
   seen.add(block.line);
   const href = evidencePath(folder, entry, block.line);
-  if (gap) {
-    gaps.push({ owner, href, title, reason: gap });
+  // A stated gap is the module's own reason; withheld events are stated too, never left out.
+  if (gap || withheld) {
+    gaps.push({ owner, href, title, reason: gap || withheld, ...(gap ? {} : { withheld: true }) });
     return;
   }
-  if (!assessable) return;
   addPlacedEvents(block, entry, folder, owner, href, title, tables, blocks, rows, gaps);
 }
 

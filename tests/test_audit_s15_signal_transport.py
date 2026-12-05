@@ -49,9 +49,13 @@ def test_an_empty_body_and_an_object_body_are_still_accepted_on_follow(
 def test_an_edit_that_changes_the_cik_says_its_filing_source_waits(tmp_path: Path) -> None:
     assert run(tmp_path, "issuers", "add", "Alpha Corp", "--cik", "0000000001", "--by", "x")[0] == 0
     code, out, _ = run(tmp_path, "issuers", "edit", "1", "--cik", "0000000002")
+    # D-SIG-005 (#379) reports the deleted prior source before E-SG-13's new waiting source.
     assert (code, out) == (
         0,
-        "issuer 1 changed: Alpha Corp; its filing source 1 waits for the owner\n",
+        (
+            "issuer 1 changed: Alpha Corp; its filing source 1 is deleted;"
+            " its filing source 1 waits for the owner\n"
+        ),
     )
 
 

@@ -65,7 +65,7 @@ def test_issuers_add_list_edit_and_remove(tmp_path):
         ),
     )
     code, out, _ = run(tmp_path, "issuers", "edit", "1", "--cik", "", "--aliases", "")
-    assert (code, out) == (0, "issuer 1 changed: Altice USA; its filing source 1 is paused\n")
+    assert (code, out) == (0, "issuer 1 changed: Altice USA; its filing source 1 is deleted\n")
     assert run(tmp_path, "issuers", "list")[1].startswith("1  Altice USA  key id:altice\n")
     assert run(tmp_path, "issuers", "remove", "2") == (0, "issuer 2 removed\n", "")
     assert run(tmp_path, "issuers", "list")[1] == "1  Altice USA  key id:altice\n"

@@ -653,6 +653,9 @@ export function contextFormValues(forms: Forms, context: Context) {
 /** The refusal of a draft the service lost: the files fetched from the SEC went with it. */
 export const REFETCH = " Add the SEC filings again.";
 
+/** Said when the analyst starts over (carry, or another issuer) from a draft with fetched filings. */
+export const FILINGS_LEFT = `The SEC filings fetched for the previous draft were dropped.${REFETCH}`;
+
 /** A draft refusal's words, and when it took fetched files with it, that they must be added again. */
 export function lostDraftText(failure: unknown, heldFetched: boolean) {
   const lost =
@@ -683,6 +686,15 @@ export function lostSubmitText(failure: unknown) {
     ? "The page lost contact with the service, so it cannot tell whether the run started."
     : `${asSentence(errorText(failure))} The run may or may not have started.`;
   return `${lead} Submitting again is safe. The service starts one run for this approval and returns that run if it already exists.`;
+}
+
+/**
+ * A sign-in (401) or permission (403) refusal of Submit is made before the service reads the
+ * request, so that attempt started nothing. It says nothing about an earlier attempt whose reply
+ * was lost: after one, the outcome stays unknown.
+ */
+export function refusedUnread(failure: unknown, earlierUnknown: boolean): failure is RequestError {
+  return !earlierUnknown && failure instanceof RequestError && [401, 403].includes(failure.status);
 }
 
 function newestPeriod(reading?: Reading) {

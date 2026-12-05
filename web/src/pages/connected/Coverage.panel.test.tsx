@@ -582,7 +582,7 @@ describe("R16-10: a range states its unit and saves it", () => {
   });
 
   it("saves the unit in the range record", async () => {
-    const posts = serve(data());
+    const posts = serve(data(), []);
     render(<Coverage />);
     await rowOf("Issuer A");
     // G-24, chips: the range is in the Liquidity chip's editor.
@@ -736,7 +736,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
   });
 
   it("saves the pathway's id, not its title", async () => {
-    const posts = serve(data());
+    const posts = serve(data(), []);
     render(<Coverage />);
     await rowOf("Issuer A");
     // G-24, chips: the pathway's title is in the Pathway chip's editor.
@@ -749,7 +749,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
   });
 
   it("saves the state word", async () => {
-    const posts = serve(data());
+    const posts = serve(data(), []);
     render(<Coverage />);
     await rowOf("Issuer A");
     // G-24, chips: the state word is in the Report state chip's editor.
@@ -760,7 +760,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
   });
 
   it("saves a market range without a unit and notifications without levels", async () => {
-    const posts = serve(data());
+    const posts = serve(data(), []);
     render(<Coverage />);
     await rowOf("Issuer A");
     // G-24, chips: the range is in the 3Y DM chip's editor.
@@ -1099,7 +1099,7 @@ describe("F8: a double submit saves one screen", () => {
               settle = resolve;
             });
           }
-          return Promise.resolve(new Response("{}", { status: 404 }));
+          return Promise.resolve(new Response(JSON.stringify({ screens: [] }), { status: 200 }));
         }
         return Promise.resolve(
           new Response(JSON.stringify(build(["a"], [fact("a", NET, "6.53", "x")])), {

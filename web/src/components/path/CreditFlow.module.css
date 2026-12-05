@@ -25,25 +25,15 @@
   grid-column: 5;
 }
 
-.support,
-.pressure {
-  border: 1px solid color-mix(in srgb, var(--lane-ink) 18%, var(--color-border-subtle));
+.lane {
+  --lane-ink: var(--color-text-secondary);
+  border: 1px solid var(--color-border-hairline);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--lane-ink) 4%, var(--color-surface-card));
   padding: 14px 15px 15px;
 }
 
-.support {
-  --lane-ink: var(--color-action);
-}
-
-.pressure {
-  --lane-ink: var(--color-worse-mark);
-}
-
-.support h3,
-.pressure h3 {
-  color: var(--lane-ink);
+.lane h3 {
+  color: var(--color-text-primary);
   font-weight: 650;
   font-size: var(--text-small);
   margin-block: 0 8px;
