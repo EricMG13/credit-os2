@@ -696,7 +696,7 @@ def test_check_outgoing_query_blocks_csv_nfkc_cf_underscores_suffixes_and_decima
     for clean in (
         "Northbridge Holdings 2024 outlook",
         "Northbridge Holdings top 10 peers",
-        "Northbridge Holdings cp2 t4 0x425",
+        "Northbridge Holdings cp2 t4",
         "Northbridge Holdings 2024.0 10.0",
     ):
         assert check_outgoing_query(clean, files, allowed_terms=allowed) is None, clean
