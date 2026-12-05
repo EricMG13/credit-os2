@@ -69,14 +69,23 @@ from deploy_workflow.handoff_delivery import (
     verify_delivery,
     verify_files,
 )
-from deploy_workflow.library_index import Refused, completion_records, delivery_folder
+from deploy_workflow.library_index import (
+    Refused,
+    completion_records,
+    delivery_folder,
+    displayed_execution,
+    withheld_model,
+)
+from deploy_workflow.method_scripts_cp1b import period_columns_pinned
+from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 from deploy_workflow.model.configs import CONFIGS, ModelConfig
 from deploy_workflow.model.pricing import ContextTooLong
 from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.owners import cpos_forecast, cpos_history
 from deploy_workflow.owners.cpos_history import comparison_builder
-from deploy_workflow.run_events import append_event, stop_reason
+from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
+from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 from deploy_workflow.workflow import _put
 
@@ -281,14 +290,38 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
     """Beside an attempt's review, every check the module's method scripts made on its response
     (agreed, disagreed or not checked, with the reason), for the library's Evidence page; nothing
     for a module without one. Kept like a review: a recheck that differs is kept beside it."""
+    pinned = period_columns_pinned(task.instructions)
     if task.module_id in task.run.phase_selection:
         record = method_scripts_completeness.scoped_record(
-            task.module_id, response, task.handoffs, task.run.phase_selection
+            task.module_id, response, task.handoffs, task.run.phase_selection, fy_pairs=pinned
         )
     else:
-        record = method_scripts.record(task.module_id, response, task.handoffs, task.run.pathway)
+        record = method_scripts.record(
+            task.module_id, response, task.handoffs, task.run.pathway, fy_pairs=pinned
+        )
     if record is not None:
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
+
+
+def _judge(
+    task: HandoffTask,
+    response: bytes,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    review_path: Path,
+) -> tuple[str, ...]:
+    """The issues of `response`, rechecked as it was first judged where that review is retained.
+    One sent back then and clean on that recheck would be newly accepted, so it is checked as
+    never judged."""
+    if not review_path.exists():
+        return _checked_handoff(task, response, check)
+    previous = json.loads(review_path.read_bytes())
+    if previous["response_sha256"] != _sha(response):
+        raise ValueError(f"cpos_response_changed: {task.module_id}")
+    prior = tuple(previous["issues"])
+    feedback = _checked_handoff(replace(task, prior_issues=prior), response, check)
+    if prior and not feedback:
+        return _checked_handoff(task, response, check)
+    return feedback
 
 
 def _handoff(  # noqa: PLR0913 - existing signature
@@ -299,8 +332,11 @@ def _handoff(  # noqa: PLR0913 - existing signature
     max_attempts: int,
     *,
     retained: bytes | None = None,
+    fresh: bool = True,
 ) -> tuple[bytes, str]:
-    """Retain before checking; resume checked bytes, never a half-finished call."""
+    """Retain before checking; resume checked bytes, never a half-finished call. ``fresh`` is
+    False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
+    answer is not a fresh execution, so the cash bridge record is not made for it."""
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -332,22 +368,22 @@ def _handoff(  # noqa: PLR0913 - existing signature
                 raise ValueError("cpos_response: executor must return bytes")
             # first: the retained response is what a resume trusts, so the note is already there
             _retain_compaction(execute, retained, folder / f"{attempt}{COMPACTION_NOTE}")
+            if retained is None and fresh:
+                _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
             _put(response_path, response)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
-        if review_path.exists():
-            previous = json.loads(review_path.read_bytes())
-            if previous["response_sha256"] != _sha(response):
-                raise ValueError(f"cpos_response_changed: {task.module_id}")
-        feedback = _checked_handoff(current, response, check)
+        feedback = _judge(current, response, check, review_path)
         review = {"response_sha256": _sha(response), "issues": feedback}
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:
             return response, str(response_path.relative_to(directory))
         if retained is not None:
-            raise ValueError(f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}")
-    raise ValueError(f"cpos_module_failed: {task.module_id}: {'; '.join(feedback)}")
+            message = f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}"
+            raise ResponseRefused(message, feedback)
+    message = f"cpos_module_failed: {task.module_id}: {'; '.join(feedback)}"
+    raise ResponseRefused(message, feedback)
 
 
 def _with_web_checks(
@@ -394,6 +430,75 @@ def _retain_compaction(
         "token_limit": found.token_limit,
     }
     _put(note, json.dumps(body, sort_keys=True).encode())
+
+
+CASH_BRIDGE_NOTE = ".cash-bridge.json"  # beside ``<attempt>.response.md``: a total off its steps
+
+
+def _retain_cash_bridge(task: HandoffTask, response: bytes, note: Path) -> None:
+    """Keep, beside a CP-1 response just produced under the G-29 cash conversion contract, each
+    cash flow total that is not the sum of its written steps (``cash_bridge_flags``). Fail-open by
+    the coordinator's interim rule (S7 brief T1): a flag is recorded and logged, never a
+    rejection, and never enters feedback. A response read on resume, a retained replay and a CP-8
+    prior do not come here."""
+    pinned = (
+        f"\n\n{CASH_BRIDGE_PIN}.".encode() in task.instructions.partition(METHOD_MARK.encode())[0]
+    )
+    if task.module_id != "CP-1" or not pinned:
+        return
+    try:
+        text = response.decode("utf-8")
+    except UnicodeDecodeError as error:
+        log.warning("CP-1 cash bridge check skipped: the response is not UTF-8 text (%s)", error)
+        return
+    try:
+        _write_cash_bridge_note(text, note)
+    except Exception:  # the S7 T1 documented fail-open, logged below
+        # The one fail-open of this flag (coordinator's interim rule, S7 brief T1): the record is
+        # an aid, so a fault in it must not lose the paid response that is put next. It is
+        # logged with its traceback and the module goes on without a note.
+        log.exception("CP-1 cash bridge check failed; no note is kept for this response")
+
+
+def _write_cash_bridge_note(text: str, note: Path) -> None:
+    flags = cash_bridge_flags(text)
+    if not flags:
+        return
+    for flag in flags:
+        log.warning("CP-1 cash bridge flag: %s", flag.text)
+    body = {
+        "flags": [
+            {
+                "period": f.period,
+                "total": f.total,
+                "computed": f"{f.computed:f}",
+                "written": f"{f.written:f}",
+                "written_cell": f.written_cell,
+                "unit": f.unit,
+                "text": f.text,
+            }
+            for f in flags
+        ]
+    }
+    _put(note, json.dumps(body, sort_keys=True).encode())
+
+
+def _cash_bridge_flag(response: Path) -> dict[str, list[str]]:
+    """The ``module_accepted`` event field for a response with a cash bridge note: the flag texts.
+    Absent note, no key. A note that cannot be read is logged and leaves no key."""
+    note = response.with_name(response.name.removesuffix(".response.md") + CASH_BRIDGE_NOTE)
+    if not note.is_file():
+        return {}
+    try:
+        flags = json.loads(note.read_bytes())["flags"]
+        texts = [f["text"] for f in flags]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
+        log.warning("cash bridge note %s is unreadable (%s); the flag is not shown", note, error)
+        return {}
+    shown = [t for t in texts if isinstance(t, str)]
+    if len(shown) != len(texts):
+        log.warning("cash bridge note %s has a flag without text; that flag is not shown", note)
+    return {"cash_bridge": shown} if shown else {}
 
 
 def _compaction_flag(response: Path) -> dict[str, str | int | bool]:
@@ -701,6 +806,7 @@ class _ModuleLoop:
             _with_web_checks(self.execute, self.check),
             self.request.max_attempts,
             retained=self.retained.get(task.module_id),
+            fresh=self.request.execution != "retained-response-replay",
         )
 
     def _unaccepted(self, module_id: str, error: BaseException) -> bool:
@@ -725,6 +831,7 @@ class _ModuleLoop:
                 "module_accepted",
                 module=task.module_id,
                 **_compaction_flag(self.directory / path),
+                **_cash_bridge_flag(self.directory / path),
             )
         if self.on_handoff is not None:
             self.on_handoff(task, raw)
@@ -1080,6 +1187,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 "this run; no new call, the delivery is left as it is)",
                 file=sys.stderr,
             )
+            _report_withheld_model(directory, delivered)
             return delivered
         for raw in (
             *sources.values(),
@@ -1125,7 +1233,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         if forecast:
             try:
                 source = "CP-2G" if "CP-2G" in handoffs else "CP-1"
+                if source == "CP-2G":
+                    cpos_forecast.require_stated_scale(handoffs["CP-1"], handoffs[source])
                 cpos_forecast.model_files(handoffs["CP-1"], handoffs[source], source, history=True)
+                if source == "CP-1":
+                    cpos_forecast.require_layer1_scale(handoffs["CP-1"])
             except ValueError as error:
                 # Fail-open, by design and only for ValueError (the inputs block is missing or
                 # invalid): the report is complete without the forecast, so the run still
@@ -1149,7 +1261,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             history=forecast,  # a new run publishes the history record with its forecast
             changes=changes,
             changes_note=changes_note if not_produced is not None else None,
-            module_execution=_module_execution(ordered, retained, request)
+            module_execution=_delivered_execution(
+                directory, request, _module_execution(ordered, retained, request)
+            )
             if request.layout is not None
             else None,
             model=None
@@ -1255,11 +1369,32 @@ def _recorded_delivery(directory: Path) -> Path | None:
     return directory / folder / "delivery.json"
 
 
+def _report_withheld_model(directory: Path, receipt: Path) -> None:
+    """Say on stderr that a finished run's delivery holds a forecast model the library no longer
+    publishes (D256); the library record and log carry the same reason."""
+    folder = receipt.parent.relative_to(directory).as_posix()
+    files = json.loads(receipt.read_bytes())["files"]
+    if (reason := withheld_model(directory, folder, files)) is not None:
+        print(f"Forecast model withheld from the library: {reason}", file=sys.stderr)
+
+
 def _module_execution(
     ordered: tuple[str, ...], retained: Mapping[str, object], request: HandoffPlan
 ) -> dict[str, Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]]:
     """How each module was produced: a retained handoff is a replay whatever the run's mode."""
     return {m: "retained-response-replay" if m in retained else request.execution for m in ordered}
+
+
+def _delivered_execution(
+    directory: Path, request: HandoffPlan, execution: Mapping[str, str]
+) -> dict[str, Any]:
+    """The words a delivered module carries: a run whose call log shows adapter calls only reads
+    ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
+    workbook share (E-DL-08b). A run resumed from another run, with no call log of its own, reads
+    the kind its resume chain shows (E-DL-08c, `library_index.chain_execution`). The completion
+    record keeps the recorded value."""
+    workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
+    return displayed_execution(directory, workflow, execution)
 
 
 def _require_live_route(config: str) -> None:
@@ -1420,6 +1555,9 @@ def _signal_rows_from_db(
     db_path: Path, query: str, cutoff: date, limit: int
 ) -> list[dict[str, Any]]:
     if not db_path.is_file():
+        # Documented fail-open, as for a bad database below: the research loop goes on without the
+        # archive, and the log names the path, so a mistyped --signal-root is not read as no news.
+        log.warning("signal_search found no Signal database at %s; returning no stories", db_path)
         return []
     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
     if not tokens:
@@ -1582,7 +1720,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 # Only emitted while holding _single_writer(directory) after HandoffExecutor
                 # succeeded (excluding RunDirBusy if live/ was independently locked); a refused
                 # second launch never writes "stopped" into the active run's log.
-                append_event(directory, "stopped", reason=stop_reason(stop))
+                append_event(directory, "stopped", **stop_fields(stop))
             try:
                 _release(adapter, executor)
             except Exception as failure:  # noqa: BLE001 -- noted on the propagating stop

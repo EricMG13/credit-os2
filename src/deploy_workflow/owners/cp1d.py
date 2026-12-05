@@ -64,6 +64,7 @@ from deploy_vii.execution import (
 )
 from deploy_vii.financial_contracts import Number
 from deploy_vii.live.schema import exact_json, json_object
+from deploy_vii.live.schema import normalise as normalise_payload
 from deploy_vii.live.submission import Submitted, _with_rules
 from deploy_vii.live.tools import Seen, unread_citation_issues
 from deploy_vii.preparation import PreparedPack
@@ -75,13 +76,15 @@ from deploy_vii.readiness import citation_issues, shape_issues
 from deploy_vii.report_view import fact_spelling, figure_unit, scale_label
 from deploy_workflow.context import ContextRefused, context_facts
 from deploy_workflow.owners.blank import is_blank, one_per_page
+from deploy_workflow.owners.cp1a import OneStep, probe_one_step, submit_one_step
+from deploy_workflow.owners.cp1c import BASIS_QUALIFIERS as _BASIS_QUALIFIERS
+from deploy_workflow.owners.cp1c import BASIS_UNIT_CLAUSE as _BASIS_UNIT_CLAUSE
 from deploy_workflow.owners.period_basis import (
     DEFAULT_BASIS,
     PeriodBasis,
     PeriodRefused,
     run_basis,
 )
-from deploy_workflow.research.peer_basis import ISO_4217
 
 MODULE_ID = "CP-1D"
 BRIDGE_SOURCE_ID = "bridge"
@@ -91,7 +94,6 @@ Recurrence = Literal["Non-recurring", "Recurring", "Not applicable", "Not assess
 Cp1bState = Literal["unbound", "settled", "blocked"]
 FactStatus = Literal["known", "missing", "not_applicable"]
 ValueClass = Literal["source", "calculated", "analyst_judgment"]
-CellState = Literal["known", "gap", "not_meaningful"]
 
 # --- submission schema (reference and judgment only; no computed number) ----------------------
 
@@ -267,13 +269,6 @@ class CellFact:
     def amount_exact(self) -> str | None:
         return None if self.amount is None else exact_text(self.amount)
 
-    @property
-    def cell_state(self) -> CellState:
-        """`report_view.fact_spelling` state: missing -> gap, not_applicable -> not_meaningful."""
-        if self.status == "known":
-            return "known"
-        return "not_meaningful" if self.status == "not_applicable" else "gap"
-
     def record(self) -> dict[str, object]:
         """Every field with exact decimals as canonical text (`amount_exact`, `scale`)."""
         return {
@@ -415,11 +410,10 @@ _SIGNED_AMOUNT = re.compile(
 _NUMERAL_RUN = re.compile(r"\.?[0-9]+(?:(?:\.|, ?)[0-9]+)*")
 _WHOLE_RUN = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _TYPES = ("Saving", "Cost")
-# The bridge basis line's unit clause (cp1c `BASIS_UNIT_CLAUSE`): every bridge amount is read as
-# MILLIONS in the run's currency, so page:1 must state exactly that.
-_BASIS_UNIT_CLAUSE = "amounts in millions"
+# The bridge basis line's unit clause (cp1c `BASIS_UNIT_CLAUSE`, imported above): every bridge
+# amount is read as MILLIONS in the run's currency, so page:1 must state exactly that.
 _CURRENCY_CODE = re.compile(r"[A-Z]{3}")
-_CURRENCY_CLAUSE = re.compile(r"[A-Z]{3}", re.IGNORECASE)  # read only if the code is in ISO_4217
+# The only later clauses (letter case folded): cp1c `BASIS_QUALIFIERS`, the one source.
 # Round 4 (k): an amount is the product `financial_contracts.Number` (-1e18 < x < 1e18, 28
 # digits, 10 places). Bridge amounts, quoted basis amounts and CP-1 amount operands hold it, so
 # every sum and product here is exact and every value spells exactly (`display.format_value`).
@@ -498,8 +492,9 @@ def _states_basis(lines: Sequence[str], basis_line: str, currency: str) -> bool:
     clause is matched without regard to letter case, nothing else relaxed),
     since that clause is what makes each bridge amount a `currency` MILLIONS amount. Another
     currency, another scale, a missing clause or a second currency or scale clause later on the
-    line is not the run's basis (fail closed). A later three-letter clause is a currency only if it
-    is an ISO 4217 code (`peer_basis.ISO_4217`, letter case folded): "; net;" is not one."""
+    line is not the run's basis (fail closed). A later clause may only be empty or a
+    `_BASIS_QUALIFIERS` word, letter case folded ("; net;" is one); any other ("; EUR", "; MEUR",
+    "; in k") is refused."""
     stated = [line for line in lines if line.startswith(basis_line)]
     for line in stated:
         clauses = [part.strip().rstrip(".") for part in line[len(basis_line) :].split(";")]
@@ -507,11 +502,7 @@ def _states_basis(lines: Sequence[str], basis_line: str, currency: str) -> bool:
         # stay exact, so the clause is still compared as a whole after the split on ";".
         if [c.casefold() for c in clauses[:3]] != ["", currency.casefold(), _BASIS_UNIT_CLAUSE]:
             return False
-        if any(
-            (_CURRENCY_CLAUSE.fullmatch(c) and c.upper() in ISO_4217)
-            or c.casefold().startswith("amounts in")
-            for c in clauses[3:]
-        ):
+        if any(c.casefold() not in _BASIS_QUALIFIERS for c in clauses[3:]):
             return False
     return bool(stated)
 
@@ -2637,9 +2628,6 @@ def submit(
 ) -> Submitted:
     """Journal the one `earnings_quality` step (null resolution through `SCHEMAS`, the rule
     issues appended) and, when it is valid, settle CP-1D with the Python candidate."""
-    from deploy_vii.live.schema import normalise as normalise_payload
-    from deploy_workflow.owners.cp1a import OneStep, submit_one_step
-
     if step_id != STEP_ID:
         raise ValueError(f"CP-1D has one step, {STEP_ID}")
     normal, resolved = normalise_payload(EarningsQualitySubmission, payload)
@@ -2656,8 +2644,6 @@ def submit(
 def probe(store: Execution, snapshot: ExecutionSnapshot, attempt: Attempt) -> None:
     """Rerun the step validator and settlement over the settled snapshot (nothing is written);
     `WorkflowError("identity_mismatch")` unless the head rebuilds exactly."""
-    from deploy_workflow.owners.cp1a import probe_one_step
-
     probe_one_step(store, snapshot, attempt, validate=_validate_step, build=_candidate)
 
 

@@ -72,3 +72,44 @@ it.each([
 ])("does not read %s as a repeat", (_, text) => {
   expect(repeatsDrawn(text, drawn)).toBe(false);
 });
+
+// A money cell is drawn through displayNumber (-5.1250 in USD millions is –$5m): the set holds
+// what the chart shows, not the written value.
+const money = entry(
+  "CP-2A",
+  [],
+  [
+    section(
+      "T2DS.1 Scenarios",
+      95,
+      table(
+        96,
+        ["Scenario ID", "Name", "EBITDA decline s", "Cash-interest increase k"],
+        [
+          ["s00", "Control", "0", "0"],
+          ["s01", "Cost shock", "0.1 (10%)", "0"],
+        ],
+      ),
+    ),
+    section(
+      "T2DS.4 Stressed flows and metrics",
+      105,
+      table(
+        106,
+        ["Metric", "s00", "s01", "Source"],
+        [["Stressed FCF (USD millions)", "10.00", "-5.1250 (−USD 5.13 million)", "p"]],
+      ),
+    ),
+  ],
+);
+const drawnMoney = drawnFigures(rowProps([money]).view);
+
+it("reads a money bar as the figure the chart draws, not the written value", () => {
+  expect(repeatsDrawn("Free cash flow falls to –$5m.", drawnMoney)).toBe(true);
+  expect(repeatsDrawn("Free cash flow falls to −USD 5.13 million.", drawnMoney)).toBe(false);
+});
+
+it("does not record a figure after a less-than sign as a plain figure", () => {
+  expect(repeatsDrawn("Cover is <0.1% of debt.", new Set(["0.1 %"]))).toBe(false);
+  expect(repeatsDrawn("Cover is 0.1% of debt.", new Set(["0.1 %"]))).toBe(true);
+});

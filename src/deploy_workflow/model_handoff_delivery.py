@@ -29,13 +29,13 @@ from deploy_vii.contracts import (
     TableRow,
     View,
 )
+from deploy_vii.markdown_comments import inline_comments as _inline_comments
 from deploy_vii.model._cells import CONTEXT, calc, no_negative_zero
 from deploy_vii.model.frame import Cell, SourceRef
 from deploy_vii.model.metrics import _ratio
 from deploy_vii.model.periods import LTM_DAYS
-from deploy_vii.markdown_comments import inline_comments as _inline_comments
-from deploy_vii.render import render
 from deploy_vii.period_order import order_periods
+from deploy_vii.render import render
 from deploy_vii.report_view import (
     FactCoord,
     Figure,
@@ -46,8 +46,10 @@ from deploy_vii.report_view import (
     build,
     pathways,
 )
+from deploy_workflow.credit_os.cashflow import CARRYING_STATED, strict_carrying
+from deploy_workflow.handoff_contract import HEADINGS
 from deploy_workflow.handoff_delivery import (
-    HEADINGS,
+    FENCE,
     SOURCE_NUMBER,
     DerivedRows,
     HandoffInput,
@@ -60,6 +62,7 @@ from deploy_workflow.handoff_delivery import (
     physical_lines,
     plain,
     refuse_structural_tail,
+    source_decimal,
     table,
     table_row,
 )
@@ -132,7 +135,10 @@ FORMULAS = {
     "cfo_less_capex": "cfo + capex_signed",
     "carrying_debt": "BS long-term debt + current portion + separate securitization",
     "net_carrying_debt": "carrying_debt - cash",
-    "issuer_bridge_check": "issuer ordinary EBITDA + acquisition/integration + stock/deferred compensation + refinancing + other net",
+    "issuer_bridge_check": (
+        "issuer ordinary EBITDA + acquisition/integration + stock/deferred compensation "
+        "+ refinancing + other net"
+    ),
     "operating_vs_issuer_basis": "operating_ebitda - issuer_ordinary_ebitda",
     **{key: f"{num} / {den}" for key, num, den in RATIOS},
 }
@@ -142,7 +148,9 @@ LABELS = {
     "issuer_ordinary_ebitda": "Issuer ordinary EBITDA — retained reported bridge",
     "issuer_as_defined": "Issuer EBITDA As Defined — management measure",
     "issuer_bridge_check": "Sum of issuer ordinary base and its own adjustments",
-    "operating_vs_issuer_basis": "Operating-based less issuer ordinary EBITDA — definition difference",
+    "operating_vs_issuer_basis": (
+        "Operating-based less issuer ordinary EBITDA — definition difference"
+    ),
     "cfo_less_capex": "Reported CFO less gross cash capex — cash proxy only",
     "carrying_debt": "BS carrying borrowing categories plus separate securitization",
     "net_carrying_debt": "Mechanical carrying debt less reported cash — access unverified",
@@ -181,7 +189,6 @@ class _NoTable(ValueError):
 
 
 CODE_SPAN = re.compile(r"(`+).+?\1")
-FENCE_LINE = re.compile(r"[ \t]*(?:`{3,}|~{3,})")
 HEADING_START = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 
 
@@ -198,7 +205,7 @@ def _shown(lines: list[str], source: str) -> list[str]:
             continue
         found = HEADING_START.match(line)
         fenced = fenced and not (found and len(found[1]) == 2)
-        toggled = FENCE_LINE.match(line) is not None
+        toggled = FENCE.match(line) is not None
         fenced ^= toggled
         if fenced or toggled:
             shown.append("")
@@ -284,11 +291,13 @@ class _AnnualReader:
             raise ValueError("model_rows: unknown source table")
         for row in self.layout.rows.values():
             if re.search(
-                r"\bper\s+(?:common\s+)?share\b|usd\s*/\s*share|\bmillions?\s+(?:of\s+)?shares\b|\(\s*individual\b",
+                r"\bper\s+(?:common\s+)?share\b|usd\s*/\s*share"
+                r"|\bmillions?\s+(?:of\s+)?shares\b|\(\s*individual\b",
                 row.label.casefold(),
             ):
                 raise ValueError(
-                    "model_quantity_family: selected monetary row has explicit share/per-share units"
+                    "model_quantity_family: selected monetary row has explicit "
+                    "share/per-share units"
                 )
         _, normalization = self.selected("normalization")
         normal = [row[2] for row in normalization if row[2][0] == "T4.3 normalization"]
@@ -296,6 +305,9 @@ class _AnnualReader:
             plain(normal[0][1]).casefold().split()
         ):
             raise ValueError("model_units: this selected layout requires explicit USD millions")
+        self._validate_periods()
+
+    def _validate_periods(self) -> None:
         headers, rows = self.selected("periods")
         balance_headers, _ = self.selected("balance")
         previous_end = None
@@ -353,9 +365,7 @@ class _AnnualReader:
             )
         if not SOURCE_NUMBER.fullmatch(lexeme):
             raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-        value = no_negative_zero(
-            Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", ""))
-        )
+        value = source_decimal(lexeme)
         if not value.is_finite():
             raise ValueError("model_number: nonfinite input")
         return Cell(value, basis="REPORTED", sources=(ref,))
@@ -412,7 +422,6 @@ def _annual_cells(reader: _AnnualReader) -> dict[str, dict[str, Cell]]:
 SECURITIZATION = "trade receivable securitization"
 TERM_LOANS = "term loans aggregate"
 SECURED_NOTES = re.compile(r"(?<![a-z])secured notes", re.ASCII)
-CARRYING = re.compile(r"carrying\s+(\d[\d,]*(?:\.\d+)?)", re.ASCII)
 REGISTER_DATE = re.compile(r"\b([A-Z][a-z]{2}) (\d{1,2}), (\d{4})\b", re.ASCII)
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 UNCLASSIFIED_PHRASE = "the debt register has a row that cannot be classified"
@@ -484,7 +493,7 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
         label = values[0]
         low = _plain(label)
         kind = _total_kind(low)
-        carrying = CARRYING.search(values[1]) if len(values[1]) <= CELL_LIMIT else None
+        carrying = CARRYING_STATED.search(values[1]) if len(values[1]) <= CELL_LIMIT else None
         if low in seen and carrying is not None and repeated is None:
             repeated = label[:LABEL_LIMIT]
         seen.add(low)
@@ -501,7 +510,10 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
             if carrying is not None and not unsecured and unclassified is None:
                 unclassified = label[:LABEL_LIMIT]
             continue
-        if carrying is None:
+        strict = strict_carrying(carrying, values[1])
+        if (
+            carrying is None or strict is None
+        ):  # absent or malformed: never summed, no later figure read
             incomplete = True
             continue
         locator = f"line {number}"
@@ -509,7 +521,7 @@ def _secured_register(reader: _AnnualReader, anchor: str) -> _Register:
             source_id="annual", source_sha256=reader.spec.sha256, locator=locator, quote=quote
         )
         ref = SourceRef("annual", locator, carrying.group(0))
-        amount = no_negative_zero(Decimal(carrying.group(1).replace(",", "")))
+        amount = no_negative_zero(Decimal(strict.group(1).replace(",", "")))
         parts.append((Cell(amount, basis="REPORTED", sources=(ref,)), 1))
         named.add(low)
     if repeated is not None:
@@ -615,7 +627,7 @@ def _quarter_cell(number: int, cells: list[str], column: int, source: str = "qua
         return Cell(None, "NOT_STATED", note="Source missing/dash retained, never zero")
     if not SOURCE_NUMBER.fullmatch(lexeme):
         raise ValueError(f"model_number: unsupported source spelling {lexeme}")
-    value = no_negative_zero(Decimal(lexeme.replace(",", "").replace("(", "-").replace(")", "")))
+    value = source_decimal(lexeme)
     return Cell(value, basis="REPORTED", sources=(SourceRef(source, f"line {number}", lexeme),))
 
 
@@ -833,7 +845,7 @@ def _quarter_cells(
 TABLE_SEPARATOR = re.compile(r"\|[ :|\-]+\|")
 
 
-def _literal_tables(
+def literal_tables(
     key: str, raw: bytes, digest: str
 ) -> tuple[Source, list[Fact], list[ReportTable], list[Binding]]:
     raw_lines = physical_lines(raw.decode("utf-8"))
@@ -1131,35 +1143,29 @@ def _names_run_issuer(key: str, text: str, run: Run, aliases: tuple[str, ...]) -
     return bool(lines) and names_issuer(lines[0], (run.issuer_name, *aliases, run.issuer_id))
 
 
-def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 statements at base)
+def _read_inputs(
     run: Run,
     inputs: Mapping[str, HandoffInput],
     raw_inputs: Mapping[str, bytes],
-    layout: ModelDelivery,
-    aliases: tuple[str, ...] = (),
-) -> ModelPublication:
-    """Render a current source-bound Model; no providers, journals or output writes. `aliases`
-    are the layout's other names for the issuer, as `require_issuer` accepts them."""
-    if set(inputs) != set(raw_inputs) or not {"annual", "current_synthesis"} <= set(inputs):
-        raise ValueError("model_inputs: annual and current synthesis are required")
-    if set(inputs) - {"annual", "current_synthesis", "quarter", "forecast", "forecast_exact"}:
-        raise ValueError("model_inputs: unknown source role")
-    if ("forecast" in inputs) != ("forecast_exact" in inputs):
-        raise ValueError(
-            "model_forecast: handoff and unchanged exact calculation must be supplied together"
-        )
-    sources = []
+    aliases: tuple[str, ...],
+) -> tuple[list[Source], list[Fact], list[ReportTable], list[Binding], dict[str, bytes]]:
+    """Check each handoff against its recorded hash and issuer; return its sources, literal
+    facts, tables and bindings and the byte copies to publish."""
+    sources: list[Source] = []
     facts: list[Fact] = []
     tables: list[ReportTable] = []
     bindings: list[Binding] = []
-    copies = {}
+    copies: dict[str, bytes] = {}
     for key, spec in inputs.items():
         raw = raw_inputs[key]
         if hashlib.sha256(raw).hexdigest() != spec.sha256:
             raise ValueError(f"model_input_changed: {key}")
         copies[key + (".json" if key == "forecast_exact" else ".md")] = raw
         if key == "forecast_exact":
-            exact = json.loads(raw)
+            try:
+                exact = json.loads(raw)
+            except RecursionError as error:
+                raise ValueError(f"model_input_unreadable: {key} is nested too deep") from error
             json.dumps(exact, allow_nan=False)
             consumed = exact.get("consumed", {}) if isinstance(exact, dict) else {}
             if not isinstance(consumed, dict) or inputs["annual"].sha256 not in consumed.values():
@@ -1172,20 +1178,25 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
         # anywhere. A name counts only as whole words.
         if not _names_run_issuer(key, text, run, aliases):
             raise ValueError(f"model_issuer: {key}")
-        source, raw_facts, raw_tables, raw_bindings = _literal_tables(key, raw, spec.sha256)
+        source, raw_facts, raw_tables, raw_bindings = literal_tables(key, raw, spec.sha256)
         sources.append(source)
         facts.extend(raw_facts)
         tables.extend(raw_tables)
         bindings.extend(raw_bindings)
-    reader = _AnnualReader(raw_inputs["annual"], inputs["annual"], layout)
-    reader.validate()
-    cells = _published_cells(reader)
-    ratio_keys = tuple(key for key, _, _ in RATIOS)
-    present = tuple(key for key in DERIVED_KEYS if key in next(iter(cells.values())))
-    if not any(row[key].value is not None for row in cells.values() for key in INPUT_KEYS):
-        raise ValueError("model_empty: no selected historical monetary observations")
-    tables_spec = _table_specs(cells, ratio_keys, present)
-    formulas = {**FORMULAS, **{key: DERIVED_FORMULAS[key] for key in present}}
+    return sources, facts, tables, bindings, copies
+
+
+def _history_tables(
+    tables_spec: list[tuple[str, tuple[str, ...], str]],
+    cells: dict[str, dict[str, Cell]],
+    reader: _AnnualReader,
+    ratio_keys: tuple[str, ...],
+    formulas: Mapping[str, str],
+) -> tuple[list[Fact], list[ReportTable], list[Binding]]:
+    """The history and ratio tables: one fact per measure and period, each table, its binding."""
+    facts: list[Fact] = []
+    tables: list[ReportTable] = []
+    bindings: list[Binding] = []
     for tid, keys, block in tables_spec:
         layouts = []
         for key in keys:
@@ -1253,6 +1264,42 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
                 label=tid,
             )
         )
+    return facts, tables, bindings
+
+
+def build_model(
+    run: Run,
+    inputs: Mapping[str, HandoffInput],
+    raw_inputs: Mapping[str, bytes],
+    layout: ModelDelivery,
+    aliases: tuple[str, ...] = (),
+) -> ModelPublication:
+    """Render a current source-bound Model; no providers, journals or output writes. `aliases`
+    are the layout's other names for the issuer, as `require_issuer` accepts them."""
+    if set(inputs) != set(raw_inputs) or not {"annual", "current_synthesis"} <= set(inputs):
+        raise ValueError("model_inputs: annual and current synthesis are required")
+    if set(inputs) - {"annual", "current_synthesis", "quarter", "forecast", "forecast_exact"}:
+        raise ValueError("model_inputs: unknown source role")
+    if ("forecast" in inputs) != ("forecast_exact" in inputs):
+        raise ValueError(
+            "model_forecast: handoff and unchanged exact calculation must be supplied together"
+        )
+    sources, facts, tables, bindings, copies = _read_inputs(run, inputs, raw_inputs, aliases)
+    reader = _AnnualReader(raw_inputs["annual"], inputs["annual"], layout)
+    reader.validate()
+    cells = _published_cells(reader)
+    ratio_keys = tuple(key for key, _, _ in RATIOS)
+    present = tuple(key for key in DERIVED_KEYS if key in next(iter(cells.values())))
+    if not any(row[key].value is not None for row in cells.values() for key in INPUT_KEYS):
+        raise ValueError("model_empty: no selected historical monetary observations")
+    tables_spec = _table_specs(cells, ratio_keys, present)
+    formulas = {**FORMULAS, **{key: DERIVED_FORMULAS[key] for key in present}}
+    history_facts, history_tables, history_bindings = _history_tables(
+        tables_spec, cells, reader, ratio_keys, formulas
+    )
+    facts.extend(history_facts)
+    tables.extend(history_tables)
+    bindings.extend(history_bindings)
     values = {
         period: {
             key: _entry(
@@ -1359,8 +1406,8 @@ def build_model(  # noqa: PLR0912, PLR0915 - pre-existing size (15 branches, 72 
     files = {
         **copies,
         "calculation.json": calcraw,
-        "model-view.json": view.model_dump_json(indent=2).encode(),
-        "model-report-view.json": report.model_dump_json(indent=2).encode(),
+        "model-view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+        "model-report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "model.html": rendered.encode(),
     }
     return ModelPublication(module, tuple(sources), files)

@@ -27,6 +27,21 @@ function entry(heading: string, headers: string[], rows: string[][]): OutputEntr
 const tile = () => screen.getByRole("region", { name: "EBITDA break points" });
 const items = (node: HTMLElement) => [...node.querySelectorAll("li")];
 
+it.each([
+  // [decline header, cell as written, what the ladder reads, its share of EBITDA]
+  ["EBITDA decline, %", "12.5", "12.5%", "0.125"],
+  ["EBITDA decline, %", "0", "0%", "0"],
+  ["EBITDA decline, %", "18.44%", "18.44%", "0.1844"],
+  ["EBITDA decline", "0.8", "80%", "0.8"],
+])("reads a cell under %s written %s as %s", (header, cell, shown, decline) => {
+  const data = breakPointView(entry("Break points", ["Condition", header], [["Cover", cell]]));
+  if (!data) throw new Error("break points were rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  const chart = within(tile()).getByRole("img");
+  expect(chart.getAttribute("aria-label")).toContain(`Cover ${shown}.`);
+  expect(chart.querySelector("[data-decline]")?.getAttribute("data-decline")).toBe(decline);
+});
+
 it("J3-016 gives the break-point decline one percentage form", () => {
   const data = breakPointView(
     entry(
@@ -388,4 +403,43 @@ it("names the break legend without a basis when the module wrote one basis", () 
     [...container.querySelectorAll('[data-part="legend"] li')].map((item) => item.textContent),
   ).toEqual(["Fall in EBITDA at the break"]);
   expect(container.querySelector("[data-decline]")).toHaveClass("bg-category-3");
+});
+
+it("C-P3 keeps the words 'not stated' in the figure's accessible name for a missing label", () => {
+  const data = breakPointView(
+    entry(
+      "T2B.7 First-break ranking",
+      ["Rank", "Break point", "Required EBITDA decline"],
+      [
+        ["Rank 1", "Cover falls to 1.25x", "10%"],
+        ["Rank 2", "FCF reaches zero", ""],
+      ],
+    ),
+  );
+  if (!data) throw new Error("ranking was rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  expect(within(tile()).getByRole("img").getAttribute("aria-label")).toContain("not stated");
+});
+
+it("keeps only the first and last axis tick label below the width that fits them all", () => {
+  const data = breakPointView(
+    entry(
+      "First-break ranking",
+      ["Break point", "Required EBITDA decline"],
+      [
+        ["Cash flow reaches zero", "32%"],
+        ["Cover below one", "15%"],
+      ],
+    ),
+  );
+  if (!data) throw new Error("ranking was rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  const ticks = [...within(tile()).getByRole("img").querySelectorAll("[data-axis-tick]")];
+  expect(ticks.length).toBeGreaterThan(2);
+  expect(ticks[0]?.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+  expect(ticks.at(-1)?.className).not.toMatch(/(^|\s)hidden(\s|$)/);
+  for (const middle of ticks.slice(1, -1)) {
+    expect(middle.className).toMatch(/(^|\s)hidden(\s|$)/);
+    expect(middle.className).toContain("@2xl:block");
+  }
 });

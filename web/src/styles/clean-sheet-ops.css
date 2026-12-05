@@ -55,7 +55,7 @@
   }
 
   .cs-ops-pill {
-    @apply inline-flex items-center gap-1.5 rounded-[var(--cs-radius-pill)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--cs-ink-secondary)];
+    @apply inline-flex items-center gap-1.5 rounded-[var(--cs-radius-pill)] border border-[var(--cs-border)] bg-[var(--cs-surface-muted)] px-2.5 py-0.5 text-[13px] font-medium text-[var(--color-text-small-strong)];
   }
 
   .cs-ops-pill-accent {

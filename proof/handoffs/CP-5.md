@@ -82,6 +82,21 @@ Nothing supplied contradicts the view; a USD 1,250 million refinancing would.
 | --- | --- |
 | Observed | Not supplied: nothing to report |
 
+### Clearance verdict
+
+| Item | Value |
+| --- | --- |
+| Status | Restricted |
+| Scope | Synthetic review only |
+| Not evaluated | None |
+
+### Gaps register
+
+| Gap | Why it matters | Affected modules | Severity | Action |
+| --- | --- | --- | --- | --- |
+| Hedge terms are summarised | Rate exposure may be misstated | Rates, FX & hedging | Minor | Obtain the hedge confirmations |
+| Acquisition financing terms are absent | Debt capacity cannot be confirmed | Legal & covenants | Material | Obtain the financing agreement |
+
 ## Calculations
 
 | Item | Value |

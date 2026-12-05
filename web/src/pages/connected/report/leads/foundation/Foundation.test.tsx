@@ -13,6 +13,7 @@ import {
   leadProps,
   relativeValueCp1Entry,
 } from "../fixtures/load";
+import { sourceControls, sourcesText } from "../fixtures/sourceNote";
 import { addRow, dropTable, edited, mixedPeriodsCp1, threePeriodCp1 } from "../fixtures/mutations";
 import { section, table } from "../../overview/rows.fixture";
 import { FoundationLead } from "./Foundation";
@@ -44,15 +45,10 @@ describe("the composition", () => {
     expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "12"]);
   });
 
-  it("adds the periods tile beside the wall only for three periods (or another kind, or a gap)", () => {
-    render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    expect(regions().slice(-2)).toEqual(["Debt maturities", "Periods"]);
-    expect(spans()).toEqual(["12", "12", "7", "5", "6", "6", "6", "6", "6", "6"]);
-  });
-
   it("keeps every tile as tall as its content, never stretched to the tile beside it", () => {
     render(<FoundationLead {...leadProps(threePeriodCp1())} />);
-    for (const name of ["Interest cover", "Debt stack", "Debt maturities", "Periods"]) {
+    expect(spans().at(-1)).toBe("12");
+    for (const name of ["Interest cover", "Debt stack", "Debt maturities"]) {
       const tile = screen.getByRole("region", { name });
       const wrapper = tile.parentElement?.className ?? "";
       expect(wrapper, name).toMatch(/\bcontents\b/);
@@ -64,7 +60,14 @@ describe("the composition", () => {
     render(<FoundationLead {...leadProps(cp1Entry())} />);
     for (const name of ["Interest cover", "Debt stack", "EBITDA bridge"]) {
       const tile = screen.getByRole("region", { name });
-      expect(within(tile).getAllByRole("link", { name: /Source for/ }), name).toHaveLength(1);
+      expect(sourceControls(tile), name).toHaveLength(1);
+    }
+    // G-8: a tile whose handoff carries notes has the "Sources" button, not an evidence link.
+    for (const name of ["Interest cover", "Debt stack"]) {
+      const tile = screen.getByRole("region", { name });
+      expect(sourceControls(tile)[0], name).toBe(
+        within(tile).getByRole("button", { name: /^Sources ·/ }),
+      );
     }
   });
 
@@ -195,7 +198,7 @@ describe("every published chart of Financial foundation is drawn by the lead", (
       expect(descriptorTitles(entry)).toEqual(expected);
       render(<FoundationLead {...leadProps(entry)} />);
       // Nothing is left to the stated-rows fallback: every chart is in one of the lead's own tiles.
-      expect(regions()).toHaveLength(name === "three-period mutation" ? 10 : 9);
+      expect(regions()).toHaveLength(9);
       for (const title of expected) {
         const drawn = DRAWN_BY[title];
         expect(drawn, title).toBeDefined();
@@ -255,14 +258,14 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     const leverage = tile.querySelector("[data-leverage]") as HTMLElement;
     expect(
       [...leverage.querySelectorAll("[data-part=period]")].map((node) => node.textContent),
-    ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
+    ).toEqual(["FY23", "FY24", "PF FY24"]);
     expect(leverage.querySelector("svg")?.getAttribute("aria-label")).toBe(
-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
-        "FY2024 pro forma 7.10x, +0.26x, worse (FY2023 → FY2024).",
+      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, " +
+        // G-7: the badge's sentence replaces "+0.26x, worse".
+        "PF FY24 7.10x, rose 0.26x year on year, worse (FY23 → FY24).",
     );
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
     expect(said(tile)).not.toMatch(/time order|This page could not read total debt/);
   });
 
@@ -270,9 +273,7 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     render(<FoundationLead {...leadProps(proFormaLeverage())} />);
     const tile = screen.getByRole("region", { name: "Net debt" });
     const strip = tile.querySelector("svg[data-strip]");
-    expect(strip?.getAttribute("aria-label")).toContain(
-      "FY2023 5.17x, FY2024 4.88x, FY2024 pro forma 6.02x",
-    );
+    expect(strip?.getAttribute("aria-label")).toContain("FY23 5.17x, FY24 4.88x, PF FY24 6.02x");
     expect(tile.querySelectorAll("[data-join]")).toHaveLength(2);
     expect(said(tile)).not.toMatch(/not stated|better|worse|time order/);
   });
@@ -287,24 +288,20 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
       ),
     ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
     const bars = tile.querySelector("svg[role='img']")?.getAttribute("aria-label") ?? "";
-    expect(bars).toMatch(/FY2023[^;]*16,278/);
-    expect(bars).toMatch(/FY2024[^;]*18,619/);
-    expect(bars).toMatch(/FY2024 pro forma[^;]*22,967/);
+    expect(bars).toMatch(/FY23[^;]*16,278/);
+    expect(bars).toMatch(/FY24[^;]*18,619/);
+    expect(bars).toMatch(/PF FY24[^;]*22,967/);
     // The legend names the latest reported period as the primary bar, not the pro forma one.
-    expect(tile.textContent).toContain("FY2023, FY2024 pro forma net debtFY2024 net debt");
+    expect(tile.textContent).toContain("FY23, PF FY24 net debtFY24 net debt");
     expect(said(tile)).not.toMatch(/better|worse|time order/);
     // The earnings tile draws its gross debt in all three periods as written; the change is the
     // reported pair's: 24,880 − 19,750 = 5,130.
     const earnings = screen.getByRole("region", { name: "Earnings and debt" });
-    expect(said(earnings)).toMatch(/Gross debt[^;]*FY2024 pro forma 24,880/);
-    expect(said(earnings)).toMatch(/Gross debt[^;]*\+5,130 up, worse \(FY2023 → FY2024\)/);
-  });
-
-  it("the periods tile lists the pro forma period apart and says nothing of the order", () => {
-    render(<FoundationLead {...leadProps(proFormaLeverage())} />);
-    const tile = screen.getByRole("region", { name: "Periods" });
-    expect(tile.textContent).toContain("Figures show FY2023, FY2024 and FY2024 pro forma.");
-    expect(tile.textContent).not.toMatch(/time order|because Periods/);
+    expect(said(earnings)).toMatch(/Gross debt[^;]*PF FY24 24,880/);
+    // G-7: the badge sentence (growth of 19,750 → 24,880) replaces "+5,130 up, worse".
+    expect(said(earnings)).toMatch(
+      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY23 → FY24\)/,
+    );
   });
 
   it("a leverage row for a period that cannot be placed: drawn last, no line to it, named once per tile", () => {
@@ -315,26 +312,25 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
       within(within(leverage).getByRole("list"))
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["FY20236.27x", "FY20246.53x", "Current7.10x"]);
+    ).toEqual(["FY236.27x", "FY246.53x", "Current7.10x"]);
     // The change is the reported pair's (6.53 − 6.27), printed beside the written figures.
-    expect(tile.querySelector("[data-change]")?.textContent).toBe(
-      "+0.26x · worse · FY2023 → FY2024",
-    );
+    // G-7: the badge, then the pair it compares.
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
     // Each measure's line joins FY2023 and FY2024 only: nothing runs to "Current".
     expect(
       [...tile.querySelectorAll("[data-panel] [data-segment]")].map((line) =>
         line.getAttribute("data-segment"),
       ),
     ).toEqual(["Revenue", "EBITDA (Reported)", "Adjusted EBITDA", "Gross debt"]);
-    expect(count(tile.textContent, UNPLACED)).toBe(1);
+    // G-8: the note is read from the tile's source control, once.
+    expect(count(sourcesText(tile), UNPLACED)).toBe(1);
     const net = screen.getByRole("region", { name: "Net debt" });
     expect(net.querySelector("svg[data-strip]")?.getAttribute("aria-label")).toContain(
-      "FY2023 5.17x, FY2024 4.88x, Current 6.02x",
+      "FY23 5.17x, FY24 4.88x, Current 6.02x",
     );
     // FY2023 and FY2024 are joined; "Current" is not joined to them.
     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);
-    expect(count(net.textContent, UNPLACED)).toBe(1);
-    expect(count(screen.getByRole("region", { name: "Periods" }).textContent, UNPLACED)).toBe(1);
+    expect(count(sourcesText(net), UNPLACED)).toBe(1);
   });
 
   it("no text or aria-label of the lead has a doubled full stop, on any fixture or mutation", () => {

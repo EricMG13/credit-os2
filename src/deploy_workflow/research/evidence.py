@@ -183,74 +183,10 @@ def write_fetches(path: Path, records: Sequence[FetchRecord]) -> bytes:
     return data
 
 
-def _text_or_none(value: object) -> bool:
-    return value is None or isinstance(value, str)
-
-
-def _int_or_none(value: object) -> bool:
-    return value is None or (isinstance(value, int) and not isinstance(value, bool))
-
-
-def _valid_fetch(entry: object) -> bool:
-    if not isinstance(entry, dict) or set(entry) != set(_FETCH_KEYS):
-        return False
-    hops = entry["hops"]
-    return (
-        isinstance(entry["url"], str)
-        and isinstance(hops, int)
-        and not isinstance(hops, bool)
-        and _int_or_none(entry["status"])
-        and _int_or_none(entry["bytes"])
-        and all(
-            _text_or_none(entry[k])
-            for k in ("resolved_ip", "sha256", "published_located", "published_source")
-        )
-        and _text_or_none(entry["item_id"])
-        and _text_or_none(entry["reason"])
-    )
-
-
-def _consistent_fetches(entries: Sequence[dict[str, Any]]) -> bool:
-    """D5's record invariants, as ``read_evidence`` holds its own: an accepted record (``item_id``)
-    or a refused one (``reason``), never both or neither; accepted ids unique; no negative hops; an
-    accepted record keeps the hash of what it retained."""
-    accepted = [entry["item_id"] for entry in entries if entry["item_id"] is not None]
-    return len(set(accepted)) == len(accepted) and all(
-        (entry["item_id"] is None) != (entry["reason"] is None)
-        and entry["hops"] >= 0
-        and (entry["item_id"] is None or isinstance(entry["sha256"], str))
-        for entry in entries
-    )
-
-
-def read_fetches(path: Path) -> tuple[FetchRecord, ...]:
-    """The records of ``fetches.json``; any other shape raises ``EvidenceRecordInvalid``."""
-    try:
-        entries = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as error:
-        raise EvidenceRecordInvalid(f"{path.name} cannot be read") from error
-    if (
-        not isinstance(entries, list)
-        or not all(_valid_fetch(entry) for entry in entries)
-        or not _consistent_fetches(entries)
-    ):
-        raise EvidenceRecordInvalid(f"{path.name} is not a list of fetch records")
-    return tuple(FetchRecord(**entry) for entry in entries)
-
-
 def write_manifest_sha(path: Path, digest: str) -> None:
     """Record a sha256 at staging: the research manifest's (``research/manifest.sha256``) and the
     web-pause ruling's (``research/ruling.sha256``), each one hex digest and a newline."""
     path.write_text(digest + "\n", encoding="ascii")
-
-
-def read_manifest_sha(path: Path) -> str:
-    """The digest ``write_manifest_sha`` recorded, in ``manifest.sha256`` or ``ruling.sha256``;
-    a file that cannot be read is ``EvidenceRecordInvalid``."""
-    try:
-        return path.read_text(encoding="ascii").strip()
-    except (OSError, ValueError) as error:
-        raise EvidenceRecordInvalid(f"{path.name} cannot be read") from error
 
 
 def research_retrieved(execution_directory: Path, source_ids: Iterable[str]) -> dict[str, str]:

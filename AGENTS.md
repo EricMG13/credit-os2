@@ -37,8 +37,9 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   narrative sentences. The issuer library draws them only on its Evidence page and trace drawer
   (source references, file names, hashes, ids, registers, gap ledgers, run codes); every other page shows
   findings and one trace control per paragraph, row or figure, and text written for another module is
-  drawn nowhere. The exception is the Deliverables page, which is tiles only (a file download, or
-  a purpose report opened in the print dialog) and shows no contents of the files.
+  drawn nowhere. The exception is the Deliverables page, which is tiles (a file download, or a
+  purpose report opened in the print dialog) and the Thesis composer: the analyst's own thesis
+  text and a preview of the Credit Snapshot filled from the run; other files' contents are not shown. The Thesis export is the Credit Snapshot workbook, not a second workbook.
 - Analytical modules own analysis and inter-module Markdown communication.
   Markdown handoffs are intermediate artifacts, not completion of the user task.
 - CP-8 runs last when the issuer has eligible completed history. D-01/R2 admits earlier listed
@@ -70,15 +71,14 @@ plans, staff roles, pauses and approval records are evidence, not inherited auth
   the unit. A third exception (`docs/rulings/2026-11-30-redo-review.md`): outside Evidence and
   the trace drawer, delivery may draw a period in compact notation and round a figure for
   display, the written value kept in the trace drawer; a module page has a fixed layout whatever
-  the shape of its handoff; Coverage may also read the admin's market file, group periods by the
-  calendar quarter they end in, and draw a composite rating and one fitted line, each labelled
-  computed; and Legal & covenants may mark Financial foundation's reported leverage against its
-  tests, labelled as not the tested ratio. A fourth exception: the Credit Snapshot Model sheet's
-  ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6).
+  the shape of its handoff; Coverage may also read the desk's RV book workbook as saved, map its
+  sector tabs to BICS by an admin-edited table, and record OpenFIGI flags without changing any
+  identifier, group periods by the calendar quarter they end in, and draw a composite rating
+  and one fitted line, each labelled computed; and Legal & covenants may mark Financial foundation's reported leverage against its tests, labelled as not the tested ratio. A fourth exception (`docs/rulings/2026-11-11-reader-and-issuer-report.md`, D203 and D230): CP-2G's forecast inputs section is searched on Evidence and drawn raw there when the address targets it, its lines can open in the trace drawer, and the Forecast views draw the recorded assumptions parsed from it. A fifth (the same file, D216): in handoff tables as the issuer library draws them outside Evidence and the trace drawer, a Bloomberg code closing a name is left off, and names that share a base are numbered after the name. A sixth exception (`docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`): on Coverage only, delivery may read all physical `Financial foundation` statement and calculation rows (`T4.4`, `T4.5`, `T4.6`, `T4.9`), qualified multi-row collections, non-withheld published forecasts, `recommendation.py` proposals labelled `proposed`, written `Portfolio decision` / `Validation & review` posture and clearance, published `Run changes` summaries, `reference_portfolios.Store` holdings and 4-state mandate limits, Bloomberg `Industry`/`Sector` classifications, the standardized 2-tab (`Universe` + `Index Statistics`) and legacy peer-layout RV Book sheets, and Admin-controlled daily deduplicated RV Book snapshot history in `_engine/market.sqlite`, and may compute the explicitly enumerated deterministic statement ratios, indexed/`% change` overlays, weighted and scorecard subfactor averages (`n >= 3`), dated 24M liquidity coverage, `Bid–Ask` spreads, `D-13`-matched peer-issuer spread/yield differentials, and stored-history market deltas and rating transitions — each visibly labelled `computed` with paginated exact operands in the trace drawer. A seventh exception: the Credit Snapshot Model sheet's ruled arithmetic (`docs/rulings/2026-12-03-credit-snapshot-redesign.md`, CS-R6).
 - Completion requires the issuer library's Overview, Changes, Modules, Forecast and Evidence
   pages for the run populated from its actual module handoffs and checked against
   them, not just successful handoff generation. Once the Deliverables page is built,
-  completion also requires that page (tiles only, no contents shown), not any workbook export. The HTML Model, charts and calculation
+  completion also requires that page (tiles and the Thesis composer; no other file's contents shown), not any workbook export. The HTML Model, charts and calculation
   JSON are parts of that issuer report; the separately delivered HTML report is retired.
   CP-OS owns this end-to-end completion condition, including delivery.
 - A presentation change needs a fidelity check, recorded in VERIFICATION.md with its scope.
@@ -128,7 +128,7 @@ Follow the [development coordinator specification](docs/superpowers/specs/2026-1
 Before dispatching writers, present the exact spec and plan for approval together with the delivery
 slices, ceiling, permitted model routes and owner merge authority. Apply these rules to ongoing
 approved work at its next decision or verification boundary. Preserve its existing scope and
-authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits.
+authorization. Keep one coordinator and use the existing answer keys, reviewers and fix limits. The card's `xloop: yes/no` line (unanswered = no) runs xloop as a coordinator stage: cross-vendor plan review in place of `/advisor`, then a code inspection before the integrated review ([spec](docs/superpowers/specs/2026-11-27-dev-coordinator.md#xloop-stage)).
 
 Use stable decision IDs in milestone updates. Show owner decisions first, reversible choices
 already applied second and verified progress third. Accept explanations and redirects by ID.

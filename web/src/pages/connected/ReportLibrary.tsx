@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,7 +12,6 @@ import {
 } from "react";
 import { Callout } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
-import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
@@ -36,6 +36,7 @@ import {
 import { ReportEvidence } from "./report/Evidence";
 import { getRun, moduleName, PATHWAYS, RequestError, type Mode, type ConnectedRun } from "./api";
 import { buildReportView, runMoneyUnit, type ReportView } from "./reportView";
+import { writtenView } from "./drawnNames";
 import { reportDate } from "./issuerEntry";
 import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
@@ -50,7 +51,6 @@ import { CallRow } from "./report/overview/CallRow";
 import { DatesRow } from "./report/overview/DatesRow";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
-import { LimitsRow } from "./report/overview/LimitsRow";
 import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
@@ -98,7 +98,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   })),
   {
     id: "report-history",
-    label: "Runs",
+    label: "Run history",
     href: "#history",
     group: "Destinations" as const,
     keywords: "history earlier runs",
@@ -199,10 +199,8 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
     const back = left.current.get(id);
     const section =
       {
-        "#overview/limitations": "overview-limitations",
         "#overview/dates": "overview-dates",
         "#forecast": "forecast-report-nav",
-        "#forecast/run-charts": "forecast-run-charts",
       }[hash] ?? (namesRecords(hash) ? ANCHOR.records : undefined);
     const target = section && document.getElementById(section);
     if (target && back === undefined) {
@@ -221,22 +219,11 @@ function useReportPlace(root: RefObject<HTMLElement | null>, hash: string, ready
   }, [hash, ready, root]);
 }
 
-/** The report's sections as one segmented control; the current section carries the accent tint and a dot. */
-function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
-  const segments = tabs.map(([key, title]) => ({
-    key,
-    href: tabHref(key),
-    accessibleLabel: key === "modules" ? `Modules ${String(modules)}` : undefined,
-    label:
-      key === "modules" ? (
-        <>
-          {title}
-          <span className="cs-num font-mono text-caption font-normal tabular-nums">{modules}</span>
-        </>
-      ) : (
-        title
-      ),
-  }));
+const TAB =
+  "inline-flex h-10 max-[480px]:min-h-11 items-center border-b-2 px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition-colors duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
+
+/** The report's sections as underlined page tabs; the current one carries the action underline. */
+function ReportNav({ tab }: { tab: Tab }) {
   return (
     // Opening Forecast moves focus to the section control, so the wrapper takes the target id.
     <div
@@ -244,12 +231,23 @@ function ReportNav({ tab, modules }: { tab: Tab; modules: number }) {
       tabIndex={tab === "forecast" ? -1 : undefined}
       className="max-w-full outline-none"
     >
-      <Segmented
-        label="Report sections"
-        segments={segments}
-        current={tab}
-        className="cs-report-nav"
-      />
+      <nav aria-label="Report sections" className="flex flex-wrap border-b border-border-hairline">
+        {tabs.map(([key, title]) => (
+          <a
+            key={key}
+            href={tabHref(key)}
+            aria-current={key === tab ? "page" : undefined}
+            className={cx(
+              TAB,
+              key === tab
+                ? "border-pastel-blue-ink text-text-primary"
+                : "border-transparent text-text-secondary hover:text-text-primary",
+            )}
+          >
+            {title}
+          </a>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -281,7 +279,6 @@ function Overview({
         <StructureRow {...props} />
         <StressRow {...props} />
         <DatesRow {...props} />
-        <LimitsRow {...props} />
       </Bento>
     </section>
   );
@@ -347,6 +344,9 @@ const ReportPage = memo(function ReportPage({
       ?.focus();
   }, [tab]);
   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
+  // this report stays open (E-RP-03).
+  const [hideSignatures, setHideSignatures] = useState(false);
   const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
@@ -376,7 +376,14 @@ const ReportPage = memo(function ReportPage({
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
           {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
-          {tab === "calendar" && calendar && <Calendar calendar={calendar} asOf={run.asOf} />}
+          {tab === "calendar" && calendar && (
+            <Calendar
+              calendar={calendar}
+              asOf={run.asOf}
+              initialHidden={hideSignatures}
+              onHiddenChange={setHideSignatures}
+            />
+          )}
           {tab === "changes" && (
             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
           )}
@@ -401,8 +408,8 @@ const ReportPage = memo(function ReportPage({
             <ReportEvidence
               snapshot={snapshot}
               run={run}
-              entries={view.entries}
-              view={view}
+              entries={writtenView(view).entries}
+              view={writtenView(view)}
               models={view.models}
               target={parts.join("/")}
               mode={mode}
@@ -465,7 +472,7 @@ function Deliverables({
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
                 Credit Snapshot
               </span>
-              <span className="text-small font-semibold text-action">
+              <span className="text-small font-semibold text-pastel-blue-ink">
                 Download Excel workbook · XLSX
               </span>
             </a>
@@ -484,7 +491,9 @@ function Deliverables({
               <span className="font-display text-h4 font-semibold text-text-primary group-hover:text-text-link">
                 {name}
               </span>
-              <span className="text-small font-semibold text-action">Open print dialog</span>
+              <span className="text-small font-semibold text-pastel-blue-ink">
+                Open print dialog
+              </span>
             </button>
           </li>
         ))}
@@ -496,7 +505,7 @@ function Deliverables({
 /** A quiet fact chip; a long fact wraps inside it rather than widening the page. */
 const CHIP =
   "cs-num flex min-h-6 max-w-full flex-wrap items-center gap-x-1 rounded-ds-full border px-2.5 py-0.5 text-caption wrap-anywhere";
-const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-secondary";
+const QUIET = "cs-report-chip border-border-hairline bg-surface-card text-text-small-strong";
 const TEST = "border-action-subtle-hover bg-surface-selected font-medium text-text-link";
 const HOST = "border-warning-edge bg-warning-fill font-medium text-warning-text";
 const HOST_LABEL = "Host session · no independent QA";
@@ -696,7 +705,7 @@ function ReportHeader({
         {tab !== "deliverables" && <DifferingRating differing={differing} />}
       </div>
       <div className="cs-report-sections">
-        <ReportNav tab={tab} modules={view.modules.length} />
+        <ReportNav tab={tab} />
       </div>
       {utilities && <div className="cs-report-utilities">{utilities}</div>}
     </section>
@@ -722,18 +731,29 @@ type Loaded =
   | { failure: "unreachable" | "failed" }
   | { failure: "unpublished"; run: ConnectedRun | null };
 
+const isNotFound = (failure: unknown) => failure instanceof RequestError && failure.status === 404;
+
+/** A read that failed for a reason other than the service's 404. */
+const readFailure = (failure: unknown): Loaded => ({
+  failure: failure instanceof TypeError ? "unreachable" : "failed",
+});
+
+/** The run record of an address with no report. Only the service's 404 says there is none. */
+async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded> {
+  try {
+    return { failure: "unpublished", run: await getRun(id, signal) };
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    return isNotFound(failure) ? { failure: "unpublished", run: null } : readFailure(failure);
+  }
+}
+
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
   try {
     return { snapshot: await getSnapshot(signal, id) };
   } catch (failure) {
     if (signal.aborted) throw failure;
-    if (failure instanceof TypeError) return { failure: "unreachable" };
-    if (!(failure instanceof RequestError) || failure.status !== 404) return { failure: "failed" };
-    const run = await getRun(id, signal).catch((reason: unknown) => {
-      if (signal.aborted) throw reason;
-      return null;
-    });
-    return { failure: "unpublished", run };
+    return isNotFound(failure) ? loadUnpublished(signal, id) : readFailure(failure);
   }
 }
 
@@ -956,13 +976,18 @@ function unpublishedIssuer(loaded: Loaded | undefined) {
   return null;
 }
 
-function useReportTitle(issuer: string | null, page: string) {
+export function useReportTitle(issuer: string | null, page: string) {
   useEffect(() => {
     document.title = [page, issuer, "Credit OS"].filter(Boolean).join(" — ");
-    return () => {
-      document.title = "Credit OS";
-    };
   }, [issuer, page]);
+  // The reset runs in a layout cleanup, before the next page's title write (the shell's layout
+  // effect or another report page's passive write), so it never overwrites it.
+  useLayoutEffect(
+    () => () => {
+      document.title = "Credit OS";
+    },
+    [issuer, page],
+  );
 }
 
 type ReportExports = ReturnType<typeof reportExports>;
@@ -1036,6 +1061,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
       />
       {value && found && (
         <ReportPage
+          key={found[0]}
           snapshot={value}
           run={found[1]}
           routeKey={found[0]}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Collection, Iterable, Iterator
 from datetime import date
@@ -34,8 +35,6 @@ NUMBERS = (
 )
 ITEM = re.compile(r"(\d+)(?:\s*[-–]\s*(\d+))?")
 MAX_PAGE_DIGITS = 9  # a longer number is no page (and int() refuses thousands of digits)
-# A capitalised word and a comma right before a bare page: a source key the inventory does not hold.
-UNKNOWN_KEY = re.compile(r"\b[A-Z]\w*\s*,\s*$")
 # A web source of the research module is keyed ``web-`` and hex digits; no inventory lists it.
 WEB_KEY = r"web-[0-9a-f]{6,}"
 SOURCE_ID_HEADERS = ("source_id", "source id", "source key")
@@ -49,6 +48,7 @@ PERIOD_HEADER = re.compile(r"\b(?:period|year|date)s?\b", re.IGNORECASE)
 SENTENCE_END = re.compile(r"[.;]\s")
 CLAIM_HEADERS = ("finding", "bottom line")
 BASIS = "Basis: "
+_LOG = logging.getLogger(__name__)
 _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
 BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
@@ -344,6 +344,23 @@ def basis_locators(
     return result
 
 
+def _after_unknown_key(text: str, end: int) -> bool:
+    """A capitalised word and a comma right before ``end``: a source key the inventory does not
+    hold. The linear form of ``\\b[A-Z]\\w*\\s*,\\s*$`` searched in ``text[:end]``."""
+    j = end
+    while j and text[j - 1].isspace():
+        j -= 1
+    if not j or text[j - 1] != ",":
+        return False
+    j -= 1
+    while j and text[j - 1].isspace():
+        j -= 1
+    i = j
+    while i and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        i -= 1
+    return i < j and "A" <= text[i] <= "Z"
+
+
 def scan(
     text: str,
     index: KeyIndex | None = None,
@@ -376,7 +393,7 @@ def scan(
         last_key = written or last_key
         previous = m.end()
         # A bare page after an unknown capitalised key ("X, page:3") is a gap, not the last key's.
-        stray = written is None and UNKNOWN_KEY.search(text, 0, begin)
+        stray = written is None and _after_unknown_key(text, begin)
         key = written or (None if stray else last_key or row_key)
         found.extend((begin, loc) for loc in page_locators(m, key))
     if (at := text.find(NOT_SUPPLIED)) >= 0:
@@ -483,7 +500,7 @@ def read_pages(raw: bytes) -> tuple[dict[int, str], str | None]:
             if line.strip():
                 record = json.loads(line)
                 pages[int(record["page"])] = str(record["text"])
-    except (ValueError, KeyError, TypeError, OverflowError) as error:
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
         return {}, f"source text unreadable: {type(error).__name__}: {error}"
     return pages, None
 
@@ -528,7 +545,10 @@ def number_pattern(quote: str) -> str:
 def quote_span(quote: str, text: str) -> tuple[int, int] | None:
     """Where ``quote`` occurs in ``text``; a number matches as ``number_pattern`` says."""
     if NUMBER.fullmatch(quote.strip()):
-        found = re.search(rf"(?<!\d)(?<!\d,){number_pattern(quote)}(?!\d)(?!\.\d)", text)
+        found = re.search(
+            rf"(?<!\d)(?<!\d,)(?<!\d\.){number_pattern(quote)}(?!\d)(?!\.\d)(?!,\d{{3}}(?!\d))",
+            text,
+        )
     else:
         # A run of whitespace in the quote is any run of whitespace on the page (line breaks).
         found = re.search(r"\s+".join(map(re.escape, re.split(r"\s+", quote))), text)
@@ -586,12 +606,23 @@ def chip(loc: Locator, line: int, **fields: Any) -> dict[str, Any]:
 
 def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
     """(bytes, their sha256, None) of a source-text file, or (None, None, why it was not read)."""
+    # Imported here: library_index imports this module at load.
+    from deploy_workflow import library_index
+    from deploy_workflow.credit_os.source import UnreadableFile, describe, regular_chunks
+    from deploy_workflow.credit_os.store import linked
+
     try:
-        raw = path.read_bytes()
+        if linked(path.parent):  # A linked folder resolves every name outside the run.
+            raise UnreadableFile("a link")
+        raw = b"".join(regular_chunks(path, follow=False, limit=library_index.MAX_FILE_BYTES))
     except FileNotFoundError:
         return None, None, "source text file not found"
+    except UnreadableFile as error:
+        return None, None, f"source text unreadable: {error}"
     except OSError as error:
-        return None, None, f"source text unreadable: {type(error).__name__}: {error}"
+        # The reason is published: the kind only. The path and the system's words go to the log.
+        _LOG.warning("source text %s unreadable: %s", path, error)
+        return None, None, f"source text unreadable: {describe(error)}"
     return raw, hashlib.sha256(raw).hexdigest(), None
 
 
@@ -712,7 +743,7 @@ def row_source(row: Row, pages: Pages) -> Resolved | None:
     return pages.index.lookup(row.cells[0].strip())
 
 
-def upstream_chips(row: Row, module: str) -> list[dict[str, Any]]:
+def upstream_chips(row: Row) -> list[dict[str, Any]]:
     """What a claim row cites when it names only upstream modules ("Financial foundation (CP-1)"):
     one chip per module, labelled by the module's name as the row writes it."""
     result = []
@@ -753,7 +784,7 @@ def chips_for_cells(row: Row, module: str, pages: Pages) -> list[dict[str, Any]]
                 result.append(other_chip(loc, row.line, module, bool(pages.inv)))
     result = drop_not_supplied(result)
     if row.claim and not result:
-        result = upstream_chips(row, module)
+        result = upstream_chips(row)
     if row.claim and not result:
         result.append(
             chip(

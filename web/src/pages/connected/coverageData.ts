@@ -1,4 +1,5 @@
 import { requestAhead } from "./ahead";
+import { asSentence } from "./useResource";
 import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
 
 /**
@@ -23,7 +24,7 @@ type TypedState = {
   unknownFields?: number;
 };
 /** The Library's run state word for a published run, computed by the server (R17-18). */
-type RunState = "Delivered" | "Partial" | "Test preview";
+type RunState = "Delivered" | "Partial" | "Unverified" | "Test preview";
 export type CoverageRun = {
   key: string;
   folder: string;
@@ -109,6 +110,36 @@ type PeriodGroups = {
 };
 /** A market value as the file wrote it; `unit` is the measure's written unit (R15-17). */
 type MarketValue = { text?: string; missing?: boolean; unit?: string };
+/** One RV-book cell as sent: a value, or missing with the token the book held (if any). */
+type RvToken =
+  { text: string; kind: "text" | "number" | "date" } | { missing: true; token?: string };
+/** One issuer's sector as the RV book gives it; "Unclassified" is `l1` with `source` "none". */
+type SectorEntry = {
+  l1: string;
+  l2: string | null;
+  l3: string | null;
+  subGroup: string | null;
+  source: "bics" | "tab mapping" | "none";
+  reason: string | null;
+  /** The one tab the issuer's rows are on; null for no rows, two tabs, or differing sectors. */
+  tab: string | null;
+};
+/** One tab holding rows; `headers` maps the canonical heading to the heading as written. */
+type MarketTab = {
+  tab: string;
+  readAt: string | null;
+  stale: boolean;
+  headers: Record<string, string>;
+  sector: { l1: string; l2: string } | null;
+};
+type RvBlockWire = {
+  tab: string;
+  line: number;
+  columns: readonly string[];
+  headers: Record<string, string>;
+  missing: readonly string[];
+  rows: readonly Record<string, RvToken>[];
+};
 type MarketInstrument = {
   issuer: string;
   line: number;
@@ -116,7 +147,8 @@ type MarketInstrument = {
   seniority: string;
   /** `1L`, `2L`, `secured`, `unsecured`, else the written text (R15-26). */
   seniorityGroup?: string;
-  currency: string;
+  /** Null where the RV book states none (3.10); never an empty string from the desk. */
+  currency: string | null;
   maturity: { text: string | null; reason?: string };
   tenor: string | null;
   ratings: readonly { agency: string; rating: string; date: string | null; watch?: string }[];
@@ -129,6 +161,12 @@ type MarketInstrument = {
   yield: MarketValue;
   dm: MarketValue;
   spread: MarketValue;
+  /** The RV book tab the row is on. */
+  tab: string;
+  /** Every cell of the row, by canonical heading. */
+  rv: Record<string, RvToken>;
+  /** The stored OpenFIGI result; null when the FIGI was not checked. */
+  figi: { flags: readonly string[]; failure: string | null } | null;
 };
 type IssuerRating = {
   composite: string;
@@ -144,9 +182,18 @@ type IssuerRating = {
 type Market = {
   readAt: string | null;
   stale: boolean;
+  /** Why the latest read failed, path-free; null before a read, after a good one, or when stale by age. */
+  lastError: string | null;
   bands: Record<string, readonly number[]>;
   instruments: readonly MarketInstrument[];
   issuers: Record<string, IssuerRating>;
+  /** One entry per issuer key. */
+  sectors: Record<string, SectorEntry>;
+  /** The issuer keys the book gave at least one row. */
+  matched: readonly string[];
+  tabs: readonly MarketTab[];
+  sectorAverages: readonly (RvBlockWire & { sector: { l1: string; l2: string } | null })[];
+  indexStatistics: readonly RvBlockWire[];
 };
 type PeerEntry = {
   issuer: string;
@@ -195,7 +242,16 @@ export const COVERAGE_ADDRESS = "/connected/coverage";
 
 export async function getCoverage(signal: AbortSignal): Promise<Coverage | null> {
   const response = await requestAhead(COVERAGE_ADDRESS, signal);
-  if (!response.ok) throw new Error("Coverage could not be loaded.");
+  if (!response.ok) {
+    // The service's own sentence when the reply carries one; the title already says what failed.
+    const body: unknown = await response.json().catch(() => null);
+    const said = (body as { error?: unknown } | null)?.error;
+    throw new Error(
+      typeof said === "string" && said.trim()
+        ? asSentence(said)
+        : `The service could not complete this request (${String(response.status)}).`,
+    );
+  }
   return (await response.json()) as Coverage | null;
 }
 

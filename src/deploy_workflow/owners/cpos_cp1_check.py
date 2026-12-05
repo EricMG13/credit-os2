@@ -1145,14 +1145,33 @@ def _adds_up(
     if held is None or any(f is None for f in figures):
         return None
     values = [f for f in figures if f is not None]
+    shown = ", ".join(f"{label} {found.cell(label, at)}" for label in labels)
+    pers = [found.per(label) for label in labels] + [found.per(total)]
+    if None not in pers and len(set(pers)) > 1:
+        # Rows state different Units: the tie runs in millions, to half a unit of the finest
+        # place among the rows written in millions.
+        converted = _in_millions([*values, held], pers)
+        held_m, added_m = converted[-1], _sum(converted[:-1])
+        allowed = half_unit([v for v, per in zip([*values, held], pers, strict=True) if per == 1])
+        if abs(held_m - added_m) <= allowed:
+            return None
+        return (
+            f"`{found.spec.heading}` {found.periods[at]}: {shown} add to {_fmt(added_m)} in "
+            f"millions, not the {total} {found.cell(total, at)} (difference "
+            f"{_fmt(abs(held_m - added_m))} in millions); {IDENTITY}."
+        )
     added = _sum(values)
     if not beyond_rounding(held, added, values):
         return None
-    shown = ", ".join(f"{label} {found.cell(label, at)}" for label in labels)
     return (
         f"`{found.spec.heading}` {found.periods[at]}: {shown} add to {_fmt(added)}, not the "
         f"{total} {found.cell(total, at)} (difference {_fmt(abs(held - added))}); {IDENTITY}."
     )
+
+
+def _in_millions(figures: list[Decimal], pers: list[int | None]) -> list[Decimal]:
+    """Each figure in millions: a row in thousands is divided by 1,000."""
+    return [v.scaleb(-3) if per == 1000 else v for v, per in zip(figures, pers, strict=True)]
 
 
 def _statement_sums(

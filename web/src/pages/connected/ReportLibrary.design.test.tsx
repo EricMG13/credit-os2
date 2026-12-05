@@ -63,7 +63,23 @@ function librarySnapshot() {
   };
 }
 
-function useSnapshot(snapshot: unknown) {
+/** G-19: Sector L1 is the RV book's, so a reply that filters by sector carries one. */
+const RV = {
+  desk: "configured",
+  issuers: {
+    "north-group": { sectorL1: "Industrials" },
+    "southbridge-2026": { sectorL1: "Retail" },
+    "northbridge-2026": { sectorL1: "Industrials" },
+  },
+};
+
+/** Opens the select menu named `label` and chooses `option` (a React Aria select, not a native one). */
+async function choose(label: string, option: string) {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
+function useSnapshot(snapshot: unknown, rv?: object) {
   vi.stubGlobal(
     "fetch",
     vi.fn((path: string) => {
@@ -79,7 +95,9 @@ function useSnapshot(snapshot: unknown) {
             },
           ]),
         );
-        return Promise.resolve(Response.json({ catalogue: data.catalogue, workspace: { runs } }));
+        return Promise.resolve(
+          Response.json({ catalogue: data.catalogue, workspace: { runs }, ...(rv ? { rv } : {}) }),
+        );
       }
       const url = new URL(path, "http://localhost");
       if (url.pathname !== "/connected/snapshot" || !url.searchParams.get("run"))
@@ -87,6 +105,32 @@ function useSnapshot(snapshot: unknown) {
       return Promise.resolve(Response.json(snapshot));
     }),
   );
+}
+
+/** Northbridge with an older Lite run of the same issuer, as the filter and the Runs list need. */
+function withNorthPrior() {
+  const snapshot = librarySnapshot() as unknown as Snapshot;
+  const north = snapshot.workspace.runs.north;
+  if (!north) throw new Error("Northbridge fixture is missing");
+  north.issuerKey = "north-group";
+  const northPrior = {
+    id: "northbridge-2025",
+    name: "Northbridge",
+    issuer: "Northbridge",
+    title: "Lite credit assessment",
+    date: "2025-10-31",
+    sector: "Retail",
+    period: "FY2025",
+    metrics: {},
+  };
+  snapshot.catalogue.real.push(northPrior);
+  snapshot.workspace.runs.prior = {
+    ...north,
+    folder: northPrior.id,
+    asOf: northPrior.date,
+    pathway: "lite_credit_assessment",
+  };
+  return snapshot;
 }
 
 afterEach(() => {
@@ -97,57 +141,36 @@ afterEach(() => {
 
 describe("connected library and report design", () => {
   it("filters by sector and pathway and keeps filters available to reset an empty result", async () => {
-    const snapshot = librarySnapshot() as unknown as Snapshot;
-    const north = snapshot.workspace.runs.north;
-    if (!north) throw new Error("Northbridge fixture is missing");
-    north.issuerKey = "north-group";
-    const northPrior = {
-      id: "northbridge-2025",
-      name: "Northbridge",
-      issuer: "Northbridge",
-      title: "Lite credit assessment",
-      date: "2025-10-31",
-      sector: "Retail",
-      period: "FY2025",
-      metrics: {},
-    };
-    snapshot.catalogue.real.push(northPrior);
-    snapshot.workspace.runs.prior = {
-      ...north,
-      folder: northPrior.id,
-      asOf: northPrior.date,
-      pathway: "lite_credit_assessment",
-    };
-    useSnapshot(snapshot);
+    const snapshot = withNorthPrior();
+    useSnapshot(snapshot, RV);
     render(<ConnectedApp path="/" mode="synthetic" />);
-    expect(await screen.findByRole("heading", { name: "Northbridge" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Southbridge" })).toBeInTheDocument();
+    const hasRow = (name: string) => screen.queryByRole("rowheader", { name: new RegExp(name) });
+    expect(await screen.findByRole("rowheader", { name: /Northbridge/ })).toBeInTheDocument();
+    expect(hasRow("Southbridge")).toBeInTheDocument();
 
-    const choose = (group: string, name: string) =>
-      fireEvent.change(within(screen.getByRole("group", { name: group })).getByRole("combobox"), {
-        target: { value: name === "All" ? "all" : name },
-      });
-    choose("Sector", "Retail");
-    choose("Pathway", "Lite credit assessment");
     // A pathway filter picks that pathway's run for the issuer: the row opens the Lite run.
-    const northRow = screen.getByRole("heading", { name: "Northbridge" }).closest("li");
+    await choose("Pathway", "Lite credit assessment");
+    expect(hasRow("Southbridge")).toBeInTheDocument();
+    const northRow = screen.getByRole("rowheader", { name: /Northbridge/ }).closest("tr");
     if (!northRow) throw new Error("Expected a row for the selected pathway");
-    expect(
-      within(northRow).getByRole("link", {
-        name: "Open Lite · 31 Oct 2025 — Northbridge, Lite credit assessment, 31 October 2025",
-      }),
-    ).toHaveAttribute("href", "/report/northbridge-2025");
-    choose("Sector", "All");
-    choose("Pathway", "All");
+    expect(within(northRow).getByRole("link", { name: /^Open Northbridge/ })).toHaveAttribute(
+      "href",
+      "/report/northbridge-2025",
+    );
+    expect(within(northRow).getByText(/Lite credit assessment/)).toBeInTheDocument();
+    await choose("Pathway", "All");
 
-    choose("Sector", "Industrials");
-    expect(screen.queryByRole("heading", { name: "Southbridge" })).toBeNull();
-    choose("Pathway", "Lite credit assessment");
+    await choose("Sector L1", "Industrials");
+    expect(hasRow("Southbridge")).toBeNull();
+    await choose("Sector L1", "Retail");
+    await choose("Pathway", "Full credit assessment");
     expect(screen.getByText(/No issuers match these filters/)).toBeInTheDocument();
-    choose("Sector", "All");
-    expect(screen.getByRole("heading", { name: "Southbridge" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(hasRow("Southbridge")).toBeInTheDocument();
+  }, 15_000);
 
-    cleanup();
+  it("draws the report header and the runs list of a library run", async () => {
+    useSnapshot(withNorthPrior());
     window.history.replaceState(null, "", "/report/northbridge-2026");
     render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
     const header = await screen.findByRole("region", { name: "Northbridge" }, { timeout: 5000 });
@@ -159,38 +182,32 @@ describe("connected library and report design", () => {
     render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
     const runs = await screen.findByRole("region", { name: "Runs of Northbridge" });
     expect(within(runs).getAllByText(/As-of dates descend\./)).toHaveLength(1);
-  }, 15_000); // Takes 3-4 s alone; times out at the 5 s default under load.
+  }, 15_000); // The whole reader renders: 3-4 s alone, over the 5 s default under load.
 
-  it("draws the figures the row does not show as one stats strip with the value in mono", async () => {
+  it("draws a leverage figure in the row's Total lev cell in reader notation", async () => {
     const snapshot = librarySnapshot() as unknown as Snapshot;
     const [north] = snapshot.catalogue.real;
     if (!north) throw new Error("Northbridge fixture is missing");
     north.metrics = { leverage: { value: "965", unit: "US$m", period: "2026-06-30" } };
     useSnapshot(snapshot);
     render(<ConnectedApp path="/" mode="synthetic" />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
-    );
-    const value = await screen.findByText("$965m", { selector: "span" });
-    expect(value).toHaveClass("font-mono", "tabular-nums");
-    const strip = value.closest("dl");
-    expect(strip).toHaveAccessibleName("More figures, Northbridge");
-    expect(within(strip as HTMLElement).getByText("Gross leverage, Jun-26")).toBeVisible();
+    // G-19: the "More figures" strip of the opened card is gone; the figure is a cell of the table.
+    const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
+    const value = row.getByText("$965m");
+    expect(value.closest("td")).toHaveClass("tabular-nums");
   });
 
   it("keeps repeated issuer searches usable after other filters change", async () => {
-    useSnapshot(librarySnapshot());
+    useSnapshot(librarySnapshot(), RV);
     render(<ConnectedApp path="/" mode="synthetic" />);
-    await screen.findByRole("heading", { name: "Northbridge" });
-    fireEvent.change(within(screen.getByRole("group", { name: "Sector" })).getByRole("combobox"), {
-      target: { value: "Industrials" },
-    });
-    const search = screen.getByRole("searchbox", { name: "Search issuers" });
+    await screen.findByRole("rowheader", { name: /Northbridge/ });
+    await choose("Sector L1", "Industrials");
+    const search = screen.getByRole("searchbox", { name: "Search the library" });
     fireEvent.change(search, { target: { value: "zz" } });
     fireEvent.change(search, { target: { value: "zz no match" } });
     expect(await screen.findByText(/No issuers match these filters/)).toBeInTheDocument();
     fireEvent.change(search, { target: { value: "North" } });
-    expect(await screen.findByRole("heading", { name: "Northbridge" })).toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: /Northbridge/ })).toBeInTheDocument();
   });
 
   it("switches Changes between cards and a table using the same published values", () => {
@@ -568,44 +585,24 @@ describe("Overview credit view and run limitations", () => {
       /would watch the secured layer|Leverage is high; Liquidity covers/,
     );
 
-    const limits = screen.getByRole("region", { name: "What this run could not do" });
+    // G-8: the limitations are not drawn on the Overview; one link counts the reader's rows.
     const view = buildReportView(snapshot, "north", run);
-    expect(runLimitations(view, run)).toHaveLength(3);
-    // One recorded-limitation line per limitation, once; the blocked module is a well, not a line.
-    const wells = within(limits).getAllByRole("listitem");
-    const lineItems = wells.filter((item) => item.querySelector(":scope > p.reading-copy"));
-    expect(lineItems).toHaveLength(runLimitations(view, run).length);
-    // A module's first limitation is shown; its others are counted behind one named control.
-    const more = [...limits.querySelectorAll("details")];
-    expect(more).toHaveLength(1);
-    expect(more[0]?.querySelector("summary")).toHaveTextContent(/^1 more from /);
-    for (const details of more) details.open = true;
-    expect(within(limits).getByText("Cash is shown under Liquidity only.")).toBeVisible();
-    expect(within(limits).getByText("Lead limitation.")).toBeVisible();
-    expect(
-      within(limits).getByRole("link", { name: "Read this limitation in Evidence" }),
-    ).toBeVisible();
-    for (const line of lineItems)
-      expect(
-        within(line).getByRole("button", { name: /^Show sources for this limitation/ }),
-      ).toBeInTheDocument();
-    expect(within(limits).getByText("Not assessable")).toBeVisible();
-    expect(within(limits).queryByText(/Blocked limitation/)).toBeNull();
-    expect(limits.textContent).not.toMatch(/CP-/);
-    expect(screen.getAllByRole("heading", { name: "What this run could not do" })).toHaveLength(1);
+    const written = runLimitations(view, run);
+    expect(written).toHaveLength(3);
+    expect(screen.queryByRole("region", { name: "What this run could not do" })).toBeNull();
+    expect(screen.queryByText("Lead limitation.")).toBeNull();
+    expect(screen.getByRole("link", { name: /^\d+ limitations?$/ })).toHaveAttribute(
+      "href",
+      "#evidence/missing",
+    );
   });
 
   it("says so when no module recorded a limitation, and omits the list of other modules for a lone lead", async () => {
     const { snapshot } = overviewSnapshot([["CP-2", "Credit is stable.", []]]);
     useSnapshot(snapshot);
     await showOverview();
-    const limits = await screen.findByRole("region", { name: "What this run could not do" });
-    expect(
-      within(limits).getByText(
-        "No limitation is listed on this page for this run. Each module's page shows what it recorded.",
-      ),
-    ).toBeVisible();
-    expect(within(limits).queryByRole("listitem")).toBeNull();
+    // G-8: with no limitation recorded, nothing is drawn (nothing collected is not "0").
+    expect(screen.queryByRole("link", { name: /limitations?$/ })).toBeNull();
     expect(screen.queryByRole("region", { name: "Bottom line by module" })).toBeNull();
     expect(
       within(screen.getByRole("region", { name: "The call" })).getByText("Credit is stable."),
@@ -639,12 +636,11 @@ describe("Overview credit view and run limitations", () => {
     useSnapshot(snapshot);
     await showOverview();
     expect(screen.queryByText("Leverage is high.")).toBeNull();
-    const limits = screen.getByRole("region", { name: "What this run could not do" });
-    expect(within(limits).getByRole("link", { name: "Financial foundation" })).toHaveAttribute(
+    // G-8: an earlier-format summary limitation is one of the reader's rows, counted in the link.
+    expect(screen.getByRole("link", { name: "1 limitation" })).toHaveAttribute(
       "href",
-      "#modules/CP-1",
+      "#evidence/missing",
     );
-    expect(within(limits).getByText("The 2025 accounts are unaudited.")).toBeVisible();
-    expect(limits.textContent).not.toMatch(/No limitation is listed/);
+    expect(screen.queryByText("The 2025 accounts are unaudited.")).toBeNull();
   });
 });

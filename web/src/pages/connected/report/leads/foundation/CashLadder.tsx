@@ -1,6 +1,8 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { WaterfallRow } from "../kit/marks";
 import { unplacedNotes } from "../kit/tables";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { GapChip, Measured, Waterfall } from "../kit/marks";
 import type { LeadProps } from "../types";
 import { cashLadder, figureGap, type CashLadder } from "./foundationData";
@@ -42,9 +44,9 @@ function Ladder({
           width={width}
           label={ladderReading(rows, data, periods)}
           legend={{
-            level: `${periods.current} level`,
+            level: `${periodLabel(periods.current)} level`,
             gap: "Not stated",
-            ...(periods.prior ? { prior: periods.prior } : {}),
+            ...(periods.prior ? { prior: periodLabel(periods.prior) } : {}),
           }}
         />
       )}
@@ -53,10 +55,12 @@ function Ladder({
 }
 
 /**
- * Tile 2: the handoff's own cash ladder, from EBITDA (Adjusted) through cash interest and taxes,
+ * Tile 2: the handoff's own cash ladder, from its first level (Adjusted EBITDA, or Reported EBITDA
+ * in a period that writes no Adjusted EBITDA, named so per period) through cash interest and taxes,
  * cash from operations, capex, free cash flow after capex, distributions and the module's own
  * after-distributions level to acquisitions: each as written, the later of two compared periods
- * as bars, the earlier beneath, stated gaps hatched with their reasons. Any other set of periods
+ * as bars, the earlier beneath (a beneath figure on another basis than its bar's name carries its
+ * own basis word), stated gaps hatched with their reasons. Any other set of periods
  * is a ladder per stated period, in the one period order; a period stated only as gaps is its
  * reason in words.
  */
@@ -65,9 +69,9 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
   const periods = data && ladderPeriods(data);
   if (!data || !periods)
     return (
-      <GapTile span={7} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={7} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "ladder") ?? NO_PERIOD}
-      </GapTile>
+      </CardGapTile>
     );
   const drawn = [periods, ...periods.others.map(alone)].map((each) => ({
     each,
@@ -76,7 +80,7 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
   if (noBar(drawn.map(({ rows }) => rows)))
     // No bar can be placed: no axis, no zero rule, no plot; every row as text and the table view.
     return (
-      <FigureTile
+      <CardFigureTile
         props={lead}
         span={7}
         label={LABEL}
@@ -110,11 +114,11 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
             ),
           )}
         </ul>
-      </FigureTile>
+      </CardFigureTile>
     );
   const breaks = drawn.some(({ rows }) => !allGaps(rows) && levelsBreak(rows));
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={7}
       label={LABEL}
@@ -135,17 +139,19 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
             data-ladder-gap={each.current}
             className="text-caption wrap-anywhere text-gap-text"
           >
-            {`${each.current}: ${gapReasons(rows).join(" ")}`}
+            {`${periodLabel(each.current)}: ${gapReasons(rows).join(" ")}`}
           </p>
         ) : (
           <div key={each.current} data-ladder={each.current} className="flex flex-col gap-1">
             {drawn.length > 1 && (
-              <h4 className="text-caption font-medium text-text-primary">{each.current}</h4>
+              <h4 className="text-caption font-medium text-text-primary">
+                {periodLabel(each.current)}
+              </h4>
             )}
             <Ladder data={data} periods={each} rows={rows} />
           </div>
         ),
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

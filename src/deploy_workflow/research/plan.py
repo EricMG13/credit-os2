@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -14,7 +13,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from deploy_workflow.prose_checks import _physical_lines, _strip_comments
-from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.contracts import ResearchError, write_bytes_atomic
 
 log = logging.getLogger(__name__)
 
@@ -244,19 +243,8 @@ def validate_research_plan(
 
 
 def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.tmp")
     raw = (json.dumps(payload, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    try:
-        with tmp.open("wb") as handle:
-            handle.write(raw)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        if tmp.exists():
-            tmp.unlink()
-        raise
+    write_bytes_atomic(path, raw)
 
 
 def save_research_plan(path: Path, plan: ResearchPlan) -> None:
@@ -376,6 +364,7 @@ def _any_read_id_in_handoff(read_ids: Iterable[str], markdown: str) -> bool:
 @dataclass(frozen=True)
 class _DepthState:
     search_queries: tuple[str, ...] = ()
+    executed_queries: tuple[str, ...] = ()
     bear_case_searched: bool = False
     read_source_ids: frozenset[str] = frozenset()
     depth_pushback_used: bool = False
@@ -391,12 +380,16 @@ def _parse_depth_state(path: Path) -> _DepthState:
         if doc.get("schema_version") != DEPTH_SCHEMA_VERSION:
             raise TypeError("depth_state.json has unsupported schema_version")
         queries = doc.get("search_queries", [])
+        # A state written before the two lists were kept apart cannot say which queries ran.
+        executed = doc.get("executed_queries", queries)
         bear = doc.get("bear_case_searched", False)
         reads = doc.get("read_source_ids", [])
         pushback = doc.get("depth_pushback_used", False)
         if (
             not isinstance(queries, list)
             or not all(isinstance(q, str) for q in queries)
+            or not isinstance(executed, list)
+            or not all(isinstance(q, str) for q in executed)
             or type(bear) is not bool
             or not isinstance(reads, list)
             or not all(isinstance(sid, str) for sid in reads)
@@ -405,6 +398,7 @@ def _parse_depth_state(path: Path) -> _DepthState:
             raise TypeError("depth_state.json has invalid field types")
         return _DepthState(
             search_queries=tuple(queries),
+            executed_queries=tuple(executed),
             bear_case_searched=bear,
             read_source_ids=frozenset(reads),
             depth_pushback_used=pushback,
@@ -430,8 +424,9 @@ class DepthTracker:
         self.require_peers = require_peers
         self.plan = plan
         self.search_queries: list[str] = list(loaded.search_queries)
+        self.executed_queries: list[str] = list(loaded.executed_queries)
         self.bear_case_searched = loaded.bear_case_searched or any(
-            _is_bear_query(q, plan) for q in self.search_queries
+            _is_bear_query(q, plan) for q in self.executed_queries
         )
         self.read_source_ids: set[str] = set(loaded.read_source_ids)
         self.depth_pushback_used = loaded.depth_pushback_used
@@ -459,6 +454,7 @@ class DepthTracker:
         """Return an immutable snapshot of the tracked search/read/pushback state."""
         return _DepthState(
             search_queries=tuple(self.search_queries),
+            executed_queries=tuple(self.executed_queries),
             bear_case_searched=self.bear_case_searched,
             read_source_ids=frozenset(self.read_source_ids),
             depth_pushback_used=self.depth_pushback_used,
@@ -467,6 +463,7 @@ class DepthTracker:
     def restore(self, state: _DepthState) -> None:
         """Restore tracked fields from ``state`` and persist ``depth_state.json``."""
         self.search_queries = list(state.search_queries)
+        self.executed_queries = list(state.executed_queries)
         self.bear_case_searched = state.bear_case_searched
         self.read_source_ids = set(state.read_source_ids)
         self.depth_pushback_used = state.depth_pushback_used
@@ -478,6 +475,7 @@ class DepthTracker:
             {
                 "schema_version": DEPTH_SCHEMA_VERSION,
                 "search_queries": list(self.search_queries),
+                "executed_queries": list(self.executed_queries),
                 "bear_case_searched": self.bear_case_searched,
                 "read_source_ids": sorted(self.read_source_ids),
                 "depth_pushback_used": self.depth_pushback_used,
@@ -489,19 +487,22 @@ class DepthTracker:
         save_research_plan(self.folder / PLAN_FILENAME, plan)
         self.plan = plan
         if not self.bear_case_searched and any(
-            _is_bear_query(q, plan) for q in self.search_queries
+            _is_bear_query(q, plan) for q in self.executed_queries
         ):
             self.bear_case_searched = True
         self._save_state()
 
-    def record_search(self, query: str) -> None:
-        """Record a non-blocked executed search query and update bear-case coverage."""
+    def record_search(self, query: str, *, executed: bool = True) -> None:
+        """Record a non-blocked search query. Only an executed one counts toward the depth gate
+        and bear-case coverage; one no provider ran is only kept as asked."""
         cleaned = query.strip()
         if not cleaned:
             return
         self.search_queries.append(cleaned)
-        if not self.bear_case_searched and _is_bear_query(cleaned, self.plan):
-            self.bear_case_searched = True
+        if executed:
+            self.executed_queries.append(cleaned)
+            if not self.bear_case_searched and _is_bear_query(cleaned, self.plan):
+                self.bear_case_searched = True
         self._save_state()
 
     def record_read(self, source_id: str) -> None:
@@ -528,7 +529,7 @@ class DepthTracker:
                 )
             ]
         issues: list[str] = []
-        if not self.search_queries and not self.read_source_ids:
+        if not self.executed_queries and not self.read_source_ids:
             issues.append(
                 "Run Pass 2 external searches (web_search, sec_efts_search, or signal_search) "
                 "and read fetched web-* sources before submitting."
@@ -546,7 +547,7 @@ class DepthTracker:
             self.read_source_ids, f"{findings_text}\n{table_text}"
         )
         evidence_texts = (findings_text, table_text) if has_read_id else ()
-        gaps_target = gaps_text if self.search_queries else ""
+        gaps_target = gaps_text if self.executed_queries else ""
         uncovered = [
             q.id
             for q in self.plan.questions
@@ -560,6 +561,3 @@ class DepthTracker:
                 "log searched gaps before submitting."
             )
         return issues
-
-
-_DepthTracker = DepthTracker

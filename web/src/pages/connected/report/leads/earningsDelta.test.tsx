@@ -694,6 +694,15 @@ const RESULTS_NAME = "Prior and current results";
 /** The dumbbell row of one measure (the mark draws one SVG per unit; each row is a `g[data-row]`). */
 const rowMark = (container: HTMLElement, label: string) =>
   container.querySelector(`g[data-row="${label}"]`)?.parentElement as unknown as SVGGElement;
+// G-7: a change is the kit badge (an img with an arrow icon), so the drawings are the svgs that name a layout.
+const drawingsIn = (scope: HTMLElement) => [...scope.querySelectorAll("svg[data-layout]")];
+const words = (row: Element) =>
+  [...row.querySelectorAll("[data-part=change], [data-part=note]")]
+    .map((part) => part.textContent)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+const badgeIn = (row: Element) => row.querySelector("[data-tone]");
 const cx = (element: Element | null) => Number(element?.getAttribute("cx"));
 const spanOf = (row: Element) =>
   cx(row.querySelector("[data-current]")) - cx(row.querySelector("[data-prior]"));
@@ -816,10 +825,10 @@ describe("EarningsDeltaLead on the retained handoff", () => {
   it("draws the 17 pairs as two small multiples, each on its own scale, in the handoff's order", () => {
     const { container } = lead(cp1bEntry());
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    const drawings = within(tile).getAllByRole("img");
+    const drawings = drawingsIn(tile);
     expect(drawings).toHaveLength(2);
     // Each group states its own scale in its head.
-    expect(drawings.map((one) => textOf(one as unknown as Element, "caption").join(""))).toEqual([
+    expect(drawings.map((one) => textOf(one, "caption").join(""))).toEqual([
       "$m, axis \u22122,000 to 8,000",
       "$m, axis \u2212500 to 1,000",
     ]);
@@ -880,33 +889,37 @@ describe("EarningsDeltaLead on the retained handoff", () => {
   it("writes each change as the handoff states it beside its mark, with direction, and better or worse only where known", () => {
     const { container } = lead(cp1bEntry());
     const revenue = rowMark(container, "Revenue");
-    expect(textOf(revenue, "change")[0]).toContain("+1,355");
-    expect(revenue.textContent).toMatch(/up, better/);
-    // The change slot sits right of the marks, in the same row.
-    const change = revenue.querySelector('[data-part="change"]');
+    // G-7: 6,585 to 7,940 is +20.6%, drawn as the badge; no direction or tone words beside it.
+    expect(badgeIn(revenue)?.textContent).toBe("+20.6% YoY");
+    expect(badgeIn(revenue)).toHaveAttribute("data-tone", "better");
+    expect(revenue.textContent).not.toMatch(/up, better/);
+    // The badge sits right of the marks, in the same row.
+    const change = revenue.querySelector('[data-part="badge"]');
     expect(Number(change?.getAttribute("x"))).toBeGreaterThan(
       cx(revenue.querySelector("[data-current]")),
     );
     const cash = rowMark(container, "Discretionary cash flow");
-    expect(cash.textContent).toContain("−1,356");
-    expect(cash.textContent).toMatch(/down/);
+    expect(badgeIn(cash)?.textContent).toContain("–113.2%");
     expect(cash.textContent).not.toMatch(/better|worse/);
-    expect(rowMark(container, "Gross profit").textContent).not.toMatch(/better|worse/);
-    // A figure the module states as reported is printed as stated.
-    expect(rowMark(container, "Intangible amortization").textContent).toContain("+22 reported");
+    expect(badgeIn(rowMark(container, "Gross profit"))?.getAttribute("data-tone")).toBe("none");
+    // A stated change `changeText` cannot format is its own words in the change column: no badge, colour or arrow (§1.9.2).
+    const reported = rowMark(container, "Intangible amortization");
+    expect(badgeIn(reported)).toBeNull();
+    expect(words(reported)).toBe("+22 reported");
+    expect(reported.querySelector("[data-arrow]")).toBeNull();
     expect(container.textContent).not.toMatch(/derived/);
   });
   it("describes the drawing with every figure in its aria-label", () => {
     lead(cp1bEntry());
-    const label = within(screen.getByRole("region", { name: RESULTS_NAME }))
-      .getAllByRole("img")
+    const label = drawingsIn(screen.getByRole("region", { name: RESULTS_NAME }))
       .map((one) => one.getAttribute("aria-label"))
       .join(" | ");
     expect(label).toContain("$m, FY2023 to FY2024:");
-    expect(label).toContain("Revenue 6,585 in FY2023 and 7,940 in FY2024, +1,355, up, better");
+    // G-7: the change is the badge's sentence in the drawing's reading.
     expect(label).toContain(
-      "Discretionary cash flow 1,198 in FY2023 and −158 in FY2024, −1,356, down",
+      "Revenue 6,585 in FY2023 and 7,940 in FY2024, rose 20.6% year on year, better",
     );
+    expect(label).toContain("Discretionary cash flow 1,198 in FY2023 and −158 in FY2024, fell");
   });
   it("carries every pair in the table view, in the handoff's order", () => {
     lead(cp1bEntry());
@@ -931,10 +944,13 @@ describe("EarningsDeltaLead on the retained handoff", () => {
     const gross = rowMark(container, "Gross margin");
     expect(gross.textContent).toContain("58.3%");
     expect(gross.textContent).toContain("58.8%");
-    expect(gross.textContent.replace(/\s/g, "")).toContain("+0.5percentagepoints");
+    // §1.9.2: a stated change `changeText` cannot format is its own words, no badge.
+    expect(badgeIn(gross)).toBeNull();
+    // The slot may wrap long words onto a second line.
+    expect(words(gross)).toBe("+0.5 percentage points");
     expect(tile.textContent).toMatch(/Axis starts at 40, not at zero/);
-    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain(
-      "Gross margin 58.3% in FY2023 and 58.8% in FY2024, +0.5 percentage points, up",
+    expect(drawingsIn(tile)[0]?.getAttribute("aria-label")).toContain(
+      "Gross margin 58.3% in FY2023 and 58.8% in FY2024, +0.5 percentage points",
     );
     expect(tile.textContent).not.toMatch(/derived/);
   });
@@ -954,10 +970,12 @@ describe("EarningsDeltaLead on the retained handoff", () => {
     expect(
       within(gap).getByText(/This page could not read the unit of the earnings table\./),
     ).toBeVisible();
-    expect(within(gap).queryByRole("img")).toBeNull();
     expect(
-      within(screen.getByRole("region", { name: "Margins and KPIs" })).getByRole("img"),
-    ).toBeInTheDocument();
+      within(gap)
+        .queryAllByRole("img")
+        .filter((one) => one.hasAttribute("data-layout")),
+    ).toEqual([]);
+    expect(drawingsIn(screen.getByRole("region", { name: "Margins and KPIs" }))).toHaveLength(1);
   });
   it("draws nothing for a blocked or unreadable module: the frame states it", () => {
     const source = cp1bEntry();
@@ -994,7 +1012,7 @@ describe("EarningsDeltaLead at the measured width", () => {
     }
     expect(smallest(container)).toBeGreaterThanOrEqual(11);
     // The change figure is still drawn, in the row.
-    expect(textOf(rowMark(container, "Revenue"), "change").join(" ")).toContain("+1,355");
+    expect(badgeIn(rowMark(container, "Revenue"))?.textContent).toBe("+20.6% YoY");
     expect(container.innerHTML).not.toMatch(/Scroll sideways/);
   });
   it("draws the bridge at 390 px too", () => {
@@ -1018,13 +1036,19 @@ describe("EarningsDeltaLead with an LTM period beside the two annual periods", (
     const { container } = lead(delta(ltm));
     expect(rowMark(container, "Revenue").textContent).toContain("6,585");
     expect(rowMark(container, "Revenue").textContent).toContain("7,940");
-    expect(rowMark(container, "Revenue").textContent).toContain("+1,355");
+    expect(badgeIn(rowMark(container, "Revenue"))?.textContent).toBe("+20.6% YoY");
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    expect(
-      within(tile).getByText(
-        "Compared: FY2023 to FY2024. Also stated, in the table view only: LTM Dec-2024.",
-      ),
-    ).toBeVisible();
+    // G-8: the comparison note is read in the tile's source pane, not drawn under the chart.
+    const compared =
+      "Compared: FY2023 to FY2024. Also stated, in the table view only: LTM Dec-2024.";
+    expect(within(tile).queryByText(compared)).toBeNull();
+    fireEvent.click(within(tile).getByRole("button", { name: /^Sources/ }));
+    expect(within(screen.getByRole("dialog")).getByText(compared)).toBeVisible();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getAllByRole("button", {
+        name: "Close",
+      })[0] as HTMLElement,
+    );
     const rows = rowsOf(tile);
     const head = [...tile.querySelectorAll("table thead th")].map((cell) => cell.textContent);
     expect(head.at(-1)).toBe("LTM Dec-2024");
@@ -1044,11 +1068,11 @@ describe("EarningsDeltaLead on chart tables", () => {
       ),
     );
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    expect(within(tile).getAllByRole("img")).toHaveLength(3);
+    expect(drawingsIn(tile)).toHaveLength(3);
     const coverage = rowMark(container, "Interest coverage");
     expect(coverage.textContent).toContain("2.71x");
-    expect(coverage.textContent).toContain("+0.58x");
-    expect(coverage.textContent).toMatch(/up, better/);
+    expect(badgeIn(coverage)?.textContent).toBe("+0.58x YoY");
+    expect(badgeIn(coverage)).toHaveAttribute("data-tone", "better");
     // The 3.29x current is not on the money scale: it would sit at the very start of a scale to 8000.
     const money = rowMark(container, "Revenue");
     expect(cx(coverage.querySelector("[data-current]"))).toBeGreaterThan(
@@ -1062,18 +1086,21 @@ describe("EarningsDeltaLead on chart tables", () => {
       delta(results([["Total debt / EBITDA", "FY2023", "6.27", "FY2024", "6.53", "x", "x"]])),
     );
     const row = rowMark(container, "Total debt / EBITDA");
-    expect(row.textContent).toContain("+0.26x");
-    expect(row.textContent).toMatch(/up, worse/);
-    // The current dot is in the signal colour, with the word beside it.
-    expect(row.querySelector("[data-current]")?.getAttribute("class")).toContain("worse-mark");
-    // The legend names the worse dot in the same mark colour, with the word.
-    const key = container.querySelector('[data-part="legend"] [data-swatch="dot"].fill-worse-mark');
-    expect(key).not.toBeNull();
+    // G-7: the colour sits on the badge alone; the dot stays neutral and the legend has no worse swatch.
+    expect(badgeIn(row)?.textContent).toBe("+0.26x YoY");
+    expect(badgeIn(row)).toHaveAttribute("data-tone", "worse");
+    expect(row.textContent).not.toMatch(/up, worse/);
+    expect(row.querySelector("[data-current]")?.getAttribute("class")).not.toContain("worse-mark");
+    expect(
+      container.querySelector('[data-part="legend"] [data-swatch="dot"].fill-worse-mark'),
+    ).toBeNull();
   });
   it("shows a flat pair as unchanged, with no direction word", () => {
     const { container } = lead(delta(results(MONEY)));
     const row = rowMark(container, "Flat measure");
-    expect(row.textContent).toContain("unchanged");
+    // G-7: a flat change is a grey badge with no arrow and no direction word.
+    expect(badgeIn(row)).toHaveAttribute("data-tone", "none");
+    expect(row.querySelector("[data-arrow]")).toBeNull();
     expect(row.textContent).not.toMatch(/up|down|better|worse/);
   });
   it("draws the pair with a missing side as the hatched gap with the handoff's reason, never a number", () => {
@@ -1143,8 +1170,12 @@ describe("EarningsDeltaLead on chart tables", () => {
       ),
     );
     const tile = screen.getByRole("region", { name: RESULTS_NAME });
-    expect(within(tile).getByText("Reported, unaudited.")).toBeVisible();
-    expect(within(tile).queryByText(/jsonl/)).toBeNull();
+    // G-8: the module's own basis notes are read in the tile's source pane.
+    expect(within(tile).queryByText("Reported, unaudited.")).toBeNull();
+    fireEvent.click(within(tile).getByRole("button", { name: /^Sources/ }));
+    const pane = within(screen.getByRole("dialog"));
+    expect(pane.getByText("Reported, unaudited.")).toBeVisible();
+    expect(pane.queryByText(/jsonl/)).toBeNull();
   });
   it("draws two figures of different kinds of period without a change, and says so", () => {
     const { container } = lead(
@@ -1544,6 +1575,118 @@ describe("EarningsDeltaLead gaps", () => {
   });
 });
 
+describe("rows that are no money amount under the unit sentence", () => {
+  // Synthetic rows. The expected unit is written by hand: the sentence states money amounts only.
+  const unitOf = (label: string) => {
+    const rows = [[label, "100", "120"]];
+    const { movers } = earningsDelta(delta(earningsTable(["Line Item", "FY2023", "FY2024"], rows)));
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    return movers.groups[0]?.unit;
+  };
+
+  it.each([
+    "Net leverage",
+    "Total debt / EBITDA",
+    "Net debt / adjusted EBITDA",
+    "Debt-to-equity",
+    "EBITDA / cash interest",
+    "Interest cover",
+    "Fixed charge coverage",
+    "Effective tax rate",
+    "Revenue growth",
+    "Cash conversion",
+    "Receivable days",
+    "Store count",
+    "Employees",
+    "Dividend per share",
+    "FCF to debt",
+    "Cash flow to total debt",
+    // Fail closed (ruling D156): a slash before debt, or a label that is no listed line item.
+    "Short-term / long-term debt",
+    "Employee costs",
+    "Corporate costs",
+    "Occupancy",
+    "Revenues per user",
+    "Revenues growth",
+    "Total revenues CAGR",
+    "Capital expenditures intensity",
+    "Cash flows / debt",
+    "Operating cash flows to debt",
+    "Interest expenses cover",
+    "Net earnings per share",
+    "Net earnings yield",
+    "Sales (kt)",
+    "Revenue (units)",
+    "Capex (days)",
+    "Revenue (x)",
+    "EBITDA (bps)",
+    "Revenue (000s)",
+    "FCF (% of EBITDA)",
+    "Revenue (m units)",
+    "EBITDA (pre-IFRS 16, months)",
+    "Capex (incl. sites)",
+    "Net income (to debt)",
+    "Revenues (tonnes)",
+  ])("gives %s no money unit", (label) => {
+    expect(unitOf(label)).toBe("");
+  });
+
+  // The 19 lines of CP-1B's T4.4 (REF_CP-1B_05) but its two margins, and money rows near a denial.
+  it.each([
+    "Revenue",
+    "COGS",
+    "Gross Profit",
+    "SG&A",
+    "EBITDA",
+    "D&A",
+    "EBIT",
+    "Cash Interest Paid",
+    "Cash Taxes Paid",
+    "Total Capex",
+    "Maint Capex",
+    "Growth Capex",
+    "WC Change",
+    "OCF",
+    "FCF",
+    "DCF",
+    "Net Income",
+    "Intangible amortization",
+    "Levered FCF",
+    "Run-rate EBITDA",
+    "Adjustments to EBITDA",
+    "Total capex, signed outflow",
+    "Free cash flow (FCF)",
+    "Operating cash flow (OCF)",
+    "Discretionary cash flow (DCF)",
+    "EBITDA (pre-IFRS 16)",
+    "Capex (incl. leases)",
+    "Revenue (constant currency)",
+    "Net income (attributable to parent)",
+    "Revenues",
+    "Total revenues",
+    "Capital expenditures",
+    "Operating cash flows",
+    "Interest expenses",
+    "Net earnings",
+  ])("keeps the money unit on %s", (label) => {
+    expect(unitOf(label)).toBe("$m");
+  });
+
+  it("gives a row whose cell carries its own mark no money unit, whatever its label", () => {
+    const { movers } = earningsDelta(
+      delta(
+        earningsTable(
+          ["Line Item", "FY2023", "FY2024", "YoY Change (Abs)"],
+          [["Gearing", "5.2x", "4.8", "-0.4"]],
+        ),
+      ),
+    );
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    const [pair] = movers.groups.flatMap(({ drawn }) => drawn);
+    expect(pair).toMatchObject({ sourceUnit: "", change: { text: "−0.4", basis: "stated" } });
+  });
+});
+
 describe("a stated change written in basis points", () => {
   // Synthetic handoff (the S9a probe's shape): the module states +50 bps and 100 basis points.
   const bps = earningsTable(
@@ -1567,8 +1710,7 @@ describe("a stated change written in basis points", () => {
   });
   it("renders each stated change as the handoff cell reads (fidelity check)", () => {
     const { container } = lead(delta(bps));
-    const drawn = (label: string) =>
-      textOf(rowMark(container, label), "change").join(" ").replace(/\s+/g, " ").trim();
+    const drawn = (label: string) => words(rowMark(container, label));
     expect(drawn("Gross margin")).toContain("+50 bps");
     expect(drawn("EBITDA margin")).toContain("+100 basis points");
     expect(drawn("Net margin")).toContain("+0.5 percentage points");

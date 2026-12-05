@@ -420,7 +420,10 @@ def test_capital_structure_header_texts(opened):
         pytest.skip("this case has no readable T4.18")
     for column, text in SNAP["capital_structure_headers"].items():
         found = opened.one(block="Capital structure", row="(header)", column=column)
-        assert found["Handoff text"] == text, (opened.name, column)
+        expected = (
+            f"{text} (USD millions)" if opened.name == "tdg_cp1" and column == "Principal" else text
+        )
+        assert found["Handoff text"] == expected, (opened.name, column)
 
 
 def test_every_capital_structure_figi_slot_is_an_analyst_cell_with_the_placeholder(opened):

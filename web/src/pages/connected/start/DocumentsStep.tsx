@@ -12,25 +12,29 @@ import { ISSUE_CLASSES, ISSUE_CLASSIFICATION, ISSUER_ID, storedName } from "./pl
 import type { LimitGroup } from "./limits";
 import { OUTCOME_STATE, moduleNames } from "./limitWords";
 import {
+  FROM_REFUSAL,
   SOURCE_TYPE_HINT,
   type DocumentRow,
   type IntakeView,
   documentsRead,
   carriedIntro,
 } from "./intake";
-import { FieldMessage, problemAttrs, problemOn, SelectField } from "./fields";
+import { FieldMessage, problemAttrs, problemOn, SelectField, useAnalystNameGap } from "./fields";
 import { Legend, type LegendColour, type LegendEntry } from "../report/leads/kit/marks/Legend";
 import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
 import { ComparisonPortfolio } from "./ComparisonPortfolio";
 import { StandingPortfolios } from "./StandingPortfolios";
 import { PublicFilings } from "./PublicFilings";
 
+/** The restart flag the local analyst-name sentence names. */
+const LOCAL_FLAG = '--local-user "First Last"';
+
 /** At least 32 px tall everywhere, 44 px at phone width. */
 const TARGET = "min-h-8 max-[480px]:min-h-11";
 const FIELD = cx(field, "text-body", TARGET);
 /** The service's kind for a file: a quiet label, not a control, in sentence case. */
 const KIND_LABEL =
-  "inline-flex max-w-full items-center rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption break-words text-text-secondary";
+  "inline-flex max-w-full items-center rounded-ds-xs bg-surface-subtle px-1.5 py-0.5 text-caption break-words text-text-small-strong";
 
 // Literal class strings, so Tailwind generates each.
 const FAMILY_DOT = {
@@ -76,6 +80,7 @@ function documentBadge({
   repeat,
   reason,
   description,
+  unread,
   pendingCopy,
   copied,
   sameAs,
@@ -83,12 +88,14 @@ function documentBadge({
   repeat?: string;
   reason?: string;
   description?: string;
+  unread?: boolean;
   pendingCopy: DocumentRow["pendingCopy"];
   copied: DocumentRow["copied"];
   sameAs: DocumentRow["sameAs"];
 }) {
   if (repeat) return { color: "error", text: "Repeated content" } as const;
   if (reason) return { color: "error", text: "Ignored" } as const;
+  if (unread) return { color: "warning", text: "No text read" } as const;
   if (description) return { color: "success", text: "Inspected" } as const;
   if (sameAs) return { color: "gray", text: "Not carried" } as const;
   if (pendingCopy) return { color: "gray", text: "Will be copied" } as const;
@@ -101,6 +108,10 @@ function factsOf(description: string | undefined, kind: string | undefined) {
   const words = kind.replaceAll("_", " ");
   return description === words ? "" : description.replace(`${words} · `, "");
 }
+
+/** How many of the shown documents the service read no text from. */
+const unreadShown = (view: IntakeView) =>
+  view.shownDocs.filter((doc) => view.unread?.includes(doc.source)).length;
 
 function IntakeDocumentRow({
   row,
@@ -117,10 +128,14 @@ function IntakeDocumentRow({
   const description = stored ? view.inspected.get(stored) : undefined;
   const record = stored ? view.shownDocs.find((doc) => storedName(doc) === stored) : undefined;
   const family = record?.kind ? documentFamily(record.kind) : null;
-  const badge = documentBadge({ repeat, reason, description, pendingCopy, copied, sameAs });
+  const unread = record !== undefined && view.unread?.includes(record.source) === true;
+  const badge = documentBadge({ repeat, reason, description, unread, pendingCopy, copied, sameAs });
   const uploading = view.busy === "documents" && file !== undefined && !stored;
   const facts =
     reason ||
+    (unread
+      ? `No text could be read from ${name}. A scanned or damaged file cannot be analysed.`
+      : undefined) ||
     factsOf(description, record?.kind) ||
     (sameAs ? `Same content as ${sameAs}, so it is not carried.` : undefined);
   return (
@@ -155,7 +170,7 @@ function IntakeDocumentRow({
             </Badge>
           )}
         </div>
-        {facts && <p className="wrap-anywhere text-text-secondary">{facts}</p>}
+        {facts && <p className="wrap-anywhere text-text-small-strong">{facts}</p>}
       </div>
       <Button
         size="sm"
@@ -186,7 +201,7 @@ function MissingRow({ group, pathway }: { group: LimitGroup; pathway: string }) 
         </span>
       </div>
       {group.causes.map((cause) => (
-        <p key={cause.id} className="wrap-anywhere text-text-secondary">
+        <p key={cause.id} className="wrap-anywhere text-text-small-strong">
           {serviceText(cause.reason, pathway)}
         </p>
       ))}
@@ -234,10 +249,12 @@ function MissingForModules({
     <div className="grid gap-2 sm:col-span-2">
       <h3 className="text-h4 font-medium">Missing for the modules</h3>
       {missing.length === 0 ? (
-        <p className="text-small text-text-secondary">Nothing was missing at your last review.</p>
+        <p className="text-small text-text-small-strong">
+          Nothing was missing at your last review.
+        </p>
       ) : (
         <>
-          <p className="text-small text-text-secondary">
+          <p className="text-small text-text-small-strong">
             At your last review. Review the run again after adding files.
           </p>
           {lacking.length > 0 && (
@@ -273,7 +290,7 @@ function Labelled({
           {text}
         </label>
         {required && (
-          <span className="text-caption font-medium whitespace-nowrap text-text-secondary">
+          <span className="text-caption font-medium whitespace-nowrap text-text-small-strong">
             Required
           </span>
         )}
@@ -319,7 +336,7 @@ function OptionalPortfolios({ view }: { view: IntakeView }) {
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-ds-md px-4 py-2 outline-focus-ring hover:bg-surface-subtle focus-visible:outline-2 focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden">
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="text-body font-medium text-text-primary">Optional portfolios</span>
-          <span className="text-small wrap-anywhere text-text-secondary">
+          <span className="text-small wrap-anywhere text-text-small-strong">
             {count > 0
               ? `${comparison.name.trim() || "Comparison portfolio"} · ${String(count)} ${count === 1 ? "file" : "files"} selected`
               : "Manage standing portfolios or add a comparison for this run."}
@@ -362,8 +379,17 @@ export function DocumentFields({
   const root = useRef<HTMLDivElement>(null);
   const removing = useFocusAfterRemove(root, view.documentRows.length);
   const legend = familyLegend(view);
+  const refusedFrom = view.priorNote === FROM_REFUSAL;
   return (
     <>
+      {refusedFrom && (
+        <div className="grid gap-1 rounded-ds-lg border border-border-subtle bg-surface-card p-4 sm:col-span-2">
+          <h2 className="text-small font-medium text-text-primary">Starting from an earlier run</h2>
+          <p role="status" className="text-small text-text-secondary">
+            {view.priorNote}
+          </p>
+        </div>
+      )}
       <FileUpload.Root ref={root} className="sm:col-span-2">
         <FileUpload.DropZone
           inputLabel="Documents"
@@ -414,10 +440,10 @@ export function DocumentFields({
             Optional. Continue reads the documents too.
           </p>
         </div>
-        <p role="status" className="text-small text-text-secondary empty:hidden">
+        <p role="status" className="text-small text-text-small-strong empty:hidden">
           {view.read && view.documentRows.length > 0 ? (
             <span key={view.inspections}>
-              {documentsRead(view.shownDocs.length, view.ignored.size)}
+              {documentsRead(view.shownDocs.length, view.ignored.size, unreadShown(view))}
             </span>
           ) : null}
         </p>
@@ -449,7 +475,7 @@ export function DocumentFields({
             ))}
           </FileUpload.List>
         ) : (
-          <p className="text-small text-text-secondary">No documents yet.</p>
+          <p className="text-small text-text-small-strong">No documents yet.</p>
         )}
         {view.missing === undefined && view.documentRows.length > 0 && (
           // One quiet line, not a panel: the list above is the step's subject.
@@ -463,7 +489,7 @@ export function DocumentFields({
         <h3 className="text-h4 font-medium">Issuer and case date</h3>
         {view.copy && (
           <>
-            <p className="text-small text-text-secondary">{carriedIntro(view.copy.prior)}</p>
+            <p className="text-small text-text-small-strong">{carriedIntro(view.copy.prior)}</p>
             <Button
               href={`/run/${encodeURIComponent(view.copy.run)}`}
               target="_blank"
@@ -477,8 +503,8 @@ export function DocumentFields({
             </Button>
           </>
         )}
-        {view.priorNote && (
-          <p role="status" className="text-small text-text-secondary">
+        {view.priorNote && !refusedFrom && (
+          <p role="status" className="text-small text-text-small-strong">
             {view.priorNote}
           </p>
         )}
@@ -535,10 +561,14 @@ export function DocumentFields({
             </Button>
           </div>
         )}
-        <p className="text-small text-text-secondary">
-          Letters a–z, digits and hyphens, up to 40 characters.
-        </p>
-        {view.issuerNotice && <p className="text-small text-text-secondary">{view.issuerNotice}</p>}
+        {problemOn(view.problem, "issuer_id") === undefined && (
+          <p className="text-small text-text-small-strong">
+            Letters a–z, digits and hyphens, up to 40 characters.
+          </p>
+        )}
+        {view.issuerNotice && (
+          <p className="text-small text-text-small-strong">{view.issuerNotice}</p>
+        )}
       </div>
       <div className="grid content-start gap-1.5">
         <Labelled text="As-of date">
@@ -559,11 +589,11 @@ export function DocumentFields({
         <FieldMessage problem={view.problem} field="as_of" />
       </div>
       {view.signedIn ? (
-        <p className="text-small text-text-secondary">
-          {view.submittedBy
-            ? `Your analyst name: ${view.submittedBy}`
-            : "an Admin must set your analyst name"}
-        </p>
+        view.submittedBy ? (
+          <p className="text-small text-text-small-strong">{`Your analyst name: ${view.submittedBy}`}</p>
+        ) : (
+          <AnalystNameGapNote problem={view.problem} />
+        )
       ) : (
         <div className="grid gap-1.5">
           <Labelled text="Your name">
@@ -619,5 +649,40 @@ export function DocumentFields({
       )}
       <OptionalPortfolios view={view} />
     </>
+  );
+}
+
+/** The analyst-name slot of a signed-in profile with no name: a warning, announced, that Review run points at. */
+function AnalystNameGapNote({ problem }: { problem: IntakeView["problem"] }) {
+  // The slot is drawn whenever Review run has refused on it, so the focus has somewhere to land.
+  const sentence = useAnalystNameGap() || problemOn(problem, "submitted_by");
+  if (!sentence) return null;
+  // The restart flag is drawn as code on one line: a wrapped flag reads as two.
+  const [before, after] = sentence.split(LOCAL_FLAG);
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-small font-medium text-text-primary">Your name</span>
+        <span className="text-caption font-medium whitespace-nowrap text-text-small-strong">
+          Required
+        </span>
+      </div>
+      <p
+        role="alert"
+        tabIndex={-1}
+        data-field="submitted_by"
+        className="text-small text-warning-text"
+      >
+        {after === undefined ? (
+          sentence
+        ) : (
+          <>
+            {before}
+            <code className="font-mono whitespace-nowrap">{LOCAL_FLAG}</code>
+            {after}
+          </>
+        )}
+      </p>
+    </div>
   );
 }

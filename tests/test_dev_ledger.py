@@ -388,7 +388,8 @@ def test_native_policy_enforces_subscription_and_medium_effort(tmp_path: Path) -
 
     message = "medium for Astra and high for Fable"
     assert approve("gpt-6.2-astra", "medium") is not None
-    for effort in ("high", "xhigh", "max", "ultra"):
+    assert approve("gpt-6.2-astra", "high") is not None
+    for effort in ("low", "xhigh", "max", "ultra"):
         with pytest.raises(ValueError, match=message):
             approve("gpt-6.2-astra", effort)
     for model in ("claude-fable-5-2", "Fable"):
@@ -459,3 +460,229 @@ def test_competing_redirects_revalidate_only_the_winning_scope(tmp_path: Path) -
     for ident, result in zip(("a", "b"), outcomes, strict=True):
         assert call(db, "settle", "run-a", ident, "1").returncode == 0
         assert call(db, "accept", "run-a", ident, "2").returncode == result
+
+
+def test_service_tier_safety_guardrails(tmp_path: Path) -> None:
+    import argparse
+    import hashlib
+
+    import pytest
+
+    from tools.dev_ledger import approved_policy, valid_route
+
+    assert valid_route({"model": "gpt-6.2-astra", "effort": "medium"})
+    assert valid_route({"model": "gpt-6.2-astra", "effort": "high"})
+    assert valid_route({"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "default"})
+    assert valid_route({"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"})
+    assert not valid_route({"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "fast"})
+    assert not valid_route(
+        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "ultrafast"}
+    )
+
+    assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh"})
+    assert valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"})
+
+    for route in (
+        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "ultrafast"},
+        {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
+        {"model": "gpt-6-luna", "effort": "low", "service_tier": "ultrafast"},
+        {"model": "gpt-6-luna", "effort": "medium", "service_tier": "fast"},
+    ):
+        assert valid_route(route)
+
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "turbo"})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "extra": "x"})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "medium", "client": "openchamber"})
+    assert not valid_route({"model": " gpt-6.2-astra ", "effort": "medium"})
+    assert not valid_route({"model": "gpt-6.2-astra", "effort": " medium "})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": " xhigh "})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "XHIGH", "service_tier": "fast"})
+    assert not valid_route({"model": "gpt-6.2-sol", "effort": "XHIGH", "service_tier": "ultrafast"})
+    assert not valid_route({"model": "GPT-6.2-ASTRA", "effort": "medium", "service_tier": "fast"})
+    assert not valid_route({"model": "Astra", "effort": "high", "service_tier": "ultrafast"})
+
+    path = tmp_path / "policy.json"
+
+    def approve_routes(routes: list[dict[str, object]]) -> str | None:
+        payload = {
+            "client": "codex",
+            "max_attempt_seconds": 60,
+            "unmetered": True,
+            "routes": routes,
+        }
+        path.write_text(json.dumps(payload))
+        return approved_policy(
+            argparse.Namespace(
+                dispatch_policy=path, shown_policy=hashlib.sha256(path.read_bytes()).hexdigest()
+            )
+        )
+
+    assert (
+        approve_routes(
+            [
+                {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
+                {"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "default"},
+                {"model": "gpt-6.2-sol", "effort": "high", "service_tier": "ultrafast"},
+            ]
+        )
+        is not None
+    )
+    for bad in (
+        [{"model": "gpt-6.2-astra", "effort": "medium", "service_tier": "fast"}],
+        [{"model": "gpt-6.2-astra", "effort": "high", "service_tier": "ultrafast"}],
+        [{"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "fast"}],
+        [{"model": "gpt-6.2-sol", "effort": "xhigh", "service_tier": "ultrafast"}],
+        [{"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "turbo"}],
+        [{"model": "gpt-6.2-sol", "effort": "medium", "unknown": "x"}],
+    ):
+        with pytest.raises(ValueError):
+            approve_routes(bad)
+
+
+def test_multi_client_policy_validation_and_helpers(tmp_path: Path) -> None:
+    import argparse
+    import hashlib
+
+    import pytest
+
+    from tools.dev_ledger import (
+        approved_policy,
+        policy_allows_client,
+        policy_allows_route,
+        policy_clients,
+    )
+
+    path = tmp_path / "policy.json"
+
+    def approve_raw(payload: dict[str, object]) -> str | None:
+        path.write_text(json.dumps(payload))
+        return approved_policy(
+            argparse.Namespace(
+                dispatch_policy=path, shown_policy=hashlib.sha256(path.read_bytes()).hexdigest()
+            )
+        )
+
+    multi = {
+        "client": "gemini",
+        "clients": ["gemini", "codex"],
+        "max_attempt_seconds": 60,
+        "unmetered": True,
+        "routes": [
+            {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
+            {
+                "client": "codex",
+                "model": "gpt-6.2-astra",
+                "effort": "high",
+                "service_tier": "default",
+            },
+            {
+                "client": "codex",
+                "model": "gpt-6.2-sol",
+                "effort": "medium",
+                "service_tier": "ultrafast",
+            },
+        ],
+    }
+    assert approve_raw(multi) is not None
+    assert policy_clients(multi) == ("gemini", "codex")
+    assert policy_allows_client(multi, "gemini")
+    assert policy_allows_client(multi, "codex")
+    assert not policy_allows_client(multi, "claude")
+
+    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-astra", "effort": "high"})
+    assert policy_allows_route(
+        multi,
+        "codex",
+        {"model": "gpt-6.2-astra", "effort": "high", "service_tier": "default"},
+    )
+    assert not policy_allows_route(
+        multi,
+        "codex",
+        {"model": "gpt-6.2-sol", "effort": "medium", "service_tier": "default"},
+    )
+    assert policy_allows_route(multi, "codex", {"model": "gpt-6.2-sol", "effort": "medium"})
+    assert not policy_allows_route(multi, "codex", {"model": "gemini-4-neon", "effort": "high"})
+    assert policy_allows_route(multi, "gemini", {"model": "gemini-4-neon", "effort": "high"})
+
+    single = {
+        "client": "codex",
+        "max_attempt_seconds": 60,
+        "unmetered": True,
+        "routes": [
+            {"model": "gpt-6.2-astra", "effort": "medium"},
+            {"client": "codex", "model": "gpt-6.2-sol", "effort": "xhigh"},
+        ],
+    }
+    assert approve_raw(single) is not None
+    assert policy_clients(single) == ("codex",)
+    assert policy_allows_route(single, "codex", {"model": "gpt-6.2-astra", "effort": "medium"})
+    assert not policy_allows_route(single, "gemini", {"model": "gpt-6.2-astra", "effort": "medium"})
+
+    assert policy_clients({"client": "bad"}) == ()
+    assert policy_clients({"client": "gemini", "clients": ["codex"]}) == ()
+    assert policy_clients({"client": "gemini", "clients": []}) == ()
+    assert policy_clients({"client": "gemini", "clients": "codex"}) == ()
+    assert policy_clients({"client": "gemini", "clients": ["gemini", "gemini"]}) == ()
+    assert policy_clients({"client": "gemini", "clients": None}) == ()
+    assert policy_clients({"client": "gemini", "clients": [123]}) == ()
+
+    unassigned_multi = {
+        "client": "gemini",
+        "clients": ["gemini", "codex"],
+        "routes": [{"model": "gemini-4-neon", "effort": "high"}],
+    }
+    assert not policy_allows_route(
+        unassigned_multi, "gemini", {"model": "gemini-4-neon", "effort": "high"}
+    )
+
+    for dup_raw in (
+        (
+            b'{"client": "codex", "client": "gemini", "max_attempt_seconds": 60, '
+            b'"unmetered": true, "routes": [{"model": "gpt-6-luna", "effort": "low"}]}'
+        ),
+        (
+            b'{"client": "codex", "max_attempt_seconds": 60, "unmetered": true, '
+            b'"routes": [{"model": "gpt-6.2-sol", "effort": "medium", '
+            b'"service_tier": "default", "service_tier": "ultrafast"}]}'
+        ),
+    ):
+        path.write_bytes(dup_raw)
+        with pytest.raises(ValueError, match="repeats a key"):
+            approved_policy(
+                argparse.Namespace(
+                    dispatch_policy=path,
+                    shown_policy=hashlib.sha256(dup_raw).hexdigest(),
+                )
+            )
+
+    invalid_policies: list[dict[str, object]] = [
+        {**multi, "extra": 1},
+        {**multi, "clients": ["codex"]},
+        {**multi, "clients": ["gemini", "gemini"]},
+        {**multi, "clients": ["gemini", "openchamber"]},
+        {**multi, "clients": []},
+        {**multi, "clients": "gemini"},
+        {
+            **multi,
+            "routes": [
+                {"model": "gemini-4-neon", "effort": "high"},
+                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            ],
+        },
+        {
+            **multi,
+            "routes": [
+                {"client": "claude", "model": "claude-fable-5-2", "effort": "high"},
+                {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+            ],
+        },
+        {
+            **single,
+            "routes": [{"client": "gemini", "model": "gemini-4-neon", "effort": "high"}],
+        },
+    ]
+    for bad in invalid_policies:
+        with pytest.raises(ValueError):
+            approve_raw(bad)

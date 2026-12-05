@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
+import lzma
 import re
 import xml.etree.ElementTree as ET
 import zlib
@@ -39,8 +41,10 @@ from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.contracts import Span
 from deploy_vii.inputs.csv_text import CsvDecodeError, decode_csv_text
-from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells
-from deploy_vii.preparation import xlsx_content
+from deploy_vii.inputs.rv_quotes import Issue, ValidationReport, sheet_cells, shown_text
+from deploy_vii.preparation import UNREADABLE_XLSX, Refusal, WorkbookRefused, xlsx_content
+
+_LOG = logging.getLogger(__name__)
 
 EXACT = Context(prec=2000, Emax=9999, Emin=-9999)
 HUNDRED = Decimal(100)
@@ -527,7 +531,7 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
         numeric = numeric and span.cached_value is not None
     dated = numeric and _is_date_format(span.number_format)
     return Cell(
-        text.strip(),
+        shown_text(span.data_type, text.strip()),
         numeric,
         dated,
         numeric and _is_percent_format(span.number_format),
@@ -536,10 +540,56 @@ def _cell(span: Span, date1904: bool, cached: bool) -> Cell:
     )
 
 
+_REFUSAL_CLAUSES = {
+    Refusal.MEMORY: "is over the size budget",
+    Refusal.EXPANDED: "is too large once expanded",
+    Refusal.TEXT: "holds more text than the reader accepts",
+    Refusal.SHARED_STRINGS: "holds more text than the reader accepts",
+    Refusal.STRUCTURE: "is too complex to read",
+    Refusal.MEMBERS: "is too complex to read",
+    Refusal.COLUMNS: "is too complex to read",
+    Refusal.ENCODING: "declares a text encoding other than UTF-8",
+    Refusal.UNPARSABLE: "has a part that cannot be parsed",
+    Refusal.SOURCE_SIZE: "is over the size limit for a workbook",
+}
+
+
+def refusal_reason(error: BaseException) -> str | None:
+    """What a workbook upload was refused for, as a clause to follow its subject ("it ..." or "the
+    workbook ..."), from the typed `WorkbookRefused` `deploy_vii.preparation` raises: one fixed
+    clause per `Refusal` (the cell limit with its count); None for any other error. No path, file
+    content or exception text reaches it."""
+    if not isinstance(error, WorkbookRefused):
+        return None
+    if error.reason is Refusal.CELLS and error.counted is not None and error.limit is not None:
+        return f"is over the cell limit ({error.counted:,} cells counted, limit {error.limit:,})"
+    return _REFUSAL_CLAUSES.get(error.reason)
+
+
+def workbook_refusal(raw: bytes) -> str | None:
+    """`refusal_reason` of the error reading `raw` as a workbook gives, else None (it reads, or
+    it fails for no reason `refusal_reason` names). Within a `reading`, no second parse."""
+    try:
+        book(raw)
+    except _WORKBOOK_ERRORS as error:
+        return refusal_reason(error)
+    return None
+
+
 def workbook_sheets(raw: bytes) -> tuple[str, ...]:
+    """The sheet names of `raw`, or () when the workbook reader refuses it (the documented
+    fail-open: `_WORKBOOK_ERRORS` are the reader's own refusals, and a caller reports an empty
+    result as "not a workbook"). The refusal is logged at WARNING with its class; the message
+    holds no path or file content, the traceback goes to the log only. Any other error is a bug
+    and propagates."""
     try:
         return tuple(book(raw).sheets)
-    except Exception:  # noqa: BLE001 - any reader failure: not a workbook here
+    except _WORKBOOK_ERRORS as error:
+        _LOG.warning(
+            "portfolio export: the workbook is read as having no sheets: %s",
+            type(error).__name__,
+            exc_info=True,
+        )
         return ()
 
 
@@ -636,8 +686,10 @@ def section_key(title: str) -> str | None:
 
 
 def is_breach_status(status: str) -> bool:
-    """A status that says the limit is breached: it names a breach (`Breach`, `In breach`)."""
-    return "breach" in folded(status)
+    """A status that says the limit is breached: it names a breach (`Breach`, `In breach`). The
+    whole statuses `No breach` and `Not in breach` say it is not."""
+    text = folded(status)
+    return "breach" in text and text not in ("no breach", "not in breach")
 
 
 def _is_title(row: Sequence[str]) -> bool:
@@ -843,6 +895,7 @@ _WORKBOOK_ERRORS = (
     RuntimeError,
     NotImplementedError,
     zlib.error,
+    lzma.LZMAError,
 )
 
 
@@ -903,7 +956,15 @@ def _parts(files: Mapping[str, bytes]) -> tuple[list[Part], dict[str, str]]:
                 try:
                     found += _workbook_parts(name, raw)
                 except _WORKBOOK_ERRORS as error:
-                    refused[name] = (str(error), True)
+                    # The analyst is told a fixed sentence (a member name or a path stays out
+                    # of it); the exception goes to the log.
+                    _LOG.warning(
+                        "portfolio export: the workbook reader refuses a file: %s",
+                        type(error).__name__,
+                        exc_info=True,
+                    )
+                    clause = refusal_reason(error)
+                    refused[name] = (f"it {clause}" if clause else UNREADABLE_XLSX, True)
     beside = any(part.role in ("mandate", "constraints") for part in found)
     kept = [part for part in found if beside or part.sheet is not None or part.role != "holdings"]
     return kept, {name: error for name, (error, headed) in refused.items() if headed or beside}
@@ -3025,29 +3086,105 @@ def mandate_findings(
     export: Export, claims: Mapping[str, Claim], findings: Findings
 ) -> list[tuple[str, date]]:
     """The capital structure against its stated total and the collateral; returns the mandate's
-    as-of dates for staleness."""
+    as-of dates for staleness. A missing amount (`_missing_amount`) is reported, never taken as
+    zero: with a tranche's amount missing, the total is not compared with the tranches' sum. A
+    percentage never enters the sum; one whose field names a total outside its brackets is
+    reported only where no total is given as an amount. Any other row without an amount (a
+    currency, a date, the rating agencies) is left alone."""
     file = export.files.get("mandate", "")
     tranches: list[tuple[int, Quantity]] = []
     total: tuple[int, str, Quantity] | None = None
     collateral: Quantity | None = None
     dates: list[tuple[str, date]] = []
+    complete = True
+    percent_totals: list[tuple[int, str, str]] = []
     for number, row in export.mandate[1:]:
         section, name, value = (_cell_text(row, i) for i in (0, 1, 2))
         if any(word in folded(name) for word in _AS_OF_FIELDS) and (when := text_date(value)):
             dates.append((file, when))
-        amount = leading_amount(value) if "capital" in folded(section) else None
-        if amount is None or amount.percent:
+        if "capital" not in folded(section) or not (name or value):
             continue
-        if "total" in folded(name):
+        kind = _capital_kind(name)
+        amount = leading_amount(value)
+        if amount is None:
+            if (missing := _missing_amount(name, value)) is None:
+                continue
+            _unread_capital(file, (number, name, value), missing, findings)
+            complete = complete and missing != "tranche"
+        elif amount.percent:
+            if "total" in _FIELD_ASIDE.sub(" ", folded(name)):
+                percent_totals.append((number, name, value))
+        elif kind == "total":
             total = (number, value, amount)
-        elif any(word in folded(name) for word in ("nav", "collateral", "par")):
+        elif kind == "collateral":
             collateral = amount
         else:
             tranches.append((number, amount))
     if total is not None:
         base = claims["nav"].value if "nav" in claims else collateral
-        _capital(file, total, tranches, base, findings)
+        _capital(file, total, tranches if complete else (), base, findings)
+    for unread in percent_totals if total is None else ():
+        _unread_capital(file, unread, "total", findings)
     return dates
+
+
+# What an unread capital-structure amount leaves unchecked, by the kind of its row.
+_UNREAD_CAPITAL: Mapping[str, str] = {
+    "total": "neither the tranches' sum nor the collateral is checked against it",
+    "collateral": "it is not used as the collateral",
+    "tranche": "the total is not compared with the tranches' sum",
+}
+
+
+def _unread_capital(file: str, row: tuple[int, str, str], kind: str, findings: Findings) -> None:
+    number, name, value = row
+    problem = (
+        f"the capital structure row {name} '{value}' cannot be read as an amount; not "
+        f"coerced, so {_UNREAD_CAPITAL[kind]}"
+    )
+    findings.add(file, "Mandate", f"row {number}", problem, "unit")
+
+
+def _capital_kind(name: str) -> str:
+    """A capital-structure row by its field name: `total`, `collateral` or `tranche`."""
+    if "total" in folded(name):
+        return "total"
+    if any(word in folded(name) for word in ("nav", "collateral", "par")):
+        return "collateral"
+    return "tranche"
+
+
+# A folded field name, bracketed words and a `due ...` tail left out, that ends by naming the
+# collateral amount, or a tranche (`Class A-1`, `Subordinated Notes / Equity`, `Term Loan B`).
+_FIELD_ASIDE = re.compile(r"\([^()]*\)|\bdue\b.*$")
+_COLLATERAL_FIELD = re.compile(
+    r"\b(?:nav|par|collateral(?:\s+(?:principal\s+)?(?:amount|balance|value))?)$"
+)
+_TRANCHE_FIELD = re.compile(
+    r"\b(?:notes?|loans?|bonds?|shares|equity|debt|facility|revolver|tranche|mezzanine)"
+    r"(?:\s+[a-z]{1,2}(?:-?\d+)?)?$|^class\s+\S+$"
+)
+# A value written as an amount that `leading_amount` cannot read: a currency before a digit, or
+# digits grouped in thousands.
+_WRITTEN_AMOUNT = re.compile(
+    r"^~?\s*(?:(?:USD|EUR|GBP|\$|€|£)\s*~?\s*\(?\s*\d|\(?\d{1,3}(?:[,.]\d{3})+(?!\d))",
+    re.IGNORECASE,
+)
+
+
+def _missing_amount(name: str, value: str) -> str | None:
+    """The kind of a capital-structure row whose amount is missing, or None for a row that owes
+    none. A row owes an amount when its field names a total, the collateral amount or a tranche,
+    or when its value is a vendor error token or is written as an amount."""
+    kind = _capital_kind(name)
+    if kind == "total":
+        return kind
+    said = _FIELD_ASIDE.sub(" ", folded(name)).strip()
+    if _COLLATERAL_FIELD.search(said):
+        return "collateral"
+    if _TRANCHE_FIELD.search(said):
+        return "tranche"
+    return kind if TOKEN.match(value) or _WRITTEN_AMOUNT.match(value) else None
 
 
 def _capital(

@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { RunContext } from "./RunContext";
 import { LibraryMetricTile as MetricTile } from "./MetricTile";
 
-it("draws the year comparator, with the tone as a visible word and a shape on a tile that has one", () => {
+it("draws the year comparator as a badge named with its tone on a tile that has one", () => {
   render(
     <RunContext.Provider value={{ traces: {}, open: () => undefined }}>
       <ul>
@@ -49,14 +49,14 @@ it("draws the year comparator, with the tone as a visible word and a shape on a 
       </ul>
     </RunContext.Provider>,
   );
-  const change = screen.getByText("+0.20x vs FY23"); // §1.1–1.2 display; current period is unstated.
-  expect(change.textContent.split("worse").length).toBe(2);
-  expect(change.querySelector(".sr-only")).toBeNull();
-  expect(change.querySelector('[data-shape="diamond"]')).not.toBeNull();
-  expect(change.querySelector("svg:not([data-shape])")).toHaveClass("text-worse-mark");
-  const plain = screen.getByText("+125.0% vs FY23"); // §1.2 money growth, not the amount.
+  // G-7, C-S3-5: each change is one DeltaBadge; the tone is its tint and its name, no drawn word or shape.
+  const change = screen.getByRole("img", { name: "rose 0.20x compared with FY23, worse" }); // §1.1–1.2 display; current period is unstated.
+  expect(change).toHaveAttribute("data-tone", "worse");
+  expect(change.textContent).toBe("+0.20x vs FY23");
+  expect(change.querySelector("[data-shape]")).toBeNull();
+  const plain = screen.getByRole("img", { name: "rose 125.0% compared with FY23" }); // §1.2 money growth, not the amount.
+  expect(plain).toHaveAttribute("data-tone", "none");
   expect(plain.textContent).not.toMatch(/better|worse|unchanged/);
-  expect(plain.querySelector("[data-shape]")).toBeNull();
-  expect(plain).toHaveTextContent("up"); // §1.5 neutral movement is labelled.
+  expect(plain.querySelector('[data-arrow="up"]')).not.toBeNull(); // §1.5 neutral movement is labelled.
   expect(screen.getAllByText(/ vs /)).toHaveLength(2);
 });

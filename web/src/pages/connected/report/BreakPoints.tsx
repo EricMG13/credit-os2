@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { displayNumber } from "@/utils/displayNumber";
 import { Segmented } from "@/components/kit/Segmented";
 import type { OutputEntry, Table } from "../publishedReport";
 import { namedTable } from "../reportView";
@@ -34,7 +35,8 @@ const TYPED_BREAK_HEADERS = [
   "Category / confidence and anchor",
 ];
 
-type Basis = { name: string; column: number };
+/** `percent`: the column's header states percent, so a bare number there is a percent, not a share. */
+type Basis = { name: string; column: number; percent?: boolean };
 
 export function breakPointView(entry: OutputEntry) {
   if (!canReadDownside(entry)) return null;
@@ -118,7 +120,7 @@ function writtenBreaks(entry: OutputEntry) {
       : -1;
   return {
     table: summary,
-    bases: [{ name: REQUIRED_DECLINE, column }],
+    bases: [{ name: REQUIRED_DECLINE, column, percent: declineHeader === PERCENT_COLUMN }],
     test: summary.headers.indexOf("Condition"),
     status: status < 0 ? undefined : status,
     ranked: false,
@@ -137,7 +139,8 @@ const publicText = (text: string) => readerCell(text);
 /** The table's rows as written; only a module-written first-break ranking is ordered by decline. */
 function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, status?: number) {
   const rows = table.rows.map(({ line, cells }) => {
-    const text = cells[basis.column] ?? "";
+    const written = cells[basis.column] ?? "";
+    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(written) ? `${written}%` : written;
     return {
       line,
       label: publicText(cells[test] ?? ""),
@@ -264,12 +267,13 @@ export function Ladder({
           {ticks.map((tick, index) => (
             <span
               key={tick.at}
+              data-axis-tick
               className={`absolute font-mono text-caption text-text-tertiary tabular-nums ${
                 index === 0
                   ? ""
                   : index === ticks.length - 1
                     ? "-translate-x-full"
-                    : "-translate-x-1/2"
+                    : "-translate-x-1/2 hidden @2xl:block"
               }`}
               style={{ left: share(tick.at) }}
             >
@@ -367,7 +371,7 @@ export function BreakPointsTile({
         label: row.label,
         detail: row.status,
         at: row.value === null ? null : row.value / scale.top,
-        words: row.text || "Not stated",
+        words: row.text || displayNumber(null),
         figure: row.value === null ? "" : row.text,
         bar: row.value === null ? undefined : { "data-decline": String(row.value) },
       }))}

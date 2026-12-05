@@ -48,6 +48,7 @@ from urllib.parse import urljoin, urlsplit
 
 from deploy_workflow.research import webfetch
 from deploy_workflow.research.webfetch import ConnectionLike, ConnectionTarget, ResponseLike
+from deploy_workflow.signal.texts import short_error
 
 TIMEOUT_SECONDS = 10
 TOTAL_SECONDS = 10
@@ -59,7 +60,6 @@ ACCEPT = (
 )
 _DEFAULT_PORT = 443
 _CHUNK_BYTES = 64 * 1024
-_ERROR_TEXT_LIMIT = 200
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
 Resolver = Callable[[str], Iterable[str]]
@@ -79,7 +79,7 @@ class FetchRefused(ValueError):
     """A fetch rule was broken; the message names it, in at most 200 characters."""
 
     def __init__(self, reason: object) -> None:
-        super().__init__(_short(reason))
+        super().__init__(short_error(reason))
 
 
 @dataclass(frozen=True)
@@ -165,10 +165,6 @@ class _Budget:
         return FetchRefused(rules.over or f"{rules.what} is larger than {_size(rules.max_bytes)}")
 
 
-def _short(error: object) -> str:
-    return " ".join(str(error).split())[:_ERROR_TEXT_LIMIT]
-
-
 def _size(count: int) -> str:
     whole, rest = divmod(count, 1024 * 1024)
     return f"{whole} MB" if whole and not rest else f"{count} bytes"
@@ -203,7 +199,7 @@ def _locate(url: str, *, redirect: bool, what: str = "feed") -> _Place:
         parts = urlsplit(url)
         port = parts.port
     except ValueError as error:
-        raise FetchRefused(f"{what} address is not valid: {_short(error)}") from error
+        raise FetchRefused(f"{what} address is not valid: {short_error(error)}") from error
     if parts.scheme != "https":
         raise FetchRefused("only https addresses are fetched")
     if not parts.netloc:
@@ -234,7 +230,7 @@ def _checked(host: str, resolve: Resolver) -> list[str]:
     try:
         addresses = list(resolve(host))
     except OSError as error:
-        raise FetchRefused(f"could not resolve {host}: {_short(error)}") from error
+        raise FetchRefused(f"could not resolve {host}: {short_error(error)}") from error
     if not addresses:
         raise FetchRefused(f"{host} resolved to no address")
     for address in addresses:
@@ -313,7 +309,31 @@ def _redirect_url(current: str, response: ResponseLike, hops: int) -> str:
 
 def _validator(response: ResponseLike, name: str) -> str | None:
     value = response.getheader(name)
-    return value if value is not None and _VALIDATOR.fullmatch(value) else None
+    if value is None or not _VALIDATOR.fullmatch(value):
+        return None
+    return None if name == "ETag" and _is_star(value) else value
+
+
+def _members(value: str) -> list[str]:
+    """Split a list of entity tags at commas outside double quotes.
+
+    An unbalanced quote leaves the rest of the value as one member.
+    """
+    members: list[str] = []
+    start, quoted = 0, False
+    for position, char in enumerate(value):
+        if char == '"':
+            quoted = not quoted
+        elif char == "," and not quoted:
+            members.append(value[start:position])
+            start = position + 1
+    members.append(value[start:])
+    return members
+
+
+def _is_star(value: str) -> bool:
+    """Whether any list member reads as the If-None-Match wildcard (RFC 9110 8.8.3)."""
+    return any(member.strip().removeprefix("W/").startswith("*") for member in _members(value))
 
 
 def _ok_body(response: ResponseLike, budget: _Budget) -> bytes:
@@ -349,8 +369,15 @@ def _answer(
     return Fetched(body, _validator(response, "ETag"), _validator(response, "Last-Modified"))
 
 
-def _stored(value: str | None) -> str | None:
-    return value if value is not None and _VALIDATOR.fullmatch(value) else None
+def _stored(value: str | None, *, etag: bool = False) -> str | None:
+    if value is None or not _VALIDATOR.fullmatch(value) or (etag and _is_star(value)):
+        return None
+    return value
+
+
+def sendable(etag: str | None, modified: str | None) -> tuple[str | None, str | None]:
+    """The stored validator pair as `fetch` will actually send it."""
+    return _stored(etag, etag=True), _stored(modified)
 
 
 def _certifi_bundle() -> str | None:
@@ -404,7 +431,7 @@ def _run[T](
         raise FetchRefused(f"fetch failed: {type(error).__name__}") from error
     # ValueError: http.client refusing a header value or a request line it cannot encode.
     except (OSError, ValueError) as error:
-        raise FetchRefused(f"fetch failed: {_short(error) or type(error).__name__}") from error
+        raise FetchRefused(f"fetch failed: {short_error(error) or type(error).__name__}") from error
 
 
 def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only wirings
@@ -430,7 +457,7 @@ def fetch(  # noqa: PLR0913 -- the address, its two validators, and keyword-only
         raise FetchRefused("the user agent is not plain text")
     over = None if limit == MAX_BYTES else f"the file is larger than {limit // 1024} KiB"
     rules = Rules(accept=accept, user_agent=user_agent, max_bytes=limit, over=over)
-    etag = _stored(etag)  # a stored value is held to what a server may send
+    etag = _stored(etag, etag=True)  # a stored value is held to what a server may send
     modified = _stored(modified)
     validators = {"If-None-Match": etag, "If-Modified-Since": modified}
 

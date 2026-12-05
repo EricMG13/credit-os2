@@ -1,10 +1,20 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { moneyCode } from "@/utils/moneyNotation";
 import { orderPeriods } from "@/utils/periodOrder";
 import { Button } from "@/components/base/buttons/button";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { ArrowRight } from "@untitledui/icons";
-import { useState, type ReactNode } from "react";
+import {
+  cloneElement,
+  isValidElement,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import type { PeriodKind } from "@/components/kit/PeriodChips";
+import { periodKinds } from "@/utils/periodKinds";
 import { moduleName } from "../api";
 import { asOfDate } from "../runFigures";
 import { field, label } from "../layout";
@@ -26,9 +36,9 @@ import {
   forecastCaseLabel,
   gridOf,
 } from "../visuals/LegacyForecast";
-import { canCompareLeverage, LeveragePath } from "../visuals/ForecastPath";
-import { RunCharts } from "./RunCharts";
+import { canCompareLeverage, LeveragePath, type PathNote } from "../visuals/ForecastPath";
 import { ForecastStatement } from "../visuals/ForecastStatement";
+import { withChartNotes } from "./leverageNotes";
 import { PublishedSource } from "./PublishedTrace";
 import {
   caseDriverGroup,
@@ -39,6 +49,8 @@ import {
 } from "./ForecastRecord";
 import {
   caseYears,
+  modelOfKind,
+  modelPeriods,
   cellsOf,
   cites,
   COVER_ON_EBITDA,
@@ -59,11 +71,13 @@ import {
   ForecastStats,
   type CaseChoice,
 } from "./ForecastHeader";
+import { PeriodControl } from "./PeriodControl";
 import { ModuleGap } from "./ForecastGaps";
 import { WhatBreaks } from "./ForecastBreaks";
 import { AssumptionsByCase } from "./ForecastAssumptions";
 import { ForecastPlanningGrid } from "./ForecastPlanningGrid";
 import {
+  inputPeriods,
   planningCaseFor,
   planningGrid,
   type DownsideInputs,
@@ -72,6 +86,7 @@ import {
 import { SourcesAndUses } from "./ForecastCash";
 import { PublishedModelTile, ScopeTile } from "./ForecastScopeTile";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { readerReason } from "./overview/reason";
 
 type Model = ReturnType<typeof buildReportView>["models"][number];
 type Replay = NonNullable<ReturnType<typeof buildReportView>["previewForecast"]>;
@@ -269,6 +284,31 @@ function forecastSources(
   };
 }
 
+/**
+ * The net leverage chart's trace control carrying its notes (G-8): true caveats as limitations,
+ * missing-value sentences as gaps, and none twice (see `withChartNotes`).
+ */
+function leverageNoteTrace(base: ReactNode, notes: PathNote[], evidenceHref: string | undefined) {
+  const own = isValidElement<ComponentProps<typeof PublishedSource>>(base) ? base : undefined;
+  const context = own?.props.context ?? {
+    heading: "Net leverage path",
+    statement: "",
+    details: [],
+  };
+  const merged = withChartNotes(context, notes);
+  return own ? (
+    cloneElement(own, { context: merged })
+  ) : (
+    <PublishedSource
+      name="Net leverage path"
+      href={evidenceHref ?? "#evidence/summary"}
+      context={merged}
+    >
+      Forecast inputs
+    </PublishedSource>
+  );
+}
+
 type View = ReturnType<typeof buildReportView>;
 type Ready = { state: "ready"; entry: OutputEntry; descriptor: Record<string, unknown> };
 
@@ -381,6 +421,22 @@ function CaseTile({
   );
 }
 
+/** Why the page has no model. A model the run withheld is said to be, with the reason the run
+ * recorded; a reason of many lines (a validation report) or one the reader rule keeps off a
+ * working page is said not to be shown. */
+function NoModel({ withheld }: { withheld: string | undefined }) {
+  if (!withheld)
+    return <InlineLimitation>No forecast model was published for this run.</InlineLimitation>;
+  const reason = withheld.includes("\n") ? null : readerReason(withheld);
+  return (
+    <InlineLimitation tone="warning">
+      {reason === null
+        ? "The forward model was withheld from this run. Its recorded reason cannot be shown here."
+        : `The forward model was withheld from this run: ${reason.replace(/\.$/u, "")}.`}
+    </InlineLimitation>
+  );
+}
+
 function modelUnits(model: ForecastResult, input: ForecastInput, view: View) {
   const published = word(record(model.cashflow).units);
   if (published || !input) return published;
@@ -419,7 +475,7 @@ function basisItems(model: Model, group: string | undefined, units: string, case
             label: "Forecast years",
             value:
               first && last
-                ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
+                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
                 : "Not recorded",
           },
         ]
@@ -479,6 +535,7 @@ function ModelTiles({
   source,
   reportPage,
   units,
+  periodKind,
 }: {
   model: ForecastResult;
   view: View;
@@ -490,6 +547,8 @@ function ModelTiles({
   source: ForecastSource;
   reportPage?: { model: Model; select: ReactNode };
   units: string;
+  /** The page's selected period kind when it offers several; the Sources and uses year is FY only. */
+  periodKind?: PeriodKind;
 }) {
   const { group, caseName, selectedCase, caseMode } = reading;
   const leverage = readLeverage(model);
@@ -540,11 +599,18 @@ function ModelTiles({
       evidenceHref={evidenceHref}
     />
   );
-  const sourcesAndUses = one ? (
-    <SourcesAndUses model={model} group={group} caseName={caseName} units={units} source={source} />
-  ) : (
-    <CaseTile title="Sources and uses" span={4} missing={missing} evidenceHref={evidenceHref} />
-  );
+  const sourcesAndUses =
+    periodKind !== undefined && periodKind !== "FY" ? null : one ? (
+      <SourcesAndUses
+        model={model}
+        group={group}
+        caseName={caseName}
+        units={units}
+        source={source}
+      />
+    ) : (
+      <CaseTile title="Sources and uses" span={4} missing={missing} evidenceHref={evidenceHref} />
+    );
   const statement = (
     <Tile
       span={12}
@@ -642,6 +708,13 @@ function ModelTiles({
                 ? source("Net leverage path", { row: leverage.measure.label, case: "" })
                 : undefined
             }
+            noteTrace={(notes) =>
+              leverageNoteTrace(
+                source("Net leverage path", { row: leverage.measure?.label ?? "", case: "" }),
+                notes,
+                evidenceHref,
+              )
+            }
           />
         ) : (
           <CaseTile
@@ -718,7 +791,22 @@ function ForecastReplayTile({ folder, replay }: { folder: string; replay: Replay
   );
 }
 
-function useForecastCases(model: ForecastResult | undefined, ownInputs?: ForecastInput) {
+/** The keys of the planning cases the whole model lacks altogether. */
+function absentKeys(whole: ForecastResult) {
+  const options = forecastCaseOptions(whole);
+  const choices = caseChoices(whole, options, readLeverage(whole));
+  return new Set(
+    coordinatedChoices(choices)
+      .filter(({ mode }) => mode === "missing")
+      .map(({ key }) => key),
+  );
+}
+
+function useForecastCases(
+  model: ForecastResult | undefined,
+  ownInputs?: ForecastInput,
+  whole?: ForecastResult,
+) {
   const [chosenCase, setChosenCase] = useState("");
   const caseOptions = model ? forecastCaseOptions(model) : [];
   const inModel = model ? caseChoices(model, caseOptions, readLeverage(model)) : [];
@@ -730,7 +818,13 @@ function useForecastCases(model: ForecastResult | undefined, ownInputs?: Forecas
             ? [{ name: label, rawGroup: `${label} case`, hatched: false }]
             : [],
         );
-  const cases = coordinatedChoices(publishedCases);
+  const offered = coordinatedChoices(publishedCases);
+  // G-28: under a period kind a case the run holds but that has no column of that kind is not
+  // offered (it is not "not in this run"); a case the run lacks altogether stays as it was.
+  const lacking = whole && whole !== model ? absentKeys(whole) : null;
+  const cases = lacking
+    ? offered.filter(({ mode, key }) => mode !== "missing" || lacking.has(key))
+    : offered;
   const published = cases.filter(({ mode }) => mode === undefined);
   const current =
     cases.find(({ key }) => key === chosenCase) ??
@@ -770,23 +864,39 @@ export function ForwardForecast({
     (model) => forecastHandoff(model, view.entries, run.folder) === entry,
   );
   const [index, setIndex] = useState(0);
+  const [chosenKind, setChosenKind] = useState<PeriodKind | null>(null);
   const published = ownModels[index] ?? ownModels[0];
   const retained = view.previewForecast;
   const replay =
     !published && retained?.handoff === entry && retained.forecastDigest === entry.output.sha256
       ? retained
       : undefined;
-  const model = published ?? (replay && { cashflow: replay.cashflow, runFolder: run.folder });
+  const whole = useMemo(
+    () => published ?? (replay && { cashflow: replay.cashflow, runFolder: run.folder }),
+    [published, replay, run.folder],
+  );
   const input = forecastInput(entry);
-  const { cases, current, reading, setChosenCase } = useForecastCases(model, input);
+  // G-28: the kinds the model's main grid holds; the chosen one restricts the main, other and
+  // written grids every tile below reads (nothing is computed: the other kinds' columns are left
+  // out; a column of a kind no chip offers stays).
+  const periods = whole ? modelPeriods(whole) : input ? inputPeriods(input.value) : [];
+  const kinds = periodKinds(periods);
+  const kind = chosenKind !== null && kinds.includes(chosenKind) ? chosenKind : (kinds[0] ?? null);
+  const several = kinds.length > 1;
+  const model = useMemo(
+    () => (whole && kind !== null && several ? modelOfKind(whole, kind) : whole),
+    [whole, kind, several],
+  );
+  const { cases, current, reading, setChosenCase } = useForecastCases(model, input, whole);
   const evidenceHref = evidencePath(run.folder, entry, input?.line);
   const href = (line: number) => evidencePath(run.folder, entry, line);
   const units = model ? modelUnits(model, input, view) : "";
   const source = forecastSources(model, input, href, reading.selectedCase, units);
   return (
     <Bento>
-      {(cases.length > 1 || ownModels.length > 1 || replay) && (
+      {(cases.length > 1 || ownModels.length > 1 || replay || kinds.length > 0) && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 lg:col-span-12">
+          <PeriodControl periods={periods} value={kind} onChange={setChosenKind} />
           {replay && (
             <div className="flex items-center gap-2">
               <span className="text-small text-text-secondary">Test preview calculation</span>
@@ -825,6 +935,7 @@ export function ForwardForecast({
           href={href}
           source={source}
           units={units}
+          periodKind={several && kind !== null ? kind : undefined}
         />
       ) : (
         <>
@@ -898,9 +1009,7 @@ export function Forecast({
             ) : undefined
           }
         >
-          {!model && !replay && (
-            <InlineLimitation>No forecast model was published for this run.</InlineLimitation>
-          )}
+          {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
           {model && !input && (
             <InlineLimitation tone="warning">
               The model could not be matched to a single readable record of its inputs. Check
@@ -933,13 +1042,6 @@ export function Forecast({
             }}
           />
         )}
-        <div
-          id="forecast-run-charts"
-          tabIndex={-1}
-          className="cs-mod-card min-w-0 scroll-mt-4 rounded-ds-lg border border-border-subtle bg-surface-card p-5 focus:outline-2 focus:outline-offset-2 focus:outline-focus sm:p-6 lg:col-span-12"
-        >
-          <RunCharts view={view} folder={run.folder} />
-        </div>
       </Bento>
     </div>
   );

@@ -98,11 +98,11 @@ function withPart(made: OutputEntry, kind: "map" | "lane" | "chart", name: strin
 }
 
 it("CP-2A draws the published stress map with both lanes and the written relationship", () => {
-  const { container, getByRole, getByText } = render(
+  const { container, getByRole, getByText, queryByRole } = render(
     <DownsideLead {...leadProps(proofHandoff("CP-2A"))} />,
   );
-  expect(getByRole("heading", { name: "Supports credit" })).toBeVisible();
-  expect(getByRole("heading", { name: "Pressures credit" })).toBeVisible();
+  expect(getByRole("heading", { name: "Stress paths" })).toBeVisible();
+  expect(queryByRole("heading", { name: /^(?:Supports|Pressures) credit$/ })).toBeNull();
   expect(getByText("Synthetic link · Assumption")).toBeVisible();
   expect(container.querySelector("[data-map-edge] > path")).toHaveAttribute(
     "stroke-dasharray",
@@ -128,7 +128,7 @@ it("CP-3 does not draw lane Instruments", () => {
 it("CP-4 draws its published Legal lane and maps within their slots", () => {
   const { container } = render(legalPage(proofHandoff("CP-4")));
   const dates = container.querySelector("#module-slot-legal-dates");
-  const entity = container.querySelector("#module-slot-entities");
+  const entity = container.querySelector("#module-slot-structure"); // G-13
   expect(dates).toHaveTextContent("Synthetic review");
   expect(entity).toHaveTextContent("Synthetic link");
   expect(entity).not.toHaveTextContent("Synthetic review");

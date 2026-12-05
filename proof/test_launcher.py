@@ -478,12 +478,14 @@ def assert_published_coverage(workspace: dict[str, Any]) -> None:
     rows = [row["cells"] for row in table["rows"]]
     assert ["net leverage", "FY2024", "2.25", "x", "Leverage table"] in rows
     assert ["period end date", "FY2024", "2024-09-30", "date", "Period table"] in rows
+    # G-29: S7 supplies FY2024 capex
+    assert ["capex", "FY2024", "90", "US$m", "Cash flow statement"] in rows
     assert [
-        "capex",
+        "EBITDA margin",
         "FY2024",
-        "Not supplied: no capex is stated in the cash flow statement",
-        "US$m",
-        "Cash flow statement",
+        "Not supplied: no EBITDA margin is stated in this module",
+        "%",
+        "Income statement",
     ] in rows
 
 

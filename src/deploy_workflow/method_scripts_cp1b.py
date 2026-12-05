@@ -32,6 +32,7 @@ A figure stated over a zero prior disagrees: the script gives none.
 import re
 import types
 from dataclasses import dataclass, replace
+from functools import partial
 
 from deploy_workflow import method_scripts as core
 from deploy_workflow.method_scripts import (
@@ -56,6 +57,7 @@ from deploy_workflow.method_scripts import (
     scale_of,
     share,
 )
+from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.prose_checks import ISO_4217
 
 CREDIT_METRICS = ARCHIVE + "skills/cp-1-canonical-data-foundation/scripts/credit_metrics.py"
@@ -87,11 +89,27 @@ _PERIOD = re.compile(
     r"^(?:fy|cy|ltm|ytd|[hq][1-4]|[1-4][hq]|\d{1,2}m)?\s*(?:fy)?\s*'?(?:19|20)?\d{2}[a-z]?$"
 )
 _YEAR = re.compile(r"^(?P<pre>.*?)(?P<year>(?:19|20)\d{2}|\d{2})(?P<post>[a-z]?)$")
+# Header kinds that name a fiscal year under the pin: `FY2024`, a bare `2024`, a `CY2024`.
+_FISCAL_KINDS = frozenset({"fy", "cy", ""})
+# The period columns contract (G-28): its sentence in `CP1B_NOTE` is the pin the launcher reads.
+PERIOD_COLUMNS_PIN = "Period columns contract G28 v1"
+
+
+def period_columns_pinned(instructions: bytes) -> bool:
+    """Whether the instructions before METHOD_MARK carry the period columns pin (G-28): only an
+    answer written to them is held to the fiscal-year pair."""
+    head = instructions.partition(METHOD_MARK.encode())[0]
+    return f"\n\n{PERIOD_COLUMNS_PIN}.".encode() in head
+
+
 # Sent to CP-1B (owner, 2026-11-16: fix all): the check reads only these two cell shapes.
 CP1B_NOTE = (
     "Python checks T4.6 after you answer: write `Prior/Current` as two plain figures in the "
     "table's stated unit (`6585 / 7940`) and `Abs/%` as the change then the percentage "
     "(`1355; 20.6%`). A row written another way is not checked.\n\n"
+    f"{PERIOD_COLUMNS_PIN}. Write quarterly and LTM columns only where the sources hold them; "
+    "never pad one. T4.4's YoY column is the fiscal-year pair; put quarter-on-quarter and LTM "
+    "comparisons in T4.6 and `Chart data: prior and current results`.\n\n"
 )
 
 
@@ -289,7 +307,7 @@ def _t46(text: str) -> list[_Pair] | str:
 
 def _two_units(unit: str) -> bool:
     """Whether unit words name more than one scale (`m` then `bn`) or currency (`USD`, `EUR`)."""
-    words = re.findall(r"[a-z]+", unit.casefold().replace("us$", " "))
+    words = re.findall(r"[a-z]+", core.unscaled_periods(unit, heading=True).replace("us$", " "))
     scales = {core._SCALES[w] for w in words if w in core._SCALES}
     codes = {c for c in re.findall(r"(?<![A-Za-z])[A-Z]{3}(?![A-Z])", unit) if c in ISO_4217}
     codes |= {code for symbol, code in core._SYMBOLS.items() if symbol in unit.casefold()}
@@ -392,7 +410,25 @@ def _year_earlier(label: str, labels: list[str]) -> int | None:
     return same[0] if len(same) == 1 else None
 
 
-def _t44(text: str, tables: types.ModuleType) -> list[_Pair] | str:
+def _year_pairs(
+    header: list[str], periods: list[int], labels: list[str], *, fy_pairs: bool
+) -> list[tuple[int, int]]:
+    """Each (column, its year-earlier column) at the latest year: the table's, or with
+    ``fy_pairs`` each period kind's own latest year (G-28)."""
+    kinds = {_kind(header[i]) for i in periods} if fy_pairs else {None}
+    found = []
+    for kind in kinds:
+        own = [i for i in periods if kind is None or _kind(header[i]) == kind]
+        top = max(_year(header[i]) for i in own)
+        found += [
+            (i, j)
+            for i in own
+            if _year(header[i]) == top and (j := _year_earlier(header[i], labels)) is not None
+        ]
+    return sorted(found)
+
+
+def _t44(text: str, tables: types.ModuleType, *, fy_pairs: bool = False) -> list[_Pair] | str:
     table = register_table(text, "T4.4")
     if isinstance(table, str):
         return table
@@ -405,15 +441,13 @@ def _t44(text: str, tables: types.ModuleType) -> list[_Pair] | str:
     if not periods:
         return "T4.4 names no period columns"
     labels = [table[0][i] if i in periods else "" for i in range(len(table[0]))]
-    top = max(_year(table[0][i]) for i in periods)
-    pairs = [
-        (i, j)
-        for i in periods
-        if _year(table[0][i]) == top and (j := _year_earlier(table[0][i], labels)) is not None
-    ]
+    pairs = _year_pairs(table[0], periods, labels, fy_pairs=fy_pairs)
     if not pairs:
         return "T4.4 has no period column one year before its latest"
-    if len({_kind(table[0][i]) for i, _ in pairs}) > 1:  # `Q3 2024` and `9M 2024` both pair
+    fiscal = [p for p in pairs if _kind(table[0][p[0]]) in _FISCAL_KINDS] if fy_pairs else []
+    if fiscal:  # G-28: the fiscal-year pair is the YoY column whatever else pairs
+        pairs = fiscal
+    elif len({_kind(table[0][i]) for i, _ in pairs}) > 1:  # `Q3 2024` and `9M 2024` both pair
         return (
             "T4.4 has more than one period kind with a year-earlier column; its YoY pair is unsaid"
         )
@@ -444,10 +478,16 @@ def _joined_yoy(cell: str, prior: str, current: str, tables: types.ModuleType) -
     return _abs_pct(text, _change(prior, current))
 
 
-def check(text: str, loaded: Loaded, _upstream: Upstream) -> list[Outcome]:
-    """Each T4.6 % Change and T4.4 YoY %, recomputed by the script's `growth`."""
+def check(
+    text: str, loaded: Loaded, _upstream: Upstream, *, fy_pairs: bool = False
+) -> list[Outcome]:
+    """Each T4.6 % Change and T4.4 YoY %, recomputed by the script's `growth`. ``fy_pairs``: the
+    instructions carried `PERIOD_COLUMNS_PIN`."""
     out: list[Outcome] = []
-    for ident, read in (("T4.6", _t46(text)), ("T4.4", _t44(text, loaded.tables))):
+    for ident, read in (
+        ("T4.6", _t46(text)),
+        ("T4.4", _t44(text, loaded.tables, fy_pairs=fy_pairs)),
+    ):
         if isinstance(read, str):
             where = _Where("CP-1B", CREDIT_METRICS, "% Change: all", ident)
             out.append(where("not checked", reason=read))
@@ -458,3 +498,4 @@ def check(text: str, loaded: Loaded, _upstream: Upstream) -> list[Outcome]:
 
 # Sent `CP1B_NOTE`: the owner raised the `earnings_update` instruction ceiling by its length.
 core.register("CP-1B", CREDIT_METRICS, check, CP1B_NOTE)
+core.register_fy_pairs("CP-1B", partial(check, fy_pairs=True))

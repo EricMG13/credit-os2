@@ -217,22 +217,82 @@ def start_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "run": args.run, "revision": 1, "state": "approved"})
 
 
-def approved_policy(args: argparse.Namespace) -> str | None:
-    if args.dispatch_policy is None and args.shown_policy is None:
+SUPPORTED_CLIENTS = ("codex", "claude", "gemini")
+SUPPORTED_SERVICE_TIERS = ("default", "fast", "ultrafast")
+DISPATCH_POLICY_FIELDS = frozenset({"client", "routes", "max_attempt_seconds", "unmetered"})
+
+
+def _valid_clients_list(policy: Mapping[str, object]) -> tuple[str, ...] | None:
+    clients = policy.get("clients")
+    if not isinstance(clients, list) or not clients:
         return None
-    if args.dispatch_policy is None or args.shown_policy is None:
-        raise ValueError("dispatch policy file and displayed digest are both required")
-    raw = args.dispatch_policy.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
-        raise ValueError("dispatch policy differs from the approved card")
-    policy = json.loads(raw)
-    fields = {"client", "routes", "max_attempt_seconds", "unmetered"}
-    if not isinstance(policy, dict) or set(policy) != fields:
-        raise ValueError("invalid dispatch policy fields")
-    if policy["client"] not in ("codex", "claude", "gemini") or policy["unmetered"] is not True:
-        raise ValueError("development dispatch requires a supported subscription client")
-    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
-        raise ValueError("max_attempt_seconds must be a positive integer")
+    normalized: list[str] = []
+    for item in clients:
+        if not isinstance(item, str) or item not in SUPPORTED_CLIENTS:
+            return None
+        normalized.append(item)
+    if len(set(normalized)) != len(normalized):
+        return None
+    primary = policy.get("client")
+    if (
+        not isinstance(primary, str)
+        or primary not in SUPPORTED_CLIENTS
+        or primary not in normalized
+    ):
+        return None
+    return tuple(normalized)
+
+
+def policy_clients(policy: Mapping[str, object]) -> tuple[str, ...]:
+    """Return the distinct supported clients authorized by a dispatch policy."""
+    if "clients" in policy:
+        explicit = _valid_clients_list(policy)
+        return explicit if explicit is not None else ()
+    primary = policy.get("client")
+    if isinstance(primary, str) and primary in SUPPORTED_CLIENTS:
+        return (primary,)
+    return ()
+
+
+def policy_allows_client(policy: Mapping[str, object], client: str) -> bool:
+    """Return True iff `client` is authorized by `policy`."""
+    return client in policy_clients(policy)
+
+
+def _route_matches_policy_item(
+    item: object,
+    default_client: object,
+    client: str,
+    route: Mapping[str, object],
+) -> bool:
+    if not isinstance(item, Mapping) or not valid_route(item):
+        return False
+    if item.get("model") != route.get("model") or item.get("effort") != route.get("effort"):
+        return False
+    if item.get("client", default_client) != client:
+        return False
+    if "service_tier" in route:
+        return bool(route["service_tier"] == item.get("service_tier", "default"))
+    return True
+
+
+def policy_allows_route(
+    policy: Mapping[str, object], client: str, route: Mapping[str, object]
+) -> bool:
+    """Return True iff `policy` authorizes `route` for `client`."""
+    clients = policy_clients(policy)
+    if client not in clients or not valid_route(route):
+        return False
+    if "client" in route and route["client"] != client:
+        return False
+    routes = policy.get("routes")
+    if not isinstance(routes, list):
+        return False
+    default_client = None if len(clients) > 1 else policy.get("client")
+    return any(_route_matches_policy_item(item, default_client, client, route) for item in routes)
+
+
+def _validate_policy_routes(policy: Mapping[str, object]) -> None:
     routes = policy["routes"]
     if (
         not isinstance(routes, list)
@@ -242,6 +302,36 @@ def approved_policy(args: argparse.Namespace) -> str | None:
         raise ValueError(
             "allowlist valid model and effort pairs, with medium for Astra and high for Fable"
         )
+    allowed_clients = policy_clients(policy)
+    if len(allowed_clients) > 1:
+        if any(route.get("client") not in allowed_clients for route in routes):
+            raise ValueError(
+                "multi-client dispatch policies require each route to name an approved client"
+            )
+    elif any("client" in route and route["client"] != policy["client"] for route in routes):
+        raise ValueError("route client must match the approved dispatch policy client")
+
+
+def approved_policy(args: argparse.Namespace) -> str | None:
+    if args.dispatch_policy is None and args.shown_policy is None:
+        return None
+    if args.dispatch_policy is None or args.shown_policy is None:
+        raise ValueError("dispatch policy file and displayed digest are both required")
+    raw = args.dispatch_policy.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.shown_policy:
+        raise ValueError("dispatch policy differs from the approved card")
+    policy = parse_policy_json(raw)
+    if set(policy) - {"clients"} != DISPATCH_POLICY_FIELDS:
+        raise ValueError("invalid dispatch policy fields")
+    if policy["client"] not in SUPPORTED_CLIENTS or policy["unmetered"] is not True:
+        raise ValueError("development dispatch requires a supported subscription client")
+    if "clients" in policy and _valid_clients_list(policy) is None:
+        raise ValueError(
+            "dispatch policy clients must be distinct supported clients including client"
+        )
+    if type(policy["max_attempt_seconds"]) is not int or policy["max_attempt_seconds"] < 1:
+        raise ValueError("max_attempt_seconds must be a positive integer")
+    _validate_policy_routes(policy)
     return json.dumps(policy, sort_keys=True)
 
 
@@ -265,6 +355,26 @@ METERED_POLICY_FIELDS = {
 }
 
 
+UNMETERED_AUTHORISATION = "unmetered_authorised"
+
+
+def _refuse_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`object_pairs_hook` that refuses a repeated key: the owner is shown the bytes, a parser
+    keeps one value of the two."""
+    keys = [key for key, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise ValueError("policy repeats a key")
+    return dict(pairs)
+
+
+def parse_policy_json(raw: str | bytes) -> dict[str, Any]:
+    """Parse a JSON object policy payload, refusing duplicate keys and non-object JSON."""
+    parsed = json.loads(raw, object_pairs_hook=_refuse_duplicate_keys)
+    if not isinstance(parsed, dict):
+        raise TypeError("policy must be a JSON object")
+    return parsed
+
+
 def metered_policy_json(args: argparse.Namespace) -> str:
     """Validate a metered route policy and return its canonical JSON."""
     if args.client != "openchamber":
@@ -272,8 +382,11 @@ def metered_policy_json(args: argparse.Namespace) -> str:
     raw = args.policy.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.shown_policy:
         raise ValueError("metered policy differs from the approved card")
-    policy = json.loads(raw)
-    if not isinstance(policy, dict) or set(policy) != METERED_POLICY_FIELDS:
+    policy = json.loads(raw, object_pairs_hook=_refuse_duplicate_keys)
+    if (
+        not isinstance(policy, dict)
+        or set(policy) - {UNMETERED_AUTHORISATION} != METERED_POLICY_FIELDS
+    ):
         raise ValueError("invalid metered policy fields")
     if not all(
         isinstance(policy[f], str) and policy[f].strip()
@@ -288,8 +401,20 @@ def metered_policy_json(args: argparse.Namespace) -> str:
         raise ValueError("token bounds must be strictly positive")
     if policy["admission"] != "responses-v1":
         raise ValueError("admission must bind the Responses transport")
-    _positive_int("input_usd_per_million", policy["input_usd_per_million"])
-    _positive_int("output_usd_per_million", policy["output_usd_per_million"])
+    prices = (
+        _positive_int("input_usd_per_million", policy["input_usd_per_million"]),
+        _positive_int("output_usd_per_million", policy["output_usd_per_million"]),
+    )
+    authorised = policy.get(UNMETERED_AUTHORISATION)
+    if UNMETERED_AUTHORISATION in policy and authorised is not True:
+        raise ValueError(f"{UNMETERED_AUTHORISATION} must be true when present")
+    if prices == (0, 0) and authorised is not True:
+        raise ValueError(
+            "a metered policy priced zero for input and output is unmetered; "
+            f"it needs an explicit {UNMETERED_AUTHORISATION}: true"
+        )
+    if prices != (0, 0) and authorised is True:
+        raise ValueError(f"{UNMETERED_AUTHORISATION} applies only to a policy priced zero")
     return json.dumps(policy, sort_keys=True)
 
 
@@ -348,12 +473,20 @@ def add_metered_policy(db: sqlite3.Connection, args: argparse.Namespace) -> None
     emit({"ok": True, "run": args.run, "model": body["model"], "effort": body["effort"]})
 
 
+def change_event_id(db: sqlite3.Connection, run: str, kind: str) -> str:
+    """Id of the next `kind` change: `kind:run`, then `kind:run:n` (n = changes so far)."""
+    n = db.execute("SELECT count(*) FROM events WHERE run=? AND kind=?", (run, kind)).fetchone()[0]
+    return f"{kind}:{run}" if n == 0 else f"{kind}:{run}:{n}"
+
+
 def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    """Record a run's total cap and raise the shared project cap to cover it.
+    """Set a run's total cap and the shared project cap (neither below committed spend).
 
     The ledger checks both the run and project caps, so a metered budget must set both.
-    The project cap only ever rises here (a shared ceiling cannot be silently lowered past
-    other runs); the run cap is set exactly. Units are the run's cost unit (USD thousandths
+    Neither cap may drop below what it already covers: the run cap not below that run's
+    committed spend, the project cap not below the project-wide committed spend (a shared
+    ceiling cannot be silently lowered past other runs). A cap at or above committed may
+    still be lowered. Units are the run's cost unit (USD thousandths
     for metered dispatch). The API key stays in the launcher environment, never here.
     """
     if args.cap < 0 or args.project_cap < 0:
@@ -361,19 +494,41 @@ def set_budget(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.project_cap < args.cap:
         raise ValueError("project cap must be at least the run cap")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
-    db.execute("UPDATE project_limits SET cap=?, workers=workers WHERE id=1", (args.project_cap,))
-    event(
-        db,
-        args.run,
-        f"budget:{args.run}",
-        "budget",
-        {"cap": args.cap, "project_cap": args.project_cap},
-    )
-    db.commit()
+    try:
+        row = db.execute("SELECT revision FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        current = db.execute(
+            "SELECT r.cap AS run_cap, p.cap AS project_cap FROM runs r, project_limits p "
+            "WHERE r.id=? AND p.id=1",
+            (args.run,),
+        ).fetchone()
+        if current is not None and (current["run_cap"], current["project_cap"]) == (
+            args.cap,
+            args.project_cap,
+        ):
+            db.rollback()  # replay of the current state: nothing to record
+            emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
+            return
+        for label, cap, run in (("run", args.cap, args.run), ("project", args.project_cap, None)):
+            committed = committed_spend(db, run)
+            if cap < committed:
+                raise ValueError(f"{label} cap {cap} is below the committed spend {committed}")
+        if db.execute("SELECT 1 FROM project_limits WHERE id=1").fetchone() is None:
+            raise ValueError("no project limits recorded; start a run first")
+        db.execute("UPDATE runs SET cap=? WHERE id=?", (args.cap, args.run))
+        db.execute("UPDATE project_limits SET cap=? WHERE id=1", (args.project_cap,))
+        event(
+            db,
+            args.run,
+            change_event_id(db, args.run, "budget"),
+            "budget",
+            {"cap": args.cap, "project_cap": args.project_cap},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "cap": args.cap, "project_cap": args.project_cap})
 
 
@@ -382,29 +537,69 @@ def set_deadline(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.expires <= int(time.time()):
         raise ValueError("deadline must be in the future")
     db.execute("BEGIN IMMEDIATE")
-    row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
-    if row is None:
-        raise ValueError("unknown run")
-    db.execute(
-        "INSERT INTO deadlines VALUES(?,?) ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
-        (args.run, args.expires),
-    )
-    event(db, args.run, f"deadline:{args.run}", "deadline", {"expires": args.expires})
-    db.commit()
+    try:
+        row = db.execute("SELECT id FROM runs WHERE id=?", (args.run,)).fetchone()
+        if row is None:
+            raise ValueError("unknown run")
+        current = db.execute("SELECT expires FROM deadlines WHERE run=?", (args.run,)).fetchone()
+        if current is not None and current["expires"] == args.expires:
+            db.rollback()  # replay of the current deadline: nothing to record
+        else:
+            db.execute(
+                "INSERT INTO deadlines VALUES(?,?) "
+                "ON CONFLICT(run) DO UPDATE SET expires=excluded.expires",
+                (args.run, args.expires),
+            )
+            event(
+                db,
+                args.run,
+                change_event_id(db, args.run, "deadline"),
+                "deadline",
+                {"expires": args.expires},
+            )
+            db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "run": args.run, "expires": args.expires})
 
 
-def valid_route(route: object) -> bool:
+def _valid_route_fields(route: Mapping[object, object]) -> bool:
+    keys = set(route)
+    if not ({"model", "effort"} <= keys <= {"model", "effort", "client", "service_tier"}):
+        return False
+    model, effort = route["model"], route["effort"]
     if not (
-        isinstance(route, dict)
-        and set(route) == {"model", "effort"}
-        and all(isinstance(value, str) and bool(value.strip()) for value in route.values())
+        isinstance(model, str)
+        and bool(model)
+        and model == model.strip()
+        and isinstance(effort, str)
+        and bool(effort)
+        and effort == effort.strip()
     ):
         return False
-    model_parts = re.split(r"[^a-z]+", route["model"].lower())
-    effort: str = route["effort"]
+    if "client" in route and (
+        not isinstance(route["client"], str) or route["client"] not in SUPPORTED_CLIENTS
+    ):
+        return False
+    if "service_tier" not in route:
+        return True
+    tier = route["service_tier"]
+    return isinstance(tier, str) and tier in SUPPORTED_SERVICE_TIERS
+
+
+def valid_route(route: object) -> bool:
+    if not isinstance(route, Mapping) or not _valid_route_fields(route):
+        return False
+    model_parts = re.split(r"[^a-z]+", str(route["model"]).lower())
+    effort = str(route["effort"])
+    service_tier = route.get("service_tier", "default")
+    if service_tier in ("fast", "ultrafast") and (
+        "astra" in model_parts or effort.lower() == "xhigh"
+    ):
+        return False
     if "astra" in model_parts:
-        return effort == "medium"
+        return effort in ("medium", "high")
     if "fable" in model_parts:
         return effort == "high"
     return True
@@ -450,9 +645,21 @@ def revalidate_attempts(
             """INSERT INTO revalidated_attempts(run,attempt,revision)
                SELECT a.run,a.id,? FROM attempts a LEFT JOIN revalidated_attempts r
                ON (r.run,r.attempt)=(a.run,a.id) WHERE a.run=? AND a.id=?
-               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)=?
+               AND a.state IN ('active','settled') AND COALESCE(r.revision,a.revision)<=?
+               AND NOT EXISTS (SELECT 1 FROM decisions d JOIN events e
+                   ON e.run=d.run AND e.id='decision:'||d.id AND e.kind='decision'
+                   WHERE d.run=a.run AND d.revision>COALESCE(r.revision,a.revision)
+                   AND d.revision<=? AND NOT (COALESCE(json_extract(d.payload,'$.action'),'')
+                   IN ('pause','resume') AND json_extract(d.payload,'$.supersedes') IS NULL
+                   AND json_extract(d.payload,'$.choice') IS NULL))
                ON CONFLICT(run,attempt) DO UPDATE SET revision=excluded.revision""",
-            (args.expected_revision + 1, args.run, attempt, args.expected_revision),
+            (
+                args.expected_revision + 1,
+                args.run,
+                attempt,
+                args.expected_revision,
+                args.expected_revision,
+            ),
         )
         if cursor.rowcount != 1:
             raise ValueError(f"attempt {attempt!r} is ineligible or duplicated")
@@ -473,6 +680,16 @@ def validate_progress(db: sqlite3.Connection, run: str, payload: dict[str, Any])
         is None
     ):
         raise ValueError("progress must identify an existing attempt in this run")
+
+
+def supersedes_decision(db: sqlite3.Connection, run: str, target: object) -> bool:
+    """True when `target` names a decision event (one that advanced the revision)."""
+    if not isinstance(target, str):
+        return False
+    row = db.execute(
+        "SELECT kind FROM events WHERE run=? AND id=?", (run, f"decision:{target}")
+    ).fetchone()
+    return row is not None and row["kind"] == "decision"
 
 
 def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -502,6 +719,11 @@ def decision_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     action = payload.get("action")
     if kind == "note" and action is not None:
         raise ValueError("a milestone note cannot change the run")
+    if kind == "note" and supersedes_decision(db, args.run, payload.get("supersedes")):
+        raise ValueError(
+            "a note cannot supersede a decision, which would leave its work acceptable; "
+            "record the redirect with the decision command"
+        )
     if "revalidated_attempts" in payload:
         if kind == "note" or action in ("pause", "resume"):
             raise ValueError("only a redirect can revalidate attempts")
@@ -546,16 +768,24 @@ def reconcile_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     emit({"ok": True, "reconciled": args.id, "actual": args.actual})
 
 
+def committed_spend(db: sqlite3.Connection, run: str | None) -> int:
+    """Spend already committed: settled where settled, else reserved (all runs when run is None)."""
+    row = db.execute(
+        "SELECT coalesce(sum(coalesce(settled, reserved)), 0) FROM attempts "
+        "WHERE ? IS NULL OR run=?",
+        (run, run),
+    ).fetchone()
+    return int(row[0])
+
+
 def capacity_available(
     db: sqlite3.Connection, cap: int, workers: int, reserve: int, run: str | None
 ) -> bool:
-    usage = db.execute(
-        """SELECT count(*) FILTER (WHERE state='active') AS active,
-           coalesce(sum(coalesce(settled, reserved)), 0) AS committed
-           FROM attempts WHERE ? IS NULL OR run=?""",
+    active = db.execute(
+        "SELECT count(*) FROM attempts WHERE state='active' AND (? IS NULL OR run=?)",
         (run, run),
-    ).fetchone()
-    return int(usage["active"]) < workers and int(usage["committed"]) + reserve <= cap
+    ).fetchone()[0]
+    return int(active) < workers and committed_spend(db, run) + reserve <= cap
 
 
 APPROVAL_MISMATCH = "attempt must use the approved spec and plan"
@@ -615,19 +845,182 @@ def record_launch_rejection(db: sqlite3.Connection, run: str, attempt: str, revi
     )
 
 
+def metered_settlement_block(
+    db: sqlite3.Connection, run: str, attempt: str, actual: int | None
+) -> str | None:
+    """Why a metered attempt cannot settle yet: unaccounted holds stay reserved until reconciled."""
+    row = db.execute(
+        """SELECT count(*) FILTER (WHERE accounted_for=0) AS open_requests,
+           coalesce(sum(actual) FILTER (WHERE accounted_for=1), 0) AS accounted
+           FROM metered_requests WHERE run=? AND attempt=?""",
+        (run, attempt),
+    ).fetchone()
+    if row["open_requests"]:
+        return (
+            f"attempt has {row['open_requests']} unaccounted metered requests; "
+            "their holds stay reserved until reconciled; the owner may run "
+            "charge-held <run> <attempt> <reason> to charge each full hold"
+        )
+    if actual is not None and actual < row["accounted"]:
+        return f"actual {actual} is below the accounted metered spend {row['accounted']}"
+    return None
+
+
 def settle_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if args.actual < 0:
         raise ValueError("actual cost must be non-negative")
     db.execute("BEGIN IMMEDIATE")
-    cur = db.execute(
-        "UPDATE attempts SET state='settled', settled=? WHERE run=? AND id=? AND state='active'",
-        (args.actual, args.run, args.id),
-    )
-    if cur.rowcount != 1:
-        raise ValueError("unknown or already settled")
-    event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
-    db.commit()
+    try:
+        blocked = metered_settlement_block(db, args.run, args.id, args.actual)
+        if blocked:
+            raise ValueError(blocked)
+        cur = db.execute(
+            "UPDATE attempts SET state='settled', settled=? "
+            "WHERE run=? AND id=? AND state='active'",
+            (args.actual, args.run, args.id),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("unknown or already settled")
+        event(db, args.run, f"settle:{args.id}", "settle", {"actual": args.actual})
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
     emit({"ok": True, "attempt": args.id, "actual": args.actual})
+
+
+def record_overrun(
+    db: sqlite3.Connection, run: str, attempt: str, request_id: str, reported: int
+) -> None:
+    """Keep a provider-reported cost above a request's max_cost.
+
+    An open request stays unaccounted: the figure lives in an event, not in
+    ``metered_requests.actual``, so every reader of ``actual IS NULL`` still sees a hold
+    that cannot be released or settled; ``charge-held`` later books the larger of max_cost
+    and this figure. If the owner already charged the request while it was in flight
+    (accounted_for=1, booked at its hold), the booked actual is raised to the reported cost,
+    and the attempt's settled figure and settlement record by the same difference, so the
+    billed cost is never booked below what the provider reported. The event key makes a
+    repeat raise ``IntegrityError`` and roll everything back, so the raise happens once.
+    """
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        event(
+            db,
+            run,
+            f"overrun:{attempt}:{request_id}",
+            "overrun",
+            {"request_id": request_id, "reported": reported},
+        )
+        row = db.execute(
+            "SELECT actual, accounted_for FROM metered_requests "
+            "WHERE run=? AND attempt=? AND request_id=?",
+            (run, attempt, request_id),
+        ).fetchone()
+        if row is not None and row["accounted_for"] == 1 and int(row["actual"]) < reported:
+            delta = reported - int(row["actual"])
+            db.execute(
+                """UPDATE metered_requests SET actual=?
+                   WHERE run=? AND attempt=? AND request_id=? AND accounted_for=1 AND actual<?""",
+                (reported, run, attempt, request_id, reported),
+            )
+            db.execute(
+                "UPDATE attempts SET settled = settled + ? "
+                "WHERE run=? AND id=? AND state IN ('settled','accepted')",
+                (delta, run, attempt),
+            )
+            db.execute(
+                "UPDATE attempt_settlements SET actual = actual + ? WHERE run=? AND attempt=?",
+                (delta, run, attempt),
+            )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+def charged_by_owner(db: sqlite3.Connection, run: str, attempt: str, request_id: str) -> bool:
+    """Whether a charge-held event booked this request; read only, caller holds the transaction."""
+    return (
+        db.execute(
+            """SELECT 1 FROM events e, json_each(e.result, '$.requests') j
+               WHERE e.run=? AND e.kind='charge-held'
+                 AND json_extract(e.result, '$.attempt')=?
+                 AND json_extract(j.value, '$.request_id')=?""",
+            (run, attempt, request_id),
+        ).fetchone()
+        is not None
+    )
+
+
+def reported_overrun(db: sqlite3.Connection, run: str, attempt: str, row: sqlite3.Row) -> int:
+    found = db.execute(
+        "SELECT result FROM events WHERE run=? AND kind='overrun' AND id=?",
+        (run, f"overrun:{attempt}:{row['request_id']}"),
+    ).fetchone()
+    return int(json.loads(found["result"])["reported"]) if found else 0
+
+
+def charge_held(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    """Owner exit for unknown usage: charge each unaccounted request its full hold.
+
+    A failed or usage-less provider call may still have been billed, so the worst case is
+    booked and never lowered later: the larger of max_cost and any provider-reported cost
+    kept by an overrun. Each charge gets its own event, so the owner can charge again when
+    a later request is left unaccounted. The attempt stays active; the owner then
+    runs ``settle`` with an actual at or above the accounted spend to free the worker slot.
+    """
+    reason = str(args.reason).strip()
+    if not reason:
+        raise ValueError("charge-held requires the owner's reason")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        state = db.execute(
+            "SELECT state FROM attempts WHERE run=? AND id=?", (args.run, args.id)
+        ).fetchone()
+        if state is None or state["state"] != "active":
+            raise ValueError("unknown or not active attempt")
+        open_rows = db.execute(
+            """SELECT request_id, max_cost FROM metered_requests
+               WHERE run=? AND attempt=? AND accounted_for=0 ORDER BY request_id""",
+            (args.run, args.id),
+        ).fetchall()
+        if not open_rows:
+            raise ValueError("attempt has no unaccounted metered request")
+        rows = [
+            {
+                "request_id": r["request_id"],
+                "charge": max(int(r["max_cost"]), reported_overrun(db, args.run, args.id, r)),
+            }
+            for r in open_rows
+        ]
+        for row in rows:
+            db.execute(
+                """UPDATE metered_requests SET actual=?, accounted_for=1
+                   WHERE run=? AND attempt=? AND request_id=? AND accounted_for=0""",
+                (row["charge"], args.run, args.id, row["request_id"]),
+            )
+        requests = [{"request_id": r["request_id"], "charged": int(r["charge"])} for r in rows]
+        total = sum(int(r["charge"]) for r in rows)
+        # The first charge of an attempt keeps the plain id; later ones add the first request
+        # they cover, which no other charge can share (a request is charged once).
+        charge_id = f"charge-held:{args.id}"
+        if db.execute(
+            "SELECT 1 FROM events WHERE run=? AND id=?", (args.run, charge_id)
+        ).fetchone():
+            charge_id += f":{rows[0]['request_id']}"
+        event(
+            db,
+            args.run,
+            charge_id,
+            "charge-held",
+            {"attempt": args.id, "requests": requests, "total": total, "reason": reason},
+        )
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+    emit({"ok": True, "attempt": args.id, "charged": total, "requests": requests})
 
 
 def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -651,7 +1044,12 @@ def recover_run(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     unresolved = []
     for row in rows:
         result = json.loads(row["result"]) if row["result"] is not None else {}
-        if not unmetered or row["reserved"] != 0 or type(result.get("returncode")) is not int:
+        if (
+            not unmetered
+            or row["reserved"] != 0
+            or type(result.get("returncode")) is not int
+            or metered_settlement_block(db, args.run, row["id"], None)
+        ):
             unresolved.append(row["id"])
             continue
         db.execute(
@@ -893,6 +1291,10 @@ def add_settlement_commands(sub: argparse._SubParsersAction[argparse.ArgumentPar
     settle.add_argument("run")
     settle.add_argument("id")
     settle.add_argument("actual", type=int)
+    charge = sub.add_parser("charge-held")
+    charge.add_argument("run")
+    charge.add_argument("id")
+    charge.add_argument("reason")
     reconcile = sub.add_parser("reconcile")
     reconcile.add_argument("run")
     reconcile.add_argument("id")
@@ -963,6 +1365,7 @@ def main() -> int:
         "note": decision_run,
         "launch": launch_run,
         "settle": settle_run,
+        "charge-held": charge_held,
         "reconcile": reconcile_run,
         "recover": recover_run,
         "status": status_run,

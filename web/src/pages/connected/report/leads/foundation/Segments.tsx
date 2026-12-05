@@ -1,7 +1,9 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { isReported, unplacedNotes } from "../kit/tables";
 import { Sparkline } from "../../../visuals/signal/Sparkline";
 import { AMOUNT_BAR, AMOUNT_LEGEND, amountTone } from "./amountTone";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { GapSlot, Measured, SIZE, textWidth } from "../kit/marks";
 import { group } from "../kit/numbers";
 import { safeText } from "../kit/reader";
@@ -46,7 +48,9 @@ function measureWords(
   const prior = periods.prior ? segmentValue(values, periods.prior) : null;
   // A prior cell with the same words as the drawn one (the same stated gap) is said once.
   const before =
-    prior && periods.prior && prior.text !== current ? ` (${periods.prior} ${prior.text})` : "";
+    prior && periods.prior && prior.text !== current
+      ? ` (${periodLabel(periods.prior)} ${prior.text})`
+      : "";
   return `${label} ${current}${before}`;
 }
 
@@ -56,7 +60,7 @@ function apartLine(view: SegmentView, segment: Segment, periods: SegmentPeriods)
     measureWords(view.salesLabel, segment.sales, periods),
     measureWords(view.ebitdaLabel, segment.ebitda, periods),
   ].filter((part): part is string => part !== null);
-  return `${safeText(segment.name)}, ${periods.drawn}: ${parts.join("; ")}.`;
+  return `${safeText(segment.name)}, ${periodLabel(periods.drawn)}: ${parts.join("; ")}.`;
 }
 
 /** Room for a sparkline at the right of a sales row: its width and the gap before it. */
@@ -105,8 +109,8 @@ function salesSeries(
   const said = labels.map((label, at) => {
     const cell = cells[at];
     return cell === undefined || cell === null
-      ? `${label} not stated`
-      : `${label} ${
+      ? `${periodLabel(label)} not stated`
+      : `${periodLabel(label)} ${
           cell.kind === "number"
             ? group(cell.text)
             : cell.kind === "gap"
@@ -132,8 +136,8 @@ function reading(
   series: readonly (SalesSeries | null)[],
 ) {
   const lead = periods.prior
-    ? `Segments, ${view.unit}, ${periods.drawn} with ${periods.prior} beneath`
-    : `Segments, ${view.unit}, ${periods.drawn}`;
+    ? `Segments, ${view.unit}, ${periodLabel(periods.drawn)} with ${periodLabel(periods.prior)} beneath`
+    : `Segments, ${view.unit}, ${periodLabel(periods.drawn)}`;
   const parts = view.segments.map((segment) => {
     const words = [
       measureWords(view.salesLabel, segment.sales, periods),
@@ -321,7 +325,7 @@ function SegmentFigure({
                   one
                     ? {
                         texts: one.texts,
-                        label: `${block.name} ${view.salesLabel}, ${one.first} to ${one.last}`,
+                        label: `${block.name} ${view.salesLabel}, ${periodLabel(one.first)} to ${periodLabel(one.last)}`,
                       }
                     : null
                 }
@@ -360,8 +364,8 @@ function tableOf(view: SegmentView) {
     caption: `Segments, ${view.unit}: ${view.salesLabel} and ${view.ebitdaLabel} by period`,
     headers: [
       "Segment",
-      ...labels.map((label) => `${view.salesLabel}, ${label}`),
-      ...labels.map((label) => `${view.ebitdaLabel}, ${label}`),
+      ...labels.map((label) => `${view.salesLabel}, ${periodLabel(label)}`),
+      ...labels.map((label) => `${view.ebitdaLabel}, ${periodLabel(label)}`),
     ],
     rows,
   };
@@ -382,7 +386,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView }) 
   const labels = view.periods.map((period) => period.label);
   const mixed = view.mixedEbitda.length > 0;
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -393,7 +397,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView }) 
       notes={unplacedNotes(view.unplaced, view.periods.length)}
       table={{
         caption: `Segments, ${view.unit}, by period`,
-        headers: ["Segment", "Measure", ...labels],
+        headers: ["Segment", "Measure", ...labels.map((label) => periodLabel(label))],
         rows: rows.map(({ name, definition, values }) => [
           safeText(name),
           safeText(definition),
@@ -412,19 +416,20 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView }) 
             {safeText(name)} · {safeText(definition)} ·{" "}
             {values
               .flatMap(({ label, cell }) =>
-                cell ? [`${label} ${segmentValue(values, label).text}`] : [],
+                cell ? [`${periodLabel(label)} ${segmentValue(values, label).text}`] : [],
               )
               .join(" · ")}
           </li>
         ))}
       </ul>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
 /** The note that names the drawn periods when the schedule states more than the figure draws. */
 function periodNote(periods: SegmentPeriods) {
   if (!periods.notDrawn.length) return [];
+  // Read only in the trace drawer: the written periods, as the module stated them.
   const drawn = periods.prior
     ? `Bars show ${periods.drawn}; ticks show ${periods.prior}.`
     : `Bars show ${periods.drawn}.`;
@@ -439,12 +444,12 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
   const periods = view ? segmentPeriods(view) : null;
   if (!view || !periods)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "segments") ??
           "This page could not read a period of the segment schedule."}
-      </GapTile>
+      </CardGapTile>
     );
-  const kicker = `${LABEL} · ${view.unit}, ${periods.drawn}`;
+  const kicker = `${LABEL} · ${view.unit}, ${periodLabel(periods.drawn)}`;
   const drawn = view.segments.flatMap((segment) => [
     segmentValue(segment.sales, periods.drawn),
     segmentValue(segment.ebitda, periods.drawn),
@@ -454,16 +459,16 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
     if (scheduleRows(view).some((row) => row.values.some(({ cell }) => cell?.kind === "number")))
       return <StatedSchedule lead={lead} view={view} />;
     return (
-      <GapTile span={6} label={LABEL} kicker={kicker}>
+      <CardGapTile span={6} label={LABEL} kicker={kicker}>
         {view.segments.length
           ? `This page could not read an amount for any business unit in ${periods.drawn}.`
           : "This page could not read a business unit of the segment schedule."}
-      </GapTile>
+      </CardGapTile>
     );
   }
   const apart = view.apart.map((segment) => apartLine(view, segment, periods));
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -475,18 +480,20 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
         <>
           In each business unit the upper bar is{" "}
           <span>
-            {view.salesLabel}, {periods.drawn}
+            {view.salesLabel}, {periodLabel(periods.drawn)}
           </span>{" "}
           and the lower bar{" "}
           <span>
-            {view.ebitdaLabel}, {periods.drawn}
+            {view.ebitdaLabel}, {periodLabel(periods.drawn)}
           </span>
           .
         </>
       }
       legend={[
         ...AMOUNT_LEGEND,
-        ...(periods.prior ? [{ tone: "prior" as const, text: `Tick: ${periods.prior}` }] : []),
+        ...(periods.prior
+          ? [{ tone: "prior" as const, text: `Tick: ${periodLabel(periods.prior)}` }]
+          : []),
         ...(drawn.some((value) => value.kind === "gap")
           ? [{ tone: "gap" as const, text: "Not supplied" }]
           : []),
@@ -506,6 +513,6 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
           ))}
         </div>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

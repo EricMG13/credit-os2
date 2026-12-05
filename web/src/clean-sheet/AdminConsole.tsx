@@ -37,10 +37,40 @@ function MarketFileShortcut() {
   return (
     <a
       href="/settings#market-file"
-      className="self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+      className="inline-flex min-h-8 items-center self-start rounded-ds-sm text-small font-semibold text-text-link hover:underline focus-visible:outline-2 focus-visible:outline-focus"
     >
-      Market file settings
+      {/* PROPOSED copy (plan §3.6): the owner may reword it. */}
+      RV book settings
     </a>
+  );
+}
+
+/**
+ * The Account-menu line. Where the service runs locally (the account read says `local`) there is
+ * no passcode and no sign-in, so it names who sets the profile; until that read says so, and when
+ * it fails, the Entra sentence stands.
+ */
+function AccountSentence({ signIn }: { signIn: boolean }) {
+  return signIn ? <SignedInSentence /> : <Sentence text={OFF_SENTENCE} />;
+}
+
+const OFF_SENTENCE =
+  "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
+
+function Sentence({ text }: { text: string }) {
+  return <p className="text-small text-[var(--cs-ink-secondary)]">{text}</p>;
+}
+
+function SignedInSentence() {
+  const { value } = useResource(readAccount);
+  return (
+    <Sentence
+      text={
+        value?.local === true
+          ? "This device's profile is set by whoever starts the service."
+          : "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
+      }
+    />
   );
 }
 
@@ -275,11 +305,7 @@ export function AdminConsole({
                 Account &amp; passcode elevation
               </h2>
             </div>
-            <p className="text-small text-[var(--cs-ink-secondary)]">
-              {signIn
-                ? "Use the Account control in the top bar to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
-                : "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled."}
-            </p>
+            <AccountSentence signIn={signIn} />
           </section>
         </div>
       </div>

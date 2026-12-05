@@ -139,7 +139,8 @@ function open(entries: OutputEntry[], models: Model[], output?: string) {
 const assumptions = () =>
   within(screen.getByRole("table", { name: "Forecast assumptions by year" }));
 const grid = () => within(screen.getByRole("table", { name: "Forecast grid" }));
-const caseControl = () => within(screen.getByRole("group", { name: "Case" }));
+// G-10: case chips are radios (ToggleChips), not Segmented buttons
+const caseControl = () => within(screen.getByRole("radiogroup", { name: "Case" }));
 
 it("opens one control with the assumptions, statement, waterfall and stress in fixed order", () => {
   const selected = output("a", undefined, true);
@@ -155,19 +156,19 @@ it("opens one control with the assumptions, statement, waterfall and stress in f
   });
   expect(
     caseControl()
-      .getAllByRole("button")
+      .getAllByRole("radio")
       .map(({ textContent }) => textContent),
-  ).toEqual(["Base", "Upside", "Downside", "All"]);
+  ).toEqual(["Base case", "Upside case", "Downside case", "All"]); // S2 choice: ForecastHeader chip text is the case's full name (S2 report open item)
   expect(assumptions().getByText("10.3%")).toBeVisible();
   expect(grid().getByText("$100m")).toBeVisible();
   expect(grid().getByText("3.33x")).toBeVisible();
 
-  fireEvent.click(caseControl().getByRole("button", { name: /Upside/ }));
+  fireEvent.click(caseControl().getByRole("radio", { name: /Upside/ }));
   expect(assumptions().getByText("16.6%")).toBeVisible();
   expect(grid().getByText("$145m")).toBeVisible();
   expect(grid().queryByText("$100m")).toBeNull();
 
-  fireEvent.click(caseControl().getByRole("button", { name: "All" }));
+  fireEvent.click(caseControl().getByRole("radio", { name: "All" }));
   expect(grid().getByText("$100m")).toBeVisible();
   expect(grid().getByText("$145m")).toBeVisible();
   expect(screen.getAllByText("Choose a case to see these figures.")).toHaveLength(2);
@@ -202,15 +203,15 @@ it("shows a saved output's assumptions and exact source when it has no linked mo
   );
 });
 
-it("leaves an unavailable upside as a gap in both the assumptions and statement", () => {
+it("keeps the statement and assumptions unchanged when the unavailable upside chip is pressed", () => {
   const selected = output("a", undefined, true);
   open([selected], [model(selected, "100", false)]);
-  fireEvent.click(caseControl().getByRole("button", { name: /Upside: not in this run/ }));
-  expect(screen.queryByRole("table", { name: "Forecast grid" })).toBeNull();
-  expect(screen.queryByRole("table", { name: "Forecast assumptions by year" })).toBeNull();
-  expect(screen.getByRole("region", { name: "Forecast grid" })).toHaveTextContent(
-    "Value not available",
-  );
+  const chip = caseControl().getByRole("radio", { name: /Upside: not in this run/ });
+  expect(chip).toHaveAttribute("aria-disabled", "true"); // E-RP-05
+  const before = document.body.innerHTML;
+  fireEvent.click(chip);
+  expect(document.body.innerHTML).toBe(before);
+  expect(screen.getByRole("table", { name: "Forecast grid" })).toBeInTheDocument();
 });
 
 it("uses the exact legacy publication path when no pin was emitted", () => {
@@ -254,7 +255,7 @@ it("shows exact written upside input values from the retained TransDigm handoff"
   );
   const entry = { ...stored, selected: true, output: { ...stored.output, sha256: "a".repeat(64) } };
   open([entry], []);
-  fireEvent.click(caseControl().getByRole("button", { name: "Upside" }));
+  fireEvent.click(caseControl().getByRole("radio", { name: "Upside" }));
   expect(assumptions().getAllByText("16.2%")).toHaveLength(3);
   const revenue = assumptions()
     .getByRole("rowheader", { name: /Revenue growth/ })
@@ -293,9 +294,7 @@ it("retains authored findings and puts unused passages in Records", () => {
   const selected = output("a", undefined, true);
   open([selected], []);
   const findings = within(screen.getByRole("region", { name: "Findings" }));
-  fireEvent.click(
-    findings.getByText("The cash figure follows the stated case", { selector: "summary" }),
-  );
+  fireEvent.click(findings.getByRole("button", { name: "Read more" })); // C-S2-I2
   expect(findings.getByText("Cash improves with higher operating receipts.")).toBeVisible();
   expect(screen.queryByText("Original monitoring words.")).toBeNull();
   const records = within(screen.getByRole("region", { name: "Statements and records" }));

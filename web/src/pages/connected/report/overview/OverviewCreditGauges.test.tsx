@@ -7,7 +7,9 @@ import { entry, rowProps, section, table } from "./rows.fixture";
 
 afterEach(cleanup);
 
-const foundation = () =>
+type Missing = { gross?: boolean; cash?: boolean; undrawn?: boolean };
+
+const foundation = ({ gross, cash, undrawn }: Missing = {}) =>
   entry(
     "CP-1",
     [],
@@ -39,14 +41,14 @@ const foundation = () =>
           [
             [
               "FY2023",
-              "6.27",
+              gross ? "Not supplied: not stated" : "6.27",
               "5.17",
               "x",
               "Reported EBITDA; net figure before dividend (pro forma 6.02)",
             ],
             [
               "FY2024",
-              "6.53",
+              gross ? "Not supplied: not stated" : "6.53",
               "4.88",
               "x",
               "Reported EBITDA; net figure before dividend (pro forma 6.02)",
@@ -69,7 +71,15 @@ const foundation = () =>
         table(
           41,
           ["Period", "Cash", "Undrawn committed facilities", "Reporting unit", "Basis"],
-          [["FY2024", "0", "1006", "US$m", "Reported"]],
+          [
+            [
+              "FY2024",
+              cash ? "Not supplied: not stated" : "0",
+              undrawn ? "Not supplied: not stated" : "1006",
+              "US$m",
+              "Reported",
+            ],
+          ],
         ),
       ),
     ],
@@ -110,9 +120,10 @@ const legal = (rows: string[][]) =>
     ],
   );
 
+// G-3: the gauges are kit tiles, not a definition list; a gauge is the tile that holds its label.
 function gauge(label: string) {
-  const parent = screen.getByText(label, { selector: "dt" }).parentElement;
-  if (!parent) throw new Error(`No gauge for ${label}`);
+  const parent = screen.getByText(label).closest("[data-covenant], .grid > *");
+  if (!(parent instanceof HTMLElement)) throw new Error(`No gauge for ${label}`);
   return within(parent);
 }
 
@@ -120,15 +131,87 @@ it("pairs reported net and explicitly written PF with gross leverage, shows the 
   render(<OverviewCreditGauges {...rowProps([foundation()])} />);
   const leverage = gauge("Gross leverage");
   expect(leverage.getByText("6.53x")).toBeVisible();
-  expect(leverage.getByText("6.53x").closest("[data-temperature]")).toHaveAttribute(
-    "data-temperature",
-    "warm",
+  // G-3: temperature is a dot, never a word or a tint.
+  expect(
+    leverage.getByText("6.53x").parentElement?.querySelector('[data-temperature="warm"]'),
+  ).not.toBeNull();
+  // G-7: the change is a badge; its colour role is the badge's tone.
+  expect(leverage.getByText("+0.26x YoY").closest("[data-tone]")).toHaveAttribute(
+    "data-tone",
+    "worse",
   );
-  expect(leverage.getByText(/Net 4\.88x · PF net 6\.02x/)).toBeVisible();
-  expect(leverage.getByText("+0.26x YoY")).toHaveClass("text-worse-mark");
   expect(gauge("Interest cover").getByText("3.29x")).toBeVisible();
   expect(gauge("Liquidity").getByText("$0m")).toBeVisible();
-  expect(gauge("Liquidity").getByText(/Undrawn \$1,006m/)).toBeVisible();
+  expect(gauge("Undrawn facilities").getByText("$1,006m")).toBeVisible();
+});
+
+it("draws net leverage with its PF as its own tile when gross leverage is not supplied", () => {
+  render(<OverviewCreditGauges {...rowProps([foundation({ gross: true })])} />);
+  expect(screen.queryByText("Gross leverage")).toBeNull();
+  const net = gauge("Net leverage");
+  expect(net.getByText("4.88x")).toBeVisible();
+  expect(net.getByText(/PF 6\.02x/)).toBeVisible();
+});
+
+it("draws net leverage in its own tile beside gross leverage, with the PF on the net tile", () => {
+  render(<OverviewCreditGauges {...rowProps([foundation()])} />);
+  expect(gauge("Gross leverage").queryByText(/4\.88x|PF/)).toBeNull();
+  expect(gauge("Net leverage").getByText("4.88x")).toBeVisible();
+});
+
+it("draws undrawn facilities as their own tile, with no Liquidity tile when cash is not supplied", () => {
+  render(<OverviewCreditGauges {...rowProps([foundation({ cash: true })])} />);
+  expect(screen.queryByText("Liquidity")).toBeNull();
+  expect(gauge("Undrawn facilities").getByText("$1,006m")).toBeVisible();
+});
+
+it("draws no undrawn text and no Liquidity tile when neither is supplied", () => {
+  render(<OverviewCreditGauges {...rowProps([foundation({ cash: true, undrawn: true })])} />);
+  expect(screen.queryByText("Liquidity")).toBeNull();
+  expect(screen.queryByText(/Undrawn/)).toBeNull();
+});
+
+it("draws no covenant element when no covenant test is written (§1.9.6)", () => {
+  const { container } = render(<OverviewCreditGauges {...rowProps([foundation()])} />);
+  expect(container.querySelector("[data-covenant]")).toBeNull();
+  expect(screen.queryByText("Covenant test")).toBeNull();
+});
+
+it.each([
+  ["only a percent row", [["Liquidity", "20", "25", "5%", "Passes at or above", "%", ""]]],
+  [
+    "no threshold written",
+    [["Net leverage", "Not supplied: not stated", "4.70", "", "Passes at or below", "x", ""]],
+  ],
+])("draws no covenant element when the table has no drawable test: %s (§1.9.6)", (_name, rows) => {
+  const { container } = render(<OverviewCreditGauges {...rowProps([legal(rows)])} />);
+  expect(container.querySelector("[data-covenant]")).toBeNull();
+  expect(screen.queryByText("Covenant test")).toBeNull();
+});
+
+it("names the covenant dot as the tile dots are named, from the exact headroom, in the kit tooltip", () => {
+  // Headroom 0.30x on a 5.00x limit is 6% of the limit: warm, band 5%-15% (hand-worked).
+  render(
+    <OverviewCreditGauges
+      {...rowProps([
+        legal([["Net leverage", "5.00", "4.70", "0.30x", "Passes at or below", "x", ""]]),
+      ])}
+    />,
+  );
+  const dot = gauge("Covenant test").getByLabelText("warm: 5% to 15% band");
+  expect(dot).toHaveAttribute("data-temperature", "warm");
+  expect(dot).not.toHaveAttribute("title");
+});
+
+it("keeps a covenant headroom of one third exact: 1.0x on a 3.0x limit is 33.3%, no dot", () => {
+  render(
+    <OverviewCreditGauges
+      {...rowProps([
+        legal([["Net leverage", "3.00", "2.00", "1.00x", "Passes at or below", "x", ""]]),
+      ])}
+    />,
+  );
+  expect(gauge("Covenant test").queryByLabelText(/^(?:warm|hot): /)).toBeNull();
 });
 
 it("marks the ordinary maintenance level and leaves the tested current value missing", () => {
@@ -179,7 +262,7 @@ it("ranks written cushions relative to their own thresholds and omits a cash-den
   );
   const test = gauge("Covenant test");
   expect(test.getByText("4.80x")).toBeVisible();
-  expect(test.getByText("Hot")).toBeVisible();
+  expect(test.getByLabelText(/^hot: /)).toHaveAttribute("data-temperature", "hot");
   expect(test.getByText(/Net leverage · level 5\.00x/)).toBeVisible();
 });
 
@@ -187,9 +270,9 @@ it("uses unrounded written covenant cushions at the five-percent boundary", () =
   const handoff = (room: string) =>
     legal([["Net leverage", "5.00", "4.75", room, "Passes at or below", "x", ""]]);
   const { rerender } = render(<OverviewCreditGauges {...rowProps([handoff("0.25x")])} />);
-  expect(gauge("Covenant test").getByText("Warm")).toBeVisible();
+  expect(gauge("Covenant test").getByLabelText(/^warm: /)).toBeVisible();
   rerender(<OverviewCreditGauges {...rowProps([handoff("0.2499999999999999x")])} />);
-  expect(gauge("Covenant test").getByText("Hot")).toBeVisible();
+  expect(gauge("Covenant test").getByLabelText(/^hot: /)).toBeVisible();
 });
 
 it("keeps every covenant test's written basis and limitation in the gauge's trace, naming its tests", async () => {
@@ -265,4 +348,16 @@ it.each([
   ["Carrying debt; net figure before the 2024-10-18 dividend payment (pro forma 6.02)", "6.02"],
 ])("reads a value labelled net pro forma: %s", (basis, expected) => {
   expect(statedNetProForma(netPoint(basis))).toBe(expected);
+});
+
+it("marks covenant headroom by the desk's band: 6% is hot where hot is below 10%", () => {
+  const props = rowProps([
+    legal([["Net leverage", "5.00", "4.70", "0.30x", "Passes at or below", "x", ""]]),
+  ]);
+  const snapshot = { ...props.snapshot, creditBands: { covenant_headroom: [25, 10] } };
+  const { container } = render(<OverviewCreditGauges {...props} snapshot={snapshot} />);
+  expect(container.querySelector("[data-covenant] [data-temperature]")).toHaveAttribute(
+    "data-band",
+    "below 10%: hot band",
+  );
 });

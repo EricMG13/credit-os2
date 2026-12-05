@@ -1370,11 +1370,16 @@ class _Builder:
             section,
             row,
             period,
-            snap.COPIED,
+            source.kind
+            if source is not None and source.kind in (snap.COPIED, snap.COMPUTED)
+            else snap.COPIED,
             fig.text,
             module=source.module if source else None,
             section=source.section if source else None,
             line=source.line if source else None,
+            written=source.written if source else None,
+            number_format=source.number_format if source else None,
+            row_suffix=source.row_suffix if source else "",
         )
 
 

@@ -8,6 +8,8 @@ afterEach(() => {
   cleanup();
   window.localStorage.removeItem("credit-os:density");
   window.localStorage.removeItem("credit-os:navigation-pinned");
+  window.localStorage.removeItem("credit-os:theme");
+  delete document.documentElement.dataset.theme;
   vi.unstubAllGlobals();
 });
 const SECTIONS = [
@@ -36,20 +38,29 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     const banner = screen.getByRole("banner");
-    expect(banner.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
-    expect(within(banner).getByText("Credit OS")).toBeVisible();
+    // G-18: the logo moved from the top bar to the top of the rail, as the home link (Q3)
+    expect(banner.querySelector("img")).toBeNull();
+    expect(within(banner).queryByText("Credit OS")).toBeNull();
+    const logo = screen.getByRole("link", { name: "Credit OS home" });
+    expect(logo).toHaveAttribute("href", "/coverage");
+    expect(logo.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
+    const railFirst = rendered.container.querySelector(".cs-rail-content")?.firstElementChild;
+    expect(railFirst).toBe(logo);
+    expect(railFirst?.querySelector("img")?.getAttribute("src")).toBe("./symbol.svg");
+    expect(screen.getByText("Credit OS").classList.contains("cs-rail-label")).toBe(true);
     expect(within(banner).queryByRole("navigation")).toBeNull();
     expect(within(banner).queryByRole("button", { name: "Compact" })).toBeNull();
     const nav = screen.getByRole("navigation", { name: "Areas" });
     const navLinks = within(nav).getAllByRole("link");
     expect(navLinks.map((el) => [el.textContent, el.getAttribute("href")])).toEqual([
+      ["Credit OS", "/coverage"],
       ["Coverage", "/coverage"],
       ["Library", "/"],
       ["Signal", "/signal"],
       ["Runs", "/runs"],
     ]);
-    expect(navLinks[1]).toHaveAttribute("aria-current", "page");
-    expect(navLinks[0]).not.toHaveAttribute("aria-current");
+    expect(navLinks[2]).toHaveAttribute("aria-current", "page");
+    expect(navLinks[1]).not.toHaveAttribute("aria-current");
     expect(nav).not.toContainElement(within(banner).getByRole("link", { name: "Start run" }));
     const main = screen.getByRole("main");
     expect(main).toHaveClass("cs-main");
@@ -152,6 +163,31 @@ describe("CleanShell", () => {
     expect(screen.getByRole("button", { name: "Compact" })).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("offers a Theme radiogroup in the Account menu that applies and stores the choice", () => {
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Page</p>
+      </CleanShell>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    const radios = within(group).getAllByRole("radio");
+    expect(
+      radios.map(
+        (radio) =>
+          radio.getAttribute("aria-label") ?? radio.closest("label")?.getAttribute("aria-label"),
+      ),
+    ).toEqual(["System", "Light", "Dark", "Dim"]);
+    expect(within(group).getByRole("radio", { name: "System" })).toBeChecked();
+    // Review fix: the native radio takes the action accent and draws no outline of its own.
+    const option = within(group).getByRole("radio", { name: "Dim" }).closest("label");
+    expect(option).toHaveClass("accent-[var(--color-action)]", "[&_input]:outline-none");
+    fireEvent.click(within(group).getByRole("radio", { name: "Dim" }));
+    expect(document.documentElement.dataset.theme).toBe("dim");
+    expect(window.localStorage.getItem("credit-os:theme")).toBe("dim");
+    expect(within(group).getByRole("radio", { name: "Dim" })).toBeChecked();
+  });
+
   it("guards global Cmd+K / Ctrl+K shortcuts, toggles closed from palette, and restores focus", () => {
     render(
       <CleanShell current="library" sections={[SECTIONS[0]]}>
@@ -224,6 +260,11 @@ describe("CleanShell", () => {
       else delete (Element.prototype as Partial<Element>).scrollIntoView;
       document.removeEventListener("click", captureClick, true);
     }
+  });
+
+  it("fades the list's bottom edge so a clipped row does not end mid-text (T0.5 L4)", () => {
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
+    expect(screen.getByRole("listbox", { name: "Destinations" }).className).toContain("mask-image");
   });
 
   it("wraps ArrowDown and ArrowUp from clampedIndex when items shrink while open", () => {
@@ -304,7 +345,7 @@ describe("CleanShell", () => {
         <ReportLibrary />
       </CleanShell>,
     );
-    await screen.findByRole("heading", { name: "Atlas Components" });
+    await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
@@ -313,7 +354,7 @@ describe("CleanShell", () => {
     const atlasOptions = within(dialog).getAllByRole("option", { name: /Atlas Components/ });
     expect(atlasOptions).toHaveLength(2);
     expect(atlasOptions[0]).toHaveAttribute("href", "/report/atlas-deep-2025");
-    expect(within(atlasOptions[0] as HTMLElement).getByText("Issuers")).toBeVisible();
+    expect(atlasOptions[0]).toHaveAccessibleName(/Atlas Components.*Issuers/);
     expect(atlasOptions[1]).toHaveAttribute("href", "/report/atlas-lite-2026");
 
     // Exact date query matches only the newer related Lite run, not the December Deep primary item.
@@ -393,7 +434,7 @@ describe("CleanShell", () => {
         <ReportLibrary />
       </CleanShell>,
     );
-    await screen.findByRole("heading", { name: "Atlas Components" });
+    await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
     fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
       target: { value: "31 March 2026" },
@@ -516,9 +557,9 @@ describe("CleanShell", () => {
     ];
     const { rerender } = render(<CommandPalette open items={grouped} onClose={onClose} />);
     const listbox = screen.getByRole("listbox");
-    expect(within(listbox).getAllByText("Destinations")).toHaveLength(2);
-    expect(within(listbox).getAllByText("Actions")).toHaveLength(2);
-    expect(within(listbox).getAllByText("Issuers")).toHaveLength(2);
+    expect(within(listbox).getAllByText("Destinations")).toHaveLength(1);
+    expect(within(listbox).getAllByText("Actions")).toHaveLength(1);
+    expect(within(listbox).getAllByText("Issuers")).toHaveLength(1);
 
     const issuerOption = screen.getByRole("option", { name: /Draft Issuer/ });
     // Modifier click preserves native link behaviour and does not trigger item.onSelect.
@@ -538,5 +579,25 @@ describe("CleanShell", () => {
     fireEvent.keyDown(combobox, { key: "ArrowDown" });
     fireEvent.keyDown(combobox, { key: "Enter" });
     expect(itemSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows platform key caps on the search button and a key-hint footer in the palette", () => {
+    render(
+      <CleanShell current="library" sections={[SECTIONS[0]]}>
+        <p>Body</p>
+      </CleanShell>,
+    );
+    const button = screen.getByRole("button", { name: "Search, open command palette" });
+    expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
+    const caps = Array.from(button.querySelectorAll("kbd")).map((node) => node.textContent);
+    expect(caps).toEqual([expect.stringMatching(/^(⌘|Ctrl)$/), "K"]);
+    fireEvent.click(button);
+    const footer = document.querySelector(".cs-palette-footer");
+    expect(Array.from(footer?.querySelectorAll("kbd") ?? []).map((n) => n.textContent)).toEqual([
+      "↑",
+      "↓",
+      "↵",
+      "Esc",
+    ]);
   });
 });

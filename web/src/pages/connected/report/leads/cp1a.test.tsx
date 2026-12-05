@@ -8,6 +8,7 @@ import { BusinessLead } from "./cp1a";
 import { bottomLine, EVENT_HEADERS, leadProps, tableSection } from "./lead.fixture";
 import { proofHandoff } from "./proof.fixture";
 import type { LeadProps } from "./types";
+import { regionNamed } from "../regionQueries";
 
 afterEach(cleanup);
 
@@ -91,7 +92,7 @@ const OWN = [["Synthetic C", "Synthetic holds", "Ownership", "Synthetic D", "Syn
 
 it("draws the operating model map as the module wrote it, with a table view", () => {
   render(<BusinessFixture {...leadProps(business({ op: OP, own: OWN, prose: true }))} />);
-  const tile = screen.getByRole("region", { name: "Operating model to credit" });
+  const tile = regionNamed("Operating model to credit"); // G-6
   const map = within(tile).getByRole("list", { name: "Operating model to credit" });
   expect(within(map).getByText("Synthetic A")).toBeVisible();
   expect(within(map).getByText("Synthetic link")).toBeVisible();
@@ -107,19 +108,15 @@ it("draws the operating model map as the module wrote it, with a table view", ()
 
 it("keeps the revenue gap, ownership, history and written transaction in separate slots", () => {
   render(<BusinessFixture {...leadProps(business({ op: OP, own: OWN, prose: true }))} />);
-  const mix = screen.getByRole("region", { name: "Revenue mix" });
-  expect(within(mix).getByText("Value not available")).toBeInTheDocument();
-  expect(within(mix).queryByText("0")).toBeNull();
+  // G-6: the revenue mix slot read nothing, so it draws no card (and no zero).
+  expect(screen.queryByRole("region", { name: "Revenue mix" })).toBeNull(); // G-6
   const own = screen.getByRole("list", { name: "Ownership and control" });
   expect(within(own).getByText("Synthetic C")).toBeVisible();
-  const findings = within(screen.getByRole("region", { name: "Findings" }));
+  const findings = within(regionNamed("Findings")); // G-6
   const detail = findings.getByText(/A USD 3,000 million secured issue/);
-  expect(detail).not.toBeVisible();
-  const disclosure = detail.closest("details");
-  if (!disclosure) throw new Error("missing business finding disclosure");
-  disclosure.open = true;
-  expect(detail).toBeVisible();
-  const history = within(screen.getByRole("region", { name: "Capital allocation" }));
+  expect(detail).toBeVisible(); // C-S2-I2
+  expect(detail.closest("details")).toBeNull(); // C-S2-I2
+  const history = within(regionNamed("Capital allocation")); // G-6
   fireEvent.click(history.getByRole("button", { name: "Table" }));
   expect(history.getByRole("rowheader", { name: "2025-03-31" })).toBeVisible();
   expect(history.getByRole("rowheader", { name: "2026" })).toBeVisible();
@@ -132,13 +129,14 @@ it("keeps explicit and absent gaps in their fixed slots", () => {
     { name: "operating model to credit", table: 99, gap: "no operating drivers stated" },
   ];
   render(<BusinessFixture {...leadProps(gapped)} />);
-  const operating = within(screen.getByRole("region", { name: "Operating model to credit" }));
+  const operating = within(regionNamed("Operating model to credit")); // G-6
   fireEvent.click(operating.getByRole("button", { name: /Sources.*gap/ }));
   expect(screen.getByRole("dialog")).toHaveTextContent("No operating drivers stated");
   cleanup();
   render(<BusinessFixture {...leadProps(entry("CP-1A", [], []))} />);
+  // G-6: slots that read nothing draw no card.
   for (const name of ["Operating model to credit", "Corporate and debt structure"])
-    expect(screen.getByRole("region", { name })).toHaveTextContent("Value not available");
+    expect(screen.queryByRole("region", { name })).toBeNull(); // G-6
 });
 
 it("draws nothing for a blocked module", () => {
@@ -171,12 +169,12 @@ it("draws a map's stated edges with its gap row, and a withheld lane's rows with
   );
   made.sections.splice(0, 1);
   render(<BusinessFixture {...leadProps(made)} />);
-  const own = screen.getByRole("region", { name: "Corporate and debt structure" });
+  const own = regionNamed("Corporate and debt structure"); // G-6
   expect(within(own).getByRole("list", { name: "Ownership and control" })).toHaveTextContent(
     "Synthetic C",
   );
   expect(within(own).getByText("Row not drawn: Shareholder register absent")).toBeVisible();
-  const history = within(screen.getByRole("region", { name: "Capital allocation" }));
+  const history = within(regionNamed("Capital allocation")); // G-6
   fireEvent.click(history.getByRole("button", { name: "Table" }));
   expect(history.getByRole("cell", { name: "Listed" })).toBeVisible();
   expect(history.getByRole("cell", { name: "Date could not be placed" })).toBeVisible();
@@ -193,7 +191,8 @@ it("prints a lane's stated gap instead of drawing nothing", () => {
   made.output.events = [{ lane: "Issuer history", table: 10, gap: "no dated history supplied" }];
   render(<BusinessFixture {...leadProps(made)} />);
   expect(
-    within(screen.getByRole("region", { name: "Capital allocation" })).getByText(
+    within(regionNamed("Capital allocation")).getByText(
+      // G-6
       "No dated history supplied",
     ),
   ).toBeVisible();
@@ -231,7 +230,7 @@ it("draws no source reference or module code from a map edge or a dated event", 
   render(<BusinessFixture {...leadProps(made)} />);
   const page = document.body.textContent;
   expect(page).not.toMatch(/annual_report|offering_memo|CP-2A/);
-  const tile = screen.getByRole("region", { name: "Operating model to credit" });
+  const tile = regionNamed("Operating model to credit"); // G-6
   // Review 3, P11: the readable words and figure stay; only the cited clause goes to the trace.
   expect(within(tile).getByText("Drives 60% of EBITDA")).toBeVisible();
   fireEvent.click(within(tile).getByRole("button", { name: "Table" }));
@@ -240,7 +239,7 @@ it("draws no source reference or module code from a map edge or a dated event", 
 
 it("keeps the Northbridge revenue mix gap and the exact written row in its table", () => {
   render(<BusinessFixture {...leadProps(proofHandoff("CP-1A"))} />);
-  const mix = within(screen.getByRole("region", { name: "Revenue mix" }));
+  const mix = within(regionNamed("Revenue mix")); // G-6
   expect(mix.getByText("The handoff does not state a complete segment mix.")).toBeVisible();
   expect(mix.getByText("The handoff does not state a complete end-market split.")).toBeVisible();
   fireEvent.click(mix.getByRole("button", { name: "Table" }));
@@ -256,26 +255,25 @@ it("keeps the Northbridge revenue mix gap and the exact written row in its table
 
 it("puts the same four figures in reading order, including the operating model gap", () => {
   render(<BusinessFixture {...leadProps(business({ own: OWN, prose: true }))} />);
-  expect(
-    screen
-      .getAllByRole("region")
-      .map((region) => region.getAttribute("aria-label"))
-      .filter(
-        (name) =>
-          name &&
-          [
-            "Revenue mix",
-            "Corporate and debt structure",
-            "Capital allocation",
-            "Operating model to credit",
-          ].includes(name),
-      ),
-  ).toEqual([
-    "Revenue mix",
-    "Corporate and debt structure",
-    "Capital allocation",
-    "Operating model to credit",
-  ]);
+  expect([
+    // G-6: a chart card names its region beside its tile's; each name once. A slot that read
+    // nothing (here the revenue mix and the operating model) draws no card.
+    ...new Set(
+      screen
+        .getAllByRole("region")
+        .map((region) => region.getAttribute("aria-label"))
+        .filter(
+          (name) =>
+            name &&
+            [
+              "Revenue mix",
+              "Corporate and debt structure",
+              "Capital allocation",
+              "Operating model to credit",
+            ].includes(name),
+        ),
+    ),
+  ]).toEqual(["Corporate and debt structure", "Capital allocation"]); // G-6
 });
 
 const MIX_HEADERS = ["Business line", "Revenue mix", "Period", "Status", "Limitation", "Source"];
@@ -340,7 +338,7 @@ it("shows reconciled segment and end-market rings, calculations and source addre
     ]),
   );
   render(<BusinessFixture {...show} />);
-  const tile = within(screen.getByRole("region", { name: "Revenue mix" }));
+  const tile = within(regionNamed("Revenue mix")); // G-6
   expect(tile.getByText("$7,940m")).toBeVisible();
   expect(tile.getByText("+20.6% YoY")).toBeVisible();
   const segments = tile.getByRole("region", { name: "Revenue by segment" });
@@ -352,6 +350,17 @@ it("shows reconciled segment and end-market rings, calculations and source addre
   expect(within(endMarkets).queryByText("Proprietary")).toBeNull();
   const growth = within(tile.getByRole("region", { name: "Segment revenue growth" }));
   expect(growth.getByText("+18.8% YoY")).toBeVisible();
+  // G-7: each growth is a badge named in words with the owner's revenue tone; no inline bar.
+  expect(growth.getByRole("img", { name: "rose 18.8% year on year, better" })).toHaveAttribute(
+    "data-tone",
+    "better",
+  );
+  expect(tile.getByRole("img", { name: "rose 20.6% year on year, better" })).toBeVisible();
+  expect(
+    tile
+      .getByRole("region", { name: "Segment revenue growth" })
+      .querySelector("span.bg-better-mark, span.bg-worse-mark"),
+  ).toBeNull();
   expect(
     growth.getByRole("link", { name: "Source for Power & Control revenue growth" }),
   ).toHaveAttribute("href", expect.stringMatching(/-72$/));
@@ -373,7 +382,7 @@ it("keeps cross-currency parts and incomplete buckets out of the rings", () => {
       )}
     />,
   );
-  const mix = screen.getByRole("region", { name: "Revenue mix" });
+  const mix = regionNamed("Revenue mix"); // G-6
   expect(mix.querySelectorAll("circle")).toHaveLength(0);
   expect(mix).not.toHaveTextContent("YoY");
   expect(within(mix).getByText("$100m")).toBeVisible();
@@ -395,9 +404,13 @@ it("keeps fiscal end dates comparable and qualifiers visible, while refusing a s
     ["Commercial OEM / defense", "60% / 40%", date, "", "Not mutually exclusive", ""],
   ];
   const { rerender } = render(<BusinessFixture {...leadProps(businessWithMix(rows))} />);
-  const mix = within(screen.getByRole("region", { name: "Revenue mix" }));
+  const mix = within(regionNamed("Revenue mix")); // G-6
   expect(mix.getAllByText("≈£12m")).toHaveLength(2);
   expect(mix.getAllByText("≈+20.0% YoY")).toHaveLength(2);
+  // G-7, C-S3-5: the name carries direction, tone and the approximation, with no "≈" symbol.
+  expect(
+    mix.getAllByRole("img", { name: "approximately rose 20.0% year on year, better" }),
+  ).toHaveLength(2);
   expect(
     mix.getByRole("region", { name: "Revenue by end market" }).querySelector("circle"),
   ).toBeNull();
@@ -464,7 +477,7 @@ it("attaches a source-named borrower’s facility and keeps unspecified issuers 
     ),
   );
   render(<BusinessFixture {...leadProps(made)} />);
-  const structure = within(screen.getByRole("region", { name: "Corporate and debt structure" }));
+  const structure = within(regionNamed("Corporate and debt structure")); // G-6
   const borrower = within(structure.getByRole("region", { name: "Borrower Inc." }));
   const unknown = within(structure.getByRole("region", { name: "Issuer not stated" }));
   expect(borrower.getByText("incremental Tranche L term loans")).toBeVisible();
@@ -498,7 +511,7 @@ it("uses a written debt register without treating missing as zero", () => {
     ),
   );
   render(<BusinessFixture {...leadProps(made)} />);
-  const structure = within(screen.getByRole("region", { name: "Corporate and debt structure" }));
+  const structure = within(regionNamed("Corporate and debt structure")); // G-6
   const named = within(structure.getByRole("region", { name: "Issuer A" }));
   expect(named.getByText("€12m")).toBeVisible();
   expect(named.getByText("€0m")).toBeVisible();
@@ -548,16 +561,16 @@ it("joins operating outcomes from the same saved map and keeps unsupported links
     ],
   });
   render(<BusinessFixture {...leadProps(made)} />);
-  const operating = within(screen.getByRole("region", { name: "Operating model to credit" }));
-  const support = within(operating.getByRole("region", { name: "Supports credit" }));
-  const pressure = within(operating.getByRole("region", { name: "Pressures credit" }));
-  expect(support.getByText("Cash-flow durability")).toBeVisible();
-  expect(pressure.getByText("Cash-flow volatility")).toBeVisible();
+  const operating = within(regionNamed("Operating model to credit")); // G-6
+  // D212: one neutral lane; no relationship wording files a path on a side or keeps it out.
+  const lane = within(operating.getByRole("region", { name: "Operating paths" }));
+  expect(lane.getByText("Cash-flow durability")).toBeVisible();
+  expect(lane.getByText("Cash-flow volatility")).toBeVisible();
   expect(
-    support.getByRole("link", { name: "Source for Supports debt-service resilience" }),
+    lane.getByRole("link", { name: "Source for Supports debt-service resilience" }),
   ).toHaveAttribute("href", expect.stringMatching(/-33$/));
-  expect(support.queryByText("Unclassified result")).toBeNull();
-  expect(support.queryByText("Credit risk")).toBeNull();
+  expect(lane.getByText("Unclassified result")).toBeVisible();
+  expect(lane.getByText("Credit risk")).toBeVisible();
   fireEvent.click(operating.getByRole("button", { name: "Table" }));
   expect(operating.getByRole("cell", { name: "Unclassified result" })).toBeVisible();
 });

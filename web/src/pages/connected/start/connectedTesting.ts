@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { webcrypto } from "node:crypto";
+import type { Summary } from "../api";
 
 /** Registers what the connected page needs in jsdom: crypto, scrollIntoView, a clean page. */
 export function setUpConnectedPage() {
@@ -83,6 +84,38 @@ export function standingApart(
 
 export const issuerReads = (log: readonly Recorded[]) =>
   log.filter(({ path }) => path.startsWith("/api/issuers/")).length;
+
+/** The context of a synthetic Credit Snapshot run, with its cap. */
+export const SNAPSHOT_CONTEXT = {
+  run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
+  identity: { issuer_name: "", issuer_id: "" },
+  submission_caps_usd: { credit_snapshot: "30" },
+};
+
+/** The service's summary of a draft holding the one annual report. */
+export const ANNUAL_SUMMARY: Summary = {
+  documents: [{ source: "annual.txt", kind: "annual_report" }],
+  ignored: [],
+  error: "",
+  digest: "approved",
+  cap: "30",
+  modules: ["CP-0"],
+  items: [],
+  omitted: [],
+  changes: "first run",
+  model: "gpt",
+  effort: "balanced",
+};
+
+/** Fills the Documents step for Northbridge with one file. */
+export async function fillDocuments(filing: File, asOf = "2026-10-31") {
+  fireEvent.change(await screen.findByLabelText("Issuer name"), {
+    target: { value: "Northbridge" },
+  });
+  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: asOf } });
+  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
+  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
+}
 
 export async function toPurpose() {
   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));

@@ -5,7 +5,7 @@ const cells = (table: ReturnType<typeof driverTable>, id: string) =>
   table.rows
     .find((row) => row.id === id)
     ?.cells.map(({ text, stated, differs, only }) => ({ text, stated, differs, only }));
-const NOT = { text: "Not stated", stated: false, differs: false, only: false };
+const NOT = { text: "–", stated: false, differs: false, only: false }; // C-P3
 
 it.each([[[]], [["", "  "]]])(
   "C1b-4 reads values %j as not stated, never as differing",
@@ -27,7 +27,7 @@ it("C1b-4 keeps a blank item inside a stated list as a per-year gap", () => {
     upside_drivers: { interest_rate: { values: ["0.04", ""] } },
   });
   expect(cells(table, "base_drivers.interest_rate")?.[1]).toEqual({
-    text: "0.04 · Not stated",
+    text: "0.04 · –", // C-P3
     stated: true,
     differs: true,
     only: false,

@@ -8,7 +8,7 @@ from deploy_vii.contracts import Contract, Hash, Identifier, Text
 from deploy_vii.financial_contracts import FinancialBook, FinancialReview, Observation
 from deploy_vii.financial_periods import HistoricalValue, PeriodConstruction
 from deploy_vii.financial_reconciliation import ReconciliationReport, reconcile_financials
-from deploy_vii.financial_validation import records, validate_financial_review
+from deploy_vii.financial_validation import records, validated_book
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import BALANCE_METRICS, SPARSE_ACCOUNTS
 from deploy_vii.model.periods import LTM_DAYS
@@ -380,13 +380,7 @@ def assess_model_readiness(
     *,
     quarter_ids: tuple[str, ...] | None = None,
 ) -> ModelReadinessReport:
-    issues = validate_financial_review(pack, review)
-    if issues:
-        raise ValueError("; ".join(issues))
-    review = FinancialReview.model_validate_json(review.model_dump_json())
-    book = next((b for b in review.books if b.book_id == book_id), None)
-    if book is None:
-        raise ValueError(f"Unknown financial book: {book_id}")
+    review, book = validated_book(pack, review, book_id)
     source = reconcile_financials(pack, review, book_id)
     periods: PeriodReconciliationReport | None = None
     try:
@@ -420,8 +414,10 @@ def assess_model_readiness(
         source_reconciliation=source,
         limitations=(
             "Readiness applies only to the explicitly retained historical quarter scope",
-            "A ready row does not qualify pro forma, projections, "
-            "analytical interpretation or report delivery",
+            (
+                "A ready row does not qualify pro forma, projections, "
+                "analytical interpretation or report delivery"
+            ),
             "No downstream consumer other than CP-MODEL is assessed here",
             "Source-backed exceptions and full CP-1 acceptance remain separate",
         ),

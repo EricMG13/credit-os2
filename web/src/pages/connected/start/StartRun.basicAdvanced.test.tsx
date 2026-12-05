@@ -7,6 +7,7 @@ import { hasPinnedAssumptions, readAssumptions, sendableAssumptions } from "./as
 import type { Answers, Context, Summary } from "../api";
 import { TEMPLATE, summaryFor } from "./goldenFixtures";
 import { chooseControl } from "./testControls";
+import { fillDocuments, toContext, toPurpose } from "./connectedTesting";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -126,17 +127,10 @@ async function openFreshAdvancedContext() {
   const filing = new File(["filing"], "a.txt", { type: "text/plain" });
   stubService({ "/api/submissions/d1/files": () => ({ name: "a.txt" }) });
   render(<StartRun mode="synthetic" navigate={vi.fn()} />);
-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
-    target: { value: "Northbridge" },
-  });
-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
-  fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
-  await screen.findByRole("heading", { name: "Purpose" });
+  await fillDocuments(filing, "2025-03-31");
+  await toPurpose();
   chooseControl("Run form level", "advanced");
-  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
-  await screen.findByRole("heading", { name: "More context" });
+  await toContext();
 }
 
 async function switchToBasicContext() {

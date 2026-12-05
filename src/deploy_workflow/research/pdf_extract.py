@@ -32,7 +32,6 @@ MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 EXIT_MEMORY_LIMIT = 42
 _WINDOWS = sys.platform == "win32"
 
-_VALID_CODES = frozenset({"pdf_unreadable", "pdf_timeout", "pdf_memory_limit"})
 _ENV_PASSTHROUGH = ("PATH", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
 _NO_OUTPUT_REASON = "pdf_unreadable: PDF extractor produced no valid output"
 
@@ -147,7 +146,7 @@ def _map_result(
         return _parse_success(data, max_pages, max_chars)
     if data.get("ok") is False:
         code = data.get("code")
-        if isinstance(code, str) and code in _VALID_CODES:
+        if code == "pdf_unreadable":
             return PdfExtractRefused(code, _sanitise_reason(code, data.get("reason")))
     return PdfExtractRefused("pdf_unreadable", _NO_OUTPUT_REASON)
 
@@ -285,8 +284,8 @@ def _check_rss(memory_limit_bytes: int) -> None:
         sys.exit(EXIT_MEMORY_LIMIT)
 
 
-def _write_error(out_path: Path, code: str, reason: str) -> int:
-    payload = {"ok": False, "code": code, "reason": reason}
+def _write_error(out_path: Path, reason: str) -> int:
+    payload = {"ok": False, "code": "pdf_unreadable", "reason": reason}
     out_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return 1
 
@@ -334,16 +333,13 @@ def _extract_with_pypdf(
         reader = pypdf.PdfReader(str(in_path), strict=False)
         _check_rss(memory_limit_bytes)
         if reader.is_encrypted:
-            return _write_error(
-                out_path, "pdf_unreadable", "pdf_unreadable: encrypted PDF is not supported"
-            )
+            return _write_error(out_path, "pdf_unreadable: encrypted PDF is not supported")
         page_count = len(reader.pages)
         if page_count == 0:
-            return _write_error(out_path, "pdf_unreadable", "pdf_unreadable: PDF contains no pages")
+            return _write_error(out_path, "pdf_unreadable: PDF contains no pages")
         if page_count > max_pages:
             return _write_error(
                 out_path,
-                "pdf_unreadable",
                 f"pdf_unreadable: PDF has {page_count} pages, exceeding {max_pages}-page cap",
             )
         joined, truncated = _extract_pages(reader.pages, max_chars, memory_limit_bytes)
@@ -365,11 +361,9 @@ def _extract_with_pypdf(
         zlib.error,
     ):
         # Fail closed on any pypdf parsing or stream error without echoing untrusted PDF bytes.
-        return _write_error(out_path, "pdf_unreadable", "pdf_unreadable: could not parse PDF")
+        return _write_error(out_path, "pdf_unreadable: could not parse PDF")
     if not joined.strip():
-        return _write_error(
-            out_path, "pdf_unreadable", "pdf_unreadable: PDF contains no extractable text"
-        )
+        return _write_error(out_path, "pdf_unreadable: PDF contains no extractable text")
     payload = {
         "ok": True,
         "text": joined,
@@ -392,9 +386,7 @@ def _worker_main(argv: Sequence[str] | None = None) -> int:
         try:
             pdf_windows.apply_job_limits(SUBPROCESS_CPU_LIMIT_S, args.memory_bytes)
         except (OSError, ValueError):
-            return _write_error(
-                args.output, "pdf_unreadable", "pdf_unreadable: Windows PDF limits unavailable"
-            )
+            return _write_error(args.output, "pdf_unreadable: Windows PDF limits unavailable")
     else:
         _apply_posix_limits(args.memory_bytes)
     try:

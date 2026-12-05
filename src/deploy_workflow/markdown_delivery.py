@@ -30,7 +30,6 @@ from deploy_vii.contracts import (
     View,
 )
 from deploy_vii.display import UnitClass
-from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.period_order import order_periods
 from deploy_vii.registry import modules
 from deploy_vii.report_view import (
@@ -53,7 +52,9 @@ from deploy_vii.report_view import (
     build_index,
     pathways,
 )
+from deploy_workflow.drawn_names import Names, table_texts
 from deploy_workflow.handoff_delivery import (
+    CODE_OR_COMMENT,
     FENCE,
     SOURCE_NUMBER,
     DeliveryRequest,
@@ -62,13 +63,29 @@ from deploy_workflow.handoff_delivery import (
     hide_comments,
     hide_fenced,
     is_gap,
+    model_inputs,
     names_issuer,
     physical_lines,
     plain,
     section,
+    source_decimal,
     table_row,
+    with_receipt,
 )
+from deploy_workflow.model_handoff_delivery import (
+    TABLE_SEPARATOR,
+    build_model,
+    literal_tables,
+)
+from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.owners.cpos_forecast import model_files
 
+CHART_TYPED = {
+    "x": ("MULTIPLE", Decimal(1)),
+    "US$m": ("MILLIONS", Decimal(1000000)),
+    "%": ("PERCENT", Decimal(1)),
+}
 CHART_UNITS: dict[str, UnitClass] = {"x": "multiple", "US$m": "amount", "%": "percent"}
 # CP-1's money figures state the issuer's own currency: `US$m` or its code and `m` (`GBPm`).
 MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
@@ -92,12 +109,11 @@ STRIP_FIGURES = {
 
 LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]")
 # A complete `<!-- ... -->` span on one line; inline code spans are matched first and kept.
-COMMENT_SPAN = re.compile(r"(`+).+?\1|<!--.*?-->")
 
 
 def visible(line: str) -> str:
     """The line without its complete HTML comment spans (inline code is left as written)."""
-    return COMMENT_SPAN.sub(lambda m: m[0] if m[0][0] == "`" else "", line)
+    return CODE_OR_COMMENT.sub(lambda m: m[0] if m[0][0] == "`" else "", line)
 
 
 @dataclass(frozen=True)
@@ -285,10 +301,8 @@ def _literal_view(
     module_id: str, raw: bytes
 ) -> tuple[ModuleView, Source, dict[str, tuple[str, str]], dict[str, int]]:
     """`literal_module` plus the line of the heading that owns each table and prose entry."""
-    from deploy_workflow.model_handoff_delivery import _literal_tables
-
     digest = hashlib.sha256(raw).hexdigest()
-    source, facts, tables, _ = _literal_tables(module_id, raw, digest)
+    source, facts, tables, _ = literal_tables(module_id, raw, digest)
     raw_lines = physical_lines(raw.decode("utf-8"))
     lines = hide_comments(raw_lines, module_id)
     shown = hide_fenced(lines)  # A `#` line inside a fence is code, not a heading.
@@ -451,10 +465,19 @@ def _portfolio_call(
     )
 
 
+def _handoff_names(module_id: str, raw: bytes | None) -> Names:
+    """The names a module's handoff writes in its tables; none for a module without one."""
+    if raw is None:
+        return Names({})
+    lines = hide_comments(physical_lines(raw.decode()), module_id)
+    return Names({module_id: table_texts(hide_fenced(lines))})
+
+
 def _yield_observations(
-    module: ModuleView, table: ReportTable, as_of: date
+    module: ModuleView, table: ReportTable, as_of: date, names: Names
 ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...]]:
-    """Type explicit yield cells for the existing figure; retain the literal table unchanged."""
+    """Type explicit yield cells for the existing figure; retain the literal table unchanged. The
+    figure and its table draw each instrument without a closing code (D216); facts keep it."""
     if (
         module.module_id not in {"CP-3", "CP-3D"}
         or table.row_header != "Instrument"
@@ -513,11 +536,14 @@ def _yield_observations(
                 decimals=decimals,
                 citations=source.citations,
                 limitation=source.limitation,
-                basis="Conditional model yield copied from Markdown; percentage points / 100 for display, no repricing.",
+                basis=(
+                    "Conditional model yield copied from Markdown; "
+                    "percentage points / 100 for display, no repricing."
+                ),
                 value_class="source",
             )
         )
-        category = f"{maturity.text} · {row.label}"
+        category = f"{maturity.text} · {names.draw(row.label)}"
         rows.append(
             TableRow(row_id=f"r{index}", label=f"{category} · {basis.text}", fact_ids=(fact_id,))
         )
@@ -703,8 +729,6 @@ def _headed_route(
     """A CP-1 leverage or interest-cover route reads the adjusted names when its table is headed
     with them (an issuer that states only an adjusted EBITDA), so the strip is labelled with
     them; a table headed with neither set, or a mix, is left to the selector's own refusal."""
-    from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
-
     twin = tuple(ADJUSTED_TWIN.get(c, "") for c in route.value_columns)
     if route.kind != "chart" or route.module_id != "CP-1" or "" in twin:
         return route
@@ -719,15 +743,19 @@ def _headed_route(
 def _handoff_money(raw: bytes | None) -> str | None:
     """The money unit the handoff's statement tables state (`US$m`, `GBPm`); None when they state
     no single currency, so nothing is assumed."""
-    from deploy_workflow.owners.cpos_cp1_check import money_unit
-
     return None if raw is None else money_unit(raw.decode())
 
 
 def _numeric_observations(
-    module: ModuleView, table: ReportTable, route: MarkdownRoute, money: str | None = None
+    module: ModuleView,
+    table: ReportTable,
+    route: MarkdownRoute,
+    money: str | None = None,
+    names: Names | None = None,
 ) -> tuple[ModuleView, tuple[str, ...], tuple[_ChartPoint, ...], str]:
-    """Copy explicitly selected cells into the existing charts without calculating finance."""
+    """Copy explicitly selected cells into the existing charts without calculating finance. With
+    `names`, series and categories are drawn without a closing code (D216); selectors, facts and
+    ordering use the written text."""
     columns = [column.label for column in table.columns]
     labels = [row.label for row in table.rows]
     if (
@@ -748,6 +776,7 @@ def _numeric_observations(
     values: list[Fact] = []
     rows: list[TableRow] = []
     points: list[_ChartPoint] = []
+    draw = (names or Names({})).draw
     for row in selected:
         for column in route.value_columns:
             source = facts[row.fact_ids[columns.index(column)]]
@@ -758,12 +787,10 @@ def _numeric_observations(
             amount = source.amount
             missing = source.status != "known"
             if amount is not None or module.module_id == "CP-MODEL":
-                expected = {"x": "MULTIPLE", "US$m": "MILLIONS", "%": "PERCENT"}[
-                    route.chart_unit or ""
-                ]
+                expected, scale = CHART_TYPED[route.chart_unit or ""]
                 if (
                     source.unit != expected
-                    or source.scale != (Decimal(1000000) if expected == "MILLIONS" else Decimal(1))
+                    or source.scale != scale
                     or (expected == "MILLIONS" and source.currency != "USD")
                     or (amount is not None and not amount.is_finite())
                 ):
@@ -778,9 +805,7 @@ def _numeric_observations(
                             "markdown_chart: selected value must be an exact finite number "
                             "or explicit gap"
                         )
-                    amount = no_negative_zero(
-                        Decimal(token.replace(",", "").replace("(", "-").replace(")", ""))
-                    )
+                    amount = source_decimal(token)
             series, category = (
                 (row.label, column)
                 if route.orientation == "period-columns"
@@ -799,10 +824,8 @@ def _numeric_observations(
                     label=source.label,
                     amount=amount,
                     status="missing" if missing else "known",
-                    unit={"x": "MULTIPLE", "US$m": "MILLIONS", "%": "PERCENT"}[
-                        route.chart_unit or ""
-                    ],
-                    scale=Decimal(1000000) if route.chart_unit == "US$m" else Decimal(1),
+                    unit=CHART_TYPED[route.chart_unit or ""][0],
+                    scale=CHART_TYPED[route.chart_unit or ""][1],
                     currency=(
                         _currency_of(figure_unit or money or None) if _is_money(route) else "USD"
                     )
@@ -825,14 +848,16 @@ def _numeric_observations(
                     denominator=source.denominator,
                 )
             )
-            rows.append(
-                TableRow(row_id=f"r{len(rows)}", label=f"{series} · {category}", fact_ids=(fid,))
-            )
+            label = f"{draw(series)} · {draw(category)}"
+            rows.append(TableRow(row_id=f"r{len(rows)}", label=label, fact_ids=(fid,)))
             points.append(_ChartPoint(series=series, category=category, fact_id=fid))
     if not points:
         raise ValueError("markdown_chart: no selected observations")
-    all_series = tuple(dict.fromkeys(p.series for p in points))
-    chronological = _chronological(tuple(points))
+    chronological = tuple(
+        replace(p, series=draw(p.series), category=draw(p.category))
+        for p in _chronological(tuple(points))
+    )
+    all_series = tuple(dict.fromkeys(draw(p.series) for p in points))
     if module.module_id == "CP-MODEL":
         return module, all_series, chronological, label_unit
     typed = ReportTable(
@@ -954,7 +979,6 @@ def _headings_with_content(raw: str, name: str) -> list[tuple[int, str, bool, bo
     current: tuple[int, str] | None = None
     fenced = False
     run: list[str] = []
-    from deploy_workflow.model_handoff_delivery import TABLE_SEPARATOR
 
     def separator(text: str) -> bool:
         row = table_row(text)
@@ -1078,19 +1102,9 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             raise ValueError("Changed comparison pack: changes.json")
         files["changes.json"] = pack
     if request.model is not None:
-        from deploy_workflow.model_handoff_delivery import build_model
-
         if not {"CP-1", "CP-2"} <= set(request.handoffs) or "CP-MODEL" in request.handoffs:
             raise ValueError("markdown_model: annual CP-1 and current CP-2 handoffs required")
-        if set(request.model.extra_handoffs) - {"quarter", "forecast"}:
-            raise ValueError("model_inputs: unknown extra handoff role")
-        inputs = {
-            "annual": request.handoffs["CP-1"],
-            "current_synthesis": request.handoffs["CP-2"],
-            **request.model.extra_handoffs,
-        }
-        if request.model.forecast_exact is not None:
-            inputs["forecast_exact"] = request.model.forecast_exact
+        inputs = model_inputs(request.model, request.handoffs)
         publication = build_model(
             request.run,
             inputs,
@@ -1103,8 +1117,6 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         files.update(publication.files)
         metadata["CP-MODEL"] = {t.table_id: (t.title, "table") for t in publication.module.tables}
     if request.forecast:
-        from deploy_workflow.owners.cpos_forecast import model_files
-
         if "CP-1" not in request.handoffs:
             raise ValueError("markdown_forecast: a CP-1 handoff is required")
         origin = "CP-2G" if "CP-2G" in request.handoffs else "CP-1"
@@ -1151,7 +1163,10 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             money = (
                 _handoff_money(files.get(module.module_id + ".md")) if _is_money(route) else None
             )
-            updated, series, points, label_unit = _numeric_observations(module, table, route, money)
+            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
+            updated, series, points, label_unit = _numeric_observations(
+                module, table, route, money, names
+            )
             if module.module_id != "CP-MODEL":
                 module_views[module_views.index(module)] = updated
                 typed = updated.tables[-1]
@@ -1178,7 +1193,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         if route.block_id == "yield-against-maturity":
             if route.kind != "table" or route.block_id in yield_charts:
                 raise ValueError("markdown_yield: exactly one complete source table required")
-            updated, series, points = _yield_observations(module, table, request.run.as_of)
+            names = _handoff_names(module.module_id, files.get(module.module_id + ".md"))
+            updated, series, points = _yield_observations(module, table, request.run.as_of, names)
             module_views[module_views.index(module)] = updated
             typed = updated.tables[-1]
             source_of[(module.module_id, typed.table_id)] = table.table_id
@@ -1396,8 +1412,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
     files["coverage.json"] = (json.dumps(record_of, indent=2) + "\n").encode()
     files.update(
         {
-            "view.json": view.model_dump_json(indent=2).encode(),
-            "report-view.json": report.model_dump_json(indent=2).encode(),
+            "view.json": view.__pydantic_serializer__.to_json(view, indent=2),
+            "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         }
     )
     record = {
@@ -1407,7 +1423,5 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         "cp_model_published": request.model is not None,
         **({"cp_forecast_published": True} if request.forecast else {}),
         "excel_output": False,
-        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
     }
-    files["delivery.json"] = (json.dumps(record, indent=2) + "\n").encode()
-    return files
+    return with_receipt(files, record)

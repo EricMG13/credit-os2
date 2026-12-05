@@ -88,9 +88,9 @@ describe.each([
     serve(answer);
     open();
     await emptyState();
-    expect(screen.queryByRole("group", { name: "Sector" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Pathway" })).toBeNull();
-    expect(screen.queryByRole("searchbox", { name: "Search issuers" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Sector L1/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Pathway/ })).toBeNull();
+    expect(screen.queryByRole("searchbox", { name: "Search the library" })).toBeNull(); // G-19
   });
 });
 
@@ -98,18 +98,18 @@ describe("a library with a report", () => {
   it("keeps its search and filter chips and draws no empty state", async () => {
     serve(ok(FILLED));
     open();
-    expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "Sector" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "Pathway" })).toBeVisible();
-    expect(screen.getByRole("group", { name: "State" })).toBeVisible();
-    expect(screen.getByRole("searchbox", { name: "Search issuers" })).toBeVisible();
+    // G-19: the issuer is a cell of the Library table, and each filter is a select menu.
+    expect(await screen.findByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Sector L1/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Pathway/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Period/ })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /State/ })).toBeNull(); // G-18
+    expect(screen.getByRole("searchbox", { name: "Search the library" })).toBeVisible();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByRole("heading", { name: "No reports yet" })).toBeNull();
-    // Why no decision is drawn is said once for the list, not in each row.
-    expect(
-      screen.getAllByText(/The Library shows a committee decision only with a recorded clearance/),
-    ).toHaveLength(1);
-    expect(screen.getByText("1 issuer · 1 published")).toBeVisible();
+    // G-19: the table draws no committee decision, so the list's decision note is gone.
+    expect(screen.queryByText(/committee decision only with a recorded clearance/)).toBeNull();
+    expect(screen.queryByText("1 issuer · 1 published")).toBeNull(); // G-18
   });
 
   it("keeps an unavailable saved filter explicit and clears back to an unfiltered library", async () => {
@@ -118,22 +118,21 @@ describe("a library with a report", () => {
     open();
 
     const clear = await screen.findByRole("button", { name: "Clear filters" });
-    expect(screen.getByText("0 of 1 issuer match")).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Sector" })).toHaveValue("Mining");
-    expect(
-      screen.getByRole<HTMLOptionElement>("option", { name: "Mining (unavailable)" }).selected,
-    ).toBe(true);
-    expect(screen.getByRole("combobox", { name: "Pathway" })).toHaveValue("Old review");
-    expect(
-      screen.getByRole<HTMLOptionElement>("option", { name: "Old review (unavailable)" }).selected,
-    ).toBe(true);
+    expect(screen.queryByText("0 of 1 issuer match")).toBeNull(); // G-18
+    // G-19: the filters are select menus; a saved choice the library lacks is named unavailable.
+    expect(screen.getByRole("button", { name: /Sector L1/ })).toHaveTextContent(
+      "Mining (unavailable)",
+    );
+    expect(screen.getByRole("button", { name: /Pathway/ })).toHaveTextContent(
+      "Old review (unavailable)",
+    );
     expect(
       screen.getByText("No issuers match these filters.").closest('[role="status"]'),
     ).not.toBeNull();
 
     fireEvent.click(clear);
-    expect(screen.getByRole("searchbox", { name: "Search issuers" })).toHaveFocus();
-    expect(screen.getByRole("heading", { name: "Alpha Foods" })).toBeVisible();
+    expect(screen.getByRole("searchbox", { name: "Search the library" })).toHaveFocus();
+    expect(screen.getByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible(); // G-19
     expect(window.location.search).toBe("");
   });
 
@@ -145,7 +144,8 @@ describe("a library with a report", () => {
       issuer: "Beta Rail",
       sector: "Rail",
     };
-    window.history.replaceState(null, "", "/?sector=Food");
+    // G-19: Sector is the RV book's, not the run's, so the saved address filters by search.
+    window.history.replaceState(null, "", "/?q=Alpha");
     serve(
       ok({
         catalogue: { real: [ENTRY, beta] },
@@ -158,19 +158,19 @@ describe("a library with a report", () => {
       }),
     );
     open();
-    expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
+    expect(await screen.findByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible(); // G-19
     act(() => {
       window.history.replaceState(null, "", "/?q=Beta");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(await screen.findByRole("heading", { name: "Beta Rail" })).toBeVisible();
-    expect(screen.queryByRole("heading", { name: "Alpha Foods" })).toBeNull();
+    expect(await screen.findByRole("rowheader", { name: /Beta Rail/ })).toBeVisible();
+    expect(screen.queryByRole("rowheader", { name: /Alpha Foods/ })).toBeNull();
   });
 });
 
 describe("a library address", () => {
   it("clearing the filters leaves the address's other parameters alone", async () => {
-    window.history.replaceState(null, "", "/?sector=Mining&state=Delivered&ref=mail");
+    window.history.replaceState(null, "", "/?sector=Mining&ref=mail"); // G-18
     serve(ok(FILLED));
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Clear filters" }));
@@ -185,7 +185,8 @@ describe("a library address", () => {
       }),
     );
     open();
-    const row = within(await screen.findByRole("list", { name: "Issuers" }));
+    // G-19: the run's state is a chip in the table's Report cell.
+    const row = within(await screen.findByRole("row", { name: /Alpha Foods/ }));
     expect(row.getByText("No report published")).toBeVisible();
     expect(row.queryByRole("link", { name: /^Open / })).toBeNull();
   });
@@ -195,7 +196,8 @@ describe("a library address", () => {
     open();
     expect(await screen.findByText("Retained test record.")).toBeVisible();
     expect(
-      within(screen.getByRole("list", { name: "Issuers" })).getByText("Test preview"),
+      // G-19: the state chip of the row
+      within(screen.getByRole("row", { name: /Alpha Foods/ })).getByText("Test preview"),
     ).toBeVisible();
   });
 });
@@ -233,7 +235,7 @@ describe("a library that cannot be read", () => {
       within(alert).getByRole("button", { name: "Try again" }).click();
       await Promise.resolve();
     });
-    expect(await screen.findByRole("heading", { name: "Alpha Foods" })).toBeVisible();
+    expect(await screen.findByRole("rowheader", { name: /Alpha Foods/ })).toBeVisible(); // G-19
     expect(calls.library).toBe(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });

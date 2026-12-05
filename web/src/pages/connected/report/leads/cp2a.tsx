@@ -1,20 +1,20 @@
 import { breakPointView, BreakPointsTile } from "../BreakPoints";
 import { downsideView, DownsideTile } from "../Downside";
 import { downsideReferences } from "../downsideReferences";
-import { FindingParagraph, findingBlocks, readFinding } from "../../ReportContent";
-import { evidencePath, type OutputEntry } from "../../publishedReport";
-import { traceKey } from "../../reportView";
+import { findingBlocks } from "../../ReportContent";
+import type { OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { edgeTable, LeadFigure, LeadGap, Trace } from "./parts";
-import { drawsNothing, leadHref, mapOf, readerCell, type MapRead } from "./read";
+import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
+import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
 
 const LADDER = "EBITDA break points";
 const SCENARIOS = "Downside scenarios";
 const FLOW = "Stress flow";
+const LANE = "Stress paths";
 
 /** Find the handoff address even when the page could not bind the old register's shape. */
 function registerLine(entry: OutputEntry, id: string) {
@@ -94,18 +94,15 @@ function StressFlow({
       title={FLOW}
       trace={<Trace href={href(map.line)} name={FLOW} />}
       figure={
-        <div className="grid min-w-0 gap-3">
-          <section className="rounded-ds-md border border-info-edge bg-info-fill p-3">
-            <h4 className="text-small font-medium text-action">Supports credit</h4>
-            <p className="text-caption text-text-secondary">
-              No supporting paths in this stress map.
-            </p>
-          </section>
-          <section className="grid min-w-0 gap-2 rounded-ds-md border border-error-edge p-3">
-            <h4 className="text-small font-medium text-worse-mark">Pressures credit</h4>
-            {graph}
-          </section>
-        </div>
+        // One neutral lane: no column or edge word of a stress map states a side (D202).
+        <section
+          aria-label={LANE}
+          className="grid min-w-0 gap-2 rounded-ds-md border border-border-hairline p-3"
+        >
+          <h4 className="text-small font-medium text-text-primary">{LANE}</h4>
+          {graph}
+          <RowsNotDrawn label={FLOW} gaps={map.gaps} href={href} />
+        </section>
       }
       table={edgeTable(map.edges, href)}
     />
@@ -150,33 +147,15 @@ function findingsSlot(props: LeadProps) {
   if (!sections.length) return null;
   return {
     sectionLines: sections.map(({ line }) => line),
-    content: (
-      <div className="grid gap-4">
-        {sections.map(({ line, heading, prose }) => (
-          <section key={line} className="grid min-w-0 gap-2">
-            <h4 className="text-small font-medium text-text-primary">{readerCell(heading)}</h4>
-            {prose.map((block) => (
-              <FindingParagraph
-                key={block.line}
-                block={block}
-                trace={traceKey(entry, block.line)}
-                href={evidencePath(run.folder, entry, block.line)}
-                pathway={run.pathway}
-                disclosure={"lead" in readFinding(block.text) ? readerCell(heading) : undefined}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    ),
+    content: <WrittenSections entry={entry} run={run} written={sections} className="grid gap-4" />,
   };
 }
 
 const slots: readonly ModuleSlot[] = [
-  { id: "scenarios", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
-  { id: "breakpoints", title: LADDER, label: "Break points", read: breaksSlot },
-  { id: "stress-flow", title: FLOW, label: FLOW, read: flowSlot },
-  { id: "findings", title: "Findings", label: "Findings", read: findingsSlot },
+  { id: "scenarios", size: "table", title: SCENARIOS, label: "Scenarios", read: scenarioSlot },
+  { id: "breakpoints", size: "chart", title: LADDER, label: "Break points", read: breaksSlot },
+  { id: "stress-flow", size: "chart", title: FLOW, label: FLOW, read: flowSlot },
+  { id: "findings", size: "prose", title: "Findings", label: "Findings", read: findingsSlot },
 ];
 
 /** CP-2A keeps the same scenario, break-point and stress-flow surfaces for each run. */

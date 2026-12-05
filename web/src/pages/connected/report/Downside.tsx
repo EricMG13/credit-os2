@@ -13,9 +13,9 @@ import {
 import { namedTable } from "../reportView";
 import { amount, distinct, sharePosition } from "../visuals/visualData";
 import { cx } from "@/utils/cx";
-import { Bento, Tile } from "./overview/Tile";
+import { Bento } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
-import { BarRow, caseStyle, CompactGap, LeadFigure, Trace } from "./leads/parts";
+import { BarRow, caseStyle, CompactGap, LeadFigure, LeadTile, Trace } from "./leads/parts";
 import { Legend, MarkSwatch } from "./leads/kit/marks/Legend";
 import { closed, readerCell } from "./leads/read";
 import { sourceOf, writtenTable } from "./leads/written";
@@ -588,9 +588,16 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
       const matching = matrix.rows.filter(({ cells }) => pattern.test(cells[0] ?? ""));
       const row = matching.length === 1 ? matching[0] : undefined;
       const measure = row?.cells[0] ?? "";
+      const basisOf = (name: string) => readerCell(name.replace(/ \(x\)$/u, ""));
+      // Several matching measures are recorded figures, not missing ones: the row says why it is empty.
+      const unchosen =
+        matching.length > 1 &&
+        `${String(matching.length)} measures recorded, not chosen between: ${matching
+          .map(({ cells }) => basisOf(cells[0] ?? ""))
+          .join("; ")}`;
       return {
         label,
-        basis: label === "Cover" ? readerCell(measure.replace(/ \(x\)$/u, "")) : undefined,
+        basis: unchosen || (label === "Cover" ? basisOf(measure) : undefined),
         line: row?.line ?? matrix.line,
         cells: columns.map((at) => {
           const cell = row?.cells[at] ?? "";
@@ -741,7 +748,7 @@ export function DownsideTile({
     return { kind: shape, tone, text };
   });
   return (
-    <Tile span={span} label={TITLE} title={TITLE} className="w-full self-start wrap-anywhere">
+    <LeadTile span={span} label={TITLE} title={TITLE} className="w-full self-start wrap-anywhere">
       <ScenarioTable data={data} href={href} />
       {placed.length > 0 ? (
         <div className="grid gap-3 border-t border-border-subtle pt-3">
@@ -772,7 +779,7 @@ export function DownsideTile({
           This page could not place any measure of these results on one stated basis.
         </CompactGap>
       )}
-    </Tile>
+    </LeadTile>
   );
 }
 

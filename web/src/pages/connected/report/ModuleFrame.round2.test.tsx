@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { OutputEntry, PublishedRun, Section, Snapshot, Table } from "../publishedReport";
 import type { ReportView } from "../reportView";
@@ -56,7 +56,9 @@ function page(sections: Section[], extra: Partial<OutputEntry["output"]> = {}) {
     issuer: "Issuer",
     asOf: "2026-10-31",
     pathway: "credit_screening",
-  } as PublishedRun;
+    // The run's module table orders the reader's limitation rows (the header's source icon).
+    modules: { "CP-L10": { outputs: ["r/CP-L10.md"], default: "r/CP-L10.md" } },
+  } as unknown as PublishedRun;
   return render(
     <Modules snapshot={{ chips: {} } as Snapshot} run={run} view={view} module="CP-L10" />,
   );
@@ -102,7 +104,7 @@ it("C6-R2: the company profile names a module as the run's pathway does", () => 
   expect(screen.getByText("Credit screening screens a lender.")).toBeVisible();
 });
 
-it("C6-R3: a summary limitation drawn in the Limitations tile is in the page's navigator", () => {
+it("C6-R3: a summary limitation is not drawn as a tile and is counted in the header", () => {
   page([section("Findings", 2, 1)], {
     summary: {
       bottomLine: "Leverage is stable.",
@@ -111,12 +113,13 @@ it("C6-R3: a summary limitation drawn in the Limitations tile is in the page's n
       line: 3,
     },
   });
-  expect(screen.getByRole("region", { name: "Limitations of this module" })).toBeVisible();
-  const sections = screen.getByRole("list", { name: "On this page" });
-  expect(within(sections).getByRole("button", { name: "Limitations" })).toBeVisible();
+  // G-8: the row is read in the header's source icon.
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  // The navigator's Limitations entry comes from Modules.tsx's `pageOf` flag (S3's), not asserted here.
+  expect(screen.getByRole("button", { name: "Sources · 1 limitation" })).toBeVisible();
 });
 
-it("C6-R4: a summary limitation is kept beside a different Limitations passage, last", () => {
+it("C6-R4: a Limitations passage's limitation is read in the header pane, not drawn", () => {
   page(
     [section("Findings", 2, 1), section("Limitations", 3, 30, [text(31, "Peer data is absent.")])],
     {
@@ -128,17 +131,13 @@ it("C6-R4: a summary limitation is kept beside a different Limitations passage, 
       },
     },
   );
-  const limits = screen.getByRole("region", { name: "Limitations of this module" });
-  const drawn = within(limits)
-    .getAllByRole("listitem")
-    .map((item) => item.textContent);
-  expect(drawn).toEqual([
-    expect.stringContaining("Peer data is absent."),
-    expect.stringContaining("Only FY2024 was audited."),
-  ]);
+  // G-8 and §1.9.9: with a Limitations passage the reader reads it, not the summary's sentence.
+  expect(screen.queryByRole("region", { name: "Limitations of this module" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Sources · 1 limitation" }));
+  expect(within(screen.getByRole("dialog")).getByText("Peer data is absent.")).toBeVisible();
 });
 
-it("C6-R4: the same limitation, spaced and cased differently, is drawn once", () => {
+it("C6-R4: the same limitation, spaced and cased differently, is counted once", () => {
   page(
     [
       section("Findings", 2, 1),
@@ -153,5 +152,6 @@ it("C6-R4: the same limitation, spaced and cased differently, is drawn once", ()
       },
     },
   );
-  expect(screen.getAllByText(/only\s+FY2024 was\s+audited\./i)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Sources · 1 limitation" })).toBeVisible();
+  expect(screen.queryByText(/only\s+FY2024 was\s+audited\./i)).toBeNull();
 });

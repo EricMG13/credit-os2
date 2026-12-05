@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
+import { expectNote } from "../fixtures/sourceNote";
 import { addRow, dropTable, setCell } from "../fixtures/mutations";
 import type { OutputEntry } from "../../../publishedReport";
 import { segmentView } from "./foundationData";
@@ -32,7 +33,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
   it("is titled plainly, with the unit and the drawn period in the kicker", () => {
     const tile = draw(cp1Entry());
     expect(within(tile).getByRole("heading", { name: "Segments" })).toBeVisible();
-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
+    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
   });
   it("draws FY2024 bars on one scale from zero, each in proportion to its stated amount", () => {
     const tile = draw(cp1Entry());
@@ -63,8 +64,8 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
   });
   it("tells the two measures apart in words, not colour, and keys the tint in the legend", () => {
     const tile = draw(cp1Entry());
-    expect(within(tile).getByText("Net sales, FY2024", { selector: "span" })).toBeVisible();
-    expect(within(tile).getByText("EBITDA As Defined, FY2024", { selector: "span" })).toBeVisible();
+    expect(within(tile).getByText("Net sales, FY24", { selector: "span" })).toBeVisible();
+    expect(within(tile).getByText("EBITDA As Defined, FY24", { selector: "span" })).toBeVisible();
     expect(within(tile).getByText(/^Shade by size against the biggest bar/)).toBeVisible();
     expect(within(tile).getByText("biggest")).toBeVisible();
   });
@@ -73,12 +74,12 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
     const zero = num(bar(tile, "Power & Control sales"), "x");
     const unit = num(bar(tile, "Power & Control sales"), "width") / 3941;
     const prior = (name: string) => byData(tile, "prior", name);
-    expect(prior("Power & Control sales")?.textContent).toBe("FY2023 3,316");
-    expect(prior("Airframe ebitda")?.textContent).toBe("FY2023 1,547");
-    expect(prior("Non-aviation ebitda")?.textContent).toBe("FY2023 71");
+    expect(prior("Power & Control sales")?.textContent).toBe("FY23 3,316");
+    expect(prior("Airframe ebitda")?.textContent).toBe("FY23 1,547");
+    expect(prior("Non-aviation ebitda")?.textContent).toBe("FY23 71");
     const tick = prior("Power & Control ebitda")?.querySelector("line");
     expect((num(tick ?? null, "x1") - zero) / unit).toBeCloseTo(1866, 6);
-    expect(within(tile).getByText("Tick: FY2023")).toBeVisible();
+    expect(within(tile).getByText("Tick: FY23")).toBeVisible();
   });
   it("prints no ratio, sum, reconciliation or group figure (ruling i)", () => {
     const tile = draw(cp1Entry());
@@ -89,7 +90,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
     const tile = draw(cp1Entry());
     expect(
       within(tile).getByText(
-        "Unallocated corporate, FY2024: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY2023 −89).",
+        "Unallocated corporate, FY24: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY23 −89).",
       ),
     ).toBeVisible();
     expect(byData(tile, "segment", "Unallocated corporate")).toBeNull();
@@ -99,7 +100,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
     // Two periods only: the accepted handoff draws no sparkline (ruling C5).
     expect(tile.querySelector("[data-values], [data-end]")).toBeNull();
     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
-      "Segments, $m, FY2024 with FY2023 beneath. Power & Control: Net sales 3,941 (FY2023 3,316), EBITDA As Defined 2,236 (FY2023 1,866); Airframe: Net sales 3,809 (FY2023 3,094), EBITDA As Defined 1,962 (FY2023 1,547); Non-aviation: Net sales 190 (FY2023 175), EBITDA As Defined 81 (FY2023 71); Unallocated corporate, FY2024: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY2023 −89).",
+      "Segments, $m, FY24 with FY23 beneath. Power & Control: Net sales 3,941 (FY23 3,316), EBITDA As Defined 2,236 (FY23 1,866); Airframe: Net sales 3,809 (FY23 3,094), EBITDA As Defined 1,962 (FY23 1,547); Non-aviation: Net sales 190 (FY23 175), EBITDA As Defined 81 (FY23 71); Unallocated corporate, FY24: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY23 −89).",
     );
   });
   it("opens the table view from the button: every stated period, no source column", () => {
@@ -112,10 +113,10 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
     expect(rows).toEqual([
       [
         "Segment",
-        "Net sales, FY2023",
-        "Net sales, FY2024",
-        "EBITDA As Defined, FY2023",
-        "EBITDA As Defined, FY2024",
+        "Net sales, FY23",
+        "Net sales, FY24",
+        "EBITDA As Defined, FY23",
+        "EBITDA As Defined, FY24",
       ],
       ["Power & Control", "3,316", "3,941", "1,866", "2,236"],
       ["Airframe", "3,094", "3,809", "1,547", "1,962"],
@@ -144,7 +145,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
 describe("SegmentsTile on the other retained handoffs", () => {
   it("draws the relative value draft's one period from its own segment rows: bars only", () => {
     const tile = draw(relativeValueCp1Entry());
-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
+    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
     const unit = num(bar(tile, "Power & Control sales"), "width") / 3941;
     expect(num(bar(tile, "Airframe sales"), "width") / unit).toBeCloseTo(3809, 6);
     expect(num(bar(tile, "Non-aviation ebitda"), "width") / unit).toBeCloseTo(81, 6);
@@ -154,21 +155,21 @@ describe("SegmentsTile on the other retained handoffs", () => {
     expect(tile.textContent).not.toMatch(/Defense|aftermarket|1,903/);
     expect(
       within(tile).getByText(
-        "Corporate and eliminations, FY2024: Revenue Not supplied: no monetary corporate revenue line.",
+        "Corporate and eliminations, FY24: Revenue Not supplied: no monetary corporate revenue line.",
       ),
     ).toBeVisible();
     expect(
-      within(tile).getByText("Unallocated corporate, FY2024: EBITDA As Defined −106."),
+      within(tile).getByText("Unallocated corporate, FY24: EBITDA As Defined −106."),
     ).toBeVisible();
-    expect(within(tile).getByText("Revenue, FY2024", { selector: "span" })).toBeVisible();
+    expect(within(tile).getByText("Revenue, FY24", { selector: "span" })).toBeVisible();
   });
   it("draws the distressed draft's rows by segment and measure with its own measure names", () => {
     const tile = draw(distressedCp1Entry());
-    expect(within(tile).getByText("Revenue, FY2024", { selector: "span" })).toBeVisible();
-    expect(byData(tile, "prior", "Airframe sales")?.textContent).toBe("FY2023 3,094");
+    expect(within(tile).getByText("Revenue, FY24", { selector: "span" })).toBeVisible();
+    expect(byData(tile, "prior", "Airframe sales")?.textContent).toBe("FY23 3,094");
     expect(
       within(tile).getByText(
-        "Corporate and eliminations, FY2024: Revenue Not supplied: no separate revenue row; EBITDA As Defined −106 (FY2023 −89).",
+        "Corporate and eliminations, FY24: Revenue Not supplied: no separate revenue row; EBITDA As Defined −106 (FY23 −89).",
       ),
     ).toBeVisible();
     expect(tile.textContent).not.toMatch(/C11|page/);
@@ -187,13 +188,13 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
       "-",
     ]);
     const tile = draw(three);
-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
-    expect(byData(tile, "prior", "Power & Control ebitda")?.textContent).toBe("FY2023 1,866");
-    expect(
-      within(tile).getByText(
-        "Bars show FY2024; ticks show FY2023. The schedule also states FY2022; it is in the table view.",
-      ),
-    ).toBeVisible();
+    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
+    expect(byData(tile, "prior", "Power & Control ebitda")?.textContent).toBe("FY23 1,866");
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(
+      tile,
+      "Bars show FY2024; ticks show FY2023. The schedule also states FY2022; it is in the table view.",
+    );
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     const pc = within(within(tile).getByRole("table")).getByRole("row", {
       name: /^Power & Control/,
@@ -224,12 +225,12 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
       "-",
     ]);
     const tile = draw(ltm);
-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
-    expect(
-      within(tile).getByText(
-        "Bars show FY2024; ticks show FY2023. The schedule also states LTM Dec-2024; it is in the table view.",
-      ),
-    ).toBeVisible();
+    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
+    // G-8: the note is read from the source control, not under the figure.
+    expectNote(
+      tile,
+      "Bars show FY2024; ticks show FY2023. The schedule also states LTM Dec-2024; it is in the table view.",
+    );
     // The LTM figures are in the table view only: no bar, tick or label draws them.
     const drawn = [...tile.querySelectorAll('[data-part="value"], [data-part="prior"]')];
     expect(drawn.map((text) => text.textContent).join(" ")).not.toMatch(/4,000|2,000/);
@@ -293,7 +294,7 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
       within(table)
         .getAllByRole("columnheader")
         .map((header) => header.textContent),
-    ).toEqual(["Segment", "Measure", "FY2023", "FY2024"]);
+    ).toEqual(["Segment", "Measure", "FY23", "FY24"]);
     const rows = within(table)
       .getAllByRole("row")
       .slice(1)
@@ -344,14 +345,14 @@ describe("SegmentsTile sparkline (mutation: four stated years for one segment)",
   it("draws the stated sales years as a line, the unstated year as a gap, and says them in the reading", () => {
     const tile = draw(four());
     const spark = within(tile).getByRole("img", {
-      name: "Power & Control Net sales, FY2021 to FY2024",
+      name: "Power & Control Net sales, FY21 to FY24",
     });
     expect(spark.querySelector("path")?.getAttribute("data-values")).toBe("2900 3316 3941");
     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(0);
     expect(spark.querySelector("circle[data-end]")?.getAttribute("data-value")).toBe("3941");
-    const figure = within(tile).getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ });
+    const figure = within(tile).getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ });
     expect(figure.getAttribute("aria-label")).toContain(
-      "Power & Control Net sales: FY2021 Not supplied; FY2022 2,900; FY2023 3,316; FY2024 3,941",
+      "Power & Control Net sales: FY21 Not supplied; FY22 2,900; FY23 3,316; FY24 3,941",
     );
   });
   it("marks a stated gap inside the series as a gap, never bridged", () => {
@@ -367,7 +368,7 @@ describe("SegmentsTile sparkline (mutation: four stated years for one segment)",
       ),
     );
     const spark = within(tile).getByRole("img", {
-      name: "Power & Control Net sales, FY2020 to FY2024",
+      name: "Power & Control Net sales, FY20 to FY24",
     });
     expect(
       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
@@ -390,7 +391,7 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () => 
   ];
   const figureOf = (tile: HTMLElement) =>
     within(tile)
-      .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
+      .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
       .getAttribute("aria-label");
   it("reads stated words as written, not as Not supplied, and breaks the line there", () => {
     const tile = draw(
@@ -405,12 +406,10 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () => 
       ),
     );
     const said = figureOf(tile) ?? "";
-    expect(said).toContain(
-      "Net sales: FY2020 2,400; FY2021 2,500; FY2022 n.m.; FY2023 3,316; FY2024 3,941",
-    );
-    expect(said).not.toContain("FY2022 Not supplied");
+    expect(said).toContain("Net sales: FY20 2,400; FY21 2,500; FY22 n.m.; FY23 3,316; FY24 3,941");
+    expect(said).not.toContain("FY22 Not supplied");
     const spark = within(tile).getByRole("img", {
-      name: "Power & Control Net sales, FY2020 to FY2024",
+      name: "Power & Control Net sales, FY20 to FY24",
     });
     expect(
       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
@@ -434,7 +433,7 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () => 
       ),
     );
     expect(figureOf(tile)).toContain(
-      "Net sales: FY2019 2,300; FY2020 2,400; FY2021 2,500; FY2022 not stated; FY2023 3,316; FY2024 3,941",
+      "Net sales: FY19 2,300; FY20 2,400; FY21 2,500; FY22 not stated; FY23 3,316; FY24 3,941",
     );
   });
 });
@@ -495,7 +494,7 @@ describe("SegmentsTile: which period the bars draw when no two years are compare
       notDrawn: ["FY2025E"],
     });
     const tile = draw(data);
-    expect(within(tile).getByText("Segments · $m, LTM Jun-2025")).toBeVisible();
+    expect(within(tile).getByText("Segments · $m, LTM Jun-25")).toBeVisible();
     expect(num(bar(tile, "Power & Control sales"), "data-value")).toBe(3316);
   });
   it("only a pro forma and a forecast period: the last in period order is drawn, nothing compared", () => {
@@ -529,10 +528,10 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
     );
   const figureOf = (tile: HTMLElement) =>
     within(tile)
-      .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
+      .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
       .getAttribute("aria-label") ?? "";
   const sparkOf = (tile: HTMLElement, first: string) =>
-    within(tile).getByRole("img", { name: `Power & Control Net sales, ${first} to FY2024` });
+    within(tile).getByRole("img", { name: `Power & Control Net sales, ${first} to FY24` });
 
   it.each(["restated in the Form 10-K", "n.m. per the annual report", "Source: the prospectus"])(
     "says a words cell that cites a filing as the table does: %s",
@@ -540,16 +539,16 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
       const tile = draw(rows(["FY2022", words], ["FY2021", "2500"], ["FY2020", "2400"]));
       const said = figureOf(tile);
       expect(said).not.toMatch(/Form 10-K|annual report|prospectus|Source:/);
-      expect(said).toContain("FY2021 2,500; FY2022 Detail is in Evidence.; FY2023 3,316");
+      expect(said).toContain("FY21 2,500; FY22 Detail is in Evidence.; FY23 3,316");
     },
   );
   it("breaks the line at each year the schedule does not state and says so", () => {
     // FY2019, FY2021, FY2023, FY2024 stated; FY2020 and FY2022 have no period at all.
     const tile = draw(rows(["FY2021", "2500"], ["FY2019", "2300"]));
     expect(figureOf(tile)).toContain(
-      "Power & Control Net sales: FY2019 2,300; FY2020 not stated; FY2021 2,500; FY2022 not stated; FY2023 3,316; FY2024 3,941",
+      "Power & Control Net sales: FY19 2,300; FY20 not stated; FY21 2,500; FY22 not stated; FY23 3,316; FY24 3,941",
     );
-    const spark = sparkOf(tile, "FY2019");
+    const spark = sparkOf(tile, "FY19");
     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(2);
     expect(
       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
@@ -557,12 +556,12 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
   });
   it("does not bridge a year the schedule states only as pro forma", () => {
     const tile = draw(rows(["FY2022 PF", "3000"], ["FY2021", "2500"], ["FY2020", "2400"]));
-    const spark = sparkOf(tile, "FY2020");
+    const spark = sparkOf(tile, "FY20");
     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(1);
     expect(
       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
     ).toEqual(["2400 2500", "3316 3941"]);
-    expect(figureOf(tile)).toContain("FY2021 2,500; FY2022 not stated; FY2023 3,316");
+    expect(figureOf(tile)).toContain("FY21 2,500; FY22 not stated; FY23 3,316");
   });
   it("draws no sparkline when the drawn period's own sales is not a number", () => {
     const tile = draw(
@@ -605,7 +604,7 @@ describe("SegmentsTile sparkline: years that are not consecutive and cannot be f
     expect(within(tile).queryByRole("img", { name: /^Power & Control Net sales, FY/ })).toBeNull();
     const said =
       within(tile)
-        .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
+        .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
         .getAttribute("aria-label") ?? "";
     expect(said).not.toContain("Net sales: FY");
   });

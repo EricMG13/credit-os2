@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { unitLabel, type OutputEntry } from "../../../publishedReport";
 import type { Reading } from "../kit/numbers";
 import { comparisonOf, latestReportedItem, type Period } from "../kit/tables";
@@ -25,12 +26,12 @@ export const dashed = (text: string) =>
 export const written = (text: string) => dashed(handoffWords(text));
 
 /** How one figure (or the lead) states one period. */
-export type PeriodState =
+type PeriodState =
   { kind: "figures" } | { kind: "gap"; reasons: string[] } | { kind: "words" } | { kind: "none" };
 
 type FigurePeriods = { figure: string; states: Record<string, PeriodState> };
 
-export type StripPeriod = {
+type StripPeriod = {
   label: string;
   year: number;
   /** "unstated": a year between two stated years that no table states. */
@@ -140,7 +141,7 @@ function figureCells(entry: OutputEntry): FigureCells[] {
 }
 
 /** A period's state from its cells: numbers, else only gaps (their words, each once), else words. */
-export function stateOf(cells: readonly (Reading | null)[]): PeriodState {
+function stateOf(cells: readonly (Reading | null)[]): PeriodState {
   const stated = cells.filter((cell): cell is Reading => cell !== null);
   if (stated.some((cell) => cell.kind === "number")) return { kind: "figures" };
   const gaps = stated.flatMap((cell) => (cell.kind === "gap" ? [written(cell.text)] : []));
@@ -263,11 +264,11 @@ export function periodStrip(entry: OutputEntry): PeriodStrip {
 }
 
 /**
- * The caption line that stands in for the Periods tile when the figures state at most two periods,
- * each of the annual kind with numbers in every figure and no stated gap: "Each figure in its
- * stated period: FY2023, FY2024". Null when the full strip is needed (three or more periods, a
+ * The caption line drawn when the figures state at most two periods, each of the annual kind
+ * with numbers in every figure and no stated gap: "Each figure in its stated period: FY2023,
+ * FY2024". Null when the full strip is needed (three or more periods, a
  * period of another kind, a period stated only or partly as gaps, or a table whose periods cannot
- * be read).
+ * be read): no caption is drawn in those cases.
  */
 export function periodsCaption(entry: OutputEntry): string | null {
   const strip = periodStrip(entry);
@@ -279,6 +280,6 @@ export function periodsCaption(entry: OutputEntry): string | null {
     strip.ordered &&
     strip.axis.every((period) => period.state.kind === "figures" && !period.partly);
   return plain
-    ? `Each figure in its stated period: ${strip.axis.map((p) => p.label).join(", ")}`
+    ? `Each figure in its stated period: ${strip.axis.map((p) => periodLabel(p.label)).join(", ")}`
     : null;
 }

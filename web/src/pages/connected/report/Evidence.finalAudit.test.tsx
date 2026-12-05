@@ -204,7 +204,7 @@ it("uses the ruled source groups and states missing dates, types and all-module 
     expect(screen.getByRole("heading", { name: `${name} 1` })).toBeVisible();
   expect(screen.getAllByText("Document date n.a.")).toHaveLength(3);
   expect(screen.getAllByText("Document type n.a.")).toHaveLength(3);
-  expect(screen.getByText("Read by all 2 modules")).toBeVisible();
+  expect(screen.queryByText(/Read by/)).toBeNull();
 });
 
 it("lists each file in a wrapping row, the link at content width, with its hash stated as absent", async () => {

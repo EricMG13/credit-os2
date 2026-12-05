@@ -149,6 +149,25 @@ describe("report redrawing", () => {
   });
 });
 
+// C-S2-21: the run charts moved to Evidence > Audit (#evidence/audit), so the old Forecast hash
+// no longer names a section to focus.
+describe("retired forecast hash", () => {
+  it("does not focus a forecast run-charts section", async () => {
+    const stale = document.createElement("div");
+    stale.id = "forecast-run-charts";
+    stale.tabIndex = -1;
+    document.body.append(stale);
+    try {
+      open("#forecast/run-charts");
+      await screen.findByRole("heading", { level: 2, name: "Forecast" });
+      await new Promise((done) => setTimeout(done, 50));
+      expect(document.activeElement).not.toBe(stale);
+    } finally {
+      stale.remove();
+    }
+  });
+});
+
 function stubWindowScroll() {
   let y = 0;
   const originalY = Object.getOwnPropertyDescriptor(window, "scrollY");
@@ -259,6 +278,42 @@ describe("report page changes", () => {
       expect(main.scrollTop).toBe(1500);
     }, SETTLE);
   });
+});
+
+// D216: the module page draws a name without its closing Bloomberg code; Evidence keeps it.
+describe("a closing market identifier", () => {
+  const peers = {
+    heading: "Peers",
+    level: 3,
+    line: 40,
+    blocks: [
+      {
+        type: "table",
+        line: 41,
+        headers: ["Comparator", "Size"],
+        rows: [{ line: 43, cells: ["Synthetic peer / BL1111111", "1871"] }],
+      },
+    ],
+  };
+
+  it("leaves the module page and stays on Evidence", async () => {
+    // An Evidence address needs a real-shaped hash.
+    const sha = "a".repeat(64);
+    const body = JSON.stringify(snapshot([peers])).replaceAll('"digest"', `"${sha}"`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(JSON.parse(body)))),
+    );
+    window.history.replaceState(null, "", "/report/northbridge-2026#modules/CP-1/records");
+    render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
+    expect(await screen.findAllByText("Synthetic peer", { exact: true })).not.toHaveLength(0);
+    expect(document.body.innerHTML).not.toContain("BL1111111");
+    act(() => {
+      const id = encodeURIComponent("northbridge-2026/outputs/CP-1.md");
+      window.location.hash = `#evidence/${id}~${sha}-43`;
+    });
+    expect(await screen.findAllByText(/Synthetic peer \/ BL1111111/)).not.toHaveLength(0);
+  }, 30_000);
 });
 
 const STATEMENT = {

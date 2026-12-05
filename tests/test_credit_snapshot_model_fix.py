@@ -165,8 +165,13 @@ def test_every_instrument_attribute_figure_is_drawn_in_the_as_reported_debt_tabl
     headers = defaultdict(set)
     for row in book.ws.iter_rows(min_row=end + 1):
         for c in row:
-            if isinstance(c.value, str) and c.value in ATTRIBUTES:
-                headers[c.value].add(c.column)
+            if isinstance(c.value, str):
+                attr = next(
+                    (a for a in ATTRIBUTES if c.value == a or c.value.startswith(f"{a} (")),
+                    None,
+                )
+                if attr is not None:
+                    headers[attr].add(c.column)
     missing = []
     for (instrument, attribute), number in expected.items():
         found = any(

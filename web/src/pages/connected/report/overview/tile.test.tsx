@@ -31,7 +31,7 @@ it("draws the default head's kicker as a quiet caption under the title, never ab
   const title = screen.getByRole("heading", { level: 3, name: "Sources" });
   const caption = screen.getByText("The supplied files.");
   expect(title.nextElementSibling).toBe(caption);
-  expect(caption).toHaveClass("text-caption", "text-text-tertiary");
+  expect(caption).toHaveClass("text-caption", "text-text-small-strong"); // G-18
 });
 
 it("takes focus from script, with the token ring, only when it is given an address", () => {
@@ -68,4 +68,14 @@ it("keeps the default head's title style and gives the small head the asked leve
     </Tile>,
   );
   expect(screen.getByRole("heading", { level: 2, name: "Runs" })).toHaveClass("text-small");
+});
+
+it("draws no aria-label and no named region for an empty label", () => {
+  const { container } = render(
+    <Tile span={4} label="" head="small">
+      <p>Body</p>
+    </Tile>,
+  );
+  expect(container.querySelector("[aria-label]")).toBeNull();
+  expect(screen.queryByRole("region")).toBeNull();
 });

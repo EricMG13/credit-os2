@@ -1,0 +1,722 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index b2593b368..26e707500 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,21 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-03 — D23: a money Trend filter over a negative or zero prior (`bd1fd3b0d`)
++
++Owner D23: fixed in its own PR after the final PR (#336 merged as `da51b5054`). Base `6801897bc` (in `main`). Coverage's Trend filter
++dropped an issuer whose money prior is zero or negative (no change text over a non-positive base), while the saved screen's service
++kept it. Answer key first, by a separate author: six `c-trend-money-*` cases in `tests/fixtures/coverage/membership.cases.json`
++(`51da9b9f1`; better, worse, zero base, no change, QoQ, a negative control): Python 39 passed; the page failed five. Fix
++(`bd1fd3b0d`): one prior-finding helper `onlyEarlier` serves `deltaOf` and the filter, which now reads the trend word; the Δ cell
++still shows `–` there (coordinator ruling D23-a). Gates: vitest on Coverage, `Coverage*` and `directionRule.answerKey` (59 files,
++981 tests) 0; tsc, unused 0; duplication 3.00 %; pytest membership cases 39 passed. Browser (headless Chromium 1440, reply patched to
++FY2023 -10, FY2024 5 for EBITDA adjusted): "YoY better" lists the issuer, "worse" none. Advisor: go with changes, applied. Review:
++`mx-precise` PASS.
++
++- D23 T0 key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a. D23 T1: agent=mx-feature fix-rounds=0 gates-first-pass=n.
++- Not verified: a live desk book with a negative money prior; the browser check on the base revision (the key shows the failure).
++
+ ## 2026-12-03 — Design grill R8: PR #336 reviews and the two `/code-review` nits (`cd0656f33`)
+ 
+ `design/base` `74e7ebb22` → `cd0656f33`. PR #336 (`design/base` → `main`) opened. `/code-review high` (GitHub refuses the PR diff over
+@@ -945,29 +960,3 @@ gitleaks 0.
+ - S5-T9 Secured lev: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet/Sonnet 5.5 effort=medium/unverified wall=1m cost=subscription.
+ - S6-T1b expanded panel order: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=4m cost=subscription.
+ - Not verified: nothing is wired into a page yet (S5, S6 Phase B); browser behaviour.
+-
+-## 2026-12-02 — Design grill L-S1a (tokens, three themes, theme switch) and L-S3a (G-16 gap reader)
+-
+-`design/base` `76d993951` → `5dad316f3`. L-S1a: `design/s1-foundation` `e982bacd4`..`1082f73ec` (8) and
+-the preview fix `ccc803366`, `b518049a5` (tip `c27957d67`); S1's files tree-equal to `b518049a5`;
+-answer keys (`theme.contract.test.ts`, `s1-acceptance.cjs`) unedited since `e982bacd4` (S1's later key
+-edit `5bcc6402a` is L-S1b's). L-S3a: `design/s3-module-layouts` `fd1d8d071`..`668a1131c` (8) and
+-`6757c70eb` (M1, owner ruling (a)), tip `005cec5de`; files tree-equal to `668a1131c` and `6757c70eb`;
+-`CP-5.md` equals `cp5_g16_register.md`; the answer key changed once after its commit, a locator only.
+-Landing fix `5dad316f3`: the gate's kit check emulates `prefers-color-scheme: light` (CDP
+-`Emulation.setEmulatedMedia`), because L-S1a's System theme follows the OS and this Mac is Dark: before
+-it, `test:file:gates` failed two kit focus-colour checks here (CI on Linux was unaffected).
+-Gates on `5dad316f3`: `npm --prefix web run gates` 0 (750 files, 11,522 tests); quality gate
+-`--base 76d993951` 0; Fallow 0; gitleaks 0; `test_repo_rules.py` 0; proof-handoff Python tests 1,726
+-passed, 1 skipped (needs a retained run folder). S1 ran the render check in three themes: 14 failures
+-per theme, identical to base (S2's, S3's and S5's targets, assigned). CI run 46794078218 dispatched.
+-
+-- S1-T1a themes: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=49m cost=subscription.
+-- S1-T1b switch and Button: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=64m cost=subscription.
+-- S1-T1d accent text: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified wall=6m cost=subscription.
+-- S1-T6 preview tool: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+-- S3-T0 answer key: agent=mx-feature fix-rounds=0 gates-first-pass=n/a model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=6m cost=subscription.
+-- S3-T0b key locator: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=low/unverified wall=1m cost=subscription.
+-- S3-T1 gap reader: agent=mx-feature fix-rounds=3+owner gates-first-pass=n model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=44m cost=subscription (M1 went to the owner after round 3; ruled (a)).
+-- Landing fix (gate colour scheme): agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium/unverified cost=subscription.
+-- Not verified: the render check in Dark and Dim by the coordinator (S1's run only); browser acceptance and Impeccable (end of run); CI result when written.
+diff --git a/tests/fixtures/coverage/membership.cases.json b/tests/fixtures/coverage/membership.cases.json
+index f8928e5d5..d0c8777cf 100644
+--- a/tests/fixtures/coverage/membership.cases.json
++++ b/tests/fixtures/coverage/membership.cases.json
+@@ -1916,6 +1916,544 @@
+         "a"
+       ]
+     },
++    {
++      "name": "c-trend-money-negative-prior-rising-is-better",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2023",
++            "row": null,
++            "text": "-10.0",
++            "at": -10.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2023-Q4"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2024",
++            "row": null,
++            "text": "5.0",
++            "at": 5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "FY/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2024"
++                }
++              ]
++            },
++            {
++              "id": "FY/2023-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2023"
++                }
++              ]
++            }
++          ],
++          "opens": "FY/2024-Q4"
++        }
++      },
++      "periodGroup": "FY/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "YoY",
++          "word": "better"
++        }
++      },
++      "members": [
++        "a"
++      ]
++    },
++    {
++      "name": "c-trend-money-negative-prior-rising-is-not-worse",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2023",
++            "row": null,
++            "text": "-10.0",
++            "at": -10.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2023-Q4"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2024",
++            "row": null,
++            "text": "5.0",
++            "at": 5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "FY/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2024"
++                }
++              ]
++            },
++            {
++              "id": "FY/2023-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2023"
++                }
++              ]
++            }
++          ],
++          "opens": "FY/2024-Q4"
++        }
++      },
++      "periodGroup": "FY/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "YoY",
++          "word": "worse"
++        }
++      },
++      "members": []
++    },
++    {
++      "name": "c-trend-money-negative-prior-falling-is-worse",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2023",
++            "row": null,
++            "text": "-5.0",
++            "at": -5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2023-Q4"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2024",
++            "row": null,
++            "text": "-10.0",
++            "at": -10.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "FY/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2024"
++                }
++              ]
++            },
++            {
++              "id": "FY/2023-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2023"
++                }
++              ]
++            }
++          ],
++          "opens": "FY/2024-Q4"
++        }
++      },
++      "periodGroup": "FY/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "YoY",
++          "word": "worse"
++        }
++      },
++      "members": [
++        "a"
++      ]
++    },
++    {
++      "name": "c-trend-money-zero-prior-rising-is-better",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2023",
++            "row": null,
++            "text": "0.0",
++            "at": 0.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2023-Q4"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2024",
++            "row": null,
++            "text": "5.0",
++            "at": 5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "FY/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2024"
++                }
++              ]
++            },
++            {
++              "id": "FY/2023-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2023"
++                }
++              ]
++            }
++          ],
++          "opens": "FY/2024-Q4"
++        }
++      },
++      "periodGroup": "FY/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "YoY",
++          "word": "better"
++        }
++      },
++      "members": [
++        "a"
++      ]
++    },
++    {
++      "name": "c-trend-money-negative-prior-unchanged-is-no-change",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2023",
++            "row": null,
++            "text": "-5.0",
++            "at": -5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2023-Q4"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "FY2024",
++            "row": null,
++            "text": "-5.0",
++            "at": -5.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "FY/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "FY/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2024"
++                }
++              ]
++            },
++            {
++              "id": "FY/2023-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "FY2023"
++                }
++              ]
++            }
++          ],
++          "opens": "FY/2024-Q4"
++        }
++      },
++      "periodGroup": "FY/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "YoY",
++          "word": "no change"
++        }
++      },
++      "members": [
++        "a"
++      ]
++    },
++    {
++      "name": "c-trend-money-negative-prior-quarter-rising-is-better",
++      "reply": {
++        "issuers": [
++          {
++            "key": "a",
++            "name": "A",
++            "sector": "Industrials",
++            "runs": [
++              {
++                "key": "ra",
++                "pathway": "credit_snapshot",
++                "state": "Delivered"
++              }
++            ]
++          }
++        ],
++        "fields": [
++          {
++            "id": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "module": "CP-1",
++            "group": "Revenue and EBITDA",
++            "label": "adjusted EBITDA",
++            "kind": "number",
++            "series": "period",
++            "typed": false
++          }
++        ],
++        "facts": [
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "2024-Q3",
++            "row": null,
++            "text": "-3.0",
++            "at": -3.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "Q/2024-Q3"
++          },
++          {
++            "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++            "issuer": "a",
++            "run": "ra",
++            "period": "2024-Q4",
++            "row": null,
++            "text": "2.0",
++            "at": 2.0,
++            "gap": false,
++            "unit": "USD millions",
++            "group": "Q/2024-Q4"
++          }
++        ],
++        "periodGroups": {
++          "groups": [
++            {
++              "id": "Q/2024-Q4",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "2024-Q4"
++                }
++              ]
++            },
++            {
++              "id": "Q/2024-Q3",
++              "members": [
++                {
++                  "issuer": "a",
++                  "period": "2024-Q3"
++                }
++              ]
++            }
++          ],
++          "opens": "Q/2024-Q4"
++        }
++      },
++      "periodGroup": "Q/2024-Q4",
++      "filters": {
++        "trend": {
++          "field": "cp-1/revenue-and-ebitda/adjusted-ebitda",
++          "span": "QoQ",
++          "word": "better"
++        }
++      },
++      "members": [
++        "a"
++      ]
++    },
+     {
+       "name": "l-L1-keeps-A-drops-B",
+       "reply": {
+diff --git a/web/src/pages/connected/coverage/model.ts b/web/src/pages/connected/coverage/model.ts
+index 4bea1d6d2..e681b6798 100644
+--- a/web/src/pages/connected/coverage/model.ts
++++ b/web/src/pages/connected/coverage/model.ts
+@@ -760,21 +760,29 @@ export type Delta = {
+   computedFrom: string;
+ };
+ 
++type Earlier = { prior: Fact; period: string; before: Dec; found: Trend };
++
+ /**
+- * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
+- * from the written period labels; the direction table words it. Null where no such earlier figure.
++ * The one earlier figure a field is changed from over a span, with its trend word, whether or not the
++ * change can be worded (a money change over a non-positive base has no growth text). Null where there is
++ * none, or the period is stated twice (rule 2).
+  */
+-export function deltaOf(
++function onlyEarlier(
+   row: Row,
+   data: Coverage,
+   field: string,
+   fieldLabel: string,
+   span: "YoY" | "QoQ",
+-): Delta | null {
++): {
++  now: NonNullable<ReturnType<typeof cellOf>>;
++  value: Dec;
++  period: string;
++  only: Earlier;
++} | null {
+   const now = cellOf(row, field, fieldLabel);
+   const run = latestRun(row.issuer);
+   if (!now || now.value === null || !run || now.fact.period === null) return null;
+-  const earlier: { prior: Fact; period: string; before: Dec; found: Trend }[] = [];
++  const earlier: Earlier[] = [];
+   // Every figure the issuer holds for the field (the reply carries each issuer's newest run only), so
+   // two for one period are seen as the duplicate they are (R17-28), as the service reads them.
+   for (const prior of data.facts.filter(
+@@ -792,12 +800,41 @@ export function deltaOf(
+     if (found?.apart === (span === "YoY" ? "year" : "quarter"))
+       earlier.push({ prior, period: prior.period, before, found });
+   }
+-  // A period stated twice has no one figure to change from (rule 2): no change is drawn.
+   const [only] = earlier;
+-  if (earlier.length !== 1 || !only) return null;
++  return earlier.length === 1 && only
++    ? { now, value: now.value, period: now.fact.period, only }
++    : null;
++}
++
++/** Whether the field's one earlier figure over the span has this trend word, as the saved screen decides it. */
++function hasTrendWord(
++  row: Row,
++  data: Coverage,
++  field: string,
++  fieldLabel: string,
++  span: "YoY" | "QoQ",
++  word: string,
++): boolean {
++  return onlyEarlier(row, data, field, fieldLabel, span)?.only.found.word === word;
++}
++
++/**
++ * One field in the group against the same field a year (`YoY`) or a quarter (`QoQ`) earlier, decided
++ * from the written period labels; the direction table words it. Null where no such earlier figure.
++ */
++export function deltaOf(
++  row: Row,
++  data: Coverage,
++  field: string,
++  fieldLabel: string,
++  span: "YoY" | "QoQ",
++): Delta | null {
++  const held = onlyEarlier(row, data, field, fieldLabel, span);
++  if (!held) return null;
++  const { now, value, period, only } = held;
+   const text = changeText(only.found.change, now.unit, {
+     priorPeriod: only.period,
+-    currentPeriod: now.fact.period,
++    currentPeriod: period,
+     priorValue: only.before,
+     context: "inline",
+   });
+@@ -809,7 +846,7 @@ export function deltaOf(
+     ? { n: change.n * tenTo(base.places), d: base.n * tenTo(change.places) }
+     : rankOf(change);
+   const [shownNow, shownPrior] = [
+-    displayNumber(now.value, now.unit, "grid"),
++    displayNumber(value, now.unit, "grid"),
+     displayNumber(only.prior.text, now.unit, "grid"),
+   ];
+   return {
+@@ -818,11 +855,11 @@ export function deltaOf(
+     sign: change.n > 0n ? 1 : change.n < 0n ? -1 : 0,
+     trend: only.found,
+     prior: only.prior,
+-    current: now.value,
++    current: value,
+     before: only.before,
+     unit: now.unit,
+     rank,
+-    computedFrom: `computed from ${periodLabel(now.fact.period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
++    computedFrom: `computed from ${periodLabel(period)} ${shownNow} and ${periodLabel(only.period)} ${shownPrior}`,
+   };
+ }
+ 
+@@ -994,8 +1031,7 @@ function inFilters(data: Reply, row: Row, filters: Filters): boolean {
+   if (filters.trend) {
+     const { field, span, word } = filters.trend;
+     const label = data.fields.find((item) => item.id === field)?.label ?? field;
+-    const found = deltaOf(row, data, field, label, span);
+-    if (!found || found.trend.word !== word) return false;
++    if (!hasTrendWord(row, data, field, label, span, word)) return false;
+   }
+   // R17-19: a pathway is its id; R17-18: a report state is the Library's word the server wrote on the run.
+   if (filters.pathways.length > 0 && !filters.pathways.includes(run?.pathway ?? "")) return false;

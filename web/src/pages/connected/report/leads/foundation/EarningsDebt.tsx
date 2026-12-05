@@ -1,7 +1,9 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { cx } from "@/utils/cx";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Slope } from "../../overview/marks";
 import { Figure, GapNote } from "../../overview/Tile";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
 import {
   Dumbbell,
   GapSlot,
@@ -17,17 +19,16 @@ import { unplacedNotes } from "../kit/tables";
 import { periodsCaption } from "./periodsData";
 import {
   barLayout,
-  signedChangeText,
   contiguous,
   dumbbellRows,
+  writtenChange,
+  changeBadge,
   earningsReading,
   earningsTable,
-  leverageChange,
   leverageGaps,
   leverageMarks,
   leverageReading,
   leverageSlope,
-  leverageWord,
   lineLayout,
   pairNamed,
   PERIOD_BASE,
@@ -37,11 +38,20 @@ import {
   earningsAgainstDebt,
   figureGap,
   type EarningsAgainstDebt,
+  type EarningsMeasure,
   type LeverageSeries,
 } from "./foundationData";
 
 const LABEL = "Earnings and debt";
 const KICKER = "Earnings against debt and leverage";
+
+/** The owner's table names these measures; reported EBITDA it does not, so its badge is grey. */
+const TONE_KEY: Record<EarningsMeasure["key"], string> = {
+  sales: "revenue",
+  reportedEbitda: "reported_ebitda",
+  adjustedEbitda: "adjusted_ebitda",
+  grossDebt: "gross_debt",
+};
 
 /** Earnings are category 3 and gross debt category 4 (this tile keeps 1, 2 and 7 for better and worse). */
 const FILL = { primary: "fill-category-3", secondary: "fill-category-4" } as const;
@@ -57,7 +67,7 @@ function PeriodBars({ data, width }: { data: EarningsAgainstDebt; width: number 
       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
       width="100%"
       role="img"
-      aria-label={earningsReading(data, period)}
+      aria-label={earningsReading(data, periodLabel(period))}
       data-layout={layout.narrow ? "narrow" : "wide"}
       className="block"
     >
@@ -169,7 +179,7 @@ function PeriodLines({ data, width }: { data: EarningsAgainstDebt; width: number
       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
       width="100%"
       role="img"
-      aria-label={earningsReading(data, labels.join(", "))}
+      aria-label={earningsReading(data, labels.map((label) => periodLabel(label)).join(", "))}
       className="block"
     >
       {layout.panels.map((panel) => (
@@ -297,10 +307,18 @@ function Money({ data }: { data: EarningsAgainstDebt }) {
       <PeriodBars data={data} width={width} />
     ) : data.periods.length === 2 && comparison ? (
       <Dumbbell
-        rows={dumbbellRows(data).map((row) => ({
-          ...row,
-          ...(row.series ? { category: CATEGORY[row.series] } : {}),
-        }))}
+        rows={dumbbellRows(data).map(({ label, prior, current, series }, at) => {
+          const measure = data.measures[at];
+          const badge =
+            measure && changeBadge(measure.values, comparison, data.unit, TONE_KEY[measure.key]);
+          return {
+            label,
+            prior,
+            current,
+            ...(series ? { series, category: CATEGORY[series] } : {}),
+            ...(badge ? { badge } : {}),
+          };
+        })}
         width={width}
         periods={{ prior: comparison.from, current: comparison.to }}
         unit={data.unit}
@@ -316,31 +334,22 @@ function Money({ data }: { data: EarningsAgainstDebt }) {
   );
 }
 
-const SLOPE_INK = {
-  worse: { stroke: "stroke-worse-mark", fill: "fill-worse-mark" },
-  better: { stroke: "stroke-better-mark", fill: "fill-better-mark" },
-  none: { stroke: "stroke-chart-1", fill: "fill-chart-1" },
-} as const;
-
 /**
  * Total debt / EBITDA over more than two periods: every stated period a dot on one scale, joined
- * in time order; only the compared pair's segment (and its later dot) carries the move's tone.
+ * in time order; the move's tone is on the change badge, not on the marks (G-7).
  */
 function LeverageSlope({
   leverage,
   comparison,
-  word,
   label,
   width,
 }: {
   leverage: LeverageSeries;
   comparison: EarningsAgainstDebt["comparison"];
-  word: "worse" | "better" | null;
   label: string;
   width: number;
 }) {
   const layout = leverageSlope(leverage, comparison, width);
-  const ink = SLOPE_INK[word ?? "none"];
   return (
     <svg
       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
@@ -374,13 +383,12 @@ function LeverageSlope({
         <line
           key={segment.label}
           data-segment={segment.label}
-          {...(segment.compared && word ? { "data-tone": word } : {})}
           x1={segment.x1}
           y1={segment.y1}
           x2={segment.x2}
           y2={segment.y2}
           strokeWidth="2"
-          className={segment.compared && word ? ink.stroke : "stroke-chart-3"}
+          className="stroke-chart-3"
         />
       ))}
       {layout.dots.map((dot) => (
@@ -393,7 +401,7 @@ function LeverageSlope({
                 cx={dot.x}
                 cy={dot.y}
                 r="5"
-                className={dot.compared && word ? ink.fill : "fill-chart-3"}
+                className="fill-chart-3"
               />
               <text
                 data-part="value"
@@ -454,9 +462,7 @@ function Leverage({
   ordered: boolean;
 }) {
   const marks = leverageMarks(leverage);
-  const moved = leverageChange(leverage, comparison);
-  const word = leverageWord(leverage, moved);
-  const slopeTone = moved === null ? "none" : leverage.tone;
+  const badge = changeBadge(leverage.values, comparison, "x", "leverage");
   const gaps = leverageGaps(leverage);
   // One stated figure is written, not drawn: a slope needs two.
   const drawn = ordered && marks.length > 1 && contiguous(leverage.values);
@@ -474,39 +480,34 @@ function Leverage({
             <LeverageSlope
               leverage={leverage}
               comparison={comparison}
-              word={word}
               label={reading}
               width={width}
             />
           )}
         </Measured>
       )}
-      {drawn && !many && <Slope marks={marks} tone={slopeTone} suffix="x" label={reading} />}
+      {drawn && !many && (
+        <Slope
+          marks={marks.map((mark) => ({ ...mark, label: periodLabel(mark.label) }))}
+          tone="none"
+          suffix="x"
+          label={reading}
+        />
+      )}
       {!drawn && (
         <ul aria-label={reading} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
           {marks.map((mark) => (
             <li key={mark.label} className="flex items-baseline gap-1.5">
-              <span className="text-caption text-text-secondary">{mark.label}</span>
+              <span className="text-caption text-text-secondary">{periodLabel(mark.label)}</span>
               <Figure>{mark.text}</Figure>
             </li>
           ))}
         </ul>
       )}
-      {moved !== null && (
-        <p data-change className="text-small text-text-secondary">
-          <Figure className="font-medium">{`${signedChangeText(moved)}x`}</Figure>
-          {word && (
-            <span
-              data-tone={word}
-              className={cx(
-                "font-medium",
-                word === "worse" ? "text-worse-mark" : "text-better-mark",
-              )}
-            >
-              {` · ${word}`}
-            </span>
-          )}
-          {pair && <span className="text-text-secondary">{` · ${pair}`}</span>}
+      {badge && (
+        <p data-change className="flex items-center gap-2 text-small text-text-secondary">
+          <DeltaBadge {...badge} />
+          {pair && <span>{pair}</span>}
         </p>
       )}
       {gaps.map((gap) => (
@@ -536,17 +537,16 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
   const gap = data.measures.some((measure) =>
     measure.values.some((value) => value.cell?.kind !== "number"),
   );
-  const moved = data.leverage
-    ? leverageWord(data.leverage, leverageChange(data.leverage, data.comparison))
-    : null;
   return [
-    ...(compared ? [{ kind: "ring" as const, tone: "prior" as const, text: compared.from }] : []),
+    ...(compared
+      ? [{ kind: "ring" as const, tone: "prior" as const, text: periodLabel(compared.from) }]
+      : []),
     ...(earnings
       ? [
           {
             kind,
             tone: "category-3" as const,
-            text: named ? `${latest} earnings` : "Earnings",
+            text: named ? `${periodLabel(latest)} earnings` : "Earnings",
           },
         ]
       : []),
@@ -555,15 +555,9 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
           {
             kind,
             tone: "category-4" as const,
-            text: named ? `${latest} gross debt` : "Gross debt",
+            text: named ? `${periodLabel(latest)} gross debt` : "Gross debt",
           },
         ]
-      : []),
-    ...(moved === "worse"
-      ? [{ kind: "line" as const, tone: "worse-mark" as const, text: "Leverage, worse" }]
-      : []),
-    ...(moved === "better"
-      ? [{ kind: "line" as const, tone: "better" as const, text: "Leverage, better" }]
       : []),
     ...(gap ? [{ kind: "hatch" as const, text: "Not stated" }] : []),
   ];
@@ -572,6 +566,33 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
 /** The absent measures' sentences in order, an identical sentence once. */
 const absentText = (data: { absent: { reason: string }[] }) =>
   [...new Set(data.absent.map((item) => item.reason))].join(" ");
+
+/** The period tag a badge ends with; the table's column head already names the pair. */
+const PERIOD_TAG = /\s+(?:YoY|QoQ|vs \S+)$/u;
+
+/** The table view with the change column in the badges' words: no "up, better" sentence. */
+function tableOf(data: EarningsAgainstDebt) {
+  const table = earningsTable(data);
+  if (!data.comparison) return table;
+  const badges = [
+    ...data.measures.map((measure) =>
+      changeBadge(measure.values, data.comparison, data.unit, TONE_KEY[measure.key]),
+    ),
+    ...(data.leverage ? [changeBadge(data.leverage.values, data.comparison, "x", "leverage")] : []),
+  ];
+  const written = [
+    ...data.measures.map((measure) => writtenChange(measure.values, data.comparison, data.unit)),
+    ...(data.leverage ? [writtenChange(data.leverage.values, data.comparison, "x")] : []),
+  ];
+  return {
+    ...table,
+    rows: table.rows.map((row, at) => [
+      ...row.slice(0, -1),
+      // No badge (an unlisted unit, or no printable %): the exact difference of the two stated figures, signed, no word, or "Not stated".
+      badges[at]?.text.replace(PERIOD_TAG, "") ?? written[at] ?? "Not stated",
+    ]),
+  };
+}
 
 /** Tile 1: earnings and gross debt on one US$ scale from zero, and leverage on its own scale. */
 export function EarningsDebtTile({
@@ -585,13 +606,13 @@ export function EarningsDebtTile({
   const data = !keepLeverage && read ? { ...read, leverage: null } : read;
   if (!data)
     return (
-      <GapTile span={12} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={12} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "earnings") ?? ""}
-      </GapTile>
+      </CardGapTile>
     );
   const labels = data.periods.map((period) => period.label);
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={12}
       label={LABEL}
@@ -602,7 +623,7 @@ export function EarningsDebtTile({
       legend={legendOf(data)}
       caption={periodsCaption(lead.entry)}
       notes={unplacedNotes(data.unplaced, data.periods.length)}
-      table={earningsTable(data)}
+      table={tableOf(data)}
     >
       <div
         className={cx(
@@ -636,6 +657,6 @@ export function EarningsDebtTile({
           {absentText(data)}
         </p>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

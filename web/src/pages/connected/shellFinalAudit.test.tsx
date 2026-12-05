@@ -62,60 +62,72 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+/** Opens the select menu named `label` and chooses `option` (a React Aria select, not a native one). */
+async function choose(label: string, option: string) {
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(label) }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
 describe("Library batch findings", () => {
   it("C1-008 shows delivery state and sector instead of the raw issuer ID", async () => {
     reply(library);
     render(<ReportLibrary />);
-    await screen.findByRole("heading", { name: "Northbridge" });
-    const row = within(screen.getByRole("list", { name: "Issuers" }));
-    expect(row.getByText("Delivered")).toBeVisible();
-    expect(row.getByText("Industrials", { selector: "p" })).toBeVisible();
+    const row = within(await screen.findByRole("row", { name: /Northbridge/ }));
+    expect(row.getByText("Unverified")).toBeVisible();
+    // G-19: the sector is the RV book's, not the run's; this reply carries no RV book.
+    expect(row.getByText("Sector not known")).toBeVisible();
     expect(document.body).not.toHaveTextContent("raw-north-key");
   });
 
   it("C1-019 restores every filter from its copied address after returning", async () => {
-    reply(library);
+    // G-19: Sector L1 is the RV book's, so the reply carries one placing Northbridge in Industrials.
+    reply({
+      ...library,
+      rv: { desk: "configured", issuers: { "raw-north-key": { sectorL1: "Industrials" } } },
+    });
     render(<ReportLibrary />);
     fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "North" } });
-    const pick = (g: string, v: string) =>
-      fireEvent.change(within(screen.getByRole("group", { name: g })).getByRole("combobox"), {
-        target: { value: v },
-      });
-    pick("Sector", "Industrials");
-    pick("Pathway", "Full credit assessment");
-    pick("State", "Delivered");
+    await choose("Sector L1", "Industrials");
+    await choose("Pathway", "Full credit assessment");
     const query = new URLSearchParams(window.location.search);
-    expect([query.get("q"), query.get("sector"), query.get("pathway"), query.get("state")]).toEqual(
-      ["North", "Industrials", "Full credit assessment", "Delivered"],
-    );
+    expect([query.get("q"), query.get("sector"), query.get("pathway")]).toEqual([
+      "North",
+      "Industrials",
+      "Full credit assessment",
+    ]); // G-18
     cleanup();
     render(<ReportLibrary />);
     expect(await screen.findByRole("searchbox")).toHaveValue("North");
-    for (const [group, name] of [
-      ["Sector", "Industrials"],
-      ["Pathway", "Full credit assessment"],
-      ["State", "Delivered"],
-    ] as const)
-      expect(within(screen.getByRole("group", { name: group })).getByRole("combobox")).toHaveValue(
-        name,
-      );
+    // G-18: the State entry was removed; Sector and Pathway still restore from the address
+    expect(screen.getByRole("button", { name: /Sector L1/ })).toHaveTextContent("Industrials");
+    expect(screen.getByRole("button", { name: /Pathway/ })).toHaveTextContent(
+      "Full credit assessment",
+    );
   });
 
-  it("C1-022 draws the three filters as labelled select groups under one filter bar", async () => {
-    reply(library);
+  it("C1-022 draws the filters as labelled select menus under one filter bar", async () => {
+    // G-19: five select menus (Sector L1, Sector L2, Pathway, Rating, Period); the RV book supplies the first two.
+    reply({
+      ...library,
+      rv: {
+        desk: "configured",
+        issuers: { "raw-north-key": { sectorL1: "Industrials", sectorL2: "Machinery" } },
+      },
+    });
     render(<ReportLibrary />);
-    await screen.findByRole("searchbox", { name: "Search issuers" });
-    for (const name of ["Sector", "Pathway", "State"]) {
-      const group = screen.getByRole("group", { name });
-      expect(within(group).getByRole("combobox", { name })).toBeVisible();
-      expect(within(group).getAllByRole("option").length).toBeGreaterThan(1);
-    }
+    await screen.findByRole("searchbox", { name: "Search the library" });
+    for (const name of ["Sector L1", "Sector L2", "Pathway", "Period"])
+      expect(screen.getByRole("button", { name: new RegExp(name) })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Pathway/ }));
+    expect((await screen.findAllByRole("option")).length).toBeGreaterThan(1);
   });
 
   it("C1-023 and C1-014 use the long case date and identify the Library browser tab", async () => {
     reply(library);
     render(<ReportLibrary />);
-    expect(await screen.findByText("31 March 2026")).toBeVisible();
+    // G-19: the as-of date is written in the opened row's run list, in the long form.
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Northbridge" }));
+    expect(await screen.findByText(/31 March 2026/)).toBeVisible();
     expect(document.title).toBe("Library — Credit OS");
   });
 
@@ -165,10 +177,10 @@ describe("Run activity batch findings", () => {
 });
 
 describe("Run progress batch findings", () => {
-  it("J2-009 says Use this run’s inputs opens a separate run with its own cap", async () => {
+  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
     reply(run);
     render(<RunProgress id={run.id} mode="synthetic" />);
-    expect(await screen.findByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
       "href",
       "/start?from=north-run",
     );
@@ -202,94 +214,23 @@ describe("Run progress batch findings", () => {
   });
 });
 
-describe("C1-008 original card credit view", () => {
-  const lead = {
-    module: "CP-2",
-    output: "north-2026/CP-2.md",
-    sha256: "a".repeat(64),
-    line: 12,
-    text: "Cover is 2.67x and debt is USD 3,105m.\nBasis: filing.txt, p. 2.",
-  };
-
-  it("draws the original finding with one source control opening TraceDrawer to its exact published line", async () => {
-    reply({
-      ...library,
-      workspace: {
-        runs: { north: { ...library.workspace.runs.north, publicationVerified: true, lead } },
-      },
-    });
-    render(<ReportLibrary />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
-    );
-    expect(await screen.findByText("Cover is 2.67x and debt is USD 3,105m.")).toBeVisible();
-    expect(document.body).not.toHaveTextContent("filing.txt");
-    expect(document.body).not.toHaveTextContent("p. 2");
-    const traceBtn = screen.getByRole("button", {
-      name: "Show sources for credit view, Northbridge (Full credit assessment, 31 March 2026)",
-    });
-    fireEvent.click(traceBtn);
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
-      "href",
-      `/report/north-2026#evidence/north-2026%2FCP-2.md~${"a".repeat(64)}-12`,
-    );
-  });
-
-  it("keeps a source-bearing passage in its exact Evidence location", async () => {
-    reply({
-      ...library,
-      workspace: {
-        runs: {
-          north: {
-            ...library.workspace.runs.north,
-            publicationVerified: true,
-            lead: { ...lead, text: "The finding is in filing.txt." },
-          },
-        },
-      },
-    });
-    render(<ReportLibrary />);
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
-    );
-    expect(
-      await screen.findByRole("link", { name: "Read this credit view in Evidence" }),
-    ).toHaveAttribute(
-      "href",
-      `/report/north-2026#evidence/north-2026%2FCP-2.md~${"a".repeat(64)}-12`,
-    );
-    expect(document.body).not.toHaveTextContent("The finding is in filing.txt.");
-  });
-
-  it("refuses a specialist finding when the scoped response belongs to another report", async () => {
-    window.history.replaceState(null, "", "/?pathway=Relative+Value");
-    const selected = {
-      ...library.workspace.runs.north,
-      pathway: "relative_value",
-      publicationVerified: true,
-    };
-    const fetch = vi.fn((path: string) =>
-      Promise.resolve(
-        Response.json(
-          path === "/connected/library"
-            ? { ...library, workspace: { runs: { north: selected } } }
-            : { reportFolder: "other-report" },
-        ),
-      ),
-    );
+// G-19: an opened row lists its runs; the card's credit view, its finding and its source control are gone.
+describe("C1-008 the opened row", () => {
+  it("lists the run with its Changes and Deliverables links and reads no report", async () => {
+    const fetch = vi.fn(() => Promise.resolve(Response.json(library)));
     vi.stubGlobal("fetch", fetch);
     render(<ReportLibrary />);
-    // The credit view is in the opened row.
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Show runs and detail for Northbridge/ }),
+    fireEvent.click(await screen.findByRole("button", { name: "Show runs of Northbridge" }));
+    expect(screen.getByRole("link", { name: "Changes" })).toHaveAttribute(
+      "href",
+      "/report/north-2026#changes",
     );
-    expect(
-      await screen.findByText("A verified finding is unavailable for this report."),
-    ).toBeVisible();
-    expect(fetch).toHaveBeenCalledWith("/connected/snapshot?run=north-2026", expect.anything());
-    expect(screen.queryByRole("button", { name: /^Show sources for credit view/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /^Show sources for credit view/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Deliverables" })).toHaveAttribute(
+      "href",
+      "/report/north-2026#deliverables",
+    );
+    expect(screen.queryByText(/verified finding/)).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 

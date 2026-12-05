@@ -20,7 +20,7 @@ import { unitLabel } from "../publishedReport";
 import { drawnAmount, drawnReason, EVIDENCE_AMOUNT, sentence } from "./drawnQualifications";
 import { historyNotes, periodsInOrder, unplacedNote } from "./scenarioPeriods";
 import { ticks } from "./visualData";
-import { thinTicks } from "../report/overview/chartText";
+import { textWidth } from "../report/overview/chartText";
 import { AMOUNT_BAR, amountTone } from "../report/leads/foundation/amountTone";
 
 /** The maturity schedule as its module publishes it, drawn under the fiscal years of the same axis. */
@@ -199,7 +199,24 @@ function geometry(width: number, slots: Slot[], values: number[], lane: boolean,
   const low = scale[0]?.value ?? 0;
   const high = scale.at(-1)?.value ?? 1;
   const y = (value: number) => BOTTOM - ((value - low) / (high - low || 1)) * (BOTTOM - TOP);
-  return { x, y, step, right, width, scale, height: lane ? LANE_BASE + 10 : AXIS + 14 };
+  // A second or third row of period labels grows the drawing so none is clipped.
+  const labels = axisLabels(slots, step, x);
+  const rows = Math.max(1, ...labels.map(({ row }) => row + 1));
+  const labelled = AXIS + (rows - 1) * AXIS_ROW + 14;
+  // The maturity lane keeps clear of the label rows: two rows fit above it as drawn, each further
+  // row moves it down.
+  const laneBase = LANE_BASE + Math.max(0, rows - 2) * AXIS_ROW;
+  return {
+    x,
+    y,
+    step,
+    right,
+    width,
+    scale,
+    labels,
+    laneBase,
+    height: lane ? laneBase + 10 : labelled,
+  };
 }
 type Geometry = ReturnType<typeof geometry>;
 
@@ -715,17 +732,29 @@ function History({ measure, slots, g }: { measure: Measure; slots: Slot[]; g: Ge
   );
 }
 
+/** A row of period labels sits this far below the one above it. */
+const AXIS_ROW = 14;
+
+/**
+ * Each column's axis label and the row it is drawn on. The words are the compact period when the
+ * columns are narrow; a label that would touch a neighbour on its row drops to the next row, so
+ * every column keeps its label.
+ */
+function axisLabels(slots: Slot[], step: number, x: (at: number) => number) {
+  const narrow = step < 64;
+  const ends: number[] = [];
+  return slots.map((slot, at) => {
+    const label = narrow ? slot.label.replace(/^FY\d{2}/u, "FY") : slot.label;
+    const half = textWidth(label, "mono") / 2;
+    let row = ends.findIndex((end) => x(at) - half >= end + 6);
+    if (row < 0) row = ends.length;
+    ends[row] = x(at) + half;
+    return { label, row };
+  });
+}
+
 function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
-  const narrow = g.step < 64;
-  const words = slots.map((slot) => (narrow ? slot.label.replace(/^FY\d{2}/u, "FY") : slot.label));
-  // A label that would print over a neighbour is left out (the first and the latest are kept
-  // first), as axis ticks are; its point keeps its place and the figure's reading names every period.
-  const kept = new Set(
-    thinTicks(
-      words.map((label, at) => ({ label, x: g.x(at), at })),
-      g.width,
-    ).map(({ x }) => x),
-  );
+  const { labels } = g;
   return (
     <g>
       {slots.map((slot, at) => (
@@ -733,11 +762,11 @@ function Axis({ slots, g }: { slots: Slot[]; g: Geometry }) {
           key={slotKey(slot)}
           data-axis-period={slot.label}
           x={g.x(at)}
-          y={AXIS}
+          y={AXIS + (labels[at]?.row ?? 0) * AXIS_ROW}
           textAnchor="middle"
           className="fill-text-secondary font-mono text-caption"
         >
-          {kept.has(g.x(at)) ? words[at] : ""}
+          {labels[at]?.label}
         </text>
       ))}
     </g>
@@ -785,8 +814,8 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
       <line
         x1={LEFT}
         x2={g.right}
-        y1={LANE_BASE}
-        y2={LANE_BASE}
+        y1={g.laneBase}
+        y2={g.laneBase}
         className="stroke-border-container"
       />
       {placed.map((item) => {
@@ -803,7 +832,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
             <g key={item.key} data-lane-gap={item.label}>
               <rect
                 x={x - width / 2}
-                y={LANE_BASE - 14}
+                y={g.laneBase - 14}
                 width={width}
                 height="14"
                 fill="url(#forecast-path-hatch)"
@@ -812,7 +841,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
               />
               <text
                 x={x}
-                y={LANE_BASE - 34}
+                y={g.laneBase - 34}
                 textAnchor="middle"
                 className="fill-gap-text text-caption"
               >
@@ -836,7 +865,7 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
             <text
               key={item.key}
               x={x}
-              y={LANE_BASE - 6}
+              y={g.laneBase - 6}
               textAnchor="middle"
               className="fill-text-primary font-mono text-caption"
             >
@@ -850,14 +879,14 @@ function Lane({ schedule, slots, g }: { schedule: PathSchedule; slots: Slot[]; g
           <g key={item.key}>
             <rect
               x={x - width / 2}
-              y={LANE_BASE - height}
+              y={g.laneBase - height}
               width={width}
               height={height}
               className={AMOUNT_BAR[amountTone(amount, most)]}
             />
             <text
               x={x}
-              y={LANE_BASE - height - 6}
+              y={g.laneBase - height - 6}
               textAnchor="middle"
               className="fill-text-primary font-mono text-caption"
             >
@@ -907,7 +936,7 @@ function reading(measure: Measure, drawn: MeasureCase[], slots: Slot[], schedule
   return `Net leverage by period. ${[...before, ...cases, ...last].join("; ")}.${lane}`;
 }
 
-function missingNotes(drawn: MeasureCase[], slots: Slot[]) {
+function missingNotes(measure: Measure, drawn: MeasureCase[], slots: Slot[]): PathNote[] {
   return drawn.flatMap((item) => {
     const absent = slots.filter((slot) => isForecast(slot) && !cellAt(item, slot));
     const blank = slots.flatMap((slot) => {
@@ -915,47 +944,107 @@ function missingNotes(drawn: MeasureCase[], slots: Slot[]) {
       return cell && cell.value === null ? [cell] : [];
     });
     return [
+      // An absent cell is recorded nowhere: no fact, so it is always kept.
       ...(absent.length
-        ? [`${item.name}: ${periodList(absent.map(({ label }) => label))} not published.`]
+        ? [
+            {
+              text: `${item.name}: ${periodList(absent.map(({ label }) => label))} not published.`,
+              gap: true,
+            },
+          ]
         : []),
-      ...blank.map((cell) =>
-        sentence(
+      ...blank.map((cell): PathNote => ({
+        text: sentence(
           `${item.name}, ${cell.period}: ${drawnReason(cell.reason) || "not calculated by the model"}`,
         ),
-      ),
+        gap: true,
+        // The raw reason, before any reader rewriting; none recorded, no fact.
+        ...(cell.reason.trim() && {
+          fact: {
+            row: measure.label,
+            case: item.name,
+            period: cell.period,
+            reason: cell.reason.trim(),
+          },
+        }),
+      })),
     ];
   });
 }
 
-function notes(measure: Measure, drawn: MeasureCase[], slots: Slot[], schedule: PathSchedule) {
-  const out: string[] = [];
-  if (measure.notice) out.push(measure.notice);
+/**
+ * The chart's history sentences, each with the fact it describes: the leverage row, the period
+ * and the reason as the row records it (the case is not stated for a period outside the forecast).
+ */
+function historyPathNotes(measure: Measure): PathNote[] {
+  const facts = new Map<string, GapFact>();
+  for (const { period, reason } of measure.historyGaps.blank) {
+    if (!reason.trim()) continue;
+    for (const where of ["Before the forecast", "Not placed in time order"])
+      facts.set(sentence(`${where}, ${period}: ${drawnReason(reason)}`), {
+        row: measure.label,
+        period,
+        reason: reason.trim(),
+      });
+  }
+  return historyNotes(measure.historyGaps).map((text): PathNote => {
+    const fact = facts.get(text);
+    return fact ? { text, gap: true, fact } : { text, gap: true };
+  });
+}
+
+/** A note under the chart: a caveat on the figure, or a sentence about a value not stated. */
+export type PathNote = { text: string; gap: boolean; fact?: GapFact };
+
+/**
+ * The recorded fact a gap sentence describes: the row, the period, the case where the sentence
+ * names one, and the reason exactly as the row records it. A gap with no such fact (an absent
+ * cell, a schedule year) is recorded nowhere else.
+ */
+export type GapFact = { row: string; case?: string; period: string; reason: string };
+
+function notes(
+  measure: Measure,
+  drawn: MeasureCase[],
+  slots: Slot[],
+  schedule: PathSchedule,
+): PathNote[] {
+  const caveat = (text: string): PathNote => ({ text, gap: false });
+  const gap = (text: string): PathNote => ({ text, gap: true });
+  const out: PathNote[] = [];
+  if (measure.notice) out.push(caveat(measure.notice));
   if (measure.cases.length > MOST_CASES && measure.compared)
-    out.push("More than six cases are published, so only the selected case is drawn.");
+    out.push(caveat("More than six cases are published, so only the selected case is drawn."));
   if (measure.others.length)
     out.push(
-      `The model also publishes ${periodList(measure.others)}; this chart reads ${measure.label}.`,
+      caveat(
+        `The model also publishes ${periodList(measure.others)}; this chart reads ${measure.label}.`,
+      ),
     );
   out.push(
     // Said only of what the axis holds: with no forecast period nothing is drawn, last or not.
     ...unplacedNote(
       measure.unplaced.filter(({ period }) => slots.some((slot) => slot.label === period)),
-    ),
-    ...historyNotes(measure.historyGaps),
-    ...missingNotes(drawn, slots),
+    ).map(caveat),
+    ...historyPathNotes(measure),
+    ...missingNotes(measure, drawn, slots),
   );
   for (const item of schedule.years)
     if (item.cell && isStatedGap(item.cell) && yearAt(slots, item.year) >= 0)
-      out.push(sentence(`Debt maturing, ${item.label}: ${scheduleText(item.cell)}`));
+      out.push(gap(sentence(`Debt maturing, ${item.label}: ${scheduleText(item.cell)}`)));
   const beyond = schedule.years.filter((item) => item.cell && yearAt(slots, item.year) < 0);
   if (beyond.length)
     out.push(
-      sentence(`Debt maturing in years not on this axis: ${beyond.map(scheduleLine).join(", ")}`),
+      caveat(
+        sentence(`Debt maturing in years not on this axis: ${beyond.map(scheduleLine).join(", ")}`),
+      ),
     );
   if (schedule.offAxis.length)
     out.push(
-      sentence(
-        `Debt maturing, not by fiscal year: ${schedule.offAxis.map(scheduleLine).join(", ")}`,
+      caveat(
+        sentence(
+          `Debt maturing, not by fiscal year: ${schedule.offAxis.map(scheduleLine).join(", ")}`,
+        ),
       ),
     );
   return out;
@@ -1342,6 +1431,7 @@ export function LeveragePath({
   caseName,
   schedule,
   trace,
+  noteTrace,
 }: {
   measure: Measure | null;
   /** Every net leverage row the model publishes, to say what is true when none is read. */
@@ -1350,6 +1440,11 @@ export function LeveragePath({
   caseName: string | undefined;
   schedule: PathSchedule;
   trace?: ReactNode;
+  /**
+   * The trace control carrying the chart's notes (G-8). Given it, the notes leave the page and
+   * are read in the trace pane; without it they stay drawn, so none is hidden.
+   */
+  noteTrace?: (notes: PathNote[]) => ReactNode;
 }) {
   const [view, setView] = useState("chart");
   const { selected, drawn } = measure
@@ -1357,9 +1452,13 @@ export function LeveragePath({
     : { selected: undefined, drawn: [] };
   const slots = measure && selected ? axisSlots(measure, drawn, schedule) : [];
   const forecast = slots.filter(isForecast);
+  const pageNotes = measure && selected ? notes(measure, drawn, slots, schedule) : [];
+  const noteControl = noteTrace && pageNotes.length > 0 ? noteTrace(pageNotes) : undefined;
   // The axis runs from the first period drawn, reported or forecast, to the last forecast period.
+  // Each end compacts on its own: an end with no parsable date ("LTM", "Thereafter") keeps its label.
+  const first = slots[0];
   const span = forecast.length
-    ? `, ${slots[0]?.label ?? ""} to ${forecast.at(-1)?.label ?? ""}`
+    ? `, ${periodLabel(first?.label ?? "")}${first && isForecast(first) ? "–" : " → "}${periodLabel(forecast.at(-1)?.label ?? "")}`
     : "";
   return (
     <Tile
@@ -1385,7 +1484,7 @@ export function LeveragePath({
               onSelect={setView}
             />
           )}
-          {trace}
+          {noteControl ?? trace}
         </div>
       }
     >
@@ -1412,11 +1511,13 @@ export function LeveragePath({
             </figure>
           )}
           {schedule.gap}
-          <ul className="grid gap-1 text-small text-text-secondary">
-            {notes(measure, drawn, slots, schedule).map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
+          {!noteControl && (
+            <ul className="grid gap-1 text-small text-text-secondary">
+              {pageNotes.map(({ text }) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </Tile>

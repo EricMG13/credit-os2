@@ -1,3 +1,4 @@
+import { displayMinus } from "@/utils/displayNumber";
 import { containsReference, readerText } from "../publishedReport";
 import { unitCells } from "../moneyUnits";
 
@@ -22,6 +23,9 @@ function strings(value: unknown): value is string[] {
 export function stringsIn(value: unknown): string[] {
   return strings(value) ? value : [];
 }
+
+/** Told why a table is not drawn, in words that finish "… is not drawn because"; answers no drawing. */
+export type Refuse = (cause: string) => null;
 
 export interface SourceTable {
   line: number;
@@ -161,12 +165,18 @@ export function bounds(values: (number | null)[], zero = false) {
 // Six decimals drop the float noise of min + (max - min) / 2 and keep every figure a table states.
 const TICK_LABEL = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, useGrouping: false });
 
+/** A tick's label: its magnitude formatted by `format`, a negative one with the display minus. */
+export function tickLabel(value: number, format: (magnitude: number) => string) {
+  const text = format(Math.abs(value));
+  return value < 0 ? displayMinus(text, "inline") : text;
+}
+
 /** The spread of the data in three ticks. For axes that are not value axes (dates, scatter). */
 export function rangeTicks(values: (number | null)[], zero = false) {
   const { min, max } = bounds(values, zero);
   return [...new Set([min, min + (max - min) / 2, max])].map((value) => ({
     value,
-    label: TICK_LABEL.format(value),
+    label: tickLabel(value, (magnitude) => TICK_LABEL.format(magnitude)),
   }));
 }
 
@@ -222,6 +232,17 @@ export function ticks(
     const value = Number(((first + at) * step).toFixed(decimals)) + 0;
     return { value, label: label(value) };
   });
+}
+
+/**
+ * `ticks` with a negative label drawn with the display minus (the en dash). For the value axes of
+ * the charts that draw them; the default `ticks` labels are shared with chart kits other pages own.
+ */
+export function signedTicks(values: (number | null)[], zero = false) {
+  return ticks(values, zero).map(({ value, label }) => ({
+    value,
+    label: value < 0 ? displayMinus(label.replace(/^-/, ""), "inline") : label,
+  }));
 }
 
 const BASIS_COLUMN = /^Basis and limitation$/i;

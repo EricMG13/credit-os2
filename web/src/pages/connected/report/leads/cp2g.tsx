@@ -5,7 +5,7 @@ import { forecastMeasure } from "../forecastData";
 import { forwardPath, NET_LEVERAGE, unbased } from "../overview/stressData";
 import { withDraws } from "./draws";
 import { slotSections } from "./foundation/financialSlots";
-import { LeadParagraphs } from "./kit/LeadParagraphs";
+import { WrittenSections } from "./parts";
 import { drawsNothing } from "./read";
 import type { LeadProps, ModuleSlot } from "./types";
 
@@ -64,23 +64,23 @@ function forwardWorkspace({ entry, view, run }: LeadProps) {
   return <ForwardForecast key={key} entry={entry} view={view} run={run} />;
 }
 
-function findings(lead: LeadProps) {
-  const { entry } = lead;
+function findings({ entry, run }: LeadProps) {
   const sections = findingBlocks(entry.sections, entry).filter(({ heading }) =>
     /^(?:Key findings|Against the view|What would change it|Contrary evidence and what would change the view)$/iu.test(
       heading,
     ),
   );
-  const paragraphs = sections.flatMap(({ blocks, heading }) =>
-    blocks.flatMap((block) => (block.type === "text" ? [{ block, heading }] : [])),
-  );
-  if (!paragraphs.length) return null;
+  const written = sections.flatMap(({ blocks, heading, line }) => {
+    const prose = blocks.filter((block) => block.type === "text");
+    return prose.length ? [{ heading, line, prose }] : [];
+  });
+  if (!written.length) return null;
   return {
     sectionLines: slotSections(
       entry,
-      paragraphs.map(({ block }) => block.line),
+      written.flatMap(({ prose }) => prose.map((block) => block.line)),
     ),
-    content: <LeadParagraphs lead={lead} paragraphs={paragraphs} className="grid gap-2" />,
+    content: <WrittenSections entry={entry} run={run} written={written} className="grid gap-4" />,
   };
 }
 
@@ -91,6 +91,7 @@ export const ForwardLead = withDraws(function ForwardLead(lead: LeadProps) {
 const slots: readonly ModuleSlot[] = [
   {
     id: "forward-model",
+    size: "table",
     label: "Model",
     title: "Forward model",
     read: (lead) => ({
@@ -99,7 +100,7 @@ const slots: readonly ModuleSlot[] = [
       content: forwardWorkspace(lead),
     }),
   },
-  { id: "findings", label: "Findings", title: "Findings", read: findings },
+  { id: "findings", size: "prose", label: "Findings", title: "Findings", read: findings },
 ];
 
 ForwardLead.slots = slots.map((slot) => ({

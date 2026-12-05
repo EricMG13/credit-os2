@@ -16,6 +16,7 @@ a gap and cannot become a live constraint or exposure"). It computes nothing a m
 
 from __future__ import annotations
 
+import logging
 import lzma
 import re
 import zlib
@@ -27,9 +28,14 @@ from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, LargeZipFile
 
 from deploy_vii.inputs.portfolio import SHEETS, Issue, validate_portfolio_bytes
-from deploy_vii.inputs.portfolio_export import ExportReport, recognise, validate_export
+from deploy_vii.inputs.portfolio_export import (
+    ExportReport,
+    recognise,
+    refusal_reason,
+    validate_export,
+)
 from deploy_vii.inputs.rv_quotes import ValidationReport
-from deploy_vii.preparation import xlsx_content
+from deploy_vii.preparation import require_size, xlsx_content
 
 # The pathways whose run start page asks for the workbook (owner, 2026-11-15: "yes, wire in the
 # portfolio workbook."). Elsewhere a workbook is an ordinary source and nothing here applies. The
@@ -56,10 +62,12 @@ _LAYOUT = (
 @dataclass(frozen=True)
 class Workbook:
     """A template workbook (`source` is its name) or the fund's export (`source` names its files,
-    `report` is an `ExportReport`)."""
+    `report` is an `ExportReport`). `unread`: an `.xlsx` whose sheet names cannot be read, so
+    nothing says it is a portfolio workbook; its report is the reading failure."""
 
     source: str
     report: ValidationReport
+    unread: bool = False
 
     @property
     def export(self) -> bool:
@@ -101,40 +109,59 @@ _XLSX_ERRORS = (
 )
 
 
+def _refused(error: Exception) -> str:
+    """A fixed sentence for what the workbook was refused for; never the exception's own text,
+    which can carry a member name or a path."""
+    reason = refusal_reason(error)
+    return f"it {reason}" if reason else "it is not a readable .xlsx file"
+
+
+_LOG = logging.getLogger(__name__)
+_UNREAD = "prepare cannot read this file as an OOXML workbook: "
+
+
+def _unreadable(name: str, error: Exception) -> ValidationReport:
+    """The one finding for a workbook the reader failed on: a fixed sentence from `error` (see
+    `_refused`). The exception goes to the log, with its traceback."""
+    _LOG.warning(
+        "portfolio workbook %s: the reader refused the file: %s",
+        name,
+        type(error).__name__,
+        exc_info=error,
+    )
+    issue = Issue(
+        file=name,
+        sheet="Mandate",
+        cell="A1",
+        problem=f"{_UNREAD}{_refused(error)}",
+        fix="save the file as an Excel Workbook (.xlsx) and validate again",
+    )
+    return ValidationReport(ok=False, rows=0, issues=(issue,))
+
+
 def _validate_workbook(name: str, raw: bytes, run_date: date) -> ValidationReport:
     try:
         return validate_portfolio_bytes(name, raw, run_date=run_date)
     except _XLSX_ERRORS as error:
-        return ValidationReport(
-            ok=False,
-            rows=0,
-            issues=(
-                Issue(
-                    file=name,
-                    sheet="Mandate",
-                    cell="A1",
-                    problem=(
-                        "prepare cannot read this file as an OOXML workbook: "
-                        f"{type(error).__name__}: {error}"
-                    ),
-                    fix="save the file as an Excel Workbook (.xlsx) and validate again",
-                ),
-            ),
-        )
+        return _unreadable(name, error)
 
 
-def _read_sheets(raw: bytes) -> tuple[str, ...] | None:
-    """The sheet names of an OOXML workbook, or None when it cannot be read as one."""
+def _read_sheets(raw: bytes, *, sized: bool = True) -> tuple[str, ...] | Exception:
+    """The sheet names of an OOXML workbook, or the error the reader failed on. `sized=False`
+    leaves the size limit to the caller."""
     try:
+        if sized:
+            require_size(raw)
         coverage = xlsx_content(raw).coverage
-    except _XLSX_ERRORS:
-        return None
+    except _XLSX_ERRORS as error:
+        return error
     return tuple(unquote(item.locator.removeprefix("sheet:")) for item in coverage)
 
 
 def sheet_names(raw: bytes) -> tuple[str, ...]:
     """The sheet names of an OOXML workbook, or () when it cannot be read as one."""
-    return _read_sheets(raw) or ()
+    sheets = _read_sheets(raw)
+    return () if isinstance(sheets, Exception) else sheets
 
 
 def is_portfolio_workbook(raw: bytes) -> bool:
@@ -149,19 +176,29 @@ def check(
     if pathway not in PATHWAYS:
         return PortfolioCheck(collected=False, declared=declared)
     templates: dict[str, bytes] = {}
-    corrupt: dict[str, bytes] = {}
+    corrupt: dict[str, Exception] = {}
+    unread: set[str] = set()
     for name, raw in sorted(files.items()):
         if not name.lower().endswith(".xlsx"):
             continue
-        sheets = _read_sheets(raw)
-        if sheets is None:
-            corrupt[name] = raw
+        sheets = _read_sheets(raw, sized=False)
+        if isinstance(sheets, Exception):
+            corrupt[name] = sheets
+            unread.add(name)
         elif len(set(sheets) & set(SIGNATURE)) >= SIGNATURE_LEAST:
-            templates[name] = raw
-    found = [
-        Workbook(name, _validate_workbook(name, raw, run_date))
-        for name, raw in sorted({**templates, **corrupt}.items())
-    ]
+            # The size limit applies to a portfolio workbook only: any other `.xlsx` is not ours
+            # to report on, however large.
+            try:
+                require_size(raw)
+            except _XLSX_ERRORS as error:
+                corrupt[name] = error
+            else:
+                templates[name] = raw
+    # A file the reader failed on is reported from that error: the validator reads it through the
+    # same `xlsx_content` and would fail on it again.
+    reports = {name: _validate_workbook(name, raw, run_date) for name, raw in templates.items()}
+    reports |= {name: _unreadable(name, error) for name, error in corrupt.items()}
+    found = [Workbook(name, reports[name], name in unread) for name in sorted(reports)]
     handled = set(templates) | set(corrupt)
     rest = {name: raw for name, raw in files.items() if name not in handled}
     roles = recognise(rest)
@@ -294,14 +331,27 @@ def _export_text(book: Workbook, as_of: date) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _unread_text(book: Workbook) -> str:
+    return (
+        f"Source `{book.source}` cannot be read as an .xlsx workbook, so the launcher does not "
+        "know whether it is a portfolio workbook and has checked nothing in it.\n"
+        f"{_result(book)}Take no fund mandate, exposure or compliance limit from it; record it "
+        "under `## Gaps`.\n"
+    )
+
+
 def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
     """What `module` is told about the portfolio workbook; "" when nothing applies."""
     if not found.collected or module not in TOLD:
         return ""
     if not found.workbooks:
         return _none_text(found, module)
+    books = tuple(book for book in found.workbooks if not book.unread)
+    unread = "".join(_unread_text(book) for book in found.workbooks if book.unread)
+    if not books:
+        return unread + "\n"
     lead = ""
-    if len(found.workbooks) > 1:
+    if len(books) > 1:
         lead += (
             "Portfolio sources: more than one portfolio workbook or export is among the "
             "sources. Establish which one is the fund this run's decision is for.\n"
@@ -314,10 +364,11 @@ def instructions(found: PortfolioCheck, module: str, as_of: date) -> str:
         )
     body = "".join(
         (_export_text if book.export else _template_text)(book, as_of) + _result(book)
-        for book in found.workbooks
+        for book in books
     )
-    duty = _DUTY[module] if found.failing else _PASSED.get(module, "")
-    return lead + body + (duty + "\n" if duty else "") + "\n"
+    failing = any(not book.report.ok for book in books)
+    duty = _DUTY[module] if failing else _PASSED.get(module, "")
+    return lead + body + (duty + "\n" if duty else "") + unread + "\n"
 
 
 def readiness_lines(found: PortfolioCheck) -> tuple[str, ...]:

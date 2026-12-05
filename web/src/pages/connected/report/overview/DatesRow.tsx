@@ -3,6 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import type { PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { buildCalendar, upcomingCalendarRows } from "../Calendar";
+import { foldRows, recordingModules } from "../calendarRows";
 import { asOfDate } from "../../runFigures";
 import { cx } from "@/utils/cx";
 import { TextLink, textLinkClass } from "../../../run/TextLink";
@@ -19,35 +20,20 @@ const NEAR = 18;
 const LANES = 3;
 const LANE = 30;
 
-/**
- * One dated event as the reader sees it. Rows from several modules are one event only when they
- * state the same date, name, status, relevance and timing note; an unnamed row is never merged.
- */
+/** One dated event as the reader sees it: the Calendar's fold of the rows that state it. */
 type Event = { key: string; date: string; name: string; from: number; rows: WatchRow[] };
 
-/** What the Calendar draws for a name that only cites a register; it says nothing about the event. */
-const PLACEHOLDER_NAME = "See Evidence";
-
 function events(rows: readonly WatchRow[]): Event[] {
-  const found = new Map<string, Event>();
-  for (const [at, row] of rows.entries()) {
-    const name = row.cells[3] ? labelText(row.cells[3], "An event") : "Dated event";
-    const facts = [row.cells[0], row.cells[3], row.cells[4], row.cells[6]].map(
-      (cell) => cell ?? "",
-    );
-    const key =
-      row.cells[3] && row.cells[3] !== PLACEHOLDER_NAME
-        ? JSON.stringify([...facts, row.timingWithinRecordedPeriod])
-        : `unnamed-${String(at)}`;
-    const known = found.get(key);
-    if (known) known.rows.push(row);
-    else found.set(key, { key, date: row.cells[0] ?? "", name, from: row.from, rows: [row] });
-  }
-  return [...found.values()];
+  return foldRows(rows).flatMap(({ key, rows: folded }) => {
+    const [first] = folded;
+    if (!first) return [];
+    const name = first.cells[3] ? labelText(first.cells[3], "An event") : "Dated event";
+    return [{ key, date: first.cells[0] ?? "", name, from: first.from, rows: folded }];
+  });
 }
 
 const shown = (date: string) => asOfDate(date);
-const owners = (event: Event) => [...new Set(event.rows.map((row) => row.owner))];
+const owners = (event: Event) => recordingModules(event.rows).map(({ owner }) => owner);
 
 /** The events of one day share one mark, numbered by their places in the list below. */
 type Mark = { key: string; from: number; numbers: number[] };
@@ -104,7 +90,7 @@ function yearTicks(list: readonly Event[]) {
 function AxisEnds({ list }: { list: readonly Event[] }) {
   const first = list.reduce((a, b) => (b.from < a.from ? b : a));
   const last = list.reduce((a, b) => (b.from > a.from ? b : a));
-  const label = "absolute bottom-0 font-mono text-caption text-text-tertiary tabular-nums";
+  const label = "absolute bottom-0 font-mono text-caption text-text-small-strong tabular-nums";
   if (first.from === last.from)
     return (
       <span data-axis-label className={`${label} left-1/2 -translate-x-1/2`}>
@@ -145,7 +131,7 @@ function Axis({ list }: { list: readonly Event[] }) {
           style={{ left: `${String(left)}%`, top: `${String(line - 6)}px` }}
         >
           <span className="h-3 border-l border-connector" />
-          <span className="font-mono text-caption text-text-tertiary tabular-nums">{year}</span>
+          <span className="font-mono text-caption text-text-small-strong tabular-nums">{year}</span>
         </span>
       ))}
       {marks.map(({ key, left, lane, numbers }) => (
@@ -173,7 +159,7 @@ function Recorded({ modules }: { modules: readonly string[] }) {
   const [only] = modules;
   if (modules.length <= 1)
     return only ? (
-      <p className="text-caption text-text-secondary">{`Recorded by ${only}`}</p>
+      <p className="text-caption text-text-small-strong">{`Recorded by ${only}`}</p>
     ) : null;
   const count = `Recorded by ${String(modules.length)} modules`;
   return (
@@ -210,16 +196,16 @@ function EventItem({ event, index }: { event: Event; index: number }) {
           </span>
         </p>
         <p className="text-body font-medium text-text-primary">{event.name}</p>
-        {kind && <p className="text-caption text-text-secondary">{kind}</p>}
-        {status && <p className="text-caption text-text-secondary">{status}</p>}
+        {kind && <p className="text-caption text-text-small-strong">{kind}</p>}
+        {status && <p className="text-caption text-text-small-strong">{status}</p>}
         {row?.timingWithinRecordedPeriod && (
-          <p className="text-caption text-text-secondary">
+          <p className="text-caption text-text-small-strong">
             Timing falls within the recorded period; the exact date is unresolved.
           </p>
         )}
         <Recorded modules={owners(event)} />
       </div>
-      {/* One trace an event: the first module's row. The Calendar holds every module's row. */}
+      {/* One trace an event: the first module's row. The Calendar also draws one control per folded event and lists every module's row in its drawer. */}
       {row && (
         <PublishedSource
           href={row.href}

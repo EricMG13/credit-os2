@@ -1,7 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Button } from "@/components/base/buttons/button";
-import { request } from "./api";
-import { useResource } from "./useResource";
+import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+import { SelectMenu } from "@/components/base/select/select-menu";
+import { TraceButton } from "@/pages/library/parts/TraceControl";
+import { postJson, request } from "./api";
+import { errorText, useResource } from "./useResource";
 
 const API = "/connected/admin/market";
 const BAND_LABELS = {
@@ -19,6 +22,43 @@ type Options = {
   bands: Record<Band, [number, number]>;
 };
 type Read = { read_at: string; row_count: number | null; error: string | null };
+type TabRead = {
+  tab: string;
+  result: string;
+  rows: number;
+  kept: boolean;
+  rows_read_at: string | null;
+  notes: string[];
+};
+type Mapping = { tab: string; l1: string; l2: string };
+type Flag = {
+  figi: string;
+  tab: string;
+  line: number;
+  borrower_name: string;
+  issuer: string | null;
+  flags: string[];
+  failure: string | null;
+  returned_name: string | null;
+  market_sector: string | null;
+  security_type: string | null;
+};
+type OpenFigi = {
+  enabled: boolean;
+  state: "idle" | "running";
+  last_run: string | null;
+  checked_read_at: string | null;
+  failures: string[];
+  skipped: { tab: string; line: number; reason: string }[];
+  flags: Flag[];
+};
+type Binding = {
+  issuer: string;
+  name: string;
+  figis: string[];
+  rows: { tab: string; line: number }[];
+};
+type Alias = { name: string; borrower_name: string };
 type Status = {
   options: Options;
   last_read: string | null;
@@ -26,15 +66,30 @@ type Status = {
   row_count: number | null;
   stale: boolean;
   history: Read[];
-  unmatched: { line: number; issuer: string; ticker: string; cik: string; instrument: string }[];
+  reader: string;
+  tabs: TabRead[];
+  header_changes: string[];
+  mapping: Mapping[];
+  bics: Record<string, string[]>;
+  aliases: Alias[];
+  unmatched: { issuer: string; name: string; reason: string }[];
+  unmatched_borrowers: string[];
+  sector_notes: { tab: string; line: number; l1: string; l2: string; reason: string }[];
+  openfigi: OpenFigi;
+  bindings: Binding[];
 };
+
+/** The status is re-read this often while the OpenFIGI check runs, and at most this many times. */
+const POLL_MS = 5000;
+const POLL_LIMIT = 1000;
 
 const FIELD =
   "min-h-10 w-full rounded-ds-sm border border-border-control bg-surface-card px-3 py-2 text-body text-text-primary outline-focus-ring focus-visible:outline-2";
 const LABEL = "grid min-w-0 gap-1 text-small font-medium text-text-primary";
 const GROUP = "grid gap-3 rounded-ds-md border border-border-subtle p-4";
+const HEADING = "text-small font-semibold text-text-primary";
 const SUMMARY =
-  "cursor-pointer rounded-ds-xs text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
+  "min-h-8 cursor-pointer rounded-ds-xs py-1.5 text-small font-medium text-text-primary outline-focus-ring focus-visible:outline-2";
 const read = (signal: AbortSignal) => request<Status>(API, { signal });
 
 function when(value: string | null) {
@@ -90,6 +145,77 @@ function TemperatureBands({
   );
 }
 
+/**
+ * Orders the replies that set the page's status. Every request takes a ticket when it starts; a
+ * reply older than the newest one already applied is dropped, so a poll that was in flight when
+ * an action ran cannot put back the state the action changed.
+ */
+type Sync = {
+  begin: () => number;
+  /** Applies the reply and returns true, or drops it as stale and returns false. */
+  apply: (ticket: number, updated: Status, action: boolean) => boolean;
+  /** Whether no newer reply has been applied since this ticket was taken. */
+  isCurrent: (ticket: number) => boolean;
+  /** Marks an admin action pending; returns the call that marks it finished, told whether its reply was applied. */
+  hold: () => (applied: boolean) => void;
+  /** Called when an action starts and again when it finishes: every sub-form removes its previous result message. */
+  announce: () => void;
+  /** Registers a sub-form's message clearer; returns the call that removes it. */
+  listen: (clear: () => void) => () => void;
+};
+
+/** One admin action: the pending key, the words after it and the server's text when refused. */
+function useAdminAction(sync: Sync) {
+  const [pending, setPending] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  useEffect(
+    () =>
+      sync.listen(() => {
+        setError("");
+        setMessage("");
+      }),
+    [sync],
+  );
+  const run = async (key: string, init: RequestInit | undefined, done: string) => {
+    setPending(key);
+    sync.announce();
+    const ticket = sync.begin();
+    const release = sync.hold();
+    let applied = false;
+    try {
+      const updated = await request<Status>(API, init);
+      applied = sync.apply(ticket, updated, true);
+      sync.announce();
+      setMessage(done);
+      return updated;
+    } catch (failure) {
+      sync.announce();
+      setError(errorText(failure));
+      return null;
+    } finally {
+      release(applied);
+      setPending(null);
+    }
+  };
+  return { pending, message, error, run };
+}
+
+function Feedback({ message, error }: { message: string; error: string }) {
+  return (
+    <>
+      <span role="status" className="text-small text-text-secondary">
+        {message}
+      </span>
+      {error && (
+        <p role="alert" className="text-small text-error-text">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 function MarketReadStatus({ status }: { status: Status }) {
   return (
     <div className="grid min-w-0 gap-3">
@@ -125,142 +251,763 @@ function MarketReadStatus({ status }: { status: Status }) {
           </ul>
         </details>
       )}
+    </div>
+  );
+}
+
+const TAB_COLUMNS: DataTableColumn<TabRead>[] = [
+  { key: "tab", header: "Tab", cell: (row) => row.tab },
+  { key: "result", header: "Result", cell: (row) => row.result },
+  { key: "rows", header: "Rows", numeric: true, cell: (row) => row.rows },
+  { key: "kept", header: "Rows from", cell: (row) => (row.kept ? "An earlier read" : "This read") },
+  {
+    key: "read",
+    header: "Read at (UTC)",
+    cell: (row) => (row.rows_read_at ? when(row.rows_read_at) : null),
+  },
+  { key: "notes", header: "Notes", cell: (row) => row.notes.join(" ") },
+];
+
+function Tabs({ status }: { status: Status }) {
+  return (
+    <>
+      {status.tabs.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Tabs read</h3>
+          <DataTable
+            label="Tabs read"
+            columns={TAB_COLUMNS}
+            rows={status.tabs}
+            rowId={(row) => row.tab}
+            rowHeight={32}
+          />
+        </div>
+      )}
+      {status.header_changes.length > 0 && (
+        <div className="grid gap-2">
+          <h3 className={HEADING}>Header changes</h3>
+          <ul className="grid divide-y divide-border-hairline">
+            {status.header_changes.map((text) => (
+              <li key={text} className="py-2 text-small wrap-anywhere">
+                {text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A tab title as the backend compares it: case-folded, inner whitespace collapsed. */
+const fold = (tab: string) => tab.toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+
+/** One row per tab the reader read, filled from the stored mapping; a stored tab not read stays. */
+function mappingRows(status: Status): Mapping[] {
+  const stored = new Map(status.mapping.map((row) => [fold(row.tab), row]));
+  const read = status.tabs.map((item) => item.tab);
+  const readFolded = new Set(read.map(fold));
+  const rows = read.map((tab) => {
+    const found = stored.get(fold(tab));
+    return found ? { ...found, tab } : { tab, l1: "", l2: "" };
+  });
+  return [...rows, ...status.mapping.filter((row) => !readFolded.has(fold(row.tab)))];
+}
+
+function MappingTable({
+  status,
+  mapping,
+  setMapping,
+  sync,
+}: {
+  status: Status;
+  mapping: Mapping[];
+  setMapping: Dispatch<SetStateAction<Mapping[]>>;
+  sync: Sync;
+}) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  if (mapping.length === 0) return null;
+  const l1Options = Object.keys(status.bics).map((name) => ({ value: name, label: name }));
+  const change = (tab: string, patch: Partial<Mapping>) => {
+    setMapping(mapping.map((row) => (row.tab === tab ? { ...row, ...patch } : row)));
+  };
+  const columns: DataTableColumn<Mapping>[] = [
+    { key: "tab", header: "Tab", cell: (row) => row.tab },
+    {
+      key: "l1",
+      header: "L1 sector",
+      cell: (row) => (
+        <SelectMenu
+          label={`${row.tab} L1`}
+          labelHidden
+          options={l1Options}
+          value={row.l1 || null}
+          onChange={(value) => {
+            change(row.tab, { l1: value, l2: "" });
+          }}
+        />
+      ),
+    },
+    {
+      key: "l2",
+      header: "L2 group",
+      cell: (row) => (
+        <div className="flex items-center gap-2">
+          <SelectMenu
+            label={`${row.tab} L2`}
+            labelHidden
+            options={
+              row.l1
+                ? (status.bics[row.l1] ?? []).map((name) => ({ value: name, label: name }))
+                : // SelectMenu draws nothing without options, so the disabled control keeps one.
+                  [{ value: "", label: "Choose an L1 sector first" }]
+            }
+            disabled={!row.l1}
+            value={row.l2 || null}
+            onChange={(value) => {
+              change(row.tab, { l2: value });
+            }}
+          />
+          {!row.l1 && (
+            // The kit select has no placeholder prop and shows "Select" when disabled and empty.
+            // PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner.
+            <span className="text-small text-text-secondary">Choose an L1 sector first</span>
+          )}
+        </div>
+      ),
+    },
+  ];
+  const complete = (row: Mapping) => row.l1 !== "" && row.l2 !== "";
+  const storedFor = (tab: string) => status.mapping.find((row) => fold(row.tab) === fold(tab));
+  // The backend replaces the whole mapping, so an incomplete row keeps its stored pair.
+  const done = mapping.flatMap((row) => {
+    const use = complete(row) ? row : storedFor(row.tab);
+    return use ? [use] : [];
+  });
+  const kept = mapping.filter((row) => !complete(row) && storedFor(row.tab));
+  const unsaved = mapping.filter((row) => !complete(row) && !storedFor(row.tab));
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Tab sector mapping</h3>
+      <DataTable
+        label="Tab sector mapping"
+        columns={columns}
+        rows={mapping}
+        rowId={(row) => row.tab}
+        rowHeight={32}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          isDisabled={pending !== null}
+          onPress={() => {
+            void run(
+              "mapping",
+              postJson({ action: "mapping", mapping: done }),
+              "Tab sector mapping saved.",
+            ).then((updated) => {
+              // Rows edited while the save was pending are kept, as `sync.apply` keeps them.
+              if (updated)
+                setMapping((rows) => (same(rows, mapping) ? mappingRows(updated) : rows));
+            });
+          }}
+        >
+          {pending === "mapping" ? "Saving…" : "Save mapping"}
+        </Button>
+        {kept.length > 0 && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            {kept.length === 1 ? "Keeps its saved sector" : "Keep their saved sectors"} until both
+            an L1 sector and an L2 group are chosen: {kept.map((row) => row.tab).join(", ")}.
+          </span>
+        )}
+        {unsaved.length > 0 && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            Not saved until both an L1 sector and an L2 group are chosen:{" "}
+            {unsaved.map((row) => row.tab).join(", ")}.
+          </span>
+        )}
+        <Feedback message={message} error={error} />
+      </div>
+    </div>
+  );
+}
+
+const blank = (row: Alias) => row.name.trim() === "" || row.borrower_name.trim() === "";
+
+function AliasEditor({
+  status,
+  aliases,
+  setAliases,
+  sync,
+}: {
+  status: Status;
+  aliases: Alias[];
+  setAliases: Dispatch<SetStateAction<Alias[]>>;
+  sync: Sync;
+}) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  const change = (index: number, patch: Partial<Alias>) => {
+    setAliases(aliases.map((row, at) => (at === index ? { ...row, ...patch } : row)));
+  };
+  const hasBlank = aliases.some(blank);
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Name aliases</h3>
+      {aliases.length > 0 && (
+        <ul className="grid gap-2">
+          {aliases.map((row, index) => (
+            <li key={index} className="flex flex-wrap items-end gap-3">
+              {/* Visible labels; the inputs keep their indexed accessible names. */}
+              <label className={`${LABEL} flex-1`}>
+                Issuer name
+                <input
+                  className={FIELD}
+                  aria-label={`Issuer name, alias ${String(index + 1)}`}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={row.name}
+                  onChange={(event) => {
+                    change(index, { name: event.currentTarget.value });
+                  }}
+                />
+              </label>
+              <label className={`${LABEL} flex-1`}>
+                Borrower name in the RV book
+                <input
+                  className={FIELD}
+                  aria-label={`Borrower name in the RV book, alias ${String(index + 1)}`}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={row.borrower_name}
+                  onChange={(event) => {
+                    change(index, { borrower_name: event.currentTarget.value });
+                  }}
+                />
+              </label>
+              <Button
+                type="button"
+                size="sm"
+                color="secondary"
+                aria-label={`Remove alias ${String(index + 1)}`}
+                onPress={() => {
+                  setAliases(aliases.filter((_, at) => at !== index));
+                }}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          onPress={() => {
+            setAliases([...aliases, { name: "", borrower_name: "" }]);
+          }}
+        >
+          Add alias
+        </Button>
+        {(aliases.length > 0 || status.aliases.length > 0) && (
+          <Button
+            type="button"
+            size="sm"
+            isDisabled={pending !== null || hasBlank}
+            onPress={() => {
+              void run(
+                "aliases",
+                postJson({ action: "aliases", aliases }),
+                "Name aliases saved.",
+              ).then((updated) => {
+                // Rows edited while the save was pending are kept, as `sync.apply` keeps them.
+                if (updated) setAliases((rows) => (same(rows, aliases) ? updated.aliases : rows));
+              });
+            }}
+          >
+            {pending === "aliases" ? "Saving…" : "Save aliases"}
+          </Button>
+        )}
+        {hasBlank && (
+          <span className="text-small text-text-secondary">
+            {/* PROPOSED copy (C-S4-T7-M1): not yet ruled by the owner. */}
+            Enter both names in every row to save.
+          </span>
+        )}
+        <Feedback message={message} error={error} />
+      </div>
+    </div>
+  );
+}
+
+function Matching({ status }: { status: Status }) {
+  return (
+    <>
       {status.unmatched.length > 0 && (
         <details className={GROUP}>
-          <summary className={SUMMARY}>Unmatched instruments · {status.unmatched.length}</summary>
+          <summary className={SUMMARY}>
+            Issuers with no RV book row · {status.unmatched.length}
+          </summary>
           <ul className="mt-2 divide-y divide-border-hairline">
-            {status.unmatched.map(({ line, issuer, ticker, cik, instrument }) => (
-              <li key={line} className="py-2 text-small wrap-anywhere">
-                {[issuer, ticker, cik, instrument, `Row ${String(line)}`]
-                  .filter(Boolean)
-                  .join(" · ")}
+            {status.unmatched.map((item) => (
+              <li key={item.issuer} className="py-2 text-small wrap-anywhere">
+                {item.name} · {item.reason}
               </li>
             ))}
           </ul>
         </details>
       )}
+      {status.unmatched_borrowers.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>
+            Borrower names matching no issuer · {status.unmatched_borrowers.length}
+          </summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {status.unmatched_borrowers.map((name) => (
+              <li key={name} className="py-2 text-small wrap-anywhere">
+                {name}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {status.sector_notes.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>Sector notes · {status.sector_notes.length}</summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {status.sector_notes.map((note) => (
+              <li
+                key={`${note.tab}|${String(note.line)}`}
+                className="py-2 text-small wrap-anywhere"
+              >
+                {note.tab}, line {note.line} · {note.l1} / {note.l2} · {note.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
+/** A flagged row, or the open detail under it (one `fullRow`). */
+type FlagRow = { kind: "flag" | "detail"; flag: Flag };
+
+/** A flag's own identity: the backend sends one flag per RV book row, so a FIGI can repeat. */
+const flagKey = (flag: Flag) => `${flag.figi}|${flag.tab}|${String(flag.line)}`;
+
+function flagColumns(
+  opened: ReadonlySet<string>,
+  toggle: (key: string) => void,
+): DataTableColumn<FlagRow>[] {
+  return [
+    { key: "figi", header: "FIGI", cell: (row) => row.flag.figi },
+    { key: "row", header: "Row", cell: (row) => `${row.flag.tab}, line ${String(row.flag.line)}` },
+    { key: "borrower", header: "Borrower name", cell: (row) => row.flag.borrower_name },
+    { key: "returned", header: "OpenFIGI name", cell: (row) => row.flag.returned_name },
+    { key: "flags", header: "Flags", cell: (row) => row.flag.flags.join(", ") },
+    { key: "failure", header: "Failure", cell: (row) => row.flag.failure },
+    {
+      key: "trace",
+      header: "Detail",
+      cell: (row) => (
+        <span className="-my-1.5 inline-flex self-center">
+          <TraceButton
+            label={`${opened.has(flagKey(row.flag)) ? "Hide" : "Show"} detail for ${row.flag.figi}`}
+            status={{ state: "limitation", count: row.flag.flags.length }}
+            labelWithState={false}
+            opens="inline"
+            expanded={opened.has(flagKey(row.flag))}
+            open={() => {
+              toggle(flagKey(row.flag));
+            }}
+          />
+        </span>
+      ),
+    },
+  ];
+}
+
+function FlagDetail({ flag }: { flag: Flag }) {
+  return (
+    <dl className="grid grid-cols-3 gap-3 py-2 text-small">
+      <div>
+        <dt className="text-text-tertiary">Issuer</dt>
+        <dd className="wrap-anywhere">{flag.issuer ?? "No issuer match"}</dd>
+      </div>
+      <div>
+        <dt className="text-text-tertiary">Market sector</dt>
+        <dd>{flag.market_sector ?? "–"}</dd>
+      </div>
+      <div>
+        <dt className="text-text-tertiary">Security type</dt>
+        <dd>{flag.security_type ?? "–"}</dd>
+      </div>
+    </dl>
+  );
+}
+
+function OpenFigiSection({
+  status,
+  sync,
+  pollError,
+  stopped,
+}: {
+  status: Status;
+  sync: Sync;
+  pollError: string;
+  stopped: boolean;
+}) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const check = status.openfigi;
+  const toggle = (key: string) => {
+    const next = new Set(opened);
+    if (!next.delete(key)) next.add(key);
+    setOpened(next);
+  };
+  const rows = check.flags.flatMap((flag): FlagRow[] =>
+    opened.has(flagKey(flag))
+      ? [
+          { kind: "flag", flag },
+          { kind: "detail", flag },
+        ]
+      : [{ kind: "flag", flag }],
+  );
+  return (
+    <div className="grid gap-2">
+      <h3 className={HEADING}>OpenFIGI check</h3>
+      <div className="flex flex-wrap items-center gap-4">
+        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+          <input
+            type="checkbox"
+            checked={check.enabled}
+            disabled={pending !== null}
+            className="size-4 accent-action"
+            onChange={(event) => {
+              void run(
+                "openfigi",
+                postJson({ action: "openfigi", enabled: event.currentTarget.checked }),
+                "OpenFIGI setting saved.",
+              );
+            }}
+          />
+          Use OpenFIGI to check names
+        </label>
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          isDisabled={pending !== null || !check.enabled || check.state === "running"}
+          onPress={() => {
+            void run("check", postJson({ action: "check" }), "Check started.");
+          }}
+        >
+          Run check
+        </Button>
+        {check.state === "running" && (
+          <span className="text-small text-text-secondary">Check running…</span>
+        )}
+        <Feedback message={message} error={error || pollError} />
+      </div>
+      {stopped && (
+        <p role="status" className="text-small text-warning-text">
+          {/* PROPOSED copy: not yet ruled by the owner. */}
+          This page has stopped re-reading the check. Use Refresh status to read it again.
+        </p>
+      )}
+      <p className="text-small text-text-secondary">
+        Last run {check.last_run ? `${when(check.last_run)} UTC` : "never"}
+        {check.checked_read_at ? `, on the read of ${when(check.checked_read_at)} UTC.` : "."}
+      </p>
+      {check.failures.length > 0 && (
+        <ul className="grid divide-y divide-border-hairline">
+          {check.failures.map((text) => (
+            <li key={text} className="py-2 text-small text-error-text wrap-anywhere">
+              {text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {check.skipped.length > 0 && (
+        <details className={GROUP}>
+          <summary className={SUMMARY}>Rows skipped · {check.skipped.length}</summary>
+          <ul className="mt-2 divide-y divide-border-hairline">
+            {check.skipped.map((item) => (
+              <li key={`${item.tab}|${String(item.line)}`} className="py-2 text-small">
+                {item.tab}, line {item.line} · {item.reason}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {rows.length > 0 && (
+        <DataTable
+          label="Flagged FIGIs"
+          columns={flagColumns(opened, toggle)}
+          rows={rows}
+          rowId={(row) => `${flagKey(row.flag)}|${row.kind}`}
+          rowHeight={32}
+          fullRow={(row) => (row.kind === "detail" ? <FlagDetail flag={row.flag} /> : null)}
+        />
+      )}
     </div>
   );
 }
 
-function MarketForm({ initial }: { initial: Status }) {
-  const [draft, setDraft] = useState(initial.options);
-  const [status, setStatus] = useState(initial);
-  const [pending, setPending] = useState<"save" | "refresh" | null>(null);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const update = async (action: "save" | "refresh") => {
-    setPending(action);
-    setError("");
-    setMessage("");
-    try {
-      const updated = await request<Status>(
-        API,
-        action === "save"
-          ? {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(draft),
-            }
-          : undefined,
-      );
-      setStatus(updated);
-      if (action === "save") setMessage("Market file settings saved.");
-      else setMessage("Market file status refreshed.");
-    } catch (failure) {
-      setError(
-        failure instanceof Error ? failure.message : "Could not update market file settings.",
-      );
-    } finally {
-      setPending(null);
-    }
-  };
+function Bindings({ status, sync }: { status: Status; sync: Sync }) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  // The last binding may just have gone: the reply to it is shown outside the empty section.
+  if (status.bindings.length === 0)
+    return message || error ? <Feedback message={message} error={error} /> : null;
+  const columns: DataTableColumn<Binding>[] = [
+    { key: "name", header: "Issuer", cell: (row) => row.name },
+    { key: "figis", header: "FIGIs", cell: (row) => row.figis.join(", ") },
+    {
+      key: "rows",
+      header: "RV book rows",
+      // Ends in a full stop so the last line number stays a separate word from the next cell.
+      cell: (row) =>
+        `${row.rows.map((item) => `${item.tab}, line ${String(item.line)}`).join("; ")}.`,
+    },
+    {
+      key: "clear",
+      header: "Clear",
+      cell: (row) => (
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          aria-label={`Clear binding for ${row.name}`}
+          isDisabled={pending !== null}
+          onPress={() => {
+            // PROPOSED copy: not yet ruled by the owner.
+            const ask = `Clear the binding for ${row.name}? Its stored FIGIs are forgotten; the issuer is matched again by name the next time this page loads.`;
+            if (!window.confirm(ask)) return;
+            void run(
+              "clear",
+              postJson({ action: "clear_binding", issuer: row.issuer }),
+              "Binding cleared.",
+            );
+          }}
+        >
+          Clear binding
+        </Button>
+      ),
+    },
+  ];
   return (
-    <>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void update("save");
-        }}
-        className="grid gap-4"
-      >
-        <label className={LABEL}>
-          Market file path
-          <input
-            className={FIELD}
-            type="text"
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={4096}
-            required={draft.enabled}
-            value={draft.path}
-            onChange={(event) => {
-              setDraft({ ...draft, path: event.currentTarget.value });
-            }}
-          />
-          <span className="text-caption font-normal text-text-tertiary">
-            Absolute path to a CSV or XLSX file.
-          </span>
-        </label>
-        <div className="flex flex-wrap items-end gap-4">
-          <label className={LABEL}>
-            Read interval (minutes)
-            <input
-              className={FIELD}
-              type="number"
-              required
-              min={15}
-              max={1440}
-              value={Number.isFinite(draft.interval_minutes) ? draft.interval_minutes : ""}
-              onChange={(event) => {
-                setDraft({ ...draft, interval_minutes: event.currentTarget.valueAsNumber });
-              }}
-            />
-          </label>
-          <label className="flex min-h-10 items-center gap-2 text-small font-medium">
-            <input
-              type="checkbox"
-              checked={draft.enabled}
-              className="size-4 accent-action"
-              onChange={(event) => {
-                setDraft({ ...draft, enabled: event.currentTarget.checked });
-              }}
-            />
-            Enable scheduled reads
-          </label>
-        </div>
-        <TemperatureBands
-          bands={draft.bands}
-          update={(key, position, value) => {
-            const pair = [...draft.bands[key]] as [number, number];
-            pair[position] = value;
-            setDraft({ ...draft, bands: { ...draft.bands, [key]: pair } });
+    <div className="grid gap-2">
+      <h3 className={HEADING}>Bindings</h3>
+      <DataTable
+        label="Issuer bindings"
+        columns={columns}
+        rows={status.bindings}
+        rowId={(row) => row.issuer}
+        rowHeight={32}
+      />
+      <Feedback message={message} error={error} />
+    </div>
+  );
+}
+
+type Polling = {
+  status: Status;
+  sync: Sync;
+  /** Re-reads made since the last action reply. */
+  polled: number;
+  setPolled: Dispatch<SetStateAction<number>>;
+  setPollError: (text: string) => void;
+};
+
+/** While the check runs, re-reads the status every POLL_MS, at most POLL_LIMIT times in a row. */
+function usePollWhileRunning({ status, sync, polled, setPolled, setPollError }: Polling) {
+  const running = status.openfigi.state === "running";
+  useEffect(() => {
+    if (!running || polled >= POLL_LIMIT) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const ticket = sync.begin();
+      request<Status>(API, { signal: controller.signal }).then(
+        (updated) => {
+          if (controller.signal.aborted) return;
+          sync.apply(ticket, updated, false);
+          setPolled((count) => count + 1);
+        },
+        (failure: unknown) => {
+          if (controller.signal.aborted) return;
+          if (sync.isCurrent(ticket)) setPollError(errorText(failure));
+          setPolled((count) => count + 1);
+        },
+      );
+    }, POLL_MS);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [running, polled, sync, setPolled, setPollError]);
+}
+
+function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
+  const [draft, setDraft] = useState(status.options);
+  const { pending, message, error, run } = useAdminAction(sync);
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run("save", postJson(draft), "Market file settings saved.");
+      }}
+      className="grid gap-4"
+    >
+      <label className={LABEL}>
+        Market file path
+        <input
+          className={FIELD}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={4096}
+          required={draft.enabled}
+          value={draft.path}
+          onChange={(event) => {
+            setDraft({ ...draft, path: event.currentTarget.value });
           }}
         />
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" size="sm" isDisabled={pending !== null}>
-            {pending === "save" ? "Saving…" : "Save settings"}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            color="secondary"
-            isDisabled={pending !== null}
-            onPress={() => void update("refresh")}
-          >
-            {pending === "refresh" ? "Refreshing…" : "Refresh status"}
-          </Button>
-          <span role="status" className="text-small text-text-secondary">
-            {message}
-          </span>
-        </div>
-        {error && (
-          <p role="alert" className="text-small text-error-text">
-            {error}
-          </p>
-        )}
-      </form>
+        <span className="text-caption font-normal text-text-tertiary">
+          {/* PROPOSED copy (coordinator, L-S4b2): XLSX only, because the server refuses .csv. */}
+          Absolute path to the RV book (.xlsx).
+        </span>
+      </label>
+      <div className="flex flex-wrap items-end gap-4">
+        <label className={LABEL}>
+          Read interval (minutes)
+          <input
+            className={FIELD}
+            type="number"
+            required
+            min={15}
+            max={1440}
+            value={Number.isFinite(draft.interval_minutes) ? draft.interval_minutes : ""}
+            onChange={(event) => {
+              setDraft({ ...draft, interval_minutes: event.currentTarget.valueAsNumber });
+            }}
+          />
+        </label>
+        <label className="flex min-h-10 items-center gap-2 text-small font-medium">
+          <input
+            type="checkbox"
+            checked={draft.enabled}
+            className="size-4 accent-action"
+            onChange={(event) => {
+              setDraft({ ...draft, enabled: event.currentTarget.checked });
+            }}
+          />
+          Enable scheduled reads
+        </label>
+      </div>
+      <TemperatureBands
+        bands={draft.bands}
+        update={(key, position, value) => {
+          const pair = [...draft.bands[key]] as [number, number];
+          pair[position] = value;
+          setDraft({ ...draft, bands: { ...draft.bands, [key]: pair } });
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" isDisabled={pending !== null}>
+          {pending === "save" ? "Saving…" : "Save settings"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          color="secondary"
+          isDisabled={pending !== null}
+          onPress={() => {
+            void run("refresh", undefined, "Market file status refreshed.");
+          }}
+        >
+          {pending === "refresh" ? "Refreshing…" : "Refresh status"}
+        </Button>
+        <Feedback message={message} error={error} />
+      </div>
+    </form>
+  );
+}
+
+function MarketForm({ initial }: { initial: Status }) {
+  const [status, setStatus] = useState(initial);
+  const [mapping, setMapping] = useState(() => mappingRows(initial));
+  const [aliases, setAliases] = useState(initial.aliases);
+  const [polled, setPolled] = useState(0);
+  const [pollError, setPollError] = useState("");
+  const seeded = useRef({ mapping: mappingRows(initial), aliases: initial.aliases });
+  // `held` counts pending actions; a re-read whose ticket is at or below `fence` started before the
+  // last applied action finished, so its reply may predate the action's write. A refused action
+  // wrote nothing, so it leaves the fence where it was.
+  const tickets = useRef({ issued: 0, applied: 0, held: 0, fence: 0 });
+  const listeners = useRef(new Set<() => void>());
+  const sync = useMemo<Sync>(
+    () => ({
+      announce: () => {
+        listeners.current.forEach((clear) => {
+          clear();
+        });
+      },
+      listen: (clear) => {
+        listeners.current.add(clear);
+        return () => {
+          listeners.current.delete(clear);
+        };
+      },
+      begin: () => (tickets.current.issued += 1),
+      isCurrent: (ticket) => ticket >= tickets.current.applied,
+      hold: () => {
+        tickets.current.held += 1;
+        return (applied) => {
+          tickets.current.held -= 1;
+          if (applied) tickets.current.fence = tickets.current.issued;
+        };
+      },
+      apply: (ticket, updated, action) => {
+        if (ticket < tickets.current.applied) return false;
+        // While an action is pending, or for a re-read that began before it finished, the action's
+        // own reply is the one to draw.
+        if (!action && (tickets.current.held > 0 || ticket <= tickets.current.fence)) return false;
+        tickets.current.applied = ticket;
+        // The mapping table follows the server unless it holds edits that are not saved yet.
+        const before = seeded.current;
+        const next = { mapping: mappingRows(updated), aliases: updated.aliases };
+        seeded.current = next;
+        setMapping((rows) => (same(rows, before.mapping) ? next.mapping : rows));
+        setAliases((rows) => (same(rows, before.aliases) ? next.aliases : rows));
+        setStatus(updated);
+        setPollError("");
+        if (action) setPolled(0);
+        return true;
+      },
+    }),
+    [],
+  );
+  usePollWhileRunning({ status, sync, polled, setPolled, setPollError });
+  const stopped = status.openfigi.state === "running" && polled >= POLL_LIMIT;
+  return (
+    <>
+      <SettingsForm status={status} sync={sync} />
       <MarketReadStatus status={status} />
+      <Tabs status={status} />
+      <MappingTable status={status} mapping={mapping} setMapping={setMapping} sync={sync} />
+      <AliasEditor status={status} aliases={aliases} setAliases={setAliases} sync={sync} />
+      <Matching status={status} />
+      <OpenFigiSection status={status} sync={sync} pollError={pollError} stopped={stopped} />
+      <Bindings status={status} sync={sync} />
     </>
   );
 }

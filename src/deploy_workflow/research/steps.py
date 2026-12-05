@@ -25,7 +25,8 @@ from deploy_workflow.research.contracts import (
     QuestionKind,
     ResearchBrief,
 )
-from deploy_workflow.research.review import IDENTIFIER_MAX, Answer, _language_issues
+from deploy_workflow.research.peers import IDENTIFIER_MAX
+from deploy_workflow.research.review import Answer, language_issues
 from deploy_workflow.research.tables import TDR1_COLUMNS, TDR3_COLUMNS
 
 # A question id sits in the fact ids `TDR.1.<id>.<field>` and `TDR.3.<id>.<field>` (tables.py): the
@@ -130,7 +131,7 @@ def _language(question: BriefQuestion) -> list[str]:
         uncertainty=question.text,
         limitation=None,
     )
-    return [str(issue) for issue in _language_issues(probe)]
+    return [str(issue) for issue in language_issues(probe)]
 
 
 def brief_issues(submission: BriefSubmission) -> tuple[str, ...]:

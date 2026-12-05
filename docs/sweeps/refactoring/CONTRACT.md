@@ -1,71 +1,61 @@
-# Refactoring sweep contract · changed-update · prepared 2 December 2026
+# Refactoring sweep contract · changed-update · design grill branch · 3 December 2026
 
-Kind `refactoring`, scope `changed-update`. Prepared only: no discovery or launch is authorized by this file.
-Gate commands, protected assets and owner decisions are reused from the
-[final audit sweep contract](../final-audit-sweep/CONTRACT.md) (`OD-1`–`OD-6`, §2, §3) and are not repeated here.
+Kind `refactoring`, scope `changed-update`. Step run: **discover** (register only; no repair). Launch is not authorized by this file: the
+branch's confirmed High and Medium defects are repaired through the end-of-run fix path (R4 of the lead coordinator's plan), not by this
+sweep. The 2 December contract (range `7ec20130b..0a5bc8ffc` on `main`) is superseded; it stays in git history and its register in
+`runs/2026-12-02/`. Gate commands, protected assets and owner decisions are reused from the
+[final audit sweep contract](../final-audit-sweep/CONTRACT.md) (`OD-1`–`OD-6`, §2, §3).
 
 ## Authority
 
-`AGENTS.md`, `CLAUDE.md`, `~/.claude/CLAUDE.md` (§1, §3, §7; the `~/Documents/credit-os` amendments do not apply to this repo),
-`docs/QUALITY-GATE.md`, `docs/rulings/*`, `tests/test_repo_rules.py`, `.github/workflows/checks.yml`.
-Retained: confidence-review on every modification; the §7 pre-merge review. Merges on the owner's instruction only.
+`AGENTS.md`, `CLAUDE.md`, `~/.claude/CLAUDE.md` (§1, §3, §4, §7, §8; the `~/Documents/credit-os` amendments do not apply to this repo),
+`docs/QUALITY-GATE.md`, `docs/rulings/*`, `docs/superpowers/design-grill/01`–`03`, `tests/test_repo_rules.py`, `.github/workflows/checks.yml`.
+Merges on the owner's instruction only.
 
 ## Base and comparison
 
 | Identity | Value |
 |---|---|
-| Start commit | `0a5bc8ffc2f8863241cfe3370c3557b9c467eb9d` (= `origin/main` locally, not fetched), tree `3a51ba7cd3a5128970b2913f33f06773cd8d3e6c` |
-| Comparison base | `7ec20130b432394e216e0f86f97cf44c09cf5da9` (tree `6883a906a…`), base of the 30 November final audit sweep |
-| Why | Last audited base; its candidate `a1faf4d3e` is merged into the start commit. Range = 649 commits of unswept work. |
-| Dirty inputs | None at prepare (`git status --short` empty) |
-| Changed-file manifest | `.superpowers/sdd/sweep-refactoring-2026-12-02/changed-files.txt`, sha256 `c096333b…f67a`, 368 non-test code files (621 incl. tests; +63,560/−27,157) |
-
-Manifest excludes Signal news (`OD-1`), JSON, Markdown and fixtures. Recompute both at launch; a different start commit voids this table.
+| Start commit | `d8ed474b74fdb8fdc597011bb28ef0c386246cce` (`design/base`, pushed), tree `7892a058dd681d928c523faefda50c9f4e22f040` |
+| Comparison base | `930f567249b07567f03f48ef0c69762736ffe98c` (`origin/main`, fetched 2026-12-03; tree `9dc6de5c2e5562c82c16a7e86057e821b0c0ec42`), the merge base |
+| Why | The final PR merges `design/base` into `main`; range = 956 commits of the design-grill redo. |
+| Dirty inputs | None tracked (`.claude/launch.json` untracked, not in scope) |
+| Changed-file manifest | lead coordinator's `.superpowers/sdd/design-grill/lead/sweep/changed-files.txt` (gitignored), sha256 `ffcd736c761e94db…`, 279 non-test code and CSS files |
 
 ## Scope and ownership
 
-- In: manifest files plus callers/importers found by GitNexus `impact` (re-index first; check `gitnexus status`) or search.
-  Heaviest areas: `web/src/pages/connected/{report,coverage,start,visuals}`, `src/deploy_workflow`, `react_frontend`, `web/src/clean-sheet`, `web/src/components/chart`, `tools`.
-- Out: Signal news (`OD-1`), predecessor repos, historical run dirs, `docs/sweeps/**` and `docs/audit/**` records, lockfiles.
-- Carried rows from the 30 November register, re-checked at base before reuse: REF-005, REF-006, REF-007, PERF-001 (deferred); REF-008, REF-009 (environment).
-- Writers: one isolated worktree per task; no shared checkout. Other sessions' worktrees are not touched.
+- In: the manifest plus callers found by search. Defects come from the seven area reviews of R2 (`mx-precise`, read only, on `d8ed474b7`),
+  whose probes are named in the register; structure from the measurements below.
+- Out: Signal news (`OD-1`), predecessor repos, historical run dirs, `docs/sweeps/**` and `docs/audit/**`, lockfiles.
 
 ## Decisions and permissions
 
-- Spend: none. No `--live`, no provider calls (`OD-3`).
-- No new dependency, pin or lockfile change (`OD-5`). No behaviour change to figures, periods, units, missing-vs-zero or provenance.
-- No removal of public routes or visible controls without an owner decision (`OD-4`).
-- PR ≤ 800 changed lines excluding lockfiles (global §3); target `main`; never auto-merge.
-- Open: none blocking discover.
+Spend none; no provider calls (`OD-3`); no new dependency or pin (`OD-5`); no behaviour change to figures, periods, units, missing versus
+zero or provenance; no removal of routes or controls without the owner (`OD-4`). The final PR is exempt from the 800-line cap (owner, C-P4).
 
-## Targets (measured only)
+## Targets (measured at the start commit)
 
-Discover records before-values; launch acts only on rows with a measured cost in this range:
-- `ruff` gate C901 > 15 / PLR09xx in changed functions (`uv run ruff check --config tools/ruff-gate.toml`).
-- Duplication ≥ 3% in touched modules (`npm --prefix web run duplication`; jscpd for Python per final contract §3).
-- Unused exports/files (`npm --prefix web run unused`, `npx --yes fallow@3.51.0 dead-code --root web`, the CI pin; the final contract's 3.8.1 is stale), each confirmed by reading every caller.
-- Reproduced defects (causal failing test first).
-Taste-only refactors do not qualify.
-
-## Runtime
-
-Claude controller writes no code. `mx-scaffold`/`mx-feature` implement; `mx-precise` reviews per task; `mx-adversary` only on money, ordering, security, secrets code; `mx-architect` (Opus/xhigh while Fable is limited) pre-merge. No goal runner used.
+| Metric | Command | Base `930f56724` | Start `d8ed474b7` |
+|---|---|---|---|
+| Python complexity (C901, PLR0911/0912/0913/0915) on changed files | `uv run ruff check --config tools/ruff-gate.toml --select C901,PLR0911,PLR0912,PLR0913,PLR0915 <changed .py>` | n/a | 0 findings |
+| Web duplication | `npm --prefix web run duplication` (jscpd, threshold 3) | 2.84 % (799 clones) | 2.97 % (924 clones), exit 0 |
+| Source clones touching changed files | jscpd JSON, test pairs excluded | n/a | 18 pairs, 218 lines |
+| Unused exports and files | `npm --prefix web run unused`; `npx --yes fallow@3.51.0 dead-code --root web` | n/a | 0, 0 |
+| Whole-branch quality gate | `uv run python tools/quality_gate.py --base 930f56724` (and `--checks security`) | n/a | 0 findings (110 files, 27,190 lines), 0 |
 
 ## Stop conditions
 
-Max 25 register rows; max 12 rows launched. Two Sonnet fix rounds per task, a third via `mx-autonomous` plan, no fourth.
-Launch wall-time cap 8 hours; on exhaustion remaining rows become `deferred`. Probes loop ≤ 1,000 iterations.
+Max 25 register rows. Discover only; no launch in this PR.
 
 ## State and evidence
 
 | File | Path |
 |---|---|
 | Contract, goal | `docs/sweeps/refactoring/CONTRACT.md`, `goal.txt` |
-| Register, progress, knowledge, report | `docs/sweeps/refactoring/runs/<YYYY-MM-DD>/` |
-| Raw logs, probes, manifest | `.superpowers/sdd/sweep-refactoring-2026-12-02/` (gitignored) |
+| Register | `docs/sweeps/refactoring/runs/2026-12-03/register.md` |
+| Probes, raw logs, R2 reports | coordinator scratchpad `r2/<area>/` and `.superpowers/sdd/design-grill/lead/` (gitignored) |
 
 ## Completion
 
-All final-contract §3 gates plus `uv run python tools/quality_gate.py --checks security` exit 0 on the final tree; every register row has a status;
-protected assets unchanged (sha256 on `docs/reuse/selected-methods/`, tracked `.xlsx`); browser + Impeccable proof for display-affecting diffs;
-`VERIFICATION.md` < 1,000 lines (985 at prepare); report ends with `Not verified:`.
+Every row has a status; open rows are owned by the end-of-run fix path; deferred rows name their destination (the final PR's owner
+list, or the next phase sweep). Ends with `Not verified:` in the register.

@@ -1,6 +1,9 @@
+import { displayMinus, displayNumber } from "@/utils/displayNumber";
+import { moneyCode } from "@/utils/moneyNotation";
+import { isFractionMeasure } from "../downsideReferences";
 import { ticks } from "../../visuals/visualData";
 import { textWidth, thinTicks, wrapText } from "./chartText";
-import { figureText } from "./notes";
+import { figureText, readerCell } from "./notes";
 import { panelScale, stressLabel, type DownsidePanel } from "./stressData";
 
 /**
@@ -23,6 +26,64 @@ export const DOWNSIDE = {
   swatchGap: 4,
 } as const;
 
+const MONEY_COMPANION = /^-?[\d.,]+(?: \(-?[A-Z]{3} ?[\d.,]+(?: ?(?:millions?|m))?\))?$/u;
+const BARE_FRACTION = /^-?\d[\d,]*(?:\.\d+)?$/u;
+
+/**
+ * A money or declared-fraction cell whose words go beyond its figure: a money cell beyond one
+ * bracketed rounded companion, a fraction cell beyond the bare number.
+ */
+export function qualifiedFigure(measure: string, text: string) {
+  // Trailing citations are set aside first: they are Evidence's, not a qualification.
+  const written = (readerCell(text) ?? text).trim().replaceAll("−", "-");
+  if (isFractionMeasure(measure)) return !BARE_FRACTION.test(written);
+  const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
+  return moneyCode(unit) !== undefined && !MONEY_COMPANION.test(written);
+}
+
+/**
+ * A fraction panel's axis ticks, labelled in percent at the step's own precision (a step of
+ * 0.0001 reads 0.01%), so a narrow range keeps distinct labels and none is in exponent notation.
+ */
+function percentTicks(values: (number | null)[]) {
+  const scale = ticks(values, false);
+  const gap = Math.abs((scale[1]?.value ?? 0) - (scale[0]?.value ?? 0)) * 100;
+  let places = 0;
+  while (
+    places < 20 &&
+    gap > 0 &&
+    Math.abs(gap * 10 ** places - Math.round(gap * 10 ** places)) > 1e-6 * gap * 10 ** places
+  ) {
+    places += 1;
+  }
+  const format = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: places,
+  });
+  return scale.map((tick) => {
+    const magnitude = `${format.format(Math.abs(tick.value) * 100)}%`;
+    return { ...tick, label: tick.value < 0 ? displayMinus(magnitude, "inline") : magnitude };
+  });
+}
+
+/**
+ * A cell's figure as the Overview draws it: a money or declared-fraction measure through
+ * `displayNumber` (-5.1250 in "USD millions" is –$5m, 0.0756 in a fraction is 7.6%, as on the
+ * Downside page); every other measure as written. The written
+ * value stays in the trace drawer.
+ */
+export function stressFigure(measure: string, text: string) {
+  const figure = figureText(stressLabel(text));
+  const unit = /\(([^()]+)\)$/.exec(measure.trim())?.[1] ?? "";
+  const fraction = isFractionMeasure(measure);
+  if (!fraction && !moneyCode(unit)) return figure;
+  // The written value leads and a rounded companion may follow in brackets: "-5.1250 (−USD 5.13 million)".
+  // The ";" alternative is a guard: a placed cell has no words after a semicolon (they make it a
+  // stated-not-drawn gap), so it is not reached for one.
+  const written = (figure.split(/;| \(/u)[0] ?? figure).trim().replaceAll("−", "-");
+  return displayNumber(written, fraction ? "fraction" : unit);
+}
+
 /** Where a case's name starts: after its swatch and the gap. */
 export const NAME_INDENT = DOWNSIDE.swatch + DOWNSIDE.swatchGap;
 
@@ -38,12 +99,13 @@ function panelLayout(panel: DownsidePanel, room: number) {
   const longest = Math.max(
     0,
     ...panel.cells.map((cell) =>
-      cell.value === null ? 0 : textWidth(figureText(stressLabel(cell.text)), "mono"),
+      cell.value === null ? 0 : textWidth(stressFigure(panel.measure, cell.text), "mono"),
     ),
   );
   const labels = Math.min(Math.max(DOWNSIDE.labels, longest + 8), room / 2);
   const bars = room - labels;
-  const scale = ticks(panel.cells.map((cell) => cell.value));
+  const values = panel.cells.map((cell) => cell.value);
+  const scale = isFractionMeasure(panel.measure) ? percentTicks(values) : ticks(values, false);
   const low = scale[0]?.value ?? panel.min;
   const top = scale.at(-1)?.value ?? panel.max;
   const { zero, at } = panelScale({ ...panel, min: low, max: top }, bars);
@@ -52,7 +114,9 @@ function panelLayout(panel: DownsidePanel, room: number) {
     room,
     head: wrapText(panel.measure, room),
     values: panel.cells.map((cell) =>
-      cell.value === null ? [] : wrapText(figureText(stressLabel(cell.text)), labels - 8, "mono"),
+      cell.value === null
+        ? []
+        : wrapText(stressFigure(panel.measure, cell.text), labels - 8, "mono"),
     ),
     bars,
     zero,

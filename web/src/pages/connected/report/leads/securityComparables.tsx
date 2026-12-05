@@ -6,10 +6,10 @@ import { cx } from "@/utils/cx";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedRow, namedTable } from "../../reportView";
 import { rangeTicks, ticks } from "../../visuals/visualData";
+import { withoutInstrumentCode } from "../../drawnNames";
 import { SecurityBasis } from "../Securities";
-import { Tile } from "../overview/Tile";
 import { difference, readCell } from "./kit/numbers";
-import { CompactGap, GapCell, Trace, statedGap } from "./parts";
+import { CompactGap, GapCell, LeadTile, Trace, statedGap } from "./parts";
 import {
   percentFigure,
   readerCell,
@@ -174,7 +174,7 @@ function legacyRow(line: number, cells: string[]): Comparable {
   return {
     line,
     fields: {
-      Comparator: name.replace(/ \/ (?:BL\d+|I\d+US)$/, ""),
+      Comparator: withoutInstrumentCode(name),
       Kind: basis.includes("aggregate, not a peer loan") ? "Benchmark" : "",
       Reference: "",
       Rank: rank === "Distinct 1L facility" ? "1L" : rank,
@@ -412,7 +412,7 @@ export function Comparables({ data, href }: { data: Comparison; href: Href }) {
   }
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <Tile
+      <LeadTile
         span={12}
         label="Comparables"
         title="Comparables"
@@ -476,7 +476,7 @@ export function Comparables({ data, href }: { data: Comparison; href: Href }) {
             ))}
           </table>
         </div>
-      </Tile>
+      </LeadTile>
       {!data.legacy && (
         <div className="cs-mod-card min-w-0 p-5 sm:p-6">
           <DiscountMargin line={data.table.line} comparables={rows} source={source} href={href} />

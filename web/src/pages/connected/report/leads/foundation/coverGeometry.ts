@@ -1,3 +1,6 @@
+import { periodLabel } from "@/utils/periodLabel";
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { TableViewData } from "../kit/LeadFrame";
 import { gapSlotHeight, LINE, niceAxis, signedText, SIZE, textWidth, wrap } from "../kit/marks";
 import type { LegendEntry } from "../kit/marks/Legend";
@@ -93,12 +96,12 @@ export function coverLegend(cover: InterestCover): LegendEntry[] {
   const latest = cover.values[latestStated(cover, marks)];
   const others = cover.values
     .filter((value, at) => marks[at]?.kind === "value" && value !== latest)
-    .map((value) => value.label);
+    .map((value) => periodLabel(value.label));
   return [
     ...(others.length
       ? [{ kind: "ring" as const, tone: "prior" as const, text: others.join(", ") }]
       : []),
-    ...(latest && others.length ? [{ kind: "dot" as const, text: latest.label }] : []),
+    ...(latest && others.length ? [{ kind: "dot" as const, text: periodLabel(latest.label) }] : []),
     ...(marks.some((mark) => mark.kind === "gap")
       ? [{ kind: "hatch" as const, text: "Not stated" }]
       : []),
@@ -132,7 +135,10 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
   const axis = niceAxis([0, ...values], { zero: true, suffix: /^x$/i.test(cover.unit) ? "x" : "" });
   const from = Math.max(24, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 12;
   const count = Math.max(1, entries.length);
-  const need = Math.max(MIN_COL, ...entries.map((entry) => columnNeed(entry.label, entry.mark)));
+  const need = Math.max(
+    MIN_COL,
+    ...entries.map((entry) => columnNeed(periodLabel(entry.label), entry.mark)),
+  );
   const layoutWidth = Math.max(width, Math.ceil(from + count * need + RIGHT_PAD));
   const to = layoutWidth - RIGHT_PAD;
   const colWidth = (to - from) / count;
@@ -164,7 +170,7 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
     const item = content[at] ?? { lines: [], gapWidth: 0, gapHeight: 0 };
     return {
       ...entry,
-      labelLines: wrap(entry.label, Math.max(40, colWidth - 10), SIZE.label),
+      labelLines: wrap(periodLabel(entry.label), Math.max(40, colWidth - 10), SIZE.label),
       x: from + (at + 0.5) * colWidth,
       gapWidth: item.gapWidth,
       gapHeight: item.gapHeight,
@@ -200,26 +206,26 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
   };
 }
 
-const TONE_WORD = { better: "better", worse: "worse", flat: "no change", none: null } as const;
+/** The one change as the kit gives it: the periods compared, and the badge's props (null where the written change has no readable direction). */
+export type CoverChange = { period: string; text: string; badge: DeltaBadgeProps | null };
 
 /**
- * The one change line, or null: "FY2023 to FY2024: +0.58x, up, better" — the change exactly as the
- * kit gives it, the direction in words, the better/worse word only from signal.ts.
+ * The one change, or null: "FY2023 to FY2024" and the change exactly as the kit gives it, drawn by
+ * `DeltaBadge`; its better/worse tone only from signal.ts. No direction words in the text (G-7).
  */
-export function coverChange(cover: InterestCover): string | null {
+export function coverChange(cover: InterestCover): CoverChange | null {
   const { change, comparison } = cover;
   if (!change || !comparison) return null;
   const value = change.reading.kind === "number" ? change.reading.value : 0;
-  const signed = change.stated
+  const text = change.stated
     ? change.text
     : coverText(signedText(group(change.text), value), cover.unit);
-  const direction =
-    change.sign === 1 ? "up" : change.sign === -1 ? "down" : change.sign === 0 ? "unchanged" : null;
-  const word = TONE_WORD[cover.tone];
-  const words = [direction, word === "no change" && direction === "unchanged" ? null : word].filter(
-    Boolean,
-  );
-  return `${comparison.from} to ${comparison.to}: ${[signed, ...words].join(", ")}`;
+  return {
+    period: `${periodLabel(comparison.from)} to ${periodLabel(comparison.to)}`,
+    text,
+    badge:
+      change.sign === null ? null : deltaBadgeProps({ text, sign: change.sign, tone: cover.tone }),
+  };
 }
 
 /** The notes under the strip: the periods the period order could not place, then the module's own. */
@@ -231,14 +237,15 @@ export const coverNotes = (cover: InterestCover) => [
 /** The figure's reading: every period with its figure as written, gaps with their reasons. */
 export function coverReading(cover: InterestCover) {
   const parts = marksOf(cover).map((mark, at) => {
-    const label = cover.values[at]?.label ?? "";
+    const label = periodLabel(cover.values[at]?.label ?? "");
     if (mark.kind === "value") return `${label} ${mark.text}`;
     if (mark.kind === "gap") return `${label} not stated: ${mark.reason}`;
     return `${label} ${mark.text}`;
   });
   const change = coverChange(cover);
+  const changeWords = change && `${change.period}: ${change.badge?.label ?? change.text}`;
   const order = cover.ordered ? "by period" : "by period, those not placed in time order last";
-  return `${cover.label}, ${cover.unit}, ${order}: ${parts.join(", ")}.${change ? ` ${change}.` : ""} Axis from 0.`;
+  return `${cover.label}, ${cover.unit}, ${order}: ${parts.join(", ")}.${changeWords ? ` ${changeWords}.` : ""} Axis from 0.`;
 }
 
 /** The table view: each period, its figure as written, and the module's basis words. */
@@ -247,7 +254,7 @@ export function coverTable(cover: InterestCover): TableViewData {
     caption: `${cover.label}, ${cover.unit}`,
     headers: ["Period", `${cover.label}, ${cover.unit}`, "Basis and limitation"],
     rows: cover.values.map((value, at) => [
-      value.label,
+      periodLabel(value.label),
       value.cell
         ? value.cell.kind === "number"
           ? group(value.cell.text)

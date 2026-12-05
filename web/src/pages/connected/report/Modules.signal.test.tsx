@@ -162,14 +162,13 @@ const drawnSignal = (root: HTMLElement) =>
 it("maps the written CP-1 figures to their own temperature bands", () => {
   page("CP-1");
   const gauges = within(screen.getByRole("region", { name: "Credit gauges" }));
-  expect(gauges.getByText("6.53x").closest("[data-temperature]")).toHaveAttribute(
+  // G-3: the dot is a sibling of the figure inside the tile's value row; a figure in no band draws no dot.
+  const row = (text: string) => gauges.getByText(text).parentElement as HTMLElement;
+  expect(row("6.53x").querySelector("[data-temperature]")).toHaveAttribute(
     "data-temperature",
     "warm",
   );
-  expect(gauges.getByText("4.88x").closest("[data-temperature]")).toHaveAttribute(
-    "data-temperature",
-    "none",
-  );
+  expect(row("4.88x").querySelector("[data-temperature]")).toBeNull();
 });
 
 it("draws no better or worse mark on the CP-2A Downside page", () => {

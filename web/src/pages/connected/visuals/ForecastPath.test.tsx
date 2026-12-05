@@ -51,6 +51,16 @@ function draw(
   );
 }
 
+/** Axis labels grouped by the row (y) they are drawn on, each row left to right. */
+function byRow(nodes: Element[]) {
+  const rows = new Map<string, Element[]>();
+  for (const node of nodes) {
+    const y = node.getAttribute("y") ?? "";
+    rows.set(y, [...(rows.get(y) ?? []), node]);
+  }
+  return [...rows.values()];
+}
+
 it("joins a case only between consecutive published years and hatches the year it does not publish", () => {
   const { container } = draw(
     measureOf(
@@ -312,7 +322,7 @@ it("draws only the selected case's own periods when the cases share none, and sa
   expect(screen.queryByText(/No figure for/)).toBeNull();
   const tile = within(screen.getByRole("region", { name: "Net leverage path" }));
   expect(tile.getByRole("heading", { name: "Net leverage, Base case" })).toBeInTheDocument();
-  expect(tile.getByText("FY2025E to FY2025E")).toBeInTheDocument();
+  expect(tile.getByText("FY25E–FY25E")).toBeInTheDocument();
   expect(
     screen.getByText("The cases publish no period in common, so no scenario comparison is drawn."),
   ).toBeInTheDocument();
@@ -504,9 +514,7 @@ it("puts LTM and PF after the fiscal years and before the forecast years on the 
   // Fiscal years are joined to the next fiscal year only; no line runs to YTD, LTM or PF.
   expect(container.querySelectorAll('[data-segment="history"]')).toHaveLength(1);
   expect(
-    within(screen.getByRole("region", { name: "Net leverage path" })).getByText(
-      "FY2023 to FY2026E",
-    ),
+    within(screen.getByRole("region", { name: "Net leverage path" })).getByText("FY23 → FY26E"),
   ).toBeVisible();
   expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
     "Net leverage by period. Reported and pro forma: FY2023 6.10x, FY2024 5.50x, YTD Jun 2025 5.40x, LTM Jun 2025 5.20x, PF LTM Jun 2025 4.90x; Base case: FY2025E 4.60x, FY2026E 4.10x; Downside case: FY2025E 5.00x, FY2026E 5.30x.",
@@ -650,7 +658,8 @@ it("says a row with reported figures and no forecast period has no forecast peri
   expect(screen.getByText("The model's net leverage row has no forecast period.")).toBeVisible();
 });
 
-it("leaves out an axis period label that would print over a neighbour, keeping the first and the latest", () => {
+it("moves an axis period label that would print over a neighbour to another row, dropping none", () => {
+  // S3-T12: no column label is dropped
   // The real replay run's axis: reported years, two last-twelve-months periods, then the forecast.
   const labels = [
     "FY2023",
@@ -688,19 +697,19 @@ it("leaves out an axis period label that would print over a neighbour, keeping t
     (node) => node.textContent !== "",
   );
   const names = shown.map((node) => node.getAttribute("data-axis-period"));
-  // The axis ends on the unplaced "Prior LTM"; the first period and that last one are kept.
-  expect(names).toContain("FY2023");
-  expect(names).toContain("Prior LTM");
-  expect(names.length).toBeLessThan(labels.length);
-  shown.slice(1).forEach((b, at) => {
-    const a = shown[at];
-    if (!a) throw new Error("no neighbour");
-    const half = (a.textContent.length + b.textContent.length) / 2;
-    // 12 px mono text advances 7 px a character (hand-written, below the real 7.2).
-    expect(Number(b.getAttribute("x")) - Number(a.getAttribute("x"))).toBeGreaterThanOrEqual(
-      half * 7,
-    );
-  });
+  expect([...names].sort()).toEqual([...labels].sort()); // S3-T12: no column label is dropped
+  // Labels on one row stay clear of each other: 12 px mono text advances 7 px a character.
+  // S3-T12: no column label is dropped (the per-row clearance replaces the old thinning check)
+  for (const row of byRow(shown)) {
+    row.slice(1).forEach((b, at) => {
+      const a = row[at];
+      if (!a) throw new Error("no neighbour");
+      const half = (a.textContent.length + b.textContent.length) / 2;
+      expect(Number(b.getAttribute("x")) - Number(a.getAttribute("x"))).toBeGreaterThanOrEqual(
+        half * 7,
+      );
+    });
+  }
 });
 
 // Spec 1.1: row headers read `FY26E`. Spec 1.2: a multiple is drawn at two places, half-up on the

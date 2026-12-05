@@ -1884,6 +1884,10 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # rises to 688,265; the other ten ceilings hold unchanged.
 # Redo R06 adds pinned Coverage rows, leads and gap severity instructions. Only four
 # pathways exceed their prior fixture limits. Their measured added text is included below.
+# 2026-12-01 (S7-T1, G-29): CP-1's cash conversion contract paragraph, `working capital` and the
+# quarterly/LTM period sentence add text; only relative_value exceeds its prior ceiling (+231,
+# after the S7-T1 review reworded the period sentence twice), so only relative_value rises, to
+# 1,077,609; the other ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
@@ -1896,8 +1900,8 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_077_378,
-    "short_snapshot": 165_772,
+    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
+    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
 }
 
 
@@ -2217,6 +2221,124 @@ def test_refinancing_split_cells_bind_to_the_current_instruction_pin(tmp_path):
     assert not any(issue.startswith(prefix) for issue in _checked_handoff(new, valid, check))
 
 
+WORKING_CAPITAL_ROW = re.compile(r"^\| working capital \|.*\n", re.MULTILINE)
+CAPITAL_ROWS = re.compile(
+    r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", re.MULTILINE
+)  # O-9
+
+
+def test_a_new_launch_cp1_answer_without_working_capital_is_sent_back(tmp_path):  # G-29
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    assert WORKING_CAPITAL_ROW.search(raw)
+    bare = WORKING_CAPITAL_ROW.sub("", raw).encode()
+    current = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
+    assert b"\n\nCash conversion contract G29 v1." in current
+    new = dataclasses.replace(old, instructions=current)
+    check = checker(prepared.layout)
+    assert _checked_handoff(new, raw.encode(), check) == ()
+    issues = _checked_handoff(new, bare, check)
+    assert any("`### Coverage data`" in i and "working capital" in i for i in issues)
+
+
+def test_an_r06_v1_only_cp1_answer_is_not_asked_for_working_capital(tmp_path):  # G-29
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    bare = CAPITAL_ROWS.sub("", WORKING_CAPITAL_ROW.sub("", raw)).encode()  # O-9
+    pinned = b"\n\nCoverage data contract R06 v1. A run pinned before the cash conversion contract."
+    older = dataclasses.replace(old, instructions=pinned)
+    assert _checked_handoff(older, bare, checker(prepared.layout)) == ()
+
+
+def test_a_new_launch_cp1_answer_without_capital_structure_rows_is_sent_back(tmp_path):  # O-9
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    current = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
+    assert b"\n\nCapital structure contract O9 v1." in current
+    assert "| enterprise value | FY2024 |" in raw  # the proof's rows, every one Not supplied
+    bare = re.sub(
+        r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", "", raw, flags=re.MULTILINE
+    )
+    assert bare != raw
+    new = dataclasses.replace(old, instructions=current)
+    check = checker(prepared.layout)
+    assert _checked_handoff(new, raw.encode(), check) == ()
+    issues = " ".join(_checked_handoff(new, bare.encode(), check))
+    for name in ("enterprise value", "equity value", "share of EV (Senior notes)"):
+        assert name in issues
+
+
+def test_a_g29_only_cp1_answer_is_not_asked_for_capital_structure_rows(tmp_path):  # O-9
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    raw = answer(context, list(prepared.plan.layout.routes))
+    bare = re.sub(
+        r"^\| (?:enterprise value|equity value|share of EV)[^\n]*\n", "", raw, flags=re.MULTILINE
+    )
+    pinned = b"\n\nCoverage data contract R06 v1.\n\nCash conversion contract G29 v1. Bridge."
+    older = dataclasses.replace(old, instructions=pinned)
+    assert _checked_handoff(older, bare.encode(), checker(prepared.layout)) == ()
+
+
+def _with_quarter_and_ltm(raw: str) -> str:
+    """The answer with a `Q1 2025` cash flow column, and a `Q1 2025` and an `LTM Q1 2025` period
+    (Period table row and every Coverage field), as the period sentence asks."""
+    lines = raw.splitlines()
+    head = lines.index("### T4.5 Cash flow statement") + 2
+    lines[head] = lines[head].replace("| FY2024 |", "| FY2024 | Q1 2025 |")
+    lines[head + 1] = lines[head + 1].replace("| --- |", "| --- | --- |", 1)
+    at = head + 2
+    while lines[at].startswith("|"):
+        cells = lines[at].split(" | ")
+        cells.insert(3, "Not supplied: the quarter is not stated")
+        lines[at] = " | ".join(cells)
+        at += 1
+    text = "\n".join(lines)
+    own = [
+        line
+        for line in lines
+        if re.fullmatch(r"\| [^|]+ \| FY2024 \| [^|]+ \| [^|]+ \| [^|]+ \|", line)
+        and not re.match(r"\| (?:enterprise value|equity value|share of EV)", line)  # O-9
+    ]
+    added = []
+    for label, kind in (("LTM Q1 2025", "LTM"), ("Q1 2025", "Q")):
+        for line in own:
+            row = line.replace("| FY2024 |", f"| {label} |")
+            row = row.replace("| FY |", f"| {kind} |")
+            if row.startswith(("| period end date", "| fiscal year end")):
+                row = re.sub(r"\d{4}-\d{2}-\d{2}", "2025-03-31", row)
+            added.append(row)
+    text = text.replace(own[-1], own[-1] + "\n" + "\n".join(added))
+    dated = "| FY2024 | 2023-10-01 | 2024-09-30 |"
+    periods = ["| LTM Q1 2025 | 2024-04-01 | 2025-03-31 |", "| Q1 2025 | 2025-01-01 | 2025-03-31 |"]
+    text = re.sub(  # O-9: the capital-structure rows sit under a period ending on the latest date
+        r"^(\| (?:enterprise value|equity value|share of EV)[^|]*\| )FY2024 ",
+        r"\1Q1 2025 ",
+        text,
+        flags=re.MULTILINE,
+    )
+    return text.replace(dated, "\n".join([dated, *periods]))
+
+
+def test_a_cp1_answer_following_the_period_sentence_passes_the_check(tmp_path):  # G-28, G-29
+    prepared, old, context = good_task(tmp_path, "CP-1")
+    current = (prepared.directory / prepared.plan.instructions["CP-1"].path).read_bytes()
+    assert b"only in the `FY2024`, `Q1 2025`, `H1 2025` or `9M 2025` forms" in current
+    assert b"do not head a statement column with an LTM period" in current
+    task = dataclasses.replace(old, instructions=current)
+    raw = answer(context, list(prepared.plan.layout.routes))
+    text = _with_quarter_and_ltm(raw)
+    assert (
+        "| LTM Q1 2025 | 2024-04-01 | 2025-03-31 |" in text and "| Q1 2025 | Not supplied" in text
+    )
+    assert _checked_handoff(task, text.encode(), checker(prepared.layout)) == ()
+
+
+def test_the_period_sentence_is_written_for_cp1_only():  # G-29: CP-1B and CP-2G are blocked
+    assert "Q1 2025" in cpos_launch.coverage_instructions("CP-1")
+    assert "Q1 2025" not in cpos_launch.coverage_instructions("CP-1B")
+    assert "Q1 2025" not in cpos_launch.coverage_instructions("CP-2G")
+
+
 @pytest.mark.parametrize(
     ("old", "new", "complaint"),
     [
@@ -2504,7 +2626,7 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
 # and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "07e012b2744713caff7505a4280c9ab85369dc4c7ef8fdf4776836c56d00c585"
+    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
 )
 
 
@@ -5388,7 +5510,8 @@ def test_cp_model_without_cp2g_publishes_a_model_from_cp1s_block(tmp_path, provi
         capsys,
         None,
         modules=modules,
-        cp1_block=layer1_block(),
+        # A new publication needs the block's unit (D-ORC-016); CP-1 prints `US$m`.
+        cp1_block=layer1_block(scale=1, currency="USD"),
         pathway="covenant_refinancing",
     )
     assert code == 0, seen.err
@@ -5453,6 +5576,8 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
             ),
             "CP-1: base revenue 1234 is not CP-1's cell at row `revenue`, period `FY2025`",
         ),
+        # D-ORC-016, over millions statements: no unit is inferred, so none is published.
+        (layer1_block(), "the forecast inputs state no `scale` or `currency`"),
     ],
 )
 def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(
@@ -5934,7 +6059,7 @@ def test_the_forecast_instructions_lock_the_entry_values_the_method_would_ask_fo
     assert "[forecast horizon: the three fiscal years after the base period]" in block
     assert "[base period: the current period the context names]" in block
     assert "[cases: base/upside/downside]" in block
-    assert "do not ask for them and do not block the forecast for them" in block
+    assert "do not ask for them or block the forecast on them" in block
     # The helper scripts are a transport mechanic here, not an analytical gate.
     for script in ("prepare_invocation.py", "validate_handoff.py"):
         assert script in block
@@ -7824,7 +7949,7 @@ def test_a_refusal_that_mentions_base_later_in_its_text_is_not_an_operand_refusa
 def test_both_forecast_instructions_ask_for_the_scale():
     forward, layer1 = cpos_launch.FORECAST_BLOCK, cpos_launch.LAYER1_FORECAST_BLOCK
     assert "`scale` is `1` for millions and `1000` for thousands" in forward
-    assert "Python publishes its own calculations in millions" in forward
+    assert "Python publishes its calculations in millions" in forward
     assert (
         "block's stated currency and scale without rounding or shifting a decimal point" in forward
     )
@@ -8835,6 +8960,16 @@ def test_a_module_with_several_summaries_in_one_call_is_listed_for_review(tmp_pa
             "charge."
         ),
     )
+
+
+def test_a_cash_bridge_flag_is_listed_for_review(tmp_path):  # G-29
+    text = "FY2024: Net Cash from Operating Activities is written as 300 but the steps give 275."
+    events_dir(tmp_path, ("module_accepted", {"module": "CP-1", "cash_bridge": [text]}))
+    assert cpos_launch._review_lines(tmp_path) == (
+        f"Review: CP-1 cash conversion bridge: {text} Check it against the sources.",
+    )
+    events_dir(tmp_path / "none", ("module_accepted", {"module": "CP-1"}))
+    assert cpos_launch._review_lines(tmp_path / "none") == ()
 
 
 def test_an_accepted_repair_that_dropped_values_is_listed_for_review(tmp_path):
@@ -11398,7 +11533,7 @@ def test_every_prose_module_carries_the_2026_11_28_institutional_voice_rules(tmp
             "6.375%",
             "MW, GW, tonnes",
             "$250mm",
-            "`## Calculations`, write one clean numeric expression per row",
+            "`## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets",
             "Single cutoff disclosure:",
         ):
             assert phrase in head, (module, phrase)

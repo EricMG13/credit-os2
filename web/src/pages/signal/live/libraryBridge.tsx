@@ -8,14 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { ArrowUpRight, BookOpen01 } from "@untitledui/icons";
+import { displayNumber } from "@/utils/displayNumber";
 import { Badge } from "@/components/base/badges/badges";
 import { LIBRARY_ADDRESS } from "../../connected/ahead";
 import { pathwayName } from "../../connected/api";
+import { publicationState } from "../../connected/issuerEntry";
 import { withUnit } from "../../connected/moneyUnits";
 import { asOfDate } from "../../connected/runFigures";
 import { FOCUS, TARGET } from "../parts/classes";
-
-type RunState = "Delivered" | "Test preview";
 
 type RawMetric = { value?: number | string | null; unit?: string | null };
 type RawCatalogueRun = {
@@ -52,7 +52,7 @@ export type LibraryIssuerSummary = {
   netLeverage: string | null;
   coverage: string | null;
   cash: string | null;
-  state: RunState;
+  state: ReturnType<typeof publicationState>;
 };
 
 type SignalLibraryValue = {
@@ -127,7 +127,6 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
     if (better) bestByKey.set(key, { catalogue, published, rank });
   }
   const map = new Map<string, LibraryIssuerSummary>();
-  const state: RunState = index.preview ? "Test preview" : "Delivered";
   for (const [key, { catalogue, published }] of bestByKey) {
     // The service's Library key: the issuer key, else the run folder.
     const libraryKey = published.issuerKey ? key.slice("issuer:".length) : published.folder;
@@ -143,7 +142,7 @@ function buildIssuerMap(index: RawLibraryIndex): ReadonlyMap<string, LibraryIssu
       netLeverage: metricText(catalogue.metrics["net_leverage"]),
       coverage: metricText(catalogue.metrics["coverage"]),
       cash: metricText(catalogue.metrics["cash"]),
-      state,
+      state: publicationState(published, Boolean(index.preview)),
     });
   }
   return map;
@@ -373,7 +372,7 @@ export function LibraryUnfurlCard({
         </a>
         {metrics.map(([label, value]) => (
           <span key={label}>
-            {label} <b className="font-mono font-medium">{value ?? "—"}</b>
+            {label} <b className="font-mono font-medium">{displayNumber(value)}</b>
           </span>
         ))}
         <details>
@@ -420,7 +419,7 @@ export function LibraryUnfurlCard({
           <div key={label} className="min-w-0">
             <div className="text-caption text-text-tertiary">{label}</div>
             <div className="font-mono text-small font-medium text-text-primary tabular-nums">
-              {value ?? "—"}
+              {displayNumber(value)}
             </div>
           </div>
         ))}

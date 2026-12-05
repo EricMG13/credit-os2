@@ -27,7 +27,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_workflow.method_scripts import currency_of
 from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
-from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
 from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
@@ -56,7 +56,8 @@ SOURCES = ("CP-2G", "CP-1")
 # A block that predates `currency` states none and is read as USD, the only currency the field's
 # absence ever meant. A block that states `scale` without `currency` is refused at acceptance when
 # CP-2G writes it (`cpos_launch._unstated_currency`) and withheld in `parse` when it is a layer-1
-# block; a retained CP-2G block that skipped acceptance still reads USD millions.
+# block; a retained CP-2G block that skipped acceptance still reads USD millions. A layer-1 block
+# that states neither is withheld from a new publication (`require_layer1_scale`).
 UNSTATED_CURRENCY = "USD"
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 
@@ -283,10 +284,14 @@ def _block(text: str, source: str = "CP-2G") -> str:
 def coverage_periods(text: str) -> tuple[str, ...]:
     """The first two fiscal years as stated in the CP-2G inputs block, including a declined run."""
     try:
-        raw = json_object(_block(text))
+        block = _block(text)
+        raw = json_object(block)
+        if raw is None:
+            return ()
+        json.loads(block, object_pairs_hook=_unique_forecast_keys)
     except ValueError:
         return ()
-    years = None if raw is None else raw.get("years")
+    years = raw.get("years")
     if not isinstance(years, list) or len(years) < 2:
         return ()
     first, second = (entry.get("year") if isinstance(entry, dict) else None for entry in years[:2])
@@ -379,11 +384,11 @@ def _tables(text: str) -> list[list[list[str]]]:
     return tables
 
 
-def _cells(text: str, label: str, period: str) -> set[str]:
+def _cells(tables: list[list[list[str]]], label: str, period: str) -> set[str]:
     """The distinct texts of the cells at `label` (a row's first cell) and `period` (a header
-    cell) over every table of the handoff."""
+    cell) over every table of the handoff (`_tables` of its text, read not changed)."""
     found: set[str] = set()
-    for table in _tables(text):
+    for table in tables:
         header, *rows = table
         for column in (i for i, h in enumerate(header) if i > 0 and _plain(h) == _plain(period)):
             found.update(
@@ -404,7 +409,9 @@ def _agrees(key: str, cell: Decimal, amount: Decimal) -> bool:
         return abs(cell) == amount if key in cp2g.OUTFLOWS else cell == amount
 
 
-def _layer1_problem(text: str, key: str, operand: Operand, amount: str | None) -> str | None:
+def _layer1_problem(
+    tables: list[list[list[str]]], key: str, operand: Operand, amount: str | None
+) -> str | None:
     """Why the operand is not the cell it names, or None when it is. Both sources use it: CP-1's
     layer-1 block always, a CP-2G block when it names any cell. `amount` is the amount as the
     block states it (at scale 1000, in thousands, as CP-1 prints it)."""
@@ -422,7 +429,7 @@ def _layer1_problem(text: str, key: str, operand: Operand, amount: str | None) -
         )
     kind = "column" if operand.column is not None else "period"
     where = f"row `{_cut(row, 77)}`, {kind} `{_cut(period, 77)}`"
-    found = _cells(text, row, period)
+    found = _cells(tables, row, period)
     if not found:
         return f"base {key}: no table cell of CP-1 is at {where}"
     not_the_cell = f"base {key} {amount} is not CP-1's cell at {where} ({_cut(min(found), 77)})"
@@ -500,13 +507,13 @@ def _units_named(text: str) -> frozenset[str]:
 
 
 def _unit_cells(
-    text: str, label: str, period: str, kind: str = "period"
+    tables: list[list[list[str]]], label: str, period: str, kind: str = "period"
 ) -> list[list[tuple[str, str]]]:
     """For each row labelled `label` under a column headed `period`, in any table of the
     handoff: the `(what, text)` of every cell that may state the row's unit: the row's other
     cells (never the amount cell), the named column's header and the table's first header cell."""
     groups: list[list[tuple[str, str]]] = []
-    for table in _tables(text):
+    for table in tables:
         header, *rows = table
         for column in (i for i, h in enumerate(header) if i > 0 and _plain(h) == _plain(period)):
             for row in (r for r in rows if len(r) > column and _plain(r[0]) == _plain(label)):
@@ -524,6 +531,17 @@ def _unit_cells(
 def _unit_problem(
     text: str, key: str, operand: Operand, scale: int, currency: str | None = None
 ) -> str | None:
+    """`_unit_problem_in` over the tables of CP-1's `text`."""
+    return _unit_problem_in(_tables(text), key, operand, scale, currency)
+
+
+def _unit_problem_in(
+    tables: list[list[list[str]]],
+    key: str,
+    operand: Operand,
+    scale: int,
+    currency: str | None = None,
+) -> str | None:
     """Why the named operand's row is in the other unit than the block's, or None. A row is
     refused when a cell that may state its unit (`_unit_cells`) names a unit other than the block's
     (billions is one, under either scale) and none of them names the block's. `currency` only
@@ -531,7 +549,7 @@ def _unit_problem(
     block = "thousands" if scale == 1000 else "millions"
     issues = []
     kind = "column" if operand.column is not None else "period"
-    for group in _unit_cells(text, operand.row or "", operand.header, kind):
+    for group in _unit_cells(tables, operand.row or "", operand.header, kind):
         named = [(what, cell, _units_named(cell)) for what, cell in group]
         if not any(block in units for *_, units in named):
             issues += [(what, cell) for what, cell, units in named if units - {block}]
@@ -543,6 +561,38 @@ def _unit_problem(
         f"`{_cut(_plain(cell), 40)}`, not the block's unit ({_unit_of(scale, currency)}); state a "
         "reason instead of an amount"
     )
+
+
+def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
+    """Whether a block that states no `scale`, so is read as millions, sits over another unit:
+    a statement row of CP-1, or a row a base amount names, states a unit and not millions. For
+    acceptance of a new block only: `parse` still reads a retained block without `scale`."""
+    if inputs.scale is not None:
+        return False
+    named = (_units_named(unit) for unit in statement_units(cp1_text))
+    if any(units and "millions" not in units for units in named):
+        return True
+    tables = _tables(cp1_text)
+    return any(
+        operand.row is not None
+        and operand.amount is not None
+        and _unit_problem_in(tables, key, operand, 1) is not None
+        for key, operand in inputs.base.items()
+    )
+
+
+def require_stated_scale(cp1: bytes, handoff: bytes, source: str = "CP-2G") -> None:
+    """Refuses `source`'s forecast block (CP-2G's, or CP-1's own layer-1 one) when it states no
+    `scale` over a CP-1 in another unit than millions (D256): accepted unasked, its amounts would
+    read as millions. New publications ask it of CP-2G's block, the library of either. Not part of
+    `parse` or `model_files`: a delivery already made from such a block still re-derives, so it can
+    be read and its model left unpublished. ValueError, as for any unreadable block."""
+    inputs, _ = _stated_block(handoff.decode("utf-8"), source, False)
+    if unscaled_other_unit(inputs, cp1.decode("utf-8")):
+        raise ValueError(
+            "the forecast inputs state no `scale`, and the financial statements are in a unit "
+            "other than millions, so it is unknown whether their amounts are millions or thousands"
+        )
 
 
 def _declined(document: dict[str, object], source: str) -> None:
@@ -637,7 +687,13 @@ def _to_millions(document: dict[str, Any], source: str) -> dict[str, str]:
     return stated
 
 
-def _check_base(inputs: ForecastInputs, cp1_text: str, source: str, stated: dict[str, str]) -> None:
+def _check_base(
+    inputs: ForecastInputs,
+    cp1_text: str,
+    source: str,
+    stated: dict[str, str],
+    tables: list[list[list[str]]] | None = None,
+) -> None:
     """Each base amount, as the block states it, is the cell it names (a named block, or the
     layer-1 block) or is printed somewhere in CP-1. A CP-2G block at scale 1000 must name."""
     named = source == "CP-1" or any(
@@ -653,12 +709,15 @@ def _check_base(inputs: ForecastInputs, cp1_text: str, source: str, stated: dict
             f"{source}: a block at scale 1000 must name the row and period of every base operand "
             "that has an amount"
         )
+    if tables is None and named:
+        tables = _tables(cp1_text)  # parsed once, read by every operand's checks
+    tables = tables or []
     for key, operand in inputs.base.items():
         amount = stated.get(f"base {key}", operand.amount)
         if named:
-            problem = _layer1_problem(cp1_text, key, operand, amount)
+            problem = _layer1_problem(tables, key, operand, amount)
             if problem is None and amount is not None and inputs.scale is not None:
-                problem = _unit_problem(cp1_text, key, operand, inputs.scale, inputs.currency)
+                problem = _unit_problem_in(tables, key, operand, inputs.scale, inputs.currency)
             if problem is not None:
                 raise ValueError(f"{source}: {problem}")
         elif amount is not None and not _printed(cp1_text, amount):
@@ -827,6 +886,17 @@ def parse(
     """The validated inputs block; ValueError names the first thing wrong with it. `source` is
     the module that wrote the block: CP-2G, or CP-1 for a layer-1 forecast (base operands and
     run-rate drivers only: no shock and no cases)."""
+    return _parse(source_text, cp1_text, source, require_lines, None)
+
+
+def _parse(
+    source_text: str,
+    cp1_text: str,
+    source: str,
+    require_lines: bool,
+    tables: list[list[list[str]]] | None,
+) -> ForecastInputs:
+    """`parse`, with `tables` = `_tables(cp1_text)` when `model_files` has parsed it already."""
     if source not in SOURCES:
         raise ValueError(f"{source}: is not a forecast source")
     inputs, stated = _stated_block(source_text, source, require_lines)
@@ -842,7 +912,7 @@ def parse(
             f"{source}: the block states `currency` `{inputs.currency}`, but CP-1's statements "
             f"are in `{run}`; state `currency` as `{run}`"
         )
-    _check_base(inputs, cp1_text, source, stated)
+    _check_base(inputs, cp1_text, source, stated, tables)
     _check_flow_period(inputs, cp1_text, source)
     if inputs.facilities:
         _check_facilities(inputs, inputs.facilities, cp1_text, stated)
@@ -871,10 +941,9 @@ def _stated_block(
     document = json_object(block)
     if document is None:
         raise ValueError(f"{source}: the forecast inputs block is not a bounded JSON object")
+    json.loads(block, object_pairs_hook=_unique_forecast_keys)
     _declined(document, source)
     _check_written_contract(document, source, require_lines)
-    if document.get("forecast_lines") is not None:
-        json.loads(block, object_pairs_hook=_unique_forecast_keys)
     stated = _to_millions(document, source)
     try:
         inputs = ForecastInputs.model_validate_json(exact_json(document))
@@ -1188,17 +1257,23 @@ def _with_remainder(
         )
 
 
-def _computed(
-    inputs: ForecastInputs,
-) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
-    """Every case the inputs state, computed: what is published and what acceptance reconciles
-    CP-2G's written ratios with."""
-    operands = cp2g.Operands(
+def base_operands(inputs: ForecastInputs) -> cp2g.Operands:
+    """The base operands as CP-2G reads them; a missing amount stays `None` with its reason.
+    The one build, shared by publication and by acceptance's `reported_forecast_years`."""
+    return cp2g.Operands(
         **{
             key: cp2g.Val(None if o.amount is None else Decimal(o.amount), o.reason)
             for key, o in inputs.base.items()
         }
     )
+
+
+def _computed(
+    inputs: ForecastInputs,
+) -> tuple[cp2g.Operands, dict[str, cp2g.CaseForecast], Schedule | None]:
+    """Every case the inputs state, computed: what is published and what acceptance reconciles
+    CP-2G's written ratios with."""
+    operands = base_operands(inputs)
     # Owner ruling docs/rulings/2026-11-13-downside-follows-forward-model.md (reverses the owner
     # ruling of 2026-11-10, which kept CP-2A's shock on base drivers): the stress case is the shock
     # over the forward model's own downside drivers, or over the base drivers when it sets none.
@@ -1241,12 +1316,28 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
     return {case: [_published(y) for y in result.years] for case, result in results.items()}
 
 
+def require_layer1_scale(cp1: bytes) -> None:
+    """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
+    `scale`: no acceptance check reads that block and no unit is inferred, so published, its
+    thousands would read as millions. Not part of `parse` or `model_files`: a delivery already
+    made from such a block still re-derives. ValueError, as for any unreadable block."""
+    inputs, _ = _stated_block(cp1.decode("utf-8"), "CP-1", False)
+    if inputs.scale is None:
+        raise ValueError(
+            "the forecast inputs state no `scale` or `currency`, so it is unknown whether their "
+            "amounts are millions or thousands"
+        )
+
+
 def model_files(
     cp1: bytes, handoff: bytes, source: str = "CP-2G", *, history: bool = False
 ) -> dict[str, bytes]:
     """The five files `credit_os/cashflow.py` reads for a model, from the CP-1 handoff and the
     forecast source's (CP-2G's, or CP-1's own for a layer-1 forecast: then `handoff` is `cp1`)."""
-    inputs = parse(handoff.decode("utf-8"), cp1.decode("utf-8"), source)
+    cp1_text = cp1.decode("utf-8")
+    # Parsed once when the history will read it too (`parse` and `history` share the one parse).
+    tables = _tables(cp1_text) if history else None
+    inputs = _parse(handoff.decode("utf-8"), cp1_text, source, False, tables)
     currency = inputs.currency or _cp1_currency(cp1.decode("utf-8")) or UNSTATED_CURRENCY
     operands, results, plan = _computed(inputs)
     facilities = inputs.facilities
@@ -1318,14 +1409,10 @@ def model_files(
         }
     )
     # Imported here: cpos_periods imports this module's helpers at module level.
-    from deploy_workflow.owners.cpos_periods import ByColumn, cp1_tables
+    from deploy_workflow.owners.cpos_periods import Cp1Tables, named_operands, period_tables
     from deploy_workflow.owners.cpos_periods import history as period_history
 
-    named: dict[str, tuple[str, str]] = {
-        key: ByColumn(o.row, o.header) if o.column is not None else (o.row, o.header)
-        for key, o in inputs.base.items()
-        if o.amount is not None and o.row is not None and o.header != ""
-    }
+    named = named_operands(inputs)
     calculation = _json(
         {
             "schema_version": "cpos-model/1",
@@ -1335,7 +1422,7 @@ def model_files(
             **(
                 {
                     "history": period_history(
-                        cp1_tables(cp1.decode("utf-8")),
+                        Cp1Tables(tables or [], period_tables(cp1_text)),
                         operands,
                         named=named,
                         forecast_year=inputs.years[0].year,

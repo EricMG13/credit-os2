@@ -1,5 +1,5 @@
-GOAL: Bounded refactoring sweep of code changed on main between 7ec20130b (30 Nov sweep base) and 0a5bc8ffc, per docs/sweeps/refactoring/CONTRACT.md.
-BOUNDS: <=25 register rows, <=12 launched, 2 fix rounds (+1 mx-autonomous), 8h launch cap, zero spend, no deps, PR <=800 lines, owner merges.
-SCOPE: .superpowers/sdd/sweep-refactoring-2026-12-02/changed-files.txt (sha256 c096333b...f67a) plus callers; Signal news excluded.
-DONE: final-audit-sweep §3 gates + quality_gate --checks security exit 0; every row dispositioned; protected hashes unchanged; report ends with Not verified:.
-RESUME: docs/sweeps/refactoring/runs/<date>/progress.md and register.md; recheck start commit and manifest hash first.
+GOAL: Discover-only refactoring sweep of the design-grill branch, design/base d8ed474b7 against main 930f56724, per docs/sweeps/refactoring/CONTRACT.md.
+BOUNDS: <=25 register rows, no launch in this PR, zero spend, no deps, owner merges.
+SCOPE: lead coordinator manifest .superpowers/sdd/design-grill/lead/sweep/changed-files.txt (sha256 ffcd736c761e94db...), 279 files, plus callers; Signal news excluded.
+DONE: every row dispositioned in runs/2026-12-03/register.md; open rows owned by the end-of-run fix path; register ends with Not verified:.
+RESUME: runs/2026-12-03/register.md; recheck start commit and manifest hash first.

@@ -44,7 +44,7 @@ const MARK: Record<Tone, string> = {
   error: "text-error-mark",
   info: "text-info-mark",
   neutral: "text-text-secondary",
-  action: "text-action",
+  action: "text-pastel-blue-ink",
   gap: "text-text-secondary",
 };
 

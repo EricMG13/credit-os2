@@ -69,6 +69,7 @@ it("is the earliest upcoming dated event with its date as written and its eviden
     date: "2026-09-15",
     name: "Notes call date",
     status: "Scheduled — Contract",
+    from: Date.UTC(2026, 8, 15),
     withinRecordedPeriod: false,
     unplaced: false,
     href: `/report/acme-run#evidence/acme-run%2Fliquidity~${SHA}-23`,

@@ -1,5 +1,9 @@
+import { periodLabel } from "@/utils/periodLabel";
+import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { Mark } from "../../overview/marks";
-import { tone } from "../../../signal";
+import { changeText, tone } from "../../../signal";
+import { moneyCode } from "@/utils/moneyNotation";
 import { changeBetween } from "../kit/changes";
 import {
   LINE,
@@ -56,8 +60,9 @@ const at = (values: readonly PeriodCell[], label: string) =>
 
 /**
  * The change a lead may print for one measure: the exact difference between the comparison periods
- * (kit `changeBetween`: the same kind of period exactly one year apart, one unit, both figures
- * numbers), else null: the stated figures stand with their periods and no change.
+ * (kit `changeBetween`: the same kind of period exactly one year apart or two consecutive actual
+ * quarters, one unit, both figures numbers), else null: the stated figures stand with their
+ * periods and no change.
  */
 function printedChange(
   values: readonly PeriodCell[],
@@ -78,11 +83,21 @@ function printedChange(
  */
 export const pairNamed = (data: EarningsAgainstDebt) =>
   data.comparison && data.periods.length > 2
-    ? `${data.comparison.from} → ${data.comparison.to}`
+    ? `${periodLabel(data.comparison.from)} → ${periodLabel(data.comparison.to)}`
     : null;
 
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
-export const signedChangeText = (change: string) => signedText(group(change), Number(change));
+const signedChangeText = (change: string) => signedText(group(change), Number(change));
+
+/** A series' change as the exact difference of its two stated figures, signed, no direction or tone word; null if none. */
+export function writtenChange(
+  values: readonly PeriodCell[],
+  comparison: EarningsAgainstDebt["comparison"],
+  unit: string,
+) {
+  const change = printedChange(values, comparison, unit);
+  return change === null ? null : signedChangeText(change);
+}
 
 /** "up, better", "up, worse", "down", "unchanged": direction, and better or worse only from `tone()`. */
 function changeNote(key: string, change: string) {
@@ -133,13 +148,11 @@ export function leverageMarks(leverage: LeverageSeries): Mark[] {
 }
 
 /** The leverage change a lead may print, in `x`: the figures' exact change over the comparison. */
-export const leverageChange = (
-  leverage: LeverageSeries,
-  comparison: EarningsAgainstDebt["comparison"],
-) => printedChange(leverage.values, comparison, "x");
+const leverageChange = (leverage: LeverageSeries, comparison: EarningsAgainstDebt["comparison"]) =>
+  printedChange(leverage.values, comparison, "x");
 
 /** "worse" or "better" where the owner's table judges the printed move; otherwise no word. */
-export function leverageWord(series: LeverageSeries | null, change: string | null) {
+function leverageWord(series: LeverageSeries | null, change: string | null) {
   const judged = change === null ? "none" : series?.tone;
   return judged === "worse" || judged === "better" ? judged : null;
 }
@@ -150,6 +163,65 @@ export const leverageGaps = (leverage: LeverageSeries) =>
     value.cell?.kind === "number" ? [] : [`${value.label}: ${cellWords(value.cell)}`],
   );
 
+/** The ruled one-to-one table (docs/rulings/2026-11-26-money-unit-symbols.md): drawn unit to code. */
+const MONEY_SYMBOL_CODE: Readonly<Record<string, string>> = {
+  $m: "USD",
+  CA$m: "CAD",
+  A$m: "AUD",
+  "£m": "GBP",
+  "€m": "EUR",
+  "¥m": "JPY",
+};
+/** A money-looking unit: a currency symbol, or a figure scale ("m", "bn") after a space or symbol. */
+const MONEY_LOOKING = /\p{Sc}|\s(?:m|bn)$/u;
+
+/**
+ * The unit `changeText` reads: a ruled symbol as its code form, a code-only unit as written,
+ * null for any other money-looking unit (its change is then written as plain text by the caller).
+ */
+function readerUnit(unit: string) {
+  const code = MONEY_SYMBOL_CODE[unit];
+  if (code) return `${code}m`;
+  if (moneyCode(unit) || !MONEY_LOOKING.test(unit)) return unit;
+  return null;
+}
+
+/**
+ * The kit badge for one series' change between the compared periods: the exact difference the
+ * kit allows (one unit, periods a year apart or consecutive actual quarters, both figures
+ * numbers), as `changeText` writes it; null when no change may be printed.
+ */
+export function changeBadge(
+  values: readonly PeriodCell[],
+  comparison: EarningsAgainstDebt["comparison"],
+  unit: string,
+  key: string,
+): DeltaBadgeProps | null {
+  if (!comparison) return null;
+  const cellAt = (label: string) => values.find((value) => value.label === label)?.cell ?? null;
+  const [prior, current] = [cellAt(comparison.from), cellAt(comparison.to)];
+  const change = changeBetween(
+    { period: comparison.from, cell: prior, unit },
+    { period: comparison.to, cell: current, unit },
+  );
+  if (change?.reading.kind !== "number" || change.sign === null) return null;
+  // The page's unit is drawn ("$m"); `changeText` reads a money change as growth by its money unit.
+  const read = readerUnit(unit);
+  if (read === null) return null;
+  const text = changeText(change.text, read, {
+    priorPeriod: comparison.from,
+    currentPeriod: comparison.to,
+    priorValue: prior?.kind === "number" ? prior.text : null,
+  });
+  if (text === null) return null;
+  const endpoints = [current, prior].map((cell) => (cell?.kind === "number" ? cell.text : null));
+  return deltaBadgeProps({
+    text,
+    sign: change.sign,
+    tone: tone(key, change.text, endpoints[0], endpoints[1]),
+  });
+}
+
 /** The leverage reading: every stated figure, the stated change and the owner's word. */
 export function leverageReading(
   leverage: LeverageSeries,
@@ -158,24 +230,20 @@ export function leverageReading(
 ) {
   const figures = leverage.values.map(
     (value) =>
-      `${value.label} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
+      `${periodLabel(value.label)} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
   );
-  const moved = leverageChange(leverage, comparison);
-  const word = leverageWord(leverage, moved);
-  const change =
-    moved === null
-      ? ""
-      : `, ${signedChangeText(moved)}x${word ? `, ${word}` : ""}${pair ? ` (${pair})` : ""}`;
+  const badge = changeBadge(leverage.values, comparison, "x", "leverage");
+  const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
   return `${leverage.label} on its own scale: ${figures.join(", ")}${change}.`;
 }
 
 /** The kicker's span: one period by name, otherwise the first to the last. */
 export function periodSpan(labels: readonly string[], ordered = true) {
-  if (!ordered) return labels.join(", ");
+  if (!ordered) return labels.map((label) => periodLabel(label)).join(", ");
   const [first] = labels;
   const last = labels.at(-1);
   if (!first || !last) return "";
-  return first === last ? first : `${first} → ${last}`;
+  return first === last ? periodLabel(first) : `${periodLabel(first)} → ${periodLabel(last)}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -311,7 +379,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
   const word = Math.max(
     0,
     ...data.periods.flatMap((period) =>
-      period.label.split(/\s+/).map((part) => textWidth(part, SIZE.tick)),
+      periodLabel(period.label)
+        .split(/\s+/)
+        .map((part) => textWidth(part, SIZE.tick)),
     ),
   );
   const pad = Math.max(PAD, word / 2 + 2);
@@ -328,7 +398,7 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
       tiers === 1 ? 2 * pad - 4 : Infinity,
     );
   const periodLines = data.periods.map((period, index) =>
-    wrap(period.label, room(index), SIZE.tick),
+    wrap(periodLabel(period.label), room(index), SIZE.tick),
   );
   const tierDepth = Array.from({ length: tiers }, (_, tier) =>
     Math.max(1, ...periodLines.filter((_, index) => index % tiers === tier).map((l) => l.length)),
@@ -440,13 +510,12 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
 /** The figure's reading: every measure in every period as written, and the stated change. */
 export function earningsReading(data: EarningsAgainstDebt, form: string) {
   const parts = data.measures.map((measure) => {
-    const figures = measure.values.map((value) => `${value.label} ${cellWords(value.cell)}`);
-    const moved = printedChange(measure.values, data.comparison, data.unit);
+    const figures = measure.values.map(
+      (value) => `${periodLabel(value.label)} ${cellWords(value.cell)}`,
+    );
+    const badge = changeBadge(measure.values, data.comparison, data.unit, TONE_KEY[measure.key]);
     const pair = pairNamed(data);
-    const change =
-      moved === null
-        ? ""
-        : `, ${signedChangeText(moved)} ${changeNote(TONE_KEY[measure.key], moved)}${pair ? ` (${pair})` : ""}`;
+    const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
     return `${measure.label} ${figures.join(", ")}${change}`;
   });
   return `${data.unit}, ${form} on one scale from zero: ${parts.join("; ")}.`;
@@ -459,7 +528,9 @@ const ratio = (cell: Reading | null) =>
 export function earningsTable(data: EarningsAgainstDebt) {
   const labels = data.periods.map((period) => period.label);
   const comparison = data.comparison;
-  const changeHeader = comparison ? [`Change, ${comparison.from} → ${comparison.to}`] : [];
+  const changeHeader = comparison
+    ? [`Change, ${periodLabel(comparison.from)} → ${periodLabel(comparison.to)}`]
+    : [];
   const rows = data.measures.map((measure) => {
     const moved = printedChange(measure.values, comparison, data.unit);
     return [
@@ -494,7 +565,7 @@ export function earningsTable(data: EarningsAgainstDebt) {
     : [];
   return {
     caption: `Earnings against debt and leverage, ${data.unit}, ${periodSpan(labels, data.ordered)}`,
-    headers: ["Measure", ...labels, ...changeHeader],
+    headers: ["Measure", ...labels.map((label) => periodLabel(label)), ...changeHeader],
     rows: [...rows, ...leverageRow],
   };
 }
@@ -557,7 +628,7 @@ export function leverageSlope(
       y: cell?.kind === "number" ? y(cell.value) : null,
       value: cell?.kind === "number" ? cell.value : null,
       text: cell?.kind === "number" ? `${group(cell.text)}x` : null,
-      periodLines: wrap(value.label, Math.max(60, step - 8), SIZE.tick),
+      periodLines: wrap(periodLabel(value.label), Math.max(60, step - 8), SIZE.tick),
       compared: comparison?.to === value.label,
     };
   });

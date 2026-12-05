@@ -2,7 +2,7 @@ import { readParagraph, type OutputEntry, type Row, type Table } from "../../pub
 import { bottomLine } from "../overview/read";
 import { readCell } from "./kit/numbers";
 import { IN_EVIDENCE, reasonText, safeText as readerSafe } from "./kit/reader";
-import { allTables, rowLabelled, tableUnder } from "./kit/tables";
+import { allTables, rowLabelled } from "./kit/tables";
 import { mapOf } from "./read";
 
 /** A handoff's words for a working page; null when they name a source (the trace control has it). */
@@ -296,17 +296,6 @@ export function issues(entry: OutputEntry): Issues {
 // ---------------------------------------------------------------------------------------------
 // Clearance verdict
 
-/** Exact counts from the review's own confidence table, including explicit zeros. */
-export function writtenCounts(entry: OutputEntry) {
-  const table = tableUnder(entry, "Confidence inputs");
-  if (table?.headers.join("|") !== "Input|Value") return [];
-  return KNOWN_SEVERITY.flatMap((severity) => {
-    const row = rowLabelled(table, severity);
-    const value = row?.cells[1]?.trim();
-    return row && value && /^\d+$/.test(value) ? [{ severity, value, line: row.line }] : [];
-  });
-}
-
 export type Shape = "filled" | "half" | "slash" | "ring";
 
 type ClearanceDetail = { text: string; line: number };
@@ -331,7 +320,7 @@ const SCOPE_SUFFIX = /\s+over the evaluated set\s*\.?$/i;
 /** Only the module's own status words get a mark; any other wording is drawn as written, neutral. */
 function shapeOf(status: string): Shape {
   const word = status.trim().toLowerCase();
-  if (word === "accepted" || word === "cleared") return "filled";
+  if (word === "accepted" || word === "cleared" || word === "passed") return "filled";
   if (word === "restricted") return "half";
   if (["blocked", "rejected", "refused", "fail", "failed"].includes(word)) return "slash";
   return "ring";
@@ -358,6 +347,34 @@ export function clearanceGap(entry: OutputEntry) {
   return value.kind === "gap" ? { line: status.line, reason: saidText(value) } : null;
 }
 
+/** One count: "Critical Issues: 1" plus its own parenthetical (one nested level). */
+const COUNT =
+  "(?:critical|material|minor|scope[- ]limit)(?:\\s+(?:issues?|gaps?))?\\s*:\\s*(?:\\d+|none|zero|one|two|three|four|five|six|seven|eight|nine|ten)(?:\\s*\\((?:[^()]|\\([^()]*\\))*\\))?";
+/** Counts joined by commas, bare or wholly wrapped in one bracket pair. */
+const COUNTS = `${COUNT}(?:\\s*,\\s*${COUNT})*`;
+
+/**
+ * A clause stating severity counts ("Critical Issues: 1.", "Material Issues: 1 (covenant);",
+ * "Critical Issues: 1, Material Issues: 2.", "(Critical Issues: 1 (blocking))"): module-written, never drawn (O-6).
+ * A clause ends at "." or ";" not followed by a digit, so "1.5x" and "1.2025" stay whole: a digit after the
+ * point cannot be told from a decimal, and an unread figure is kept rather than guessed. A bare clause also ends at the
+ * end of the text. A bracketed one ends there too, or before whitespace and a capital letter (case-sensitive despite the
+ * "i" flag), so "(Material: 2) remain open" and "(Material: 2), of which" run on into a sentence and are kept whole.
+ */
+const COUNT_CLAUSE = new RegExp(
+  `(?<=^|\\.\\s+|;\\s*)(?:\\(\\s*${COUNTS}\\s*\\)(?:\\s*[.;](?!\\d)|\\s*$|(?=\\s+([A-Z])))|${COUNTS}\\s*(?:[.;](?!\\d)|$))\\s*`,
+  "gi",
+);
+
+/** The module's words after its status with each count clause cut out by span; every other character as written. */
+export function withoutCounts(clauses: string) {
+  // The bracketed clause's lookahead captures the next letter: only a capital ends it ("i" ignores case).
+  const kept = clauses.replace(COUNT_CLAUSE, (clause, next?: string) =>
+    typeof next === "string" && !/[A-Z]/.test(next) ? clause : "",
+  );
+  return kept === clauses ? clauses : kept.trimEnd();
+}
+
 const DECISION = /^CLEARANCE DECISION:\s*([^.]+)\.\s*(.*)$/is;
 
 /** The module's one-sentence verdict ("CLEARANCE DECISION: Fail. Critical Issues: 1. …"), as written. */
@@ -368,7 +385,7 @@ function clearanceSentence(entry: OutputEntry): Clearance | null {
       const match = DECISION.exec(readParagraph(block.text).body.trim());
       const status = match?.[1] ? safeText(match[1].trim()) : null;
       if (!match || !status) continue;
-      const limit = safeText(match[2] ?? "");
+      const limit = safeText(withoutCounts(match[2] ?? ""));
       const next = blocks[at + 1];
       const after = next?.type === "text" ? safeText(readParagraph(next.text).body) : null;
       return {

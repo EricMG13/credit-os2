@@ -142,7 +142,9 @@ it("C3-012 keeps an earlier comparison-module address on Changes", async () => {
   const { snapshot } = fixture();
   reader(snapshot, "#modules/CP-8");
   await screen.findByRole("heading", { name: "Changes since the last run" });
-  expect(document.title).toBe("Changes — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Changes — Acme — Credit OS");
+  });
   expect(screen.queryByRole("heading", { name: "Committee decision" })).toBeNull();
 });
 
@@ -150,7 +152,9 @@ it("C1-014 C5-005 names the Evidence page and hides its ineffective source switc
   const { snapshot } = fixture();
   reader(snapshot, "#evidence/sources");
   await screen.findByRole("heading", { name: "Sources" });
-  expect(document.title).toBe("Evidence: Sources — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Evidence: Sources — Acme — Credit OS");
+  });
   expect(screen.queryByRole("switch")).toBeNull();
 });
 
@@ -236,7 +240,8 @@ it("C3-015 C3-027 J1-009 attributes the verified credit view to its exact Eviden
   // The call is the published line of the fundamental module, at display size, traced to it.
   expect(within(call).getByText("Cash covers interest.")).toHaveClass("lg:text-display");
   // Checked before the trace drawer opens over the page.
-  const nodes = screen.getAllByRole("link", { name: /^Committee decision/ });
+  // G-8: the Overview's module link is named "Open <module>" now.
+  const nodes = screen.getAllByRole("link", { name: /^Open Committee decision/ });
   expect(nodes.map((node) => node.getAttribute("href"))).toContain("#modules/CP-6");
   fireEvent.click(within(call).getByRole("button", { name: "Show sources for the bottom line" }));
   expect(await screen.findByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
@@ -364,7 +369,7 @@ it("J3-015 states the confidence score denominator without changing its value", 
   );
   const score = screen.getByRole("group", { name: "Confidence score" });
   expect(within(score).getByText("73.25")).toBeInTheDocument();
-  expect(within(score).getByText("/ 100")).toBeInTheDocument();
+  expect(score).not.toHaveTextContent("/ 100"); // G-9: the ring gauge draws no "/ 100"
   expect(within(score).getByText("Medium")).toBeInTheDocument();
 });
 

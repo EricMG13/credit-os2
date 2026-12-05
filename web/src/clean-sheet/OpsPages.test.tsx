@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe("LandingPage", () => {
-  it("renders live readiness counts, capability tiles, and sign-in/start CTAs", async () => {
+  it("renders live readiness counts, capability tiles, and a start CTA with no Sign in link", async () => {
     stubRoutes({
       "/connected/library": () =>
         Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
@@ -72,7 +72,8 @@ describe("LandingPage", () => {
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/start");
+    // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
     const readiness = screen.getByRole("region", { name: "Workspace readiness" });
     expect(await within(readiness).findByText("2")).toBeVisible();
     expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
@@ -89,7 +90,7 @@ describe("LandingPage", () => {
     stubRoutes({
       "/connected/library": () => Response.json({ error: "down" }, { status: 503 }),
     });
-    render(<LandingPage readOnly signIn={false} signal={false} />);
+    render(<LandingPage readOnly signal={false} />);
     expect(screen.getByText("Preview mode:")).toBeVisible();
     expect(await screen.findByText("Unavailable")).toBeVisible();
     expect(warn).toHaveBeenCalled();
@@ -281,6 +282,8 @@ describe("NotificationsBell screen notifications", () => {
 describe("AdminConsole", () => {
   it("renders authoritative pathway USD caps and configured models from /connected/context", async () => {
     stubRoutes({
+      "/auth/me": () =>
+        Response.json({ account: { id: 7, display_name: "Ada", profile_type: "admin" } }),
       "/connected/context": () =>
         Response.json({
           run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
@@ -297,7 +300,7 @@ describe("AdminConsole", () => {
         }),
     });
     render(<ConnectedApp path="/admin" mode="live" signIn signal />);
-    expect(screen.getByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
+    expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     const caps = screen.getByRole("region", { name: "Pathway spending caps" });
     expect(await within(caps).findByText("USD 20.00")).toBeVisible();
     expect(within(caps).getByText("USD 30.00")).toBeVisible();

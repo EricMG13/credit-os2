@@ -24,7 +24,7 @@ describe("Save is kept by story id", () => {
   it("keeps an unsave of a story the slice delivers saved, through the kind tabs", () => {
     show("/signal/main/feed/for-you");
     fireEvent.click(content().getByRole("button", { name: `Saved: ${HALVORSEN}` }));
-    fireEvent.click(screen.getByRole("tab", { name: "Regulators" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
     expect(content().queryByRole("button", { name: /^Saved?: Northgate/ })).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "All" }));
     expect(content().getByRole("button", { name: `Save: ${HALVORSEN}` })).toHaveAttribute(

@@ -665,7 +665,9 @@ it("draws the list only for two events, and still mounts the horizontal axis in 
   const region = screen.getByTestId("event-axis");
   expect(region).toHaveClass("w-full", "min-w-0", "overflow-x-auto");
   expect(region).toHaveAttribute("tabindex", "0");
-  expect(region.firstElementChild).toHaveClass("min-w-[720px]");
+  // C-S2-OI3 (controller key change): the lane plot follows the tile width
+  expect(region.firstElementChild).not.toHaveClass("min-w-[720px]");
+  expect(region.firstElementChild).toHaveStyle({ minWidth: "0px" });
   expect(
     within(screen.getByRole("list", { name: "Refinancing dates" })).getAllByRole("listitem"),
   ).toHaveLength(4);

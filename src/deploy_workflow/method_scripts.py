@@ -21,6 +21,7 @@ reason, so a script can never crash or block a run.
 
 import hashlib
 import json
+import logging
 import re
 import sys
 import threading
@@ -33,6 +34,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from deploy_workflow.prose_checks import ISO_4217
+
+_LOG = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = "docs/reuse/selected-methods/"
@@ -222,13 +225,24 @@ def _table_after(
 
 def _one_start_each(lines: list[str], starts: list[int]) -> list[int]:
     """A register's heading and its `<!-- table-id: ... -->` tag, with no table or other heading
-    between them, are one start (the heading's); a start after a table or a heading is another."""
+    between them, are one start (the heading's, whichever comes first, so the table is looked for
+    after it); a start after a table, a heading, or another start of the same kind is another."""
     kept: list[int] = []
+    paired = False
     for at in starts:
         between = lines[kept[-1] + 1 : at] if kept else []
-        if kept and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between):
+        if (
+            kept
+            and not paired
+            and bool(_HEADING.match(lines[kept[-1]])) != bool(_HEADING.match(lines[at]))
+            and not any(_HEADING.match(x) or x.lstrip().startswith("|") for x in between)
+        ):
+            if _HEADING.match(lines[at]):
+                kept[-1] = at
+            paired = True
             continue
         kept.append(at)
+        paired = False
     return kept
 
 
@@ -346,12 +360,36 @@ def figure(cell: str, tables: types.ModuleType, suffix: str = "") -> tuple[float
     return float(value), (len(digits) - decimal - 1 if decimal >= 0 else 0)
 
 
-def scale_of(cell: str) -> str | None:
-    """`m`, `bn`, `k` or `units` as a Scale cell (or the end of a currency-and-scale cell) states
-    it; None when it states none of them."""
-    words = re.findall(r"[a-z]+", _plain(cell).casefold().replace("us$", " "))
+_MONTHS = re.compile(r"(?<![\d.,])(?:1|3|6|9|12|15|18|24|36)\s?m(?![a-z])", re.IGNORECASE)
+_AMOUNT_LEAD = re.compile(r"\s*[(+\-−–]*\s*")  # what may stand between a currency and its figure
+_UNIT_END = re.compile(r"[,;]\s+$")
+
+
+def unscaled_periods(text: str, *, heading: bool = False) -> str:
+    """The casefolded text without the month counts (`12m`) that are periods, not millions. One
+    written against a currency (`EUR 12m`, `12m EUR`) is an amount. Any other is a period when the
+    text names a currency apart from it or ends a unit with a comma before it, and always in a
+    column ``heading``, which is never an amount; else it is the cell's amount (`LTM 12m`)."""
+    marks = [c.span() for c in _CODE.finditer(text) if not c[0].isalpha() or c[0] in ISO_4217]
+
+    def period(found: re.Match[str]) -> str:
+        start, end = found.span()
+        led = any(b <= start and _AMOUNT_LEAD.fullmatch(text[b:start]) for _, b in marks)
+        if led or any(a >= end and not text[end:a].strip() for a, _ in marks):
+            return found[0]
+        apart = heading or bool(marks) or _UNIT_END.search(text[:start]) is not None
+        return "|" if apart else found[0]
+
+    return _MONTHS.sub(period, text).casefold()
+
+
+def scale_of(cell: str, *, heading: bool = False) -> str | None:
+    """`m`, `bn`, `k` or `units` as a Scale cell (or the end of a currency-and-scale cell, or a
+    column ``heading``) states it; None when it states none of them. A period states no scale."""
+    text = unscaled_periods(_plain(cell), heading=heading)
+    words = re.findall(r"[a-z]+", text.replace("us$", " "))
     found = {_SCALES[w] for w in words if w in _SCALES}
-    glued = re.search(r"(?:[$€£]|\b[a-z]{3})(m|mn|bn|k)$", _plain(cell).casefold().replace(" ", ""))
+    glued = re.search(r"(?:[$€£]|\b[a-z]{3})(m|mn|bn|k)$", text.replace(" ", ""))
     found |= {_SCALES[glued[1]]} if glued else set()
     return found.pop() if len(found) == 1 else None
 
@@ -487,7 +525,7 @@ def money(cell: str, header: str, tables: types.ModuleType) -> Amount:
         return Amount(None, None, cell)
     text = _plain(cell)
     own = (currency_of(text), scale_of(text))
-    head = (currency_of(header), scale_of(header))
+    head = (currency_of(header), scale_of(header, heading=True))
     currency, scale = own[0] or head[0], own[1] or head[1]
     if currency is None or scale is None:
         raise _NotChecked(f"`{cell}` states no currency and scale, nor does its column")
@@ -785,9 +823,14 @@ class _Funding:
     unread: tuple[str, ...] = ()  # a committed facility's cells the liquidity needs and lacks
 
 
+def _no_figure(cell: str, tables: types.ModuleType) -> bool:
+    """A cell that states no figure: a stated gap, a null word or `—`."""
+    return blank(cell, tables) or said_none(cell) or _plain(cell) in NOT_APPLICABLE
+
+
 def _value(cell: str, tables: types.ModuleType, suffix: str = "") -> float | None:
     """A figure, or None for a cell that states none (never zero); raises `_NotChecked`."""
-    if blank(cell, tables) or _plain(cell) in NOT_APPLICABLE:
+    if _no_figure(cell, tables):
         return None
     read = figure(cell, tables, suffix)
     if isinstance(read, str):
@@ -888,7 +931,9 @@ def _read_funding(text: str, tables: types.ModuleType) -> _Funding:
     if isinstance(table, str) or isinstance(cols, str):
         raise _NotChecked(str(cols))
     rows = _funding_rows(table, cols["Line"])
-    money = [r for k, r in rows.items() if k != "horizon" and not blank(r[cols["Amount"]], tables)]
+    money = [
+        r for k, r in rows.items() if k != "horizon" and not _no_figure(r[cols["Amount"]], tables)
+    ]
     currency, scale = _money_unit(money, cols, f"`### {FUNDING_HEADING}`")
 
     def single(line: str, column: str, suffix: str = "") -> float | None:
@@ -1015,6 +1060,8 @@ CHECKS: dict[str, tuple[str, Check]] = {
     "CP-2D": (LIQUIDITY_BRIDGE, _cp2d),
     "CP-3C": (FUNDING_GAP, _cp3c),
 }
+# A module's check as it runs when its instructions carried the period columns pin (G-28).
+FY_PAIR_CHECKS: dict[str, Check] = {}
 # The instruction each checked module is sent before its method block (the launcher adds it).
 NOTES = {"CP-2D": CP2D_NOTE, "CP-3C": CP3C_NOTE}
 
@@ -1041,13 +1088,23 @@ def register(module: str, script: str, check: Check, note: str | None) -> None:
         NOTES[module] = note
 
 
-def run(module: str, text: str, upstream: Upstream | None = None) -> tuple[Outcome, ...]:
+def register_fy_pairs(module: str, check: Check) -> None:
+    """Add the check a module runs when its instructions carried the period columns pin."""
+    FY_PAIR_CHECKS[module] = check
+
+
+def run(
+    module: str, text: str, upstream: Upstream | None = None, *, fy_pairs: bool = False
+) -> tuple[Outcome, ...]:
     """Every check the module's own method scripts make on this handoff (``upstream``: the
     handoffs it was sent, by module id); none for a module without one. A script that cannot be
-    loaded or that fails is one "not checked" outcome, never a raise."""
+    loaded or that fails is one "not checked" outcome, never a raise. ``fy_pairs``: the module's
+    instructions carried the period columns pin (G-28); a module with no such check ignores it."""
     if module not in CHECKS:
         return ()
     path, check = CHECKS[module]
+    if fy_pairs:
+        check = FY_PAIR_CHECKS.get(module, check)
     return _guarded(module, path, lambda: check(text, _loaded(path), upstream or {}))
 
 
@@ -1065,7 +1122,10 @@ def _guarded(module: str, path: str, check: Callable[[], list[Outcome]]) -> tupl
     try:
         return tuple(check())
     except Exception as error:  # noqa: BLE001 - a script failure must never stop a run
-        cause = f"the check could not run: {type(error).__name__}: {error}"
+        _LOG.warning("%s: check %s could not run", module, path, exc_info=error)
+        # The reason is retained with the run: an OSError's own text holds the server's path.
+        said = "" if isinstance(error, OSError) else f": {error}"
+        cause = f"the check could not run: {type(error).__name__}{said}"
         return (Outcome(module, path, "all", "", "", "not checked", reason=cause),)
 
 
@@ -1092,10 +1152,14 @@ def issue(outcome: Outcome) -> str:
     )
 
 
-def issues(module: str, text: str, upstream: Upstream | None = None) -> tuple[str, ...]:
+def issues(
+    module: str, text: str, upstream: Upstream | None = None, *, fy_pairs: bool = False
+) -> tuple[str, ...]:
     """The acceptance issues: one per disagreement, contradiction or missing table; a figure not
     checked is no issue."""
-    return tuple(issue(o) for o in run(module, text, upstream) if o.status in SENT_BACK)
+    return tuple(
+        issue(o) for o in run(module, text, upstream, fy_pairs=fy_pairs) if o.status in SENT_BACK
+    )
 
 
 def shared_issues(module: str, text: str, pathway: str | None = None) -> tuple[str, ...]:
@@ -1134,13 +1198,15 @@ def record(
     raw: bytes,
     upstream: Mapping[str, bytes] | None = None,
     pathway: str | None = None,
+    *,
+    fy_pairs: bool = False,
 ) -> dict[str, Any] | None:
     """Every check's outcome for one response, for the run's files; None when no check applies to
-    the module (in ``pathway``)."""
+    the module (in ``pathway``). ``fy_pairs`` as in ``run``: the instructions carried the pin."""
     try:
         text = raw.decode("utf-8")
         outcomes = (
-            *run(module, text, upstream_texts(upstream or {})),
+            *run(module, text, upstream_texts(upstream or {}), fy_pairs=fy_pairs),
             *shared(module, text, pathway),
         )
     except UnicodeDecodeError:

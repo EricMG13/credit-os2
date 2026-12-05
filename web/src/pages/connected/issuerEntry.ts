@@ -41,6 +41,20 @@ export function issuerPassageBody(text: string) {
   );
 }
 
+/**
+ * The state word of a published report for Signal's Library card, matching Library's D146 and
+ * Coverage's S16 rules: only a verified publication whose scope is not unverified is Delivered.
+ */
+export function publicationState(
+  run: { publicationVerified?: boolean; assessmentScope?: string },
+  preview: boolean,
+) {
+  if (preview) return "Test preview";
+  return run.publicationVerified === true && run.assessmentScope !== "unverified"
+    ? "Delivered"
+    : "Unverified";
+}
+
 export function scopeLabel(run: LibraryRun) {
   if (run.publicationVerified === true) {
     if (run.assessmentScope === "standard") return "Standard pathway scope";

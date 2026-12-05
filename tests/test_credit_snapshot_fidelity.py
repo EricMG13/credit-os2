@@ -795,9 +795,10 @@ def _synthetic_bound_model(baseline, forecast, *, history=None):
 
 def test_synthetic_model_displays_exact_percentages_outside_excel_numeric_precision(full):
     """Synthetic Northbridge Holdings plc, 2026-03-31. Shift the written fraction two places."""
+    # D144 (E-DL-04): the model computes these; each is a number of 15 significant digits.
     expected = (
-        (2026, "0.1234567890123456789012345678", "12.34567890123456789012345678%"),
-        (2027, "-0.00001234567890123456789012", "-0.001234567890123456789012%"),
+        (2026, "0.1234567890123456789012345678", 0.123456789012346),
+        (2027, "-0.00001234567890123456789012", -0.0000123456789012346),
     )
     years = [
         {"year": year, "fcf_to_debt": {"amount": raw, "reason": None}} for year, raw, _ in expected
@@ -811,7 +812,7 @@ def test_synthetic_model_displays_exact_percentages_outside_excel_numeric_precis
         ]
         assert origin["Handoff text"] == raw and origin["Handoff sha256"] == pin
         cell = model[origin["Cell"]]
-        assert (cell.data_type, cell.value) == ("s", shown)
+        assert (cell.data_type, cell.value, cell.number_format) == ("n", shown, "0.00%")
 
 
 def test_synthetic_model_skips_absent_periods_and_traces_model_currency_to_exact_forecast(full):
@@ -1035,7 +1036,7 @@ def test_synthetic_retained_model_formats_the_declared_fraction_on_every_measure
     short = book["Model"][rows["FY2024"]["Cell"]]
     exact = book["Model"][rows["FY2025"]["Cell"]]
     assert (short.value, short.number_format) == (0.25, "0.00%")
-    assert (exact.value, exact.data_type) == ("12.34567890123456789012345678%", "s")
+    assert (exact.value, exact.data_type, exact.number_format) == (0.123456789012346, "n", "0.00%")
     assert rows["FY2025"]["Handoff text"] == fractions["FY2025"]
 
 

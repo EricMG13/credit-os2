@@ -125,12 +125,18 @@ class Span:
 Ref = At | Span
 _MARK = re.compile("⟦([0-9]+)⟧")
 _A1 = re.compile(r"([A-Z]+)([0-9]+)")
+NO_DEBT_UNIT = "Net debt reporting unit unavailable"
 _DEBT_UNIT_SOURCE = re.compile(r"[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+")
 _DEBT_RECONCILIATION_NOTE = (
     "Individual term-tranche carrying values are not allocated; their combined carrying value "
     "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument "
     "balances to total carrying-value debt without treating either net proceeds or commitments "
     "as debt."
+)
+_DEBT_FIXED_RATE_NOTE = (
+    "Fixed-rate notes have no scheduled principal payments before maturity; their annual "
+    "amortisation is therefore zero. The term facility is shown at aggregate carrying value "
+    "because tranche-level carrying values are not stated."
 )
 
 
@@ -162,6 +168,7 @@ class Plan:
     formulas: tuple[Formula, ...]
     dropdowns: tuple[Dropdown, ...]
     chips: tuple[tuple[str, str, str], ...]  # (sheet, block, column) coloured by the name shown
+    cash_unit: str | None = None  # the written money unit of the Key figures Liquidity figure
 
 
 FISCAL, YTD, LTM, PF = "fiscal", "ytd", "ltm", "pf"
@@ -192,6 +199,7 @@ class ModelView:
     operands: Mapping[At, At] = field(default_factory=dict)
     unit: At | None = None  # the Model's shared unit cell (its corner)
     suffixes: Mapping[tuple[str, str], str] = field(default_factory=dict)  # RC2b, by (section, row)
+    row_units: Mapping[tuple[str, str], str] = field(default_factory=dict)  # valid money units
 
     def target(self, section: str, row: str, period: Period) -> tuple[At, bool] | None:
         return self.cells.get((section, row, period.axis))
@@ -463,6 +471,80 @@ def _label(sheet: str, block: str, row: str, column: str, text: str) -> snap.Sna
 # --- The builder -------------------------------------------------------------------------------
 
 
+def principal_unit(doc: snap._Doc) -> str | None:
+    """T4.18 principal is as printed: only its own explicit money declaration sets its scale. The
+    declared unit as written; None when the register or its declaration states none."""
+    found = _debt_declaration(doc)
+    # The retained reconciliation describes carrying-value allocation without changing units.
+    if found is None or found[1] not in {"", _DEBT_RECONCILIATION_NOTE}:
+        return None
+    return _money_unit(r"All money columns below are (.+?)(?: at the annual end)?", found[0])
+
+
+def debt_heading_unit(doc: snap._Doc) -> str | None:
+    """The unit the T4.18 money headings carry: `principal_unit`, or the `All monetary entries in
+    this table are` wording when nothing follows it but a retained note known to change no unit
+    (any other sentence might). The wider wording heads columns only; % EV still reads
+    `principal_unit`."""
+    strict = principal_unit(doc)
+    found = _debt_declaration(doc)
+    kept = {"", _DEBT_RECONCILIATION_NOTE, _DEBT_FIXED_RATE_NOTE}
+    if strict is not None or found is None or found[1] not in kept:
+        return strict
+    return _money_unit(r"All monetary entries in this table are (.+)", found[0])
+
+
+def _money_unit(pattern: str, sentence: str) -> str | None:
+    match = re.fullmatch(pattern, sentence)
+    return match[1] if match and snap._money_unit_parts(match[1]) else None
+
+
+def debt_noted(doc: snap._Doc) -> bool:
+    """Whether T4.18 writes any prose besides its table and citation lines, read or not. True also
+    when that cannot be told."""
+    found = _debt_notes(doc, leads=True)
+    return found is None or bool(found[1])
+
+
+def _debt_declaration(doc: snap._Doc) -> tuple[str, str] | None:
+    """The first sentence and the rest of T4.18's one prose line above its table (`Lead:` and
+    citation lines aside); None when the register or such a line is not there."""
+    found = _debt_notes(doc, leads=False)
+    if found is None:
+        return None
+    start, notes = found
+    if len(notes) != 1 or notes[0][0] >= start:
+        return None
+    sentence, _, rest = notes[0][1].partition(".")
+    return sentence, rest.strip()
+
+
+def _debt_notes(doc: snap._Doc, *, leads: bool) -> tuple[int, list[tuple[int, str]]] | None:
+    """Where T4.18's table starts, and the section's (line, text) prose outside it other than
+    citation lines, with or without its `Lead:` lines; None when the register cannot be read."""
+    try:
+        table = doc.register("T4.18")
+        section = doc.prose(table.section)
+    except (snap._Absent, ValueError):
+        return None
+    if len(section) > 1000:
+        return None
+    # The validated table has a header and separator immediately before its first data row.
+    start, end = table.rows[0].line - 2, table.rows[-1].line
+    notes = []
+    for number, text in section if leads else without_lead_lines(section):
+        line = text.strip()
+        if not line or start <= number <= end:
+            continue
+        if line.startswith("Basis:") and all(
+            _DEBT_UNIT_SOURCE.fullmatch(ref.strip())
+            for ref in line.removeprefix("Basis:").split(";")
+        ):
+            continue
+        notes.append((number, line))
+    return start, notes
+
+
 @dataclass
 class _Builder:
     snapshot: snap.Snapshot
@@ -471,6 +553,7 @@ class _Builder:
     dropdowns: list[Dropdown] = field(default_factory=list)
     chips: list[tuple[str, str, str]] = field(default_factory=list)
     model: ModelView = field(default_factory=ModelView)
+    cash_unit: str | None = None
 
     def __post_init__(self) -> None:
         self.references = _references(self.snapshot, self.found)
@@ -1057,7 +1140,8 @@ class _Builder:
             self.analyst(At(INPUTS, EQUITY, "EV period", "Value")),
             self.analyst(At(INPUTS, EQUITY, "EV currency", "Value")),
         ]
-        extra.append(self._equity_unit(debt_units))
+        earned = [p for p in earnings_units if p not in debt and p not in unread]
+        extra.append(self._equity_unit(debt_units, earned))
         self.add(INPUTS, EQUITY, extra)
         if not labels:
             pass
@@ -1134,11 +1218,7 @@ class _Builder:
             return None
         [row] = rows
         written = row.cells[unit]
-        observed = [
-            cell
-            for cell in self._cells(SNAPSHOT, "Financials")
-            if (cell.row, cell.column, cell.kind) == (name, "Unit", snap.COPIED)
-        ]
+        observed = self._earnings_unit_cells()
         if len(observed) != 1 or not _matches_source(observed[0], table, row, written):
             return None
         return table, row, unit
@@ -1170,28 +1250,65 @@ class _Builder:
                 found[label] = basis
         return found
 
-    def _equity_unit(self, units: dict[str, snap.SnapshotCell]) -> snap.SnapshotCell:
+    def _equity_unit(
+        self, units: dict[str, snap.SnapshotCell], earned: Sequence[str]
+    ) -> snap.SnapshotCell:
+        """The selected period's net debt unit. In an `earned` period, one with verified EBITDA and
+        no net debt, Enterprise value can only be the multiple times EBITDA: unless an equity
+        value is entered, the cell names the unit EBITDA is written in."""
         at = At(INPUTS, EQUITY, "Equity input unit", "Value")
-        if not units:
-            return _gap(at, "Net debt reporting unit unavailable")
+        if not (units or earned):
+            return _gap(at, NO_DEBT_UNIT)
         d = _Draft()
         period = d(At(INPUTS, EQUITY, "EV period", "Value"))
-        selected = '"Select a net debt period"'
-        for label, source in reversed(units.items()):
-            there = self.model.operands.get(
-                _at(source), _at(source)
-            )  # the shared unit: the Model's
-            selected = f"IF({period}={_literal(label)},{d(there)},{selected})"
+        selected = '"Select a net debt period"' if units else '"Select an EBITDA period"'
+        shown = {
+            label: self.model.operands.get(_at(source), _at(source))
+            for label, source in units.items()
+        }
+        for label, source in reversed([*shown.items(), *((p, None) for p in earned)]):
+            value = d(source) if source is not None else self._earnings_unit_text(d)
+            selected = f"IF({period}={_literal(label)},{value},{selected})"
         return self.formula(at, d, f"={selected}")
 
+    def _earnings_unit_text(self, d: _Draft) -> str:
+        equity = d(At(INPUTS, EQUITY, "Equity value", "Value"))
+        [written] = self._earnings_unit_cells()  # one: `_reported_earnings` verified it
+        there = self.model.operands.get(_at(written))
+        if there is None and self.model.periods:
+            there = At(INPUTS, EQUITY, "EBITDA (Reported) reporting unit", "Value")
+            self.add(
+                INPUTS,
+                EQUITY,
+                [
+                    replace(
+                        written,
+                        sheet=INPUTS,
+                        block=EQUITY,
+                        row=there.row,
+                        column=there.column,
+                    )
+                ],
+            )
+        named = f'"EBITDA (Reported) unit: "&{d(there or _at(written))}'
+        return f"IF(ISNUMBER({equity}),{_literal(NO_DEBT_UNIT)},{named})"
+
+    def _earnings_unit_cells(self) -> list[snap.SnapshotCell]:
+        return [
+            cell
+            for cell in self._cells(SNAPSHOT, "Financials")
+            if (cell.row, cell.column, cell.kind) == ("EBITDA (Reported)", "Unit", snap.COPIED)
+        ]
+
     def _period_units(
-        self, doc: snap._Doc, amounts: Mapping[str, snap.SnapshotCell]
+        self, doc: snap._Doc, amounts: Mapping[str, snap.SnapshotCell], measure: str = "Net debt"
     ) -> dict[str, snap.SnapshotCell]:
-        """Verify unique and exact CP-1 source rows for the displayed Net debt amounts."""
+        """Verify unique and exact CP-1 source rows for the displayed Net debt data amounts of
+        `measure`."""
         try:
             table = doc.heading_table("Net debt data")
-            period, net, unit = (
-                snap._unique_index(table, h) for h in ("Period", "Net debt", "Reporting unit")
+            period, amount, unit = (
+                snap._unique_index(table, h) for h in ("Period", measure, "Reporting unit")
             )
         except ValueError:
             return {}
@@ -1203,7 +1320,7 @@ class _Builder:
         for row in table.rows:
             column = row.cells[period]
             if counts[column] != 1 or not _matches_source(
-                amounts.get(column), table, row, row.cells[net]
+                amounts.get(column), table, row, row.cells[amount]
             ):
                 continue
             label = column + " net debt reporting unit"
@@ -1211,38 +1328,9 @@ class _Builder:
         return found
 
     def _principal_basis(self) -> tuple[str, str] | None:
-        """T4.18 principal is as printed: only its own explicit money declaration sets its scale."""
         doc = self._pinned_cp1()
-        if doc is None:
-            return None
-        try:
-            table = doc.register("T4.18")
-            section = doc.prose(table.section)
-        except ValueError:
-            return None
-        if len(section) > 1000:
-            return None
-        # The validated table has a header and separator immediately before its first data row.
-        start, end = table.rows[0].line - 2, table.rows[-1].line
-        notes = []
-        for number, text in without_lead_lines(section):
-            line = text.strip()
-            if not line or start <= number <= end:
-                continue
-            if line.startswith("Basis:") and all(
-                _DEBT_UNIT_SOURCE.fullmatch(ref.strip())
-                for ref in line.removeprefix("Basis:").split(";")
-            ):
-                continue
-            notes.append((number, line))
-        if len(notes) != 1 or notes[0][0] >= start:
-            return None
-        sentence, _, rest = notes[0][1].partition(".")
-        # The retained reconciliation describes carrying-value allocation without changing units.
-        if rest.strip() not in {"", _DEBT_RECONCILIATION_NOTE}:
-            return None
-        match = re.fullmatch(r"All money columns below are (.+?)(?: at the annual end)?", sentence)
-        return snap._money_unit_parts(match[1]) if match else None
+        unit = None if doc is None else principal_unit(doc)
+        return None if unit is None else snap._money_unit_parts(unit)
 
     def _pinned_cp1(self) -> snap._Doc | None:
         raw = self.snapshot.model_handoffs.get("CP-1")
@@ -1448,6 +1536,10 @@ class _Builder:
         found = None if period is None else self.model.target("Balance sheet", "Liquidity", period)
         shown = "Liquidity" if found is not None and found[1] else "Cash"
         label = "Liquidity (cash and undrawn revolver)" if shown == "Liquidity" else "Cash only"
+        if period is not None:
+            target = self.model.target("Balance sheet", shown, period)
+            if target is not None and target[1]:
+                self.cash_unit = self.model.row_units.get(("Balance sheet", shown))
         return [
             *self._tile_mirror("Net leverage", "Credit metrics", "Net leverage", "{p}"),
             *self._tile_mirror("Interest cover", "Credit metrics", "Interest cover", "{p}"),
@@ -1505,7 +1597,13 @@ def extend(
     build.issuer_peers()
     build.key_figures()
     build.fixed_lists()
-    return Plan(build.found, tuple(build.formulas), tuple(build.dropdowns), tuple(build.chips))
+    return Plan(
+        build.found,
+        tuple(build.formulas),
+        tuple(build.dropdowns),
+        tuple(build.chips),
+        build.cash_unit,
+    )
 
 
 __all__ = ["Plan", "extend", "resolve"]

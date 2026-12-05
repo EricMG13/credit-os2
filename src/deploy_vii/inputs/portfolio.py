@@ -13,6 +13,7 @@ sees exactly the stored lexemes `prepare` freezes. Numbers are `Decimal`s parsed
 lexeme and compared exactly (`EXACT`), never floats.
 """
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -36,11 +37,21 @@ from deploy_vii.inputs.rv_quotes import (
     cell_letters,
     echo,
     iso_date,
+    refusal_clause,
     sheet_cells,
+    typed_cell_problem,
 )
-from deploy_vii.preparation import MAX_BYTES, SourceRequest, prepare_source
+from deploy_vii.preparation import (
+    MAX_BYTES,
+    PREPARE_FAILED,
+    UNREADABLE_XLSX,
+    SourceRequest,
+    prepare_source,
+)
 
 __all__ = ["MEDIA_TYPE", "Issue"]
+
+_LOG = logging.getLogger(__name__)
 
 TEMPLATE = "docs/templates/portfolio.template.xlsx"
 README_SHEET = "README"
@@ -202,8 +213,6 @@ RULE_FIX: Mapping[str, str] = {
     "percent": "format the cell as General and enter 2.5 for 2.5 % NAV",
     "negative": "enter the share of NAV as a number of at least 0; a short position is not a share",
     "hidden": "unhide the sheet, row or column, or delete it: hidden cells are not read as data",
-    "error_cell": "enter the real value in place of the error, or leave an optional cell empty",
-    "boolean_cell": "enter text or a plain number, not TRUE or FALSE",
 }
 REQUIRED_FIELDS: Mapping[tuple[str, str], str] = {
     ("Strategy", "fund_name"): (
@@ -673,20 +682,16 @@ def validate_portfolio_bytes(
     request = SourceRequest(source_id="portfolio", path=file, media_type=MEDIA_TYPE)
     try:
         source = prepare_source(request, raw)
-    except DAMAGED as error:
-        # As in `rv_quotes`: CPython's zipfile raises these for a corrupt deflate stream, a
-        # truncated member and a ZipCrypto-encrypted member, and `prepare_source` does not
-        # catch them, so `prepare` would stop on the same file. Reported, never swallowed.
-        kind = type(error).__name__
-        kind = kind if type(error).__module__ == "builtins" else f"{type(error).__module__}.{kind}"
-        problem = (
-            "prepare cannot read this file as an OOXML workbook: damaged ZIP member "
-            f"({kind}: {error})"
-        )
+    except DAMAGED:
+        # As in `rv_quotes`: `prepare_source` catches the zipfile errors itself (see `read`);
+        # what escapes it (`OSError` from a damaged BZIP2 member) is reported here, never
+        # swallowed: the exception goes to the log, the analyst gets a fixed sentence.
+        _LOG.warning("portfolio workbook %s: damaged ZIP member", file, exc_info=True)
+        problem = f"prepare cannot read this file as an OOXML workbook: {UNREADABLE_XLSX}"
         findings = Findings(file)
         findings.add(WORKBOOK_SHEET, "A1", problem, RULE_FIX["damaged"])
         return report(0, findings.issues)
-    return read(file, source, run_date)[0]
+    return read(file, source, run_date, raw)[0]
 
 
 def portfolio_facts(source: Source) -> PortfolioFacts:
@@ -704,12 +709,19 @@ def portfolio_facts(source: Source) -> PortfolioFacts:
 
 
 def read(
-    file: str, source: Source, run_date: date | None = None
+    file: str, source: Source, run_date: date | None = None, raw: bytes | None = None
 ) -> tuple[PortfolioReport, PortfolioFacts | None]:
     findings = Findings(file)
     if source.status != "ready" or source.extraction_status == "blocked" or not source.coverage:
         # `prepare_source` failed to extract: the same refusal `prepare` would freeze.
-        problem = f"prepare cannot read this file as an OOXML workbook: {source.limitation}"
+        reason = source.limitation
+        if reason is not None and reason.startswith(PREPARE_FAILED):
+            # `prepare_source`'s own text names the exception class and its message (a member
+            # name, a path): the log keeps it, the analyst gets a fixed sentence.
+            _LOG.warning("portfolio workbook %s: %s", file, reason)
+            typed = reason.startswith(f"{PREPARE_FAILED}ValueError)")
+            reason = (refusal_clause(raw) if typed and raw is not None else None) or UNREADABLE_XLSX
+        problem = f"prepare cannot read this file as an OOXML workbook: {reason}"
         findings.add(WORKBOOK_SHEET, "A1", problem, RULE_FIX["workbook"])
         return report(0, findings.issues), None
     names = []
@@ -859,15 +871,8 @@ def parse_row(
             findings.add(sheet.name, cell, message, RULE_FIX["formula"])
             row.flagged.add(column.name)
             continue
-        if span is not None and span.data_type in ("e", "b"):
-            # An Excel error (`t="e"`, e.g. #N/A) or a TRUE/FALSE cell (`t="b"`, stored 1 or
-            # 0) is not a value in any column.
-            if span.data_type == "e":
-                message = f"{column.name} holds the Excel error '{echo(value)}'"
-                findings.add(sheet.name, cell, message, RULE_FIX["error_cell"])
-            else:
-                message = f"{column.name} holds a TRUE/FALSE cell"
-                findings.add(sheet.name, cell, message, RULE_FIX["boolean_cell"])
+        if span is not None and (typed := typed_cell_problem(column.name, span)) is not None:
+            findings.add(sheet.name, cell, *typed)
             row.flagged.add(column.name)
             continue
         if not value:

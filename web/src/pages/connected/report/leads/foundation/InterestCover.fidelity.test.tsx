@@ -5,7 +5,6 @@ import { entry, section, table } from "../../overview/rows.fixture";
 import { leadProps } from "../fixtures/load";
 import { interestCover } from "./foundationData";
 import { InterestCoverTile } from "./InterestCover";
-import { PeriodsTile } from "./Periods";
 import { periodStrip } from "./periodsData";
 
 afterEach(cleanup);
@@ -71,12 +70,7 @@ it("recognizes the three cover figures, including explicitly suffixed multiples"
     ["FY2024", "3.2", "x", "Reported EBITDA"],
     ["FY2025", "3.3x", "x", "Reported EBITDA"],
   ]);
-  render(
-    <>
-      <InterestCoverTile lead={leadProps(input)} />
-      <PeriodsTile lead={leadProps(input)} />
-    </>,
-  );
+  render(<InterestCoverTile lead={leadProps(input)} />); // G-18: no Periods card
   const cover = screen.getByRole("region", { name: "Interest cover" });
   expect(
     [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
@@ -90,26 +84,6 @@ it("recognizes the three cover figures, including explicitly suffixed multiples"
   expect(cys[1]).toBeGreaterThan(cys[2] ?? Infinity);
   for (const text of cover.querySelectorAll("svg text"))
     expect(Number(text.getAttribute("font-size") ?? 12)).toBeGreaterThanOrEqual(12);
-  const tile = screen.getByRole("region", { name: "Periods" });
-  expect(within(tile).getByText("Figures show FY2023, FY2024 and FY2025.")).toBeVisible();
-  fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
-  expect(
-    within(within(tile).getByRole("table")).getByRole("row", {
-      name: "Interest cover Stated Stated Stated",
-    }),
-  ).toBeVisible();
-});
-
-it("does not label a pair compared when only one period has a stated cover number", () => {
-  const input = handoff([
-    ["FY2024", "3.2", "x", "Reported EBITDA"],
-    ["FY2025", "Not supplied: cash interest absent", "x", "Reported EBITDA"],
-  ]);
-  render(<PeriodsTile lead={leadProps(input)} />);
-  const tile = screen.getByRole("region", { name: "Periods" });
-  expect(tile.querySelector("[data-comparison]")).toBeNull();
-  expect(within(tile).getByText("Figures show FY2024.")).toBeVisible();
-  expect(tile).toHaveTextContent("Not supplied: cash interest absent");
 });
 
 it.each([
@@ -129,18 +103,25 @@ it.each([
     ).toEqual(["3x", "5x"]);
     expect(interestCover(input)?.change?.text ?? null).toBe(compared ? "2" : null);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x, up, better" : null,
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
+    // G-7, C-S3-5: the badge's name carries direction and tone.
+    expect(
+      tile.querySelector('[data-part="change"] [role=img]')?.getAttribute("aria-label") ?? null,
+    ).toBe(compared ? "rose 2x, better" : null);
+    expect(
+      tile.querySelector('[data-part="change"] [role=img]')?.getAttribute("data-tone") ?? null,
+    ).toBe(compared ? "better" : null);
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
     expect(within(tile).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
 
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     const coverTable = within(tile).getByRole("table");
     expect(
-      within(coverTable).getByRole("row", { name: "FY2024 3 Detail is in Evidence." }),
+      within(coverTable).getByRole("row", { name: "FY24 3 Detail is in Evidence." }),
     ).toBeVisible();
     expect(
-      within(coverTable).getByRole("row", { name: "FY2025 5 Detail is in Evidence." }),
+      within(coverTable).getByRole("row", { name: "FY25 5 Detail is in Evidence." }),
     ).toBeVisible();
     expect(tile).not.toHaveTextContent("per the annual report");
   },
@@ -204,29 +185,21 @@ it.each([
       [earlierPeriod, "3", "x", prior],
       [laterPeriod, "5", "x", latest],
     ]);
-    render(
-      <>
-        <InterestCoverTile lead={leadProps(input)} />
-        <PeriodsTile lead={leadProps(input)} />
-      </>,
-    );
+    render(<InterestCoverTile lead={leadProps(input)} />); // G-18: no Periods card
     const cover = screen.getByRole("region", { name: "Interest cover" });
     expect(
       [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
     ).toEqual(["3x", "5x"]);
     expect(cover.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x, up, better" : null,
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
     expect(cover.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
-    const periods = screen.getByRole("region", { name: "Periods" });
-    expect(Boolean(periods.querySelector("[data-comparison]"))).toBe(compared);
-    expect(within(periods).getByText("Figures show FY2024 and FY2025.")).toBeVisible();
     expect(within(cover).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
 
     fireEvent.click(within(cover).getByRole("button", { name: /Table view/ }));
     const coverTable = within(cover).getByRole("table");
-    const priorLabel = compared ? "FY2024" : earlierPeriod;
-    const latestLabel = compared ? "FY2025" : laterPeriod;
+    const priorLabel = compared ? "FY24" : earlierPeriod;
+    const latestLabel = compared ? "FY25" : laterPeriod;
     expect(
       within(coverTable).getByRole("row", { name: `${priorLabel} 3 ${shownPrior}` }),
     ).toBeVisible();

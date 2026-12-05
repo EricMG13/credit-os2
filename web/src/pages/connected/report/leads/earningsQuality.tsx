@@ -15,7 +15,8 @@ import {
   type Bridge,
   type Side,
 } from "./earningsQualityData";
-import { FigureTile, GapTile, LeadFrame } from "./kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "./parts";
+import { LeadFrame } from "./kit/LeadFrame";
 import {
   Dumbbell,
   Measured,
@@ -145,7 +146,7 @@ function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Bridge }) {
     ...bridge.excluded.map((step) => ({ step, treatment: step.treatment })),
   ].sort((first, second) => first.step.line - second.step.line);
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={7}
       label="Earnings quality"
@@ -219,7 +220,7 @@ function BridgeTile({ props, bridge }: { props: LeadProps; bridge: Bridge }) {
           />
         )}
       </Measured>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -231,13 +232,13 @@ function LeverageTile({ props }: { props: LeadProps }) {
   const leverage = readLeverage(props.entry);
   if (leverage.state === "gap")
     return (
-      <GapTile span={5} label="Restated leverage" kicker="Restated leverage">
+      <CardGapTile span={5} label="Restated leverage" kicker="Restated leverage">
         {leverage.reason}
-      </GapTile>
+      </CardGapTile>
     );
   const others = leverage.others ?? [];
   return (
-    <FigureTile
+    <CardFigureTile
       props={props}
       span={5}
       label="Restated leverage"
@@ -305,7 +306,7 @@ function LeverageTile({ props }: { props: LeadProps }) {
           </>
         )}
       </Measured>
-    </FigureTile>
+    </CardFigureTile>
   );
 }
 
@@ -317,14 +318,14 @@ function Content(props: LeadProps) {
       {bridge.state === "ready" ? (
         <BridgeTile props={props} bridge={bridge} />
       ) : (
-        <GapTile span={7} label="Earnings quality" kicker="Earnings quality">
+        <CardGapTile span={7} label="Earnings quality" kicker="Earnings quality">
           {bridge.reason}
           {bridge.stated.length > 0 &&
             ` Stated steps: ${bridge.stated.map((step) => `${step.label} ${statedUnit(step.text)}`).join("; ")}`.replace(
               /\.*$/,
               ".",
             )}
-        </GapTile>
+        </CardGapTile>
       )}
       <LeverageTile props={props} />
       {/* Every other chart the module publishes is listed as stated. */}
@@ -516,6 +517,7 @@ function addBackSlot(lead: LeadProps) {
 const qualitySlots: readonly ModuleSlot[] = [
   {
     id: "leverage-ladder",
+    size: "chart",
     title: "Leverage ladder",
     label: "Leverage ladder",
     read: (lead) => {
@@ -528,7 +530,13 @@ const qualitySlots: readonly ModuleSlot[] = [
         : null;
     },
   },
-  { id: "add-backs", title: "Add-backs by support", label: "Add-backs", read: addBackSlot },
+  {
+    id: "add-backs",
+    size: "table",
+    title: "Add-backs by support",
+    label: "Add-backs",
+    read: addBackSlot,
+  },
 ];
 
 EarningsQualityLead.slots = qualitySlots;

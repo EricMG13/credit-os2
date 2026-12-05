@@ -16,7 +16,9 @@ import {
   EVIDENCE_AMOUNT,
   EVIDENCE_REASON,
 } from "../visuals/drawnQualifications";
-import { amount, record, word } from "../visuals/visualData";
+import { amount, items, record, word } from "../visuals/visualData";
+import type { PeriodKind } from "@/components/kit/PeriodChips";
+import { periodKinds } from "@/utils/periodKinds";
 import {
   blocked,
   containsReference,
@@ -278,6 +280,54 @@ export function caseYears(model: unknown, group: string | undefined) {
   return { first: sorted[0], last: sorted.at(-1) };
 }
 
+/**
+ * The labels of the model's forecast columns, once each, for the page's period kinds. Only the
+ * main grid is read: every kind offered is then a kind the main grid holds, so restricting to it
+ * never empties the main grid.
+ */
+export function modelPeriods(model: unknown): { label: string }[] {
+  const grid = gridOf(record(record(model).cashflow));
+  const labels = (grid?.columns ?? [])
+    .filter((column) => isForecastPeriod(column.label))
+    .map(({ label }) => label);
+  return [...new Set(labels)].map((label) => ({ label }));
+}
+
+/**
+ * The model with only the columns of one period kind (G-28), in its main, `other` and written
+ * grids: a column goes with its cell in every row. A column of a kind no chip offers (a history
+ * column such as an LTM) stays under every chip, as does a column no kind reads. A grid `gridOf`
+ * rejects (a row not as wide as its columns, an empty cell, a column without label or group) is
+ * returned as it is, still unreadable. Nothing is computed.
+ */
+export function modelOfKind<T>(model: T, kind: PeriodKind): T {
+  const offered = periodKinds(modelPeriods(model));
+  const restrict = (raw: Record<string, unknown>) => {
+    const columns = items(raw.columns);
+    const rows = items(raw.rows);
+    if (gridOf(raw) === null) return raw;
+    const keep = columns.map((column) => {
+      const [own] = periodKinds([{ label: word(record(column).label) }]);
+      return own === undefined || own === kind || !offered.includes(own);
+    });
+    const only = (list: unknown[]) => list.filter((_, at) => keep[at]);
+    return {
+      ...raw,
+      columns: only(columns),
+      rows: rows.map((row) => ({
+        ...record(row),
+        cells: only(items(record(row).cells)),
+      })),
+    };
+  };
+  const source = record(model);
+  const cashflow = record(source.cashflow);
+  const other = cashflow.other === undefined ? {} : { other: restrict(record(cashflow.other)) };
+  const written =
+    cashflow.written === undefined ? {} : { written: restrict(record(cashflow.written)) };
+  return { ...source, cashflow: { ...restrict(cashflow), ...other, ...written } } as T;
+}
+
 /** The model's cases from its forecast columns, named once, base first. */
 export function modelCases(model: unknown) {
   const names = forecastCaseNames(record(record(model).cashflow));
@@ -309,7 +359,7 @@ function unpublishedYears(cells: MeasureCell[]) {
   const last = Math.max(...years);
   return Array.from({ length: last - first + 1 }, (_, at) => first + at)
     .filter((year) => !years.includes(year))
-    .map((year) => `FY${String(year)}E`);
+    .map((year) => periodLabel(String(year), { kind: "forecast-year" }));
 }
 
 /**

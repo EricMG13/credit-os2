@@ -38,7 +38,6 @@ import {
   NO_ADJUSTMENT,
   netDebtView,
   segmentView,
-  showPeriodsTile,
   statedPeriods,
   type PeriodCell,
 } from "./foundationData";
@@ -565,7 +564,7 @@ describe("cashLadder: the handoff's own levels and deductions, as written", () =
     const ladder = cashLadder(threePeriodCp1());
     expect(ladder?.periods.map((p) => p.label)).toEqual(["FY2022", "FY2023", "FY2024"]);
     expect(ladder?.steps.map((s) => shown(s.values[0]?.cell))).toEqual(
-      Array(10).fill("gap: outside the comparison scope"),
+      ["2646", ...Array<string>(9).fill("gap: outside the comparison scope")], // G-29, C-S7-9
     );
     expect(shown(ladder?.steps[0]?.values[2]?.cell)).toBe("4173");
   });
@@ -1193,17 +1192,6 @@ describe("debtStack: the facilities in the module's ranking order, as written", 
   });
 });
 
-describe("showPeriodsTile", () => {
-  it("is false for two annual periods or one, true for three, another kind or a period gap", () => {
-    expect(showPeriodsTile(accepted)).toBe(false);
-    expect(showPeriodsTile(relative)).toBe(false);
-    expect(showPeriodsTile(distressed)).toBe(false);
-    expect(showPeriodsTile(threePeriodCp1())).toBe(true);
-    expect(showPeriodsTile(ltmCp1())).toBe(true);
-    expect(showPeriodsTile(addRow(accepted, COVER, ["FY2024", "3.3", "x", "-"]))).toBe(true);
-  });
-});
-
 // ------------------------------------------------------------------------------------------------
 
 type View = NonNullable<ReturnType<typeof segmentView>>;
@@ -1469,7 +1457,6 @@ describe("a pro forma period beside the reported ones: placed after them, never 
       { from: "FY2023", to: "FY2024" },
       [],
     ]);
-    expect(showPeriodsTile(leverage)).toBe(true);
   });
   it("a gap reason ends with one full stop", () => {
     expect(figureGap(withRows(accepted, "Chart data: leverage", []), "earnings")).toBeNull();

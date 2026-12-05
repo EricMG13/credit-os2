@@ -3,19 +3,27 @@
 //
 // Usage:
 //   node docs/design/preview/check-render.cjs --out <dir> [--stress] [--fixture <file.cjs>]
-//        [--widths 1440,1280,1024,768,390] "<path-and-hash>" ["<path-and-hash>" ...]
+//        [--widths 1440,1280,1024,768,390] [--theme light|dark|dim] "<path-and-hash>" ...
 // Example:
 //   node docs/design/preview/check-render.cjs --out ~/shots --stress "/report/<run>#overview"
 //
 // --stress    triples every one-line prose string in the /connected/* JSON the page loads, so
 //             text wraps the way a real handoff's does. Layout only: never judge content on it.
 // --fixture   a module exporting (url, json) => json, applied to the same responses, for cases
-//             the synthetic run does not have (many events, long names, a blocked module).
+//             the synthetic run does not have (many events, long names, a blocked module). The
+//             function may carry a `status` property, (url, status) => number, that sets the
+//             status of each fulfilled response (e.g. 200 for a designed 404 that would log a
+//             console error).
+// --theme     stores that choice under credit-os:theme before every page loads, prints the measured
+//             <html data-theme> as theme=<value> for each page and width, fails when it differs,
+//             and puts the theme in the PNG file names. Any other value prints usage, exits 2.
 // Writes one full-page PNG per page and width, prints the failures, exits 1 if there are any.
 // It finds what a look would find; it does not replace looking at the PNGs.
-const { chromium } = require("playwright");
-const fs = require("node:fs");
 const path = require("node:path");
+// The browser comes from test-browser.cjs: installed Chrome, then Playwright's bundled
+// Chromium, then the executable named by CHROMIUM_PATH or CHROME_PATH.
+const { launchBrowser } = require("./test-browser.cjs");
+const fs = require("node:fs");
 
 const ORIGIN = process.env.PREVIEW_ORIGIN || "http://127.0.0.1:8765";
 
@@ -33,11 +41,15 @@ function options(argv) {
     else if (arg === "--widths")
       found.widths = argv[(i += 1)].split(",").map(Number);
     else if (arg === "--stress") found.stress = true;
+    else if (arg === "--theme") found.theme = argv[(i += 1)] ?? "";
     else found.pages.push(arg);
   }
-  if (!found.out || found.pages.length === 0) {
+  const badTheme =
+    found.theme !== undefined &&
+    !["light", "dark", "dim"].includes(found.theme);
+  if (!found.out || found.pages.length === 0 || badTheme) {
     console.error(
-      "usage: check-render.cjs --out <dir> [--stress] [--fixture f.cjs] <path> ...",
+      "usage: check-render.cjs --out <dir> [--stress] [--fixture f.cjs] [--theme light|dark|dim] <path> ...",
     );
     process.exit(2);
   }
@@ -72,6 +84,13 @@ async function intercept(page, { stress, fixture }) {
     let json = await response.json();
     if (fixture) json = fixture(route.request().url(), json);
     if (stress) json = stressed(json);
+    if (fixture && typeof fixture.status === "function") {
+      return route.fulfill({
+        response,
+        json,
+        status: fixture.status(route.request().url(), response.status()),
+      });
+    }
     return route.fulfill({ response, json });
   });
 }
@@ -143,6 +162,13 @@ function measure(minTarget) {
     "a[href], button, summary, select, [role=button], input:not([type=hidden], [type=checkbox], [type=radio])";
   for (const el of document.querySelectorAll(controls)) {
     if (!shown(el) || el.closest("p, li > span, td > span") !== null) continue;
+    // react-aria's HiddenSelect (web/node_modules/react-aria/dist/private/select/HiddenSelect.mjs)
+    // renders a native <select> in an aria-hidden container clipped to 1 px with its select at
+    // tabIndex -1: neither a pointer nor a keyboard target. The condition below does not test the
+    // clip, only aria-hidden AND tabIndex < 0, so a visible, clickable aria-hidden tabIndex -1
+    // control would also be skipped (rare).
+    if (el.closest('[aria-hidden="true"]') !== null && el.tabIndex < 0)
+      continue;
     // A control a pointer cannot reach is no touch target (target size is about pointers).
     if (getComputedStyle(el).pointerEvents === "none") continue;
     // A control inside a sideways-scrolled box is hit-tested where a reader scrolls it to: in
@@ -173,8 +199,10 @@ function measure(minTarget) {
       continue;
     let size = Number.parseFloat(getComputedStyle(el).fontSize);
     const svg = el.closest("svg");
-    if (svg && el instanceof SVGGraphicsElement)
-      size *= el.getScreenCTM()?.a ?? 1;
+    if (svg && el instanceof SVGGraphicsElement) {
+      const m = el.getScreenCTM();
+      if (m) size *= Math.hypot(m.a, m.b);
+    }
     if (size < 11.5) small.add(`text at ${size.toFixed(1)}px: ${name(el)}`);
   }
   failures.push(...small);
@@ -208,6 +236,12 @@ async function check(browser, target, width, found) {
   const context = await browser.newContext({
     viewport: { width, height: 900 },
   });
+  if (found.theme) {
+    await context.addInitScript(
+      (value) => window.localStorage.setItem("credit-os:theme", value),
+      found.theme,
+    );
+  }
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) =>
@@ -240,7 +274,17 @@ async function check(browser, target, width, found) {
     height = next;
   }
   // The screenshot comes first: the measure scrolls sideways-scrolled boxes to each control.
-  const file = `${target.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-${width}.png`;
+  const stem = target.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
+  const file = `${stem}-${width}${found.theme ? `-${found.theme}` : ""}.png`;
+  let theme;
+  if (found.theme) {
+    theme = await page.evaluate(
+      () => document.documentElement.dataset.theme ?? "none",
+    );
+    if (theme !== found.theme) {
+      failures.push(`wrong theme: measured ${theme}, asked for ${found.theme}`);
+    }
+  }
   await page.screenshot({ path: path.join(found.out, file) });
   // A phone is narrower than 480px, as the pages' `max-[480px]` styles are.
   const seen = await page.evaluate(measure, width < 480 ? 44 : 32);
@@ -255,20 +299,20 @@ async function check(browser, target, width, found) {
       failures.push(`${kind}: ${list.length - 6} more of this kind`);
   }
   await context.close();
-  return { target, width, height, file, failures };
+  return { target, width, height, file, failures, theme };
 }
 
-(async () => {
+async function main() {
   const found = options(process.argv.slice(2));
   fs.mkdirSync(found.out, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await launchBrowser();
   let failed = 0;
   for (const target of found.pages) {
     for (const width of found.widths) {
       const result = await check(browser, target, width, found);
       failed += result.failures.length;
       console.log(
-        `${result.failures.length ? "FAIL" : "ok  "} ${target} @${width} (${result.height}px) ${result.file}`,
+        `${result.failures.length ? "FAIL" : "ok  "} ${target} @${width} (${result.height}px) ${result.file}${result.theme ? ` theme=${result.theme}` : ""}`,
       );
       const counts = new Map();
       for (const failure of result.failures)
@@ -280,4 +324,8 @@ async function check(browser, target, width, found) {
   await browser.close();
   console.log(failed ? `${failed} failures` : "no failures");
   process.exit(failed ? 1 : 0);
-})();
+}
+
+if (require.main === module) main();
+
+module.exports = { measure };

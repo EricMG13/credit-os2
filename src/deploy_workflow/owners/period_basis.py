@@ -9,6 +9,7 @@ context the answer is ``DEFAULT_BASIS`` (the 2025 literals the owners carried be
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -34,6 +35,14 @@ _MONTHS = (
 )
 _BASE = re.compile(r"(fy|q4)-(\d{4})")
 _PERIOD_FIELDS = ("start_date", "end_date")
+
+
+def add_months(start: date, months: int) -> date:
+    """Calendar month arithmetic, the day clamped to the end of the target month."""
+    year, index = divmod(start.month - 1 + months, 12)
+    year += start.year
+    month = index + 1
+    return date(year, month, min(start.day, monthrange(year, month)[1]))
 
 
 class PeriodRefused(ValueError):

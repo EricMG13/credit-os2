@@ -106,7 +106,8 @@ describe("Button", () => {
         </Button>,
       );
       const link = screen.getByRole("link", { name: "Back" });
-      expect(link).toHaveClass("text-md", "ring-primary", "inline-flex");
+      // G-18: the secondary edge is a before-layer border, no longer a ring.
+      expect(link).toHaveClass("text-md", "before:border-border-control", "inline-flex");
       expect(link.querySelector("[data-icon=leading]")).not.toBeNull();
       expect(link.querySelector("[data-text]")).toHaveClass("px-0.5");
     });
@@ -137,16 +138,18 @@ describe("Button", () => {
   });
 });
 
+// G-18 (owner: remove the Navy shadow on the button): no variant draws a box-shadow (no shadow-xs-skeuomorphic,
+// no ring); the secondary edge is a 1 px border-control border on the before layer, so the box is unchanged.
 // Class lists a Button without href rendered at origin/main (taken from that revision's
 // button.tsx), frozen here: the link branch must not add classes to the plain button.
 const PLAIN_BUTTON_CLASSES: [string, string][] = [
   [
     "primary",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 bg-brand-solid text-white shadow-xs-skeuomorphic ring-1 ring-transparent ring-inset hover:bg-brand-solid_hover data-loading:bg-brand-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 bg-brand-solid text-white hover:bg-brand-solid_hover data-loading:bg-brand-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70",
   ],
   [
     "secondary",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 bg-primary text-secondary shadow-xs-skeuomorphic ring-1 ring-primary ring-inset hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold data-icon-only:p-2.5 bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
   ],
   [
     "tertiary",
@@ -162,15 +165,15 @@ const PLAIN_BUTTON_CLASSES: [string, string][] = [
   ],
   [
     "primary-destructive",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 bg-error-solid text-white shadow-xs-skeuomorphic ring-1 ring-transparent outline-error ring-inset hover:bg-error-solid_hover data-loading:bg-error-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3.5 py-2.5 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2.5 bg-error-solid text-white outline-error hover:bg-error-solid_hover data-loading:bg-error-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70",
   ],
   [
     "secondary/sm/disabled",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3 py-2 text-sm font-semibold before:rounded-[7px] data-icon-only:p-2 bg-primary text-secondary shadow-xs-skeuomorphic ring-1 ring-primary ring-inset hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear before:absolute focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1 rounded-lg px-3 py-2 text-sm font-semibold data-icon-only:p-2 bg-primary text-secondary hover:bg-primary_hover hover:text-secondary_hover data-loading:bg-primary_hover before:inset-0 before:rounded-lg before:border before:border-border-control before:pointer-events-none *:data-icon:text-fg-quaternary hover:*:data-icon:text-fg-quaternary_hover",
   ],
   [
     "primary/lg/loading",
-    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1.5 rounded-lg px-4 py-2.5 text-md font-semibold before:rounded-[7px] data-icon-only:p-3 bg-brand-solid text-white shadow-xs-skeuomorphic ring-1 ring-transparent ring-inset hover:bg-brand-solid_hover data-loading:bg-brand-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70 pointer-events-none [&>*:not([data-icon=loading])]:opacity-0",
+    "group relative inline-flex h-max cursor-pointer items-center justify-center whitespace-nowrap outline-brand transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 *:data-icon:pointer-events-none *:data-icon:size-5 *:data-icon:shrink-0 *:data-icon:transition-inherit-all gap-1.5 rounded-lg px-4 py-2.5 text-md font-semibold before:rounded-[7px] data-icon-only:p-3 bg-brand-solid text-white hover:bg-brand-solid_hover data-loading:bg-brand-solid_hover before:absolute before:inset-px before:border before:border-white/12 before:mask-b-from-0% *:data-icon:text-white/60 hover:*:data-icon:text-white/70 pointer-events-none [&>*:not([data-icon=loading])]:opacity-0",
   ],
 ];
 
@@ -192,5 +195,24 @@ describe("Button without href keeps its origin/main classes", () => {
   it.each(PLAIN_BUTTON_CLASSES)("%s", (key, expected) => {
     render(plainButton(key));
     expect(screen.getByRole("button").className).toBe(expected);
+  });
+});
+
+describe("Button shadow (G-18)", () => {
+  it.each(["primary", "secondary", "tertiary", "primary-destructive"] as const)(
+    "%s draws no box-shadow or ring class",
+    (color) => {
+      render(<Button color={color}>Go</Button>);
+      const classes = screen.getByRole("button", { name: "Go" }).className;
+      expect(classes).not.toMatch(/(^|\s)(shadow|ring)(-|\s|$)/);
+    },
+  );
+
+  it("draws the secondary edge on the before layer, with no layout change", () => {
+    render(<Button color="secondary">Edge</Button>);
+    expect(screen.getByRole("button", { name: "Edge" })).toHaveClass(
+      "before:border",
+      "before:border-border-control",
+    );
   });
 });

@@ -461,6 +461,7 @@ describe("what a form does with the answer", () => {
     await drawn("Settings");
     press("New topic");
     type(/^Name/, "Shipping");
+    type(/^Keywords/, "ports");
     press("Add topic");
     const dialog = within(await screen.findByRole("dialog", { name: "New topic" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent("a topic has that name already");

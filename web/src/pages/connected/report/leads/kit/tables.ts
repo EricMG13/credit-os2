@@ -1,8 +1,8 @@
 import type { OutputEntry, Row, Table } from "../../../publishedReport";
-import { orderPeriods } from "@/utils/periodOrder";
+import { orderPeriods, parsePeriod } from "@/utils/periodOrder";
 import { periodGapNote } from "@/components/chart/seriesData";
 import { latestReported as latestPlaced, periodPlace } from "../../../reportView";
-import { changePeriod, yearApart, type ChangePeriod } from "./changes";
+import { changePeriod, consecutiveQuarters, yearApart, type ChangePeriod } from "./changes";
 
 /** Every table of the entry, in the order the handoff wrote them, with its section's heading. */
 export function allTables(entry: OutputEntry) {
@@ -187,8 +187,9 @@ export function unionPeriods(lists: readonly (readonly Period[])[]) {
  * The two periods a comparison is drawn between, earlier first: the latest two reported periods
  * of one form (never a pro forma or a forecast: `isReported`), annual periods first (`FY2023 →
  * FY2024` beside an `LTM Dec-2024`), and only when they are exactly one year apart (`yearApart`).
- * Null with fewer than two of one form and for two periods more than a year apart: one period is
- * drawn as stated, never compared.
+ * With no such pair, the latest two reported actual quarters (whatever else the pool holds) when consecutive
+ * (`consecutiveQuarters`, QoQ, Q4 → Q1 across a year end included). Null otherwise: one period, or
+ * two periods that are neither a year nor a quarter apart, is drawn as stated, never compared.
  */
 export function comparisonOf(periods: readonly Period[]): { from: string; to: string } | null {
   const reported = unionPeriods([periods]).periods.filter((period) => isReported(period.label));
@@ -197,7 +198,16 @@ export function comparisonOf(periods: readonly Period[]): { from: string; to: st
   const form = pool.at(-1)?.form;
   const same = pool.filter((period) => period.form === form);
   const [from, to] = same.slice(-2);
-  return from && to && yearApart(from, to) ? { from: from.label, to: to.label } : null;
+  if (from && to && yearApart(from, to)) return { from: from.label, to: to.label };
+  const [before, after] = reported
+    .filter((period) => {
+      const parsed = parsePeriod(period.label);
+      return parsed?.periodClass === "actual" && parsed.span === "quarter";
+    })
+    .slice(-2);
+  return before && after && consecutiveQuarters(before.label, after.label)
+    ? { from: before.label, to: after.label }
+    : null;
 }
 
 /** For a statement table with one column per period (`FY2024`, `FY2023`): the earlier and later column. */

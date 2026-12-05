@@ -1,8 +1,9 @@
+import { createContext } from "react";
 import { compareDecimal, readDecimal } from "./decimalText";
 
 export function signColour(value: string | null | undefined) {
   const sign = readDecimal(value ?? "")?.n ?? 0n;
-  return sign > 0n ? "text-action" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
+  return sign > 0n ? "text-pastel-blue-ink" : sign < 0n ? "text-worse-mark" : "text-text-secondary";
 }
 
 type TemperatureBand = Readonly<{ risk: "higher" | "lower"; warm: string; hot: string }>;
@@ -42,4 +43,65 @@ export function creditTemperature(
   };
   if (crossed(hotDec)) return "hot";
   return crossed(warmDec) ? "warm" : "none";
+}
+
+const BAND_UNIT: Readonly<Record<keyof typeof DEFAULT_BANDS, "x" | "%">> = {
+  grossLeverage: "x",
+  netLeverage: "x",
+  interestCover: "x",
+  fcfDebt: "%",
+  liquidityCoverage: "x",
+  covenantHeadroom: "%",
+};
+
+/** The admin's warm and hot bounds as the report reply sends them (react_frontend/market.py). */
+export type DeskBands = Readonly<Record<string, readonly number[]>>;
+
+const DESK_KEY: Readonly<Record<keyof typeof DEFAULT_BANDS, string>> = {
+  grossLeverage: "leverage",
+  netLeverage: "leverage",
+  interestCover: "cover",
+  fcfDebt: "fcf_debt",
+  liquidityCoverage: "liquidity",
+  covenantHeadroom: "covenant_headroom",
+};
+
+/** The desk's bands as `creditTemperature` reads them: a metric's default stands where no pair is sent. */
+export function deskBands(sent: DeskBands | undefined): CreditBands {
+  const metrics = Object.keys(DEFAULT_BANDS) as (keyof typeof DEFAULT_BANDS)[];
+  return Object.fromEntries(
+    metrics.flatMap((metric) => {
+      const [warm, hot] = sent?.[DESK_KEY[metric]] ?? [];
+      if (warm === undefined || hot === undefined) return [];
+      // A multiple's bound is written with at least one decimal, as the defaults are ("7.0x").
+      const written = (bound: number) =>
+        BAND_UNIT[metric] === "x" && Number.isInteger(bound) ? `${String(bound)}.0` : String(bound);
+      const { risk } = DEFAULT_BANDS[metric];
+      return [[metric, { risk, warm: written(warm), hot: written(hot) }]];
+    }),
+  );
+}
+
+/** The open report's bands, for a drawing that is not handed its snapshot. */
+export const ReportBands = createContext<CreditBands | undefined>(undefined);
+
+/** The warm or hot mark for a metric, with the band text shown as its tooltip; `null` when no band is crossed or no value is read. */
+export function temperatureMark(
+  metric: keyof typeof DEFAULT_BANDS,
+  value: string | null | undefined,
+  bands: CreditBands = DEFAULT_BANDS,
+): { level: "warm" | "hot"; band: string } | null {
+  const level = creditTemperature(metric, value, bands);
+  if (level === "none") return null;
+  const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
+  const unit = BAND_UNIT[metric];
+  if (level === "hot") {
+    return {
+      level,
+      band:
+        risk === "higher" ? `${hot}${unit} and above: hot band` : `below ${hot}${unit}: hot band`,
+    };
+  }
+  const [low, high] = risk === "higher" ? [warm, hot] : [hot, warm];
+  return { level, band: `${low}${unit}–${high}${unit} warm band` };
 }

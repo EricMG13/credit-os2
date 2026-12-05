@@ -1,8 +1,8 @@
 import { Button } from "@/components/base/buttons/button";
-import { Segmented } from "@/components/kit/Segmented";
 import { StatsStrip, type Stat } from "@/components/kit/StatsStrip";
+import { ToggleChips } from "@/components/kit/ToggleChips";
 import { ArrowRight } from "@untitledui/icons";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { moduleName } from "../api";
 import {
   blocked,
@@ -51,44 +51,6 @@ type CaseOption = ReturnType<typeof forecastCaseOptions>[number];
 
 const TARGET = "min-h-8 max-[480px]:min-h-11";
 
-/** Stacked: one case per row, names wrapping, for when a case name does not fit on one line. */
-const STACKED =
-  "w-full flex-col [&>button]:min-w-0 [&>button]:py-1.5 [&>button]:text-left [&>button]:whitespace-normal";
-
-/**
- * True while the widest case name, drawn on one line, is wider than the room the switch has. The
- * names' own width is measured while they sit on one line, so the switch unstacks when room returns.
- */
-function useStacked() {
-  const ref = useRef<HTMLDivElement>(null);
-  const widest = useRef(0);
-  const [stacked, setStacked] = useState(false);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const measure = () => {
-      // Stacked names wrap, so their one-line width is read only while they are on one line.
-      if (!stacked)
-        widest.current = Math.max(
-          0,
-          ...[...node.querySelectorAll<HTMLElement>("[role=group] > button")].map(
-            ({ scrollWidth }) => scrollWidth,
-          ),
-        );
-      // The frame's padding and border sit around the widest segment.
-      // A switch with no room measured yet (not laid out) is drawn on one row.
-      setStacked(node.clientWidth > 0 && widest.current + 10 > node.clientWidth);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [stacked]);
-  return { ref, stacked };
-}
-
 export function ForecastCaseSwitch({
   cases,
   current,
@@ -98,37 +60,22 @@ export function ForecastCaseSwitch({
   current: string | undefined;
   onSelect: (name: string) => void;
 }) {
-  const { ref, stacked } = useStacked();
   if (cases.length < 2 || current === undefined) return null;
-  const hatchedNote =
-    cases.find(({ key, mode }) => key === current && mode === "missing")?.absent ??
-    cases.find(({ hatched, mode }) => hatched && mode !== "missing")?.absent;
   return (
-    <div ref={ref} className="flex w-full min-w-0 flex-col items-start gap-1.5 lg:items-end">
-      <Segmented
+    <div className="flex min-w-0 flex-col items-start gap-1.5 lg:items-end">
+      <ToggleChips
         label="Case"
-        current={current}
-        onSelect={onSelect}
-        className={stacked ? STACKED : undefined}
-        segments={cases.map(({ key, name, label, hatched, absent }) => ({
-          key: key ?? name,
-          accessibleLabel: hatched ? `${name}: ${absent ?? ""}` : label ? name : undefined,
-          label: (
-            <>
-              <span className="min-w-0">{label ?? name}</span>
-              {hatched && (
-                <span
-                  aria-hidden="true"
-                  className="gap-hatch size-2.5 flex-none rounded-ds-xs border border-dashed border-border-gap"
-                />
-              )}
-            </>
-          ),
+        value={current}
+        onChange={onSelect}
+        // A chip is text only: it carries the case's unique name, and a hatched case also its
+        // absence reason, so the marker is words, not a glyph.
+        options={cases.map(({ key, name, hatched, absent, mode }) => ({
+          value: key ?? name,
+          label: hatched ? `${name}: ${absent ?? ""}` : name,
+          // Only a case the model lacks is disabled; a held case with no leverage figure is not.
+          disabled: mode === "missing",
         }))}
       />
-      {hatchedNote && (
-        <span className="text-caption text-text-tertiary">{`Hatched: ${hatchedNote}`}</span>
-      )}
     </div>
   );
 }
@@ -220,10 +167,12 @@ function BottomLine({
   view,
   handoff,
   folder,
+  withheld,
 }: {
   view: ReportView;
   handoff: OutputEntry | undefined;
   folder: string;
+  withheld: boolean;
 }) {
   const name = moduleName("CP-2G");
   // The page's matched handoff, read the same way every tile reads a module: unreadable and
@@ -234,6 +183,9 @@ function BottomLine({
       ? { entry: handoff, reason: `${name}'s output could not be read; it is in Evidence.` }
       : { entry: handoff, reason: blocked(handoff) ? blockedReason(handoff) : undefined }
     : source;
+  // A withheld model is the reason there is nothing here, and the page states it below: that
+  // the forward module is not among the run's modules would read as the cause.
+  if (!found.entry && withheld) return null;
   if (!found.entry || found.reason)
     return (
       <ModuleGap entry={found.entry}>
@@ -348,24 +300,50 @@ export function ForecastHeader({
             {preview && " · Test preview"}
             {hasModel
               ? ` · ${module}, the cases it publishes`
-              : preview
-                ? " · No published forward model"
-                : " · No forward model in this run"}
+              : run.forecastWithheld
+                ? " · Forward model withheld"
+                : preview
+                  ? " · No published forward model"
+                  : " · No forward model in this run"}
           </p>
           {hasModel && <PageIndex />}
         </div>
         <div className="flex min-w-0 flex-col items-start gap-3 lg:max-w-[60%] lg:items-end">
-          {/* New case names are measured afresh, on one line. */}
-          <ForecastCaseSwitch
-            key={cases.map(({ name }) => name).join("\n")}
-            cases={cases}
-            current={current}
-            onSelect={onSelect}
-          />
+          {(cases.length >= 2 || state !== undefined) && (
+            <div
+              role="toolbar"
+              aria-label="Forecast controls"
+              className="flex min-w-0 flex-wrap items-start gap-3 lg:justify-end"
+            >
+              {/* New case names are keyed afresh. */}
+              <ForecastCaseSwitch
+                key={cases.map(({ name }) => name).join("\n")}
+                cases={cases}
+                current={current}
+                onSelect={onSelect}
+              />
+              {state !== undefined && (
+                <Button
+                  href="#modules/CP-2G"
+                  color="secondary"
+                  size="sm"
+                  iconTrailing={ArrowRight}
+                  className={TARGET}
+                >
+                  Open module
+                </Button>
+              )}
+            </div>
+          )}
           {caseFigure}
         </div>
       </div>
-      <BottomLine view={view} handoff={handoff} folder={run.folder} />
+      <BottomLine
+        view={view}
+        handoff={handoff}
+        folder={run.folder}
+        withheld={!hasModel && Boolean(run.forecastWithheld)}
+      />
       {children}
       {/* The basis, stated once: each fact on the line with its label, so the row is one line
           where the facts fit and the lead chart sits higher on the first screen. */}
@@ -381,17 +359,6 @@ export function ForecastHeader({
             </div>
           ))}
         </dl>
-        {state !== undefined && (
-          <Button
-            href="#modules/CP-2G"
-            color="secondary"
-            size="sm"
-            iconTrailing={ArrowRight}
-            className={TARGET}
-          >
-            Open module
-          </Button>
-        )}
       </div>
     </Tile>
   );

@@ -1,5 +1,8 @@
+import { periodLabel } from "@/utils/periodLabel";
+import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
-import { FigureTile, GapTile } from "../kit/LeadFrame";
+import { CardFigureTile, CardGapTile } from "../parts";
+
 import { GapSlot, LINE, Measured, SIZE } from "../kit/marks";
 import { Legend } from "../kit/marks/Legend";
 import { HALO, HALO_CLASS, XScrollFrame, YGrid } from "../kit/marks/parts";
@@ -34,7 +37,7 @@ function Column({ col, layout }: { col: CoverLayout["columns"][number]; layout: 
       )}
     >
       {col.labelLines.length <= 1
-        ? col.label
+        ? periodLabel(col.label)
         : col.labelLines.map((line, at) => (
             <tspan key={`${String(at)}-${line}`} x={col.x} y={layout.labelTop + at * LINE}>
               {line}
@@ -173,15 +176,15 @@ function CoverPlot({ cover, width }: { cover: InterestCover; width: number }) {
  * order, on one scale from zero (the latest reported period as the dot, the others as rings, a
  * line by period),
  * each figure as written. The one change printed is the kit's rule (`changeBetween`: the latest
- * two periods of one kind exactly a year apart), its better/worse word from signal.ts only.
+ * two periods of one kind exactly a year apart), its better/worse tone from signal.ts only, drawn as a badge.
  */
 export function InterestCoverTile({ lead }: { lead: LeadProps }) {
   const cover = interestCover(lead.entry);
   if (!cover)
     return (
-      <GapTile span={6} label={LABEL} kicker={LABEL}>
+      <CardGapTile span={6} label={LABEL} kicker={LABEL}>
         {figureGap(lead.entry, "cover") ?? "This page could not read interest cover."}
-      </GapTile>
+      </CardGapTile>
     );
   const change = coverChange(cover);
   const separated = new Set(cover.separations.flatMap(({ from, to }) => [from, to]));
@@ -189,13 +192,16 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
   const details: string[] = [];
   table.rows = table.rows.map(([label = "", value = "", basis = ""], at) => {
     const detail = cover.periodDetails[at];
-    if (!separated.has(label) && !detail?.qualified) return [label, value, basis];
-    const period = detail?.text ?? label;
+    if (!separated.has(cover.values[at]?.label ?? label) && !detail?.qualified)
+      return [label, value, basis];
+    // A qualified period keeps the module's own words; a plain one is drawn compactly.
+    const written = cover.values[at]?.label;
+    const period = detail && detail.text !== written ? detail.text : label;
     details.push([period, basis].filter(Boolean).join(" · "));
     return [period, value, basis];
   });
   return (
-    <FigureTile
+    <CardFigureTile
       props={lead}
       span={6}
       label={LABEL}
@@ -208,8 +214,12 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
     >
       <Legend items={coverLegend(cover)} />
       {change && (
-        <p data-part="change" className="text-caption text-text-secondary">
-          {change}
+        <p
+          data-part="change"
+          className="flex items-center gap-1.5 text-caption text-text-secondary"
+        >
+          {change.period}:{" "}
+          {change.badge ? <DeltaBadge {...change.badge} /> : <span>{change.text}</span>}
         </p>
       )}
       <Measured fallback={FALLBACK}>
@@ -222,6 +232,6 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
           ))}
         </ul>
       )}
-    </FigureTile>
+    </CardFigureTile>
   );
 }

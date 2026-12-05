@@ -2,6 +2,7 @@ import { readDecimal } from "@/utils/decimalText";
 import { displayNumber, type NumberContext } from "@/utils/displayNumber";
 import {
   blocked,
+  classifySections,
   containsReference,
   eachClauseOnce,
   evidencePath,
@@ -51,9 +52,9 @@ const registerHeading = (id: string) => new RegExp(`^[*\`]*${escaped(id)}(?![\\w
 export function registerTable(entry: OutputEntry, id: string, headers: readonly string[]) {
   const heading = registerHeading(id);
   const wanted = headers.map((name) => name.toLowerCase());
-  const matches = entry.sections
-    .filter((section) => heading.test(section.heading.trim()))
-    .flatMap(({ blocks }) => blocks)
+  const matches = classifySections(entry.sections)
+    .filter(({ role, section }) => role !== "hidden" && heading.test(section.heading.trim()))
+    .flatMap(({ section }) => section.blocks)
     .filter((block): block is Table => block.type === "table")
     .filter((table) => {
       const own = table.headers.map((name) => name.trim().toLowerCase());

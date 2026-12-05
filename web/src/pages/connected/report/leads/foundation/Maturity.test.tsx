@@ -6,6 +6,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { entry, section, table } from "../../overview/rows.fixture";
+import { expectNote, sourcesText } from "../fixtures/sourceNote";
 import { edited, setCell } from "../fixtures/mutations";
 import { cp1Entry, distressedCp1Entry, leadProps, relativeValueCp1Entry } from "../fixtures/load";
 import { citesSource } from "../kit/reader";
@@ -123,7 +124,7 @@ describe("MaturityTile on the accepted handoff", () => {
   it("says every amount in the aria-label, and nothing else", () => {
     const tile = draw(cp1Entry());
     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
-      "Debt maturities, $m: FY2025 580, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
+      "Debt maturities, $m: FY25 580, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
     );
   });
   it("draws all SVG text at 11 px or more", () => {
@@ -144,11 +145,11 @@ describe("MaturityTile on the accepted handoff", () => {
       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
     expect(rows).toEqual([
       ["Period", "Amount"],
-      ["FY2025", "580"],
-      ["FY2026", "92"],
-      ["FY2027", "92"],
-      ["FY2028", "6,637"],
-      ["FY2029", "4,768"],
+      ["FY25", "580"],
+      ["FY26", "92"],
+      ["FY27", "92"],
+      ["FY28", "6,637"],
+      ["FY29", "4,768"],
       ["Thereafter", "12,637"],
     ]);
     // Every basis note of this table cites a page ("Annual p153"): none is drawn.
@@ -160,12 +161,11 @@ describe("MaturityTile on the other retained handoffs", () => {
   it("does not draw the relative value note that cites the annual Form 10-K", () => {
     const tile = draw(relativeValueCp1Entry());
     expect(tile.textContent).not.toMatch(/10-K|debt note|Source long-term/);
-    expect(
-      within(tile).getByText("subordinated November 2027 maturity falls in FY2028."),
-    ).toBeVisible();
+    // G-8: the module's note is read from the source control, not under the figure.
+    expectNote(tile, "subordinated November 2027 maturity falls in FY2028.");
     expect(tile.textContent).not.toMatch(/2 px minimum/);
     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
-      "Debt maturities, $m: FY2025 93, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
+      "Debt maturities, $m: FY25 93, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
     );
   });
   it("draws no distressed note that cites a calculation or filing page", () => {
@@ -202,7 +202,8 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
     );
     expect(bar(tile, "FY2026")).toBeNull();
     expect(gap(tile, "FY2026: Not supplied: refinancing terms pending")).toBeDefined();
-    expect(within(tile).getByText("FY2026: refinancing terms pending.")).toBeVisible();
+    // G-8: the reason is read from the source control, not under the figure.
+    expectNote(tile, "FY2026: refinancing terms pending.");
     expect(within(tile).getByText("Not supplied", { selector: "span" })).toBeVisible();
   });
   it("keeps a year with no row on the axis as a gap slot, never zero", () => {
@@ -213,9 +214,8 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
       ]),
     );
     expect(gap(tile, "FY2026: No row read")).toBeDefined();
-    expect(
-      within(tile).getByText("FY2026: this page could not read a row for this year."),
-    ).toBeVisible();
+    // G-8: the reason is read from the source control, not under the figure.
+    expectNote(tile, "FY2026: this page could not read a row for this year.");
     const slot = num(bar(tile, "FY2027"), "x") - num(bar(tile, "FY2025"), "x");
     expect(slot).toBeGreaterThan(0);
   });
@@ -227,7 +227,7 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
       ]),
     );
     expect(num(bar(tile, "FY2025"), "height")).toBe(0);
-    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY2025 0,");
+    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY25 0,");
     expect(tile.textContent).not.toMatch(/2 px minimum/);
   });
   it("keeps a reason that names a source in Evidence", () => {
@@ -237,7 +237,8 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
         ["FY2026", "Not supplied: see the annual report"],
       ]),
     );
-    expect(within(tile).getByText("FY2026: Detail is in Evidence.")).toBeVisible();
+    // G-8: the reason is read from the source control, not under the figure.
+    expectNote(tile, "FY2026: Detail is in Evidence.");
     expect(tile.textContent).not.toMatch(/annual report/);
   });
   it("draws the one gap pattern for a period stated twice, no amount, or no table", () => {
@@ -320,7 +321,8 @@ describe("MaturityTile: every amount is a stated gap", () => {
 describe("MaturityTile: repeated notes", () => {
   it("prints a note that repeats across rows once, and only what each further row adds", () => {
     const tile = draw(relativeValueCp1Entry());
-    const text = tile.textContent;
+    // G-8: the notes are read from the source control, not under the figure.
+    const text = sourcesText(tile);
     expect(text.split("Same schedule and exclusions").length - 1).toBe(1);
     expect(text).toContain("subordinated November 2027 maturity falls in FY2028.");
     expect(text).toContain("not allocated to individual later years.");
@@ -336,7 +338,8 @@ describe("MaturityTile: repeated notes", () => {
         "Same basis.",
       ),
     );
-    expect(tile.textContent.split("Same basis.").length - 1).toBe(1);
+    // G-8: the note is read from the source control, not under the figure.
+    expect(sourcesText(tile).split("Same basis.").length - 1).toBe(1);
   });
 });
 
@@ -392,7 +395,7 @@ describe("wallLayout at the real widths", () => {
       (el) => el.textContent === "-100" || el.textContent === "−100",
     );
     const negLabel = [...tile.querySelectorAll('[data-part="label"]')].find(
-      (el) => el.textContent === "FY2025",
+      (el) => el.textContent === "FY25",
     );
     expect(negValue).toBeDefined();
     expect(negLabel).toBeDefined();
@@ -493,6 +496,7 @@ describe("MaturityTile: a source dash in a partly stated wall (S15-5-3)", () => 
       ),
     );
     expect(tile.textContent).not.toMatch(/source dash/i);
-    expect(tile.textContent).toMatch(/FY2026: —/);
+    // G-8: the gap reason is read from the source control, not under the figure.
+    expect(sourcesText(tile)).toMatch(/FY2026: —/);
   });
 });

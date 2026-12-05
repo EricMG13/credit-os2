@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { AMOUNT, SECTOR, step } from "../../visuals/signal/scales";
 import { evidencePath, unitLabel, type PublishedRun, type Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
@@ -177,7 +178,8 @@ function WallLabels({ mark, room }: { mark: WallMark; room: number }) {
         </text>
       )}
       <CentredLines
-        lines={wrapText(mark.label, room)}
+        // Redo D-1: the wall draws a compact period; `mark.label` stays the written key.
+        lines={wrapText(periodLabel(mark.label), room)}
         x={mark.centre}
         y={WALL.base + 24}
         className="fill-text-secondary font-body"
@@ -211,7 +213,7 @@ function slotReading(mark: WallMark) {
 }
 
 function wallReading(marks: WallMark[], unit: string) {
-  const parts = marks.map((mark) => `${mark.label} ${slotReading(mark)}`);
+  const parts = marks.map((mark) => `${periodLabel(mark.label)} ${slotReading(mark)}`);
   return `Debt maturing by period${unit ? `, ${unit}` : ""}: ${parts.join(", ")}.`;
 }
 
@@ -357,7 +359,7 @@ function StackLabels({
               <Figure className="text-small font-medium">{figureText(row.amount.text)}</Figure>
             )}
           </span>
-          <span className="text-caption font-normal text-text-secondary">
+          <span className="text-caption font-normal text-text-small-strong">
             <StackDetail row={row} href={href} />
           </span>
         </li>

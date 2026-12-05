@@ -1,4 +1,12 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+} from "react";
 import { UTILITY_AREAS } from "../../shell/utilityAreas";
 import { Workspace } from "./Workspace";
 import { AccountControl } from "./AccountControl";
@@ -9,9 +17,9 @@ import type { PaletteDestination } from "../../clean-sheet/CommandPalette";
 import { LandingPage } from "../../clean-sheet/LandingPage";
 import { NotificationsBell } from "../../clean-sheet/NotificationsDrawer";
 import { AdminConsole } from "../../clean-sheet/AdminConsole";
-import { PageNotFound } from "../../clean-sheet/RecoveryStates";
+import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/RecoveryStates";
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
-import type { Mode } from "./api";
+import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { COVERAGE_ADDRESS } from "./coverageData";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
@@ -161,6 +169,7 @@ function routeOf(path: string, signal: boolean, signedIn = false): Route {
  * request once the file arrives, while React draws the page.
  */
 export function preloadPage(path: string, readOnly: boolean, signal = false): Promise<unknown> {
+  watchSessionEnd(); // before the first page read below, so a 401 on it is noticed
   const route = routeOf(path, signal && !readOnly);
   const reads = (address: string) => () => {
     askAhead(address);
@@ -178,6 +187,20 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
   if (route.kind === "run") return RunProgress.ask().catch(unloaded);
   if (route.kind === "signal") return SignalLive.ask().catch(unloaded);
   return Promise.resolve();
+}
+
+/**
+ * The page region once a data request has answered 401 under sign-in. Local work-PC mode has no
+ * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
+ */
+function SessionEnded() {
+  // Subscribed, so learning `mode: "local"` from the 401 body redraws a card already drawn.
+  const local = useSyncExternalStore(
+    sessionEndedStore.subscribe,
+    sessionEndedStore.local,
+    sessionEndedStore.local,
+  );
+  return <SessionExpiredRecovery local={local} />;
 }
 
 function areaOf(route: Route): Area | null {
@@ -222,6 +245,8 @@ function CurrentPage({
   signIn,
   signedIn,
   signal,
+  admin,
+  adminPending,
 }: {
   route: Route;
   prior: string | null;
@@ -232,7 +257,10 @@ function CurrentPage({
   signIn: boolean;
   signedIn: boolean;
   signal: boolean;
+  admin: boolean;
+  adminPending: boolean;
 }) {
+  if (route.kind === "admin" && adminPending) return <LoadingPage />;
   if (route.kind === "settings")
     return (
       <AccountSettings
@@ -243,9 +271,8 @@ function CurrentPage({
       />
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
-  if (route.kind === "workspace") return <Workspace signal={route.signal} />;
-  if (route.kind === "landing")
-    return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
+  if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
+  if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
   if (route.kind === "admin")
     return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
@@ -271,27 +298,40 @@ function CurrentPage({
   return <PageNotFound readOnly={readOnly} />;
 }
 
-function useAdminNavigation(signedIn: boolean, revision: string) {
-  const [adminRevision, setAdminRevision] = useState<string | null>(null);
+/**
+ * The one Admin rule: the rail's Admin link, the Workspace Admin card and the /admin page all
+ * read it. `loading` and a failed or refused profile read never reach `admin` (fail closed);
+ * `off` is sign-in off, where the rail shows no Admin link and /admin opens as before.
+ */
+type AdminAccess = "off" | "loading" | "admin" | "other";
+
+function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
+  const [verdict, setVerdict] = useState<{ revision: string; admin: boolean } | null>(null);
   useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
     void readAccount(controller.signal).then(
       (account) => {
-        if (!controller.signal.aborted)
-          setAdminRevision(account?.profile_type === "admin" ? revision : null);
+        if (controller.signal.aborted) return;
+        if (account) sessionEndedStore.reset(); // a valid session again: drop the ended notice
+        setVerdict({ revision, admin: account?.profile_type === "admin" });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("Could not verify the profile for Admin navigation", error);
-        setAdminRevision(null);
+        setVerdict({ revision, admin: false });
       },
     );
     return () => {
       controller.abort();
     };
   }, [signedIn, revision]);
-  return signedIn && adminRevision === revision;
+  if (!signedIn) return "off";
+  // A non-admin verdict stands while a new revision's read settles (no flash, no remount: showing
+  // less is safe). An admin verdict does not: the profile may have been downgraded, so it is
+  // "loading" until the re-read settles. A failed read is "other" (fail closed).
+  if (!verdict || (verdict.admin && verdict.revision !== revision)) return "loading";
+  return verdict.admin ? "admin" : "other";
 }
 
 export function ConnectedApp({
@@ -315,17 +355,27 @@ export function ConnectedApp({
 }) {
   const signedIn = signIn && mode === "live" && !readOnly;
   const hasSignal = signal && mode === "live" && !readOnly;
-  const route = routeOf(path, hasSignal, signedIn);
-  const prior = new URLSearchParams(search).get("from");
-  const title = routeTitle(route);
+  const sessionEnded = useSyncExternalStore(
+    sessionEndedStore.subscribe,
+    sessionEndedStore.snapshot,
+  );
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
   const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   const [accountRestores, setAccountRestores] = useState(0);
-  const admin = useAdminNavigation(
+  const adminAccess = useAdminAccess(
     signedIn,
     `${String(signalProfileRevision)}:${String(accountRestores)}`,
   );
+  const admin = adminAccess === "admin";
+  const routed = routeOf(path, hasSignal, signedIn);
+  // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
+  const route: Route =
+    routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
+  const prior = new URLSearchParams(search).get("from");
+  // While the profile read is pending /admin shows the loading page, so it takes no console title.
+  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
+  useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
       if (!signedIn || !event.persisted) return;
@@ -336,7 +386,9 @@ export function ConnectedApp({
       window.removeEventListener("pageshow", onPageShow);
     };
   }, [signedIn]);
-  useEffect(() => {
+  // A layout effect runs before the report page's own title effect in the same commit, so the
+  // generic title shows while the page loads and never overwrites the page's title.
+  useLayoutEffect(() => {
     document.title = `${title} — Credit OS`;
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
@@ -391,19 +443,25 @@ export function ConnectedApp({
       }
     >
       <PreviewReport value={setPreview}>
-        <Suspense fallback={<LoadingPage bleed={bleed} />}>
-          <CurrentPage
-            route={route}
-            prior={prior}
-            mode={mode}
-            readOnly={readOnly}
-            navigate={navigate}
-            signalProfileRevision={signalProfileRevision}
-            signIn={signIn}
-            signedIn={signedIn}
-            signal={hasSignal}
-          />
-        </Suspense>
+        {signedIn && sessionEnded ? (
+          <SessionEnded />
+        ) : (
+          <Suspense fallback={<LoadingPage bleed={bleed} />}>
+            <CurrentPage
+              route={route}
+              prior={prior}
+              mode={mode}
+              readOnly={readOnly}
+              navigate={navigate}
+              signalProfileRevision={signalProfileRevision}
+              signIn={signIn}
+              signedIn={signedIn}
+              signal={hasSignal}
+              admin={admin}
+              adminPending={adminAccess === "loading"}
+            />
+          </Suspense>
+        )}
       </PreviewReport>
     </CleanShell>
   );
