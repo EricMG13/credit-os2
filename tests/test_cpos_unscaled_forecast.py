@@ -1,6 +1,6 @@
-"""D-ORC-302 (D256): a run holding an accepted CP-2G block with no `scale` over a CP-1 in a unit
-other than millions publishes no forecast model, and says the scale is missing. Synthetic: the fake
-provider proves wiring only."""
+"""D-ORC-302 (D256): a run holding an accepted forecast block (CP-2G's, or CP-1's own layer-1 one)
+with no `scale` over a CP-1 in a unit other than millions publishes no forecast model, and says the
+scale is missing. Synthetic: the fake provider proves wiring only."""
 
 import hashlib
 import json
@@ -8,7 +8,15 @@ from pathlib import Path
 
 import pytest
 import test_cpos_launch as launcher
-from test_cpos_launch import BASE, RULING, forecast_run, named_forecast_block, printed, provider
+from test_cpos_launch import (
+    BASE,
+    RULING,
+    forecast_run,
+    layer1_block,
+    named_forecast_block,
+    printed,
+    provider,
+)
 from test_update_library import data_of
 
 from deploy_workflow import credit_snapshot, update_library
@@ -63,9 +71,8 @@ def _delivery(out: Path) -> Path:
     return folder
 
 
-def _again(tmp_path: Path, out: Path) -> list[str]:
+def _again(tmp_path: Path, out: Path, pathway: str = "distressed_restructuring") -> list[str]:
     """`forecast_run`'s launch once more, over the files it already wrote."""
-    pathway = "distressed_restructuring"
     return [
         *("--context", str(tmp_path / "context.json"), "--sources", str(tmp_path / "issuer")),
         *("--config", "sol-medium", "--cap", launcher.LAUNCH_CAP.get(pathway, "15")),
@@ -208,3 +215,82 @@ def test_an_all_null_block_keeps_its_own_reason(tmp_path, provider, capsys, monk
     code, out, seen = forecast_run(tmp_path, provider, capsys, block)
     assert code == 0, seen.err
     assert "gives no forecast drivers" in _completion(out)["forecast_failure"]
+
+
+LAYER1, LAYER1_PATHWAY = ("CP-1", "CP-MODEL"), "covenant_refinancing"
+
+
+def _layer1_run(tmp_path, provider, capsys, **changes):
+    """A run whose forecast is CP-1's own layer-1 block: no CP-2G."""
+    code, out, seen = forecast_run(
+        *(tmp_path, provider, capsys, None),
+        modules=LAYER1,
+        cp1_block=layer1_block(**changes),
+        pathway=LAYER1_PATHWAY,
+    )
+    assert code == 0, seen.err
+    assert not (_delivery(out) / "CP-2G.md").exists()
+    return out
+
+
+def _layer1_completed(tmp_path, provider, capsys, monkeypatch, unit: str, **changes) -> Path:
+    """A completed layer-1 run whose delivery holds its model, as runs made before D256 do."""
+    _cp1_in(monkeypatch, unit)
+    with monkeypatch.context() as earlier:
+        # Absent here; a tree that also withholds every new unscaled layer-1 block has it.
+        earlier.setattr(cpos_forecast, "require_layer1_scale", lambda *_: None, raising=False)
+        out = _layer1_run(tmp_path, provider, capsys, **changes)
+    assert FIGURES <= {p.name for p in _delivery(out).iterdir()}
+    assert _completion(out)["cp_forecast_published"] is True
+    return out
+
+
+def test_the_library_publishes_no_layer1_model_of_a_completed_run(
+    tmp_path, provider, capsys, monkeypatch
+):
+    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
+    before = _files(out)
+    update_library.update_library(tmp_path)
+    data = data_of(tmp_path)
+    assert data["workspace"]["models"] == []
+    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
+    assert MISSING in run["forecastWithheld"]
+    assert run["evidence"]["downloads"] == []
+    (listed,) = (r for r in data["catalogue"]["real"] if r["id"] == out.name)
+    assert [a["kind"] for a in listed["artifacts"]] == ["report"]
+    assert not [f for f in listed["files"] if Path(f["name"]).name in FIGURES]
+    assert not FIGURES & set(credit_snapshot.load_run(out, []).model_files)
+    assert _files(out) == before
+    manifest = next(out.glob("delivery-*.json"))
+    assert verify_delivery(manifest, _delivery(out)) == _delivery(out) / "delivery.json"
+
+
+def test_running_a_completed_layer1_folder_again_says_the_model_is_withheld(
+    tmp_path, provider, capsys, monkeypatch
+):
+    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
+    before = _files(out)
+    calls = len(provider.calls)
+    argv = _again(tmp_path, out, LAYER1_PATHWAY)
+    argv[argv.index("--modules") + 1 :] = LAYER1
+    assert cpos_launch.main(argv) == 0
+    seen = capsys.readouterr()
+    assert "Forecast model withheld" in seen.err and MISSING in seen.err
+    assert len(provider.calls) == calls
+    assert _files(out) == before
+
+
+@pytest.mark.parametrize("case", UNAFFECTED.values(), ids=UNAFFECTED)
+def test_other_completed_layer1_blocks_stay_published(
+    tmp_path, provider, capsys, monkeypatch, case
+):
+    unit, changes = case
+    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, unit, **changes)
+    assert _completion(out)["forecast_failure"] is None
+    update_library.update_library(tmp_path)
+    data = data_of(tmp_path)
+    (model,) = data["workspace"]["models"]
+    assert model["cashflow"] is not None
+    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
+    assert "forecastWithheld" not in run
+    assert FIGURES <= set(credit_snapshot.load_run(out, []).model_files)
