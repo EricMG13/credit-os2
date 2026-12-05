@@ -70,7 +70,7 @@
     "src/deploy_workflow/signal/issuers.py": {"B608": 1},
     "src/deploy_workflow/signal/market.py": {"B608": 1},
     "src/deploy_workflow/signal/schedule.py": {"B101": 4},
-    "src/deploy_workflow/signal/store.py": {"B101": 2, "B403": 1, "B608": 10},
+    "src/deploy_workflow/signal/store.py": {"B403": 1, "B608": 10},
     "src/deploy_workflow/signal/threads.py": {"B101": 4, "B608": 5},
     "src/deploy_workflow/signal/topics.py": {"B608": 4},
     "src/deploy_workflow/statement_lines.py": {"B105": 1},
