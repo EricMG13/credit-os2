@@ -692,6 +692,7 @@ function FindFigure({
     module ? entries.filter(({ output }) => output.module === module) : entries,
     run,
     snapshot,
+    module,
   );
   return (
     <div className="grid min-w-0 gap-3 lg:col-span-12">

@@ -67,6 +67,8 @@ export type Reading = {
   documents: DocumentRecord[];
   ignored: Ignored[];
   sector_rv?: SectorRvReadiness;
+  /** Sources from which no printable text was read; absent on an older service (none). */
+  unread?: string[];
 };
 export type Answers = {
   context: Context;
@@ -354,6 +356,80 @@ export async function request<T>(
   return body as T;
 }
 
+// The one place a 401 on a connected page's data request is noticed. Pages read through `request`,
+// `requestAhead` and plain `fetch`, so the notice is taken from `fetch` itself: every GET of
+// `/connected/` or `/api/` that answers 401 ends the session for the whole app, once, here.
+let sessionEnded = false;
+let sessionLocal = false;
+const sessionListeners = new Set<() => void>();
+const tell = () => {
+  sessionListeners.forEach((listener) => {
+    listener();
+  });
+};
+
+export const sessionEndedStore = {
+  subscribe: (listener: () => void) => {
+    sessionListeners.add(listener);
+    return () => {
+      sessionListeners.delete(listener);
+    };
+  },
+  snapshot: () => sessionEnded,
+  /** Local work-PC mode, as the service's 401 body says (`mode: "local"`): no sign-in page there. */
+  local: () => sessionLocal,
+  /** The session is valid again (an account read succeeded), or a test starts clean. */
+  reset: () => {
+    if (!sessionEnded) return;
+    sessionEnded = false;
+    sessionLocal = false;
+    tell();
+  },
+};
+
+function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
+  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+  if (method !== "GET") return false;
+  const href = input instanceof Request ? input.url : String(input);
+  const { pathname, origin } = new URL(href, window.location.href);
+  if (origin !== window.location.origin) return false;
+  return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
+}
+
+async function isLocalRefusal(response: Response) {
+  try {
+    const body: unknown = await response.clone().json();
+    return typeof body === "object" && body !== null && "mode" in body && body.mode === "local";
+  } catch (failure) {
+    // A 401 that is not JSON names no mode: the standard card shows. Logged, not hidden.
+    console.warn("A 401 reply had no readable body to name the sign-in mode", failure);
+    return false;
+  }
+}
+
+const watchedFetch = Symbol("sessionWatchedFetch");
+
+/** Wraps `fetch` once so a 401 on a connected data read is reported to `sessionEndedStore`. */
+export function watchSessionEnd() {
+  const inner = globalThis.fetch;
+  if ((inner as unknown as Record<symbol, boolean>)[watchedFetch]) return;
+  const watched: typeof fetch = async (input, init) => {
+    const response = await inner(input, init);
+    if (response.status === 401 && isConnectedRead(input, init)) {
+      // The flag is set before the await so a concurrent 401 cannot start a second ending;
+      // `sessionLocal` is only ever upgraded to true by a later reply, never reset.
+      const first = !sessionEnded;
+      sessionEnded = true;
+      const local = await isLocalRefusal(response);
+      if (local) sessionLocal = true;
+      if (first || local) tell();
+    }
+    return response;
+  };
+  (watched as unknown as Record<symbol, boolean>)[watchedFetch] = true;
+  globalThis.fetch = watched;
+}
+
 export function postJson(payload: unknown): RequestInit {
   return {
     method: "POST",
@@ -503,6 +579,8 @@ export type PublicFilings = {
   later: number;
   /** Filings by the as-of date beyond the rows listed. */
   more: number;
+  /** Suggested filings listed although older than the newest rows; absent when there are none. */
+  kept_older?: number;
   rows: PublicFiling[];
 };
 export type PublicDocument = {
@@ -570,8 +648,28 @@ export const getSummary = (id: string, answers: Answers, shownCap: string) =>
   request<Summary>(`${submission(id)}/summary`, postShownCap(answers, shownCap));
 export const submit = (id: string, answers: Answers, digest: string, shownCap: string) =>
   request<{ run: string }>(`${submission(id)}/submit`, postShownCap({ answers, digest }, shownCap));
-export const getActivity = (signal: AbortSignal) =>
-  request<Activity>("/connected/activity", { signal });
+/** A 200 reply is the documented shape: `runs` a list of rows each with a `modules` list, and
+ * `ended`, when sent, a list. Anything else is a failed read for every page that reads it. */
+export function isActivity(value: unknown): value is Activity {
+  if (typeof value !== "object" || value === null) return false;
+  const { runs, ended } = value as { runs?: unknown; ended?: unknown };
+  return (
+    Array.isArray(runs) &&
+    runs.every(
+      (row) =>
+        typeof row === "object" &&
+        row !== null &&
+        Array.isArray((row as { modules?: unknown }).modules),
+    ) &&
+    (ended === undefined || ended === null || Array.isArray(ended))
+  );
+}
+
+export async function getActivity(signal: AbortSignal) {
+  const activity = await request<unknown>("/connected/activity", { signal });
+  if (!isActivity(activity)) throw new RequestError("Run activity could not be read.", 502);
+  return activity;
+}
 export const getRun = (id: string, signal: AbortSignal) =>
   request<ConnectedRun>(`/connected/activity/${encodeURIComponent(id)}`, { signal });
 export const getReport = (id: string, signal: AbortSignal) =>

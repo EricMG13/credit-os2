@@ -87,10 +87,13 @@ def test_the_number_of_groups_is_capped(db, monkeypatch):
 
 def test_visibility_everyone_or_invited_decides_who_sees_a_group(db):
     open_one = groups.create_group(db, WRITER, "Open", "everyone")
+    groups.remove_member(db, WRITER, open_one, "Mara L")  # its creator, a member from the start
     closed = groups.create_group(db, WRITER, "Closed", "invited")
+    assert groups.visible_group_ids(db, "Mara L") == [open_one, closed]  # its creator is a member
+    groups.remove_member(db, WRITER, closed, "Mara L")
     groups.add_member(db, WRITER, closed, "Tobias O")
     assert groups.visible_group_ids(db, "Tobias O") == [open_one, closed]
-    assert groups.visible_group_ids(db, "Mara L") == [open_one]  # a writer is not a member
+    assert groups.visible_group_ids(db, "Mara L") == [open_one]  # a writer who is not a member
     assert groups.visible_group_ids(db, "Someone") == [open_one]
     assert groups.member_group_ids(db, "Tobias O") == [closed]
     groups.set_visibility(db, WRITER, open_one, "invited")
@@ -109,10 +112,10 @@ def test_members_are_added_by_cleaned_name_once_and_removed(db):
     assert groups.add_member(db, WRITER, made, "  Ines   K ") == "Ines K"
     groups.add_member(db, OWNER, made, "Ines K")
     groups.add_member(db, WRITER, made, "<script>")
-    assert groups.members(db, made) == ["Ines K", "<script>"]
+    assert groups.members(db, made) == ["Mara L", "Ines K", "<script>"]  # the creator first
     groups.remove_member(db, WRITER, made, "Ines K")
     groups.remove_member(db, WRITER, made, "nobody")  # not a member: nothing changes
-    assert groups.members(db, made) == ["<script>"]
+    assert groups.members(db, made) == ["Mara L", "<script>"]
     with pytest.raises(Forbidden):
         groups.add_member(db, READER, made, "Tobias O")
     with pytest.raises(Forbidden):
@@ -124,10 +127,10 @@ def test_members_are_added_by_cleaned_name_once_and_removed(db):
 
 
 def test_the_number_of_members_is_capped(db, monkeypatch):
-    monkeypatch.setattr(groups, "MAX_MEMBERS", 1)
-    made = groups.create_group(db, WRITER, "Desk", "invited")
+    monkeypatch.setattr(groups, "MAX_MEMBERS", 2)
+    made = groups.create_group(db, WRITER, "Desk", "invited")  # its creator is the first member
     groups.add_member(db, WRITER, made, "One")
-    with pytest.raises(Conflict, match="at most 1 members"):
+    with pytest.raises(Conflict, match="at most 2 members"):
         groups.add_member(db, WRITER, made, "Two")
 
 

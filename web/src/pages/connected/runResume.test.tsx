@@ -136,7 +136,7 @@ describe("RunProgress fault-tolerant resume", () => {
     expect(
       within(alert).getByText(/skip already-accepted modules without re-paying/i),
     ).toBeVisible();
-    const restart = within(alert).getByRole("link", { name: "Use this run’s inputs" });
+    const restart = within(alert).getByRole("link", { name: "Use this run's inputs" });
     expect(restart).toHaveAttribute("href", `/start?from=${RUN_ID}`);
     expect(restart.closest("p")).toBeNull();
     expect(restart.parentElement).toHaveTextContent("Review the inputs in a new draft.");
@@ -151,7 +151,7 @@ describe("RunProgress fault-tolerant resume", () => {
     render(<RunProgress id={RUN_ID} mode="live" />);
     const alert = await screen.findByRole("alert");
     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
-    expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible();
+    expect(within(alert).getByRole("link", { name: "Use this run's inputs" })).toBeVisible();
   });
 
   it.each([
@@ -505,9 +505,11 @@ describe("RunProgress fault-tolerant resume", () => {
 
     render(<RunProgress id={RUN_ID} mode="live" />);
     const alert = await screen.findByRole("alert");
-    await waitFor(() =>
-      expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible(),
-    );
+    await waitFor(() => {
+      expect(within(alert).getByText(/Draft rejected/)).toBeVisible();
+    });
+    // E-RN-07: a Reader does not prepare runs, so no "Use this run's inputs" either.
+    expect(within(alert).queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(previewCalled).toBe(false);

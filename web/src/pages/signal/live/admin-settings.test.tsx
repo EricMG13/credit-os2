@@ -89,7 +89,7 @@ describe("authenticated Settings sections", () => {
     showLive("#/signal/main/settings/sources");
 
     const row = await screen.findByRole("row", { name: /Freight Monitor/ });
-    fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Approve: Freight Monitor" }));
     expect(await screen.findByText("Source approved.")).toBeInTheDocument();
     expect(service.signalCalls()).toEqual([
       "GET /signal/api/snapshot?format=2",
@@ -112,9 +112,7 @@ describe("offline XML/Atom source import", () => {
   async function openAndSelectFeed(file: File, sourceName = /Harbour Wire/) {
     const button = within(await screen.findByRole("row", { name: sourceName })).getByRole(
       "button",
-      {
-        name: "Import feed",
-      },
+      { name: /^Import feed: / },
     );
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).not.toBeNull();
@@ -135,21 +133,21 @@ describe("offline XML/Atom source import", () => {
         }),
       ).toBeInTheDocument();
       expect(
-        within(row("Harbour Wire")).getByRole("button", { name: "Import feed" }),
+        within(row("Harbour Wire")).getByRole("button", { name: "Import feed: Harbour Wire" }),
       ).toBeEnabled();
       expect(
         within(row("Tessaly Telecom filings \\(SEC\\)")).getByRole("button", {
-          name: "Import feed",
+          name: "Import feed: Tessaly Telecom filings (SEC)",
         }),
       ).toBeEnabled();
       expect(
-        within(row("Market backdrop \\(FRED\\)")).queryByRole("button", { name: "Import feed" }),
+        within(row("Market backdrop \\(FRED\\)")).queryByRole("button", { name: /^Import feed/ }),
       ).toBeNull();
       expect(
-        within(row("The Meridian Post")).queryByRole("button", { name: "Import feed" }),
+        within(row("The Meridian Post")).queryByRole("button", { name: /^Import feed/ }),
       ).toBeNull();
       expect(
-        within(row("Freight Monitor")).queryByRole("button", { name: "Import feed" }),
+        within(row("Freight Monitor")).queryByRole("button", { name: /^Import feed/ }),
       ).toBeNull();
     },
   );
@@ -158,7 +156,7 @@ describe("offline XML/Atom source import", () => {
     serve(format2Profile("reader"));
     showLive("#/signal/main/settings/sources");
     await screen.findByRole("row", { name: /Harbour Wire/ });
-    expect(screen.queryByRole("button", { name: "Import feed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Import feed/ })).toBeNull();
     expect(screen.queryByRole("columnheader", { name: /Import|Admin actions/ })).toBeNull();
   });
 
@@ -221,11 +219,11 @@ describe("offline XML/Atom source import", () => {
 
     const firstButton = within(await screen.findByRole("row", { name: /Harbour Wire/ })).getByRole(
       "button",
-      { name: "Import feed" },
+      { name: "Import feed: Harbour Wire" },
     );
     const secondButton = within(
       screen.getByRole("row", { name: /Tessaly Telecom filings \(SEC\)/ }),
-    ).getByRole("button", { name: "Import feed" });
+    ).getByRole("button", { name: "Import feed: Tessaly Telecom filings (SEC)" });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     expect(input).not.toBeNull();
 

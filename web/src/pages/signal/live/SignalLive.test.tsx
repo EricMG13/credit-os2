@@ -352,7 +352,7 @@ describe("a service with no groups, digests, rules or events yet", () => {
   });
 
   it("Digests: none yet, and the form for a first one", async () => {
-    const digests = await section("digests", "New digest");
+    const digests = await section("digests", "Digests");
     expect(digests.getByText("No digests yet.")).toBeInTheDocument();
     expect(digests.getByRole("button", { name: "Save digest" })).toBeEnabled();
     // A run belongs to a digest that exists, so the form offers none.
