@@ -1,9 +1,10 @@
 // D-WRP1-012, the shape the CP-4 checker accepts: the five-column `Covenant baskets` table, with
 // capacity and usage written only in T4C.5 (headings, headers and names as in
 // proof/handoffs/CP-4.md). The usage and capacity words are synthetic.
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { OutputEntry } from "../../publishedReport";
+import type { OutputEntry, Snapshot } from "../../publishedReport";
+import { PublishedTraceProvider } from "../PublishedTrace";
 import { modulePage } from "./lead.page";
 import { sectionsOf } from "./markdown.fixture";
 
@@ -15,7 +16,7 @@ const FORMULA = "Greater of USD 250 million and 10% of covenant EBITDA";
 const register = (name: string, usage: string, capacity: string) =>
   `| Debt | ${name} | ${FORMULA} | Secured leverage at or below 4.75x | ${usage} | ${capacity} | Not supplied: usage unavailable | Formula Extracted Only | Agreement §3 |`;
 
-function cells(rows: string[], basket = "General debt basket") {
+function basketRow(rows: string[], basket = "General debt basket", inReport = false) {
   const markdown = `## Findings
 
 ### Covenant baskets
@@ -30,14 +31,39 @@ function cells(rows: string[], basket = "General debt basket") {
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 ${rows.join("\n")}
 `;
+  // A stored output's hash is 64 hex digits: the report's trace provider resolves no other address.
   const entry: OutputEntry = {
-    output: { module: "CP-4", id: "run/CP-4", label: "CP-4", sha256: "h", href: "CP-4.md" },
+    output: {
+      module: "CP-4",
+      id: "run/CP-4",
+      label: "CP-4",
+      sha256: "a".repeat(64),
+      href: "CP-4.md",
+    },
     sections: sectionsOf(markdown),
     selected: true,
   };
-  render(modulePage(entry, "CP-4", "Legal & covenants"));
+  const page = modulePage(entry, "CP-4", "Legal & covenants");
+  render(
+    inReport ? (
+      <PublishedTraceProvider
+        snapshot={{ chips: {} } as Snapshot}
+        folder="run"
+        entries={[entry]}
+        route="modules"
+      >
+        {page}
+      </PublishedTraceProvider>
+    ) : (
+      page
+    ),
+  );
   const baskets = within(screen.getByRole("region", { name: "Baskets and capacity" }));
-  const row = baskets.getByRole("row", { name: /General debt basket/ });
+  return baskets.getByRole("row", { name: /General debt basket/ });
+}
+
+function cells(rows: string[], basket?: string) {
+  const row = basketRow(rows, basket);
   const drawn = within(row).getAllByRole("cell");
   return { capacity: drawn[5]?.textContent, usage: drawn[6]?.textContent };
 }
@@ -80,5 +106,19 @@ describe("typed baskets take capacity and usage from the T4C.5 row of the same n
     ]);
     const notice = "Not drawn: 2 capacity rows share this name";
     expect(drawn).toEqual({ usage: notice, capacity: notice });
+  });
+
+  it.each([
+    ["alone", false],
+    ["under the report's trace provider", true],
+  ])("the joined row's one control opens both written rows, %s", (_where, inReport) => {
+    const written = register("General debt basket", USAGE, "1,234.56 USD millions");
+    const row = basketRow([written], undefined, inReport);
+    fireEvent.click(
+      within(row).getByRole("button", { name: "Show sources for General debt basket" }),
+    );
+    const drawer = screen.getByRole("dialog");
+    for (const words of [USAGE, "1,234.56 USD millions", "Agreement §3", "250 USD million"])
+      expect(drawer).toHaveTextContent(words);
   });
 });
