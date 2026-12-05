@@ -764,6 +764,23 @@ class WebLookup:
         self._denylist = load_denylist()
         self._last_sec_start: float | None = None
         self.discovered_urls: set[str] = set()
+        # Ten-digit CIKs SEC's company search returned to this instance (D169). Held in memory
+        # only: a new process starts with none, so a resumed run must search again.
+        self._searched_ciks: set[str] = set()
+        # Addresses this instance's web search returned, as returned (D209). In memory only too.
+        self._searched_urls: set[str] = set()
+
+    def record_web_search(self, urls: Iterable[str]) -> None:
+        """Keep the addresses a web search returned, unaltered."""
+        self._searched_urls.update(urls)
+
+    def returned_by_web_search(self, url: str) -> bool:
+        """Whether ``url`` is, character for character, an address a web search returned."""
+        return url in self._searched_urls
+
+    def returned_by_company_search(self, cik: str) -> bool:
+        """Whether ``cik`` (1 to 10 digits and nothing else) is one a company search returned."""
+        return bool(_CIK.fullmatch(cik)) and f"{int(cik):010d}" in self._searched_ciks
 
     @property
     def runtime(self) -> Runtime:
@@ -1085,6 +1102,7 @@ class WebLookup:
             {"cik": f"{cik:010d}", "ticker": _field(ticker), "name": _field(name)}
             for cik, ticker, name in [*exact, *named][:MAX_MATCHES]
         ]
+        self._searched_ciks.update(item["cik"] for item in found)
         lines = [f"{item['cik']} {item['ticker']} {item['name']}" for item in found]
         head = f"{len(found)} match(es) for the query; the list is retained as {got.source_id}."
         summary = _summary([head if found else f"No company matched. {head}", *lines])

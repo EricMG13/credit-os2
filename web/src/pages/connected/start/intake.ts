@@ -88,7 +88,10 @@ export const SOURCE_TYPES = /\.(?:pdf|htm|html|docx|pptx|txt|md|xlsx|csv|json|js
 export const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV, JSON and JSONL";
 
 export const SYNTHETIC_LIMITS =
-  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthrough covers only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31. Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed. Only the listed files are accepted for each walkthrough.";
+  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files. Only the listed files are accepted for each walkthrough.";
+
+/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
+export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
 
 export type EditedSections = {
   valuation?: boolean;
@@ -287,6 +290,8 @@ export type IntakeView = {
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
   sectorRv?: Reading["sector_rv"];
+  /** Sources the service read no text from; a row for one is not shown as inspected. */
+  unread?: readonly string[];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
@@ -531,9 +536,11 @@ export function placeOf(state: unknown): Place | undefined {
   return PLACES.find((place) => place === state.startRun);
 }
 
-export function documentsRead(inspected: number, ignored: number) {
-  const noun = inspected === 1 ? "document" : "documents";
-  return `${String(inspected)} ${noun} inspected, ${String(ignored)} ignored.`;
+export function documentsRead(inspected: number, ignored: number, unread = 0) {
+  const read = inspected - unread;
+  const noun = read === 1 ? "document" : "documents";
+  const gap = unread > 0 ? `${String(unread)} could not be read, ` : "";
+  return `${String(read)} ${noun} inspected, ${gap}${String(ignored)} ignored.`;
 }
 
 /** One file's bytes, read on their own so no two reads overlap. */
@@ -646,6 +653,9 @@ export function contextFormValues(forms: Forms, context: Context) {
 /** The refusal of a draft the service lost: the files fetched from the SEC went with it. */
 export const REFETCH = " Add the SEC filings again.";
 
+/** Said when the analyst starts over (carry, or another issuer) from a draft with fetched filings. */
+export const FILINGS_LEFT = `The SEC filings fetched for the previous draft were dropped.${REFETCH}`;
+
 /** A draft refusal's words, and when it took fetched files with it, that they must be added again. */
 export function lostDraftText(failure: unknown, heldFetched: boolean) {
   const lost =
@@ -676,6 +686,15 @@ export function lostSubmitText(failure: unknown) {
     ? "The page lost contact with the service, so it cannot tell whether the run started."
     : `${asSentence(errorText(failure))} The run may or may not have started.`;
   return `${lead} Submitting again is safe. The service starts one run for this approval and returns that run if it already exists.`;
+}
+
+/**
+ * A sign-in (401) or permission (403) refusal of Submit is made before the service reads the
+ * request, so that attempt started nothing. It says nothing about an earlier attempt whose reply
+ * was lost: after one, the outcome stays unknown.
+ */
+export function refusedUnread(failure: unknown, earlierUnknown: boolean): failure is RequestError {
+  return !earlierUnknown && failure instanceof RequestError && [401, 403].includes(failure.status);
 }
 
 function newestPeriod(reading?: Reading) {

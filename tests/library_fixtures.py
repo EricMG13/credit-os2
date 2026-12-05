@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from pathlib import Path
 
 METHOD = {
@@ -124,6 +125,45 @@ def _fixture_run(spec: RunSpec) -> dict[str, object]:
     return run
 
 
+def model_call(run: Mapping[str, object], module: str, **changes: object) -> dict[str, object]:
+    """One schema-valid ``model-call/1`` record of a real provider call (no synthetic mark), bound
+    to the run as its call log binds it. A test overrides any field by keyword."""
+    stamp = "2026-11-01T10:00:00Z"
+    return {
+        "schema_version": "model-call/1",
+        "run_id": run["run_id"],
+        "case_id": run["issuer_id"],
+        "pathway": run["pathway"],
+        "module_id": module,
+        "step_id": "step-1",
+        "attempt": 0,
+        "call_index": 0,
+        "config_id": run["run_id"],  # the fixture's run id carries no configuration suffix
+        "provider": "copilot",
+        "requested_model": "gpt-6.1-sol",
+        "reported_model": "gpt-6.1-sol",
+        "requested_effort": "medium",
+        "invocation_digest": "a" * 64,
+        "request_id": "req_1",
+        "http_status": None,
+        "started_at": stamp,
+        "first_byte_at": stamp,
+        "finished_at": stamp,
+        "input_tokens": 1,
+        "cached_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 1,
+        "reasoning_tokens": 0,
+        "reserved_usd": "0",
+        "settled_usd": "0",
+        "cost_status": "computed",
+        "tool_calls": [],
+        "submit_sha256": None,
+        "error_class": None,
+        "error": None,
+    } | changes
+
+
 def make_run(workspace: Path, folder: str, **changes) -> Path:
     """One completed run folder, consistent in every hash unless a test changes it after."""
     spec = RunSpec(**changes)
@@ -238,14 +278,15 @@ def make_run(workspace: Path, folder: str, **changes) -> Path:
     raw = json.dumps(completion, indent=2).encode()
     put(run_dir / f"completed-{sha(raw)}.json", raw)
     calls = [
-        {
-            "module_id": modules[i % len(modules)],
-            "requested_model": "gpt-6.1-sol",
-            "reported_model": "gpt-6.1-sol",
-            "requested_effort": "medium",
-            "started_at": spec.first_call or f"2026-11-0{i + 1}T10:00:00Z",
-            "settled_usd": amount,
-        }
+        model_call(
+            run,
+            modules[i % len(modules)],
+            call_index=i,
+            started_at=spec.first_call
+            or (date(2026, 11, 1) + timedelta(days=i)).isoformat() + "T10:00:00Z",
+            settled_usd=amount,
+            cost_status="unknown" if amount is None else "computed",
+        )
         for i, amount in enumerate(spec.settled)
     ]
     put(run_dir / "live/calls.jsonl", "".join(json.dumps(c) + "\n" for c in calls).encode())

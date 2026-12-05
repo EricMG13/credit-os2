@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import type { Mark } from "../../overview/marks";
@@ -82,7 +83,7 @@ function printedChange(
  */
 export const pairNamed = (data: EarningsAgainstDebt) =>
   data.comparison && data.periods.length > 2
-    ? `${data.comparison.from} → ${data.comparison.to}`
+    ? `${periodLabel(data.comparison.from)} → ${periodLabel(data.comparison.to)}`
     : null;
 
 /** The stated change with its sign: "+1,355", "−6,585", "0". */
@@ -229,7 +230,7 @@ export function leverageReading(
 ) {
   const figures = leverage.values.map(
     (value) =>
-      `${value.label} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
+      `${periodLabel(value.label)} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
   );
   const badge = changeBadge(leverage.values, comparison, "x", "leverage");
   const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
@@ -238,11 +239,11 @@ export function leverageReading(
 
 /** The kicker's span: one period by name, otherwise the first to the last. */
 export function periodSpan(labels: readonly string[], ordered = true) {
-  if (!ordered) return labels.join(", ");
+  if (!ordered) return labels.map((label) => periodLabel(label)).join(", ");
   const [first] = labels;
   const last = labels.at(-1);
   if (!first || !last) return "";
-  return first === last ? first : `${first} → ${last}`;
+  return first === last ? periodLabel(first) : `${periodLabel(first)} → ${periodLabel(last)}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -378,7 +379,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
   const word = Math.max(
     0,
     ...data.periods.flatMap((period) =>
-      period.label.split(/\s+/).map((part) => textWidth(part, SIZE.tick)),
+      periodLabel(period.label)
+        .split(/\s+/)
+        .map((part) => textWidth(part, SIZE.tick)),
     ),
   );
   const pad = Math.max(PAD, word / 2 + 2);
@@ -395,7 +398,7 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
       tiers === 1 ? 2 * pad - 4 : Infinity,
     );
   const periodLines = data.periods.map((period, index) =>
-    wrap(period.label, room(index), SIZE.tick),
+    wrap(periodLabel(period.label), room(index), SIZE.tick),
   );
   const tierDepth = Array.from({ length: tiers }, (_, tier) =>
     Math.max(1, ...periodLines.filter((_, index) => index % tiers === tier).map((l) => l.length)),
@@ -507,7 +510,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
 /** The figure's reading: every measure in every period as written, and the stated change. */
 export function earningsReading(data: EarningsAgainstDebt, form: string) {
   const parts = data.measures.map((measure) => {
-    const figures = measure.values.map((value) => `${value.label} ${cellWords(value.cell)}`);
+    const figures = measure.values.map(
+      (value) => `${periodLabel(value.label)} ${cellWords(value.cell)}`,
+    );
     const badge = changeBadge(measure.values, data.comparison, data.unit, TONE_KEY[measure.key]);
     const pair = pairNamed(data);
     const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
@@ -523,7 +528,9 @@ const ratio = (cell: Reading | null) =>
 export function earningsTable(data: EarningsAgainstDebt) {
   const labels = data.periods.map((period) => period.label);
   const comparison = data.comparison;
-  const changeHeader = comparison ? [`Change, ${comparison.from} → ${comparison.to}`] : [];
+  const changeHeader = comparison
+    ? [`Change, ${periodLabel(comparison.from)} → ${periodLabel(comparison.to)}`]
+    : [];
   const rows = data.measures.map((measure) => {
     const moved = printedChange(measure.values, comparison, data.unit);
     return [
@@ -558,7 +565,7 @@ export function earningsTable(data: EarningsAgainstDebt) {
     : [];
   return {
     caption: `Earnings against debt and leverage, ${data.unit}, ${periodSpan(labels, data.ordered)}`,
-    headers: ["Measure", ...labels, ...changeHeader],
+    headers: ["Measure", ...labels.map((label) => periodLabel(label)), ...changeHeader],
     rows: [...rows, ...leverageRow],
   };
 }
@@ -621,7 +628,7 @@ export function leverageSlope(
       y: cell?.kind === "number" ? y(cell.value) : null,
       value: cell?.kind === "number" ? cell.value : null,
       text: cell?.kind === "number" ? `${group(cell.text)}x` : null,
-      periodLines: wrap(value.label, Math.max(60, step - 8), SIZE.tick),
+      periodLines: wrap(periodLabel(value.label), Math.max(60, step - 8), SIZE.tick),
       compared: comparison?.to === value.label,
     };
   });

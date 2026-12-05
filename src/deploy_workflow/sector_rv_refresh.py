@@ -325,10 +325,12 @@ class WorkPcCommandRefresher:
                 adapter_name=self.adapter_name,
             )
         except (OSError, UnicodeDecodeError) as error:
+            _LOG.warning("Work PC Bloomberg refresh failed to start: %s", error)
             return RefresherReply(
                 ok=False,
                 reset_confirmed=False,
-                reason=sanitize_text(f"Work PC Bloomberg refresh failed to start: {error}"),
+                # The kind only: `sanitize_text` leaves part of a path that holds a space.
+                reason=f"Work PC Bloomberg refresh failed to start: {type(error).__name__}",
                 adapter_name=self.adapter_name,
             )
         return _parse_command_output(done, self.adapter_name)
@@ -479,7 +481,7 @@ def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
     if not _holds_required(hits):
         return None
     repeated = [
-        f"{column} (headed {', '.join(' '.join(head[i].text.split()) for i in found)})"
+        f"{column} (headed {', '.join(sanitize_text(head[i].text) for i in found)})"
         for column, found in hits.items()
         if len(found) > 1
     ]
@@ -510,8 +512,9 @@ def _rv_header_rows(raw: bytes) -> dict[str, int]:
 
 def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
     """The workbook's sheets refused for a repeated RV column, each named with why, and logged."""
+    safe_source = sanitize_text(source_name)
     found = [
-        f"{source_name} [worksheet {name}]: {why}"
+        f"{safe_source} [worksheet {sanitize_text(name)}]: {why}"
         for name, _, cells in first_rows(raw)
         if (why := repeat_refusal(cells)) is not None
     ]
@@ -630,17 +633,39 @@ def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
     return tuple(cells)
 
 
+def _known_not_rv(raw: bytes) -> bool:
+    """Whether a file `_validate_xlsx_bounds` refuses is known not to be an RV workbook: it has no
+    ZIP signature, so it is no OOXML workbook, or the reader opens it and no sheet has the RV
+    headers (including refused repeated headers). A file the reader refuses stays unknown."""
+    if not raw.startswith(b"PK\x03\x04"):
+        return True
+    with pe.reading(cached_formulas=True):
+        if not pe.workbook_sheets(raw):
+            return False
+        return not any(
+            market_index(cells) is not None or repeat_refusal(cells) is not None
+            for _, _, cells in first_rows(raw)
+        )
+
+
 def inspect_sources(
     files: Mapping[str, bytes], *, case_kind: str, refresh_configured: bool
 ) -> SectorRvInspection:
-    """Pure offline inspection of `.xlsx` sources (bounded; zero disk writes or subprocesses)."""
+    """Pure offline inspection of `.xlsx` sources (zero disk writes or subprocesses). The bounds
+    refuse an RV workbook, or a file that cannot be told from one; any other is not ours."""
     books: list[InspectedWorkbook] = []
     refused: list[str] = []
     for name in sorted(files):
         if not name.lower().endswith(".xlsx"):
             continue
         raw = files[name]
-        _validate_xlsx_bounds(raw)
+        try:
+            _validate_xlsx_bounds(raw)
+        except ValueError as error:
+            if not _known_not_rv(raw):
+                raise
+            _LOG.info("Sector RV inspection leaves out %s, not an RV workbook: %s", name, error)
+            continue
         extraction = xlsx_content(raw)
         with pe.reading(cached_formulas=True):  # one parse for both looks at the headers
             refused += _refused_sheets(name, raw)
@@ -684,7 +709,8 @@ def _read_regular_output(output_path: Path) -> tuple[bytes | None, str]:
                 return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
             raw = stream.read(MAX_BYTES + 1)
     except OSError as error:
-        return None, sanitize_text(f"refreshed workbook could not be read safely: {error}")
+        _LOG.warning("refreshed workbook %s could not be read: %s", output_path, error)
+        return None, f"refreshed workbook could not be read safely: {type(error).__name__}"
     if len(raw) > MAX_BYTES:
         return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
     return raw, ""
@@ -1086,7 +1112,9 @@ def load_receipt_document(path: Path) -> tuple[str, bool, tuple[RefreshReceipt, 
     try:
         payload = json.loads(path.read_bytes().decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {error}") from error
+        # Published as a gap's reason: an OSError's own text holds the server's path.
+        why = type(error).__name__ if isinstance(error, OSError) else error
+        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {why}") from error
     if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
         raise ValueError(f"invalid {RECEIPT_FILENAME} schema_version")
     case_kind = payload.get("case_kind", "")

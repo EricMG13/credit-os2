@@ -349,7 +349,7 @@ def test_one_cell_rows_naming_a_section_open_it_as_they_did_at_the_base():
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
-        ("No breach", True),
+        ("No breach", False),
         ("Breach", True),
         ("Not cured in hard breach", True),
         ("10 hard breaches; 0 soft breaches", True),

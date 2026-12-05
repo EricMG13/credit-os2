@@ -198,3 +198,16 @@ Built and tested offline: the checks against hand-written findings on SYNTHETIC 
 (`tools/synthetic_portfolio_workbooks.py`, `tests/test_portfolio_workbook.py`), the launcher's
 instructions, items and readiness for the full assessment with no workbook, a clean one and one with
 wrong sums, and every other pathway unchanged. Not accepted: acceptance needs the paid run.
+
+## Amendment, 2026-12-04: the statuses `No breach` and `Not in breach` (owner decision D168)
+
+Owner, in the quality loop: "Yes: treat only the whole statuses No breach and Not in breach as
+compliant, and change that one test row". Branch `ql/fix-medium-inputs-2`, not merged to `main`
+when this was written: the export check (`is_breach_status` in
+`src/deploy_vii/inputs/portfolio_export.py`) reads a status as stating a breach when it holds the
+word "breach", except the whole statuses `No breach` and `Not in breach`, letter case and spacing
+aside, which state that the limit is not breached. A longer status that holds the word is read as
+a breach as before, one that begins with those words included. The row `("No breach", True)` of
+`tests/test_portfolio_export_review.py` becomes `("No breach", False)`. The proposed
+recommendation's own list of breached statuses
+(`2026-11-25-deliverables-and-recommendations.md`, rule 4) is separate and is not changed.

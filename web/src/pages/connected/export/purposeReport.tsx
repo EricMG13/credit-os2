@@ -4,6 +4,7 @@ import { ScatterPlot } from "@/components/chart/ScatterPlot";
 import { reportDate, scopeLabel } from "../issuerEntry";
 import {
   classifySections,
+  displayColumns,
   methodNote,
   readParagraph,
   readerText,
@@ -29,10 +30,11 @@ import {
   usePortfolioBasisFailed,
   usePortfolioBasisLoading,
 } from "../report/PortfolioBasis";
+import { registerTable } from "../report/leads/read";
 import { namedTable, type ReportView } from "../reportView";
 import { plainText, richParts } from "../richText";
 import { LegacyVisuals } from "../visuals";
-import { qualificationBlocks } from "../visuals/drawnQualifications";
+import { citesSource, drawnAmount, qualificationBlocks } from "../visuals/drawnQualifications";
 import { portfolioLimits } from "../visuals/PortfolioLimits";
 import { amount, distinct, rangeTicks } from "../visuals/visualData";
 import { printableTable } from "./printTable";
@@ -50,6 +52,8 @@ type Purpose = {
   restrictions?: string[];
   charts?: ReactElement[];
   gap?: string;
+  /** A sentence for each table the report does not show. */
+  missing?: string[];
   exhibits?: Exhibit[];
   passages?: PurposeSection[];
   overview?: SpecialistOverview;
@@ -111,7 +115,8 @@ function ProseLines({ items }: { items: readonly string[] }) {
 }
 
 function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: string | null }) {
-  const { title, decision, withheld = 0, restrictions, charts, gap, passages, exhibits } = purpose;
+  const { title, decision, withheld = 0, restrictions, charts, passages, exhibits } = purpose;
+  const notShown = [...(purpose.gap ? [purpose.gap] : []), ...(purpose.missing ?? [])];
   return (
     <div className="issuer-front-page grid min-w-0 gap-5">
       <section className="issuer-front-page-decision grid gap-2 border-b border-border-hairline pb-4">
@@ -127,7 +132,9 @@ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: strin
         {withheld > 0 && <p>{withheldLine(withheld)}</p>}
       </section>
       {charts}
-      {gap && <p>{gap}</p>}
+      {notShown.map((sentence) => (
+        <p key={sentence}>{sentence}</p>
+      ))}
       {exhibits?.map(({ title, table, notes }) => (
         <section key={title} className="grid min-w-0 gap-2">
           <h3 className="font-display text-h4">{title}</h3>
@@ -298,6 +305,9 @@ function findingTable(
   return addresses.length === 1 ? table : undefined;
 }
 
+const CELLS_NOT_SHOWN =
+  'This report does not show what the module wrote in the cells of this table that read "Withheld".';
+
 function exhibit(
   table: Table | undefined,
   title: string,
@@ -310,15 +320,19 @@ function exhibit(
     return [];
   const released = qualifications.filter((body) => Boolean(safe(body)));
   const unresolved = withhold || released.length !== qualifications.length;
-  const data = printableTable(table, unresolved).table;
-  const rows = data.rows.map((row) =>
-    row.cells.every((cell) => !cell.trim() || safe(cell))
-      ? row
-      : {
-          ...row,
-          cells: row.cells.map((cell, at) => (at === 0 && safe(cell) ? cell : "Withheld")),
-        },
-  );
+  const printed = printableTable(table, unresolved);
+  const data = printed.table;
+  // A column the page does not draw, such as Source, withholds nothing in the columns it does draw.
+  const columns = displayColumns(data.headers, false, table.rows);
+  if (!columns.length) return [];
+  const rows = data.rows.map((row) => {
+    if (columns.every((at) => !row.cells[at]?.trim() || safe(row.cells[at]))) return row;
+    const cells = row.cells.map((cell, at) =>
+      !columns.includes(at) || (at === columns[0] && safe(cell)) ? cell : "Withheld",
+    );
+    return { ...row, cells };
+  });
+  if (!displayColumns(data.headers, false, rows).length) return [];
   const notes = [...(note ? [note] : []), ...released];
   // Each sentence speaks only of what the page lacks. With no note printed over the table, that is
   // its basis; under a printed note it is the cells, which read "Withheld", and nothing is said of
@@ -326,11 +340,14 @@ function exhibit(
   if (withhold)
     notes.push(
       notes.length
-        ? 'This report does not show what the module wrote in the cells of this table that read "Withheld".'
+        ? CELLS_NOT_SHOWN
         : "The observation basis for this table is not shown in this report.",
     );
-  else if (unresolved)
-    notes.push("Some observation qualifications are only available in Evidence.");
+  else {
+    if (unresolved) notes.push("Some observation qualifications are only available in Evidence.");
+    const gated = rows.some((row, at) => row !== data.rows[at]);
+    if (gated || printed.withheld) notes.push(CELLS_NOT_SHOWN);
+  }
   return [{ title, table: { ...data, rows }, notes }];
 }
 
@@ -906,6 +923,39 @@ function publishedCharts(
   );
 }
 
+/**
+ * The reference check for what a module wrote in or beside a table. A register row id passes the
+ * publication check, so text that still cites a source as `drawnAs` shows it is refused too (D165).
+ */
+function uncited(safe: SafeText, drawnAs: (text: string) => string): SafeText {
+  return (text) => (citesSource(drawnAs(text)) ? "" : safe(text));
+}
+
+/** The table with each bracket that only cites left out of its headings and cells (`drawnAmount`). */
+function withoutIds(table: Table): Table {
+  const drawn = (text: string) => drawnAmount(text) ?? text;
+  return {
+    ...table,
+    headers: table.headers.map(drawn),
+    rows: table.rows.map((row) => ({ ...row, cells: row.cells.map(drawn) })),
+  };
+}
+
+/**
+ * A table a module wrote under a looked-for heading, without register ids: what still cites after
+ * the module codes are drawn as names reads "Withheld" or is left out, and the exhibit says so.
+ */
+function writtenExhibit(
+  table: Table,
+  title: string,
+  safe: SafeText,
+  qualifications: readonly string[],
+  withhold: boolean,
+) {
+  const check = uncited(safe, readerText);
+  return exhibit(withoutIds(table), title, check, undefined, qualifications, withhold);
+}
+
 // The sentence a table note opens with when it states the reporting unit of the table's amounts.
 const UNIT_NOTE = /^Amounts are .+? unless stated otherwise\./;
 
@@ -922,8 +972,117 @@ function tableNotes(entry: OutputEntry | undefined, table: Table | undefined, sa
   if (!section || section.blocks.filter(({ type }) => type === "table").length !== 1)
     return { notes: [], released: false };
   const notes = sectionParagraphs(section).map(({ body }) => body);
-  if (!notes.every((body) => Boolean(safe(body)))) return { notes: [], released: false };
+  const check = uncited(safe, readerText);
+  if (!notes.every((body) => Boolean(check(body)))) return { notes: [], released: false };
   return { notes, released: UNIT_NOTE.test(plainText(notes[0] ?? "")) };
+}
+
+/** Every table the module wrote under the heading among its findings; none when one is ragged. */
+function headedTables(entry: OutputEntry, heading: string) {
+  const tables = classifySections(entry.sections)
+    .filter(
+      ({ role, section }) =>
+        (role === "finding" || role === "drawing") && section.heading === heading,
+    )
+    .flatMap(({ section }) => section.blocks)
+    .filter((block): block is Table => block.type === "table");
+  const whole = tables.every((table) =>
+    table.rows.every((row) => row.cells.length === table.headers.length),
+  );
+  return whole ? tables : [];
+}
+
+type BuildExhibit = (entry: OutputEntry, table: Table, title: string) => Exhibit[];
+
+/** The module's tables under the heading as exhibits; a second one is numbered. */
+function writtenExhibits(
+  entry: OutputEntry | undefined,
+  heading: string,
+  title: string,
+  build: BuildExhibit,
+) {
+  if (!entry) return [];
+  return headedTables(entry, heading).flatMap((table, at) =>
+    build(entry, table, at ? `${title}, table ${String(at + 1)}` : title),
+  );
+}
+
+/**
+ * A table printed with the text of its own section. When the section holds a second table, nothing
+ * says which one a paragraph qualifies: none is printed over either and their amounts are withheld.
+ */
+function qualified(safe: SafeText, drawn = (table: Table) => table): BuildExhibit {
+  return (entry, table, title) => {
+    const section = entry.sections.find(({ blocks }) => blocks.includes(table));
+    const notes = section ? sectionParagraphs(section).map(({ body }) => body) : [];
+    const shared =
+      notes.length > 0 && section?.blocks.filter((b) => b.type === "table").length !== 1;
+    return writtenExhibit(drawn(table), title, safe, shared ? [] : notes, shared);
+  };
+}
+
+/** A method register: its id, the title it is drawn under and the columns that identify it. */
+type Register = readonly [id: string, title: string, ...headers: string[]];
+
+const STRESS_REGISTERS: readonly Register[] = [
+  ["T2DS.1", "Stress scenarios"],
+  ["T2DS.4", "Stressed flows and metrics"],
+];
+const BREAK_REGISTERS: readonly Register[] = [["T2DS.6", "Break points"]];
+const RUNWAY_REGISTERS: readonly Register[] = [
+  ["T2E.5", "Liquidity bridge", "Bridge Item", "Amount"],
+  ["T2E.6", "Cash runway", "Calculation", "Result"],
+];
+const MATURITY_REGISTERS: readonly Register[] = [
+  ["T3D.2", "Instrument maturities", "Instrument", "Amount", "Maturity Date"],
+];
+
+/** A register's scenario key, which the stressed metrics' columns name, loses the "ID" hiding it. */
+function scenarioKey(table: Table): Table {
+  const headers = table.headers.map((name) => (name === "Scenario ID" ? "Scenario" : name));
+  return { ...table, headers };
+}
+
+function registerExhibit(
+  entry: OutputEntry | undefined,
+  [id, title, ...headers]: Register,
+  safe: SafeText,
+) {
+  const table = entry && registerTable(entry, id, headers);
+  if (!entry || !table?.rows.every(({ cells }) => cells.length === table.headers.length)) return [];
+  // A register is held to its text as written, so a module code in it still cites: the row's cells
+  // read "Withheld" and a citing note is left out, each stated by the exhibit.
+  const asWritten = uncited(safe, (text) => text);
+  // The section's notes are found by the table as written; the copy without ids is what is drawn.
+  return qualified(asWritten, scenarioKey)(entry, table, title);
+}
+
+type Slot = readonly [name: string, drawn: Exhibit[]];
+
+/**
+ * D165: where no table is written under the looked-for heading, the module registers that hold the
+ * information are drawn, and each absent one is named; with none of them, the looked-for table is.
+ */
+function writtenOrRegisters(
+  name: string,
+  found: Exhibit[],
+  entry: OutputEntry | undefined,
+  registers: readonly Register[],
+  safe: SafeText,
+): Slot[] {
+  if (found.length) return [[name, found]];
+  const slots = registers.map((register): Slot => {
+    return [register[1].toLowerCase(), registerExhibit(entry, register, safe)];
+  });
+  return slots.some(([, drawn]) => drawn.length) ? slots : [[name, []]];
+}
+
+const drawnIn = (slots: readonly Slot[]) => slots.flatMap(([, drawn]) => drawn);
+
+function missingTables(slots: readonly (readonly [string, readonly Exhibit[]])[]) {
+  return slots
+    .filter(([, found]) => !found.length)
+    .map(([name]) => `No ${name} table is shown in this report.`);
 }
 
 export function covenantRefinancing(
@@ -939,23 +1098,42 @@ export function covenantRefinancing(
   const covenant = chosenPassage(view, run, legal, ["Bottom line"], safe);
   const lead = opening.body ?? refinancing.body ?? covenant.body;
   if (!lead) return null;
-  const maturities = findingTable(funding, "Refinancing need by maturity", [
-    "Local facility label",
-    "June principal, USD m",
-    "Inside 18-month horizon",
-  ]);
-  const runway = findingTable(cash, "Liquidity and cash runway", [
-    "Decision driver",
-    "Evidence-supported base",
-  ]);
-  // The runway table prints its notes only with its amounts. The funding-gap table prints notes
-  // that pass the check even while its amounts are withheld for want of the unit sentence.
-  const runwayNotes = tableNotes(cash, runway, safe);
-  const scenarios = findingTable(cash, "Funding gap", [
-    "Case / horizon",
-    "Floor-preserving revolver requirement",
-  ]);
-  const scenarioNotes = tableNotes(cash, scenarios, safe);
+  const need = "Refinancing need by maturity";
+  const maturities = writtenOrRegisters(
+    "refinancing need by maturity",
+    writtenExhibits(funding, need, need, qualified(safe)),
+    funding,
+    MATURITY_REGISTERS,
+    safe,
+  );
+  // The runway table prints its notes only with its amounts. The liquidity module's funding-gap
+  // table prints notes that pass the check even while its amounts are withheld for want of the unit
+  // sentence. The refinancing module's funding-gap register carries its currency and scale.
+  const heading = "Liquidity and cash runway";
+  const headedRunway = writtenExhibits(cash, heading, heading, (entry, table, title) => {
+    const { notes, released } = tableNotes(entry, table, safe);
+    return writtenExhibit(table, title, safe, released ? notes : [], !released);
+  });
+  const runway = writtenOrRegisters(
+    heading.toLowerCase(),
+    headedRunway,
+    cash,
+    RUNWAY_REGISTERS,
+    safe,
+  );
+  const illustrations = writtenExhibits(
+    cash,
+    "Funding gap",
+    "Funding gap illustrations",
+    (entry, table, title) => {
+      const { notes, released } = tableNotes(entry, table, safe);
+      return writtenExhibit(table, title, safe, notes, !released);
+    },
+  );
+  const gaps = [
+    ...writtenExhibits(funding, "Funding gap", "Funding gap", qualified(safe)),
+    ...illustrations,
+  ];
   // The not-shown sentence is decided by the same lookups that draw the headroom chart and table.
   const headroomHeading = "Chart data: covenant headroom";
   const headroomChart = ownerChart(legal, headroomHeading, safe);
@@ -982,26 +1160,8 @@ export function covenantRefinancing(
     gap: charts.length
       ? undefined
       : "No maturity, covenant headroom or liquidity chart is shown in this report.",
-    exhibits: [
-      ...exhibit(maturities, "Refinancing need by maturity", safe),
-      ...exhibit(
-        runway,
-        "Liquidity and cash runway",
-        safe,
-        undefined,
-        runwayNotes.released ? runwayNotes.notes : [],
-        !runwayNotes.released,
-      ),
-      ...exhibit(
-        scenarios,
-        "Funding gap illustrations",
-        safe,
-        undefined,
-        scenarioNotes.notes,
-        !scenarioNotes.released,
-      ),
-      ...headroomTable,
-    ],
+    missing: missingTables([...maturities, ...runway, ["funding gap", gaps]]),
+    exhibits: [...drawnIn(maturities), ...drawnIn(runway), ...gaps, ...headroomTable],
     passages: [
       chosenSection("Liquidity view", opening, lead),
       chosenSection("Refinancing need", refinancing, lead),
@@ -1031,14 +1191,12 @@ export function distressedRestructuring(
   const path = chosenPassage(view, run, workout, ["Bottom line"], safe);
   const lead = opening.body ?? path.body;
   if (!lead) return null;
-  const stress = findingTable(downside, "Downside stress", [
-    "Scenario and assumption",
-    "FCF, USD thousand",
-  ]);
-  const breaks = findingTable(downside, "Break points", [
-    "Rank / break",
-    "EBITDA decline required",
-  ]);
+  const headed = (name: string, registers: readonly Register[]) => {
+    const found = writtenExhibits(downside, name, name, qualified(safe));
+    return writtenOrRegisters(name.toLowerCase(), found, downside, registers, safe);
+  };
+  const stress = headed("Downside stress", STRESS_REGISTERS);
+  const breaks = headed("Break points", BREAK_REGISTERS);
   // The not-shown sentence is decided by the same lookups that draw the recovery chart and table.
   const recoveryHeading = "Chart data: recovery by class";
   const recoveryChart = ownerChart(workout, recoveryHeading, safe);
@@ -1075,11 +1233,8 @@ export function distressedRestructuring(
         : ["No class recovery table is shown in this report."],
     charts,
     gap: charts.length ? undefined : "A runway or recovery chart is not shown in this report.",
-    exhibits: [
-      ...exhibit(stress, "Historical downside stress", safe),
-      ...exhibit(breaks, "Break points", safe),
-      ...recoveryTable,
-    ],
+    missing: missingTables([...stress, ...breaks]),
+    exhibits: [...drawnIn(stress), ...drawnIn(breaks), ...recoveryTable],
     passages: [
       chosenSection("Distress gate", opening, lead),
       chosenSection("Restructuring path", path, lead),
@@ -1139,14 +1294,18 @@ function PortfolioExhibit({
   );
 }
 
-// The historical fixture has a published, standalone current-exposure qualification.
-// A free-form combined proposal/limit qualification has no verified way to separate the scopes.
-function separableLimitBasis(text: string, date: string | null) {
-  const known =
-    /^Synthetic Compliance_Monitor snapshot as of (\d{4}-\d{2}-\d{2})\.(?: Proposal is illustrative\.)?$/.exec(
-      text,
-    );
-  return known?.[1] === date;
+const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+
+// A limits basis or note is printed only when it is dated the run's as-of date. The proposed
+// exposure column is withheld, and delivery cannot tell from its words whether the text restates
+// it, so it must also state no figure besides that date.
+function currentBasis(text: string, asOf: string | null) {
+  const dates: string[] = text.match(ISO_DATE) ?? [];
+  return (
+    dates.length > 0 &&
+    dates.every((date) => date === asOf) &&
+    !/\d/.test(text.replace(ISO_DATE, ""))
+  );
 }
 
 function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) {
@@ -1167,36 +1326,40 @@ function portfolioFigure(entry: OutputEntry, run: PublishedRun, safe: SafeText) 
   const clean = printableTable(table);
   const notes = chartNotes(entry, table);
   const basis = clean.table.headers.indexOf("Basis and limitation");
+  const drawn = limitsAsDrawn(clean.table, run.pathway);
+  // What still cites as drawn, such as a row id in a limit's name, leaves the chart not shown.
+  const asDrawn = uncited(safe, (text) => text);
   if (
     clean.withheld ||
     !safeTable(clean.table, safe) ||
-    !clean.table.rows.every(
-      ({ cells }) =>
-        ["Max single issuer exposure", "Max unrated exposure", "Single issuer", "Unrated"].includes(
-          cells[0] ?? "",
-        ) && separableLimitBasis(cells[basis] ?? "", run.asOf),
-    ) ||
-    notes.some((note) => !safe(note) || !separableLimitBasis(note, run.asOf))
+    !safeTable(drawn, asDrawn) ||
+    !clean.table.rows.every(({ cells }) => currentBasis(cells[basis] ?? "", run.asOf)) ||
+    notes.some((note) => !uncited(safe, readerText)(note) || !currentBasis(note, run.asOf))
   )
     return [];
-  const proposal = clean.table.headers.indexOf("Proposed exposure");
-  const rows = clean.table.rows.map((row) => ({
-    ...row,
-    cells: row.cells.map((cell, at) =>
-      at === proposal
-        ? "Withheld"
-        : at === basis
-          ? cell.replace(/ Proposal is illustrative\.$/, "")
-          : cell,
-    ),
-  }));
   return [
     <PortfolioBasisProvider key={heading} folder={run.folder} enabled>
-      <PortfolioExhibit entry={entry} run={run} table={{ ...clean.table, rows }} notes={notes} />
+      <PortfolioExhibit entry={entry} run={run} table={drawn} notes={notes} />
     </PortfolioBasisProvider>,
   ];
 }
 
+/**
+ * The limits table as the chart draws it, which is text as given: the proposed exposure withheld,
+ * brackets that only cite left out and module codes named (D165).
+ */
+function limitsAsDrawn(table: Table, pathway?: string | null): Table {
+  const proposal = table.headers.indexOf("Proposed exposure");
+  const cited = withoutIds(table);
+  const rows = cited.rows.map((row) => ({
+    ...row,
+    cells: row.cells.map((cell, at) => (at === proposal ? "Withheld" : readerText(cell, pathway))),
+  }));
+  return { ...cited, rows };
+}
+
+// The readers from here to `archivedPortfolio` serve only earlier-format runs: their passages hold
+// recommendations no record clears, so only the retained run's verified wording is printed.
 const PORTFOLIO_EXPOSURE =
   /^(LQD reported [\d,]+ USD par of five ARCC notes at a combined [\d,]+\.\d+ USD value, \d+\.\d+% of matching fund NAV\. This measures the named issuer's held exposure; a small NAV share alone does not prove unused capacity, diversification compliance or easy exit\. Two notes maturing in\d{4} account for [\d,]+\.\d+ USD, \d+\.\d+% of this issuer holding's value; this is the fund's ARCC maturity grouping, not ARCC's total refinancing wall\.)/;
 
@@ -1372,7 +1535,6 @@ interface PortfolioParts {
   committee: OutputEntry;
   run: PublishedRun;
   safe: SafeText;
-  archived: boolean;
   archive: NonNullable<ReturnType<typeof archivedPortfolioDecision>>["passage"] | undefined;
   archiveCut: number;
   position: ReturnType<typeof portfolioExposure>;
@@ -1381,7 +1543,7 @@ interface PortfolioParts {
 }
 
 function portfolioPurpose(parts: PortfolioParts): Purpose {
-  const { committee, run, safe, archived, archive, archiveCut, position, hold, status } = parts;
+  const { committee, run, safe, archive, archiveCut, position, hold, status } = parts;
   const challenge = archive
     ? archivedCommitteeChallenge(committee, safe)
     : { rows: [], withheld: 0 };
@@ -1402,8 +1564,8 @@ function portfolioPurpose(parts: PortfolioParts): Purpose {
   // The decision is chosen from the archived posture passages and the exposure passages: those the
   // check left out are counted once, here, although the stress section reads the exposure passages
   // too.
-  const read = archived ? readPassages(committee, ["Final Sizing Posture"], safe) : undefined;
-  const posture = read ? read.withheld + read.passages.length - (archive ? 1 : 0) : 0;
+  const read = readPassages(committee, ["Final Sizing Posture"], safe);
+  const posture = read.withheld + read.passages.length - (archive ? 1 : 0);
   return {
     title,
     decision: [...findings.map(({ body }) => body), ...(hold ? [hold] : [])],
@@ -1428,6 +1590,153 @@ function portfolioPurpose(parts: PortfolioParts): Purpose {
   };
 }
 
+function archivedPortfolio(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+  committee: OutputEntry,
+): Purpose | null {
+  const decided = archivedPortfolioDecision(committee, safe);
+  const archive = decided?.passage;
+  const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
+  const held = Boolean(treatment?.held);
+  const hold = treatment?.held ? treatment.reason : "";
+  if (!archive && !held) return null;
+  const position = portfolioExposure(view, safe, archive ? undefined : (run.asOf ?? ""));
+  const historicalFinding = archive?.body === PORTFOLIO_DISPOSITION + " " + PORTFOLIO_EXPLANATION;
+  if (!historicalFinding && !position?.observed) return null;
+  const status = treatment?.status ?? "unavailable";
+  const archiveCut = decided?.cut ?? 0;
+  const stop = positionStop(view, run, safe, held);
+  const shown = positionLeft(position, stop);
+  const parts = { committee, run, safe, archive, archiveCut, position: shown, hold, status };
+  return statingStop(portfolioPurpose(parts), stop);
+}
+
+const POSITION_NOT_SHOWN =
+  "No portfolio passage or table of the security selection module is shown.";
+const PASSAGES_NOT_SHOWN = "No portfolio passage of the security selection module is shown.";
+
+/** `whole` stops the position module's tables as well as its passages. */
+type PositionStop = { whole: boolean; restrictions: string[]; sentences: string[] };
+
+/**
+ * What of the position module is not printed, and why. Its own hold stops everything it wrote; the
+ * committee's hold alone stops its passages and leaves its held positions (D166).
+ */
+function positionStop(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+  committeeHeld: boolean,
+): PositionStop | undefined {
+  const own = decisionTreatment(view, run, "CP-3", "instrument", safe);
+  if (own?.held)
+    return {
+      whole: true,
+      restrictions: [`Instrument preference ${own.status}`],
+      sentences: [own.reason, POSITION_NOT_SHOWN],
+    };
+  if (!committeeHeld || !selectedOutput(view, "CP-3")) return undefined;
+  return { whole: false, restrictions: [], sentences: [PASSAGES_NOT_SHOWN] };
+}
+
+/** The archived position reading with what the stop leaves of it. */
+function positionLeft(position: ReturnType<typeof portfolioExposure>, stop?: PositionStop) {
+  if (!stop) return position;
+  if (stop.whole || !position) return null;
+  return { ...position, observed: undefined, conditions: [], stressCut: 0, withheld: 0 };
+}
+
+/** The report, and the Overview fed from it, saying that the position module is not shown. */
+function statingStop(purpose: Purpose, stop: PositionStop | undefined): Purpose {
+  const { overview } = purpose;
+  if (!stop || !overview) return purpose;
+  const { label = "Portfolio passages not shown", reason, source } = overview.restriction ?? {};
+  return {
+    ...purpose,
+    decision: [...purpose.decision, ...stop.sentences],
+    restrictions: [...(purpose.restrictions ?? []), ...stop.restrictions],
+    overview: {
+      ...overview,
+      restriction: { label, reason: [reason, ...stop.sentences].filter(Boolean).join(" "), source },
+    },
+  };
+}
+
+const PORTFOLIO_HEADINGS = ["Portfolio view", "Portfolio Fit", "Portfolio fit"];
+const INPUT_GATE = "Input|Available / Missing|Source|Limitation|Portfolio Impact";
+
+/** The portfolio input gate (T3C.1, wherever the module put it) records holdings dated `date`. */
+function recordsHoldings(position: OutputEntry, date: string) {
+  return classifySections(position.sections)
+    .filter(({ role, section }) => role !== "hidden" && /^T3C\.1(?!\d)/.test(section.heading))
+    .flatMap(({ section }) => section.blocks)
+    .some(
+      (block) =>
+        block.type === "table" &&
+        block.headers.join("|") === INPUT_GATE &&
+        block.rows.some(
+          ({ cells: [input = "", available = ""] }) =>
+            /\bholdings?\b/i.test(input) &&
+            /^Available\b/.test(available) &&
+            available.includes(date),
+        ),
+    );
+}
+
+/** The retained holdings shape where it matches, else the table as the module wrote it. */
+function heldPositions(position: OutputEntry, safe: SafeText) {
+  const retained = portfolioHoldings(position, safe);
+  if (retained.length) return retained;
+  const heading = "T3C.0 — Actual held-instrument evidence";
+  return writtenExhibits(position, heading, "Reported held positions", qualified(safe));
+}
+
+/** The committee's passages and the held positions as written, under its recorded hold. */
+function writtenPortfolio(
+  view: ReportView,
+  run: PublishedRun,
+  safe: SafeText,
+  committee: OutputEntry,
+): Purpose | null {
+  const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
+  const position = selectedOutput(view, "CP-3");
+  if (treatment?.status !== "withheld" || !position || !run.asOf) return null;
+  // The position module's passage is never printed here (D166), so the print check does not decide
+  // whether there is a report; the module still has to have written one.
+  const written = writtenPassages(position, PORTFOLIO_HEADINGS);
+  if (!written.length || !recordsHoldings(position, run.asOf)) return null;
+  const title = "Portfolio decision and sizing";
+  const label = "Portfolio action and size withheld";
+  const { reason } = treatment;
+  const stop = positionStop(view, run, safe, true);
+  const holdings = stop?.whole ? [] : heldPositions(position, safe);
+  const charts = portfolioFigure(committee, run, safe);
+  const purpose: Purpose = {
+    title,
+    decision: [reason],
+    restrictions: [label],
+    overview: { title, findings: [], restriction: { label, reason } },
+    charts,
+    gap: charts.length ? undefined : "No portfolio limits chart is shown in this report.",
+    missing: stop?.whole ? [] : missingTables([["held-positions", holdings]]),
+    exhibits: holdings,
+    // The committee's bottom line and key findings carry the held posture, so neither is printed.
+    passages: [
+      passageSection("Committee challenge", committee, ["Committee challenge"], safe),
+      passageSection(
+        "Contrary evidence and change triggers",
+        committee,
+        ["Contrary evidence and what would change the view"],
+        safe,
+      ),
+      passageSection("Limitations", committee, ["Limitations"], safe),
+    ],
+  };
+  return statingStop(purpose, stop);
+}
+
 export function portfolioDecision(
   view: ReportView,
   run: PublishedRun,
@@ -1435,26 +1744,8 @@ export function portfolioDecision(
 ): Purpose | null {
   const committee = selectedOutput(view, "CP-6");
   if (!committee) return null;
-  const archived = earlierScope(run);
-  const decided = archived ? archivedPortfolioDecision(committee, safe) : undefined;
-  const archive = decided?.passage;
-  const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
-  const hold = treatment?.status === "withheld" ? treatment.reason : "";
-  if (!archive && !hold) return null;
-  const position = portfolioExposure(view, safe, archive ? undefined : (run.asOf ?? ""));
-  const historicalFinding = archive?.body === PORTFOLIO_DISPOSITION + " " + PORTFOLIO_EXPLANATION;
-  if (!historicalFinding && !position?.observed) return null;
-  const status = treatment?.status ?? "unavailable";
-  const archiveCut = decided?.cut ?? 0;
-  return portfolioPurpose({
-    committee,
-    run,
-    safe,
-    archived,
-    archive,
-    archiveCut,
-    position,
-    hold,
-    status,
-  });
+  // An earlier-format run the retained readers decline has no report: its passages are not verified.
+  return earlierScope(run)
+    ? archivedPortfolio(view, run, safe, committee)
+    : writtenPortfolio(view, run, safe, committee);
 }

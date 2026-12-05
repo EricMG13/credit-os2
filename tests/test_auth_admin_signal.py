@@ -259,8 +259,18 @@ def test_recreated_identical_proposal_with_reused_id_requires_a_fresh_review(app
         replacement = store.propose_source(
             db, "Ratings", "ratings", "https://ratings.example/feed", "Admin"
         )
-        assert replacement == source
+        assert replacement > source
+        store.remove_source(db, replacement, with_stories=False)
+        # Simulate legacy rowid reuse directly in SQL to verify _MIGRATION_10's trigger.
+        with db:
+            db.execute(
+                "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
+                " VALUES(?, 'Ratings', 'ratings', 'https://ratings.example/feed', 'proposed',"
+                " 'Admin', '2026-11-25T18:00:00+00:00')",
+                (source,),
+            )
         second = live.call("GET", pending, cookie=cookie)[2]["sources"][-1]
+        assert second["id"] == str(source)
         assert second["revision"] != first["revision"]
         path = f"/api/admin/sources/{source}/review"
         assert (

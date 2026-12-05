@@ -76,7 +76,7 @@ the FIGI and the Bloomberg ID, merged in #124. The current deployment acceptance
 
 | # | Item | Where it can be done | Status |
 |---|---|---|---|
-| 14 | **Bloomberg formulas in the Credit Snapshot workbook: the Bloomberg-fed cells (R4) filled by formulas keyed on each instrument's FIGI or Bloomberg ID cell** | Owner ruling, then Work PC if applicable | Parked. The current instructions scope Excel to analysis inputs. The earlier Snapshot exception remains in the shipped implementation and needs a durable product ruling before further workbook delivery work. |
+| 14 | **Bloomberg formulas in the Credit Snapshot workbook: the Bloomberg-fed cells (R4) filled by formulas keyed on each instrument's FIGI or Bloomberg ID cell** | Owner ruling, then Work PC if applicable | Parked. `AGENTS.md` permits the one Credit Snapshot workbook, and `docs/rulings/2026-12-03-credit-snapshot-redesign.md` is the ruling for its redesign; only the formulas stay work-PC work. The formulas must treat the placeholder word `FIGI` in a FIGI cell as blank (CS-R11). |
 
 ## Bloomberg refresh for Sector RV inputs
 

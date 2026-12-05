@@ -9,7 +9,9 @@ of 2026-02-17, 26-000010, is filed the day of the 10-K, not after it).
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from datetime import date, timedelta
 
 import pytest
 from public_filings_fixtures import (
@@ -280,3 +282,26 @@ def test_the_cache_holds_a_bounded_number_of_bytes(box, monkeypatch):
     assert desk.cached("a") is None and desk.cached("b") == b"123456"
     desk.keep("c", b"x" * 11)
     assert desk.cached("c") is None and desk.cached("b") == b"123456"
+
+
+def test_a_kept_older_annual_report_takes_a_row_and_the_count_says_so(box, offline):
+    # SYNTHETIC: one 20-F, then 120 reports on Form 6-K, each filed on a later day of 2026.
+    first = date(2026, 3, 2)
+    numbers = [f"0000000001-26-{n:06d}" for n in range(1, 122)]
+    recent = {
+        "accessionNumber": numbers,
+        "form": ["20-F", *["6-K"] * 120],
+        "filingDate": [(first + timedelta(days=n)).isoformat() for n in range(121)],
+        "reportDate": [""] * 121,
+        "items": [""] * 121,
+        "primaryDocument": ["a.htm"] * 121,
+        "primaryDocDescription": [""] * 121,
+    }
+    doc = {"name": "Synthetic plc", "tickers": [], "filings": {"recent": recent}}
+    box.sec.table[("data.sec.gov", SUBMISSIONS_PATH)] = ok(
+        json.dumps(doc).encode(), "application/json"
+    )
+    got = get(box, "filings", cik=CIK, as_of="2026-11-30").json()
+    # Newest first: the newest 119 reports on Form 6-K, then the 20-F; the oldest 6-K is left out.
+    assert [row["accession"] for row in got["rows"]] == [*numbers[:1:-1], numbers[0]]
+    assert (got["more"], got["kept_older"]) == (1, 1)

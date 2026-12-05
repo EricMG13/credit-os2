@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { cx } from "@/utils/cx";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { Slope } from "../../overview/marks";
@@ -66,7 +67,7 @@ function PeriodBars({ data, width }: { data: EarningsAgainstDebt; width: number 
       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
       width="100%"
       role="img"
-      aria-label={earningsReading(data, period)}
+      aria-label={earningsReading(data, periodLabel(period))}
       data-layout={layout.narrow ? "narrow" : "wide"}
       className="block"
     >
@@ -178,7 +179,7 @@ function PeriodLines({ data, width }: { data: EarningsAgainstDebt; width: number
       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
       width="100%"
       role="img"
-      aria-label={earningsReading(data, labels.join(", "))}
+      aria-label={earningsReading(data, labels.map((label) => periodLabel(label)).join(", "))}
       className="block"
     >
       {layout.panels.map((panel) => (
@@ -485,12 +486,19 @@ function Leverage({
           )}
         </Measured>
       )}
-      {drawn && !many && <Slope marks={marks} tone="none" suffix="x" label={reading} />}
+      {drawn && !many && (
+        <Slope
+          marks={marks.map((mark) => ({ ...mark, label: periodLabel(mark.label) }))}
+          tone="none"
+          suffix="x"
+          label={reading}
+        />
+      )}
       {!drawn && (
         <ul aria-label={reading} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
           {marks.map((mark) => (
             <li key={mark.label} className="flex items-baseline gap-1.5">
-              <span className="text-caption text-text-secondary">{mark.label}</span>
+              <span className="text-caption text-text-secondary">{periodLabel(mark.label)}</span>
               <Figure>{mark.text}</Figure>
             </li>
           ))}
@@ -530,13 +538,15 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
     measure.values.some((value) => value.cell?.kind !== "number"),
   );
   return [
-    ...(compared ? [{ kind: "ring" as const, tone: "prior" as const, text: compared.from }] : []),
+    ...(compared
+      ? [{ kind: "ring" as const, tone: "prior" as const, text: periodLabel(compared.from) }]
+      : []),
     ...(earnings
       ? [
           {
             kind,
             tone: "category-3" as const,
-            text: named ? `${latest} earnings` : "Earnings",
+            text: named ? `${periodLabel(latest)} earnings` : "Earnings",
           },
         ]
       : []),
@@ -545,7 +555,7 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
           {
             kind,
             tone: "category-4" as const,
-            text: named ? `${latest} gross debt` : "Gross debt",
+            text: named ? `${periodLabel(latest)} gross debt` : "Gross debt",
           },
         ]
       : []),

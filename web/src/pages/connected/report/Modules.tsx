@@ -4,6 +4,7 @@ import { StageNav, type PageSection } from "@/pages/library/parts/ModuleNav";
 import { RunContext } from "@/pages/library/parts/RunContext";
 import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { Trace } from "@/pages/library/slice";
+import { drawnView } from "../drawnNames";
 import { sectionTraces, traceForConfidence, traceForLine } from "../ReportContent";
 import {
   CONFIDENCE_INPUTS,
@@ -505,7 +506,7 @@ function fixedRail(fixed: boolean) {
 export function Modules({
   snapshot,
   run,
-  view,
+  view: given,
   module,
   output,
   records = false,
@@ -523,6 +524,7 @@ export function Modules({
 }) {
   // G-28: re-read which following cards the chip leaves empty after each choice.
   useKindChange();
+  const view = drawnView(given);
   const current =
     module === undefined
       ? (view.modules.find(({ id }) => id === "CP-1") ?? view.modules[0])

@@ -4,7 +4,9 @@ Only a live run writes it: ``run_live_handoffs`` passes its directory; retained
 replays and verify scripts pass nothing and so never gain this file.
 """
 
+import io
 import json
+import logging
 import os
 import threading
 import warnings
@@ -16,6 +18,8 @@ from typing import Any, Literal
 
 from deploy_workflow.model.adapter import LivePauseInForce
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
+
+_LOG = logging.getLogger(__name__)
 
 EVENTS = "events.jsonl"
 # One append at a time in this process: modules in flight at once each write events, and a failed
@@ -80,20 +84,46 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
     return Progress(modules, report, delivered, stop)
 
 
+def _end_torn_line(handle: io.FileIO) -> bytes:
+    """What must precede the next line of a log whose last line has no newline (a launch killed
+    mid-write); appended to as it is, the next event would share that line and `read_events`
+    would refuse the log from then on. An unparsable remainder is an event never recorded: it is
+    cut off, with a logged warning. A whole event keeps its line: the newline it lacks is
+    returned."""
+    end = handle.seek(0, io.SEEK_END)
+    if not end:
+        return b""
+    handle.seek(end - 1)
+    if handle.read(1) == b"\n":
+        return b""
+    handle.seek(0)
+    data = handle.read()
+    cut = data.rfind(b"\n") + 1
+    try:
+        json.loads(data[cut:])
+    except (ValueError, RecursionError):
+        _LOG.warning("the run event log ended in a torn line; %d bytes dropped", end - cut)
+        handle.truncate(cut)
+        return b""
+    return b"\n"
+
+
 def append_event(directory: Path, event: str, **fields: str | int | list[str]) -> None:
     """Append one ASCII JSON line, then flush and fsync it. Amounts are ``str(Decimal)``.
 
     Documented fail-open: the log is advisory, so an OSError (disk full, permissions) is
     surfaced as a RuntimeWarning and the write is skipped; it never stops or fails a run.
-    A write that fails part-way is cut back to the file's size before it, so the next event
-    starts on its own line and the log stays readable.
+    A write that fails part-way is cut back to the file's size before it, and a torn last line
+    left by a killed launch is ended first (`_end_torn_line`), so the next event starts on its
+    own line and the log stays readable.
     """
     record = {"at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event, **fields}
     line = (json.dumps(record) + "\n").encode("ascii")
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with _APPENDING, (directory / EVENTS).open("ab", buffering=0) as handle:
-            before = handle.tell()  # append mode opens at the end
+        with _APPENDING, (directory / EVENTS).open("a+b", buffering=0) as handle:
+            line = _end_torn_line(handle) + line
+            before = handle.seek(0, io.SEEK_END)
             try:
                 if handle.write(line) != len(line):  # unbuffered: a short write is a torn line
                     raise OSError("short write")

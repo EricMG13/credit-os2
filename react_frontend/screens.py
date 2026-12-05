@@ -458,8 +458,8 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
     (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
     is recorded then, so a gap in a source never reads as every issuer leaving. No baseline
     (first evaluation, or after an edit) records one and notifies nothing. The baseline holds the
-    time, the members with their names, the level figures and the story ids of each issuer's
-    seven-day window."""
+    time, the members with their names, the level figures with their stated units and the story
+    ids of each issuer's seven-day window."""
     filters, notify = screen["filters"], screen["notify"]
     if (_needs_market(filters) and _no_market(reply)) or (
         (filters["news7d"] or notify["news"]) and news is None
@@ -473,12 +473,17 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
         level["field"]: {k: t for k in names if (t := view.figure_text(level["field"], k))}
         for level in notify["levels"]
     }
+    units = {
+        field: {k: cell[1] for k in found if (cell := view.cell(field, k)) is not None}
+        for field, found in values.items()
+    }
     state = {
         "at": at.isoformat(),
         "group": view.group,
         "members": sorted(now_members),
         "names": {k: names[k] for k in sorted(now_members)},
         "values": values,
+        "units": units,
         "stories": {key: _recent_ids(item) for key, item in (news or {}).items()},
         "feed": FEED,
     }
@@ -508,9 +513,8 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is 
             gone = names.get(key) or baseline.get("names", {}).get(key) or key
             note("left", key, f"{gone} left {screen['name']}")
     if baseline.get("group") == view.group:  # a different period is not a crossing
-        for key, message in _crossings(
-            notify["levels"], view, values, baseline["values"], now_members | before
-        ):
+        seen = now_members | before
+        for key, message in _crossings(notify["levels"], view, state, baseline, seen):
             note("level", key, message)
     if notify["news"]:
         since = _published(baseline.get("at"))
@@ -666,27 +670,33 @@ def _unit_suffix(unit: str) -> str:
 def _crossings(
     levels: Sequence[Mapping[str, str]],
     view: _Reply,
-    values: Mapping[str, Mapping[str, str]],
-    before: Mapping[str, Mapping[str, str]],
+    state: Mapping[str, Any],
+    baseline: Mapping[str, Any],
     issuers_seen: set[str],
 ) -> Iterator[tuple[str, str]]:
     """(issuer, message) for each issuer that was a member before or is now, whose figure moved
     from not-on-the-side to the chosen side of a level; the figure at the boundary, or a missing
-    one, is not on either side. The message names the figure now and the level, in the figure's
-    stated unit: "interest cover 1.95x, crossed below 2.00x"."""
+    one, is not on either side. A prior in another unit is no prior, as for the trend (R17-40);
+    nor is one whose unit is not recorded (two stated units, or a baseline written before units
+    were kept). The message names the figure now and the level, in the figure's stated unit:
+    "interest cover 1.95x, crossed below 2.00x"."""
     for level in levels:
         field, op, line = level["field"], level["op"], Decimal(level["level"])
         label = view.labels.get(field, {}).get("label", field)
+        values, before = state["values"][field], baseline["values"].get(field, {})
+        units, priors = state["units"][field], baseline.get("units", {}).get(field, {})
         for key in sorted(issuers_seen):
-            new, old = values[field].get(key), before.get(field, {}).get(key)
+            new, old = values.get(key), before.get(key)
             if new is None or old is None:
                 continue  # a missing figure is not a side
+            unit = units.get(key)
+            if unit is None or priors.get(key) != unit:
+                continue  # figures not known to be in one unit are not compared
             if _side(op, Decimal(new.replace(",", "")), line) and not _side(
                 op, Decimal(old.replace(",", "")), line
             ):
-                cell = view.cell(field, key)
-                unit = _unit_suffix(cell[1]) if cell is not None else ""
-                yield key, f"{label} {new}{unit}, crossed {op} {level['level']}{unit}"
+                suffix = _unit_suffix(unit)
+                yield key, f"{label} {new}{suffix}, crossed {op} {level['level']}{suffix}"
 
 
 def evaluate_all(
@@ -767,9 +777,16 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
 def _log_cut_over(
     screen_id: str, screen: Mapping[str, Any], baseline: Mapping[str, Any] | None
 ) -> None:
-    """Say, once the new baseline is stored, that a market screen's membership was reset per
-    issuer at the RV book cut-over (logged after the commit, so a lost write does not log it
-    twice: the stored baseline now carries the `feed` mark)."""
+    """Say, once the new baseline is stored, what the old one could not be compared on: level
+    figures with no recorded unit, and a market screen's membership, reset per issuer at the RV
+    book cut-over (logged after the commit, so a lost write does not log it twice: the stored
+    baseline now carries the units and the `feed` mark)."""
+    if baseline is not None and screen["notify"]["levels"] and "units" not in baseline:
+        _LOGGER.info(
+            "Screen %s: its baseline records no units for its level figures; no level crossing "
+            "is measured against it.",
+            screen_id,
+        )
     if baseline is not None and _needs_market(screen["filters"]) and baseline.get("feed") != FEED:
         _LOGGER.info(
             "Screen %s: its baseline was written before the RV book cut-over; each issuer's "

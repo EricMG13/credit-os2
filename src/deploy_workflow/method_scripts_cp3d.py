@@ -330,7 +330,8 @@ class _SnapshotRow:
     ytw_stated: str | None
     ytc_stated: str | None
     single_yield_stated: str | None
-    spread_stated: str | None
+    spread_stated: str | None  # the figure as written, in bps or, if so written, in percent
+    spread_in_percent: bool
     spread_cell: str | None
     spread_error: str | None
     benchmark: _ParsedNumber | None
@@ -1337,23 +1338,20 @@ def _parse_benchmark_yield(
     return None, f"benchmark `{text}` does not identify one flat benchmark yield"
 
 
-def _parse_spread_cell(cell: str, tables: types.ModuleType) -> tuple[str | None, str | None]:
+def _parse_spread_cell(cell: str, tables: types.ModuleType) -> tuple[str | None, bool, str | None]:
+    """The stated spread's figure as written, whether it is written in percent (converting it
+    would lose its displayed place), and why it is not read."""
     if blank(cell, tables):
-        return None, None
+        return None, False, None
     plain = _plain(cell)
     if _OTHER_SPREAD_RE.search(plain):
-        return None, f"`{plain}` does not state a simple yield-minus-benchmark spread"
-    m_bps = _BPS_TOKEN_RE.search(plain)
-    if m_bps:
-        parsed = _parse_decimal_token(m_bps[1])
+        return None, False, f"`{plain}` does not state a simple yield-minus-benchmark spread"
+    for pattern, in_percent in ((_BPS_TOKEN_RE, False), (_PCT_TOKEN_RE, True)):
+        found = pattern.search(plain)
+        parsed = _parse_decimal_token(found[1]) if found else None
         if parsed is not None:
-            return str(parsed.value), None
-    m_pct = _PCT_TOKEN_RE.search(plain)
-    if m_pct:
-        parsed = _parse_decimal_token(m_pct[1])
-        if parsed is not None:
-            return str(parsed.value * Decimal(100)), None
-    return None, f"spread `{plain}` cannot be parsed as bps"
+            return str(parsed.value), in_percent, None
+    return None, False, f"spread `{plain}` cannot be parsed as bps"
 
 
 def _row_text_conventions(table: Table, row: list[str], cols: Sequence[int]) -> _PartialConvention:
@@ -1544,7 +1542,7 @@ def _read_t3e2(text: str, tables: types.ModuleType) -> dict[str, _SnapshotRow]:
         price, price_err, basis_hint = _parse_price_cell(row[price_col], tables)
         ytm_s, ytw_s, ytc_s, single_y = _parse_yield_cell(row[yield_col], tables)
         bench, bench_error = _parse_benchmark_yield(row[bench_col], tables)
-        spread_s, spread_err = _parse_spread_cell(row[spread_col], tables)
+        spread_s, spread_pct, spread_err = _parse_spread_cell(row[spread_col], tables)
         row_conv = _row_text_conventions(table, row, (price_col, yield_col, spread_col, bench_col))
         rows[norm] = _SnapshotRow(
             sec_id,
@@ -1556,6 +1554,7 @@ def _read_t3e2(text: str, tables: types.ModuleType) -> dict[str, _SnapshotRow]:
             ytc_s,
             single_y,
             spread_s,
+            spread_pct,
             _plain(row[spread_col]),
             spread_err,
             bench,
@@ -1644,14 +1643,16 @@ def _eval_spread_claim(ctx: _SecurityContext, tables: types.ModuleType) -> Outco
     bench_half = (
         float(_bounded_half(snap.benchmark.places)) * 100.0 if snap.benchmark is not None else 0.0
     )
+    # a percent-stated spread is judged in percent, so its own last place sets the tolerance
+    bps, unit = (100.0, "%") if snap.spread_in_percent else (1.0, "bps")
     claim = _Claim(
         _where("Spread", "T3E.2"),
         snap.spread_stated,
-        float(result.spread_bps),
-        SPREAD_STEP,
-        "bps",
+        float(result.spread_bps) / bps,
+        SPREAD_STEP / bps,
+        unit,
         SPREAD_FORMULA,
-        slack=ctx.ytw_slack_pct * 100.0 + bench_half,
+        slack=(ctx.ytw_slack_pct * 100.0 + bench_half) / bps,
     )
     return replace(_judged(claim, tables), row=snap.security_id)
 
@@ -1875,9 +1876,18 @@ def _resolve_t3e5_spread(
         return spread, slack, None
     if ctx.snap.benchmark_error:
         return None, 0.0, ctx.snap.benchmark_error
-    if ctx.snap.spread_stated is not None:
-        return Decimal(ctx.snap.spread_stated), 0.5, None
-    return None, 0.0, None
+    return (*_stated_spread_bps(ctx.snap), None)
+
+
+def _stated_spread_bps(snap: _SnapshotRow) -> tuple[Decimal | None, float]:
+    """T3E.2's stated spread in bps and the bound its displayed rounding puts on it."""
+    if snap.spread_stated is None:
+        return None, 0.0
+    value = Decimal(snap.spread_stated)
+    if not snap.spread_in_percent:
+        return value, 0.5
+    places = len(snap.spread_stated.partition(".")[2])
+    return value * 100, float(_bounded_half(places)) * 100.0
 
 
 def _judge_t3e5_figures(ev: _BreakevenEval, tables: types.ModuleType) -> list[Outcome]:

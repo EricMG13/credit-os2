@@ -492,7 +492,9 @@ def test_any_named_user_builds_digests_and_the_form_the_snapshot_gave_posts_back
     svc.call("POST", "/api/topics", body=TOPIC, cookie=cookie(WRITER))
     for name in (READER, WRITER, OWNER):
         form = snapshot_of(svc, name)["settings"]["digestForm"]
+        assert form["name"] == ""  # E-SG-10: the reader types the name
         posted = {key: form[key] for key in ("name", "covers", "schedule", "length", "brief")}
+        posted["name"] = "New digest"
         status, _, reply = svc.call("POST", "/api/digests", body=posted, cookie=cookie(name))
         assert status == 200 and reply["id"].isdigit()
         snap = snapshot_of(svc, name)

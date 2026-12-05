@@ -152,6 +152,18 @@ def _money_of(code: str) -> str:
     return "US$m" if code == "USD" else f"{code}m"
 
 
+def statement_units(text: str) -> tuple[str, ...]:
+    """The Unit cells, as written, of the statements' fixed and optional rows."""
+    lines = _findings(text)
+    return tuple(
+        unit
+        for found in (_statement(lines, spec) for spec in STATEMENTS)
+        if found
+        for label in (*found.spec.fixed, *found.spec.optional)
+        if (unit := found.unit(label)) is not None
+    )
+
+
 def money_unit(text: str) -> str | None:
     """The money unit of CP-1's tables: `US$m` for USD statements, else the statements' currency
     code and `m` (`GBPm`), in millions even where a statement prints thousands. The single
