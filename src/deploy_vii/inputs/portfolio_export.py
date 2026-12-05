@@ -3085,14 +3085,17 @@ def mandate_findings(
 ) -> list[tuple[str, date]]:
     """The capital structure against its stated total and the collateral; returns the mandate's
     as-of dates for staleness. A missing amount (`_missing_amount`) is reported, never taken as
-    zero: with a tranche's amount missing, the total is not compared with the tranches' sum. Any
-    other row without an amount (a currency, a date, the rating agencies) is left alone."""
+    zero: with a tranche's amount missing, the total is not compared with the tranches' sum. A
+    percentage never enters the sum; one whose field names a total outside its brackets is
+    reported only where no total is given as an amount. Any other row without an amount (a
+    currency, a date, the rating agencies) is left alone."""
     file = export.files.get("mandate", "")
     tranches: list[tuple[int, Quantity]] = []
     total: tuple[int, str, Quantity] | None = None
     collateral: Quantity | None = None
     dates: list[tuple[str, date]] = []
     complete = True
+    percent_totals: list[tuple[int, str, str]] = []
     for number, row in export.mandate[1:]:
         section, name, value = (_cell_text(row, i) for i in (0, 1, 2))
         if any(word in folded(name) for word in _AS_OF_FIELDS) and (when := text_date(value)):
@@ -3101,17 +3104,14 @@ def mandate_findings(
             continue
         kind = _capital_kind(name)
         amount = leading_amount(value)
-        if amount is None or (kind == "total" and amount.percent):
+        if amount is None:
             if (missing := _missing_amount(name, value)) is None:
                 continue
-            problem = (
-                f"the capital structure row {name} '{value}' cannot be read as an amount; not "
-                f"coerced, so {_UNREAD_CAPITAL[missing]}"
-            )
-            findings.add(file, "Mandate", f"row {number}", problem, "unit")
+            _unread_capital(file, (number, name, value), missing, findings)
             complete = complete and missing != "tranche"
         elif amount.percent:
-            continue
+            if "total" in _FIELD_ASIDE.sub(" ", folded(name)):
+                percent_totals.append((number, name, value))
         elif kind == "total":
             total = (number, value, amount)
         elif kind == "collateral":
@@ -3121,6 +3121,8 @@ def mandate_findings(
     if total is not None:
         base = claims["nav"].value if "nav" in claims else collateral
         _capital(file, total, tranches if complete else (), base, findings)
+    for unread in percent_totals if total is None else ():
+        _unread_capital(file, unread, "total", findings)
     return dates
 
 
@@ -3130,6 +3132,15 @@ _UNREAD_CAPITAL: Mapping[str, str] = {
     "collateral": "it is not used as the collateral",
     "tranche": "the total is not compared with the tranches' sum",
 }
+
+
+def _unread_capital(file: str, row: tuple[int, str, str], kind: str, findings: Findings) -> None:
+    number, name, value = row
+    problem = (
+        f"the capital structure row {name} '{value}' cannot be read as an amount; not "
+        f"coerced, so {_UNREAD_CAPITAL[kind]}"
+    )
+    findings.add(file, "Mandate", f"row {number}", problem, "unit")
 
 
 def _capital_kind(name: str) -> str:

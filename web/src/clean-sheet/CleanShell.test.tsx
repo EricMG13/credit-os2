@@ -262,6 +262,11 @@ describe("CleanShell", () => {
     }
   });
 
+  it("fades the list's bottom edge so a clipped row does not end mid-text (T0.5 L4)", () => {
+    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
+    expect(screen.getByRole("listbox", { name: "Destinations" }).className).toContain("mask-image");
+  });
+
   it("wraps ArrowDown and ArrowUp from clampedIndex when items shrink while open", () => {
     const four = [...PALETTE_ITEMS, dest("run", "Runs"), dest("sig", "Signal")];
     const { rerender } = render(<CommandPalette open items={four} onClose={vi.fn()} />);

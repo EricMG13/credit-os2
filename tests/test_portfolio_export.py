@@ -2510,3 +2510,39 @@ def test_a_missing_tranche_amount_is_reported_and_stops_the_sum_check(field, val
     problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
     assert len(problems) == 1, problems
     assert "cannot be read as an amount" in problems[0]
+
+
+@pytest.mark.parametrize("at", ["before the total", "after the total"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("Total (% of capital)", "100%"), ("Class A-1 Notes (% of total)", "40.0%")],
+)
+def test_a_percentage_row_beside_a_money_total_changes_nothing(field, value, at):
+    spec = synth.clean()
+    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Total Liabilities + Equity")
+    spec.mandate.insert(place + (at == "after the total"), ["Capital Structure", field, value, ""])
+    assert findings(spec) == []
+    total = next(row for row in spec.mandate if row[1] == "Total Liabilities + Equity")
+    total[2] = "$90,000,000"
+    problems = [f[3] for f in findings(spec) if f[1] == "Mandate"]
+    assert any("is not its 7 tranches' sum" in p for p in problems), problems
+    assert not any("cannot be read" in p for p in problems), problems
+
+
+def test_a_percent_of_total_tranche_row_with_no_total_row_is_not_reported():
+    spec = synth.clean()
+    spec.mandate = [row for row in spec.mandate if row[1] != "Total Liabilities + Equity"]
+    spec.mandate.insert(3, ["Capital Structure", "Class A-1 Notes (% of total)", "40.0%", ""])
+    assert [f for f in findings(spec) if f[1] == "Mandate"] == []
+
+
+def test_a_total_given_only_as_a_percentage_is_still_reported():
+    spec = synth.clean()
+    place = next(i for i, row in enumerate(spec.mandate) if row[1] == "Total Liabilities + Equity")
+    spec.mandate[place] = ["Capital Structure", "Total (% of capital)", "100%", ""]
+    found = [f for f in findings(spec) if f[1] == "Mandate"]
+    problem = (
+        "the capital structure row Total (% of capital) '100%' cannot be read as an amount; not "
+        "coerced, so neither the tranches' sum nor the collateral is checked against it"
+    )
+    assert [(f[2], f[3]) for f in found] == [(f"row {place + 1}", problem)]

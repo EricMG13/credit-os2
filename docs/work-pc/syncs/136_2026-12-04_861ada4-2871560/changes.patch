@@ -1,0 +1,2301 @@
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index b1910dd28..8adeabf0b 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -1422,9 +1422,10 @@ async function checkReadingLayout(report, page, channel) {
+ async function checkDebtEvidence(report, modules, artifacts, channel, page) {
+   await modules.getByRole("link", { name: /^Financial foundation, Delivered/u }).click();
+   const debt = report.getByRole("region", { name: "Debt maturities", exact: true });
++  // Drawn periods are compact (ruling 2026-11-30-redo-review, E-RP-08); the drawer keeps the written period.
+   assert.equal(
+     await debt.getByRole("img", { name: /^Debt maturities, \$m: / }).getAttribute("aria-label"),
+-    "Debt maturities, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
++    "Debt maturities, $m: FY26 500, FY27 not supplied, FY28 1,250.",
+   );
+   await debt.screenshot({ path: path.join(artifacts, `${channel}-debt-maturities.png`) });
+   await showTable(debt, "Debt maturities");
+diff --git a/web/src/pages/connected/report/answerKey.G28.ltm.test.tsx b/web/src/pages/connected/report/answerKey.G28.ltm.test.tsx
+index 46cb49e56..4a59720bc 100644
+--- a/web/src/pages/connected/report/answerKey.G28.ltm.test.tsx
++++ b/web/src/pages/connected/report/answerKey.G28.ltm.test.tsx
+@@ -111,7 +111,7 @@ describe("G-28 LTM: the Cash conversion card", () => {
+   it("G-28 LTM: after pressing LTM, the Cash conversion card draws the LTM period", () => {
+     page();
+     // FY selected, as today: FY2024 first level 500 (Reported), operating cash flow 275.
+-    expect(card()).toMatch(/FY2024/);
++    expect(card()).toMatch(/FY24/);
+     expect(card()).toMatch(/EBITDA \(Reported\)\s*500/);
+     fireEvent.click(chip("LTM")[0] as HTMLElement);
+     const text = card();
+@@ -122,7 +122,7 @@ describe("G-28 LTM: the Cash conversion card", () => {
+     // No longer the FY2024 500 / 275 pair.
+     expect(text).not.toMatch(/EBITDA \(Reported\)\s*500/);
+     expect(text).not.toMatch(/Activities\s*275/);
+-    expect(text).not.toMatch(/FY2024/);
++    expect(text).not.toMatch(/FY(20)?24/);
+   });
+ });
+ 
+diff --git a/web/src/pages/connected/report/leads/foundation/CapitalLadder.periodLabels.audit.test.tsx b/web/src/pages/connected/report/leads/foundation/CapitalLadder.periodLabels.audit.test.tsx
+new file mode 100644
+index 000000000..a693f0025
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/CapitalLadder.periodLabels.audit.test.tsx
+@@ -0,0 +1,28 @@
++// E-RP-08 (redo D-1): the capital-structure ladder names its period compactly; Northbridge's
++// handoff writes FY2024 (answer key written by hand from proof/handoffs/CP-1.md).
++import { cleanup, render, screen } from "@testing-library/react";
++import path from "node:path";
++import { afterEach, expect, it } from "vitest";
++import type { OutputEntry } from "../../../publishedReport";
++import { fixtureEntry } from "../markdown.fixture";
++import { leadProps } from "../lead.fixture";
++import { CapitalLadder } from "./DebtStack";
++
++afterEach(cleanup);
++
++const HANDOFF = path.resolve(import.meta.dirname, "../../../../../../../proof/handoffs/CP-1.md");
++
++it("draws the ladder's date as FY24, not FY2024", () => {
++  const plain = fixtureEntry("CP-1", HANDOFF);
++  const stack = plain.sections
++    .flatMap((section) => section.blocks)
++    .find((block) => block.type === "table" && block.headers[0] === "Facility");
++  if (stack?.type !== "table") throw new Error("no debt stack");
++  const columns = { label: 0, rank: 1, secured: 2, amount: 3, leverage: 4 };
++  const chart = { title: "Debt stack", kind: "stack", unit: "US$m", table: stack.line, ...columns };
++  const entry = fixtureEntry("CP-1", HANDOFF, {
++    charts: [chart] as OutputEntry["output"]["charts"],
++  });
++  render(<CapitalLadder lead={leadProps(entry)} />);
++  expect(screen.getByText("Cash and net debt as of FY24")).toBeVisible();
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/CashLadder.fidelity.test.tsx b/web/src/pages/connected/report/leads/foundation/CashLadder.fidelity.test.tsx
+index 986c5ab39..fadda85e9 100644
+--- a/web/src/pages/connected/report/leads/foundation/CashLadder.fidelity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/CashLadder.fidelity.test.tsx
+@@ -38,10 +38,10 @@ function draw(cfo: string) {
+ it("draws the stated FY2023 amounts with their unit and the distinct FY2024 gap reasons", () => {
+   const tile = draw(CFO_GAP);
+   const figure = within(tile).getByRole("img");
+-  expect(figure).toHaveAccessibleName(/Cash conversion, \$m, FY2024, FY2023 in brackets/);
+-  expect(figure).toHaveAccessibleName(/latest EBITDA unavailable \(FY2023 200\)/);
+-  expect(figure).toHaveAccessibleName(/latest interest unavailable \(FY2023 100\)/);
+-  expect(figure).toHaveAccessibleName(/latest operating cash unavailable \(FY2023 75\)/);
++  expect(figure).toHaveAccessibleName(/Cash conversion, \$m, FY24, FY23 in brackets/);
++  expect(figure).toHaveAccessibleName(/latest EBITDA unavailable \(FY23 200\)/);
++  expect(figure).toHaveAccessibleName(/latest interest unavailable \(FY23 100\)/);
++  expect(figure).toHaveAccessibleName(/latest operating cash unavailable \(FY23 75\)/);
+   const bars = [...figure.querySelectorAll("rect[data-prior]")];
+   expect(bars.map((bar) => [bar.getAttribute("data-prior"), bar.getAttribute("data-to")])).toEqual([
+     ["EBITDA (Adjusted)", "200"],
+diff --git a/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx b/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
+index 83e9606b2..5290b75a0 100644
+--- a/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/CashLadder.test.tsx
+@@ -125,7 +125,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
+   it("titles the tile plainly and names the periods in the kicker", () => {
+     const { tile } = draw(cp1Entry());
+     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Cash conversion");
+-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
++    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
+     // G-8: with notes, the one source control is a button that opens them.
+     expect(sourceControls(tile)).toHaveLength(1);
+     expect(sourceControls(tile)[0]).toBe(within(tile).getByRole("button", { name: /^Sources ·/ }));
+@@ -254,12 +254,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
+       "1,198",
+       "−762",
+     ]);
+-    expect(parts(tile, "legend-text")).toEqual([
+-      "FY2024 level",
+-      "Decrease",
+-      "Not stated",
+-      "FY2023",
+-    ]);
++    expect(parts(tile, "legend-text")).toEqual(["FY24 level", "Decrease", "Not stated", "FY23"]);
+   });
+ 
+   it("draws the stated repurchase gap as the hatched slot with its reason, never dropped", () => {
+@@ -281,14 +276,14 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
+   it("reads every figure in its aria-label, the earlier in brackets", () => {
+     const { svg } = draw(cp1Entry());
+     expect(svg?.getAttribute("aria-label")).toBe(
+-      "Cash conversion, $m, FY2024, FY2023 in brackets: EBITDA (Adjusted) 4,173 (FY2023 3,395), Cash Interest Paid 1,158, decrease (FY2023 1,160), Cash taxes paid 539, decrease (FY2023 260), Net Cash from Operating Activities 2,045 (FY2023 1,375), Capital expenditures −165, decrease (FY2023 −139), Levered free cash flow 1,880 (FY2023 1,236), Dividends and dividend equivalent payments −2,038, decrease (FY2023 −38), Repurchases of common stock not stated: — (FY2023 and FY2024), Discretionary cash flow after distributions −158 (FY2023 1,198), Acquisition of businesses, net of cash acquired −2,347, decrease (FY2023 −762). Axis starts at −4,000.",
++      "Cash conversion, $m, FY24, FY23 in brackets: EBITDA (Adjusted) 4,173 (FY23 3,395), Cash Interest Paid 1,158, decrease (FY23 1,160), Cash taxes paid 539, decrease (FY23 260), Net Cash from Operating Activities 2,045 (FY23 1,375), Capital expenditures −165, decrease (FY23 −139), Levered free cash flow 1,880 (FY23 1,236), Dividends and dividend equivalent payments −2,038, decrease (FY23 −38), Repurchases of common stock not stated: — (FY2023 and FY2024), Discretionary cash flow after distributions −158 (FY23 1,198), Acquisition of businesses, net of cash acquired −2,347, decrease (FY23 −762). Axis starts at −4,000.",
+     );
+   });
+ 
+   it("opens the table view from the button: every stated figure as written", () => {
+     const { tile } = draw(cp1Entry());
+     expect(openTable(tile)).toEqual([
+-      ["Step", "FY2023", "FY2024", "Kind"],
++      ["Step", "FY23", "FY24", "Kind"],
+       ["EBITDA (Adjusted)", "3,395", "4,173", "Level"],
+       ["Cash Interest Paid", "1,160", "1,158", "Deduction, as paid"],
+       ["Cash taxes paid", "260", "539", "Deduction, as paid"],
+@@ -321,7 +316,7 @@ describe("cash ladder: the accepted CP-1, FY2024 bars and FY2023 beneath", () =>
+ describe("cash ladder: other real handoffs and mutations", () => {
+   it("relative value, one period: bars only, no earlier ticks, its own label forms", () => {
+     const { tile, all } = draw(relativeValueCp1Entry());
+-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024");
++    expect(tile.textContent).toContain("Cash conversion · $m, FY24");
+     expect(tile.textContent).not.toContain("beneath");
+     expect(all("[data-prior]")).toHaveLength(0);
+     expect(spans(all("rect[data-bar]"))).toEqual([
+@@ -336,8 +331,8 @@ describe("cash ladder: other real handoffs and mutations", () => {
+       ["Acquisition of businesses, net of cash acquired", -158, -2505],
+     ]);
+     expect(parts(tile, "reason")).toEqual(["—"]);
+-    expect(parts(tile, "legend-text")).toEqual(["FY2024 level", "Decrease", "Not stated"]);
+-    expect(openTable(tile)[0]).toEqual(["Step", "FY2024", "Kind"]);
++    expect(parts(tile, "legend-text")).toEqual(["FY24 level", "Decrease", "Not stated"]);
++    expect(openTable(tile)[0]).toEqual(["Step", "FY24", "Kind"]);
+     expectNoPlug(tile);
+   });
+ 
+@@ -370,7 +365,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
+       ],
+     });
+     const { tile, all } = draw(entry);
+-    expect(tile.textContent).toContain("Cash conversion · $m, FY2024; FY2023 beneath");
++    expect(tile.textContent).toContain("Cash conversion · $m, FY24; FY23 beneath");
+     // G-8: the source control is a button; the Evidence link is in its dialog.
+     expect(openSources(tile).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+       "href",
+@@ -524,7 +519,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
+   it("three periods: every stated period is drawn, oldest first; an all-gap period is its gap line", () => {
+     const { tile } = draw(threePeriodCp1());
+     expect(tile.textContent).not.toContain("table view");
+-    expect(tile.textContent).toContain("Cash conversion · $m, FY2022, FY2023, FY2024");
++    expect(tile.textContent).toContain("Cash conversion · $m, FY22, FY23, FY24");
+     const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
+     expect(
+       ladders.map(
+@@ -547,7 +542,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
+     expect(reasons.length).toBeGreaterThan(0); // C-S3-1
+     for (const reason of reasons) expect(reason).toContain("outside the comparison scope"); // C-S3-1
+     const rows = openTable(tile);
+-    expect(rows[0]).toEqual(["Step", "FY2022", "FY2023", "FY2024", "Kind"]);
++    expect(rows[0]).toEqual(["Step", "FY22", "FY23", "FY24", "Kind"]);
+     // C-D3-3: one fixed first row, "EBITDA", each figure carrying its own basis word; no dash.
+     expect(rows[1]).toEqual([
+       "EBITDA",
+@@ -583,9 +578,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
+         : table,
+     );
+     const { tile } = draw(renamed);
+-    expect(tile.textContent).toContain(
+-      "Cash conversion · $m, FY2023, FY2024, LTM Jun-2025, FY2025E",
+-    );
++    expect(tile.textContent).toContain("Cash conversion · $m, FY23, FY24, LTM Jun-25, FY25E");
+     const ladders = [...tile.querySelectorAll("[data-ladder], [data-ladder-gap]")];
+     expect(
+       ladders.map(
+@@ -594,7 +587,7 @@ describe("cash ladder: other real handoffs and mutations", () => {
+     ).toEqual(["FY2023", "FY2024", "LTM Jun-2025", "FY2025E"]);
+     expect(tile.querySelectorAll("[data-prior]")).toHaveLength(0);
+     const rows = openTable(tile);
+-    expect(rows[0]).toEqual(["Step", "FY2023", "FY2024", "LTM Jun-2025", "FY2025E", "Kind"]);
++    expect(rows[0]).toEqual(["Step", "FY23", "FY24", "LTM Jun-25", "FY25E", "Kind"]);
+     expect(rows.find(([step]) => step === "Net Cash from Operating Activities")).toEqual([
+       "Net Cash from Operating Activities",
+       "Not stated",
+@@ -727,7 +720,7 @@ describe("cash ladder: nothing stated (round 4b)", () => {
+       "Levered free cash flow",
+     ])
+       expect(all).toContain(label);
+-    expect(openTable(tile)[0]).toEqual(["Step", "FY2023", "FY2024", "Kind"]);
++    expect(openTable(tile)[0]).toEqual(["Step", "FY23", "FY24", "Kind"]);
+   });
+   it("lists a stated figure that cannot be placed once per period, and the gaps merged by reason", () => {
+     // The proof shape: EBITDA a gap, Cash Interest Paid 125 in both periods, everything else a gap.
+@@ -750,8 +743,8 @@ describe("cash ladder: nothing stated (round 4b)", () => {
+     expect(tile.querySelector("svg[role=img]")).toBeNull();
+     expect(tile.textContent).not.toMatch(/1\.0|0\.2|not placed:/);
+     expect([...tile.querySelectorAll("[data-unplaced]")].map((item) => item.textContent)).toEqual([
+-      "Cash Interest Paid 125, FY2024: not placed, an earlier step is not stated",
+-      "Cash Interest Paid 125, FY2023: not placed, an earlier step is not stated",
++      "Cash Interest Paid 125, FY24: not placed, an earlier step is not stated",
++      "Cash Interest Paid 125, FY23: not placed, an earlier step is not stated",
+     ]);
+     expect(
+       [...tile.querySelectorAll("[data-gap-lines] [data-gap]")].map((c) =>
+@@ -801,7 +794,7 @@ describe("cash ladder: the first level names its basis (C-S3-1, C-D3-3)", () =>
+     expect(num(prior ?? undefined, "data-to")).toBe(410);
+     const figure = tile.querySelector("svg[role=img]");
+     expect(figure?.getAttribute("aria-label")).toContain(
+-      "EBITDA (Reported) 500 (FY2023 410 Adjusted)",
++      "EBITDA (Reported) 500 (FY23 410 Adjusted)",
+     ); // C-D3-3
+     expect(parts(tile, "prior-value")[0]).toBe("410 Adjusted"); // C-D3-3
+     expect(tile.querySelector('[data-label="EBITDA (Adjusted)"]')).toBeNull(); // C-D3-3
+diff --git a/web/src/pages/connected/report/leads/foundation/CashLadder.tsx b/web/src/pages/connected/report/leads/foundation/CashLadder.tsx
+index 05f42ab7d..2eefa060f 100644
+--- a/web/src/pages/connected/report/leads/foundation/CashLadder.tsx
++++ b/web/src/pages/connected/report/leads/foundation/CashLadder.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import type { WaterfallRow } from "../kit/marks";
+ import { unplacedNotes } from "../kit/tables";
+ import { CardFigureTile, CardGapTile } from "../parts";
+@@ -43,9 +44,9 @@ function Ladder({
+           width={width}
+           label={ladderReading(rows, data, periods)}
+           legend={{
+-            level: `${periods.current} level`,
++            level: `${periodLabel(periods.current)} level`,
+             gap: "Not stated",
+-            ...(periods.prior ? { prior: periods.prior } : {}),
++            ...(periods.prior ? { prior: periodLabel(periods.prior) } : {}),
+           }}
+         />
+       )}
+@@ -138,12 +139,14 @@ export function CashLadderTile({ lead }: { lead: LeadProps }) {
+             data-ladder-gap={each.current}
+             className="text-caption wrap-anywhere text-gap-text"
+           >
+-            {`${each.current}: ${gapReasons(rows).join(" ")}`}
++            {`${periodLabel(each.current)}: ${gapReasons(rows).join(" ")}`}
+           </p>
+         ) : (
+           <div key={each.current} data-ladder={each.current} className="flex flex-col gap-1">
+             {drawn.length > 1 && (
+-              <h4 className="text-caption font-medium text-text-primary">{each.current}</h4>
++              <h4 className="text-caption font-medium text-text-primary">
++                {periodLabel(each.current)}
++              </h4>
+             )}
+             <Ladder data={data} periods={each} rows={rows} />
+           </div>
+diff --git a/web/src/pages/connected/report/leads/foundation/DebtStack.tsx b/web/src/pages/connected/report/leads/foundation/DebtStack.tsx
+index c0c6ef53d..4000b6e31 100644
+--- a/web/src/pages/connected/report/leads/foundation/DebtStack.tsx
++++ b/web/src/pages/connected/report/leads/foundation/DebtStack.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import type { ReactNode } from "react";
+ import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
+ import { MissingValue } from "@/components/gap/MissingValue";
+@@ -526,7 +527,9 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
+     <div className="grid min-w-0 gap-3">
+       <div className="flex items-start justify-between gap-3">
+         <p className="text-small text-text-secondary">
+-          {ladder.period ? `Cash and net debt as of ${ladder.period}` : "First claim at the top"}
++          {ladder.period
++            ? `Cash and net debt as of ${periodLabel(ladder.period)}`
++            : "First claim at the top"}
+         </p>
+         {line !== undefined && (
+           <PublishedSource
+diff --git a/web/src/pages/connected/report/leads/foundation/EarningsDebt.test.tsx b/web/src/pages/connected/report/leads/foundation/EarningsDebt.test.tsx
+index 171d2d3fa..8e7cc217a 100644
+--- a/web/src/pages/connected/report/leads/foundation/EarningsDebt.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/EarningsDebt.test.tsx
+@@ -83,7 +83,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
+   it("titles the tile plainly and names the unit and periods in the kicker", () => {
+     const tile = draw();
+     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Earnings and debt");
+-    expect(tile.textContent).toContain("Earnings against debt and leverage · $m, FY2023 → FY2024");
++    expect(tile.textContent).toContain("Earnings against debt and leverage · $m, FY23 → FY24");
+   });
+ 
+   it("draws each measure as a ring and a dot on one scale from zero, positions proportional", () => {
+@@ -114,9 +114,9 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
+     expect(current("EBITDA (Reported)")).toContain("fill-category-3");
+     expect(current("Adjusted EBITDA")).toContain("fill-category-3");
+     expect(current("Gross debt")).toContain("fill-category-4");
+-    expect(tile.textContent).toContain("FY2023");
+-    expect(tile.textContent).toContain("FY2024 earnings");
+-    expect(tile.textContent).toContain("FY2024 gross debt");
++    expect(tile.textContent).toContain("FY23");
++    expect(tile.textContent).toContain("FY24 earnings");
++    expect(tile.textContent).toContain("FY24 gross debt");
+   });
+ 
+   // G-7: a change is the kit badge (percent for money, from changeText), the tone on the badge not in words.
+@@ -145,7 +145,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
+     expect(slope.textContent).toContain("6.53x");
+     // The two-period reading, exactly: the pair is not named, only the figures and the change.
+     expect(slope.getAttribute("aria-label")).toBe(
+-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, rose 0.26x year on year, worse.",
++      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, rose 0.26x year on year, worse.",
+     );
+     expect(slope.querySelector(".stroke-worse-mark")).toBeNull();
+     expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
+@@ -173,7 +173,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
+       .getAllByRole("row")
+       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
+     expect(rows).toEqual([
+-      ["Measure", "FY2023", "FY2024", "Change, FY2023 → FY2024"],
++      ["Measure", "FY23", "FY24", "Change, FY23 → FY24"],
+       // G-7: the change column is the badge's text; the tone words are the badge's.
+       ["Revenue", "6,585", "7,940", "+20.6%"],
+       ["EBITDA (Reported)", "3,148", "3,813", "+21.1%"],
+@@ -200,7 +200,7 @@ describe("the analysis check keeps its reach (G-7)", () => {
+ describe("Earnings and debt: other real handoffs", () => {
+   it("draws the relative value handoff's one period as one bar per measure, no comparison", () => {
+     const tile = draw(relativeValueCp1Entry());
+-    expect(tile.textContent).toContain("$m, FY2024");
++    expect(tile.textContent).toContain("$m, FY24");
+     expect(tile.querySelectorAll("[data-prior], [data-current]")).toHaveLength(0);
+     const bars = [...tile.querySelectorAll("rect[data-bar]")].map((bar) => ({
+       label: bar.getAttribute("data-bar"),
+@@ -221,7 +221,7 @@ describe("Earnings and debt: other real handoffs", () => {
+     const lev = tile.querySelector("[data-leverage]") as HTMLElement;
+     // One stated ratio is written, not drawn as a slope; no change, no better or worse.
+     expect(within(lev).queryByRole("img")).toBeNull();
+-    expect(lev.textContent).toContain("FY2024");
++    expect(lev.textContent).toContain("FY24");
+     expect(lev.textContent).toContain("6.53x");
+     expect(lev.querySelector("[data-change]")).toBeNull();
+     expect(lev.textContent).not.toMatch(/worse|better/);
+@@ -245,7 +245,7 @@ describe("Earnings and debt: other real handoffs", () => {
+ describe("Earnings and debt: three or more periods, gaps and absences", () => {
+   it("draws a line per measure across all three periods, the FY2022 gap hatched in place with its reason", () => {
+     const tile = draw(threePeriodCp1());
+-    expect(tile.textContent).toContain("$m, FY2022 → FY2024");
++    expect(tile.textContent).toContain("$m, FY22 → FY24");
+     const panels = [...tile.querySelectorAll("[data-panel]")].map((p) =>
+       p.getAttribute("data-panel"),
+     );
+@@ -282,7 +282,7 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
+       "FY2022: Not supplied: outside the comparison scope",
+     );
+     // G-7: the badge, then the pair it compares.
+-    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
++    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
+     noAnalysis(tile);
+   });
+ 
+@@ -338,7 +338,7 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
+     expect(tile.querySelector("[data-absent]")?.textContent).toBe(
+       "This page could not read gross debt.",
+     );
+-    expect(tile.textContent).not.toContain("FY2024 gross debt");
++    expect(tile.textContent).not.toContain("FY24 gross debt");
+   });
+ 
+   it("is the gap tile with the true reason when no measure table is readable", () => {
+@@ -471,14 +471,14 @@ describe("a change prints only a year apart (L2)", () => {
+     expect(tile.querySelector("[data-change]")).toBeNull();
+     // Hand: revenue FY2022 6,585 and FY2024 7,940 are both drawn, each in its period.
+     const text = everything(tile);
+-    expect(text).toContain("Revenue FY2022 6,585, FY2024 7,940");
+-    expect(text).toContain("Total debt / EBITDA on its own scale: FY2022 6.27x, FY2024 6.53x.");
++    expect(text).toContain("Revenue FY22 6,585, FY24 7,940");
++    expect(text).toContain("Total debt / EBITDA on its own scale: FY22 6.27x, FY24 6.53x.");
+     expect(text).not.toMatch(/better|worse|\+1,355|\+0\.26/);
+     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+     const headers = [...within(tile).getByRole("table").querySelectorAll("thead th")].map(
+       (cell) => cell.textContent,
+     );
+-    expect(headers).toEqual(["Measure", "FY2022", "FY2024"]);
++    expect(headers).toEqual(["Measure", "FY22", "FY24"]);
+   });
+ });
+ 
+@@ -536,16 +536,16 @@ describe("the head: caption and legend (N4, N8)", () => {
+   it("says which period each figure is in, in the head under the kicker", () => {
+     const tile = draw();
+     expect(tile.querySelector("[data-part=caption]")?.textContent).toBe(
+-      "Each figure in its stated period: FY2023, FY2024",
++      "Each figure in its stated period: FY23, FY24",
+     );
+     cleanup();
+     expect(draw(threePeriodCp1()).querySelector("[data-part=caption]")).toBeNull();
+   });
+   it("draws a ring for the earlier period, dots for the current ones and a line for leverage", () => {
+     expect(kinds(draw())).toEqual([
+-      ["ring", "FY2023"],
+-      ["dot", "FY2024 earnings"],
+-      ["dot", "FY2024 gross debt"],
++      ["ring", "FY23"],
++      ["dot", "FY24 earnings"],
++      ["dot", "FY24 gross debt"],
+       // G-7: no "Leverage, worse" entry; the tone is on the badge.
+     ]);
+   });
+@@ -592,7 +592,7 @@ describe("a third period: the compared pair is named and carries the tone (round
+         const tile = draw(withLtm(where));
+         const slope = within(tile).getByRole("img", { name: /^Total debt \/ EBITDA/ });
+         expect(slope.getAttribute("aria-label")).toBe(
+-          "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Dec-2024 6.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
++          "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, LTM Dec-24 6.90x, rose 0.26x year on year, worse (FY23 → FY24).",
+         );
+         expect(
+           [...slope.querySelectorAll("[data-dot]")].map((dot) => [
+@@ -605,7 +605,7 @@ describe("a third period: the compared pair is named and carries the tone (round
+           ["LTM Dec-2024", 6.9],
+         ]);
+         // G-7: the badge, then the pair it compares.
+-        expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
++        expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
+       });
+       // G-7: the segments carry no tone; the badge does.
+       it("leaves every segment neutral, the tone on the badge", () => {
+@@ -628,19 +628,19 @@ describe("a third period: the compared pair is named and carries the tone (round
+         const tile = draw(withLtm(where));
+         const reading = tile.querySelector("svg[aria-label*='on one scale from zero']");
+         const text = reading?.getAttribute("aria-label") ?? "";
+-        expect(text).toContain("Gross debt FY2023 19,750, FY2024 24,880");
++        expect(text).toContain("Gross debt FY23 19,750, FY24 24,880");
+         // G-7: the reading carries the badge's sentence (growth of the money figure), not "+5,130 up, worse".
+-        expect(text).toContain("rose 26.0% year on year, worse (FY2023 → FY2024)");
+-        expect(text).toContain("Revenue FY2023 6,585, FY2024 7,940");
++        expect(text).toContain("rose 26.0% year on year, worse (FY23 → FY24)");
++        expect(text).toContain("Revenue FY23 6,585, FY24 7,940");
+         // G-7: as above.
+-        expect(text).toContain("rose 20.6% year on year, better (FY2023 → FY2024)");
++        expect(text).toContain("rose 20.6% year on year, better (FY23 → FY24)");
+       });
+     });
+   }
+   it("keeps two periods unchanged: the chip names no pair", () => {
+     const tile = draw();
+     expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY"); // G-7
+-    expect(everything(tile)).not.toContain("(FY2023 → FY2024)");
++    expect(everything(tile)).not.toContain("(FY23 → FY24)");
+   });
+ });
+ 
+@@ -649,6 +649,7 @@ describe("a third period: the compared pair is named and carries the tone (round
+ // figures are written by hand from the fixture's cells.
+ describe("Earnings and debt: five scrambled periods on X in the one period order", () => {
+   const ORDER = ["FY2023", "FY2024", "LTM Jun-2025", "PF FY2024", "FY2025E"];
++  const DRAWN = ["FY23", "FY24", "LTM Jun-25", "PF FY24", "FY25E"];
+   const points = (tile: HTMLElement, panel: string) =>
+     [...tile.querySelectorAll(`[data-panel="${panel}"] [data-point]`)].map((point) => ({
+       at: point.getAttribute("data-point"),
+@@ -658,7 +659,7 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
+ 
+   it("draws LTM and PF after the fiscal years and before the forecast year, each value its own", () => {
+     const tile = draw(mixedPeriodsCp1());
+-    expect(tile.textContent).toContain("$m, FY2023 → FY2025E");
++    expect(tile.textContent).toContain("$m, FY23 → FY25E");
+     const revenue = points(tile, "Revenue");
+     expect(revenue.map((point) => point.at)).toEqual(ORDER.map((label) => `Revenue ${label}`));
+     expect(revenue.map((point) => point.value)).toEqual([6585, 7940, 8500, 8100, 8800]);
+@@ -676,7 +677,7 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
+     const axis = [...tile.querySelectorAll('[data-panel="Revenue"] [data-part=period]')].map(
+       (label) => lines(label),
+     );
+-    expect(axis).toEqual(["FY2023", "FY2024", "LTM Jun-2025", "PF FY2024", "FY2025E"]);
++    expect(axis).toEqual(DRAWN);
+     expect(tile.textContent).not.toMatch(/time order/);
+   });
+ 
+@@ -684,11 +685,11 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
+     const tile = draw(mixedPeriodsCp1());
+     const lev = tile.querySelector("[data-leverage]") as HTMLElement;
+     expect([...lev.querySelectorAll("[data-part=period]")].map((node) => node.textContent)).toEqual(
+-      ORDER,
++      DRAWN,
+     );
+     expect(lev.querySelector("svg")?.getAttribute("aria-label")).toBe(
+-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Jun-2025 6.40x, " +
+-        "PF FY2024 7.10x, FY2025E 5.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
++      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, LTM Jun-25 6.40x, " +
++        "PF FY24 7.10x, FY25E 5.90x, rose 0.26x year on year, worse (FY23 → FY24).",
+     );
+     // The basis words are the latest reported row's (LTM Jun-2025), never the forecast row's.
+     expect(lev.querySelector("[data-basis]")?.textContent).toBe("Twelve-month row.");
+diff --git a/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx b/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
+index dc2f9d04c..920a8572e 100644
+--- a/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
++++ b/web/src/pages/connected/report/leads/foundation/EarningsDebt.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { cx } from "@/utils/cx";
+ import { DeltaBadge } from "@/components/kit/DeltaBadge";
+ import { Slope } from "../../overview/marks";
+@@ -66,7 +67,7 @@ function PeriodBars({ data, width }: { data: EarningsAgainstDebt; width: number
+       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
+       width="100%"
+       role="img"
+-      aria-label={earningsReading(data, period)}
++      aria-label={earningsReading(data, periodLabel(period))}
+       data-layout={layout.narrow ? "narrow" : "wide"}
+       className="block"
+     >
+@@ -178,7 +179,7 @@ function PeriodLines({ data, width }: { data: EarningsAgainstDebt; width: number
+       viewBox={`0 0 ${String(width)} ${String(layout.height)}`}
+       width="100%"
+       role="img"
+-      aria-label={earningsReading(data, labels.join(", "))}
++      aria-label={earningsReading(data, labels.map((label) => periodLabel(label)).join(", "))}
+       className="block"
+     >
+       {layout.panels.map((panel) => (
+@@ -485,12 +486,19 @@ function Leverage({
+           )}
+         </Measured>
+       )}
+-      {drawn && !many && <Slope marks={marks} tone="none" suffix="x" label={reading} />}
++      {drawn && !many && (
++        <Slope
++          marks={marks.map((mark) => ({ ...mark, label: periodLabel(mark.label) }))}
++          tone="none"
++          suffix="x"
++          label={reading}
++        />
++      )}
+       {!drawn && (
+         <ul aria-label={reading} className="flex flex-wrap gap-x-4 gap-y-1 text-small">
+           {marks.map((mark) => (
+             <li key={mark.label} className="flex items-baseline gap-1.5">
+-              <span className="text-caption text-text-secondary">{mark.label}</span>
++              <span className="text-caption text-text-secondary">{periodLabel(mark.label)}</span>
+               <Figure>{mark.text}</Figure>
+             </li>
+           ))}
+@@ -530,13 +538,15 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
+     measure.values.some((value) => value.cell?.kind !== "number"),
+   );
+   return [
+-    ...(compared ? [{ kind: "ring" as const, tone: "prior" as const, text: compared.from }] : []),
++    ...(compared
++      ? [{ kind: "ring" as const, tone: "prior" as const, text: periodLabel(compared.from) }]
++      : []),
+     ...(earnings
+       ? [
+           {
+             kind,
+             tone: "category-3" as const,
+-            text: named ? `${latest} earnings` : "Earnings",
++            text: named ? `${periodLabel(latest)} earnings` : "Earnings",
+           },
+         ]
+       : []),
+@@ -545,7 +555,7 @@ function legendOf(data: EarningsAgainstDebt): LegendEntry[] {
+           {
+             kind,
+             tone: "category-4" as const,
+-            text: named ? `${latest} gross debt` : "Gross debt",
++            text: named ? `${periodLabel(latest)} gross debt` : "Gross debt",
+           },
+         ]
+       : []),
+diff --git a/web/src/pages/connected/report/leads/foundation/Foundation.comparison.fidelity.test.tsx b/web/src/pages/connected/report/leads/foundation/Foundation.comparison.fidelity.test.tsx
+index d82e66bf4..da895a8de 100644
+--- a/web/src/pages/connected/report/leads/foundation/Foundation.comparison.fidelity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Foundation.comparison.fidelity.test.tsx
+@@ -31,7 +31,7 @@ function coverTile(rows: string[][]) {
+ 
+ /** The tile compares FY2024 with FY2025 and links the comparison to its source. */
+ function expectCoverCompared(tile: HTMLElement) {
+-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x"); // G-7
++  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +2x"); // G-7
+   expect(tile.querySelector('[data-part="link"]')).toBeVisible();
+ }
+ 
+@@ -59,7 +59,7 @@ it("compares equivalent basis wording and retains zero", () => {
+     ["FY2024 / 2024-09-30", "0", "x", "Unadjusted EBITDA / cash interest paid, net."],
+     ["FY2025 / 2025-09-30", "5", "x", "EBITDA (Unadjusted) / net cash interest paid."],
+   ]);
+-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +5x"); // G-7
++  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +5x"); // G-7
+   // G-7, C-S3-5: the badge's name carries direction and tone; cover up is better.
+   expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+     "rose 5x, better",
+@@ -149,7 +149,7 @@ it.each(["filing_2024.jsonl, page 71", "C3", "C07"])(
+     expectCoverCompared(tile);
+     expect(tile).not.toHaveTextContent(locator);
+     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+-    expect(within(tile).getByRole("row", { name: `FY2024 3 ${basis}` })).toBeVisible();
++    expect(within(tile).getByRole("row", { name: `FY24 3 ${basis}` })).toBeVisible();
+   },
+ );
+ 
+@@ -216,7 +216,7 @@ it.each([
+     ["3x", "5x"],
+   );
+   expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
+-    compared ? "FY2024 to FY2025: +2x" : null, // G-7
++    compared ? "FY24 to FY25: +2x" : null, // G-7
+   );
+   expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
+ });
+@@ -256,7 +256,7 @@ it.each([
+       [...tile.querySelectorAll('[data-part="value"]')].map((part) => part.textContent),
+     ).toEqual(["3x", "5x"]);
+     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
+-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
++      compared ? "FY24 to FY25: +2x" : null, // G-7
+     );
+     expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
+   },
+@@ -274,7 +274,7 @@ it.each(["10K", "10K filing", "Source S7", "filing_2024.jsonl, pages 71 and 123"
+     expectCoverCompared(tile);
+     expect(tile).not.toHaveTextContent(locator);
+     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+-    expect(within(tile).getByRole("row", { name: `FY2024 3 ${basis}` })).toBeVisible();
++    expect(within(tile).getByRole("row", { name: `FY24 3 ${basis}` })).toBeVisible();
+     expect(tile).not.toHaveTextContent(locator);
+   },
+ );
+@@ -323,7 +323,7 @@ it.each(["10K", "Source S7", "filing_2024.jsonl, pp. 70–72, 91, and 123"])(
+       [`FY2024 / 2024-09-30 (restated per ${locator})`, "3", "x", basis],
+       ["FY2025 / 2025-09-30 (restated)", "5", "x", basis],
+     ]);
+-    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x"); // G-7
++    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +2x"); // G-7
+     expect(within(tile).getByText(`FY2024 / 2024-09-30 (restated) · ${basis}`)).toBeVisible();
+     expect(tile).not.toHaveTextContent(locator);
+   },
+@@ -371,7 +371,7 @@ it.each([
+       [`FY2025 / 2025-09-30 (${latest})`, "5", "x", basis],
+     ]);
+     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
+-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
++      compared ? "FY24 to FY25: +2x" : null, // G-7
+     );
+     expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
+     const qualifier = `FY2024 / 2024-09-30${visible}`;
+diff --git a/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx b/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
+index 46517f00b..b04653cfd 100644
+--- a/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Foundation.test.tsx
+@@ -258,14 +258,14 @@ describe("a pro forma period beside the reported ones, and a period that cannot
+     const leverage = tile.querySelector("[data-leverage]") as HTMLElement;
+     expect(
+       [...leverage.querySelectorAll("[data-part=period]")].map((node) => node.textContent),
+-    ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
++    ).toEqual(["FY23", "FY24", "PF FY24"]);
+     expect(leverage.querySelector("svg")?.getAttribute("aria-label")).toBe(
+-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
++      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, " +
+         // G-7: the badge's sentence replaces "+0.26x, worse".
+-        "FY2024 pro forma 7.10x, rose 0.26x year on year, worse (FY2023 → FY2024).",
++        "PF FY24 7.10x, rose 0.26x year on year, worse (FY23 → FY24).",
+     );
+     // G-7: the badge, then the pair it compares.
+-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
++    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
+     expect(said(tile)).not.toMatch(/time order|This page could not read total debt/);
+   });
+ 
+@@ -273,9 +273,7 @@ describe("a pro forma period beside the reported ones, and a period that cannot
+     render(<FoundationLead {...leadProps(proFormaLeverage())} />);
+     const tile = screen.getByRole("region", { name: "Net debt" });
+     const strip = tile.querySelector("svg[data-strip]");
+-    expect(strip?.getAttribute("aria-label")).toContain(
+-      "FY2023 5.17x, FY2024 4.88x, FY2024 pro forma 6.02x",
+-    );
++    expect(strip?.getAttribute("aria-label")).toContain("FY23 5.17x, FY24 4.88x, PF FY24 6.02x");
+     expect(tile.querySelectorAll("[data-join]")).toHaveLength(2);
+     expect(said(tile)).not.toMatch(/not stated|better|worse|time order/);
+   });
+@@ -290,19 +288,19 @@ describe("a pro forma period beside the reported ones, and a period that cannot
+       ),
+     ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
+     const bars = tile.querySelector("svg[role='img']")?.getAttribute("aria-label") ?? "";
+-    expect(bars).toMatch(/FY2023[^;]*16,278/);
+-    expect(bars).toMatch(/FY2024[^;]*18,619/);
+-    expect(bars).toMatch(/FY2024 pro forma[^;]*22,967/);
++    expect(bars).toMatch(/FY23[^;]*16,278/);
++    expect(bars).toMatch(/FY24[^;]*18,619/);
++    expect(bars).toMatch(/PF FY24[^;]*22,967/);
+     // The legend names the latest reported period as the primary bar, not the pro forma one.
+-    expect(tile.textContent).toContain("FY2023, FY2024 pro forma net debtFY2024 net debt");
++    expect(tile.textContent).toContain("FY23, PF FY24 net debtFY24 net debt");
+     expect(said(tile)).not.toMatch(/better|worse|time order/);
+     // The earnings tile draws its gross debt in all three periods as written; the change is the
+     // reported pair's: 24,880 − 19,750 = 5,130.
+     const earnings = screen.getByRole("region", { name: "Earnings and debt" });
+-    expect(said(earnings)).toMatch(/Gross debt[^;]*FY2024 pro forma 24,880/);
++    expect(said(earnings)).toMatch(/Gross debt[^;]*PF FY24 24,880/);
+     // G-7: the badge sentence (growth of 19,750 → 24,880) replaces "+5,130 up, worse".
+     expect(said(earnings)).toMatch(
+-      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY2023 → FY2024\)/,
++      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY23 → FY24\)/,
+     );
+   });
+ 
+@@ -314,10 +312,10 @@ describe("a pro forma period beside the reported ones, and a period that cannot
+       within(within(leverage).getByRole("list"))
+         .getAllByRole("listitem")
+         .map((item) => item.textContent),
+-    ).toEqual(["FY20236.27x", "FY20246.53x", "Current7.10x"]);
++    ).toEqual(["FY236.27x", "FY246.53x", "Current7.10x"]);
+     // The change is the reported pair's (6.53 − 6.27), printed beside the written figures.
+     // G-7: the badge, then the pair it compares.
+-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
++    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
+     // Each measure's line joins FY2023 and FY2024 only: nothing runs to "Current".
+     expect(
+       [...tile.querySelectorAll("[data-panel] [data-segment]")].map((line) =>
+@@ -328,7 +326,7 @@ describe("a pro forma period beside the reported ones, and a period that cannot
+     expect(count(sourcesText(tile), UNPLACED)).toBe(1);
+     const net = screen.getByRole("region", { name: "Net debt" });
+     expect(net.querySelector("svg[data-strip]")?.getAttribute("aria-label")).toContain(
+-      "FY2023 5.17x, FY2024 4.88x, Current 6.02x",
++      "FY23 5.17x, FY24 4.88x, Current 6.02x",
+     );
+     // FY2023 and FY2024 are joined; "Current" is not joined to them.
+     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);
+diff --git a/web/src/pages/connected/report/leads/foundation/InterestCover.fidelity.test.tsx b/web/src/pages/connected/report/leads/foundation/InterestCover.fidelity.test.tsx
+index e1ded9813..396cf5c83 100644
+--- a/web/src/pages/connected/report/leads/foundation/InterestCover.fidelity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/InterestCover.fidelity.test.tsx
+@@ -103,7 +103,7 @@ it.each([
+     ).toEqual(["3x", "5x"]);
+     expect(interestCover(input)?.change?.text ?? null).toBe(compared ? "2" : null);
+     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
+-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
++      compared ? "FY24 to FY25: +2x" : null, // G-7
+     );
+     // G-7, C-S3-5: the badge's name carries direction and tone.
+     expect(
+@@ -118,10 +118,10 @@ it.each([
+     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+     const coverTable = within(tile).getByRole("table");
+     expect(
+-      within(coverTable).getByRole("row", { name: "FY2024 3 Detail is in Evidence." }),
++      within(coverTable).getByRole("row", { name: "FY24 3 Detail is in Evidence." }),
+     ).toBeVisible();
+     expect(
+-      within(coverTable).getByRole("row", { name: "FY2025 5 Detail is in Evidence." }),
++      within(coverTable).getByRole("row", { name: "FY25 5 Detail is in Evidence." }),
+     ).toBeVisible();
+     expect(tile).not.toHaveTextContent("per the annual report");
+   },
+@@ -191,15 +191,15 @@ it.each([
+       [...cover.querySelectorAll('[data-part="value"]')].map((node) => node.textContent),
+     ).toEqual(["3x", "5x"]);
+     expect(cover.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
+-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
++      compared ? "FY24 to FY25: +2x" : null, // G-7
+     );
+     expect(cover.querySelectorAll('[data-part="link"]')).toHaveLength(compared ? 1 : 0);
+     expect(within(cover).getByRole("link", { name: /Source for interest cover/ })).toBeVisible();
+ 
+     fireEvent.click(within(cover).getByRole("button", { name: /Table view/ }));
+     const coverTable = within(cover).getByRole("table");
+-    const priorLabel = compared ? "FY2024" : earlierPeriod;
+-    const latestLabel = compared ? "FY2025" : laterPeriod;
++    const priorLabel = compared ? "FY24" : earlierPeriod;
++    const latestLabel = compared ? "FY25" : laterPeriod;
+     expect(
+       within(coverTable).getByRole("row", { name: `${priorLabel} 3 ${shownPrior}` }),
+     ).toBeVisible();
+diff --git a/web/src/pages/connected/report/leads/foundation/InterestCover.test.tsx b/web/src/pages/connected/report/leads/foundation/InterestCover.test.tsx
+index ba912efff..8b4ec540b 100644
+--- a/web/src/pages/connected/report/leads/foundation/InterestCover.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/InterestCover.test.tsx
+@@ -79,20 +79,20 @@ describe("interest cover: the accepted CP-1, two periods", () => {
+     expect(Number(link?.getAttribute("x2"))).toBeCloseTo(dotCx ?? 0, 6);
+     expect(parts(tile, "value")).toEqual(["2.71x", "3.29x"]);
+     expect(legend(tile)).toEqual([
+-      ["ring", "FY2023"],
+-      ["dot", "FY2024"],
++      ["ring", "FY23"],
++      ["dot", "FY24"],
+     ]);
+   });
+ 
+   it("prints the one change by the kit rule, a year apart, better from signal.ts", () => {
+     const { tile, svg } = draw(cp1Entry());
+     // Hand: 3.29 − 2.71 = 0.58; coverage up is better.
+-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7: a DeltaBadge, no direction words
++    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7: a DeltaBadge, no direction words
+     expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+       "rose 0.58x, better",
+     );
+     expect(svg?.getAttribute("aria-label")).toBe(
+-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: rose 0.58x, better. Axis from 0.", // G-7
++      "EBITDA / cash interest, x, by period: FY23 2.71x, FY24 3.29x. FY23 to FY24: rose 0.58x, better. Axis from 0.", // G-7
+     );
+   });
+ 
+@@ -100,9 +100,9 @@ describe("interest cover: the accepted CP-1, two periods", () => {
+     const { tile } = draw(cp1Entry());
+     expect(openTable(tile)).toEqual([
+       ["Period", "EBITDA / cash interest, x", "Basis and limitation"],
+-      ["FY2023", "2.71", "Reported EBITDA / net cash interest paid."],
++      ["FY23", "2.71", "Reported EBITDA / net cash interest paid."],
+       [
+-        "FY2024",
++        "FY24",
+         "3.29",
+         "Same identity and annual duration; cash paid is not accrued interest expense.",
+       ],
+@@ -190,7 +190,7 @@ describe("interest cover: other handoffs and mutations", () => {
+     expect(parts(tile, "change")).toEqual([]);
+     expect(legend(tile)).toEqual([]);
+     expect(svg?.getAttribute("aria-label")).toBe(
+-      "EBITDA / cash interest, x, by period: FY2024 3.29x. Axis from 0.",
++      "EBITDA / cash interest, x, by period: FY24 3.29x. Axis from 0.",
+     );
+   });
+ 
+@@ -210,7 +210,7 @@ describe("interest cover: other handoffs and mutations", () => {
+     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(0);
+     expect(parts(tile, "change")).toEqual([]);
+     expect(svg?.getAttribute("aria-label")).toContain(
+-      "FY2023 not stated: Not supplied: cash interest not split",
++      "FY23 not stated: Not supplied: cash interest not split",
+     );
+     expect(legend(tile).map(([kind]) => kind)).toEqual(["ring", "dot", "hatch"]);
+   });
+@@ -224,7 +224,7 @@ describe("interest cover: other handoffs and mutations", () => {
+       ["FY2024", "current"],
+     ]);
+     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(2);
+-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
++    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
+   });
+ 
+   it("two years apart: both figures, no change and no better/worse word", () => {
+@@ -241,7 +241,7 @@ describe("interest cover: other handoffs and mutations", () => {
+   it("a fall is worse; a stated zero is a value at zero; words are written in place", () => {
+     const fall = setCell(cp1Entry(), COVER, 1, RATIO, "2.40");
+     const { tile: fallTile } = draw(fall);
+-    expect(parts(fallTile, "change")).toEqual(["FY2023 to FY2024: −0.31x"]); // G-7
++    expect(parts(fallTile, "change")).toEqual(["FY23 to FY24: −0.31x"]); // G-7
+     expect(fallTile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
+       "fell 0.31x, worse",
+     );
+@@ -288,14 +288,14 @@ describe("interest cover: other handoffs and mutations", () => {
+     ]);
+     // One line, FY2023 to FY2024: none runs to the period that is not placed.
+     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
+-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
++    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
+     // G-8: the note is read once from the source control, not under the figure.
+     expect(sourcesText(tile).split("Not placed in time order, shown last: Current.")).toHaveLength(
+       2,
+     );
+     expect(svg?.getAttribute("aria-label")).toBe(
+       "EBITDA / cash interest, x, by period, those not placed in time order last: " +
+-        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: rose 0.58x, better. " + // G-7
++        "FY23 2.71x, FY24 3.29x, Current 3.10x. FY23 to FY24: rose 0.58x, better. " + // G-7
+         "Axis from 0.",
+     );
+   });
+@@ -311,26 +311,26 @@ describe("interest cover: other handoffs and mutations", () => {
+     ]);
+     expect(parts(tile, "value")).toEqual(["2.71x", "3.29x", "3.40x", "3.05x", "3.90x"]);
+     expect(legend(tile)).toEqual([
+-      ["ring", "FY2023, FY2024, PF FY2024, FY2025E"],
+-      ["dot", "LTM Jun-2025"],
++      ["ring", "FY23, FY24, PF FY24, FY25E"],
++      ["dot", "LTM Jun-25"],
+     ]);
+     // FY2024 → LTM Jun-2025 is not one kind a year apart: no change is printed, none to FY2025E.
+     expect(parts(tile, "change")).toEqual([]);
+     expect(svg?.getAttribute("aria-label")).toBe(
+-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x, LTM Jun-2025 3.40x, " +
+-        "PF FY2024 3.05x, FY2025E 3.90x. Axis from 0.",
++      "EBITDA / cash interest, x, by period: FY23 2.71x, FY24 3.29x, LTM Jun-25 3.40x, " +
++        "PF FY24 3.05x, FY25E 3.90x. Axis from 0.",
+     );
+     expect(openTable(tile).map((row) => row.slice(0, 2))).toEqual([
+       ["Period", "EBITDA / cash interest, x"],
+-      ["FY2023", "2.71"],
+-      ["FY2024", "3.29"],
+-      ["LTM Jun-2025", "3.40"],
+-      ["PF FY2024", "3.05"],
+-      ["FY2025E", "3.90"],
++      ["FY23", "2.71"],
++      ["FY24", "3.29"],
++      ["LTM Jun-25", "3.40"],
++      ["PF FY24", "3.05"],
++      ["FY25E", "3.90"],
+     ]);
+   });
+ 
+-  it("a forecast year after two fiscal years: the change stays FY2023 to FY2024, the dot FY2024", () => {
++  it("a forecast year after two fiscal years: the change stays FY23 to FY24, the dot FY24", () => {
+     const entry = withRows(cp1Entry(), COVER, [
+       ["FY2025E", "3.90", "x", "-"],
+       ["FY2024", "3.29", "x", "-"],
+@@ -342,7 +342,7 @@ describe("interest cover: other handoffs and mutations", () => {
+       ["FY2024", "current", 3.29],
+       ["FY2025E", "prior", 3.9],
+     ]);
+-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
++    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
+   });
+ 
+   it("without the table, or all gaps: the one gap tile, the module's own reason when it states one", () => {
+diff --git a/web/src/pages/connected/report/leads/foundation/InterestCover.tsx b/web/src/pages/connected/report/leads/foundation/InterestCover.tsx
+index 5f5837a9b..588b29412 100644
+--- a/web/src/pages/connected/report/leads/foundation/InterestCover.tsx
++++ b/web/src/pages/connected/report/leads/foundation/InterestCover.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { DeltaBadge } from "@/components/kit/DeltaBadge";
+ import { cx } from "@/utils/cx";
+ import { CardFigureTile, CardGapTile } from "../parts";
+@@ -36,7 +37,7 @@ function Column({ col, layout }: { col: CoverLayout["columns"][number]; layout:
+       )}
+     >
+       {col.labelLines.length <= 1
+-        ? col.label
++        ? periodLabel(col.label)
+         : col.labelLines.map((line, at) => (
+             <tspan key={`${String(at)}-${line}`} x={col.x} y={layout.labelTop + at * LINE}>
+               {line}
+@@ -191,8 +192,11 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
+   const details: string[] = [];
+   table.rows = table.rows.map(([label = "", value = "", basis = ""], at) => {
+     const detail = cover.periodDetails[at];
+-    if (!separated.has(label) && !detail?.qualified) return [label, value, basis];
+-    const period = detail?.text ?? label;
++    if (!separated.has(cover.values[at]?.label ?? label) && !detail?.qualified)
++      return [label, value, basis];
++    // A qualified period keeps the module's own words; a plain one is drawn compactly.
++    const written = cover.values[at]?.label;
++    const period = detail && detail.text !== written ? detail.text : label;
+     details.push([period, basis].filter(Boolean).join(" · "));
+     return [period, value, basis];
+   });
+diff --git a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+index ebe8423f6..ea313b994 100644
+--- a/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Maturity.test.tsx
+@@ -124,7 +124,7 @@ describe("MaturityTile on the accepted handoff", () => {
+   it("says every amount in the aria-label, and nothing else", () => {
+     const tile = draw(cp1Entry());
+     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
+-      "Debt maturities, $m: FY2025 580, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
++      "Debt maturities, $m: FY25 580, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
+     );
+   });
+   it("draws all SVG text at 11 px or more", () => {
+@@ -145,11 +145,11 @@ describe("MaturityTile on the accepted handoff", () => {
+       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
+     expect(rows).toEqual([
+       ["Period", "Amount"],
+-      ["FY2025", "580"],
+-      ["FY2026", "92"],
+-      ["FY2027", "92"],
+-      ["FY2028", "6,637"],
+-      ["FY2029", "4,768"],
++      ["FY25", "580"],
++      ["FY26", "92"],
++      ["FY27", "92"],
++      ["FY28", "6,637"],
++      ["FY29", "4,768"],
+       ["Thereafter", "12,637"],
+     ]);
+     // Every basis note of this table cites a page ("Annual p153"): none is drawn.
+@@ -165,7 +165,7 @@ describe("MaturityTile on the other retained handoffs", () => {
+     expectNote(tile, "subordinated November 2027 maturity falls in FY2028.");
+     expect(tile.textContent).not.toMatch(/2 px minimum/);
+     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
+-      "Debt maturities, $m: FY2025 93, FY2026 92, FY2027 92, FY2028 6,637, FY2029 4,768, Thereafter 12,637.",
++      "Debt maturities, $m: FY25 93, FY26 92, FY27 92, FY28 6,637, FY29 4,768, Thereafter 12,637.",
+     );
+   });
+   it("draws no distressed note that cites a calculation or filing page", () => {
+@@ -227,7 +227,7 @@ describe("MaturityTile states (synthetic, from the module contract)", () => {
+       ]),
+     );
+     expect(num(bar(tile, "FY2025"), "height")).toBe(0);
+-    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY2025 0,");
++    expect(within(tile).getByRole("img").getAttribute("aria-label")).toContain("FY25 0,");
+     expect(tile.textContent).not.toMatch(/2 px minimum/);
+   });
+   it("keeps a reason that names a source in Evidence", () => {
+@@ -395,7 +395,7 @@ describe("wallLayout at the real widths", () => {
+       (el) => el.textContent === "-100" || el.textContent === "−100",
+     );
+     const negLabel = [...tile.querySelectorAll('[data-part="label"]')].find(
+-      (el) => el.textContent === "FY2025",
++      (el) => el.textContent === "FY25",
+     );
+     expect(negValue).toBeDefined();
+     expect(negLabel).toBeDefined();
+diff --git a/web/src/pages/connected/report/leads/foundation/Maturity.tsx b/web/src/pages/connected/report/leads/foundation/Maturity.tsx
+index 3c8b81ace..9bb1dc610 100644
+--- a/web/src/pages/connected/report/leads/foundation/Maturity.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Maturity.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { fiscalYear } from "../../../visuals/scenarioPeriods";
+ import { items } from "../../../visuals/visualData";
+ import {
+@@ -101,7 +102,7 @@ const amountText = (mark: WallMark) => {
+ function wallReading(marks: readonly WallMark[], unit: string) {
+   const parts = marks.map(
+     (mark) =>
+-      `${mark.label} ${mark.kind === "none" ? "no row" : mark.kind === "gap" ? "not supplied" : (mark.text ?? "")}`,
++      `${periodLabel(mark.label)} ${mark.kind === "none" ? "no row" : mark.kind === "gap" ? "not supplied" : (mark.text ?? "")}`,
+   );
+   return `Debt maturities${unit ? `, ${unit}` : ""}: ${parts.join(", ")}.`;
+ }
+@@ -185,7 +186,7 @@ function ColumnLabels({ mark, layout }: { mark: WallMark; layout: WallLayout })
+         className="fill-text-secondary font-body"
+       >
+         {mark.labelLines.length <= 1
+-          ? mark.label
++          ? periodLabel(mark.label)
+           : mark.labelLines.map((line, at) => (
+               <tspan key={`${String(at)}-${line}`} x={mark.centre} y={layout.labelTop + at * LINE}>
+                 {line}
+@@ -327,7 +328,7 @@ function MaturityFigure({ lead, source, span }: { lead: LeadProps; source: Ready
+       table={{
+         caption: `Debt maturities${unit ? `, ${unit}` : ""}`,
+         headers: ["Period", "Amount"],
+-        rows: marks.map((mark) => [mark.label, amountText(mark)]),
++        rows: marks.map((mark) => [periodLabel(mark.label), amountText(mark)]),
+       }}
+     >
+       <Measured fallback={FALLBACK}>
+diff --git a/web/src/pages/connected/report/leads/foundation/NetDebt.fidelity.test.tsx b/web/src/pages/connected/report/leads/foundation/NetDebt.fidelity.test.tsx
+index 3d7fdb934..21f3e69b4 100644
+--- a/web/src/pages/connected/report/leads/foundation/NetDebt.fidelity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/NetDebt.fidelity.test.tsx
+@@ -60,7 +60,7 @@ it("keeps EUR pro forma amounts off the USD net debt scale and labels them in bo
+   const tile = screen.getByRole("region", { name: "Net debt" });
+   expect(tile.querySelector('[data-bar="Pro forma"]')).toBeNull();
+   expect(within(tile).getByRole("img", { name: /Net debt, \$m,/ })).toHaveAccessibleName(
+-    /FY2024 Net 80.*FY2025 Net 90/,
++    /FY24 Net 80.*FY25 Net 90/,
+   );
+ 
+   fireEvent.click(within(tile).getByRole("button", { name: /^Adjustments/ }));
+@@ -77,10 +77,10 @@ it("preserves each liquidity row's reporting unit and literal amounts", () => {
+   render(<NetDebtTile lead={leadProps(handoff)} />);
+   const liquidity = screen.getByRole("group", { name: "Liquidity" });
+   expect(liquidity.querySelector('[data-liquidity="FY2024"]')).toHaveTextContent(
+-    "FY2024cash €12m · undrawn committed facilities €31m",
++    "FY24cash €12m · undrawn committed facilities €31m",
+   );
+   expect(liquidity.querySelector('[data-liquidity="FY2025"]')).toHaveTextContent(
+-    "FY2025cash 0 USD thousands · undrawn committed facilities 5 USD thousands",
++    "FY25cash 0 USD thousands · undrawn committed facilities 5 USD thousands",
+   );
+   expect(netDebtView(handoff)?.liquidity.map(({ unit }) => unit)).toEqual([
+     "EUR millions",
+diff --git a/web/src/pages/connected/report/leads/foundation/NetDebt.test.tsx b/web/src/pages/connected/report/leads/foundation/NetDebt.test.tsx
+index 6b3f58706..f3bb40fd9 100644
+--- a/web/src/pages/connected/report/leads/foundation/NetDebt.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/NetDebt.test.tsx
+@@ -89,7 +89,7 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
+   it("titles the tile plainly, the unit and periods in the kicker", () => {
+     const tile = draw();
+     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Net debt");
+-    expect(tile.textContent).toContain("Net debt, $m · FY2023 → FY2024");
++    expect(tile.textContent).toContain("Net debt, $m · FY23 → FY24");
+   });
+ 
+   it("draws each period's net debt and its cash to gross debt as stated, proportional from zero", () => {
+@@ -154,8 +154,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
+     for (const mark of marks(tile).slice(2))
+       expect(mark.getAttribute("class")).toContain("fill-category-3");
+     expect(stripLabels(tile)).toEqual([
+-      "FY2023",
+-      "FY2024",
++      "FY23",
++      "FY24",
+       `Pro forma · ${SECURITISATION}`,
+       `Pro forma · ${DIVIDEND_NAME}`,
+       `Pro forma · ${REPURCHASES}`,
+@@ -202,7 +202,7 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
+     const tile = draw();
+     const strip = within(tile).getByRole("img", { name: /Net debt \/ EBITDA/ });
+     expect(strip.getAttribute("aria-label")).toBe(
+-      `Net debt / EBITDA on its own scale: FY2023 5.17x, FY2024 4.88x, pro forma ${SECURITISATION} 4.88x, pro forma ${DIVIDEND_NAME} 6.02x, pro forma ${REPURCHASES} 4.97x, pro forma ${RAPTOR} 4.88x, pro forma ${CPI} 4.88x.`,
++      `Net debt / EBITDA on its own scale: FY23 5.17x, FY24 4.88x, pro forma ${SECURITISATION} 4.88x, pro forma ${DIVIDEND_NAME} 6.02x, pro forma ${REPURCHASES} 4.97x, pro forma ${RAPTOR} 4.88x, pro forma ${CPI} 4.88x.`,
+     );
+   });
+ 
+@@ -233,8 +233,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
+     expect(well.textContent).toContain("Liquidity · Cash plus available revolver");
+     const rows = [...well.querySelectorAll("[data-liquidity]")].map((row) => row.textContent);
+     expect(rows).toEqual([
+-      "FY20234,227cash 3,472 · undrawn committed facilities 755",
+-      "FY20247,104cash 6,261 · undrawn committed facilities 843",
++      "FY234,227cash 3,472 · undrawn committed facilities 755",
++      "FY247,104cash 6,261 · undrawn committed facilities 843",
+     ]);
+   });
+ 
+@@ -260,8 +260,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
+         "Net debt",
+         "Net debt / EBITDA",
+       ],
+-      ["FY2023", "Not applicable", "Not applicable", "19,750", "3,472", "16,278", "5.17x"],
+-      ["FY2024", "Not applicable", "Not applicable", "24,880", "6,261", "18,619", "4.88x"],
++      ["FY23", "Not applicable", "Not applicable", "19,750", "3,472", "16,278", "5.17x"],
++      ["FY24", "Not applicable", "Not applicable", "24,880", "6,261", "18,619", "4.88x"],
+     ]);
+     expect(rows[5]).toEqual([
+       "Pro forma: Common-stock repurchases",
+@@ -322,7 +322,7 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
+     const tile = draw(oneAdjustment());
+     const strip = within(tile).getByRole("img", { name: /Net debt \/ EBITDA/ });
+     expect(strip.getAttribute("aria-label")).toBe(
+-      `Net debt / EBITDA on its own scale: FY2023 5.17x, FY2024 4.88x, pro forma ${DIVIDEND_NAME} 6.02x.`,
++      `Net debt / EBITDA on its own scale: FY23 5.17x, FY24 4.88x, pro forma ${DIVIDEND_NAME} 6.02x.`,
+     );
+     expect(stripLabels(tile)).toContain(`Pro forma · ${DIVIDEND_NAME}`);
+     expect(strip.querySelector("circle.fill-category-3")).not.toBeNull();
+@@ -375,7 +375,7 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
+ describe("Net debt: other real handoffs and gap states", () => {
+   it("draws the relative value handoff's one period, its two adjustments, no comparison", () => {
+     const tile = draw(relativeValueCp1Entry());
+-    expect(tile.textContent).toContain("Net debt, $m · FY2024");
++    expect(tile.textContent).toContain("Net debt, $m · FY24");
+     expect(
+       [...tile.querySelectorAll("rect[data-bar]")].map((b) => b.getAttribute("data-bar")),
+     ).toEqual(["FY2024", "Pro forma", "Pro forma"]);
+@@ -402,7 +402,7 @@ describe("Net debt: other real handoffs and gap states", () => {
+     const well = within(tile).getByRole("group", { name: "Liquidity" });
+     expect(well.textContent).not.toContain("revolver");
+     expect([...well.querySelectorAll("[data-liquidity]")].map((r) => r.textContent)).toEqual([
+-      "FY2024cash 6,261 · undrawn committed facilities 1,006",
++      "FY24cash 6,261 · undrawn committed facilities 1,006",
+     ]);
+     noAnalysis(tile);
+   });
+@@ -428,13 +428,13 @@ describe("Net debt: other real handoffs and gap states", () => {
+     );
+     expect(within(tile).queryByRole("img", { name: /Net debt \/ EBITDA/ })).toBeNull();
+     expect(within(tile).getByRole("list", { name: /Net debt \/ EBITDA/ }).textContent).toBe(
+-      "FY20244.88x",
++      "FY244.88x",
+     );
+   });
+ 
+   it("draws the three-period mutation's FY2022 as the hatched gap with its reason, in place", () => {
+     const tile = draw(threePeriodCp1());
+-    expect(tile.textContent).toContain("Net debt, $m · FY2022 → FY2023 → FY2024");
++    expect(tile.textContent).toContain("Net debt, $m · FY22 → FY23 → FY24");
+     const row = tile.querySelector('[data-row="FY2022"]');
+     expect(row?.querySelector("rect[data-bar]")).toBeNull();
+     expect(row?.querySelector("[data-gap]")?.getAttribute("data-gap")).toBe(
+@@ -535,9 +535,7 @@ describe("Net debt: five scrambled periods in the one period order", () => {
+ 
+   it("draws the bars and the leverage marks in rule order, each figure its own", () => {
+     const tile = draw(mixedPeriodsCp1());
+-    expect(tile.textContent).toContain(
+-      "Net debt, $m · FY2023 → FY2024 → LTM Jun-2025 → PF FY2024 → FY2025E",
+-    );
++    expect(tile.textContent).toContain("Net debt, $m · FY23 → FY24 → LTM Jun-25 → PF FY24 → FY25E");
+     const bars = [...tile.querySelectorAll("svg:not([data-strip]) rect[data-bar]")];
+     expect(bars.map((node) => node.getAttribute("data-bar"))).toEqual(ORDER);
+     expect(bars.map((node) => attr(node, "data-value"))).toEqual([
+@@ -574,9 +572,7 @@ describe("Net debt: five scrambled periods in the one period order", () => {
+       narrowBars.bars.every((b, i) => b.centre > (narrowBars.bars[i - 1]?.centre ?? -Infinity)),
+     ).toBe(true);
+     const tile = draw(mixedPeriodsCp1());
+-    expect(tile.textContent).toContain(
+-      "FY2023, FY2024, PF FY2024, FY2025E net debtLTM Jun-2025 net debt",
+-    );
++    expect(tile.textContent).toContain("FY23, FY24, PF FY24, FY25E net debtLTM Jun-25 net debt");
+   });
+ 
+   it("only pro forma and forecast rows: every row drawn, none marked as the current period", () => {
+diff --git a/web/src/pages/connected/report/leads/foundation/NetDebt.tsx b/web/src/pages/connected/report/leads/foundation/NetDebt.tsx
+index c60ff2a86..0db2eac4e 100644
+--- a/web/src/pages/connected/report/leads/foundation/NetDebt.tsx
++++ b/web/src/pages/connected/report/leads/foundation/NetDebt.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { useId, useState, type ReactNode } from "react";
+ import { cx } from "@/utils/cx";
+ import { Figure, Well } from "../../overview/Tile";
+@@ -328,7 +329,7 @@ function Strip({ view }: { view: NetDebtView }) {
+           >
+             {list.map((mark) => (
+               <li key={mark.label} className="flex items-baseline gap-1.5">
+-                <span className="text-caption text-text-secondary">{mark.label}</span>
++                <span className="text-caption text-text-secondary">{periodLabel(mark.label)}</span>
+                 <Figure>{mark.text}</Figure>
+               </li>
+             ))}
+@@ -473,7 +474,7 @@ function Liquidity({ view }: { view: NetDebtView }) {
+               data-liquidity={line.label}
+               className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-text-secondary"
+             >
+-              <span className="w-16 flex-none text-text-primary">{line.label}</span>
++              <span className="w-16 flex-none text-text-primary">{periodLabel(line.label)}</span>
+               {line.total && <Value value={line.total} strong />}
+               <Parts line={line} />
+             </li>
+@@ -491,8 +492,15 @@ function legendOf(view: NetDebtView, proForma: readonly ProForma[]) {
+   const earlier = labels.filter((label) => label !== latest);
+   const gap = view.periods.some((p) => [p.net, p.cash, p.gross].some((c) => c.kind !== "number"));
+   return [
+-    ...(earlier.length ? [{ tone: "prior" as const, text: `${earlier.join(", ")} net debt` }] : []),
+-    ...(latest ? [{ tone: "primary" as const, text: `${latest} net debt` }] : []),
++    ...(earlier.length
++      ? [
++          {
++            tone: "prior" as const,
++            text: `${earlier.map((label) => periodLabel(label)).join(", ")} net debt`,
++          },
++        ]
++      : []),
++    ...(latest ? [{ tone: "primary" as const, text: `${periodLabel(latest)} net debt` }] : []),
+     { tone: "undated" as const, text: "Cash, to gross debt" },
+     ...(proForma.length
+       ? [{ kind: "bar" as const, tone: "category-3" as const, text: "Pro forma net debt" }]
+@@ -517,7 +525,7 @@ export function NetDebtTile({ lead }: { lead: LeadProps }) {
+       props={lead}
+       span={5}
+       label={LABEL}
+-      kicker={`Net debt, ${view.unit} · ${view.periods.map((p) => p.label).join(view.ordered ? " → " : ", ")}`}
++      kicker={`Net debt, ${view.unit} · ${view.periods.map((p) => periodLabel(p.label)).join(view.ordered ? " → " : ", ")}`}
+       title={LABEL}
+       line={view.tableLine}
+       source="net debt"
+diff --git a/web/src/pages/connected/report/leads/foundation/Segments.fidelity.test.tsx b/web/src/pages/connected/report/leads/foundation/Segments.fidelity.test.tsx
+index 7327fdba6..aff6170cf 100644
+--- a/web/src/pages/connected/report/leads/foundation/Segments.fidelity.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Segments.fidelity.test.tsx
+@@ -23,9 +23,9 @@ it("keeps each segment's EBITDA definition and amount without a shared chart", (
+   ]);
+   render(<SegmentsTile lead={leadProps(input)} />);
+   const tile = screen.getByRole("region", { name: "Segments" });
+-  expect(tile).toHaveTextContent(/Division A.*Reported EBITDA.*FY2025 100/);
+-  expect(tile).toHaveTextContent(/Division B.*Adjusted EBITDA.*FY2025 120/);
+-  expect(tile).toHaveTextContent(/Division B.*EBITDA \(Reported\).*FY2025 75/);
++  expect(tile).toHaveTextContent(/Division A.*Reported EBITDA.*FY25 100/);
++  expect(tile).toHaveTextContent(/Division B.*Adjusted EBITDA.*FY25 120/);
++  expect(tile).toHaveTextContent(/Division B.*EBITDA \(Reported\).*FY25 75/);
+   expect(within(tile).queryByRole("img")).toBeNull();
+   expect(segmentView(input)?.comparison).toBeNull();
+ 
+@@ -49,9 +49,9 @@ it("shows prior amounts and latest explicit gaps in the figure and table", () =>
+   ]);
+   render(<SegmentsTile lead={leadProps(input)} />);
+   const tile = screen.getByRole("region", { name: "Segments" });
+-  expect(tile).toHaveTextContent(/Net sales.*FY2024 100.*FY2025 Not supplied: no segment sales/);
++  expect(tile).toHaveTextContent(/Net sales.*FY24 100.*FY25 Not supplied: no segment sales/);
+   expect(tile).toHaveTextContent(
+-    /EBITDA As Defined.*FY2024 20.*FY2025 Not supplied: no segment EBITDA/,
++    /EBITDA As Defined.*FY24 20.*FY25 Not supplied: no segment EBITDA/,
+   );
+ 
+   fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
+diff --git a/web/src/pages/connected/report/leads/foundation/Segments.test.tsx b/web/src/pages/connected/report/leads/foundation/Segments.test.tsx
+index 894433814..642788c4f 100644
+--- a/web/src/pages/connected/report/leads/foundation/Segments.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Segments.test.tsx
+@@ -33,7 +33,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+   it("is titled plainly, with the unit and the drawn period in the kicker", () => {
+     const tile = draw(cp1Entry());
+     expect(within(tile).getByRole("heading", { name: "Segments" })).toBeVisible();
+-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
++    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
+   });
+   it("draws FY2024 bars on one scale from zero, each in proportion to its stated amount", () => {
+     const tile = draw(cp1Entry());
+@@ -64,8 +64,8 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+   });
+   it("tells the two measures apart in words, not colour, and keys the tint in the legend", () => {
+     const tile = draw(cp1Entry());
+-    expect(within(tile).getByText("Net sales, FY2024", { selector: "span" })).toBeVisible();
+-    expect(within(tile).getByText("EBITDA As Defined, FY2024", { selector: "span" })).toBeVisible();
++    expect(within(tile).getByText("Net sales, FY24", { selector: "span" })).toBeVisible();
++    expect(within(tile).getByText("EBITDA As Defined, FY24", { selector: "span" })).toBeVisible();
+     expect(within(tile).getByText(/^Shade by size against the biggest bar/)).toBeVisible();
+     expect(within(tile).getByText("biggest")).toBeVisible();
+   });
+@@ -74,12 +74,12 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+     const zero = num(bar(tile, "Power & Control sales"), "x");
+     const unit = num(bar(tile, "Power & Control sales"), "width") / 3941;
+     const prior = (name: string) => byData(tile, "prior", name);
+-    expect(prior("Power & Control sales")?.textContent).toBe("FY2023 3,316");
+-    expect(prior("Airframe ebitda")?.textContent).toBe("FY2023 1,547");
+-    expect(prior("Non-aviation ebitda")?.textContent).toBe("FY2023 71");
++    expect(prior("Power & Control sales")?.textContent).toBe("FY23 3,316");
++    expect(prior("Airframe ebitda")?.textContent).toBe("FY23 1,547");
++    expect(prior("Non-aviation ebitda")?.textContent).toBe("FY23 71");
+     const tick = prior("Power & Control ebitda")?.querySelector("line");
+     expect((num(tick ?? null, "x1") - zero) / unit).toBeCloseTo(1866, 6);
+-    expect(within(tile).getByText("Tick: FY2023")).toBeVisible();
++    expect(within(tile).getByText("Tick: FY23")).toBeVisible();
+   });
+   it("prints no ratio, sum, reconciliation or group figure (ruling i)", () => {
+     const tile = draw(cp1Entry());
+@@ -90,7 +90,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+     const tile = draw(cp1Entry());
+     expect(
+       within(tile).getByText(
+-        "Unallocated corporate, FY2024: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY2023 −89).",
++        "Unallocated corporate, FY24: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY23 −89).",
+       ),
+     ).toBeVisible();
+     expect(byData(tile, "segment", "Unallocated corporate")).toBeNull();
+@@ -100,7 +100,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+     // Two periods only: the accepted handoff draws no sparkline (ruling C5).
+     expect(tile.querySelector("[data-values], [data-end]")).toBeNull();
+     expect(within(tile).getByRole("img").getAttribute("aria-label")).toBe(
+-      "Segments, $m, FY2024 with FY2023 beneath. Power & Control: Net sales 3,941 (FY2023 3,316), EBITDA As Defined 2,236 (FY2023 1,866); Airframe: Net sales 3,809 (FY2023 3,094), EBITDA As Defined 1,962 (FY2023 1,547); Non-aviation: Net sales 190 (FY2023 175), EBITDA As Defined 81 (FY2023 71); Unallocated corporate, FY2024: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY2023 −89).",
++      "Segments, $m, FY24 with FY23 beneath. Power & Control: Net sales 3,941 (FY23 3,316), EBITDA As Defined 2,236 (FY23 1,866); Airframe: Net sales 3,809 (FY23 3,094), EBITDA As Defined 1,962 (FY23 1,547); Non-aviation: Net sales 190 (FY23 175), EBITDA As Defined 81 (FY23 71); Unallocated corporate, FY24: Net sales Not supplied: no separate revenue line; EBITDA As Defined −106 (FY23 −89).",
+     );
+   });
+   it("opens the table view from the button: every stated period, no source column", () => {
+@@ -113,10 +113,10 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+     expect(rows).toEqual([
+       [
+         "Segment",
+-        "Net sales, FY2023",
+-        "Net sales, FY2024",
+-        "EBITDA As Defined, FY2023",
+-        "EBITDA As Defined, FY2024",
++        "Net sales, FY23",
++        "Net sales, FY24",
++        "EBITDA As Defined, FY23",
++        "EBITDA As Defined, FY24",
+       ],
+       ["Power & Control", "3,316", "3,941", "1,866", "2,236"],
+       ["Airframe", "3,094", "3,809", "1,547", "1,962"],
+@@ -145,7 +145,7 @@ describe("SegmentsTile on the accepted handoff (two periods)", () => {
+ describe("SegmentsTile on the other retained handoffs", () => {
+   it("draws the relative value draft's one period from its own segment rows: bars only", () => {
+     const tile = draw(relativeValueCp1Entry());
+-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
++    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
+     const unit = num(bar(tile, "Power & Control sales"), "width") / 3941;
+     expect(num(bar(tile, "Airframe sales"), "width") / unit).toBeCloseTo(3809, 6);
+     expect(num(bar(tile, "Non-aviation ebitda"), "width") / unit).toBeCloseTo(81, 6);
+@@ -155,21 +155,21 @@ describe("SegmentsTile on the other retained handoffs", () => {
+     expect(tile.textContent).not.toMatch(/Defense|aftermarket|1,903/);
+     expect(
+       within(tile).getByText(
+-        "Corporate and eliminations, FY2024: Revenue Not supplied: no monetary corporate revenue line.",
++        "Corporate and eliminations, FY24: Revenue Not supplied: no monetary corporate revenue line.",
+       ),
+     ).toBeVisible();
+     expect(
+-      within(tile).getByText("Unallocated corporate, FY2024: EBITDA As Defined −106."),
++      within(tile).getByText("Unallocated corporate, FY24: EBITDA As Defined −106."),
+     ).toBeVisible();
+-    expect(within(tile).getByText("Revenue, FY2024", { selector: "span" })).toBeVisible();
++    expect(within(tile).getByText("Revenue, FY24", { selector: "span" })).toBeVisible();
+   });
+   it("draws the distressed draft's rows by segment and measure with its own measure names", () => {
+     const tile = draw(distressedCp1Entry());
+-    expect(within(tile).getByText("Revenue, FY2024", { selector: "span" })).toBeVisible();
+-    expect(byData(tile, "prior", "Airframe sales")?.textContent).toBe("FY2023 3,094");
++    expect(within(tile).getByText("Revenue, FY24", { selector: "span" })).toBeVisible();
++    expect(byData(tile, "prior", "Airframe sales")?.textContent).toBe("FY23 3,094");
+     expect(
+       within(tile).getByText(
+-        "Corporate and eliminations, FY2024: Revenue Not supplied: no separate revenue row; EBITDA As Defined −106 (FY2023 −89).",
++        "Corporate and eliminations, FY24: Revenue Not supplied: no separate revenue row; EBITDA As Defined −106 (FY23 −89).",
+       ),
+     ).toBeVisible();
+     expect(tile.textContent).not.toMatch(/C11|page/);
+@@ -188,8 +188,8 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
+       "-",
+     ]);
+     const tile = draw(three);
+-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
+-    expect(byData(tile, "prior", "Power & Control ebitda")?.textContent).toBe("FY2023 1,866");
++    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
++    expect(byData(tile, "prior", "Power & Control ebitda")?.textContent).toBe("FY23 1,866");
+     // G-8: the note is read from the source control, not under the figure.
+     expectNote(
+       tile,
+@@ -225,7 +225,7 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
+       "-",
+     ]);
+     const tile = draw(ltm);
+-    expect(within(tile).getByText("Segments · $m, FY2024")).toBeVisible();
++    expect(within(tile).getByText("Segments · $m, FY24")).toBeVisible();
+     // G-8: the note is read from the source control, not under the figure.
+     expectNote(
+       tile,
+@@ -294,7 +294,7 @@ describe("SegmentsTile states (mutations of the accepted handoff; not a real han
+       within(table)
+         .getAllByRole("columnheader")
+         .map((header) => header.textContent),
+-    ).toEqual(["Segment", "Measure", "FY2023", "FY2024"]);
++    ).toEqual(["Segment", "Measure", "FY23", "FY24"]);
+     const rows = within(table)
+       .getAllByRole("row")
+       .slice(1)
+@@ -345,14 +345,14 @@ describe("SegmentsTile sparkline (mutation: four stated years for one segment)",
+   it("draws the stated sales years as a line, the unstated year as a gap, and says them in the reading", () => {
+     const tile = draw(four());
+     const spark = within(tile).getByRole("img", {
+-      name: "Power & Control Net sales, FY2021 to FY2024",
++      name: "Power & Control Net sales, FY21 to FY24",
+     });
+     expect(spark.querySelector("path")?.getAttribute("data-values")).toBe("2900 3316 3941");
+     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(0);
+     expect(spark.querySelector("circle[data-end]")?.getAttribute("data-value")).toBe("3941");
+-    const figure = within(tile).getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ });
++    const figure = within(tile).getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ });
+     expect(figure.getAttribute("aria-label")).toContain(
+-      "Power & Control Net sales: FY2021 Not supplied; FY2022 2,900; FY2023 3,316; FY2024 3,941",
++      "Power & Control Net sales: FY21 Not supplied; FY22 2,900; FY23 3,316; FY24 3,941",
+     );
+   });
+   it("marks a stated gap inside the series as a gap, never bridged", () => {
+@@ -368,7 +368,7 @@ describe("SegmentsTile sparkline (mutation: four stated years for one segment)",
+       ),
+     );
+     const spark = within(tile).getByRole("img", {
+-      name: "Power & Control Net sales, FY2020 to FY2024",
++      name: "Power & Control Net sales, FY20 to FY24",
+     });
+     expect(
+       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
+@@ -391,7 +391,7 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () =>
+   ];
+   const figureOf = (tile: HTMLElement) =>
+     within(tile)
+-      .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
++      .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
+       .getAttribute("aria-label");
+   it("reads stated words as written, not as Not supplied, and breaks the line there", () => {
+     const tile = draw(
+@@ -406,12 +406,10 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () =>
+       ),
+     );
+     const said = figureOf(tile) ?? "";
+-    expect(said).toContain(
+-      "Net sales: FY2020 2,400; FY2021 2,500; FY2022 n.m.; FY2023 3,316; FY2024 3,941",
+-    );
+-    expect(said).not.toContain("FY2022 Not supplied");
++    expect(said).toContain("Net sales: FY20 2,400; FY21 2,500; FY22 n.m.; FY23 3,316; FY24 3,941");
++    expect(said).not.toContain("FY22 Not supplied");
+     const spark = within(tile).getByRole("img", {
+-      name: "Power & Control Net sales, FY2020 to FY2024",
++      name: "Power & Control Net sales, FY20 to FY24",
+     });
+     expect(
+       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
+@@ -435,7 +433,7 @@ describe("SegmentsTile sparkline reading of non-number cells (mutation)", () =>
+       ),
+     );
+     expect(figureOf(tile)).toContain(
+-      "Net sales: FY2019 2,300; FY2020 2,400; FY2021 2,500; FY2022 not stated; FY2023 3,316; FY2024 3,941",
++      "Net sales: FY19 2,300; FY20 2,400; FY21 2,500; FY22 not stated; FY23 3,316; FY24 3,941",
+     );
+   });
+ });
+@@ -496,7 +494,7 @@ describe("SegmentsTile: which period the bars draw when no two years are compare
+       notDrawn: ["FY2025E"],
+     });
+     const tile = draw(data);
+-    expect(within(tile).getByText("Segments · $m, LTM Jun-2025")).toBeVisible();
++    expect(within(tile).getByText("Segments · $m, LTM Jun-25")).toBeVisible();
+     expect(num(bar(tile, "Power & Control sales"), "data-value")).toBe(3316);
+   });
+   it("only a pro forma and a forecast period: the last in period order is drawn, nothing compared", () => {
+@@ -530,10 +528,10 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
+     );
+   const figureOf = (tile: HTMLElement) =>
+     within(tile)
+-      .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
++      .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
+       .getAttribute("aria-label") ?? "";
+   const sparkOf = (tile: HTMLElement, first: string) =>
+-    within(tile).getByRole("img", { name: `Power & Control Net sales, ${first} to FY2024` });
++    within(tile).getByRole("img", { name: `Power & Control Net sales, ${first} to FY24` });
+ 
+   it.each(["restated in the Form 10-K", "n.m. per the annual report", "Source: the prospectus"])(
+     "says a words cell that cites a filing as the table does: %s",
+@@ -541,16 +539,16 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
+       const tile = draw(rows(["FY2022", words], ["FY2021", "2500"], ["FY2020", "2400"]));
+       const said = figureOf(tile);
+       expect(said).not.toMatch(/Form 10-K|annual report|prospectus|Source:/);
+-      expect(said).toContain("FY2021 2,500; FY2022 Detail is in Evidence.; FY2023 3,316");
++      expect(said).toContain("FY21 2,500; FY22 Detail is in Evidence.; FY23 3,316");
+     },
+   );
+   it("breaks the line at each year the schedule does not state and says so", () => {
+     // FY2019, FY2021, FY2023, FY2024 stated; FY2020 and FY2022 have no period at all.
+     const tile = draw(rows(["FY2021", "2500"], ["FY2019", "2300"]));
+     expect(figureOf(tile)).toContain(
+-      "Power & Control Net sales: FY2019 2,300; FY2020 not stated; FY2021 2,500; FY2022 not stated; FY2023 3,316; FY2024 3,941",
++      "Power & Control Net sales: FY19 2,300; FY20 not stated; FY21 2,500; FY22 not stated; FY23 3,316; FY24 3,941",
+     );
+-    const spark = sparkOf(tile, "FY2019");
++    const spark = sparkOf(tile, "FY19");
+     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(2);
+     expect(
+       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
+@@ -558,12 +556,12 @@ describe("SegmentsTile sparkline: stated words, skipped years, a drawn period th
+   });
+   it("does not bridge a year the schedule states only as pro forma", () => {
+     const tile = draw(rows(["FY2022 PF", "3000"], ["FY2021", "2500"], ["FY2020", "2400"]));
+-    const spark = sparkOf(tile, "FY2020");
++    const spark = sparkOf(tile, "FY20");
+     expect(spark.querySelectorAll("line[data-gap]")).toHaveLength(1);
+     expect(
+       [...spark.querySelectorAll("path")].map((path) => path.getAttribute("data-values")),
+     ).toEqual(["2400 2500", "3316 3941"]);
+-    expect(figureOf(tile)).toContain("FY2021 2,500; FY2022 not stated; FY2023 3,316");
++    expect(figureOf(tile)).toContain("FY21 2,500; FY22 not stated; FY23 3,316");
+   });
+   it("draws no sparkline when the drawn period's own sales is not a number", () => {
+     const tile = draw(
+@@ -606,7 +604,7 @@ describe("SegmentsTile sparkline: years that are not consecutive and cannot be f
+     expect(within(tile).queryByRole("img", { name: /^Power & Control Net sales, FY/ })).toBeNull();
+     const said =
+       within(tile)
+-        .getByRole("img", { name: /^Segments, \$m, FY2024 with FY2023/ })
++        .getByRole("img", { name: /^Segments, \$m, FY24 with FY23/ })
+         .getAttribute("aria-label") ?? "";
+     expect(said).not.toContain("Net sales: FY");
+   });
+diff --git a/web/src/pages/connected/report/leads/foundation/Segments.tsx b/web/src/pages/connected/report/leads/foundation/Segments.tsx
+index 49f665340..44c51c630 100644
+--- a/web/src/pages/connected/report/leads/foundation/Segments.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Segments.tsx
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { isReported, unplacedNotes } from "../kit/tables";
+ import { Sparkline } from "../../../visuals/signal/Sparkline";
+ import { AMOUNT_BAR, AMOUNT_LEGEND, amountTone } from "./amountTone";
+@@ -47,7 +48,9 @@ function measureWords(
+   const prior = periods.prior ? segmentValue(values, periods.prior) : null;
+   // A prior cell with the same words as the drawn one (the same stated gap) is said once.
+   const before =
+-    prior && periods.prior && prior.text !== current ? ` (${periods.prior} ${prior.text})` : "";
++    prior && periods.prior && prior.text !== current
++      ? ` (${periodLabel(periods.prior)} ${prior.text})`
++      : "";
+   return `${label} ${current}${before}`;
+ }
+ 
+@@ -57,7 +60,7 @@ function apartLine(view: SegmentView, segment: Segment, periods: SegmentPeriods)
+     measureWords(view.salesLabel, segment.sales, periods),
+     measureWords(view.ebitdaLabel, segment.ebitda, periods),
+   ].filter((part): part is string => part !== null);
+-  return `${safeText(segment.name)}, ${periods.drawn}: ${parts.join("; ")}.`;
++  return `${safeText(segment.name)}, ${periodLabel(periods.drawn)}: ${parts.join("; ")}.`;
+ }
+ 
+ /** Room for a sparkline at the right of a sales row: its width and the gap before it. */
+@@ -106,8 +109,8 @@ function salesSeries(
+   const said = labels.map((label, at) => {
+     const cell = cells[at];
+     return cell === undefined || cell === null
+-      ? `${label} not stated`
+-      : `${label} ${
++      ? `${periodLabel(label)} not stated`
++      : `${periodLabel(label)} ${
+           cell.kind === "number"
+             ? group(cell.text)
+             : cell.kind === "gap"
+@@ -133,8 +136,8 @@ function reading(
+   series: readonly (SalesSeries | null)[],
+ ) {
+   const lead = periods.prior
+-    ? `Segments, ${view.unit}, ${periods.drawn} with ${periods.prior} beneath`
+-    : `Segments, ${view.unit}, ${periods.drawn}`;
++    ? `Segments, ${view.unit}, ${periodLabel(periods.drawn)} with ${periodLabel(periods.prior)} beneath`
++    : `Segments, ${view.unit}, ${periodLabel(periods.drawn)}`;
+   const parts = view.segments.map((segment) => {
+     const words = [
+       measureWords(view.salesLabel, segment.sales, periods),
+@@ -322,7 +325,7 @@ function SegmentFigure({
+                   one
+                     ? {
+                         texts: one.texts,
+-                        label: `${block.name} ${view.salesLabel}, ${one.first} to ${one.last}`,
++                        label: `${block.name} ${view.salesLabel}, ${periodLabel(one.first)} to ${periodLabel(one.last)}`,
+                       }
+                     : null
+                 }
+@@ -361,8 +364,8 @@ function tableOf(view: SegmentView) {
+     caption: `Segments, ${view.unit}: ${view.salesLabel} and ${view.ebitdaLabel} by period`,
+     headers: [
+       "Segment",
+-      ...labels.map((label) => `${view.salesLabel}, ${label}`),
+-      ...labels.map((label) => `${view.ebitdaLabel}, ${label}`),
++      ...labels.map((label) => `${view.salesLabel}, ${periodLabel(label)}`),
++      ...labels.map((label) => `${view.ebitdaLabel}, ${periodLabel(label)}`),
+     ],
+     rows,
+   };
+@@ -394,7 +397,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView })
+       notes={unplacedNotes(view.unplaced, view.periods.length)}
+       table={{
+         caption: `Segments, ${view.unit}, by period`,
+-        headers: ["Segment", "Measure", ...labels],
++        headers: ["Segment", "Measure", ...labels.map((label) => periodLabel(label))],
+         rows: rows.map(({ name, definition, values }) => [
+           safeText(name),
+           safeText(definition),
+@@ -413,7 +416,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView })
+             {safeText(name)} · {safeText(definition)} ·{" "}
+             {values
+               .flatMap(({ label, cell }) =>
+-                cell ? [`${label} ${segmentValue(values, label).text}`] : [],
++                cell ? [`${periodLabel(label)} ${segmentValue(values, label).text}`] : [],
+               )
+               .join(" · ")}
+           </li>
+@@ -426,6 +429,7 @@ function StatedSchedule({ lead, view }: { lead: LeadProps; view: SegmentView })
+ /** The note that names the drawn periods when the schedule states more than the figure draws. */
+ function periodNote(periods: SegmentPeriods) {
+   if (!periods.notDrawn.length) return [];
++  // Read only in the trace drawer: the written periods, as the module stated them.
+   const drawn = periods.prior
+     ? `Bars show ${periods.drawn}; ticks show ${periods.prior}.`
+     : `Bars show ${periods.drawn}.`;
+@@ -445,7 +449,7 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
+           "This page could not read a period of the segment schedule."}
+       </CardGapTile>
+     );
+-  const kicker = `${LABEL} · ${view.unit}, ${periods.drawn}`;
++  const kicker = `${LABEL} · ${view.unit}, ${periodLabel(periods.drawn)}`;
+   const drawn = view.segments.flatMap((segment) => [
+     segmentValue(segment.sales, periods.drawn),
+     segmentValue(segment.ebitda, periods.drawn),
+@@ -476,18 +480,20 @@ export function SegmentsTile({ lead }: { lead: LeadProps }) {
+         <>
+           In each business unit the upper bar is{" "}
+           <span>
+-            {view.salesLabel}, {periods.drawn}
++            {view.salesLabel}, {periodLabel(periods.drawn)}
+           </span>{" "}
+           and the lower bar{" "}
+           <span>
+-            {view.ebitdaLabel}, {periods.drawn}
++            {view.ebitdaLabel}, {periodLabel(periods.drawn)}
+           </span>
+           .
+         </>
+       }
+       legend={[
+         ...AMOUNT_LEGEND,
+-        ...(periods.prior ? [{ tone: "prior" as const, text: `Tick: ${periods.prior}` }] : []),
++        ...(periods.prior
++          ? [{ tone: "prior" as const, text: `Tick: ${periodLabel(periods.prior)}` }]
++          : []),
+         ...(drawn.some((value) => value.kind === "gap")
+           ? [{ tone: "gap" as const, text: "Not supplied" }]
+           : []),
+diff --git a/web/src/pages/connected/report/leads/foundation/coverGeometry.ts b/web/src/pages/connected/report/leads/foundation/coverGeometry.ts
+index da3f58cad..3fa9aecb1 100644
+--- a/web/src/pages/connected/report/leads/foundation/coverGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/coverGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+ import type { TableViewData } from "../kit/LeadFrame";
+@@ -95,12 +96,12 @@ export function coverLegend(cover: InterestCover): LegendEntry[] {
+   const latest = cover.values[latestStated(cover, marks)];
+   const others = cover.values
+     .filter((value, at) => marks[at]?.kind === "value" && value !== latest)
+-    .map((value) => value.label);
++    .map((value) => periodLabel(value.label));
+   return [
+     ...(others.length
+       ? [{ kind: "ring" as const, tone: "prior" as const, text: others.join(", ") }]
+       : []),
+-    ...(latest && others.length ? [{ kind: "dot" as const, text: latest.label }] : []),
++    ...(latest && others.length ? [{ kind: "dot" as const, text: periodLabel(latest.label) }] : []),
+     ...(marks.some((mark) => mark.kind === "gap")
+       ? [{ kind: "hatch" as const, text: "Not stated" }]
+       : []),
+@@ -134,7 +135,10 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
+   const axis = niceAxis([0, ...values], { zero: true, suffix: /^x$/i.test(cover.unit) ? "x" : "" });
+   const from = Math.max(24, ...axis.ticks.map((tick) => textWidth(tick.label, SIZE.tick))) + 12;
+   const count = Math.max(1, entries.length);
+-  const need = Math.max(MIN_COL, ...entries.map((entry) => columnNeed(entry.label, entry.mark)));
++  const need = Math.max(
++    MIN_COL,
++    ...entries.map((entry) => columnNeed(periodLabel(entry.label), entry.mark)),
++  );
+   const layoutWidth = Math.max(width, Math.ceil(from + count * need + RIGHT_PAD));
+   const to = layoutWidth - RIGHT_PAD;
+   const colWidth = (to - from) / count;
+@@ -166,7 +170,7 @@ export function coverLayout(cover: InterestCover, width: number): CoverLayout {
+     const item = content[at] ?? { lines: [], gapWidth: 0, gapHeight: 0 };
+     return {
+       ...entry,
+-      labelLines: wrap(entry.label, Math.max(40, colWidth - 10), SIZE.label),
++      labelLines: wrap(periodLabel(entry.label), Math.max(40, colWidth - 10), SIZE.label),
+       x: from + (at + 0.5) * colWidth,
+       gapWidth: item.gapWidth,
+       gapHeight: item.gapHeight,
+@@ -217,7 +221,7 @@ export function coverChange(cover: InterestCover): CoverChange | null {
+     ? change.text
+     : coverText(signedText(group(change.text), value), cover.unit);
+   return {
+-    period: `${comparison.from} to ${comparison.to}`,
++    period: `${periodLabel(comparison.from)} to ${periodLabel(comparison.to)}`,
+     text,
+     badge:
+       change.sign === null ? null : deltaBadgeProps({ text, sign: change.sign, tone: cover.tone }),
+@@ -233,7 +237,7 @@ export const coverNotes = (cover: InterestCover) => [
+ /** The figure's reading: every period with its figure as written, gaps with their reasons. */
+ export function coverReading(cover: InterestCover) {
+   const parts = marksOf(cover).map((mark, at) => {
+-    const label = cover.values[at]?.label ?? "";
++    const label = periodLabel(cover.values[at]?.label ?? "");
+     if (mark.kind === "value") return `${label} ${mark.text}`;
+     if (mark.kind === "gap") return `${label} not stated: ${mark.reason}`;
+     return `${label} ${mark.text}`;
+@@ -250,7 +254,7 @@ export function coverTable(cover: InterestCover): TableViewData {
+     caption: `${cover.label}, ${cover.unit}`,
+     headers: ["Period", `${cover.label}, ${cover.unit}`, "Basis and limitation"],
+     rows: cover.values.map((value, at) => [
+-      value.label,
++      periodLabel(value.label),
+       value.cell
+         ? value.cell.kind === "number"
+           ? group(value.cell.text)
+diff --git a/web/src/pages/connected/report/leads/foundation/earningsDebtGeometry.ts b/web/src/pages/connected/report/leads/foundation/earningsDebtGeometry.ts
+index 62014b213..00f85fcad 100644
+--- a/web/src/pages/connected/report/leads/foundation/earningsDebtGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/earningsDebtGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import type { DeltaBadgeProps } from "@/components/kit/DeltaBadge";
+ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+ import type { Mark } from "../../overview/marks";
+@@ -82,7 +83,7 @@ function printedChange(
+  */
+ export const pairNamed = (data: EarningsAgainstDebt) =>
+   data.comparison && data.periods.length > 2
+-    ? `${data.comparison.from} → ${data.comparison.to}`
++    ? `${periodLabel(data.comparison.from)} → ${periodLabel(data.comparison.to)}`
+     : null;
+ 
+ /** The stated change with its sign: "+1,355", "−6,585", "0". */
+@@ -229,7 +230,7 @@ export function leverageReading(
+ ) {
+   const figures = leverage.values.map(
+     (value) =>
+-      `${value.label} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
++      `${periodLabel(value.label)} ${value.cell?.kind === "number" ? `${group(value.cell.text)}x` : cellWords(value.cell)}`,
+   );
+   const badge = changeBadge(leverage.values, comparison, "x", "leverage");
+   const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
+@@ -238,11 +239,11 @@ export function leverageReading(
+ 
+ /** The kicker's span: one period by name, otherwise the first to the last. */
+ export function periodSpan(labels: readonly string[], ordered = true) {
+-  if (!ordered) return labels.join(", ");
++  if (!ordered) return labels.map((label) => periodLabel(label)).join(", ");
+   const [first] = labels;
+   const last = labels.at(-1);
+   if (!first || !last) return "";
+-  return first === last ? first : `${first} → ${last}`;
++  return first === last ? periodLabel(first) : `${periodLabel(first)} → ${periodLabel(last)}`;
+ }
+ 
+ // ---------------------------------------------------------------------------------------------
+@@ -378,7 +379,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
+   const word = Math.max(
+     0,
+     ...data.periods.flatMap((period) =>
+-      period.label.split(/\s+/).map((part) => textWidth(part, SIZE.tick)),
++      periodLabel(period.label)
++        .split(/\s+/)
++        .map((part) => textWidth(part, SIZE.tick)),
+     ),
+   );
+   const pad = Math.max(PAD, word / 2 + 2);
+@@ -395,7 +398,7 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
+       tiers === 1 ? 2 * pad - 4 : Infinity,
+     );
+   const periodLines = data.periods.map((period, index) =>
+-    wrap(period.label, room(index), SIZE.tick),
++    wrap(periodLabel(period.label), room(index), SIZE.tick),
+   );
+   const tierDepth = Array.from({ length: tiers }, (_, tier) =>
+     Math.max(1, ...periodLines.filter((_, index) => index % tiers === tier).map((l) => l.length)),
+@@ -507,7 +510,9 @@ export function lineLayout(data: EarningsAgainstDebt, width: number) {
+ /** The figure's reading: every measure in every period as written, and the stated change. */
+ export function earningsReading(data: EarningsAgainstDebt, form: string) {
+   const parts = data.measures.map((measure) => {
+-    const figures = measure.values.map((value) => `${value.label} ${cellWords(value.cell)}`);
++    const figures = measure.values.map(
++      (value) => `${periodLabel(value.label)} ${cellWords(value.cell)}`,
++    );
+     const badge = changeBadge(measure.values, data.comparison, data.unit, TONE_KEY[measure.key]);
+     const pair = pairNamed(data);
+     const change = badge ? `, ${badge.label}${pair ? ` (${pair})` : ""}` : "";
+@@ -523,7 +528,9 @@ const ratio = (cell: Reading | null) =>
+ export function earningsTable(data: EarningsAgainstDebt) {
+   const labels = data.periods.map((period) => period.label);
+   const comparison = data.comparison;
+-  const changeHeader = comparison ? [`Change, ${comparison.from} → ${comparison.to}`] : [];
++  const changeHeader = comparison
++    ? [`Change, ${periodLabel(comparison.from)} → ${periodLabel(comparison.to)}`]
++    : [];
+   const rows = data.measures.map((measure) => {
+     const moved = printedChange(measure.values, comparison, data.unit);
+     return [
+@@ -558,7 +565,7 @@ export function earningsTable(data: EarningsAgainstDebt) {
+     : [];
+   return {
+     caption: `Earnings against debt and leverage, ${data.unit}, ${periodSpan(labels, data.ordered)}`,
+-    headers: ["Measure", ...labels, ...changeHeader],
++    headers: ["Measure", ...labels.map((label) => periodLabel(label)), ...changeHeader],
+     rows: [...rows, ...leverageRow],
+   };
+ }
+@@ -621,7 +628,7 @@ export function leverageSlope(
+       y: cell?.kind === "number" ? y(cell.value) : null,
+       value: cell?.kind === "number" ? cell.value : null,
+       text: cell?.kind === "number" ? `${group(cell.text)}x` : null,
+-      periodLines: wrap(value.label, Math.max(60, step - 8), SIZE.tick),
++      periodLines: wrap(periodLabel(value.label), Math.max(60, step - 8), SIZE.tick),
+       compared: comparison?.to === value.label,
+     };
+   });
+diff --git a/web/src/pages/connected/report/leads/foundation/earningsReading.answerKey.test.ts b/web/src/pages/connected/report/leads/foundation/earningsReading.answerKey.test.ts
+index 5b8393311..a71095510 100644
+--- a/web/src/pages/connected/report/leads/foundation/earningsReading.answerKey.test.ts
++++ b/web/src/pages/connected/report/leads/foundation/earningsReading.answerKey.test.ts
+@@ -21,7 +21,7 @@ describe("earnings and leverage readings (G-7)", () => {
+   it("leverage reading states the change as the badge's sentence", () => {
+     const { read, leverage } = data();
+     const reading = leverageReading(leverage, read.comparison);
+-    expect(reading).toContain("FY2023 6.27x, FY2024 6.53x");
++    expect(reading).toContain("FY23 6.27x, FY24 6.53x");
+     expect(reading).toContain("rose 0.26x year on year, worse");
+     expect(reading).not.toMatch(OLD_SIGNED);
+     expect(reading).not.toMatch(OLD_ARROW);
+diff --git a/web/src/pages/connected/report/leads/foundation/earningsReading.unlistedUnit.test.ts b/web/src/pages/connected/report/leads/foundation/earningsReading.unlistedUnit.test.ts
+index 7bae8e0de..b1ca8977f 100644
+--- a/web/src/pages/connected/report/leads/foundation/earningsReading.unlistedUnit.test.ts
++++ b/web/src/pages/connected/report/leads/foundation/earningsReading.unlistedUnit.test.ts
+@@ -8,7 +8,7 @@ describe("earnings reading for a unit outside the ruled symbol table", () => {
+     const read = earningsAgainstDebt(cp1Entry());
+     if (!read) throw new Error("the CP-1 fixture must carry earnings");
+     const reading = earningsReading({ ...read, unit: "R$m" }, "FY2023, FY2024");
+-    expect(reading).toContain("FY2023 6,585");
++    expect(reading).toContain("FY23 6,585");
+     expect(reading).not.toContain("year on year");
+   });
+ });
+diff --git a/web/src/pages/connected/report/leads/foundation/ladderGeometry.ts b/web/src/pages/connected/report/leads/foundation/ladderGeometry.ts
+index f567774f9..31e0011d1 100644
+--- a/web/src/pages/connected/report/leads/foundation/ladderGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/ladderGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { basisTag } from "@/utils/basisTag";
+ import type { TableViewData } from "../kit/LeadFrame";
+ import {
+@@ -132,9 +133,9 @@ export function ladderRows(data: CashLadder, periods: LadderPeriods): WaterfallR
+ /** The kicker: what the figure is in and which periods are drawn. */
+ export function ladderKicker(data: CashLadder, periods: LadderPeriods) {
+   if (periods.others.length)
+-    return `Cash conversion · ${data.unit}, ${[periods.current, ...periods.others].join(", ")}`;
+-  const beneath = periods.prior ? `; ${periods.prior} beneath` : "";
+-  return `Cash conversion · ${data.unit}, ${periods.current}${beneath}`;
++    return `Cash conversion · ${data.unit}, ${[periods.current, ...periods.others].map((each) => periodLabel(each)).join(", ")}`;
++  const beneath = periods.prior ? `; ${periodLabel(periods.prior)} beneath` : "";
++  return `Cash conversion · ${data.unit}, ${periodLabel(periods.current)}${beneath}`;
+ }
+ 
+ /** The figure's reading: every row of the drawn period with its figure, the earlier in brackets. */
+@@ -147,11 +148,11 @@ export function ladderReading(
+     rows,
+     data.unit,
+     waterfallAxis(rows),
+-    periods.prior ?? undefined,
++    periods.prior ? periodLabel(periods.prior) : undefined,
+   );
+   const head = `Waterfall, ${data.unit}: `;
+-  const beneath = periods.prior ? `, ${periods.prior} in brackets` : "";
+-  return `Cash conversion, ${data.unit}, ${periods.current}${beneath}: ${reading.slice(head.length)}`;
++  const beneath = periods.prior ? `, ${periodLabel(periods.prior)} in brackets` : "";
++  return `Cash conversion, ${data.unit}, ${periodLabel(periods.current)}${beneath}: ${reading.slice(head.length)}`;
+ }
+ 
+ /** The words at a break: a stated level the steps above it do not reach. */
+@@ -222,7 +223,7 @@ export function unplacedItems(
+ ): UnplacedItem[] {
+   const items: UnplacedItem[] = [];
+   const figure = (label: string, text: string, period: string) => {
+-    const line = `${label} ${text}, ${period}: ${NOT_PLACED}`;
++    const line = `${label} ${text}, ${periodLabel(period)}: ${NOT_PLACED}`;
+     if (!items.some((item) => item.kind === "figure" && item.text === line))
+       items.push({ kind: "figure", text: line });
+   };
+@@ -285,7 +286,7 @@ function levelRow(data: CashLadder, step: LadderStep): string[] {
+ export function ladderTable(data: CashLadder): TableViewData {
+   return {
+     caption: `Cash conversion, ${data.unit}`,
+-    headers: ["Step", ...data.periods.map((period) => period.label), "Kind"],
++    headers: ["Step", ...data.periods.map((period) => periodLabel(period.label)), "Kind"],
+     rows: data.steps.map((step) =>
+       step.bases !== undefined
+         ? levelRow(data, step)
+diff --git a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+index ac6d3fdb2..53dc3266d 100644
+--- a/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/maturityGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import type { Cell } from "../../overview/figureData";
+ import { LINE, niceAxis, SIZE, textWidth, wrap } from "../kit/marks";
+ import { group } from "../kit/numbers";
+@@ -129,7 +130,7 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
+     const height = value === 0 ? 0 : Math.max(THINNEST, span);
+     return {
+       label: slot.label,
+-      labelLines: wrap(slot.label, Math.max(1, slotWidth - 6), SIZE.tick),
++      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 6), SIZE.tick),
+       cell: slot.cell,
+       undated: isUndated,
+       kind,
+diff --git a/web/src/pages/connected/report/leads/foundation/netDebtGeometry.ts b/web/src/pages/connected/report/leads/foundation/netDebtGeometry.ts
+index d1446e6a0..3f0250fe6 100644
+--- a/web/src/pages/connected/report/leads/foundation/netDebtGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/netDebtGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { unitLabel, writtenUnit } from "../../../publishedReport";
+ import { LINE, SIZE, gapSlotHeight, niceAxis, textWidth, wrap, type NiceAxis } from "../kit/marks";
+ import { group, type Reading } from "../kit/numbers";
+@@ -136,7 +137,7 @@ export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], wid
+   });
+   const needL = needW(
+     96,
+-    view.periods.flatMap((p) => [p.label, periodReading(p)]),
++    view.periods.flatMap((p) => [periodLabel(p.label), periodReading(p)]),
+   );
+   const needR = pfItems.length
+     ? needW(96, ["Pro forma", ...pfItems.map(({ item }) => proFormaReading(item))])
+@@ -167,7 +168,7 @@ export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], wid
+       centre: c.x,
+       x: c.x - bw / 2,
+       width: bw,
+-      labelLines: wrap(label, Math.max(40, c.width - 8), SIZE.label),
++      labelLines: wrap(periodLabel(label), Math.max(40, c.width - 8), SIZE.label),
+       reading: wrap(text, Math.max(72, c.width - 8), SIZE.label),
+       netGap: null as { y: number; height: number; reason: string } | null,
+       cash: null as { y: number; height: number } | null,
+@@ -261,7 +262,8 @@ export const stripGaps = (entries: readonly StripEntry[]) =>
+ 
+ export function stripReading(entries: readonly StripEntry[]) {
+   const parts = entries.map(
+-    (entry) => `${entry.label.replace(/^Pro forma · /, "pro forma ")} ${ratioWords(entry.cell)}`,
++    (entry) =>
++      `${entry.proForma ? entry.label.replace(/^Pro forma · /, "pro forma ") : periodLabel(entry.label)} ${ratioWords(entry.cell)}`,
+   );
+   return `Net debt / EBITDA on its own scale: ${parts.join(", ")}.`;
+ }
+@@ -292,7 +294,12 @@ export function stripLayout(
+     const g = isNum
+       ? 0
+       : Math.max(92, Math.min(GAP_MAX, textWidth(ratioWords(e.cell), SIZE.label) + 24));
+-    return Math.max(e.proForma ? 88 : 56, v + 12, g + 12, maxWord(e.label) + 12);
++    return Math.max(
++      e.proForma ? 88 : 56,
++      v + 12,
++      g + 12,
++      maxWord(e.proForma ? e.label : periodLabel(e.label)) + 12,
++    );
+   });
+   const needL = periods.length ? Math.max(56, ...needs.slice(0, periods.length)) : 0;
+   const needR = proFormas.length ? Math.max(88, ...needs.slice(periods.length)) : 0;
+@@ -318,7 +325,11 @@ export function stripLayout(
+     const tone: Tone = entry.proForma ? "proForma" : entry === current ? "current" : "prior";
+     return {
+       entry,
+-      label: wrap(entry.label, Math.max(40, c.width - 10), SIZE.label),
++      label: wrap(
++        entry.proForma ? entry.label : periodLabel(entry.label),
++        Math.max(40, c.width - 10),
++        SIZE.label,
++      ),
+       x: c.x,
+       y: isNumber ? frame.y(reading.value) : null,
+       value: isNumber ? reading.value : null,
+@@ -401,7 +412,7 @@ export function liquidityLines(view: NetDebtView): LiquidityLine[] {
+ 
+ /** The bars' reading: every period's stated figures and the drawn pro forma's. */
+ export function barsReading(view: NetDebtView, proForma: readonly ProForma[]) {
+-  const periods = view.periods.map((p) => `${p.label} ${periodReading(p)}`);
++  const periods = view.periods.map((p) => `${periodLabel(p.label)} ${periodReading(p)}`);
+   const pro = proForma.map((item) => `pro forma ${proFormaReading(item)}`);
+   return `Net debt, ${view.unit}, on one scale from zero: ${[...periods, ...pro].join("; ")}.`;
+ }
+@@ -423,7 +434,7 @@ export function netDebtTable(view: NetDebtView) {
+     ],
+     rows: [
+       ...view.periods.map((p) => [
+-        p.label,
++        periodLabel(p.label),
+         NOT_APPLICABLE,
+         NOT_APPLICABLE,
+         words(p.gross),
+diff --git a/web/src/pages/connected/report/leads/foundation/periodCards.test.tsx b/web/src/pages/connected/report/leads/foundation/periodCards.test.tsx
+index 601fec5fc..27addb5a4 100644
+--- a/web/src/pages/connected/report/leads/foundation/periodCards.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/periodCards.test.tsx
+@@ -73,11 +73,11 @@ it("a card with no figures of the chosen kind is not drawn, and the chips stay i
+ it("Earnings and debt draws the LTM period alone after pressing LTM", () => {
+   renderModulePage("CP-1", "Financial foundation", ltmCp1());
+   const card = () => textOf(screen.getByRole("region", { name: "Earnings and debt" }));
+-  expect(card()).toMatch(/FY2024/);
++  expect(card()).toMatch(/FY24/);
+   press("LTM");
+-  expect(card()).toMatch(/LTM Dec-2024/);
+-  expect(card()).not.toMatch(/FY2024/);
+-  expect(card()).not.toMatch(/FY2023/);
++  expect(card()).toMatch(/LTM Dec-24/);
++  expect(card()).not.toMatch(/FY(20)?24/);
++  expect(card()).not.toMatch(/FY(20)?23/);
+ });
+ 
+ const PAIR = [
+diff --git a/web/src/pages/connected/report/leads/foundation/periodLabels.audit.test.tsx b/web/src/pages/connected/report/leads/foundation/periodLabels.audit.test.tsx
+new file mode 100644
+index 000000000..99341b35b
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/periodLabels.audit.test.tsx
+@@ -0,0 +1,55 @@
++// E-RP-08 (redo D-1): Financial foundation draws column, legend and range periods compactly
++// (FY23, FY24, FY23 → FY24). The answer key is written by hand from the retained accepted handoff
++// (periods FY2023 and FY2024); the written period stays in the handoff and the trace drawer.
++import { cleanup, render } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { cp1Entry, leadProps } from "../fixtures/load";
++import { mixedPeriodsCp1 } from "../fixtures/mutations";
++import { FoundationLead } from "./Foundation";
++
++afterEach(cleanup);
++
++/** Every drawn text node (attributes such as aria-labels are not drawn text). */
++function drawnTexts(root: Element) {
++  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
++  const texts: string[] = [];
++  for (let node = walker.nextNode(); node; node = walker.nextNode())
++    texts.push((node.textContent ?? "").trim());
++  return texts.filter(Boolean);
++}
++
++describe("Financial foundation on the accepted handoff", () => {
++  it("draws the kickers, captions and legends with compact periods", () => {
++    const { container } = render(<FoundationLead {...leadProps(cp1Entry())} />);
++    const drawn = drawnTexts(container);
++    for (const text of [
++      "Earnings against debt and leverage · $m, FY23 → FY24",
++      "Each figure in its stated period: FY23, FY24",
++      "FY24 earnings",
++      "FY24 gross debt",
++      "Change, FY23 → FY24",
++      "Cash conversion · $m, FY24; FY23 beneath",
++      "FY24 level",
++      "Net debt, $m · FY23 → FY24",
++      "Segments · $m, FY24",
++    ])
++      expect(drawn, text).toContain(text);
++  });
++
++  it("draws no period of the handoff in its written long form", () => {
++    const { container } = render(<FoundationLead {...leadProps(cp1Entry())} />);
++    const long = drawnTexts(container).filter(
++      // Module prose (a reason or note the module wrote) is exempt and keeps its written periods.
++      (text) => /\b(?:FY|CY)20\d\d/.test(text) && !/^(?:Not supplied|Carrying|— \()/.test(text),
++    );
++    expect(long).toEqual([]);
++  });
++
++  it("draws forecast, pro forma and trailing periods compactly on the mixed-period handoff", () => {
++    const { container } = render(<FoundationLead {...leadProps(mixedPeriodsCp1())} />);
++    const drawn = drawnTexts(container);
++    expect(drawn).toEqual(expect.arrayContaining(["FY25E", "PF FY24", "LTM Jun-25", "FY24"]));
++    expect(drawn).not.toContain("PF FY2024");
++    expect(drawn).not.toContain("LTM Jun-2025");
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/periodLogic.written.audit.test.tsx b/web/src/pages/connected/report/leads/foundation/periodLogic.written.audit.test.tsx
+new file mode 100644
+index 000000000..b7817724f
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/foundation/periodLogic.written.audit.test.tsx
+@@ -0,0 +1,95 @@
++// E-RP-08 (S8.1 review): compact labels are applied at draw sites only. Period logic, the data the
++// tiles read and the trace drawer keep the written label (the reviewer's probes: withUnstated on
++// written two-digit labels, Segments' drawn period, the drawer's written gap line).
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { periodLabel } from "@/utils/periodLabel";
++import { statedPeriod } from "@/pages/connected/report/leads/kit/tables";
++import { segmentPeriods } from "@/pages/connected/report/leads/foundation/segmentsGeometry";
++import { segmentView } from "@/pages/connected/report/leads/foundation/foundationData";
++import { withUnstated } from "@/pages/connected/report/leads/foundation/periodsData";
++import { cp1Entry, leadProps } from "../fixtures/load";
++import { entry, section, table } from "../../overview/rows.fixture";
++import { setCell } from "../fixtures/mutations";
++import { sourcesText } from "../fixtures/sourceNote";
++import { MaturityTile } from "./Maturity";
++import { SegmentsTile } from "./Segments";
++
++afterEach(cleanup);
++
++const SCHEDULE = "Segment schedule";
++
++/** The accepted handoff's eight schedule rows, the first four under `first`, the rest under `second`. */
++function renamed(first: string, second: string) {
++  let data = cp1Entry();
++  for (const row of [0, 1, 2, 3]) data = setCell(data, SCHEDULE, row, "Period", first);
++  for (const row of [4, 5, 6, 7]) data = setCell(data, SCHEDULE, row, "Period", second);
++  return data;
++}
++
++describe("Segments reads the written period and draws its compact form", () => {
++  it("a pro forma date beside the dated period: the drawn period is the written logic's choice", () => {
++    const data = renamed("PF 2024-09-30", "2024-09-30");
++    const view = segmentView(data);
++    const chosen = view && segmentPeriods(view)?.drawn;
++    expect(chosen).toBeDefined();
++    render(<SegmentsTile lead={leadProps(data)} />);
++    const tile = screen.getByRole("region", { name: "Segments" });
++    expect(tile.textContent).toContain(`Segments \u00b7 $m, ${periodLabel(chosen ?? "")}`);
++    // The dated reported period, not the pro forma one, is what the bars draw.
++    expect(chosen).toBe("2024-09-30");
++  });
++});
++
++describe("withUnstated on written two-digit labels", () => {
++  it("FY23, FY25 written by the module: no unstated slot added (base behaviour)", () => {
++    const periods = ["FY23", "FY25"].map((l) => statedPeriod(l));
++    const out = withUnstated(periods);
++    expect(out.map((p) => p.label)).toEqual(["FY23", "FY25"]);
++  });
++});
++
++describe("the trace drawer and data attributes keep the written period", () => {
++  it("reads FY2026: ... in the drawer and the gap key, while the axis draws FY26", () => {
++    const data = entry(
++      "CP-1",
++      [{ title: "Debt maturities", table: 10, unit: "US$m", columns: [1] }],
++      [
++        section(
++          "Chart data: debt maturities",
++          9,
++          table(
++            10,
++            ["Period", "Debt maturing", "Reporting unit", "Basis and limitation"],
++            [
++              ["FY2025", "100", "US$m", "Unaudited."],
++              ["FY2026", "Not supplied: refinancing terms pending", "US$m", "Unaudited."],
++              ["FY2027", "300", "US$m", "Unaudited."],
++            ],
++          ),
++        ),
++      ],
++    );
++    render(<MaturityTile lead={leadProps(data)} />);
++    const tile = screen.getByRole("region", { name: "Debt maturities" });
++    expect(sourcesText(tile)).toContain("FY2026: refinancing terms pending.");
++    expect(sourcesText(tile)).not.toContain("FY26:");
++    expect(
++      [...tile.querySelectorAll("[data-gap]")].map((el) => el.getAttribute("data-gap")),
++    ).toEqual(["FY2026: Not supplied: refinancing terms pending"]);
++    expect([...tile.querySelectorAll("svg text")].map((el) => el.textContent)).toEqual(
++      expect.arrayContaining(["FY25", "FY26", "FY27"]),
++    );
++  });
++});
++
++describe("the Segments drawer note keeps the written periods", () => {
++  it("names the drawn and undrawn periods as the schedule wrote them", () => {
++    const data = renamed("H1 2024", "2024-09-30");
++    render(<SegmentsTile lead={leadProps(data)} />);
++    const tile = screen.getByRole("region", { name: "Segments" });
++    expect(sourcesText(tile)).toContain(
++      "Bars show 2024-09-30. The schedule also states H1 2024; it is in the table view.",
++    );
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/periodsData.test.ts b/web/src/pages/connected/report/leads/foundation/periodsData.test.ts
+index ae267ca36..56da95cd0 100644
+--- a/web/src/pages/connected/report/leads/foundation/periodsData.test.ts
++++ b/web/src/pages/connected/report/leads/foundation/periodsData.test.ts
+@@ -65,12 +65,10 @@ describe("periodStrip", () => {
+ 
+ describe("periodsCaption: the line drawn for plain periods", () => {
+   it("names the stated periods of the accepted handoff and of the one-period draft", () => {
+-    expect(periodsCaption(cp1Entry())).toBe("Each figure in its stated period: FY2023, FY2024");
+-    expect(periodsCaption(relativeValueCp1Entry())).toBe(
+-      "Each figure in its stated period: FY2024",
+-    );
++    expect(periodsCaption(cp1Entry())).toBe("Each figure in its stated period: FY23, FY24");
++    expect(periodsCaption(relativeValueCp1Entry())).toBe("Each figure in its stated period: FY24");
+     expect(periodsCaption(distressedCp1Entry())).toBe(
+-      "Each figure in its stated period: FY2023, FY2024",
++      "Each figure in its stated period: FY23, FY24",
+     );
+   });
+   it("is null where the full strip is needed: three periods, another kind, or a gap period", () => {
+diff --git a/web/src/pages/connected/report/leads/foundation/periodsData.ts b/web/src/pages/connected/report/leads/foundation/periodsData.ts
+index 0f65731ec..4060c736a 100644
+--- a/web/src/pages/connected/report/leads/foundation/periodsData.ts
++++ b/web/src/pages/connected/report/leads/foundation/periodsData.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { unitLabel, type OutputEntry } from "../../../publishedReport";
+ import type { Reading } from "../kit/numbers";
+ import { comparisonOf, latestReportedItem, type Period } from "../kit/tables";
+@@ -279,6 +280,6 @@ export function periodsCaption(entry: OutputEntry): string | null {
+     strip.ordered &&
+     strip.axis.every((period) => period.state.kind === "figures" && !period.partly);
+   return plain
+-    ? `Each figure in its stated period: ${strip.axis.map((p) => p.label).join(", ")}`
++    ? `Each figure in its stated period: ${strip.axis.map((p) => periodLabel(p.label)).join(", ")}`
+     : null;
+ }
+diff --git a/web/src/pages/connected/report/leads/foundation/realLabels.test.ts b/web/src/pages/connected/report/leads/foundation/realLabels.test.ts
+index feb9a9740..a171fbe12 100644
+--- a/web/src/pages/connected/report/leads/foundation/realLabels.test.ts
++++ b/web/src/pages/connected/report/leads/foundation/realLabels.test.ts
+@@ -2,6 +2,7 @@
+ // earnings figure, and a maturity table whose one row is a long undated bucket. The fixtures the
+ // figures were built on carried "FY2023"-sized labels only.
+ import { describe, expect, it } from "vitest";
++import { periodLabel } from "@/utils/periodLabel";
+ import { textWidth, SIZE } from "../kit/marks/text";
+ import { lineLayout, PERIOD_BASE } from "./earningsDebtGeometry";
+ import type { EarningsAgainstDebt } from "./foundationData";
+@@ -68,8 +69,10 @@ describe("earnings small multiple with the real period labels", () => {
+             expect(apart || stacked).toBe(true);
+           });
+         });
+-        // Every period keeps its full name: no label is shortened.
+-        expect(panel.periodLines.map((lines) => lines.join(" "))).toEqual(PERIODS);
++        // Every period is drawn compactly (E-RP-08) and whole: no label is cut.
++        expect(panel.periodLines.map((lines) => lines.join(" "))).toEqual(
++          PERIODS.map((period) => periodLabel(period)),
++        );
+       }
+     },
+   );
+@@ -81,8 +84,9 @@ describe("the zero tick and the first period label", () => {
+     const first = Math.max(
+       ...(panel?.periodLines[0] ?? []).map((line) => textWidth(line, SIZE.tick)),
+     );
+-    // The label does run left of the plot, under the tick gutter, where the "0" sits.
+-    expect((panel?.points[0]?.x ?? 0) - first / 2).toBeLessThan((panel?.left ?? 0) + 50);
++    // Drawn compactly ("9M-23", E-RP-08) the label no longer runs left of the plot into the tick
++    // gutter where the "0" sits: its left edge is at or right of the plot's.
++    expect((panel?.points[0]?.x ?? 0) - first / 2).toBeGreaterThanOrEqual(panel?.left ?? 0);
+     // The tick's 12 px text is drawn with its baseline 4 px under the axis and descends 4 px more.
+     const tickBottom = 4 + 4;
+     expect(PERIOD_BASE - SIZE.tick).toBeGreaterThanOrEqual(tickBottom + 2);
+diff --git a/web/src/pages/connected/report/leads/foundation/segmentsGeometry.ts b/web/src/pages/connected/report/leads/foundation/segmentsGeometry.ts
+index 8f3a9859d..0de83eb4b 100644
+--- a/web/src/pages/connected/report/leads/foundation/segmentsGeometry.ts
++++ b/web/src/pages/connected/report/leads/foundation/segmentsGeometry.ts
+@@ -1,3 +1,4 @@
++import { periodLabel } from "@/utils/periodLabel";
+ import { fittingTicks, NARROW, niceAxis, SIZE, textWidth, wrap } from "../kit/marks";
+ import { group } from "../kit/numbers";
+ import { written as safeText } from "./periodsData";
+@@ -94,7 +95,9 @@ const numbers = (values: readonly SegmentValue[]) =>
+   values.flatMap((value) => (value.kind === "number" ? [value.value] : []));
+ 
+ const priorText = (prior: string, value: SegmentValue) =>
+-  value.kind === "number" ? `${prior} ${value.text}` : `${prior}: ${value.text}`;
++  value.kind === "number"
++    ? `${periodLabel(prior)} ${value.text}`
++    : `${periodLabel(prior)}: ${value.text}`;
+ 
+ /** Segment blocks on one scale from zero at `width` px; names left (wide) or above (narrow). */
+ export function segmentLayout(

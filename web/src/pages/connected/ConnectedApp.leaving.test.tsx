@@ -30,20 +30,30 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
       await new Promise((resolve) => setTimeout(resolve, 60));
     });
 
+  // A step's history entry is pushed by a passive effect, which can run after the commit the
+  // test just awaited; Back or Forward before it would move from the wrong entry.
+  const atEntry = (place: string) =>
+    waitFor(() => {
+      expect(window.history.state).toEqual({ startRun: place });
+    });
+
   it("gives each step its own history entry, so Back and Forward move between steps", async () => {
     testingFetch();
     render(<ConnectedApp path="/start" mode="synthetic" />);
     await fillInputs();
     await advanceToPurpose();
+    await atEntry("purpose");
     window.history.back();
     expect(await screen.findByRole("heading", { name: "Documents" })).toHaveFocus();
     expect(screen.getByLabelText("Issuer name")).toHaveValue("Synthetic Générale");
     expect(screen.getByLabelText("Your name")).toHaveValue("Ana L");
     expect(screen.getByRole("list", { name: "Documents added" })).toHaveTextContent(file.name);
+    await atEntry("documents");
     window.history.forward();
     expect(await screen.findByRole("heading", { name: "Purpose" })).toBeInTheDocument();
     advanceToContext();
     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
+    await atEntry("context");
     window.history.back();
     expect(await screen.findByRole("heading", { name: "Purpose" })).toBeInTheDocument();
   });
@@ -57,6 +67,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     await screen.findByRole("heading", { name: "More context" });
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     await screen.findByRole("heading", { name: "Purpose" });
+    await atEntry("purpose");
     window.history.back();
     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
   });
@@ -72,6 +83,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     });
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });
+    await atEntry("review");
     window.history.back();
     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
     expect(screen.getByLabelText("Anything the analysis should know")).toHaveValue(
@@ -79,6 +91,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     );
     expect(screen.queryByRole("button", { name: "Submit run" })).toBeNull();
     // Forward does not rebuild a review the page no longer holds: it stays on More context.
+    await atEntry("context");
     window.history.forward();
     await settle();
     expect(screen.getByRole("heading", { name: "More context" })).toBeInTheDocument();
@@ -92,6 +105,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     await screen.findByRole("button", { name: "Submit run" });
     fireEvent.click(screen.getByRole("button", { name: "Edit issuer and documents" }));
     await screen.findByRole("heading", { name: "Documents" });
+    await atEntry("documents");
     window.history.back();
     expect(await screen.findByRole("heading", { name: "More context" })).toBeInTheDocument();
   });
@@ -101,10 +115,12 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     render(<ConnectedApp path="/start" mode="synthetic" />);
     await fillInputs();
     await advanceToPurpose();
+    await atEntry("purpose");
     window.history.back();
     await screen.findByRole("heading", { name: "Documents" });
     const other = new File(["more"], "More facts.html", { type: "text/html" });
     fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [other] } });
+    await atEntry("documents");
     window.history.forward();
     await settle();
     expect(screen.getByRole("heading", { name: "Documents" })).toBeInTheDocument();
@@ -213,6 +229,7 @@ describe("connected run start: leaving the form without losing it (C2-002)", () 
     render(<ConnectedApp path="/start" mode="synthetic" navigate={vi.fn()} />);
     await review();
     await screen.findByRole("button", { name: "Submit run" });
+    await atEntry("review");
     window.history.back();
     await screen.findByRole("heading", { name: "More context" });
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
@@ -428,9 +445,16 @@ describe("T08: run options, Submit failures and required periods", () => {
     expect(screen.queryByText(/^Optional\. You can continue/)).toBeNull();
     expect(screen.getByLabelText("Current period (required)")).not.toHaveAttribute("required");
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Current period is required for Earnings Update.");
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts.map((alert) => alert.textContent)).toEqual([
+      "Current period is required for Earnings Update.",
+      "Prior period is required for Earnings Update.",
+    ]);
     expect(screen.getByLabelText("Current period (required)")).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(screen.getByLabelText("Prior period (required)")).toHaveAttribute(
       "aria-invalid",
       "true",
     );

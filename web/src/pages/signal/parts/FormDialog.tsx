@@ -26,8 +26,17 @@ const TITLE_ID = "signal-form-title";
 type ChoiceOption = { id: string; label: string };
 type Common = { key: string; label: string; hint?: string };
 export type FormField =
-  /** `missing`: the sentence shown when the field is left empty; without it the field is optional. */
-  | (Common & { kind: "text" | "area"; value?: string; missing?: string; maxLength?: number })
+  /**
+   * `missing`: the sentence shown when the field is left empty; without it the field is optional.
+   * `list`: the text is a comma-separated list, empty when it holds no item (" , " is empty).
+   */
+  | (Common & {
+      kind: "text" | "area";
+      value?: string;
+      missing?: string;
+      list?: true;
+      maxLength?: number;
+    })
   | (Common & { kind: "choice"; options: readonly (string | ChoiceOption)[]; value: string })
   | (Common & { kind: "switches"; options: readonly string[]; value: readonly string[] });
 
@@ -52,6 +61,10 @@ type Props = {
   /** Where focus goes once the dialog has gone: the control that opened it. */
   onGone: () => void;
 };
+
+function isEmpty(text: string, list: boolean): boolean {
+  return (list ? text.split(",").join("") : text).trim() === "";
+}
 
 function start(fields: readonly FormField[]): FormValues {
   const values: FormValues = { text: {}, chosen: {} };
@@ -126,7 +139,17 @@ function FieldInput({
     maxLength: field.maxLength,
     isInvalid: missing,
     isDisabled,
-    hint: missing ? field.missing : field.hint,
+    name: field.key,
+    isRequired: field.missing !== undefined,
+    // A list field keeps its hint beside the error: the hint says how to fill it.
+    hint: missing ? (
+      <>
+        <span>{field.missing}</span>
+        {field.list === true && field.hint !== undefined ? <span> {field.hint}</span> : null}
+      </>
+    ) : (
+      field.hint
+    ),
     onChange: setText,
   };
   return field.kind === "area" ? <TextArea rows={3} {...shared} /> : <Input {...shared} />;
@@ -149,6 +172,7 @@ function Form({
   useOnGone(onGone);
   const [values, setValues] = useState(() => start(fields));
   const [missing, setMissing] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
@@ -183,13 +207,19 @@ function Form({
         field.kind !== "switches" &&
         field.kind !== "choice" &&
         field.missing !== undefined &&
-        (values.text[field.key] ?? "").trim() === "",
+        isEmpty(values.text[field.key] ?? "", field.list === true),
     );
     setMissing(empty?.key ?? null);
+    // Focus the first empty field so its message is read and scrolled into view.
+    if (empty !== undefined) {
+      const control = formRef.current?.elements.namedItem(empty.key);
+      if (control instanceof HTMLElement) control.focus();
+    }
     if (empty === undefined) run(() => onSend(values));
   };
   return (
     <form
+      ref={formRef}
       noValidate
       onSubmit={submit}
       className={`flex flex-col gap-5 p-5 sm:p-6 ${PHONE_TARGETS}`}

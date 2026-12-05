@@ -2248,3 +2248,64 @@ def test_a_resume_says_when_the_earlier_runs_record_file_cannot_be_read(
     assert str(refused.value) == (
         "The earlier run's origin records cannot be read, so it cannot be resumed."
     )
+
+
+def test_resume_chains_follow_every_step_and_survive_a_gap_or_a_loop() -> None:
+    def run(rid: str, parent: str = "") -> Record:
+        return Record(rid, "lite_credit_assessment", rid, "failed", "t", resumed_from=parent)
+
+    chains = runs.resume_chains(
+        [run("c", "b"), run("b", "a"), run("a"), run("side", "a"), run("other")]
+        + [run("orphan-1", "gone"), run("orphan-2", "gone")]
+        + [run("y", "x"), run("x", "y"), run("z", "y")]
+    )
+    assert [chains[r] for r in ("a", "b", "c", "side", "other")] == ["a", "a", "a", "a", "other"]
+    assert chains["orphan-1"] == chains["orphan-2"] == "gone"
+    assert chains["x"] == chains["y"] == chains["z"] == "x"
+
+
+@pytest.mark.parametrize(
+    ("leaf", "refusal", "shown"),
+    [
+        ("finished", "resumed to a finished report", {}),
+        ("running", "already being resumed", {"active_resume": "run-c"}),
+        ("failed", "", {"resumable": True}),
+    ],
+)
+def test_a_resume_two_steps_on_decides_the_whole_chain(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    leaf: runs.Status,
+    refusal: str,
+    shown: dict[str, object],
+) -> None:
+    # SYNTHETIC records: run-a stopped; run-b and the side branch run-s resumed it and failed;
+    # run-c resumed run-b and stands as `leaf`.
+    # These records hold no run folder worth resuming, so that separate check is answered yes here:
+    # what is under test is what the chain alone allows.
+    monkeypatch.setattr(submissions, "can_resume_fast", lambda *_, **__: True)
+    lay = ensure_layout(root)
+    rows: tuple[tuple[str, str, runs.Status], ...] = (
+        ("run-a", "", "failed"),
+        ("run-b", "run-a", "failed"),
+        ("run-s", "run-a", "failed"),
+        ("run-c", "run-b", leaf),
+    )
+    for rid, parent, state in rows:
+        _seed_provenance_run(lay, rid, resumed_from=parent)
+        [seeded] = [r for r in load_all(lay) if r.id == rid]
+        save(lay, Record(**{**asdict(seeded), "status": state, "pid": 0}))
+    ended = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}
+    scheduler = Scheduler.__new__(Scheduler)
+    scheduler._records = {r.id: r for r in load_all(lay)}
+    scheduler._children = {}
+    scheduler.layout = lay
+    for rid in ("run-a", "run-s"):
+        detail = run_activity.reply(lay, rid).body
+        for answer in (ended[rid], detail):
+            assert {k: answer[k] for k in ("active_resume", "resumable") if k in answer} == shown
+        if refusal:
+            with pytest.raises(submissions.Refused, match=refusal):
+                scheduler._check_resume_preconditions(rid, for_preview=True)
+        else:
+            assert scheduler._check_resume_preconditions(rid, for_preview=True).id == rid

@@ -2,8 +2,9 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 
 /**
  * Home and End on the grid scroll to the first and last row (the table draws only a window of
- * them), then focus that row once it is drawn. When the focused row leaves the window, focus moves to
- * the scroll box so the keyboard is not dropped on the page.
+ * them), then focus that row once it is drawn. The scroll box takes no focus of its own (it has no
+ * tabindex, so the grid is the one tab stop): when the focused row leaves the window, the focus() call
+ * below does nothing and focus rests on the page body until the next key or click.
  */
 export function useGridKeys(options: {
   box: { current: HTMLElement | null };
@@ -23,6 +24,7 @@ export function useGridKeys(options: {
       !focused.current.isConnected &&
       document.activeElement === document.body
     ) {
+      // A no-op while the box has no tabindex (E-LB-08); kept for a caller whose box is focusable.
       element.focus();
     }
     if (focused.current && !focused.current.isConnected) focused.current = null;

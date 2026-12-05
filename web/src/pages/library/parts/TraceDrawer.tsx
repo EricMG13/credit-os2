@@ -105,16 +105,20 @@ export function LocalTrace({
   trace,
   evidenceHref,
   children,
+  label,
 }: {
   trace: SourcedTrace;
   evidenceHref?: string;
   children?: ReactNode;
+  /** The control's own accessible name, as TraceControl gives it; the pane keeps the trace's title. */
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <TraceButton
-        label={trace.title}
+        label={label ?? trace.title}
+        labelWithState={label === undefined}
         status={traceState(trace)}
         open={() => {
           setOpen(true);

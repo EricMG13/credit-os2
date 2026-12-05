@@ -36,6 +36,14 @@ export const section = (heading: string, line: number, block: Table) => ({
   blocks: [block],
 });
 
+/** The level-3 section whose first passage `blocked()` reads. */
+export const bottomLineSection = (text: string) => ({
+  heading: "Bottom line",
+  level: 3,
+  line: 3,
+  blocks: [{ type: "text" as const, line: 4, end: 4, text }],
+});
+
 export function rowProps(entries: OutputEntry[], models: unknown[] = []) {
   return {
     snapshot: {} as Snapshot,
