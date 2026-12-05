@@ -1,0 +1,300 @@
+"""Authorize and serve Coverage reads from retained caller snapshots."""
+
+import json
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from hashlib import sha256
+from itertools import product
+from threading import Lock
+from typing import Any, cast
+
+from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+
+from . import csv_export
+from . import query_engine as qe
+from . import service_projections as project
+from .authz import AuthzDenied, CoverageAuthorizer, Principal
+from .query_engine import Row
+from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, SnapshotRing
+
+type Envelope = dict[str, Any]
+type Context = tuple[Row, Row]
+type Trace = tuple[str, Row, Row, Row]
+
+
+def _principal_key(principal: Principal) -> str:
+    mode, account = principal.mode, principal.account
+    return f"{mode}:{account.id}:{account.profile_type}" if account is not None else f"{mode}:anon"
+
+
+def _resident(owner: str, record: Row) -> Trace:
+    scope, ref = record.get("scope"), record.get("recommendationReference")
+    if record.keys().isdisjoint(("scope", "recommendationReference")) and not record.get("private"):
+        return owner, {"kind": "all"}, {"kind": "none"}, record
+    if isinstance(scope, Mapping) and isinstance(ref, Mapping):
+        return owner, dict(scope), dict(ref), record
+    raise AuthzDenied(403, "Trace authorization context required.")
+
+
+@dataclass(frozen=True, kw_only=True)
+class CoverageService:
+    ring: SnapshotRing
+    authorizer: CoverageAuthorizer
+    key_builder: Callable[[Principal], SnapshotKey]
+    universe_builder: Callable[[Principal], Mapping[str, Any]]
+    watchlist_store: WatchlistStore | None = None
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
+    _traces: dict[tuple[str, str], dict[str, Trace]] = field(default_factory=dict, init=False)
+    _last_stamp: datetime | None = field(default=None, init=False)
+    _lock: Lock = field(default_factory=Lock, init=False)
+
+    def _live(self, revision: str) -> SnapshotEntry | None:
+        try:
+            return self.ring.get(revision)
+        except SnapshotExpired:
+            return None
+
+    def _prune(self) -> None:
+        revisions = {r for r, _ in self._traces} | set(self._latest_by_principal.values())
+        live = {r: e.created_at for r in revisions if (e := self._live(r)) is not None}
+        for generation in list(self._traces):
+            if live.get(generation[0]) != generation[1]:
+                del self._traces[generation]
+        for owner, rev in list(self._latest_by_principal.items()):
+            if rev not in live:
+                del self._latest_by_principal[owner]
+
+    def _expired(self, owner: str, revision: str) -> SnapshotExpired:
+        with self._lock:
+            self._prune()
+            return SnapshotExpired(self._latest_by_principal.get(owner, ""), revision)
+
+    def _resolve_entry(self, principal: Principal, revision: str | None) -> SnapshotEntry:
+        owner = _principal_key(principal)
+        if revision is not None:
+            if not isinstance(revision, str) or not revision:
+                raise ValueError("invalid snapshotRevision")
+            if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
+                return entry
+            raise self._expired(owner, revision)
+        key = self.key_builder(principal)
+        key = replace(key, caller_watchlist_revision=f"{owner}:{key.caller_watchlist_revision}")
+        resident: dict[str, Trace] = {}
+
+        def build() -> Row:
+            payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
+            resident.update(
+                (tid, _resident(owner, record)) for tid, record in payload.pop("traces", {}).items()
+            )
+            return payload
+
+        try:
+            with self._lock:
+                now, previous = self.clock(), self._last_stamp
+                now = max(now, previous + timedelta(microseconds=1)) if previous else now
+                entry = self.ring.get_or_build(key, build, created_at=now.isoformat())
+                generation = entry.revision, entry.created_at
+                if generation not in self._traces:
+                    object.__setattr__(self, "_last_stamp", now)
+                    self._traces[generation] = resident
+                    self._prune()
+                self._latest_by_principal[owner] = entry.revision
+        except SnapshotExpired as error:
+            raise self._expired(owner, error.requested_revision) from None
+        return entry
+
+    def _check_live(self, entry: SnapshotEntry) -> None:
+        live = self._live(entry.revision)
+        if live is None or live.created_at != entry.created_at:
+            raise self._expired(entry.payload["_coveragePrincipal"], entry.revision)
+
+    def _envelope(self, entry: SnapshotEntry, data: Any) -> Envelope:
+        header = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
+        result = dict(header, generatedAt=self.clock().isoformat(), data=project.json_safe(data))
+        self._check_live(entry)
+        return result
+
+    def _authorize(self, principal: Principal, payload: Row) -> Context:
+        if isinstance(payload, Mapping):
+            scope, ref = payload.get("scope"), payload.get("recommendationReference")
+            scope = {"kind": "all"} if scope is None else scope
+            ref = {"kind": "none"} if ref is None else ref
+            self.authorizer.authorize_query_request(principal, scope, ref)
+            return dict(scope), dict(ref)
+        raise ValueError("invalid request payload")
+
+    def _watchlist(self, principal: Principal, scope: Row) -> Row:
+        if self.watchlist_store is not None and principal.account is not None:
+            with suppress(Missing):
+                return self.watchlist_store.get(principal.account, scope["watchlistId"])
+        raise AuthzDenied(404, "Watchlist not found.")
+
+    def _rows(
+        self, p: Principal, entry: SnapshotEntry, scope: Row, watchlist: Row | None = None
+    ) -> Iterable[Row]:
+        rows: Iterable[Row] = entry.payload.get("universe", ())
+        kind = scope["kind"]
+        if kind == "sector":
+            project.sector_matches({}, scope)
+            return (row for row in rows if project.sector_matches(row, scope))
+        if kind == "watchlist":
+            return project.watchlist_rows(rows, watchlist or self._watchlist(p, scope))
+        return project.portfolio_rows(rows, entry, scope) if kind == "portfolio" else rows
+
+    def _register(self, entry: SnapshotEntry, context: Context, record: Row) -> str:
+        auth = json.dumps(context, sort_keys=True, default=str)
+        generation = entry.revision, entry.created_at
+        owner = entry.payload["_coveragePrincipal"]
+        trace_id = sha256(repr((generation, owner, auth, record)).encode()).hexdigest()
+        with self._lock:
+            self._traces.get(generation, {}).setdefault(trace_id, (owner, *context, record))
+        return trace_id
+
+    def meta(self, principal: Principal, *, requested_revision: str | None = None) -> Envelope:
+        self._authorize(principal, {})
+        entry = self._resolve_entry(principal, requested_revision)
+        payload = entry.payload
+        data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
+        data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
+        data.update(project.metadata(payload, principal, self.authorizer))
+        store, account = self.watchlist_store, principal.account
+        data["watchlists"] = (
+            store.list_for(account) if store and account and principal.mode != "preview" else []
+        )
+        return self._envelope(entry, data)
+
+    def query(self, principal: Principal, payload: Row) -> Envelope:
+        context = self._authorize(principal, payload)
+        scope, ref = context
+        normalized = qe.validate_query_spec(payload)
+        instruments = project.instrument_mode(payload)
+        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+        owner = entry.payload["_coveragePrincipal"]
+        watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
+        cache_input = (entry.created_at, watchlist and watchlist["revision"], normalized)
+        key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
+        if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
+            return self._envelope(entry, cached)
+        rows = self._rows(principal, entry, scope, watchlist=watchlist)
+        result = qe.evaluate_query(tuple(project.project_rows(rows, ref, instruments)), normalized)
+        tid = result.cohort_trace_id
+        trace_id = self._register(entry, context, result.traces[tid]) if tid else None
+        stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
+        stats.pop("operands", None)
+        data = {"rows": result.rows, "totalCount": result.total_count, "cohortStats": stats or None}
+        data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
+        data["cohortQualifyingCount"] = result.cohort_qualifying_count
+        data["cohortExcluded"] = result.cohort_excluded
+        self.ring.put_response(entry.revision, owner, "query", key, data)
+        return self._envelope(entry, data)
+
+    def issuer(
+        self,
+        principal: Principal,
+        issuer_key: str,
+        *,
+        scope: Row | None = None,
+        rec_ref: Row | None = None,
+        requested_revision: str | None = None,
+    ) -> Envelope | None:
+        options = {"scope": scope, "recommendationReference": rec_ref}
+        scope, ref = self._authorize(principal, options)
+        entry = self._resolve_entry(principal, requested_revision)
+        rows = self._rows(principal, entry, scope)
+        if (row := next((r for r in rows if r.get("key") == issuer_key), None)) is not None:
+            return self._envelope(entry, project.recommended(row, ref))
+        self._check_live(entry)
+        return None
+
+    def trace(
+        self,
+        principal: Principal,
+        trace_id: str,
+        *,
+        requested_revision: str,
+        offset: int = 0,
+        limit: int = 50,
+    ) -> Envelope | None:
+        self._authorize(principal, {})
+        entry = self._resolve_entry(principal, requested_revision or "")
+        with self._lock:
+            bound = self._traces.get((entry.revision, entry.created_at), {}).get(trace_id)
+        if bound is None:
+            self._check_live(entry)
+            return None
+        owner, scope, ref, record = bound
+        if owner != _principal_key(principal):
+            raise AuthzDenied(403, "Trace owner mismatch.")
+        self.authorizer.authorize_query_request(principal, scope, ref)
+        page = qe.get_trace_page({trace_id: record}, trace_id, offset=offset, limit=limit)
+        data = dict(vars(page))
+        data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
+        return self._envelope(entry, data)
+
+    def series(self, principal: Principal, payload: Row) -> Envelope:
+        context = self._authorize(principal, payload)
+        entities, metrics, periods = (
+            project.strings(payload.get(k, ()), k) for k in ("entities", "metrics", "periods")
+        )
+        if len(entities) > 20 or len(metrics) > 6:
+            raise ValueError("series: at most 20 entities and 6 metrics")
+        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+        rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
+        selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
+        points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
+        if "periods" not in payload:
+            observed = dict.fromkeys(period for line in points.values() for period in line)
+            known = [period for period in entry.payload.get("periods", ()) if period in observed]
+            periods = list(dict.fromkeys([*known, *observed]))
+        if len(periods) > 40:
+            raise ValueError("series: at most 40 periods")
+        data = project.transform(points, periods, payload, partial(self._register, entry, context))
+        return self._envelope(entry, data)
+
+    def compare(self, principal: Principal, payload: Row) -> Envelope:
+        scope, ref = self._authorize(principal, payload)
+        instruments = project.instrument_mode(payload)
+        ids = project.strings(payload.get("ids", ()), "ids")
+        if not 1 <= len(ids) <= 6:
+            raise ValueError("compare: expected 1 to 6 columns")
+        period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
+        if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
+            raise ValueError("invalid benchmarkId or periodKey")
+        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+        rows = {row["key"]: row for row in self._rows(principal, entry, scope)}
+        benchmark = rows.get(benchmark_id)
+        columns = []
+        for row in (rows[key] for key in ids if key in rows):
+            deltas = project.delta(row, benchmark, period) if benchmark is not None else {}
+            column = project.recommended(row, ref, instruments)
+            columns.append(dict(column, isBenchmark=row is benchmark, deltaVsBenchmark=deltas))
+        data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
+        return self._envelope(entry, data)
+
+    def export_csv(self, principal: Principal, payload: Row) -> tuple[bytes, str]:
+        scope, ref = self._authorize(principal, payload)
+        instruments = project.instrument_mode(payload)
+        fields = project.strings(payload.get("columns", ("issuer.name",)), "columns")
+        columns = [f for f in fields if qe._allowed(f) and (instruments or project.issuer_field(f))]
+        if not columns:
+            raise ValueError("export: at least one permitted column is required")
+        spec = qe.validate_query_spec(dict(payload, page={}))
+        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+        rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+        result = qe.evaluate_query(cast(Sequence[Row], rows), spec, unpaged=True)
+        period = spec.get("periodKey")
+        cells = (tuple(project.csv_cell(row, f, period) for f in columns) for row in result.rows)
+        numeric = {i for i, f in enumerate(columns) if qe._is_numeric_field(f)}
+        data = csv_export.build_csv_bytes(columns, cells, numeric_columns=numeric)
+        self._check_live(entry)
+        return data, f"coverage-{'instruments' if instruments else 'issuers'}.csv"
+
+    def on_market_history_purged(self, new_revision: int) -> int:
+        with self._lock:
+            evicted = self.ring.on_market_history_purged(new_revision)
+            self._prune()
+            return evicted
