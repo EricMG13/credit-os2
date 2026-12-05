@@ -20,6 +20,8 @@ MAX_NAME = 80
 MAX_ITEMS = 2000
 MAX_ITEM_LEN = 120
 MAX_WATCHLISTS = 100
+RESPONSE_LIMIT_MESSAGE = "Watchlist collection exceeds the 4 MiB response limit."
+_SNAPSHOT_OVERHEAD = len(b'{"watchlists": [], "revision": ""}') + hashlib.sha256().digest_size * 2
 KINDS = ("issuers", "instruments")
 _KEYS = {"name", "kind", "items", "shared", "deskDefault", "preset"}
 _SCHEMA = """
@@ -55,6 +57,10 @@ class Forbidden(PermissionError):
 
 class RevisionConflict(ValueError):
     """The watchlist changed since the caller read it."""
+
+
+class ResponseTooLarge(ValueError):
+    """The visible watchlist collection exceeds the requested response budget."""
 
 
 class _Values(NamedTuple):
@@ -159,7 +165,7 @@ def _check_folder(folder: Path) -> None:
         store._check_no_acl(folder, "the account store's folder")
 
 
-def _revision(rows: Iterable[sqlite3.Row]) -> str:
+def _revision(rows: Iterable[sqlite3.Row | dict[str, Any]]) -> str:
     revisions = [(row["id"], row["revision"], bool(row["shared"])) for row in rows]
     return hashlib.sha256(json.dumps(revisions, separators=(",", ":")).encode()).hexdigest()
 
@@ -196,22 +202,47 @@ class WatchlistStore:
     def list_for(self, account: Account) -> list[dict[str, Any]]:
         return self.snapshot_for(account)[1]
 
-    def snapshot_for(self, account: Account) -> tuple[str, list[dict[str, Any]]]:
+    def snapshot_for(
+        self, account: Account, *, max_bytes: int | None = None
+    ) -> tuple[str, list[dict[str, Any]]]:
         _check_active(account)
-        with self._db() as db:
+        with self._db() as db, db:
+            if max_bytes is not None:
+                # Size check and row fetch must read the same SQLite snapshot.
+                db.execute("BEGIN")
+                estimated_bytes = db.execute(
+                    "SELECT COALESCE(SUM(LENGTH(CAST(items AS BLOB))"
+                    " + LENGTH(CAST(name AS BLOB)) + 160), 0)"
+                    " FROM watchlists WHERE owner = ? OR shared = 1",
+                    (account.id,),
+                ).fetchone()[0]
+                if max(estimated_bytes, _SNAPSHOT_OVERHEAD) > max_bytes:
+                    raise ResponseTooLarge(RESPONSE_LIMIT_MESSAGE)
             rows = db.execute(
                 "SELECT * FROM watchlists WHERE owner = ? OR shared = 1 ORDER BY id", (account.id,)
-            ).fetchall()
+            )
+            items: list[dict[str, Any]] = []
+            encoded_bytes = _SNAPSHOT_OVERHEAD
+            for row in rows:
+                item = _public(row)
+                # Count the wire bytes before retaining each decoded row.
+                if max_bytes is not None:
+                    encoded_bytes += len(json.dumps(item, ensure_ascii=False).encode("utf-8"))
+                    if items:
+                        encoded_bytes += len(b", ")
+                    if encoded_bytes > max_bytes:
+                        raise ResponseTooLarge(RESPONSE_LIMIT_MESSAGE)
+                items.append(item)
             ordered = sorted(
-                rows,
+                items,
                 key=lambda row: (
-                    not row["desk_default"],
+                    not row["deskDefault"],
                     not row["preset"],
                     row["name"].casefold(),
                     row["id"],
                 ),
             )
-            return _revision(rows), [_public(row) for row in ordered]
+            return _revision(items), ordered
 
     def get(self, account: Account, watchlist_id: str) -> dict[str, Any]:
         _check_active(account)

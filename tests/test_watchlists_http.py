@@ -3,14 +3,18 @@
 import json
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import Mock
+from urllib.parse import urlsplit
 
 import pytest
 from test_http_base import parse
 from test_watchlists_http_answer_key import _mint_accounts
 
 from deploy_workflow import http_base
+from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from react_frontend import Server, _AppRoutes, _handler
+from react_frontend.coverage_engine import watchlist_routes
 
 HOST = "127.0.0.1:8080"
 ORIGIN = f"Origin: http://{HOST}"
@@ -36,11 +40,15 @@ class Client:
         server.allowed_hosts = http_base.hosts("127.0.0.1", server.advertised_port)
         handler.server = server
         handler.client_address = ("127.0.0.1", 50000)
-        raw = b"" if body is None else json.dumps(body).encode()
-        request = [f"{method} {path} HTTP/1.1", *headers, f"Content-Length: {len(raw)}"]
+        raw = (
+            body if isinstance(body, bytes) else b"" if body is None else json.dumps(body).encode()
+        )
+        request = [f"{method} {path} HTTP/1.1", *headers]
+        if body is not None:
+            request.append(f"Content-Length: {len(raw)}")
         if self.token is not None:
             request.append(f"Cookie: credit_os_session={self.token}")
-        handler.rfile = BytesIO("\r\n".join((*request, "", "")).encode() + raw)
+        handler.rfile = BytesIO("\r\n".join((*request, "", "")).encode("latin-1") + raw)
         handler.wfile = BytesIO()
         handler.handle_one_request()
         return parse(handler.wfile.getvalue())
@@ -72,6 +80,7 @@ def test_put_requires_an_integer_revision(signed_in: Client, body: object) -> No
         ("PATCH", "/abc/def", 404, None),
         ("GET", "/a-b", 404, None),
         ("PUT", "/a_b", 404, None),
+        ("PUT", "/é", 404, None),
         ("PUT", "/" + "a" * 65, 404, None),
         ("PUT", "/abc", 400, None),
         ("PUT", "", 405, "GET, POST"),
@@ -82,12 +91,16 @@ def test_put_requires_an_integer_revision(signed_in: Client, body: object) -> No
 def test_watchlist_target_and_method_order(
     signed_in: Client, method: str, suffix: str, status: int, allow: str | None
 ) -> None:
-    actual, headers, raw = signed_in.send(method, COLLECTION + suffix)
+    actual, headers, raw = signed_in.send(method, COLLECTION + suffix, {})
     assert (actual, headers.get("Allow")) == (status, allow)
     if method == "HEAD":
         assert raw == b""
     elif status == 405:
         assert json.loads(raw) == {"error": "method_not_allowed", "message": "Method not allowed."}
+    elif status == 404:
+        assert json.loads(raw) == {"error": "not_found", "message": "Watchlist not found."}
+    elif "?" in suffix or "#" in suffix:
+        assert json.loads(raw) == {"error": "invalid_request", "message": "Invalid request."}
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -136,4 +149,107 @@ def test_watchlist_http_errors_follow_store_visibility_and_revision(tmp_path: Pa
 def test_watchlist_body_limit(signed_in: Client, method: str, suffix: str) -> None:
     body = "x" * (65536 - 2)  # JSON quotes add the last two bytes.
     assert signed_in.send(method, COLLECTION + suffix, body)[0] == 400
-    assert signed_in.send(method, COLLECTION + suffix, body + "x")[0] == 413
+    status, _, raw = signed_in.send(method, COLLECTION + suffix, body + "x")
+    assert (status, json.loads(raw)) == (
+        413,
+        {"error": "body_too_large", "message": "a request body is at most 64 KiB"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code", "message"),
+    (
+        (b"{bad", 400, "invalid_json", "the request body is not valid JSON"),
+        (None, 411, "length_required", "a body needs Content-Length"),
+    ),
+)
+def test_watchlist_json_errors(
+    signed_in: Client, body: bytes | None, status: int, code: str, message: str
+) -> None:
+    actual, _, raw = signed_in.send("POST", COLLECTION, body)
+    assert (actual, json.loads(raw)) == (status, {"error": code, "message": message})
+
+
+def test_watchlist_availability_errors(signed_in: Client, tmp_path: Path) -> None:
+    handler = signed_in.handler_type.__new__(signed_in.handler_type)
+    with pytest.raises(http_base.Reply) as denied:
+        watchlist_routes.reply(
+            handler, urlsplit(COLLECTION), WatchlistStore(tmp_path / "accounts"), None
+        )
+    assert (denied.value.status, denied.value.body) == (
+        401,
+        {"error": "unauthorized", "message": "Sign in first."},
+    )
+    status, _, raw = Client().send("GET", COLLECTION)
+    assert (status, json.loads(raw)) == (
+        404,
+        {"error": "not_available", "message": "Watchlists are unavailable here."},
+    )
+
+
+def test_oversized_delete_leaves_watchlist_intact(signed_in: Client) -> None:
+    status, _, raw = signed_in.send(
+        "POST", COLLECTION, {"name": "Core", "kind": "issuers", "items": []}
+    )
+    assert status == 201
+    target = f"{COLLECTION}/{json.loads(raw)['id']}"
+    rejected, _, error = signed_in.send(
+        "DELETE", target, headers=(*HEADERS, "Content-Length: 65537")
+    )
+    fetched, _, original = signed_in.send("GET", target)
+    assert (rejected, fetched, original) == (413, 200, raw)
+    assert json.loads(error) == {
+        "error": "body_too_large",
+        "message": "a request body is at most 64 KiB",
+    }
+    assert signed_in.send("DELETE", target)[0] == 200
+
+
+RESPONSE_TOO_LARGE = {
+    "error": "response_too_large",
+    "message": "Watchlist collection exceeds the 4 MiB response limit.",
+}
+
+
+def test_over_budget_collection_rejects_before_decoding(
+    signed_in: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [f"{index:03d}" + "x" * 117 for index in range(500)]
+    for index in range(68):
+        body = {"name": f"Core {index}", "kind": "issuers", "items": items}
+        assert signed_in.send("POST", COLLECTION, body)[0] == 201
+
+    def fail_if_decoded(row: object) -> None:
+        pytest.fail("Over-budget watchlists reached row decoding")
+
+    monkeypatch.setattr(watchlists, "_public", fail_if_decoded)
+    status, _, raw = signed_in.send("GET", COLLECTION)
+    assert (status, json.loads(raw)) == (413, RESPONSE_TOO_LARGE)
+
+
+def test_watchlist_collection_limit_counts_the_wire_envelope(
+    signed_in: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {"name": "Crédit", "kind": "issuers", "items": []}
+    assert signed_in.send("POST", COLLECTION, body)[0] == 201
+    status, _, raw = signed_in.send("GET", COLLECTION)
+    assert status == 200
+    monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", len(raw), raising=False)
+    assert signed_in.send("GET", COLLECTION)[2] == raw
+    monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", len(raw) - 1)
+    status, _, error = signed_in.send("GET", COLLECTION)
+    assert (status, json.loads(error)) == (413, RESPONSE_TOO_LARGE)
+
+
+def test_watchlist_collection_stops_when_the_estimate_undercounts(
+    signed_in: Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("One", "Two", "Three"):
+        body = {"name": name, "kind": "issuers", "items": []}
+        assert signed_in.send("POST", COLLECTION, body)[0] == 201
+
+    public = Mock(wraps=watchlists._public)
+    monkeypatch.setattr(watchlists, "_public", public)
+    monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", 520)
+    status, _, raw = signed_in.send("GET", COLLECTION)
+    assert (status, json.loads(raw), public.call_count) == (413, RESPONSE_TOO_LARGE, 2)
