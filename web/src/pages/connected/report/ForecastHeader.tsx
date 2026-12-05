@@ -69,9 +69,11 @@ export function ForecastCaseSwitch({
         onChange={onSelect}
         // A chip is text only: it carries the case's unique name, and a hatched case also its
         // absence reason, so the marker is words, not a glyph.
-        options={cases.map(({ key, name, hatched, absent }) => ({
+        options={cases.map(({ key, name, hatched, absent, mode }) => ({
           value: key ?? name,
           label: hatched ? `${name}: ${absent ?? ""}` : name,
+          // Only a case the model lacks is disabled; a held case with no leverage figure is not.
+          disabled: mode === "missing",
         }))}
       />
     </div>
@@ -165,10 +167,12 @@ function BottomLine({
   view,
   handoff,
   folder,
+  withheld,
 }: {
   view: ReportView;
   handoff: OutputEntry | undefined;
   folder: string;
+  withheld: boolean;
 }) {
   const name = moduleName("CP-2G");
   // The page's matched handoff, read the same way every tile reads a module: unreadable and
@@ -179,6 +183,9 @@ function BottomLine({
       ? { entry: handoff, reason: `${name}'s output could not be read; it is in Evidence.` }
       : { entry: handoff, reason: blocked(handoff) ? blockedReason(handoff) : undefined }
     : source;
+  // A withheld model is the reason there is nothing here, and the page states it below: that
+  // the forward module is not among the run's modules would read as the cause.
+  if (!found.entry && withheld) return null;
   if (!found.entry || found.reason)
     return (
       <ModuleGap entry={found.entry}>
@@ -293,9 +300,11 @@ export function ForecastHeader({
             {preview && " · Test preview"}
             {hasModel
               ? ` · ${module}, the cases it publishes`
-              : preview
-                ? " · No published forward model"
-                : " · No forward model in this run"}
+              : run.forecastWithheld
+                ? " · Forward model withheld"
+                : preview
+                  ? " · No published forward model"
+                  : " · No forward model in this run"}
           </p>
           {hasModel && <PageIndex />}
         </div>
@@ -329,7 +338,12 @@ export function ForecastHeader({
           {caseFigure}
         </div>
       </div>
-      <BottomLine view={view} handoff={handoff} folder={run.folder} />
+      <BottomLine
+        view={view}
+        handoff={handoff}
+        folder={run.folder}
+        withheld={!hasModel && Boolean(run.forecastWithheld)}
+      />
       {children}
       {/* The basis, stated once: each fact on the line with its label, so the row is one line
           where the facts fit and the lead chart sits higher on the first screen. */}

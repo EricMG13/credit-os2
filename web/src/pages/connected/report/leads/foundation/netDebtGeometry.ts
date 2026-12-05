@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { unitLabel, writtenUnit } from "../../../publishedReport";
 import { LINE, SIZE, gapSlotHeight, niceAxis, textWidth, wrap, type NiceAxis } from "../kit/marks";
 import { group, type Reading } from "../kit/numbers";
@@ -136,7 +137,7 @@ export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], wid
   });
   const needL = needW(
     96,
-    view.periods.flatMap((p) => [p.label, periodReading(p)]),
+    view.periods.flatMap((p) => [periodLabel(p.label), periodReading(p)]),
   );
   const needR = pfItems.length
     ? needW(96, ["Pro forma", ...pfItems.map(({ item }) => proFormaReading(item))])
@@ -167,7 +168,7 @@ export function barsLayout(view: NetDebtView, proForma: readonly ProForma[], wid
       centre: c.x,
       x: c.x - bw / 2,
       width: bw,
-      labelLines: wrap(label, Math.max(40, c.width - 8), SIZE.label),
+      labelLines: wrap(periodLabel(label), Math.max(40, c.width - 8), SIZE.label),
       reading: wrap(text, Math.max(72, c.width - 8), SIZE.label),
       netGap: null as { y: number; height: number; reason: string } | null,
       cash: null as { y: number; height: number } | null,
@@ -261,7 +262,8 @@ export const stripGaps = (entries: readonly StripEntry[]) =>
 
 export function stripReading(entries: readonly StripEntry[]) {
   const parts = entries.map(
-    (entry) => `${entry.label.replace(/^Pro forma · /, "pro forma ")} ${ratioWords(entry.cell)}`,
+    (entry) =>
+      `${entry.proForma ? entry.label.replace(/^Pro forma · /, "pro forma ") : periodLabel(entry.label)} ${ratioWords(entry.cell)}`,
   );
   return `Net debt / EBITDA on its own scale: ${parts.join(", ")}.`;
 }
@@ -292,7 +294,12 @@ export function stripLayout(
     const g = isNum
       ? 0
       : Math.max(92, Math.min(GAP_MAX, textWidth(ratioWords(e.cell), SIZE.label) + 24));
-    return Math.max(e.proForma ? 88 : 56, v + 12, g + 12, maxWord(e.label) + 12);
+    return Math.max(
+      e.proForma ? 88 : 56,
+      v + 12,
+      g + 12,
+      maxWord(e.proForma ? e.label : periodLabel(e.label)) + 12,
+    );
   });
   const needL = periods.length ? Math.max(56, ...needs.slice(0, periods.length)) : 0;
   const needR = proFormas.length ? Math.max(88, ...needs.slice(periods.length)) : 0;
@@ -318,7 +325,11 @@ export function stripLayout(
     const tone: Tone = entry.proForma ? "proForma" : entry === current ? "current" : "prior";
     return {
       entry,
-      label: wrap(entry.label, Math.max(40, c.width - 10), SIZE.label),
+      label: wrap(
+        entry.proForma ? entry.label : periodLabel(entry.label),
+        Math.max(40, c.width - 10),
+        SIZE.label,
+      ),
       x: c.x,
       y: isNumber ? frame.y(reading.value) : null,
       value: isNumber ? reading.value : null,
@@ -401,7 +412,7 @@ export function liquidityLines(view: NetDebtView): LiquidityLine[] {
 
 /** The bars' reading: every period's stated figures and the drawn pro forma's. */
 export function barsReading(view: NetDebtView, proForma: readonly ProForma[]) {
-  const periods = view.periods.map((p) => `${p.label} ${periodReading(p)}`);
+  const periods = view.periods.map((p) => `${periodLabel(p.label)} ${periodReading(p)}`);
   const pro = proForma.map((item) => `pro forma ${proFormaReading(item)}`);
   return `Net debt, ${view.unit}, on one scale from zero: ${[...periods, ...pro].join("; ")}.`;
 }
@@ -423,7 +434,7 @@ export function netDebtTable(view: NetDebtView) {
     ],
     rows: [
       ...view.periods.map((p) => [
-        p.label,
+        periodLabel(p.label),
         NOT_APPLICABLE,
         NOT_APPLICABLE,
         words(p.gross),

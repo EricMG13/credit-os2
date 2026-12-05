@@ -101,9 +101,9 @@ describe("the key above a list", () => {
     expect(group).not.toBeNull();
     expect(screen.getAllByRole("group", { name: "Key" })).toHaveLength(1);
     expect(swatches(group as HTMLElement)).toEqual([
-      ["Regulators", "fill-category-3"],
+      ["Regulatory cases", "fill-category-3"],
       ["News", "fill-category-4"],
-      ["Ratings", "fill-category-5"],
+      ["Rating actions", "fill-category-5"],
     ]);
     const tile = screen.getAllByRole("article")[0]?.parentElement;
     expect(tile?.contains(group)).toBe(false);
@@ -145,9 +145,9 @@ describe("the key above a list", () => {
   it("draws the group's key from the stories its threads carry", () => {
     show("/signal/main/group/leveraged-credit");
     expect(swatches(key() as HTMLElement)).toEqual([
-      ["Regulators", "fill-category-3"],
+      ["Regulatory cases", "fill-category-3"],
       ["News", "fill-category-4"],
-      ["Ratings", "fill-category-5"],
+      ["Rating actions", "fill-category-5"],
     ]);
   });
 

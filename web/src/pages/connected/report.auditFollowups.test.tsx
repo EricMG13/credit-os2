@@ -142,7 +142,9 @@ it("C3-012 keeps an earlier comparison-module address on Changes", async () => {
   const { snapshot } = fixture();
   reader(snapshot, "#modules/CP-8");
   await screen.findByRole("heading", { name: "Changes since the last run" });
-  expect(document.title).toBe("Changes — Acme — Credit OS");
+  await waitFor(() => {
+    expect(document.title).toBe("Changes — Acme — Credit OS");
+  });
   expect(screen.queryByRole("heading", { name: "Committee decision" })).toBeNull();
 });
 

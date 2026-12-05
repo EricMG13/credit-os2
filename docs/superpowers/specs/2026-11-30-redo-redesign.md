@@ -205,9 +205,9 @@ A visual is used when it shows a trend, a comparison or a connection faster than
 otherwise the text is shaped (aligned figures, short labels, grouping). Components are taken or
 adapted from the sources `DESIGN.md` lists, which include 21st.dev for
 the components named in the owner's design notes only (G-2). Each is re-styled to the tokens
-of §1.8; its licence is read before use; a new package needs a decision record. Charts and
-tables in a bento card may have an expand button that widens the card to the full row; the
-state is not kept. One draw-in when a figure first enters view, none
+of §1.8; its licence is read before use; a new package needs a decision record. Chart cards
+only (owner's decision of 2026-12-05) may have an expand button that widens the card to the
+full row; the state is not kept. One draw-in when a figure first enters view, none
 under reduced motion; hover dims what is not on the path. A donut is used only for the parts of
 one whole in one period (segment, end market, geography, customer), with labels on the chart and
 the total in the centre; never for a trend, a ranking or a comparison of issuers. The look is
@@ -666,7 +666,8 @@ export interface BentoCardProps {
   size: BentoSize;
   /** The card's name; the expand button reads "Expand <title>" and "Collapse <title>". */
   title: string;
-  /** Allowed only on `chart` and `table`. Widens the card to the full row. Not kept on reload. */
+  /** Allowed only on `chart` (owner's decision of 2026-12-05). Widens the card to the full row.
+   * Not kept on reload. */
   expandable?: boolean;
   /** Columns of 12, overriding `size`. For the Coverage layout only: 4, 8 or 12. */
   span?: 4 | 8 | 12;

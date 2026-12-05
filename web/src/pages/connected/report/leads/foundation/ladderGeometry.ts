@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { basisTag } from "@/utils/basisTag";
 import type { TableViewData } from "../kit/LeadFrame";
 import {
@@ -132,9 +133,9 @@ export function ladderRows(data: CashLadder, periods: LadderPeriods): WaterfallR
 /** The kicker: what the figure is in and which periods are drawn. */
 export function ladderKicker(data: CashLadder, periods: LadderPeriods) {
   if (periods.others.length)
-    return `Cash conversion · ${data.unit}, ${[periods.current, ...periods.others].join(", ")}`;
-  const beneath = periods.prior ? `; ${periods.prior} beneath` : "";
-  return `Cash conversion · ${data.unit}, ${periods.current}${beneath}`;
+    return `Cash conversion · ${data.unit}, ${[periods.current, ...periods.others].map((each) => periodLabel(each)).join(", ")}`;
+  const beneath = periods.prior ? `; ${periodLabel(periods.prior)} beneath` : "";
+  return `Cash conversion · ${data.unit}, ${periodLabel(periods.current)}${beneath}`;
 }
 
 /** The figure's reading: every row of the drawn period with its figure, the earlier in brackets. */
@@ -147,11 +148,11 @@ export function ladderReading(
     rows,
     data.unit,
     waterfallAxis(rows),
-    periods.prior ?? undefined,
+    periods.prior ? periodLabel(periods.prior) : undefined,
   );
   const head = `Waterfall, ${data.unit}: `;
-  const beneath = periods.prior ? `, ${periods.prior} in brackets` : "";
-  return `Cash conversion, ${data.unit}, ${periods.current}${beneath}: ${reading.slice(head.length)}`;
+  const beneath = periods.prior ? `, ${periodLabel(periods.prior)} in brackets` : "";
+  return `Cash conversion, ${data.unit}, ${periodLabel(periods.current)}${beneath}: ${reading.slice(head.length)}`;
 }
 
 /** The words at a break: a stated level the steps above it do not reach. */
@@ -222,7 +223,7 @@ export function unplacedItems(
 ): UnplacedItem[] {
   const items: UnplacedItem[] = [];
   const figure = (label: string, text: string, period: string) => {
-    const line = `${label} ${text}, ${period}: ${NOT_PLACED}`;
+    const line = `${label} ${text}, ${periodLabel(period)}: ${NOT_PLACED}`;
     if (!items.some((item) => item.kind === "figure" && item.text === line))
       items.push({ kind: "figure", text: line });
   };
@@ -285,7 +286,7 @@ function levelRow(data: CashLadder, step: LadderStep): string[] {
 export function ladderTable(data: CashLadder): TableViewData {
   return {
     caption: `Cash conversion, ${data.unit}`,
-    headers: ["Step", ...data.periods.map((period) => period.label), "Kind"],
+    headers: ["Step", ...data.periods.map((period) => periodLabel(period.label)), "Kind"],
     rows: data.steps.map((step) =>
       step.bases !== undefined
         ? levelRow(data, step)

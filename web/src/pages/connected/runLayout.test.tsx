@@ -269,10 +269,10 @@ describe("Run progress layout", () => {
     // The badge and the notice's title say the run failed; the notice does not say it a third time.
     expect(within(alert).queryByText(/Run failed\./)).toBeNull();
     expect(within(alert).getByText("The run record gives no reason.")).toBeVisible();
-    const again = within(alert).getByRole("link", { name: "Use this run’s inputs" });
+    const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
     expect(again).toHaveAttribute("href", `/start?from=${ID}`);
     // One such control, not one in the header as well.
-    expect(screen.getAllByRole("link", { name: "Use this run’s inputs" })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: "Use this run's inputs" })).toHaveLength(1);
   });
 
   it("states the gap when the record does not say where a stopped run stopped", async () => {
@@ -348,7 +348,7 @@ describe("Run progress layout", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toHaveTextContent(/^The checks rejected a draft\.$/);
     expect(lines[1]).toHaveTextContent(/^Where it stopped: /);
-    const again = within(alert).getByRole("link", { name: "Use this run’s inputs" });
+    const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
     // The action is not inside a sentence, and its note sits beside it.
     expect(again.closest("p")).toBeNull();
     expect(again.parentElement).toHaveTextContent("Review the inputs in a new draft.");
@@ -373,7 +373,7 @@ describe("Run progress layout", () => {
   it("makes the page's buttons and links 44px tall on a phone", async () => {
     serve({ ...stopped, reason: "x" });
     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
-    const again = await screen.findByRole("link", { name: "Use this run’s inputs" });
+    const again = await screen.findByRole("link", { name: "Use this run's inputs" });
     expect(again).toHaveClass("max-md:min-h-11");
   });
 

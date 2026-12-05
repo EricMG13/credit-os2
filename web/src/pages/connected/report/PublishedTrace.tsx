@@ -5,9 +5,11 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
+import { deskBands, ReportBands } from "@/utils/creditColour";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
 import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
@@ -191,6 +193,8 @@ export function PublishedTraceProvider({
   if (selection.route !== route) setSelection({ route, trace: null });
   const active = selection.route === route ? selection.trace : null;
   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
+  // Every report page is drawn inside this provider, so the report's temperature bands start here.
+  const bands = useMemo(() => deskBands(snapshot.creditBands), [snapshot.creditBands]);
   const locate = useCallback(
     (item: string) => {
       const prefix = evidenceHref(folder, "");
@@ -257,7 +261,7 @@ export function PublishedTraceProvider({
       <TraceCitations.Provider value={citationsFor}>
         <TraceMetadata.Provider value={metadataFor}>
           <span ref={hostRef} className="hidden" aria-hidden="true" />
-          {children}
+          <ReportBands value={bands}>{children}</ReportBands>
           {active && (
             <TraceDrawer
               trace={active}

@@ -133,7 +133,8 @@ function LibraryBody({ index }: { index: LibraryReply }) {
 
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
-  // the other filters' choices, and the pathway options, come from every run.
+  // the other filters' choices, and the pathway options, come from every run; the period choices
+  // follow the pathway, so "(unavailable)" marks only a period no row under it carries.
   const pathway = filters.pathway ?? "all";
   const drawnGroups = useMemo(
     () => (pathway === "all" ? groups : groupIssuers(index, pathway)),
@@ -149,8 +150,12 @@ function LibraryBody({ index }: { index: LibraryReply }) {
     [index, allRows, pathway, groupOf],
   );
   const choices = useMemo(
-    () => ({ ...libraryFilterChoices(allRows), pathway: libraryChoices(index).pathways }),
-    [allRows, index],
+    () => ({
+      ...libraryFilterChoices(allRows),
+      pathway: libraryChoices(index).pathways,
+      period: libraryFilterChoices(drawnRows).period,
+    }),
+    [allRows, drawnRows, index],
   );
   const rows = useMemo(
     () => filterLibraryRows(drawnRows, { ...filters, pathway: null }),
@@ -179,7 +184,7 @@ function LibraryBody({ index }: { index: LibraryReply }) {
       {rows.length === 0 ? (
         <CleanEmptyState
           title="No issuers match these filters."
-          description={activeSummary(filters, allRows.length)}
+          description={activeSummary(filters, drawnRows.length)}
           statusRole
           icon={SearchLg}
           action={{ label: "Show all issuers", onPress: clear }}

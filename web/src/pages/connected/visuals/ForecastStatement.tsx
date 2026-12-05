@@ -1,7 +1,8 @@
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { parsePeriod } from "@/utils/periodOrder";
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { ReportBands, type CreditBands } from "@/utils/creditColour";
 import { Segmented } from "@/components/kit/Segmented";
 import { readerText } from "../publishedReport";
 import type { ForecastSelection, ForecastSource } from "../report/ForecastRecord";
@@ -344,7 +345,7 @@ function gridRows(
   shown: ShownColumn[],
   period: string | undefined,
   units: string,
-  layout: { lender: boolean; analysis: boolean },
+  layout: { lender: boolean; analysis: boolean; bands: CreditBands | undefined },
 ): GridRow[] {
   const unpublished = {
     status: "absent",
@@ -380,7 +381,7 @@ function gridRows(
         if (exact === null) return cell;
         return {
           ...cell,
-          temperature: lenderTemperature(row.label, row.kind, exact, source.forecast),
+          temperature: lenderTemperature(row.label, row.kind, exact, source.forecast, layout.bands),
           signed: row.kind === "percent" && /(?:growth|change)$/iu.test(row.label) ? exact : "",
         };
       }),
@@ -572,6 +573,7 @@ function StatementView({
 }) {
   const [requestedView, setView] = useState<View>(caseMode === "all" ? "all" : "selected");
   const [requestedPeriod, setPeriod] = useState("");
+  const bands = useContext(ReportBands);
   const facts = displayedColumns(
     grid,
     selectedCase,
@@ -620,7 +622,7 @@ function StatementView({
       <ForecastGrid
         name={name}
         columns={columns}
-        rows={gridRows(grid, facts.shown, facts.period, units, { lender, analysis })}
+        rows={gridRows(grid, facts.shown, facts.period, units, { lender, analysis, bands })}
         lender={lender}
         analysis={analysis}
         keepEmptyRows={written}
