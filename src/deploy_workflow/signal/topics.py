@@ -14,8 +14,10 @@ from datetime import UTC, datetime
 
 from deploy_workflow.signal import issuers, threads
 from deploy_workflow.signal.store import (
+    FILING,
     KINDS,
     MARKET,
+    VENDOR_EMAIL,
     Conflict,
     Missing,
     StoreError,
@@ -67,19 +69,25 @@ def _clean_kinds(kinds: Sequence[str]) -> list[str]:
 def _matches(db: sqlite3.Connection, story_id: int, topic: sqlite3.Row) -> bool:
     """Whether the story meets the topic's rule; one phrase query per keyword."""
     kinds = json.loads(topic["kinds"])
-    kind = db.execute(
-        "SELECT src.kind FROM stories s JOIN sources src ON src.id = s.source_id WHERE s.id=?",
+    source = db.execute(
+        "SELECT src.kind, src.shared_excerpt_permitted"
+        " FROM stories s JOIN sources src ON src.id = s.source_id WHERE s.id = ?",
         (story_id,),
     ).fetchone()
-    if kind is None or kind["kind"] == MARKET or (kinds and kind["kind"] not in kinds):
+    if source is None or source["kind"] == MARKET or (kinds and source["kind"] not in kinds):
         return False
-    return any(
-        db.execute(
-            "SELECT 1 FROM stories_fts WHERE stories_fts MATCH ? AND rowid=?",
-            (fts_phrase(keyword), story_id),
-        ).fetchone()
-        for keyword in json.loads(topic["keywords"])
+    title_only = source["kind"] == FILING or (
+        source["kind"] == VENDOR_EMAIL and not source["shared_excerpt_permitted"]
     )
+    for keyword in json.loads(topic["keywords"]):
+        phrase = fts_phrase(keyword)
+        match_query = f"{{title}} : ({phrase})" if title_only else phrase
+        if db.execute(
+            "SELECT 1 FROM stories_fts WHERE stories_fts MATCH ? AND rowid = ?",
+            (match_query, story_id),
+        ).fetchone():
+            return True
+    return False
 
 
 def _link(db: sqlite3.Connection, topic_id: int, story_id: int) -> None:
@@ -119,12 +127,32 @@ def _link_existing(
     """Link every stored story that meets the rule: one index query per keyword, not per story."""
     kind_filter = " AND src.kind IN (" + ", ".join("?" * len(kinds)) + ")" if kinds else ""
     for keyword in keywords:
+        phrase = fts_phrase(keyword)
         db.execute(
             "INSERT OR IGNORE INTO topic_stories(topic_id, story_id)"
-            " SELECT ?, s.id FROM stories_fts JOIN stories s ON s.id = stories_fts.rowid"
-            " JOIN sources src ON src.id = s.source_id"
-            " WHERE stories_fts MATCH ? AND src.kind != ?" + kind_filter,
-            [topic_id, fts_phrase(keyword), MARKET, *kinds],
+            " SELECT ?, s.id FROM stories s JOIN sources src ON src.id = s.source_id"
+            " WHERE s.id IN ("
+            "  SELECT s1.id FROM stories_fts JOIN stories s1 ON s1.id = stories_fts.rowid"
+            "  JOIN sources src1 ON src1.id = s1.source_id"
+            "  WHERE stories_fts MATCH ? AND src1.kind != ? AND src1.kind != ?"
+            "  AND NOT (src1.kind = ? AND src1.shared_excerpt_permitted = 0)"
+            "  UNION ALL"
+            "  SELECT s2.id FROM stories_fts JOIN stories s2 ON s2.id = stories_fts.rowid"
+            "  JOIN sources src2 ON src2.id = s2.source_id"
+            "  WHERE stories_fts MATCH ?"
+            "  AND (src2.kind = ? OR (src2.kind = ? AND src2.shared_excerpt_permitted = 0))"
+            " )" + kind_filter,
+            [
+                topic_id,
+                phrase,
+                MARKET,
+                FILING,
+                VENDOR_EMAIL,
+                f"{{title}} : ({phrase})",
+                FILING,
+                VENDOR_EMAIL,
+                *kinds,
+            ],
         )
 
 

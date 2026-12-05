@@ -71,6 +71,7 @@ class StoryAi:
     kind: str
     stage: str | None
     moves: tuple[ai_labels.Move, ...]
+    used_vendor_excerpt: bool = False
 
 
 def load(db: sqlite3.Connection, ids: Sequence[int]) -> dict[int, StoryAi]:
@@ -96,6 +97,7 @@ def load(db: sqlite3.Connection, ids: Sequence[int]) -> dict[int, StoryAi]:
                 row["kind"],
                 row["stage"],
                 moves,
+                bool(row["used_vendor_excerpt"]),
             )
     return found
 

@@ -295,6 +295,7 @@ def test_market_series_unit_and_kind_labels_say_nothing_of_direction(db):
         "Rating actions",
         "Filings",
         "Market data",
+        "Vendor email",
     }
 
 

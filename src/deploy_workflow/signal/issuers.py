@@ -42,6 +42,7 @@ from deploy_workflow.signal.store import (
     FILING,
     MARKET,
     MAX_SOURCE_NAME,
+    VENDOR_EMAIL,
     Conflict,
     Missing,
     StoreError,
@@ -299,12 +300,22 @@ def _rematch(db: sqlite3.Connection, issuer: Issuer) -> None:
     db.execute("UPDATE issuers SET match_revision=match_revision+1 WHERE id=?", (issuer.id,))
     db.execute("DELETE FROM issuer_story_ai WHERE issuer_id=?", (issuer.id,))
     db.execute("DELETE FROM issuer_stories WHERE issuer_id=?", (issuer.id,))
-    db.execute(
+    query = _query(issuer.phrases)
+    base_sql = (
         "INSERT OR IGNORE INTO issuer_stories(issuer_id, story_id)"
         " SELECT ?, s.id FROM stories_fts JOIN stories s ON s.id = stories_fts.rowid"
         " JOIN sources src ON src.id = s.source_id"
-        " WHERE stories_fts MATCH ? AND src.kind NOT IN (?, ?)",
-        (issuer.id, _query(issuer.phrases), FILING, MARKET),
+    )
+    db.execute(
+        base_sql
+        + " WHERE stories_fts MATCH ? AND src.kind NOT IN (?, ?)"
+        + " AND NOT (src.kind = ? AND src.shared_excerpt_permitted = 0)",
+        (issuer.id, query, FILING, MARKET, VENDOR_EMAIL),
+    )
+    db.execute(
+        base_sql
+        + " WHERE stories_fts MATCH ? AND src.kind = ? AND src.shared_excerpt_permitted = 0",
+        (issuer.id, f"{{title}} : ({query})", VENDOR_EMAIL),
     )
     if issuer.source_id is not None:
         db.execute(
@@ -468,8 +479,11 @@ def _text_matches(db: sqlite3.Connection, story_id: int) -> list[int]:
     db.execute("DELETE FROM temp.issuer_match")
     db.execute(
         "INSERT INTO temp.issuer_match(rowid, title, summary)"
-        " SELECT 1, title, summary FROM stories WHERE id=?",
-        (story_id,),
+        " SELECT 1, s.title,"
+        " CASE WHEN src.kind = ? OR (src.kind = ? AND src.shared_excerpt_permitted = 0)"
+        " THEN '' ELSE s.summary END"
+        " FROM stories s JOIN sources src ON src.id = s.source_id WHERE s.id = ?",
+        (FILING, VENDOR_EMAIL, story_id),
     )
     phrases = [phrase for one in every_one for phrase in one.phrases]
     sql = "SELECT 1 FROM temp.issuer_match WHERE issuer_match MATCH ?"

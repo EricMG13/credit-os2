@@ -87,7 +87,7 @@ from deploy_workflow.signal import (
     topics,
 )
 from deploy_workflow.signal.identity import User
-from deploy_workflow.signal.store import FILING, KINDS, MARKET
+from deploy_workflow.signal.store import FILING, KINDS, MARKET, VENDOR_EMAIL
 from deploy_workflow.signal.texts import SOURCE_KIND_LABELS as _KINDS
 from deploy_workflow.signal.texts import ago, day, initials, monogram, shortened
 from deploy_workflow.signal.texts import capital as _capital
@@ -153,6 +153,7 @@ _KIND = {
     "research": "Research",
     FILING: "Filing",
     MARKET: "Market",
+    VENDOR_EMAIL: "Vendor email",
 }
 MARKET_TAG = "Market"
 MAX_STORY_ISSUERS = 6  # issuers a story carries, by name: a card's size stays bounded
@@ -216,7 +217,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         )
         channels, settings = _lists(read, listed, checked, ai)
         if on and user is not None:
-            _strong_counts(db, user, now, channels)
+            _strong_counts(read, channels)
         drawn = digestview.build(db, user, now, ai_on=on, issuers=fmt == 2)
         rest = group_view.encoded_size([channels, settings]) + drawn.size
         rest += view_reserve(len(channels.get("issuers", [])))
@@ -430,6 +431,14 @@ def _tags(card: feedview.Card) -> list[str]:
     return _distinct([*first, *card.topics])[: ai_view.MAX_STORY_TAGS]
 
 
+def _ai_allowed(card: feedview.Card, found: ai_view.StoryAi | None) -> bool:
+    if found is None or card.kind not in (*KINDS, VENDOR_EMAIL):
+        return False
+    return card.kind != VENDOR_EMAIL or (
+        card.ai_permitted and (card.shared_excerpt_permitted or not found.used_vendor_excerpt)
+    )
+
+
 def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
     """`threaded` holds the story's sharedBy, commentCount and threadRef (group_view); what the AI
     pass wrote for it is delivered only while the pass is on, and never on a filing or a market
@@ -447,15 +456,19 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
                 {"id": str(n), "name": name, "logo": n in cards.logos} for n, name in others[:3]
             ]
     web = card.link.lower().startswith(("http://", "https://")) and len(card.link) <= MAX_LINK
+    url = None if card.kind == VENDOR_EMAIL else (card.link if web else None)
+    summary_text = (
+        "" if (card.kind == VENDOR_EMAIL and not card.shared_excerpt_permitted) else card.summary
+    )
     story: Json = {
         "id": str(card.id),
         "kind": card.kind,
         "kindLabel": _KIND[card.kind],
         "headline": _headline(card.title),
-        "url": card.link if web else None,
+        "url": url,
         "source": {"name": card.source, "monogram": monogram(card.source)},
         "time": _capital(ago(datetime.fromisoformat(card.published_at), cards.now)),
-        "summary": card.summary if card.summary.strip() else None,
+        "summary": summary_text if summary_text.strip() else None,
         "tags": _tags(card),
         "alsoIn": also,
         "sharedBy": threaded.get("sharedBy"),
@@ -467,7 +480,8 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
         "stage": None,
         "ratingMoves": [],
     }
-    found = cards.ai.get(card.id) if card.kind in KINDS else None
+    raw_ai = cards.ai.get(card.id)
+    found = raw_ai if _ai_allowed(card, raw_ai) else None
     if found is not None:
         topic_tags = _distinct(list(card.topics))
         story.update(ai_view.story_fields(found, card.kind, _KIND[card.kind], topic_tags))
@@ -477,6 +491,8 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
         story["issuers"] = [_issuer_match(cards, card.id, n, name) for n, name in named]
         table = cards.tables.get(card.id) if card.kind == MARKET else None
         story["market"] = None if table is None else market.delivered(*table, cards.now)
+        if card.kind == VENDOR_EMAIL:
+            story["displayOnlyUrl"] = card.display_only_url
     return story
 
 
@@ -539,7 +555,7 @@ class _Cards:
         return {
             story_id: found.signal
             for story_id, found in self.ai.items()
-            if (card := self.found.get(story_id)) is not None and card.kind in KINDS
+            if (card := self.found.get(story_id)) is not None and _ai_allowed(card, found)
         }
 
     def cost(self, story_id: int) -> int:
@@ -675,18 +691,28 @@ def _unranked(story_id: int) -> tuple[float, datetime]:
     raise AssertionError("a viewer with no account has no stories to rank")
 
 
-def _strong_counts(db: sqlite3.Connection, user: User, now: datetime, channels: Json) -> None:
+def _strong_counts(read: _Read, channels: Json) -> None:
     """The "signal" notification event (spec 5.9): while its "In Signal" switch is on, a followed
     topic holding strong stories (3 marks) published in the last 24 hours shows how many beside it
     ("2 strong") in place of its story count. Only while the AI pass is on."""
-    if not notif.switches(db, user.name)["signal"][0]:
+    if read.user is None or not notif.switches(read.db, read.user.name)["signal"][0]:
         return
-    rows = db.execute(
+    sql_prefix = (
         "SELECT ts.topic_id, COUNT(*) AS n FROM topic_stories ts"
         " JOIN topic_follows f ON f.topic_id = ts.topic_id AND f.user_name = ?"
         " JOIN story_ai a ON a.story_id = ts.story_id AND a.outcome = 'written' AND a.signal = 3"
-        " JOIN stories s ON s.id = ts.story_id WHERE s.published_at > ? GROUP BY ts.topic_id",
-        (user.name, store._utc_text(now - _STRONG_FOR)),
+        " JOIN stories s ON s.id = ts.story_id JOIN sources src ON src.id = s.source_id"
+        " WHERE s.published_at > ? AND "
+    )
+    fmt1_filter = "src.kind IN ('regulator', 'news', 'ratings', 'research')"
+    fmt2_filter = (
+        "(src.kind IN ('regulator', 'news', 'ratings', 'research')"
+        " OR (src.kind = 'vendor_email' AND src.state = 'approved' AND src.ai_permitted = 1"
+        " AND (a.used_vendor_excerpt = 0 OR src.shared_excerpt_permitted = 1)))"
+    )
+    sql = sql_prefix + (fmt1_filter if read.fmt == 1 else fmt2_filter) + " GROUP BY ts.topic_id"
+    rows = read.db.execute(
+        sql, (read.user.name, store._utc_text(read.now - _STRONG_FOR))
     ).fetchall()
     strong = {str(row["topic_id"]): int(row["n"]) for row in rows}
     for topic in channels["topics"]:

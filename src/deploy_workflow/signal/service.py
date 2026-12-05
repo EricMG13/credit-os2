@@ -167,6 +167,18 @@ def _me(req: _Req) -> _Reply:
     return _Reply(200, {"name": req.user.name, "role": req.user.role})
 
 
+_FEED_CARD_EXCLUDED = frozenset(
+    {"source_id", "display_only_url", "shared_excerpt_permitted", "ai_permitted"}
+)
+
+
+def _feed_card(card: feedview.Card) -> dict[str, object]:
+    row = {k: v for k, v in dataclasses.asdict(card).items() if k not in _FEED_CARD_EXCLUDED}
+    if card.kind == store.VENDOR_EMAIL:
+        row["display_only_url"] = card.display_only_url
+    return row
+
+
 def _feed(req: _Req) -> _Reply:
     filters: feedview.Filters = {}
     if "kind" in req.params:
@@ -179,10 +191,7 @@ def _feed(req: _Req) -> _Reply:
         page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
     except feedview.ViewError as error:
         raise _refuse(400, str(error)) from None
-    cards = [
-        {key: value for key, value in dataclasses.asdict(card).items() if key != "source_id"}
-        for card in page.cards
-    ]  # the route's card keys as they were (the source id is the snapshot's, format 2)
+    cards = [_feed_card(card) for card in page.cards]
     return _Reply(200, {"cards": cards, "next_before": page.next_before, "newest": page.newest})
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pickle
 import re
@@ -11,7 +12,7 @@ import stat
 import string
 import time
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,7 +29,9 @@ from deploy_workflow.signal.fold import MIN_TITLE_WORDS, TITLE_WINDOW, link_key,
 KINDS = ("regulator", "news", "ratings", "research")
 FILING = "filing"  # an issuer's SEC filings: proposed by setting the issuer's CIK
 MARKET = "market"  # the daily market backdrop: proposed by `signal market propose`
-SOURCE_KINDS = (*KINDS, FILING, MARKET)
+VENDOR_EMAIL = "vendor_email"
+SOURCE_KINDS = (*KINDS, FILING, MARKET, VENDOR_EMAIL)
+AI_KINDS = (*KINDS, VENDOR_EMAIL)
 STATES = ("proposed", "approved", "paused")
 
 
@@ -550,6 +553,119 @@ CREATE TABLE issuer_story_ai(
 CREATE INDEX idx_issuer_story_ai_story ON issuer_story_ai(story_id);
 """
 
+_MIGRATION_12 = """
+ALTER TABLE sources ADD COLUMN shared_excerpt_permitted INTEGER NOT NULL DEFAULT 0
+    CHECK(shared_excerpt_permitted IN (0, 1));
+ALTER TABLE sources ADD COLUMN ai_permitted INTEGER NOT NULL
+    DEFAULT 0 CHECK(ai_permitted IN (0, 1));
+ALTER TABLE sources ADD COLUMN excerpt_epoch INTEGER NOT NULL DEFAULT 1 CHECK(excerpt_epoch >= 1);
+ALTER TABLE sources ADD COLUMN ai_epoch INTEGER NOT NULL DEFAULT 1 CHECK(ai_epoch >= 1);
+UPDATE sources SET shared_excerpt_permitted = CASE WHEN kind = 'vendor_email' THEN 0 ELSE 1 END,
+    ai_permitted = CASE WHEN kind IN ('market', 'filing', 'vendor_email') THEN 0 ELSE 1 END;
+CREATE TRIGGER sources_market_ai_insert BEFORE INSERT ON sources
+WHEN NEW.kind = 'market' AND NEW.ai_permitted != 0 BEGIN
+    SELECT RAISE(ABORT, 'market sources cannot enable ai_permitted'); END;
+CREATE TRIGGER sources_market_ai_update BEFORE UPDATE OF kind, ai_permitted ON sources
+WHEN NEW.kind = 'market' AND NEW.ai_permitted != 0 BEGIN
+    SELECT RAISE(ABORT, 'market sources cannot enable ai_permitted'); END;
+ALTER TABLE stories ADD COLUMN display_only_url TEXT;
+ALTER TABLE stories ADD COLUMN fetch_eligible INTEGER NOT NULL
+    DEFAULT 1 CHECK(fetch_eligible IN (0, 1));
+ALTER TABLE story_ai ADD COLUMN used_vendor_excerpt INTEGER NOT NULL
+    DEFAULT 0 CHECK(used_vendor_excerpt IN (0, 1));
+INSERT OR IGNORE INTO meta(key, value) VALUES('signal_generation', '0'), ('policy_epoch', '0');
+CREATE TABLE _m12_ai_usage_seq(seq INTEGER NOT NULL);
+INSERT INTO _m12_ai_usage_seq(seq)
+    SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'ai_usage'), 0);
+CREATE TABLE ai_usage_new(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    purpose TEXT NOT NULL CHECK(purpose IN ('stories', 'digest', 'briefing')),
+    owner TEXT, config_id TEXT NOT NULL, month TEXT NOT NULL, reserved_usd TEXT NOT NULL,
+    settled_usd TEXT, status TEXT NOT NULL CHECK(status IN ('open', 'settled', 'unknown')),
+    outcome TEXT NOT NULL, reserved_at TEXT NOT NULL, settled_at TEXT,
+    CHECK((status = 'settled') = (settled_usd IS NOT NULL)),
+    CHECK((purpose IN ('digest', 'briefing')) = (owner IS NOT NULL)));
+INSERT INTO ai_usage_new SELECT id, purpose, owner, config_id, month, reserved_usd, settled_usd,
+    status, outcome, reserved_at, settled_at FROM ai_usage;
+DROP TABLE ai_usage; ALTER TABLE ai_usage_new RENAME TO ai_usage;
+CREATE INDEX idx_ai_usage_month ON ai_usage(month, status);
+CREATE INDEX idx_ai_usage_day ON ai_usage(purpose, reserved_at);
+DELETE FROM sqlite_sequence WHERE name = 'ai_usage';
+INSERT INTO sqlite_sequence(name, seq)
+    SELECT 'ai_usage', MAX(seq, COALESCE((SELECT MAX(id) FROM ai_usage), 0))
+    FROM _m12_ai_usage_seq WHERE MAX(seq, COALESCE((SELECT MAX(id) FROM ai_usage), 0)) > 0;
+DROP TABLE _m12_ai_usage_seq;
+CREATE TABLE settings_new(
+    key TEXT PRIMARY KEY CHECK(key IN ('ai_cap_usd', 'ai_switched_off', 'ai_digests_per_day',
+        'ai_digests_per_name', 'ai_briefings_per_day', 'ai_briefings_per_name')),
+    value TEXT NOT NULL, set_at TEXT NOT NULL);
+INSERT INTO settings_new SELECT key, value, set_at FROM settings;
+DROP TABLE settings; ALTER TABLE settings_new RENAME TO settings;
+CREATE TABLE email_ingest_audit(
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL,
+    source_id INTEGER REFERENCES sources(id) ON DELETE SET NULL,
+    transport TEXT NOT NULL CHECK(transport IN ('cli', 'http', 'drop_dir')),
+    reason_code TEXT NOT NULL, count INTEGER NOT NULL CHECK(count >= 1));
+CREATE INDEX idx_email_ingest_audit_source ON email_ingest_audit(source_id, at);
+CREATE TABLE digest_issue_vendor_refs(
+    issue_id INTEGER NOT NULL REFERENCES digest_issues(id) ON DELETE CASCADE,
+    signal_store_id TEXT NOT NULL, source_id INTEGER NOT NULL, source_url TEXT NOT NULL,
+    used_excerpt INTEGER NOT NULL CHECK(used_excerpt IN (0, 1)),
+    ai_epoch INTEGER NOT NULL DEFAULT 1 CHECK(ai_epoch >= 1),
+    excerpt_epoch INTEGER NOT NULL DEFAULT 1 CHECK(excerpt_epoch >= 1),
+    PRIMARY KEY(issue_id, source_id));
+CREATE TABLE story_markets(story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    market TEXT NOT NULL, PRIMARY KEY(story_id, market));
+CREATE INDEX idx_story_markets_market ON story_markets(market, story_id);
+CREATE TABLE story_calendar_dates(id INTEGER PRIMARY KEY,
+    story_id INTEGER NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+    event_date TEXT NOT NULL, label TEXT NOT NULL, precision TEXT NOT NULL DEFAULT 'day');
+CREATE INDEX idx_story_calendar_dates_story ON story_calendar_dates(story_id);
+CREATE INDEX idx_story_calendar_dates_date ON story_calendar_dates(event_date, story_id);
+CREATE TABLE briefings(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, name TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('pulse', 'focused')),
+    visibility TEXT NOT NULL DEFAULT 'private' CHECK(visibility IN ('private', 'shared')),
+    scope_kind TEXT NOT NULL CHECK(scope_kind IN ('desk_all', 'market', 'public_issuer',
+        'shared_watchlist', 'shared_portfolio', 'private_watchlist', 'private_fund')),
+    scope_ref TEXT NOT NULL DEFAULT '', window_preset TEXT NOT NULL DEFAULT '1M',
+    date_from TEXT, date_to TEXT, topic_query TEXT NOT NULL DEFAULT '',
+    markets TEXT NOT NULL DEFAULT '[]',
+    allow_web_search INTEGER NOT NULL DEFAULT 0 CHECK(allow_web_search IN (0, 1)),
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+    CHECK(visibility = 'private' OR scope_kind NOT IN ('private_watchlist', 'private_fund')));
+CREATE INDEX idx_briefings_owner ON briefings(owner, id);
+CREATE TABLE briefing_runs(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    briefing_id INTEGER NOT NULL REFERENCES briefings(id) ON DELETE CASCADE,
+    triggered_by TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('queued', 'claimed', 'completed', 'failed_source_revoked',
+        'failed_unrecorded', 'failed_interrupted', 'failed_error', 'cancelled_auth_revoked')),
+    claimed_by TEXT, claimed_at TEXT,
+    ai_usage_id INTEGER UNIQUE REFERENCES ai_usage(id) ON DELETE SET NULL,
+    result_json TEXT, error_code TEXT, created_at TEXT NOT NULL, finished_at TEXT);
+CREATE INDEX idx_briefing_runs_briefing ON briefing_runs(briefing_id, id);
+CREATE INDEX idx_briefing_runs_status ON briefing_runs(status, created_at);
+CREATE TABLE briefing_run_vendor_refs(
+    briefing_run_id INTEGER NOT NULL REFERENCES briefing_runs(id) ON DELETE CASCADE,
+    signal_store_id TEXT NOT NULL, source_id INTEGER NOT NULL, source_url TEXT NOT NULL,
+    used_excerpt INTEGER NOT NULL CHECK(used_excerpt IN (0, 1)),
+    ai_epoch INTEGER NOT NULL DEFAULT 1 CHECK(ai_epoch >= 1),
+    excerpt_epoch INTEGER NOT NULL DEFAULT 1 CHECK(excerpt_epoch >= 1),
+    PRIMARY KEY(briefing_run_id, source_id));
+CREATE TABLE discovery_queue(
+    id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL,
+    story_id INTEGER REFERENCES stories(id) ON DELETE CASCADE,
+    briefing_run_id INTEGER REFERENCES briefing_runs(id) ON DELETE SET NULL,
+    issuer_name TEXT NOT NULL, title TEXT NOT NULL, event_category TEXT NOT NULL,
+    score TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new' CHECK(status IN ('new', 'dismissed', 'promoted')),
+    created_at TEXT NOT NULL);
+CREATE INDEX idx_discovery_queue_story ON discovery_queue(story_id);
+CREATE INDEX idx_discovery_queue_run ON discovery_queue(briefing_run_id);
+CREATE INDEX idx_discovery_queue_owner ON discovery_queue(owner, status, id);
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
 MIGRATIONS = [
     _MIGRATION_1,
@@ -563,6 +679,7 @@ MIGRATIONS = [
     _MIGRATION_9,
     _MIGRATION_10,
     _MIGRATION_11,
+    _MIGRATION_12,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
@@ -1046,8 +1163,9 @@ def _propose(
         source_id = fresh_id(db, "sources")
         try:
             db.execute(
-                "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
-                " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
+                "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at,"
+                " shared_excerpt_permitted, ai_permitted)"
+                " VALUES(?, ?, ?, ?, 'proposed', ?, ?, 1, 1)",
                 (
                     source_id,
                     name,
@@ -1072,8 +1190,9 @@ def insert_source(db: sqlite3.Connection, name: str, kind: str, url: str, propos
         raise Conflict(f"source url {url!r} already exists")
     source_id = fresh_id(db, "sources")
     db.execute(
-        "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
-        " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
+        "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at,"
+        " shared_excerpt_permitted, ai_permitted)"
+        " VALUES(?, ?, ?, ?, 'proposed', ?, ?, 1, 0)",
         (source_id, name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
     )
     return source_id
@@ -1097,24 +1216,177 @@ def _pending(db: sqlite3.Connection, user_name: str | None) -> int:
     return int(row[0])
 
 
+def bump_signal_generation(db: sqlite3.Connection, *, policy: bool = False) -> tuple[int, int]:
+    """Increment `meta.signal_generation` (and `meta.policy_epoch` when `policy=True`) in-tx."""
+    q = (
+        "INSERT INTO meta(key, value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE"
+        " SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)"
+    )
+    for key in ("signal_generation", "policy_epoch") if policy else ("signal_generation",):
+        db.execute(q, (key,))
+    qm = "SELECT key, value FROM meta WHERE key IN ('signal_generation', 'policy_epoch')"
+    rows = {str(r[0]): int(r[1]) for r in db.execute(qm).fetchall()}
+    return rows.get("signal_generation", 0), rows.get("policy_epoch", 0)
+
+
 def decide_proposal(db: sqlite3.Connection, source_id: int, revision: str, state: str) -> None:
     """Apply a review only to the version of the still-pending proposal the Admin read."""
     _require(state, ("approved", "paused"), "decision")
-    with db:
+    with _write_transaction(db):
         result = db.execute(
             "UPDATE sources SET state=? WHERE id=? AND state='proposed' AND review_revision=?",
             (state, source_id, revision),
         )
-    if result.rowcount != 1:
-        raise Conflict("This proposal changed. Review the current pending sources before deciding.")
+        if result.rowcount != 1:
+            raise Conflict(
+                "This proposal changed. Review the current pending sources before deciding."
+            )
+        bump_signal_generation(db, policy=(state == "paused"))
 
 
 def set_source_state(db: sqlite3.Connection, source_id: int, state: str) -> None:
     _require(state, STATES, "state")
-    with db:
-        cur = db.execute("UPDATE sources SET state=? WHERE id=?", (state, source_id))
-    if cur.rowcount == 0:
-        raise StoreError(f"no source with id {source_id}")
+    with _write_transaction(db):
+        row = db.execute("SELECT state FROM sources WHERE id=?", (source_id,)).fetchone()
+        if row is None:
+            raise StoreError(f"no source with id {source_id}")
+        old_state = str(row["state"])
+        if state != old_state:
+            db.execute("UPDATE sources SET state=? WHERE id=?", (state, source_id))
+            bump_signal_generation(db, policy=(old_state == "approved" or state == "paused"))
+
+
+def _clear_story_ai(db: sqlite3.Connection, source_id: int, *, excerpt_only: bool) -> None:
+    story_ai_sql = (
+        "DELETE FROM story_ai WHERE used_vendor_excerpt = 1"
+        " AND story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+        if excerpt_only
+        else "DELETE FROM story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    )
+    tries_sql = (
+        "DELETE FROM story_ai_tries WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    )
+    issuer_ai_sql = (
+        "DELETE FROM issuer_story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    )
+    for statement in (story_ai_sql, tries_sql, issuer_ai_sql):
+        db.execute(statement, (source_id,))
+
+
+def _title_matches_fts(db: sqlite3.Connection, story_id: int, query: str) -> bool:
+    sql = "SELECT 1 FROM stories_fts WHERE stories_fts MATCH ? AND rowid = ?"
+    return db.execute(sql, (f"{{title}} : ({query})", story_id)).fetchone() is not None
+
+
+def _prune_excerpt_links(db: sqlite3.Connection, source_id: int, kind: str) -> None:
+    sql_topics = (
+        "SELECT ts.topic_id, ts.story_id, t.keywords FROM topic_stories ts"
+        " JOIN stories s ON s.id = ts.story_id JOIN topics t ON t.id = ts.topic_id"
+        " WHERE s.source_id = ?"
+    )
+    for topic_id, story_id, keywords_json in db.execute(sql_topics, (source_id,)).fetchall():
+        keywords = json.loads(keywords_json)
+        if not any(_title_matches_fts(db, int(story_id), fts_phrase(kw)) for kw in keywords):
+            db.execute(
+                "DELETE FROM topic_stories WHERE topic_id = ? AND story_id = ?",
+                (int(topic_id), int(story_id)),
+            )
+    if kind == FILING:
+        return
+    sql_issuers = (
+        "SELECT l.issuer_id, l.story_id, i.name, i.aliases FROM issuer_stories l"
+        " JOIN stories s ON s.id = l.story_id JOIN issuers i ON i.id = l.issuer_id"
+        " WHERE s.source_id = ?"
+    )
+    for issuer_id, story_id, name, aliases_json in db.execute(sql_issuers, (source_id,)).fetchall():
+        phrases = [str(name), *json.loads(aliases_json)]
+        query = " OR ".join(fts_phrase(phrase) for phrase in phrases)
+        if not _title_matches_fts(db, int(story_id), query):
+            db.execute(
+                "DELETE FROM issuer_stories WHERE issuer_id = ? AND story_id = ?",
+                (int(issuer_id), int(story_id)),
+            )
+
+
+def set_source_policy(
+    db: sqlite3.Connection,
+    source_id: int,
+    *,
+    shared_excerpt_permitted: bool | None = None,
+    ai_permitted: bool | None = None,
+) -> sqlite3.Row:
+    """Update `shared_excerpt_permitted` / `ai_permitted`, scrubbing & bumping policy epochs."""
+    for flag_name, flag_value in (
+        ("shared_excerpt_permitted", shared_excerpt_permitted),
+        ("ai_permitted", ai_permitted),
+    ):
+        if flag_value is not None and not isinstance(flag_value, bool):
+            raise StoreError(f"{flag_name} must be a bool")
+    with _write_transaction(db):
+        row = db.execute("SELECT * FROM sources WHERE id=?", (source_id,)).fetchone()
+        if row is None:
+            raise Missing(f"no source with id {source_id}")
+        kind = str(row["kind"])
+        if ai_permitted is True and kind in (MARKET, FILING):
+            raise StoreError(f"{kind} sources cannot enable ai_permitted")
+        old_ex, old_ai = int(row["shared_excerpt_permitted"]), int(row["ai_permitted"])
+        new_ex = old_ex if shared_excerpt_permitted is None else int(shared_excerpt_permitted)
+        new_ai = old_ai if ai_permitted is None else int(ai_permitted)
+        ex_ep, ai_ep, policy_bumped = int(row["excerpt_epoch"]), int(row["ai_epoch"]), False
+        if old_ex == 1 and new_ex == 0:
+            db.execute("UPDATE stories SET summary = '' WHERE source_id = ?", (source_id,))
+            _prune_excerpt_links(db, source_id, kind)
+            _clear_story_ai(db, source_id, excerpt_only=True)
+            ex_ep, policy_bumped = ex_ep + 1, True
+        if old_ai == 1 and new_ai == 0:
+            _clear_story_ai(db, source_id, excerpt_only=False)
+            ai_ep, policy_bumped = ai_ep + 1, True
+        if (new_ex, new_ai) != (old_ex, old_ai):
+            db.execute(
+                "UPDATE sources SET shared_excerpt_permitted=?, ai_permitted=?,"
+                " excerpt_epoch=?, ai_epoch=? WHERE id=?",
+                (new_ex, new_ai, ex_ep, ai_ep, source_id),
+            )
+            bump_signal_generation(db, policy=policy_bumped)
+        updated: sqlite3.Row | None = db.execute(
+            "SELECT * FROM sources WHERE id=?", (source_id,)
+        ).fetchone()
+        if updated is None:
+            raise Missing(f"no source with id {source_id}")
+        return updated
+
+
+@dataclass(frozen=True)
+class VendorRef:
+    """Provenance reference to a vendor_email source and its policy epochs at generation time."""
+
+    signal_store_id: str
+    source_id: int
+    source_url: str
+    used_excerpt: bool
+    ai_epoch: int
+    excerpt_epoch: int
+
+
+def vendor_refs_valid(db: sqlite3.Connection, refs: Sequence[VendorRef]) -> bool:
+    """Return True iff `refs` is empty or every bound vendor_email ref matches live store policy."""
+    if not refs:
+        return True
+    live = get_meta(db, "store_id")
+    sql = (
+        "SELECT state,kind,url,ai_permitted,shared_excerpt_permitted,"
+        "ai_epoch,excerpt_epoch FROM sources WHERE id=?"
+    )
+    for ref in refs:
+        r = db.execute(sql, (ref.source_id,)).fetchone()
+        if not live or ref.signal_store_id != live or r is None:
+            return False
+        bad_ex = ref.used_excerpt and (r[4], r[6]) != (1, ref.excerpt_epoch)
+        if (r[0], r[1], r[2]) != ("approved", VENDOR_EMAIL, ref.source_url):
+            return False
+        if (r[3], r[5]) != (1, ref.ai_epoch) or bad_ex:
+            return False
+    return True
 
 
 STORY_BATCH = 200  # stories one transaction of a source's removal deletes
@@ -1126,6 +1398,9 @@ _STORY_DEPENDENTS = (
     "threads",
     "issuer_stories",
     "market_posts",
+    "issuer_story_ai",
+    "story_markets",
+    "story_calendar_dates",
 )
 
 
@@ -1175,6 +1450,7 @@ def remove_source(db: sqlite3.Connection, source_id: int, *, with_stories: bool)
                 )
             if count:
                 db.execute("UPDATE sources SET state='paused' WHERE id=?", (source_id,))
+                bump_signal_generation(db, policy=True)
                 gone += _remove_stories(db, source_id)
                 continue
             for table, column in (
@@ -1185,6 +1461,7 @@ def remove_source(db: sqlite3.Connection, source_id: int, *, with_stories: bool)
                 db.execute(f"DELETE FROM {table} WHERE {column}=?", (source_id,))
             retire_id(db, "sources", source_id)
             db.execute("DELETE FROM sources WHERE id=?", (source_id,))
+            bump_signal_generation(db, policy=True)
             return gone
 
 
@@ -1359,6 +1636,8 @@ def add_story(
     it again instead of finding it "seen" and never matched."""
     with _write_transaction(db):
         outcome = _fold_or_insert(db, source_id, entry, fetched_at)
-        if outcome == "new" and on_new is not None:
-            on_new(db)
+        if outcome == "new":
+            if on_new is not None:
+                on_new(db)
+            bump_signal_generation(db)
         return outcome
