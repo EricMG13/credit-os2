@@ -7,15 +7,19 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
+from itertools import chain
 from typing import Any, Literal, TypedDict, Unpack
 
 from deploy_workflow import cp2_scorecard, recommendation
 from deploy_workflow.cp2_scorecard import Scorecard
+from deploy_workflow.credit_os.handoff_fields import STATED_GAP
 from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.drawn_names import Names
 from deploy_workflow.method_scripts import _register_start
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
+from deploy_workflow.prose_checks import without_lead_lines
 from deploy_workflow.reference_portfolios import Portfolio
+from deploy_workflow.rv_book import number_in_bounds
 from react_frontend.library_cards import _contains_reference
 
 type Sections = Sequence[Mapping[str, Any]]
@@ -25,15 +29,23 @@ _REGISTERS = tuple(
     _register_start(ident) for ident in (cp2_scorecard.SCORECARD_ID, cp2_scorecard.ASSESSMENT_ID)
 )
 _SOURCE_BEARING = re.compile(
-    r"\b(?:register\s+T\d|sha256\b|[0-9a-f]{32,}\b|CP-\d+-[A-Z]+-\d+\b)", re.IGNORECASE
+    r"\b(?:CP-(?:[0-8][A-Z]?|DR|L10|MODEL|MEMO|[A-Z0-9]+-[A-Z]+-\d+)"
+    r"|register\s+T\d+[A-Z]*"
+    r"|T(?:\d+[A-Z]*|[A-Z]{1,2})\.\d+|sha256|[0-9a-f]{32,})\b|\([A-Z]\d{2,3}\)",
+    re.IGNORECASE,
 )
-_WITHHELD = re.compile(r"\b(?:withheld|excluded|not disclosed)\b", re.IGNORECASE)
+_WITHHELD = re.compile(
+    r"\b(?:withheld|excluded|not disclosed|not assessable(?=:))\b", re.IGNORECASE
+)
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _BASIS = re.compile(r"^[*_`]*Basis[*_`]*:", re.IGNORECASE)
-_TICKER = re.compile(r"(.+?) \([A-Z][A-Z0-9./-]* [A-Z]{2}\)")
+_TICKER = re.compile(
+    r"(.+?) \((?=[A-Z0-9./-]*[A-Z]|(?:[./-]*[0-9]){3})[A-Z0-9][A-Z0-9./-]* "
+    r"(?!LP|AG|SA|BV|NV|GP|KG|SE|AB|AS|OY|CO|PC|PA|LL)[A-Z]{2}\)"
+)
 _WATCH = re.compile(r"\s*\*[+-]?$")
-_RATING_LABELS = {rank: symbol for symbol, rank in COMBINED_SCALE["S&P"].items()}
-_RATING_LABELS[22] = "SD/RD"
+_ASSESSMENT_PATHWAYS = ("credit_snapshot", "deep_credit_assessment", "lite_credit_assessment")
+_RATING_LABELS = {rank: symbol for symbol, rank in COMBINED_SCALE["S&P"].items()} | {22: "SD/RD"}
 
 
 @dataclass(frozen=True)
@@ -65,14 +77,10 @@ class ReaderProjection:
     excluded_source_bearing_count: int
 
 
-def _sections(markdown: str | None, sections: Sections | None) -> Sections:
-    return sections if sections is not None else parse_source(markdown or "")
-
-
-def _findings(sections: Sections) -> Iterator[Mapping[str, Any]]:
+def _findings(markdown: str | None, sections: Sections | None) -> Iterator[Mapping[str, Any]]:
     """Read Findings subsections, also accepting an isolated slice of those subsections."""
     in_findings = True
-    for section in sections:
+    for section in sections if sections is not None else parse_source(markdown or ""):
         level = section["level"]
         if level <= 2:
             in_findings = level == 2 and section["heading"] == "Findings"
@@ -128,6 +136,20 @@ def _recommendation_name(level: int | None) -> str | None:
     return None if level is None else recommendation.RECOMMENDATION_NAMES[level - 1]
 
 
+def _proposal_fields(name: str | None = None) -> dict[str, Any]:
+    return {
+        "chosenInstrumentId": name,
+        "chosenInstrumentName": name,
+        "creditScore": None,
+        "valuationScore": None,
+        "rawCellRecommendation": None,
+        "finalRecommendation": None,
+        "capped": False,
+        "capReason": None,
+        "unreadLimits": [],
+    }
+
+
 def evaluate_portfolio_recommendation(
     *,
     scorecard: Scorecard | None,
@@ -139,21 +161,13 @@ def evaluate_portfolio_recommendation(
 ) -> dict[str, Any]:
     """Present the canonical portfolio reading for the explicitly selected reference."""
     scope = reference["ref_scope"]
-    result: dict[str, Any] = {
-        "referenceScope": scope,
-        "referenceKey": reference["ref_key"],
-        "referenceContentSha256": reference["ref_content_sha256"],
-        "referenceAsOf": reference["ref_as_of"],
-        "chosenInstrumentId": None,
-        "chosenInstrumentName": None,
-        "creditScore": None,
-        "valuationScore": None,
-        "rawCellRecommendation": None,
-        "finalRecommendation": None,
-        "capped": False,
-        "capReason": None,
-        "unreadLimits": [],
-    }
+    result = dict(
+        referenceScope=scope,
+        referenceKey=reference["ref_key"],
+        referenceContentSha256=reference["ref_content_sha256"],
+        referenceAsOf=reference["ref_as_of"],
+        **_proposal_fields(),
+    )
     if scope == "none" or portfolio is None:
         return dict(result, status="na", statusReason="No recommendation reference available.")
     if scorecard is None:
@@ -185,20 +199,13 @@ def evaluate_instrument_proposal(
     instrument: recommendation.Instrument,
     index_portfolio: Portfolio | None,
 ) -> dict[str, Any]:
-    result: dict[str, Any] = {
-        "chosenInstrumentId": instrument.name,
-        "chosenInstrumentName": instrument.name,
-        "creditScore": None,
-        "valuationScore": None,
-        "rawCellRecommendation": None,
-        "finalRecommendation": None,
-        "capped": False,
-        "capReason": None,
-        "unreadLimits": [],
-    }
+    result = _proposal_fields(instrument.name)
     if scorecard is None:
         return dict(result, status="blank", statusReason="No credit scorecard supplied.")
     credit = recommendation.credit_score(scorecard)
+    index_kind = {"loan": "loan_index", "bond": "hy_index"}.get(instrument.asset_type)
+    if index_portfolio is not None and index_portfolio.kind != index_kind:
+        index_portfolio = None
     reading = recommendation.instrument_proposal(
         credit,
         instrument,
@@ -221,40 +228,44 @@ def _table_rows(section: Mapping[str, Any]) -> Iterator[dict[str, str]]:
     for block in section["blocks"]:
         if block["type"] == "table":
             for row in block["rows"]:
-                yield dict(zip(block["headers"], row["cells"], strict=True))
+                yield dict(zip(block["headers"], row["cells"], strict=False))
 
 
 def extract_clearance(
-    *, markdown: str | None = None, sections: Sequence[Mapping[str, Any]] | None = None
+    *, markdown: str | None = None, sections: Sections | None = None
 ) -> str | None:
-    for section in _findings(_sections(markdown, sections)):
-        if section["heading"].casefold() == "clearance verdict":
+    for section in _findings(markdown, sections):
+        heading = section["heading"].casefold().removeprefix("t5b.8 - ")
+        if heading in ("clearance verdict", "clearance decision", "integrity verdict"):
             for row in _table_rows(section):
-                if row.get("Item", "").strip("*_ ").casefold() == "status":
-                    return row.get("Value")
+                cells = {key.strip("*_` ").casefold(): value for key, value in row.items()}
+                if cells.get("item", "").strip("*_` ").casefold() == "status" and "value" in cells:
+                    return cells["value"].strip("*_` ")
     return None
 
 
-def _paragraphs(section: Mapping[str, Any]) -> Iterator[str]:
+def _paragraphs(section: Mapping[str, Any], *, include_lead: bool = False) -> Iterator[str]:
     for block in section["blocks"]:
         if block["type"] != "text" or block["text"].lstrip().startswith(("~~~", "```")):
             continue
-        lines = (_LIST_MARKER.sub("", line.strip()) for line in block["text"].splitlines())
-        parts = [line for line in lines if line and not _BASIS.match(line)]
+        lines = list(enumerate(block["text"].splitlines(), 1))
+        if not include_lead:
+            lines = without_lead_lines(lines)
+        body = (_LIST_MARKER.sub("", line.strip()) for _, line in lines)
+        parts = [line for line in body if line and not _BASIS.match(line)]
         if parts:
             yield "\n".join(parts)
 
 
-def extract_posture(
-    *, markdown: str | None = None, sections: Sequence[Mapping[str, Any]] | None = None
-) -> str | None:
+def extract_posture(*, markdown: str | None = None, sections: Sections | None = None) -> str | None:
     lead = None
-    for section in _findings(_sections(markdown, sections)):
+    for section in _findings(markdown, sections):
         if section["heading"].casefold() != "portfolio posture":
             continue
-        for paragraph in _paragraphs(section):
+        for paragraph in _paragraphs(section, include_lead=True):
             if match := re.search(
-                r"Final Sizing Posture:\s*([^\n.]+)", re.sub(r"[*_`]", "", paragraph)
+                r"(?m)Final Sizing Posture:[ \t]*([^\n]+?)(?:\.(?=\s|$)|$)",
+                re.sub(r"[*_`]", "", paragraph),
             ):
                 return match[1].strip()
             if lead is None:
@@ -263,7 +274,7 @@ def extract_posture(
 
 
 def extract_run_changes(
-    *, markdown: str | None = None, sections: Sequence[Mapping[str, Any]] | None = None
+    *, markdown: str | None = None, sections: Sections | None = None
 ) -> dict[str, Any]:
     projection = extract_reader_projection(module_code="CP-8", markdown=markdown, sections=sections)
     return {
@@ -289,13 +300,15 @@ def composite_rating_rank(pairs: Sequence[tuple[str, str]]) -> tuple[int | None,
     return rank, symbol if len(rated) == 1 else _RATING_LABELS[rank]
 
 
-def weighted_rating_average(items: Sequence[tuple[Decimal, int]]) -> tuple[int | None, str]:
+def weighted_rating_average(
+    items: Sequence[tuple[Decimal, int]], min_count: int = 3
+) -> tuple[int | None, str]:
     samples = [
         (Fraction(weight), rank)
         for weight, rank in items
-        if weight.is_finite() and weight > 0 and rank in _RATING_LABELS
+        if type(rank) is int and rank in _RATING_LABELS and number_in_bounds(weight) and weight > 0
     ]
-    if not samples:
+    if len(samples) < max(1, min_count):
         return None, "NR"
     total = sum(weight for weight, _ in samples)
     average = sum(weight * rank for weight, rank in samples) / total
@@ -310,28 +323,39 @@ def is_rating_at_or_below_b2(rank: int | None) -> bool:
 
 def drawn_display_names(raw_names: Sequence[str]) -> dict[str, str]:
     names = Names({"coverage": raw_names})
-    drawn = {raw: names.draw(raw, "coverage") for raw in raw_names}
-    # RV names also close with Bloomberg equity tickers, e.g. "(ACME US)".
-    tickers = {raw: match[1] for raw in drawn if (match := _TICKER.fullmatch(raw))}
-    occupied = {name for raw, name in drawn.items() if raw not in tickers}
-    for raw, base in tickers.items():
+    drawn: dict[str, str] = {}
+    assigned: dict[str, str] = {}
+    occupied: set[str] = set()
+    written = {raw.replace("**", "") for raw in raw_names}
+    for raw in raw_names:
+        identity = names.draw(raw, "coverage").replace("**", "")
+        if identity in assigned:
+            drawn[raw] = assigned[identity]
+            continue
+        # Passing the code-free spelling drops Names' numbering for the combined pass.
+        base = names.draw(raw, "coverage", written=identity).replace("**", "")
+        if match := _TICKER.fullmatch(base):
+            base = match[1]
         name, number = base, 1
-        while name in occupied:
+        while name in occupied or (number > 1 and name in written):
             number += 1
             name = f"{base} · {number}"
-        drawn[raw] = name
+        drawn[raw] = assigned[identity] = name
         occupied.add(name)
     return drawn
 
 
 def classify_run_state(record: Mapping[str, Any], *, preview: bool = False) -> RunEligibility:
     if preview:
-        return RunEligibility("Test preview", True, False)
+        return RunEligibility("Test preview", False, False)
     scope = str(record.get("assessmentScope") or "").strip().casefold()
     if record.get("publicationVerified") is not True or scope in {"", "unverified"}:
         return RunEligibility("Unverified", False, True)
-    state: RunState = "Partial" if scope == "partial" else "Delivered"
-    return RunEligibility(state, True, True)
+    pathway, lead = record.get("pathway"), record.get("lead")
+    custom = pathway == "custom" and isinstance(lead, Mapping) and lead.get("module") == "CP-2"
+    assessment = lead and (pathway in _ASSESSMENT_PATHWAYS or custom)
+    delivered = scope == "standard" and (pathway is None or assessment)
+    return RunEligibility("Delivered" if delivered else "Partial", True, True)
 
 
 _READER_HEADINGS = {
@@ -345,41 +369,51 @@ _READER_HEADINGS = {
 }
 
 
-def _reader_events(
-    findings: Sections,
-) -> tuple[tuple[dict[str, str], ...], int]:
+def _is_source_bearing(text: str) -> bool:
+    return bool(_SOURCE_BEARING.search(text)) or _contains_reference(text)
+
+
+def _reader_events(findings: Sections) -> tuple[tuple[dict[str, str], ...], int, int]:
     events: list[dict[str, str]] = []
-    withheld = 0
-    for section in findings:
-        if not section["heading"].casefold().startswith("events:"):
+    withheld = excluded = 0
+    sections = (
+        section for section in findings if section["heading"].casefold().startswith("events:")
+    )
+    for row in chain.from_iterable(map(_table_rows, sections)):
+        kept = {
+            key: value for key, value in row.items() if key.strip("*_` ").casefold() != "source"
+        }
+        cells = {key.strip("*_` ").casefold(): value.strip("*_` ") for key, value in kept.items()}
+        event, status = cells.get("event", ""), cells.get("status", "")
+        if not event or STATED_GAP.match(event) or STATED_GAP.match(status):
             continue
-        for row in _table_rows(section):
-            if _WITHHELD.search(row.get("Status", "")):
-                withheld += 1
-            elif "Event" in row:
-                events.append({key: value for key, value in row.items() if key != "Source"})
-    return tuple(events), withheld
+        if any(_WITHHELD.search(value) for value in kept.values()):
+            withheld += 1
+        elif any(_is_source_bearing(value) for value in kept.values()):
+            excluded += 1
+        else:
+            events.append(kept)
+    return tuple(events), withheld, excluded
 
 
 def extract_reader_projection(
     *,
     module_code: str,
     markdown: str | None = None,
-    sections: Sequence[Mapping[str, Any]] | None = None,
+    sections: Sections | None = None,
 ) -> ReaderProjection:
-    findings = list(_findings(_sections(markdown, sections)))
+    findings = list(_findings(markdown, sections))
     passages: dict[str, list[str]] = {name: [] for name in _READER_HEADINGS.values()}
     excluded = 0
     for section in findings:
-        field = _READER_HEADINGS.get(section["heading"].casefold())
-        if field is None:
+        if (field := _READER_HEADINGS.get(section["heading"].casefold())) is None:
             continue
         for paragraph in _paragraphs(section):
-            if _SOURCE_BEARING.search(paragraph) or _contains_reference(paragraph):
+            if _is_source_bearing(paragraph) or _WITHHELD.search(paragraph):
                 excluded += 1
             else:
                 passages[field].append(paragraph)
-    events, withheld = _reader_events(findings)
+    events, withheld, excluded_events = _reader_events(findings)
     return ReaderProjection(
         module_code=module_code,
         bottom_line="\n\n".join(passages["bottom"]) or None,
@@ -389,5 +423,5 @@ def extract_reader_projection(
         committee_challenge=tuple(passages["committee"]),
         events=events,
         withheld_event_count=withheld,
-        excluded_source_bearing_count=excluded,
+        excluded_source_bearing_count=excluded + excluded_events,
     )
