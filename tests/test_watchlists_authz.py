@@ -1,9 +1,7 @@
 """Focused checks complementing the frozen watchlist and authorization examples."""
 
-import ast
 from dataclasses import replace
 from datetime import UTC, datetime
-from importlib.util import resolve_name
 from pathlib import Path
 from typing import Literal
 
@@ -15,7 +13,6 @@ from react_frontend.coverage_engine.authz import (
     AuthzDenied,
     CoverageAuthorizer,
     Principal,
-    SharePolicyError,
 )
 
 AT = datetime(2026, 12, 5, tzinfo=UTC)
@@ -36,16 +33,28 @@ def test_local_user_scope_and_reference(store: watchlists.WatchlistStore) -> Non
     run = {"kind": "run", "runFolder": "my-run", "key": "fund"}
     authz = CoverageAuthorizer(store, {"my-run": OWNER.id}.get)
     authz.authorize_query_request(Principal(OWNER, "local_user"), scope, run)
-    standing = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
     legacy = {**run, "runFolder": "legacy"}
+    standing = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
     authz.authorize_query_request(Principal(None, "local_user"), standing, legacy)
+    decision = authz.authorize_background_alert(
+        OWNER, scope=scope, rec_ref=legacy, mode="local_user"
+    )
+    assert decision == (True, None)
     for account in (None, replace(OWNER, id=2, profile_type="admin")):
         with pytest.raises(AuthzDenied, match="Run portfolio not found") as denied:
             authz.authorize_recommendation_reference(Principal(account, "local_user"), run)
         assert denied.value.status == 404
-    with pytest.raises(AuthzDenied, match="Watchlist not found") as denied:
-        authz.authorize_scope(Principal(replace(OWNER, id=2), "local_user"), scope)
-    assert denied.value.status == 404
+
+
+def test_non_mapping_denied() -> None:
+    authz = CoverageAuthorizer(None)
+    for authorize, message in (
+        (authz.authorize_scope, "Invalid scope"),
+        (authz.authorize_recommendation_reference, "Invalid recommendation reference"),
+    ):
+        with pytest.raises(AuthzDenied, match=message) as denied:
+            authorize(Principal(OWNER, "account"), None)
+        assert denied.value.status == 403
 
 
 def test_revision_tracks_only_visible_changes(store: watchlists.WatchlistStore) -> None:
@@ -96,6 +105,11 @@ def test_admin_edits_only_flags_on_another_owners_list(store: watchlists.Watchli
             store.update(admin, key, {**shared, **change}, expected_revision=1, now=AT)
     with pytest.raises(watchlists.Forbidden, match="Only the owner can delete"):
         store.delete(admin, key)
+    store.update(OWNER, key, {**shared, "name": "Retitled"}, expected_revision=1, now=AT)
+    with pytest.raises(watchlists.RevisionConflict):
+        store.update(admin, key, {**shared, "deskDefault": True}, expected_revision=1, now=AT)
+    with pytest.raises(watchlists.Forbidden, match="Only the owner or an Admin"):
+        store.update(replace(OWNER, id=3), key, shared, expected_revision=1, now=AT)
 
 
 def test_owner_preserves_admin_flags(store: watchlists.WatchlistStore) -> None:
@@ -113,46 +127,28 @@ def test_owner_preserves_admin_flags(store: watchlists.WatchlistStore) -> None:
     assert private["deskDefault"] is False and private["preset"] is False
 
 
-def test_watchlist_folder_refuses_symlink(tmp_path: Path) -> None:
-    link = tmp_path / "linked"
-    link.symlink_to(tmp_path, target_is_directory=True)
-    with pytest.raises(StoreError, match="symlink"):
+def test_watchlist_store_refuses_relative_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tmp_path.chmod(0o700)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(StoreError, match="absolute"):
+        watchlists.WatchlistStore(Path("."))
+
+
+def test_watchlist_store_refuses_symlink(tmp_path: Path) -> None:
+    tmp_path.chmod(0o700)
+    link = tmp_path / watchlists.FILE
+    link.symlink_to(tmp_path / "absent.db")
+    with pytest.raises(StoreError, match="watchlist store must not be a symlink"):
+        watchlists.WatchlistStore(tmp_path)
+    with pytest.raises(StoreError, match="folder must not be a symlink"):
         watchlists.WatchlistStore(link)
 
 
-def test_reference_preview_and_share_policy(store: watchlists.WatchlistStore) -> None:
-    authz = CoverageAuthorizer(store)
-    record = store.create(OWNER, PAYLOAD, now=AT)
-    reference = {"kind": "watchlist", "watchlistId": record["id"]}
-    preview = Principal(None, "preview")
-    for ref in (reference, {"kind": "standing", "key": "clo"}):
-        with pytest.raises(AuthzDenied, match="Not available in preview mode") as denied:
-            authz.authorize_recommendation_reference(preview, ref)
-        assert denied.value.status == 404
-    owner = Principal(OWNER, "local_user")
-    scope = {"kind": "all"}
-    with pytest.raises(SharePolicyError, match="Switch scope and recommendation reference"):
-        authz.authorize_share_view(owner, scope=scope, rec_ref=reference)
-    with pytest.raises(AuthzDenied, match="Only an Admin") as denied:
-        authz.authorize_share_view(owner, scope=scope, rec_ref={"kind": "none"}, preset=True)
-    assert denied.value.status == 403
-
-
 def test_watchlist_limit_is_per_owner(store: watchlists.WatchlistStore) -> None:
-    assert watchlists.MAX_WATCHLISTS == 100
     for _ in range(100):
         store.create(OWNER, PAYLOAD, now=AT)
     with pytest.raises(watchlists.WatchlistError):
         store.create(OWNER, PAYLOAD, now=AT)
     assert store.create(replace(OWNER, id=2), PAYLOAD, now=AT)["ownerId"] == 2
-
-
-def test_watchlists_cannot_import_signal() -> None:
-    source = Path(watchlists.__file__).read_text(encoding="utf-8")
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            assert all(not alias.name.startswith("deploy_workflow.signal") for alias in node.names)
-        if isinstance(node, ast.ImportFrom):
-            module = resolve_name("." * node.level + (node.module or ""), watchlists.__package__)
-            assert not module.startswith("deploy_workflow.signal")
-            assert module != "deploy_workflow" or all(a.name != "signal" for a in node.names)

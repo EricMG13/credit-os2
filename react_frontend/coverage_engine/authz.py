@@ -78,10 +78,10 @@ class CoverageAuthorizer:
             raise AuthzDenied(404, _WATCHLIST_MISSING) from None
 
     def _authorize_run(self, principal: Principal, run_folder: object) -> None:
-        if not isinstance(run_folder, str) or not run_folder:
-            raise AuthzDenied(404, _RUN_MISSING)
         lookup = self._run_owner_lookup
-        owner_id = lookup(run_folder) if lookup is not None else None
+        if lookup is None or not isinstance(run_folder, str) or not run_folder:
+            raise AuthzDenied(404, _RUN_MISSING)
+        owner_id = lookup(run_folder)
         if owner_id is None and principal.mode == "local_user":
             return
         if owner_id is None or principal.account is None or owner_id != principal.account.id:
@@ -89,6 +89,8 @@ class CoverageAuthorizer:
 
     def _scope_is_private(self, principal: Principal, scope: Mapping[str, object]) -> bool:
         _check_principal(principal)
+        if not isinstance(scope, Mapping):
+            raise AuthzDenied(403, _SCOPE_INVALID)
         kind = scope.get("kind")
         if kind in ("all", "sector"):
             return False
@@ -117,6 +119,8 @@ class CoverageAuthorizer:
 
     def _reference_is_private(self, principal: Principal, rec_ref: Mapping[str, object]) -> bool:
         _check_principal(principal)
+        if not isinstance(rec_ref, Mapping):
+            raise AuthzDenied(403, _REFERENCE_INVALID)
         kind = rec_ref.get("kind")
         if kind == "none":
             return False
@@ -126,9 +130,9 @@ class CoverageAuthorizer:
             raise AuthzDenied(404, _PREVIEW)
         if kind == "watchlist":
             return self._watchlist_is_private(principal, rec_ref.get("watchlistId"))
+        _require_portfolio_key(rec_ref.get("key"), _REFERENCE_INVALID)
         if kind == "run":
             self._authorize_run(principal, rec_ref.get("runFolder"))
-        _require_portfolio_key(rec_ref.get("key"), _REFERENCE_INVALID)
         return kind == "run"
 
     def authorize_query_request(
@@ -158,10 +162,15 @@ class CoverageAuthorizer:
             raise AuthzDenied(403, "Only an Admin can set desk default or preset.")
 
     def authorize_background_alert(
-        self, owner: Account, *, scope: Mapping[str, object], rec_ref: Mapping[str, object]
+        self,
+        owner: Account,
+        *,
+        scope: Mapping[str, object],
+        rec_ref: Mapping[str, object],
+        mode: Literal["account", "local_user"] = "account",
     ) -> tuple[bool, str | None]:
         try:
-            self.authorize_query_request(Principal(owner, "account"), scope, rec_ref)
+            self.authorize_query_request(Principal(owner, mode), scope, rec_ref)
         except AuthzDenied:
             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
         return True, None

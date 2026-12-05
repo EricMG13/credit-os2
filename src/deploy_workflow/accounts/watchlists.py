@@ -127,14 +127,11 @@ def _visible(db: sqlite3.Connection, account: Account, watchlist_id: str) -> sql
 
 
 def _update_values(account: Account, payload: Mapping[str, Any], row: sqlite3.Row) -> _Values:
-    foreign = row["owner"] != account.id
     admin = account.profile_type == "admin"
-    if foreign and not admin:
-        raise Forbidden("Only the owner or an Admin can change a shared watchlist.")
     previous = bool(row["desk_default"]), bool(row["preset"])
     values = _validate(payload, (False, False) if admin else previous)
     content = values.name, values.kind, values.items_json, values.shared
-    if foreign and content != (row["name"], row["kind"], row["items"], True):
+    if row["owner"] != account.id and content != (row["name"], row["kind"], row["items"], True):
         raise Forbidden(
             "Admin can only change desk default or preset on another user's shared watchlist."
         )
@@ -151,12 +148,15 @@ def _check_active(account: Account) -> None:
 
 
 def _check_folder(folder: Path) -> None:
+    if not folder.is_absolute():
+        raise store.StoreError(store.RELATIVE_FOLDER)
     if folder.is_symlink():
         raise store.StoreError("The account store's folder must not be a symlink.")
     if store._IS_WINDOWS:
         store._check_windows_folder(folder)
     else:
         store._check_private(folder, "the account store's folder")
+        store._check_no_acl(folder, "the account store's folder")
 
 
 def _revision(rows: Iterable[sqlite3.Row]) -> str:
@@ -169,18 +169,20 @@ class WatchlistStore:
 
     def __init__(self, folder: Path) -> None:
         self._path = folder / FILE
-        _check_folder(folder)
-        if not store._IS_WINDOWS:
-            store._create_file(self._path)
-        with self._db() as db:
+        with self._db(create=True) as db:
             store._enable_wal(db)
             db.executescript(_SCHEMA)
 
     @contextmanager
-    def _db(self) -> Iterator[sqlite3.Connection]:
+    def _db(self, *, create: bool = False) -> Iterator[sqlite3.Connection]:
         _check_folder(self._path.parent)
+        if self._path.is_symlink():
+            raise store.StoreError("The watchlist store must not be a symlink.")
         if not store._IS_WINDOWS:
+            if create:
+                store._create_file(self._path)
             store._check_private(self._path, "the watchlist store")
+            store._check_no_acl(self._path, "the watchlist store")
         with closing(sqlite3.connect(self._path, timeout=30)) as db:
             db.row_factory = sqlite3.Row
             yield db
@@ -197,7 +199,6 @@ class WatchlistStore:
     def snapshot_for(self, account: Account) -> tuple[str, list[dict[str, Any]]]:
         _check_active(account)
         with self._db() as db:
-            db.execute("BEGIN")
             rows = db.execute(
                 "SELECT * FROM watchlists WHERE owner = ? OR shared = 1 ORDER BY id", (account.id,)
             ).fetchall()
@@ -228,7 +229,7 @@ class WatchlistStore:
             if not values.shared:
                 raise WatchlistError("Desk defaults and presets must be shared.")
         watchlist_id = uuid.uuid4().hex
-        stamp = now.isoformat()
+        stamp = store.utc_text(now)
         with self._write() as db:
             count = db.execute(
                 "SELECT COUNT(*) FROM watchlists WHERE owner = ?", (account.id,)
@@ -254,16 +255,18 @@ class WatchlistStore:
         _check_active(account)
         with self._write() as db:
             row = _visible(db, account, watchlist_id)
-            values = _update_values(account, payload, row)
+            if row["owner"] != account.id and account.profile_type != "admin":
+                raise Forbidden("Only the owner or an Admin can change a shared watchlist.")
             if type(expected_revision) is not int:
                 raise WatchlistError("Expected revision must be an integer.")
-            if not 1 <= expected_revision < 2**63:
+            if not 1 <= expected_revision < 2**63 or row["revision"] != expected_revision:
                 raise RevisionConflict("Watchlist revision has changed.")
+            values = _update_values(account, payload, row)
             result = db.execute(
                 "UPDATE watchlists SET name = ?, kind = ?, items = ?, shared = ?, desk_default = ?,"
                 " preset = ?, revision = revision + 1, updated_at = ?"
                 " WHERE id = ? AND revision = ?",
-                (*values, now.isoformat(), watchlist_id, expected_revision),
+                (*values, store.utc_text(now), watchlist_id, expected_revision),
             )
             if result.rowcount == 0:
                 raise RevisionConflict("Watchlist revision has changed.")
