@@ -1,5 +1,3 @@
-"""Daily RV observations stored alongside the desk's active generation."""
-
 import json
 import sqlite3
 from collections import Counter, defaultdict
@@ -16,18 +14,18 @@ from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import RvBookRead, RvValue
 
 HISTORY_TABLES = (
-    """CREATE TABLE IF NOT EXISTS rv_history_meta (
-        id INTEGER PRIMARY KEY CHECK (id = 1), retain_history INTEGER NOT NULL DEFAULT 0,
-        market_history_revision INTEGER NOT NULL DEFAULT 0, last_purged_at TEXT,
-        audit_log_json TEXT NOT NULL DEFAULT '[]')""",
-    """CREATE TABLE IF NOT EXISTS rv_snapshots (
-        workbook_as_of_date TEXT PRIMARY KEY, date_source TEXT NOT NULL,
-        content_sha256 TEXT NOT NULL, read_at TEXT NOT NULL, schema_version TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS rv_history_meta (id INTEGER PRIMARY KEY CHECK (id = 1),
+        retain_history INTEGER NOT NULL DEFAULT 0, market_history_revision INTEGER NOT NULL
+        DEFAULT 0, last_purged_at TEXT, audit_log_json TEXT NOT NULL DEFAULT '[]')""",
+    """CREATE TABLE IF NOT EXISTS rv_snapshots (workbook_as_of_date TEXT PRIMARY KEY,
+        date_source TEXT NOT NULL, content_sha256 TEXT NOT NULL, read_at TEXT NOT NULL,
+        schema_version TEXT NOT NULL)""",
     """CREATE TABLE IF NOT EXISTS rv_history_instruments (
         workbook_as_of_date TEXT NOT NULL, tranche_key TEXT NOT NULL, identity_kind TEXT NOT NULL,
         borrower_name TEXT, company TEXT, currency TEXT, composite_rating TEXT,
         composite_rank INTEGER, metrics_json TEXT NOT NULL, tranche_sig TEXT NOT NULL,
-        quote_date TEXT NOT NULL, PRIMARY KEY (workbook_as_of_date, tranche_key))""",
+        quote_date TEXT NOT NULL, seniority_rank INTEGER NOT NULL DEFAULT 99,
+        PRIMARY KEY (workbook_as_of_date, tranche_key))""",
     """CREATE TABLE IF NOT EXISTS rv_history_indices (
         workbook_as_of_date TEXT NOT NULL, series_key TEXT NOT NULL, index_name TEXT NOT NULL,
         index_id TEXT, currency TEXT, conflict_reason TEXT, metrics_json TEXT NOT NULL,
@@ -35,18 +33,19 @@ HISTORY_TABLES = (
 )
 _STATUS_KEYS = ("retain", "revision", "snapshot_count", "earliest_date", "latest_date")
 EMPTY_STATUS = dict(zip(_STATUS_KEYS, (False, 0, 0, None, None), strict=True))
-_RATINGS = {
-    symbol.upper(): rank for scale in COMBINED_SCALE.values() for symbol, rank in scale.items()
-}
+_RATINGS = {s.upper(): rank for scale in COMBINED_SCALE.values() for s, rank in scale.items()}
 _RATINGS["SD/RD"] = 22
 _LABELS = {rank: label for label, rank in COMBINED_SCALE["Moody's"].items()}
 _LABELS.update({22: "SD/RD", 23: "D"})
-_INSTRUMENT_METRICS = ("Mid 3Y DM", "Mid YTM", "OAS", "Z-Spread", "Bid", "Ask", "Mid")
+_INSTRUMENT_METRICS = (*rv_book.PRICING_HEADERS, "Mid")
 _GAP = "No stored RV snapshot in window"
 _LOOKAHEAD = "Quote date after cutoff"
 _UNREADABLE = "Unreadable quote date"
 _READ_TIME = "Workbook date not stated — read-time fallback ineligible for point-in-time cutoff"
 _INDEX_CONFLICT = "Ambiguous index identity — supply unique Index ID"
+type _Observation = tuple[tuple[str | int | None, ...], str | None, tuple[int, ...]]
+type _Days = tuple[date, date, date]
+type _Row = sqlite3.Row
 
 
 class DeltaResult(NamedTuple):
@@ -94,9 +93,8 @@ class RatingTransitionsResult(NamedTuple):
 
 
 def ensure_history_schema(db: sqlite3.Connection) -> None:
-    for statement in HISTORY_TABLES:
+    for statement in (*HISTORY_TABLES, "INSERT OR IGNORE INTO rv_history_meta (id) VALUES (1)"):
         db.execute(statement)
-    db.execute("INSERT OR IGNORE INTO rv_history_meta (id) VALUES (1)")
 
 
 def _text(row: Mapping[str, RvValue], key: str) -> str:
@@ -130,50 +128,49 @@ def _rating(row: Mapping[str, RvValue]) -> tuple[str | None, int | None]:
     return _LABELS.get(rank) if rank is not None else None, rank
 
 
-def _instruments(book: RvBookRead) -> list[tuple[str | int | None, ...]]:
+def _instruments(book: RvBookRead) -> list[_Observation]:
+    from .coverage_market import seniority_rank
+
     rows = ((row, tab.kept) for tab in book.tabs for row in tab.rows)
     identities = rv_book.assign_tranche_identities(book.rows())
-    observations: dict[str, set[tuple[str | int | None, ...]]] = defaultdict(set)
+    observations: dict[str, set[_Observation]] = defaultdict(set)
     for (row, kept), identity in zip(rows, identities, strict=True):
         kind = identity.kind
         if kept or kind not in (rv_book.IDENTITY_FIGI, rv_book.IDENTITY_BLOOMBERG_ID):
             continue
         values = row.values
-        prefix = "figi" if kind == rv_book.IDENTITY_FIGI else "bbg"
-        key = f"{prefix}:{identity.key}"
+        key = f"{'figi' if kind == rv_book.IDENTITY_FIGI else 'bbg'}:{identity.key}"
         names = tuple(_text(values, col) or None for col in ("Borrower Name", "Company"))
         ccy = _text(values, "Currency").upper() or None
-        terms = (*names, ccy, *_rating(values), _metrics(values, _INSTRUMENT_METRICS))
-        signature = json.dumps(rv_book._signature(row))
-        observations[key].add((key, kind, *terms, signature, _quote(values)))
-    return [next(iter(observations[k])) for k in sorted(observations) if len(observations[k]) == 1]
+        terms = (*_rating(values), _metrics(values, _INSTRUMENT_METRICS))
+        fields = (key, kind, *names, ccy, *terms, json.dumps(rv_book._signature(row)))
+        observations[key].add((fields, _quote(values), (seniority_rank(_text(values, "Ranking")),)))
+    return [next(iter(group)) for _, group in sorted(observations.items()) if len(group) == 1]
 
 
 def _pair(name: str, currency: str) -> str:
     return f"pair:{folded(name)}|{currency}"
 
 
-def _indices(book: RvBookRead) -> list[tuple[str | int | None, ...]]:
+def _indices(book: RvBookRead) -> list[_Observation]:
     blocks = (b for t in book.tabs if not t.kept for b in t.index_statistics)
     rows = []
     for row in (r for b in blocks for r in b.rows):
         name, identifier, ccy = (_text(row, col) for col in ("Index", "Index ID", "Currency"))
         rows.append((name, identifier, ccy.upper(), row))
-    ids = Counter(i for _, i, _, _ in rows if i)
-    pairs = Counter(_pair(n, c) for n, _, c, _ in rows)
-    result: list[tuple[str | int | None, ...]] = []
+    counts = Counter(_pair(name, ccy) for name, _, ccy, _ in rows)
+    counts.update(f"id:{identifier}" for _, identifier, _, _ in rows if identifier)
+    result: list[_Observation] = []
     for pos, (name, identifier, ccy, row) in enumerate(rows):
-        pair = _pair(name, ccy)
-        unique = ids[identifier] == 1 if identifier else bool(name and ccy and pairs[pair] == 1)
-        identity = f"id:{identifier}" if identifier else pair
-        key, reason = (identity, None) if unique else (f"index_id_conflict:{pos}", _INDEX_CONFLICT)
-        metrics = _metrics(row, rv_book.INDEX_METRIC_HEADERS)
-        result.append((key, name, identifier or None, ccy or None, reason, metrics, _quote(row)))
+        key = f"id:{identifier}" if identifier else _pair(name, ccy)
+        unique = counts[key] == 1 and (identifier or (name and ccy))
+        key, reason = (key, None) if unique else (f"index_id_conflict:{pos}", _INDEX_CONFLICT)
+        fields = (key, name, identifier or None, ccy or None, reason)
+        result.append(((*fields, _metrics(row, rv_book.INDEX_METRIC_HEADERS)), _quote(row), ()))
     return result
 
 
 def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
-    """Write observations inside the active-generation transaction."""
     day = (book.workbook_as_of_date or book.read_at.astimezone(UTC).date()).isoformat()
     stated = book.date_source in (rv_book.DATE_SOURCE_HEADER, "workbook_cell")
     source = "workbook_cell" if book.workbook_as_of_date and stated else "read_time"
@@ -187,56 +184,50 @@ def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
         ON CONFLICT (workbook_as_of_date) DO UPDATE SET date_source = excluded.date_source,
         content_sha256 = excluded.content_sha256, read_at = excluded.read_at,
         schema_version = excluded.schema_version WHERE content_sha256 != excluded.content_sha256
-        AND NOT EXISTS (
-            SELECT 1 FROM rv_snapshots WHERE workbook_as_of_date > excluded.workbook_as_of_date)""",
-        (day, source, digest, book.read_at.isoformat(), book.schema_version, source, digest),
+        AND NOT (rv_snapshots.date_source = 'workbook_cell' AND excluded.date_source = 'read_time')
+        AND NOT EXISTS (SELECT 1 FROM rv_snapshots WHERE workbook_as_of_date > ?)""",
+        (day, source, digest, book.read_at.isoformat(), book.schema_version, source, digest, day),
     ).rowcount
     if not changed:
         return False
     for table, rows in zip(("rv_history_instruments", "rv_history_indices"), payload, strict=True):
         db.execute(f"DELETE FROM {table} WHERE workbook_as_of_date = ?", (day,))
         if rows:
-            placeholders = ", ".join("?" for _ in range(1 + len(rows[0])))
-            operands = ((day, *r[:-1], day if r[-1] is None else r[-1]) for r in rows)
+            operands = [(day, *head, day if q is None else q, *tail) for head, q, tail in rows]
+            placeholders = ", ".join("?" for _ in operands[0])
             db.executemany(f"INSERT INTO {table} VALUES ({placeholders})", operands)
     return True
 
 
-def _observations(
-    db: sqlite3.Connection, latest: date, start: date, end: date, key: str | None = None
-) -> list[sqlite3.Row]:
-    indexes = bool(key and key.startswith(("id:", "pair:")))
-    table, identity = ("indices", "series_key") if indexes else ("instruments", "tranche_key")
-    cursor = db.cursor()
-    cursor.row_factory = sqlite3.Row
-    return cursor.execute(
-        f"""SELECT i.*, s.date_source FROM rv_history_{table} i JOIN rv_snapshots s
-        USING (workbook_as_of_date)
+def _observations(db: sqlite3.Connection, days: _Days, key: str | None = None) -> list[_Row]:
+    table, match = "instruments", "tranche_key = ?"
+    if key and key.startswith(("id:", "pair:")):
+        table, match = "indices", "series_key = ? OR conflict_reason IS NOT NULL"
+    cursor = db.execute(
+        f"""SELECT i.*, s.date_source FROM rv_history_{table} i
+        JOIN rv_snapshots s USING (workbook_as_of_date)
         WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ? AND ?)
-        AND (? IS NULL OR {identity} = ?) ORDER BY workbook_as_of_date DESC""",
-        (latest.isoformat(), start.isoformat(), end.isoformat(), key, key),
-    ).fetchall()
+        AND (? IS NULL OR {match}) ORDER BY workbook_as_of_date DESC""",
+        (*(day.isoformat() for day in days), key, key),
+    )
+    cursor.row_factory = sqlite3.Row
+    return cursor.fetchall()
 
 
-def _prior(
-    rows: list[sqlite3.Row], start: str, end: str, as_of: bool = False
-) -> tuple[sqlite3.Row | None, str]:
+def _prior(rows: list[_Row], start: str, end: str, as_of: bool = False) -> tuple[_Row | None, str]:
     window = [r for r in rows if start <= r["workbook_as_of_date"] <= end]
     dated = [r for r in window if not as_of or r["date_source"] != "read_time"]
-    for row in dated:
-        if start <= row["quote_date"] <= end:
-            return row, ""
+    if row := next((r for r in dated if start <= r["quote_date"] <= end), None):
+        return row, ""
     quotes = {r["quote_date"] for r in dated}
     if any(q > end for q in quotes):
         return None, _LOOKAHEAD
-    if "" in quotes:
-        return None, _UNREADABLE
-    return None, _READ_TIME if window and not dated else _GAP
+    gap = _READ_TIME if window and not dated else _GAP
+    return None, _UNREADABLE if "" in quotes else gap
 
 
 def _measure(metrics: str, key: str) -> Decimal | None:
-    value = json.loads(metrics).get(key)
-    return Decimal(value) if value is not None else None
+    return Decimal(value) if (value := json.loads(metrics).get(key)) is not None else None
 
 
 class _DeltaTiming(TypedDict):
@@ -255,16 +246,27 @@ def stored_delta(
 ) -> DeltaResult:
     width = timedelta(days=timing["window_days"])
     day, start = latest_date.isoformat(), target_date - width
-    rows = _observations(db, latest_date, start, target_date, tranche_key)
+    rows = _observations(db, (latest_date, start, target_date), tranche_key)
+    conflict = False
+    if tranche_key.startswith(("id:", "pair:")):
+        conflict = any(
+            (r["index_id"] is not None and tranche_key == f"id:{r['index_id']}")
+            or tranche_key == _pair(r["index_name"], r["currency"] or "")
+            for r in rows
+            if r["conflict_reason"] is not None
+        )
+        rows = [r for r in rows if r["conflict_reason"] is None]
     current = [r for r in rows if r["workbook_as_of_date"] == day]
     as_of = timing.get("purpose") == "run_as_of"
     latest, latest_gap = _prior(current, (latest_date - width).isoformat(), day, as_of)
     prior, gap = _prior(rows, start.isoformat(), target_date.isoformat(), as_of)
     if latest is None:
-        return DeltaResult(gap_reason=latest_gap if current else gap or _GAP)
+        reason = gap if as_of and not current and gap == _LOOKAHEAD else latest_gap
+        return DeltaResult(gap_reason=_INDEX_CONFLICT if conflict else reason)
     a, ccy = _measure(latest["metrics_json"], measure), latest["currency"]
     if prior is None:
-        return DeltaResult(latest_date=latest_date, currency=ccy, latest_value=a, gap_reason=gap)
+        gap = _INDEX_CONFLICT if conflict else gap
+        return DeltaResult(latest_date=latest_date, latest_value=a, currency=ccy, gap_reason=gap)
     b = _measure(prior["metrics_json"], measure)
     prior_day = date.fromisoformat(prior["workbook_as_of_date"])
     inferred = "read_time" in (latest["date_source"], prior["date_source"])
@@ -281,45 +283,43 @@ def stored_delta(
         high = max(a.adjusted(), b.adjusted())
         low = min(int(a.as_tuple().exponent), int(b.as_tuple().exponent))
         value = Context(prec=high - low + 2).subtract(a, b)
-    notes = (badge, gap or None, same_day if inferred else None)
-    return DeltaResult(value, latest_date, prior_day, a, b, ccy, *notes)
+    note = same_day if inferred else None
+    return DeltaResult(value, latest_date, prior_day, a, b, ccy, badge, gap or None, note)
 
 
 def index_series(db: sqlite3.Connection, *, measure: str) -> IndexHistoryResult:
     series: dict[str, list[IndexPoint]] = defaultdict(list)
-    conflicts, withheld_pairs, withheld_ids = [], set(), set()
+    conflicts, withheld = [], set()
     sql = """SELECT i.*, s.date_source FROM rv_history_indices i JOIN rv_snapshots s
         USING (workbook_as_of_date) ORDER BY workbook_as_of_date, series_key"""
     for day, key, name, identifier, ccy, reason, metrics, quote, source in db.execute(sql):
-        as_of = date.fromisoformat(day)
         if reason:
-            conflicts.append(IndexConflict(as_of, name, ccy, reason))
-            if identifier:
-                withheld_ids.add(f"id:{identifier}")
-            else:
-                withheld_pairs.add(_pair(name, ccy or ""))
+            conflicts.append(IndexConflict(date.fromisoformat(day), name, ccy, reason))
+            withheld.add(f"id:{identifier}" if identifier else _pair(name, ccy or ""))
         elif quote and quote <= day and (value := _measure(metrics, measure)) is not None:
-            series[key].append(IndexPoint(as_of, value, source, ccy))
-    withheld = withheld_pairs | withheld_ids
+            series[key].append(IndexPoint(date.fromisoformat(day), value, source, ccy))
     clean = {k: tuple(v) for k, v in series.items() if k not in withheld}
     return IndexHistoryResult(clean, tuple(conflicts))
 
 
-def _issuer_ranks(
-    rows: list[sqlite3.Row], start: date, end: date
-) -> tuple[dict[str, int], str | None]:
+def _issuer_ranks(rows: list[_Row], start: date, end: date) -> tuple[dict[str, int], str | None]:
     first, last = start.isoformat(), end.isoformat()
     selected, gap = _prior(rows, first, last)
     if selected is None:
         return {}, gap
+    ranks: dict[str, list[tuple[int, int]]] = defaultdict(list)
     day = selected["workbook_as_of_date"]
-    ranks: dict[str, set[int]] = defaultdict(set)
     for row in rows:
         if row["workbook_as_of_date"] == day and first <= row["quote_date"] <= last:
             issuer = folded(row["borrower_name"] or "") or folded(row["company"] or "")
             if issuer and row["composite_rank"] is not None:
-                ranks[issuer].add(row["composite_rank"])
-    return {k: next(iter(v)) for k, v in ranks.items() if len(v) == 1}, None
+                ranks[issuer].append((row["seniority_rank"], row["composite_rank"]))
+    result = {}
+    for issuer, pairs in ranks.items():
+        best, _ = min(pairs)
+        if len(top_ranks := {rank for seniority, rank in pairs if seniority == best}) == 1:
+            result[issuer] = next(iter(top_ranks))
+    return result, None
 
 
 def rating_transitions(
@@ -327,7 +327,7 @@ def rating_transitions(
 ) -> RatingTransitionsResult:
     width = timedelta(days=window_days)
     start = target_date - width
-    rows = _observations(db, latest_date, start, target_date)
+    rows = _observations(db, (latest_date, start, target_date))
     current = [row for row in rows if row["workbook_as_of_date"] == latest_date.isoformat()]
     latest, latest_gap = _issuer_ranks(current, latest_date - width, latest_date)
     prior, prior_gap = _issuer_ranks(rows, start, target_date)
@@ -351,8 +351,8 @@ def history_status(db: sqlite3.Connection) -> dict[str, Any]:
         MIN(workbook_as_of_date), MAX(workbook_as_of_date)
         FROM rv_history_meta LEFT JOIN rv_snapshots ON TRUE WHERE id = 1 GROUP BY id"""
     ).fetchone()
-    meta = require_meta(row)
-    return dict(zip(_STATUS_KEYS, (bool(meta[0]), *meta[1:]), strict=True))
+    retain, *status = require_meta(row)
+    return dict(zip(_STATUS_KEYS, (bool(retain), *status), strict=True))
 
 
 def purge_history_rows(db: sqlite3.Connection, at: datetime) -> int:
@@ -361,8 +361,7 @@ def purge_history_rows(db: sqlite3.Connection, at: datetime) -> int:
     row = db.execute(
         """UPDATE rv_history_meta SET market_history_revision = market_history_revision + 1,
         last_purged_at = ?, audit_log_json = json_insert(audit_log_json, '$[#]',
-            json_object('action', 'purge_history', 'at', ?,
-                        'revision', market_history_revision + 1))
+          json_object('action', 'purge_history', 'at', ?, 'revision', market_history_revision + 1))
         WHERE id = 1 RETURNING market_history_revision""",
         (at.isoformat(), at.isoformat()),
     ).fetchone()

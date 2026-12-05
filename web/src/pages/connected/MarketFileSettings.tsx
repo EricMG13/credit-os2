@@ -955,7 +955,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), [confirm]);
   const { retain, snapshot_count: count, earliest_date, latest_date } = status.rv_history ?? {};
-  const dates = [...new Set([earliest_date, latest_date])].join(" to ");
+  const dates = [...new Set([earliest_date, latest_date].filter(Boolean))].join(" to ");
   const policy = { action: "retain_history", enabled: !retain };
   const toggle = () => void run(policy.action, postJson(policy), "RV history policy saved.");
   const purge = () => {
@@ -988,7 +988,7 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
               Purge retained daily RV snapshots? The active current RV Book stays intact.
             </p>
             <div className="flex justify-end gap-2">
-              <Button ref={cancel} color="secondary" onPress={dismiss}>
+              <Button ref={cancel} size="sm" color="secondary" onPress={dismiss}>
                 Cancel
               </Button>
               <Button size="sm" color="primary-destructive" onPress={purge}>
