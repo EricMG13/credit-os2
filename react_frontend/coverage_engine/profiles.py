@@ -11,7 +11,6 @@ from itertools import chain
 from typing import Any, Literal, TypedDict, Unpack
 
 from deploy_workflow import cp2_scorecard, recommendation
-from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.credit_os.handoff_fields import STATED_GAP
 from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.drawn_names import Names
@@ -34,9 +33,9 @@ _SOURCE_BEARING = re.compile(
     r"|T(?:\d+[A-Z]*|[A-Z]{1,2})\.\d+|sha256|[0-9a-f]{32,})\b|\([A-Z]\d{2,3}\)",
     re.IGNORECASE,
 )
-_WITHHELD = re.compile(
-    r"\b(?:withheld|excluded|not disclosed|not assessable(?=:))\b", re.IGNORECASE
-)
+_WITHHELD = re.compile(r"(?i)\b(?:withheld|excluded|not disclosed|not assessable(?=:))\b")
+_EVENT_GAP = re.compile(r"(?i)\b(?:withheld|not assessable(?=:))\b|^(?:excluded|not disclosed)\b")
+_CLEARANCE = re.compile(r"(?im)^(?:clearance decision|status):[ \t]*([^\s.–—][^.\n–—]*)")
 _LIST_MARKER = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _BASIS = re.compile(r"^[*_`]*Basis[*_`]*:", re.IGNORECASE)
 _TICKER = re.compile(
@@ -54,7 +53,7 @@ class ScorecardProfile:
     bases: dict[str, str]
     gaps: tuple[str, ...]
     assessments: dict[str, str]
-    scorecard: Scorecard | None
+    scorecard: cp2_scorecard.Scorecard | None
 
 
 @dataclass(frozen=True)
@@ -152,7 +151,7 @@ def _proposal_fields(name: str | None = None) -> dict[str, Any]:
 
 def evaluate_portfolio_recommendation(
     *,
-    scorecard: Scorecard | None,
+    scorecard: cp2_scorecard.Scorecard | None,
     instruments: Sequence[recommendation.Instrument],
     portfolio: Portfolio | None,
     issuer: recommendation.Issuer | None = None,
@@ -195,7 +194,7 @@ def evaluate_portfolio_recommendation(
 
 def evaluate_instrument_proposal(
     *,
-    scorecard: Scorecard | None,
+    scorecard: cp2_scorecard.Scorecard | None,
     instrument: recommendation.Instrument,
     index_portfolio: Portfolio | None,
 ) -> dict[str, Any]:
@@ -234,14 +233,20 @@ def _table_rows(section: Mapping[str, Any]) -> Iterator[dict[str, str]]:
 def extract_clearance(
     *, markdown: str | None = None, sections: Sections | None = None
 ) -> str | None:
+    decision = None
     for section in _findings(markdown, sections):
-        heading = section["heading"].casefold().removeprefix("t5b.8 - ")
-        if heading in ("clearance verdict", "clearance decision", "integrity verdict"):
-            for row in _table_rows(section):
-                cells = {key.strip("*_` ").casefold(): value for key, value in row.items()}
-                if cells.get("item", "").strip("*_` ").casefold() == "status" and "value" in cells:
-                    return cells["value"].strip("*_` ")
-    return None
+        heading = re.sub(r"^t5b\.8(?:\s*[-–—:]\s*|\s+)", "", section["heading"].casefold())
+        if heading not in ("clearance verdict", "clearance decision", "integrity verdict"):
+            continue
+        for row in _table_rows(section):
+            cells = {key.strip("*_` ").casefold(): value for key, value in row.items()}
+            if cells.get("item", "").strip("*_` ").casefold() == "status" and "value" in cells:
+                return cells["value"].strip("*_` ")
+        if heading == "clearance decision" and decision is None:
+            prose = "\n".join(_paragraphs(section)).replace("**", "")
+            match = _CLEARANCE.search(prose)
+            decision = match[1].strip() if match else None
+    return decision
 
 
 def _paragraphs(section: Mapping[str, Any], *, include_lead: bool = False) -> Iterator[str]:
@@ -306,7 +311,8 @@ def weighted_rating_average(
     samples = [
         (Fraction(weight), rank)
         for weight, rank in items
-        if type(rank) is int and rank in _RATING_LABELS and number_in_bounds(weight) and weight > 0
+        if type(rank) is int and rank in _RATING_LABELS
+        if isinstance(weight, Decimal) and number_in_bounds(weight) and weight > 0
     ]
     if len(samples) < max(1, min_count):
         return None, "NR"
@@ -322,27 +328,25 @@ def is_rating_at_or_below_b2(rank: int | None) -> bool:
 
 
 def drawn_display_names(raw_names: Sequence[str]) -> dict[str, str]:
-    names = Names({"coverage": raw_names})
-    drawn: dict[str, str] = {}
+    names = Names({"coverage": [raw.strip() for raw in raw_names]})
+    identities = {raw: names.draw(raw.strip()).replace("**", "") for raw in raw_names}
     assigned: dict[str, str] = {}
-    occupied: set[str] = set()
-    written = {raw.replace("**", "") for raw in raw_names}
-    for raw in raw_names:
-        identity = names.draw(raw, "coverage").replace("**", "")
-        if identity in assigned:
-            drawn[raw] = assigned[identity]
-            continue
-        # Passing the code-free spelling drops Names' numbering for the combined pass.
-        base = names.draw(raw, "coverage", written=identity).replace("**", "")
-        if match := _TICKER.fullmatch(base):
-            base = match[1]
-        name, number = base, 1
-        while name in occupied or (number > 1 and name in written):
-            number += 1
-            name = f"{base} · {number}"
-        drawn[raw] = assigned[identity] = name
-        occupied.add(name)
-    return drawn
+    # A written spelling belongs to its original name even when that name appears later.
+    taken = {raw.strip().replace("**", "") for raw in raw_names}
+    for raw, identity in identities.items():
+        if identity not in assigned:
+            # Passing the code-free spelling drops Names' numbering for the combined pass.
+            base = names.draw(raw.strip(), written=identity).replace("**", "")
+            if match := _TICKER.fullmatch(base):
+                base = match[1]
+            name, number = base, 1
+            spelling = raw.strip().replace("**", "")
+            while name in taken and name != spelling:
+                number += 1
+                name = f"{base} · {number}"
+            assigned[identity] = name
+            taken.add(name)
+    return {raw: assigned[identity] for raw, identity in identities.items()}
 
 
 def classify_run_state(record: Mapping[str, Any], *, preview: bool = False) -> RunEligibility:
@@ -376,18 +380,14 @@ def _is_source_bearing(text: str) -> bool:
 def _reader_events(findings: Sections) -> tuple[tuple[dict[str, str], ...], int, int]:
     events: list[dict[str, str]] = []
     withheld = excluded = 0
-    sections = (
-        section for section in findings if section["heading"].casefold().startswith("events:")
-    )
+    sections = (s for s in findings if s["heading"].casefold().startswith("events:"))
     for row in chain.from_iterable(map(_table_rows, sections)):
-        kept = {
-            key: value for key, value in row.items() if key.strip("*_` ").casefold() != "source"
-        }
+        kept = {k: v for k, v in row.items() if k.strip("*_` ").casefold() != "source"}
         cells = {key.strip("*_` ").casefold(): value.strip("*_` ") for key, value in kept.items()}
         event, status = cells.get("event", ""), cells.get("status", "")
         if not event or STATED_GAP.match(event) or STATED_GAP.match(status):
             continue
-        if any(_WITHHELD.search(value) for value in kept.values()):
+        if _WITHHELD.search(status) or any(map(_EVENT_GAP.search, cells.values())):
             withheld += 1
         elif any(_is_source_bearing(value) for value in kept.values()):
             excluded += 1
@@ -409,7 +409,7 @@ def extract_reader_projection(
         if (field := _READER_HEADINGS.get(section["heading"].casefold())) is None:
             continue
         for paragraph in _paragraphs(section):
-            if _is_source_bearing(paragraph) or _WITHHELD.search(paragraph):
+            if _is_source_bearing(paragraph):
                 excluded += 1
             else:
                 passages[field].append(paragraph)
