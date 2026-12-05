@@ -1,0 +1,558 @@
+"""Deterministic 11-hostname vendor email parsers and 27-category LFI lookup."""
+
+from __future__ import annotations
+
+import base64
+import calendar
+import email.policy
+import hashlib
+import json
+import re
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from email.parser import BytesHeaderParser
+from email.utils import getaddresses
+from types import MappingProxyType
+
+from . import sanitize
+
+
+def _kv(raw: str) -> Mapping[str, str]:
+    return MappingProxyType({k: v for p in raw.split() for k, v in [p.split("=")]})
+
+
+def _lfi_map(raw: str) -> Mapping[str, tuple[tuple[str, ...], str]]:
+    r = (x.split(":") for x in raw.split("|"))
+    return MappingProxyType({c: (tuple(MARKETS[int(i)] for i in m.split(",")), e) for c, m, e in r})
+
+
+def _sp(raw: str) -> tuple[str, ...]:
+    return tuple(raw.split("|"))
+
+
+VENDOR_FAMILY_BY_DOMAIN = _kv(
+    "creditsightsmail.com=creditsights spglobal.com=sp_global moodys.com=moodys rbccm.com=rbc "
+    "fitchsolutions.com=fitch fitchratings.com=fitch bloomberg.net=bloomberg ubs.com=ubs "
+    "morganstanley.com=morgan_stanley bnpparibas.com=bnp_paribas mail.marquee.gs.com=goldman_sachs"
+)
+MARKETS = _sp(
+    "Leveraged Loans|High Yield Bonds|Investment Grade|CLOs|"
+    "Private Credit|Rates & Macro|Primary Issuance|Distressed & LME"
+)
+_LL, _HY, _IG, _CLO, _PC, _RM, _PI, _DL = MARKETS
+LFI_CATEGORY_MAP = _lfi_map(
+    "New Issue:6,0:primary_issuance|Priced:6,0:primary_issuance|Repricing:6,0:primary_issuance|"
+    "Secondary:0:commentary|Free To Trade:0,6:primary_issuance|Ratings:0,1:rating_action|"
+    "Pipeline:6,0:primary_issuance|M&A:0,1:m_and_a|Special Situations:7:default_lme|"
+    "Earnings:0:earnings|Earnings Call:0:earnings|Market Commentary:0:commentary|"
+    "Insight:0:commentary|Funds:0:commentary|People:0:commentary|Company News:0:commentary|"
+    "CLO:3,6:primary_issuance|CLO Weekly:3:commentary|LL Data Snapshot:0:commentary|Preview:6,0:"
+    "primary_issuance|HY Data Snapshot:1:commentary|HY/LL Week Ahead:1,0:commentary|SS Weekly:7:"
+    "default_lme|SS Week Ahead:7:default_lme|Private Credit Weekly:4:commentary|Daily Insights:0:"
+    "commentary|Bankruptcy:7:default_lme"
+)
+_LFI_LO = {k.lower(): k for k in LFI_CATEGORY_MAP}
+_LFI_ALT = "|".join(re.escape(k) for k in sorted(LFI_CATEGORY_MAP, key=len, reverse=True))
+_rc = re.compile
+_WS_RE, _NL_RE, _BL_RE = _rc(r"\s+"), _rc(r"\r\n?"), _rc(r"\bBL\d{7}\b")
+_TAG_RE = _rc(r"#([A-Za-z][A-Za-z0-9_]{1,30})")
+_ISO_RE = _rc(r"(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
+_DMY_RE = _rc(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\b")
+_MDY_RE = _rc(r"\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b")
+_BORR_RE = _rc(r"(?im)^[ \t]*Borrower\s*:\s*([^\n]+)$")
+_RCNB_RE = _rc(r"^(?:\[[RCNB]\]|[RCNB]\s*[:|\-\u2013])\s*\S")
+_NUM_RE, _BUL_RE = _rc(r"^\d+\.\s+\S"), _rc(r"^(?:[-*\u2022]|\d+\.)\s+(.+)$")
+_BNP_RE = _rc(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\s+(\d{2})[·:.](\d{2})\s+(?:GMT|UTC)\b")
+_DATE_LBL_RE = _rc(
+    r"(?i)\b(Commitment Deadline|Global Lender Call|Lender Call|"
+    r"Pricing(?: Date)?|Closing(?: Date)?|Books Close|Deadline|Due Date)\b\s*[:\-]\s*([^\n;)]+)"
+)
+_AXE_RE = _rc(
+    r"(?i)(?:\b(?:bid\s*/\s*ask(?:\s*/\s*size)?|bid\s*\|\s*ask|axe\s*:|axe\s+sheet|"
+    r"bid\s*:\s*\d|ask\s*:\s*\d)|\b\d{2,3}\.\d{1,4}\s*/\s*\d{2,3}\.\d{1,4}\b|"
+    r"\b\d{2,3}\s*/\s*\d{2,3}\s*\|\s*\d+(?:\.\d+)?\s*(?:mm|m|k)\b)"
+)
+_MOODYS_RE = _rc(
+    r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
+    r"(?:assigns\s+\S+\s+to\s+|places\s+on\s+review\s+|(?P<verb>[A-Za-z-]+)\s+)"
+    r"(?P<issuer>[^;]+?)(?:'s|\u2019s|\s+(?:rating|CFR|senior|outlook)\b|;|$)"
+)
+_FITCH_RE = _rc(
+    r"(?i)^(?:Fitch(?:\s+Ratings)?\s+)?(?:Affirms|Upgrades|Downgrades|Assigns|Revises|"
+    r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)(?=\s+(?:at|to|on|'s|\u2019s)\b|$)"
+)
+_LFI_RE = _rc(
+    rf"(?i)^(?:\[(?P<bcat>{_LFI_ALT})\]\s*[:|\-\u2013\u2014]?\s*(?P<brest>.*)|"
+    rf"(?P<ccat>{_LFI_ALT})\s*[:|\-\u2013\u2014]\s+(?P<crest>\S.*)|(?P<scat>{_LFI_ALT})\s*)$"
+)
+_RBC_RE = _rc(
+    r"(?i)^(?P<sec>\u20ac\s*Corps|EUR\s*Corps|Hybrids|\u20ac\s*Snr\s*Fins|EUR\s*Snr\s*Fins|"
+    r"\u20ac\s*T2/AT1|T2/AT1|\u00a3\s*Corps|GBP\s*Corps|\u00a3\s*Fins|GBP\s*Fins|"
+    r"Loans|Rates)\b[:\s-]*(?P<rest>.*)$"
+)
+_UBS_RE = _rc(
+    r"(?i)^(?P<sec>Market\s+KPIs|KPIs|Rating\s+Actions|Primary|Secondary|"
+    r"Headlines|Credit\s+News|Restructuring)\b\s*[:\-]?\s*(?P<rest>.*)$"
+)
+_SP_RE = _rc(
+    r"(?im)^(?P<k>Issuer|Entity|Company|Obligor|Rating\s+Type|Type|Rating\s+Action|"
+    r"Action|Published|Date|Rating|Outlook|Sector|Summary|Rationale)\s*:\s*(?P<v>[^\r\n]*)$"
+)
+_SP_CARD_RE = _rc(
+    r"(?im)^[ \t]*(?:Issuer|Entity|Company|Obligor|Rating\s+Type|Rating\s+Action)\s*:"
+)
+_SP_START = frozenset({"issuer", "entity", "company", "obligor"})
+
+
+def _lines(text: str) -> list[str]:
+    return _NL_RE.sub("\n", text).split("\n")
+
+
+_MONTHS = {
+    m.lower(): i for i in range(1, 13) for m in (calendar.month_abbr[i], calendar.month_name[i])
+} | {"sept": 9}
+_TAG_MKTS = {
+    k: MARKETS[int(v)]
+    for k, v in _kv(
+        "leveragedloans=0 loans=0 ll=0 highyield=1 hy=1 investmentgrade=2 ig=2 corps=2 clo=3 "
+        "clos=3 privatecredit=4 directlending=4 rates=5 macro=5 primary=6 primaryissuance=6 "
+        "newissue=6 distressed=7 lme=7 specialsits=7"
+    ).items()
+}
+
+
+def _kw(pat: str) -> re.Pattern[str]:
+    return _rc(rf"(?i)(?<!\w)(?:{pat.replace('_', r'\s+')})(?!\w)")
+
+
+_ECATS = tuple(
+    (k, _kw(p))
+    for k, p in _kv(
+        "covenant=covenants?|consent_solicitations?|amendments?|waivers? "
+        "default_lme=bankruptcy|chapter_11|defaults?|restructurings?|lmes?|distressed "
+        "rating_action=upgrade[sd]?|downgrade[sd]?|affirm(?:s|ed)?|rating_actions?|outlook "
+        "m_and_a=m&a|acquisitions?|mergers?|buyouts?|takeovers? "
+        "primary_issuance=new_issues?|launch(?:ed|es)?|priced|repricings?|pipelines?|bwics?|"
+        "#primary earnings=earnings|q[1-4]|fy\\d{2,4}|results"
+    ).items()
+)
+_MKTS = tuple(
+    (MARKETS[int(i)], _kw(p))
+    for i, p in _kv(
+        "0=leveraged_loans?|tlb|term_loans?|levfin 1=high_yield|hy|senior_notes|subordinated "
+        "2=investment_grade|ig|corps|snr_fins 3=clos?|bwics?|spg 4=private_credit|direct_lending "
+        "5=rates|macro|central_banks?|ecb|boe|fed 6=new_issues?|pipelines?|priced|repricings?|"
+        "primary 7=distressed|lmes?|special_sits|special_situations|bankruptcy"
+    ).items()
+)
+_RBC_R = (
+    (("hybrid", "t2", "at1"), (_HY, _IG), ""),
+    (("loan",), (_LL,), ""),
+    (("rate",), (_RM,), ""),
+)
+_UBS_R = (
+    (("rating",), (_LL, _HY), "rating_action"),
+    (("primary",), (_LL, _PI), "primary_issuance"),
+    (("restruct",), (_LL, _HY), "default_lme"),
+)
+
+
+@dataclass(frozen=True)
+class ParsedVendorStory:
+    """Atomic parsed vendor email story ready for Signal store or News Pack."""
+
+    item_key: str
+    sender_domain: str
+    publisher_family: str
+    title: str
+    summary: str
+    published_at_utc: str
+    display_only_url: str | None
+    markets: tuple[str, ...]
+    event_category: str
+    issuer_hints: tuple[str, ...]
+    calendar_dates: tuple[tuple[str, str], ...]
+    attachments_omitted: int
+
+
+type _Meta = tuple[tuple[str, ...], tuple[tuple[str, str], ...], str, str | None]
+type _Draft = tuple[str, str, tuple[str, ...], str, _Meta]
+type _Rules = tuple[tuple[tuple[str, ...], tuple[str, ...], str], ...]
+_EMPTY: _Meta = ((), (), "", None)
+
+
+def _d(t: str, b: str, m: tuple[str, ...], c: str = "commentary", x: _Meta = _EMPTY) -> _Draft:
+    return (t, b, m, c, x)
+
+
+def canonical_vendor_url(domain: str) -> str:
+    """Return canonical vendor-email://<domain> URL or raise ValueError."""
+    if (dom := domain.strip().lower()) not in VENDOR_FAMILY_BY_DOMAIN:
+        raise ValueError("Unknown vendor domain")
+    return f"vendor-email://{dom}"
+
+
+def _nws(text: str) -> str:
+    return _WS_RE.sub(" ", text).strip()
+
+
+def _utc_sec(raw_ts: str) -> str:
+    with suppress(ValueError):
+        dt = datetime.fromisoformat(raw_ts.strip())
+        if dt.tzinfo is not None and dt.utcoffset() is not None:
+            return dt.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return ""
+
+
+def compute_msg_sha16(
+    message_id: str,
+    sender_domain: str = "",
+    date_utc: str = "",
+    subject: str = "",
+    body_bytes: bytes = b"",
+) -> str:
+    """Compute 16-hex message SHA prefix using Message-ID or content-sensitive fallback."""
+    if mid := message_id.strip().lower():
+        return hashlib.sha256(mid.encode("utf-8")).hexdigest()[:16]
+    norm = body_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n").strip()
+    bsha = hashlib.sha256(norm).hexdigest()
+    dt, dom = _utc_sec(date_utc) or date_utc.strip(), sender_domain.strip().lower()
+    return hashlib.sha256(f"{dom}\0{dt}\0{_nws(subject)}\0{bsha}".encode()).hexdigest()[:16]
+
+
+def make_item_key(msg_sha16: str, item_idx: int | str) -> str:
+    """Build deterministic urn:credit-os:email:<msg_sha16>:<item_idx> key."""
+    return f"urn:credit-os:email:{msg_sha16}:{item_idx}"
+
+
+def _parse_dt(text: str, *, date_only: bool = False) -> str:
+    if not date_only and (iso_ts := _utc_sec(text)):
+        return iso_ts
+    if not date_only and (m := _BNP_RE.search(text)) and (mo := _MONTHS.get(m[2].lower())):
+        with suppress(ValueError):
+            dt = datetime(int(m[3]), mo, int(m[1]), int(m[4]), int(m[5]), tzinfo=UTC)
+            return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    for pat, yi, mi, di in ((_ISO_RE, 1, 2, 3), (_DMY_RE, 3, 2, 1), (_MDY_RE, 3, 1, 2)):
+        if (m := pat.search(text)) and (
+            mo := int(m[2]) if pat is _ISO_RE else _MONTHS.get(m[mi].lower())
+        ):
+            with suppress(ValueError):
+                iso = date(int(m[yi]), mo, int(m[di])).isoformat()
+                return iso if date_only else f"{iso}T00:00:00Z"
+    return ""
+
+
+def _cdates(text: str) -> tuple[tuple[str, str], ...]:
+    ok = (
+        (d, _nws(m[1]))
+        for ln in _lines(text)
+        for m in _DATE_LBL_RE.finditer(ln)
+        if (d := _parse_dt(m[2], date_only=True))
+    )
+    return tuple(dict.fromkeys(ok))
+
+
+def _ecat(text: str) -> str:
+    return next((c for c, pat in _ECATS if pat.search(text)), "commentary")
+
+
+def _mkts(text: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(lbl for lbl, pat in _MKTS if pat.search(text)) or default
+
+
+def _blocks(text: str) -> list[str]:
+    blks, cur = list[list[str]](), list[str]()
+    for s in map(str.strip, _lines(text)):
+        if s and s != "---":
+            cur.append(s)
+        elif cur:
+            blks, cur = [*blks, cur], []
+    return ["\n".join(b) for b in ([*blks, cur] if cur else blks)]
+
+
+def _group_by(text: str, pat: re.Pattern[str]) -> list[list[str]]:
+    groups: list[list[str]] = []
+    for s in filter(None, map(str.strip, _lines(text))):
+        groups.append([s]) if (pat.match(s) or not groups) else groups[-1].append(s)
+    return groups
+
+
+def _sec_d(
+    text: str, pat: re.Pattern[str], rules: _Rules, dm: tuple[str, ...]
+) -> tuple[_Draft, ...]:
+    secs: list[tuple[str, list[str]]] = []
+    for s in filter(None, map(str.strip, _lines(text))):
+        if m := pat.match(s):
+            secs.append((_nws(m["sec"]), [m["rest"].strip()] if m["rest"].strip() else []))
+        elif secs:
+            secs[-1][1].append(s)
+    out: list[_Draft] = []
+    for sec, lns in secs:
+        lo, txt = sec.lower(), "\n".join(lns) or sec
+        mk, ec = next(((mk, ec) for kws, mk, ec in rules if any(k in lo for k in kws)), (dm, ""))
+        out.append(_d(f"{sec}: {lns[0][:100]}" if lns else sec, txt, mk, ec or _ecat(txt)))
+    return tuple(out)
+
+
+def _blk_d(
+    subj: str, body: str, dm: tuple[str, ...], h: tuple[str, ...] = ()
+) -> tuple[_Draft, ...]:
+    items = blks if len(blks := _blocks(body)) > 1 else [body or subj]
+    out: list[_Draft] = []
+    for b in items:
+        ttl = _nws(b.splitlines()[0])[:140] if len(items) > 1 else subj
+        meta: _Meta = (tuple(dict.fromkeys(_BL_RE.findall(b))) or h, _cdates(b), "", None)
+        out.append(_d(ttl, b, _mkts(b, dm), _ecat(b), meta))
+    return tuple(out)
+
+
+def _lfi_cat(m: re.Match[str] | None) -> str:
+    raw = (m["bcat"] or m["ccat"] or m["scat"] or "Insight").lower() if m else "insight"
+    return _LFI_LO.get(raw, "Insight")
+
+
+def _parse_lfi(subj: str, body: str) -> tuple[_Draft, ...]:
+    lines, chunks = _lines(body), list[tuple[str, str, list[str]]]()
+    dcat = _lfi_cat(_LFI_RE.match(subj.strip()))
+    cat, ttl, buf, i = "", "", list[str](), 0
+    while i < len(lines):
+        if m := _LFI_RE.match(s := lines[i].strip()):
+            if cat or buf:
+                chunks.append((cat or dcat, ttl or subj, buf))
+            cat, rest = _lfi_cat(m), _nws(m["brest"] or m["crest"] or "")
+            if not rest and i + 1 < len(lines) and lines[i + 1].strip():
+                i += 1
+                rest = _nws(lines[i])
+            ttl, buf = rest or f"{cat}: {subj}", []
+        elif s:
+            buf.append(s)
+        i += 1
+    if cat or buf:
+        chunks.append((cat or dcat, ttl or subj, buf))
+    chunks = chunks or [(dcat, subj, [])]
+    out: list[_Draft] = []
+    for c, t, blns in chunks:
+        txt, (mkts, ecat) = "\n".join(blns), LFI_CATEGORY_MAP[c]
+        hints = tuple(dict.fromkeys(_nws(x) for x in _BORR_RE.findall(txt) if _nws(x)))
+        out.append(_d(t, txt or t, mkts, ecat, (hints, _cdates(txt), "", None)))
+    return tuple(out)
+
+
+def _parse_cs(subj: str, body: str, dn: str, _pub: str) -> tuple[_Draft, ...]:
+    dn_lo, sj_lo = dn.lower(), subj.lower()
+    if "levfininsights" in dn_lo or "lfi" in dn_lo or "levfininsights" in sj_lo:
+        return _parse_lfi(subj, body)
+    if "covenant review" in dn_lo or "covenant review" in sj_lo:
+        blks = _blocks(body)
+        if len(blks) > 1 and all(_BUL_RE.match(b.splitlines()[0]) or len(b) < 220 for b in blks):
+            return tuple(_d(b.splitlines()[0][:140], b, (_LL, _HY), "covenant") for b in blks)
+        return (_d(subj, body or subj, (_LL, _HY), "covenant"),)
+    if len(groups := _group_by(body, _RCNB_RE)) > 1:
+        return tuple(
+            _d(g[0][:140], t := "\n".join(g), _mkts(t, (_LL, _HY)), _ecat(t)) for g in groups
+        )
+    full = f"{subj}\n{body}"
+    return (_d(subj, body or subj, _mkts(full, (_LL, _HY)), _ecat(full)),)
+
+
+def _parse_sp(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
+    if "ratings alert" not in subj.lower() and not _SP_CARD_RE.search(body):
+        return (_d(subj, body or subj, _mkts(f"{subj}\n{body}", (_IG, _HY))),)
+    cards, cur, lk = list[dict[str, str]](), dict[str, str](), ""
+    for s in filter(None, map(str.strip, _lines(body))):
+        if s == "---" and cur:
+            cards, cur, lk = [*cards, cur], {}, ""
+        elif m := _SP_RE.match(s):
+            if (k := _nws(m["k"]).lower()) in _SP_START and cur:
+                cards, cur = [*cards, cur], {}
+            cur[k], lk = _nws(m["v"]), k
+        elif lk:
+            cur[lk] = _nws(f"{cur[lk]} {s}")
+    out: list[_Draft] = []
+    for c in [*cards, cur] if cur else cards:
+        g = c.get
+        iss = next((c[k] for k in _SP_START if g(k)), "")
+        rt, act = g("rating type") or g("type") or "", g("action") or g("rating action") or ""
+        pub = _parse_dt(g("published") or g("date") or "") or epub
+        comp = f"{_nws(iss).lower()}\0{pub}\0{_nws(rt).lower()}\0{_nws(act).lower()}".encode()
+        src = g("summary") or g("rationale") or f"{iss} {rt} {act}".strip()
+        ttl = f"{iss}: {act}" if iss and act else (iss or subj)
+        mk = _mkts(f"{g('sector', '')} {src}", (_HY, _IG))
+        meta: _Meta = ((iss,) if iss else (), (), pub, hashlib.sha256(comp).hexdigest()[:12])
+        out.append(_d(ttl, src, mk, "rating_action", meta))
+    return tuple(out) or (_d(subj, body or subj, (_HY,)),)
+
+
+def _parse_moodys(subj: str, _body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    m = _MOODYS_RE.match(subj.strip())
+    meta: _Meta = ((_nws(m["issuer"]).rstrip(".,"),) if m else (), (), "", None)
+    return (_d(subj, subj, _mkts(subj, (_HY, _LL)), "rating_action", meta),)
+
+
+def _parse_fitch_sol(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
+    out: list[_Draft] = []
+    for blk in _blocks(body):
+        lns = blk.splitlines()
+        if (mi := next((i for i, ln in enumerate(lns) if ln.count("\u00b7") >= 2), -1)) < 0:
+            continue
+        p = [_nws(x) for x in lns[mi].split("\u00b7")]
+        other = [ln for i, ln in enumerate(lns) if i != mi]
+        t = lns[mi - 1] if mi > 0 else (other[0] if other else subj)
+        cat = f"{p[1] if len(p) > 1 else ''} {p[4] if len(p) > 4 else ''}"
+        pub, txt = _parse_dt(p[2] if len(p) > 2 else "") or epub, "\n".join(other) or lns[mi]
+        mk, ec = _mkts(f"{cat}\n{txt}", (_RM, _HY)), _ecat(f"{cat}\n{txt}")
+        out.append(_d(t, txt, mk, ec, ((), (), pub, None)))
+    return tuple(out) or (_d(subj, body or subj, (_RM,)),)
+
+
+def _parse_fitch_rat(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    items = blks if len(blks := _blocks(body)) > 1 else [body or subj]
+    single, out = len(items) == 1, list[_Draft]()
+    for blk in items:
+        first = _nws(blk.splitlines()[0]) if blk.splitlines() else subj
+        mf, ms = _FITCH_RE.match(first), _FITCH_RE.match(_nws(subj)) if single else None
+        m, ctx = mf or ms, f"{subj}\n{blk}" if single else blk
+        ec = "rating_action" if (m or _ecat(ctx) == "rating_action") else "commentary"
+        ttl = first if (mf or not single) else (subj or first)
+        hints = (_nws(m[1]),) if m else ()
+        out.append(_d(ttl, blk, _mkts(ctx, (_IG, _HY)), ec, (hints, (), "", None)))
+    return tuple(out)
+
+
+def _parse_bbg(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    if "PIPELINE" not in subj.upper() and "IN MARKET" not in body.upper():
+        return _blk_d(subj, body, (_LL, _HY))
+    mkts, out = (_LL, _PI), list[_Draft]()
+    for s in filter(None, map(str.strip, _lines(body))):
+        if "LOANS IN MARKET" in (u := s.upper()) or "BONDS IN MARKET" in u:
+            mkts = (_LL if "LOANS" in u else _HY, _PI)
+        else:
+            iss = _nws(re.split(r"[:\-\u2013(]|\b(?:EUR|USD|GBP)\b", s, maxsplit=1)[0])
+            m: _Meta = ((iss,) if iss else (), _cdates(s), "", None)
+            out.append(_d(s[:140], s, mkts, "primary_issuance", m))
+    return tuple(out) or _blk_d(subj, body, (_LL, _HY))
+
+
+def _parse_rbc(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    fb = _d(subj, body or subj, _mkts(f"{subj}\n{body}", (_IG,)), _ecat(f"{subj}\n{body}"))
+    return _sec_d(body, _RBC_RE, _RBC_R, (_IG,)) or (fb,)
+
+
+def _strip_axe(body: str) -> str:
+    return "\n".join(ln for ln in _lines(body) if not _AXE_RE.search(ln))
+
+
+def _parse_ms(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    clean, sj_lo = _strip_axe(body), subj.lower()
+    hints = tuple(dict.fromkeys(_BL_RE.findall(f"{subj}\n{body}")))
+    meta: _Meta = (hints, _cdates(clean), "", None)
+    for kw, mk, ec in (
+        ("special sit", (_DL,), "default_lme"),
+        ("loan primary", (_LL, _PI), "primary_issuance"),
+        ("spg", (_CLO,), _ecat(clean)),
+        ("pricing sheet", (_IG, _HY), "primary_issuance"),
+    ):
+        if kw in sj_lo:
+            return (_d(subj, clean or subj, mk, ec, meta),)
+    return _blk_d(subj, clean, (_LL, _HY), hints)
+
+
+def _parse_ubs(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    c = _strip_axe(body)
+    return _sec_d(c, _UBS_RE, _UBS_R, (_LL, _HY)) or (_d(subj, c or subj, (_LL, _HY), _ecat(c)),)
+
+
+def _parse_bnp(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
+    cards, ct, cts, clns = list[_Draft](), "", "", list[str]()
+
+    def flush(title: str, pub: str) -> None:
+        txt = "\n".join(clns) or title or subj
+        tags = [_TAG_MKTS[t.lower()] for t in _TAG_RE.findall(txt) if t.lower() in _TAG_MKTS]
+        mk = tuple(dict.fromkeys(tags)) or _mkts(txt, (_IG, _HY))
+        cards.append(_d(title or subj, txt, mk, _ecat(txt), ((), (), pub, None)))
+
+    for s in map(str.strip, _lines(body)):
+        if not s:
+            if cts and clns:
+                flush(ct or (clns[0] if clns else subj), cts)
+                ct, cts, clns = "", "", []
+        elif _BNP_RE.search(s) and (ts := _parse_dt(s)):
+            nxt = clns.pop() if cts and len(clns) > 1 and "#" not in clns[-1] else ""
+            if cts:
+                flush(ct, cts)
+            ct, cts, clns = (nxt if cts else (clns[-1] if clns else "")), ts, []
+        else:
+            clns.append(s)
+    if cts or clns:
+        flush(ct or (clns[0] if clns else subj), cts or epub)
+    return tuple(cards) or (_d(subj, body or subj, (_IG, _HY)),)
+
+
+def _parse_gs(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+    if len(secs := _group_by(body, _NUM_RE)) > 1 or (secs and _NUM_RE.match(secs[0][0])):
+        return tuple(
+            _d(_nws(g[0])[:140], t := "\n".join(g), _mkts(t, (_LL, _HY)), _ecat(t)) for g in secs
+        )
+    return (_d(subj, body or subj, (_LL, _HY), _ecat(body)),)
+
+
+_HANDLERS: Mapping[str, Callable[[str, str, str, str], tuple[_Draft, ...]]] = {
+    "creditsightsmail.com": _parse_cs,
+    "spglobal.com": _parse_sp,
+    "moodys.com": _parse_moodys,
+    "fitchsolutions.com": _parse_fitch_sol,
+    "fitchratings.com": _parse_fitch_rat,
+    "bloomberg.net": _parse_bbg,
+    "rbccm.com": _parse_rbc,
+    "morganstanley.com": _parse_ms,
+    "ubs.com": _parse_ubs,
+    "bnpparibas.com": _parse_bnp,
+    "mail.marquee.gs.com": _parse_gs,
+}
+
+
+def parse_vendor_email(
+    email: sanitize.SanitizedEmail,
+    *,
+    shared_excerpt_permitted: bool = False,
+    display_name: str = "",
+) -> tuple[ParsedVendorStory, ...]:
+    """Parse a SanitizedEmail into deterministic atomic ParsedVendorStory records."""
+    if (handler := _HANDLERS.get(dom := email.sender_domain.strip().lower())) is None:
+        raise ValueError("Unknown vendor domain")
+    fam, pub = VENDOR_FAMILY_BY_DOMAIN[dom], _utc_sec(email.date_utc)
+    sha16 = compute_msg_sha16(email.message_id, dom, pub, email.subject, email.body_text.encode())
+    drafts = handler(email.subject, email.body_text, display_name, pub)
+    urls, ao, out = email.portal_urls, email.attachments_omitted, list[ParsedVendorStory]()
+    for idx, (ttl, bdy, mk, ec, (h, cd, dp, kidx)) in enumerate(drafts):
+        u = urls[idx] if idx < len(urls) else (urls[0] if len(urls) == 1 else None)
+        s = _nws(bdy)[: sanitize.SUMMARY_LIMIT] if shared_excerpt_permitted else ""
+        k = make_item_key(sha16, kidx if kidx is not None else idx)
+        t, p = _nws(ttl) or f"{fam} update", dp or pub
+        out.append(ParsedVendorStory(k, dom, fam, t, s, p, u, mk, ec, h, cd, ao))
+    return tuple(out)
+
+
+def parse_vendor_envelope(
+    raw: bytes,
+    *,
+    expected_domain: str | None = None,
+    filename: str | None = None,
+    shared_excerpt_permitted: bool = False,
+) -> tuple[ParsedVendorStory, ...]:
+    """Sanitize an import_envelope/1 payload and parse its vendor stories."""
+    san = sanitize.parse_import_envelope(raw, expected_domain=expected_domain, filename=filename)
+    d = ""
+    with suppress(ValueError, LookupError, UnicodeError):
+        # Optional display-name lookup; sanitize already validated payload.
+        obj: object = json.loads(raw.decode("utf-8"))
+        if isinstance(obj, dict) and isinstance(b64 := obj.get("raw_eml_b64"), str):
+            eml = base64.b64decode(b64.encode("ascii"), validate=True)
+            hdr = BytesHeaderParser(policy=email.policy.default).parsebytes(eml).get("From")
+            if pairs := getaddresses([str(hdr or "")]):
+                d = _nws(pairs[0][0])
+    return parse_vendor_email(
+        san, shared_excerpt_permitted=shared_excerpt_permitted, display_name=d
+    )

@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from . import fusion, grounding, leak_guard, sanitize, windows
+from . import email_parsers, fusion, grounding, leak_guard, sanitize, windows
 
-__all__ = ["fusion", "grounding", "leak_guard", "sanitize", "windows"]
+__all__ = ["email_parsers", "fusion", "grounding", "leak_guard", "sanitize", "windows"]
