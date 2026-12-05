@@ -149,7 +149,7 @@ describe("a finished run whose report is not published", () => {
     const alert = screen.getByRole("alert");
     expect(within(alert).getByText("No report was published for this run")).toBeVisible();
     expect(within(alert).getByRole("button", { name: "Check for report" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
       "href",
       `/start?from=${ID}`,
     );

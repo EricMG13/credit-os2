@@ -60,6 +60,7 @@ def pair(workspace: Path, *, parent_synthetic: bool = True, child_log: bool = Fa
     record_execution(b)
     if not child_log:
         (b / "live" / "calls.jsonl").unlink()
+    state(workspace, "run-a")  # every inbox run has a record; a root names no parent
     state(workspace, "run-b", "run-a")
 
 
@@ -77,12 +78,12 @@ def test_a_real_chain_stays_model_provider_without_a_warning(tmp_path, caplog):
     assert caplog.records == []
 
 
-def test_a_synthetic_parent_with_a_child_that_made_real_calls_keeps_the_record_and_logs(
+def test_a_synthetic_parent_with_a_child_that_made_real_calls_reads_not_recorded_and_logs(
     tmp_path, caplog
 ):
     pair(tmp_path, child_log=True)  # run-b keeps the fixture's real-model calls
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
+        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
     assert any("mixes run kinds" in r.getMessage() for r in caplog.records)
 
 
@@ -127,11 +128,11 @@ def _break_other_run(workspace: Path) -> None:
         _break_other_run,
     ],
 )
-def test_an_unreadable_chain_keeps_the_record_and_logs(tmp_path, caplog, damage):
+def test_an_unreadable_chain_reads_not_recorded_and_logs(tmp_path, caplog, damage):
     pair(tmp_path)
     damage(tmp_path)
     with caplog.at_level(logging.WARNING, logger=LOGGER):
-        assert kinds(tmp_path)["run-b"] == ["Model provider"] * 2
+        assert kinds(tmp_path)["run-b"] == ["Not recorded"] * 2
     assert caplog.records
 
 
@@ -270,6 +271,7 @@ def synthetic_pair(workspace: Path, **parent_spec: str) -> tuple[Path, Path]:
     set_mode(a)
     set_mode(b)
     (b / "live" / "calls.jsonl").unlink()
+    state(workspace, "run-a")
     state(workspace, "run-b", "run-a")
     return a, b
 
@@ -343,6 +345,7 @@ def test_k9_a_synthetic_run_resumed_from_a_real_one_is_mixed(tmp_path):
     set_mode(parent)
     set_mode(child)
     synthetic_calls(child)
+    state(tmp_path, "run-a")
     state(tmp_path, "run-b", "run-a")
     assert chain_execution(child, "synthetic", run_of(child)) is None
 
@@ -362,6 +365,7 @@ def _synthetic_root_chain(workspace: Path, names: list[str]) -> Path:
         set_mode(folder)
         if index == 0:
             synthetic_calls(folder)
+            state(workspace, name)
         else:
             (folder / "live" / "calls.jsonl").unlink()
             state(workspace, name, names[index - 1])
@@ -375,6 +379,7 @@ def test_k11_a_real_root_without_a_log_under_a_synthetic_run_is_mixed(tmp_path):
     (root / "live" / "calls.jsonl").unlink()
     synthetic_calls(middle)
     (last / "live" / "calls.jsonl").unlink()
+    state(tmp_path, "run-r")
     state(tmp_path, "run-s", "run-r")
     state(tmp_path, "run-c", "run-s")
     assert chain(last) is None
@@ -391,6 +396,7 @@ def test_k13_a_real_grandparent_with_its_log_makes_the_chain_mixed(tmp_path):
         set_mode(folder)
     synthetic_calls(parent)
     (child / "live" / "calls.jsonl").unlink()
+    state(tmp_path, "r0")
     state(tmp_path, "r1", "r0")
     state(tmp_path, "r2", "r1")
     assert chain(child) is None

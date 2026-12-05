@@ -223,7 +223,13 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             No matching destinations.
           </p>
         ) : (
-          <ul id={listId} role="listbox" aria-label="Destinations" className="cs-palette-list">
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label="Destinations"
+            // A short fade at the clipped bottom edge, so a row never ends mid-text.
+            className="cs-palette-list [mask-image:linear-gradient(to_bottom,black_calc(100%-12px),transparent)]"
+          >
             {filtered.map((item, index) => (
               <Fragment key={item.id}>
                 {filtered[index - 1]?.group !== item.group && (

@@ -1,6 +1,6 @@
 // Settings, Topics (mock settings frame 4): each topic a row with its name and "N stories this
-// week", its keywords as tags and the kinds it takes as tags. A topic with no keywords takes every
-// story of its kinds, and says so. New topic and Edit write: in the sample a writer sees them
+// week", its keywords as tags and the kinds it takes as tags. A topic needs at least one keyword
+// (signal design 5.4); one the service holds with none says so. New topic and Edit write: in the sample a writer sees them
 // disabled with the reason in view; on a service each opens the topic's form (Edit can also delete
 // the topic). A reader sees the topics and no write control (ruling 18).
 import { useState } from "react";
@@ -40,8 +40,10 @@ function fieldsFor(topic: SignalSettingsTopic | null): FormField[] {
       key: "keywords",
       kind: "text",
       label: "Keywords",
-      hint: "Separate keywords with commas. With none, the topic takes every story of its kinds.",
+      hint: "Separate keywords with commas. A topic needs at least one.",
       value: topic?.keywords.join(", "),
+      missing: "Enter at least one keyword.",
+      list: true,
     },
     {
       key: "kinds",

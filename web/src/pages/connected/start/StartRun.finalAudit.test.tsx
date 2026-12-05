@@ -135,7 +135,10 @@ describe("final audit: connected intake", () => {
         expect(submit).toBeEnabled();
       } else {
         expect(submit).toBeDisabled();
-        expect(screen.getByText(/discards your browser draft/)).toBeVisible();
+        // Review only says its action alone beside Submit (the reason and the draft warning are above).
+        expect(
+          screen.getByText(reviewOnly ? /--copilot-preflight/ : /discards your browser draft/),
+        ).toBeVisible();
       }
     },
   );
@@ -552,10 +555,7 @@ describe("final audit: connected intake", () => {
       "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
     );
     expect(limits).toHaveTextContent(
-      "only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31",
-    );
-    expect(limits).toHaveTextContent(
-      "Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed.",
+      "four documented first runs, each with its own issuer, as-of date and files",
     );
     expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
   });

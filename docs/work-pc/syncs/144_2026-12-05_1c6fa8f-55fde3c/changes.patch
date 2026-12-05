@@ -1,0 +1,1540 @@
+diff --git a/src/deploy_workflow/handoff_contract.py b/src/deploy_workflow/handoff_contract.py
+index 1b6778f17..04d7cabab 100644
+--- a/src/deploy_workflow/handoff_contract.py
++++ b/src/deploy_workflow/handoff_contract.py
+@@ -47,6 +47,10 @@ class HandoffTask:
+     failed: Callable[[Exception], None] = _unheard
+     # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
+     first_turn_source: str | None = None
++    # The issues an earlier check gave the response under check (empty: it accepted it), None
++    # when it was never judged. A rule for newly written answers is repeated on a recheck only
++    # where it was given then. Read by the checker alone: not in the fingerprint.
++    prior_issues: tuple[str, ...] | None = None
+ 
+ 
+ def _checked_handoff(
+diff --git a/src/deploy_workflow/owners/cpos.py b/src/deploy_workflow/owners/cpos.py
+index 5706c88c3..dcd1cc1d8 100644
+--- a/src/deploy_workflow/owners/cpos.py
++++ b/src/deploy_workflow/owners/cpos.py
+@@ -302,6 +302,27 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
+         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
+ 
+ 
++def _judge(
++    task: HandoffTask,
++    response: bytes,
++    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
++    review_path: Path,
++) -> tuple[str, ...]:
++    """The issues of `response`, rechecked as it was first judged where that review is retained.
++    One sent back then and clean on that recheck would be newly accepted, so it is checked as
++    never judged."""
++    if not review_path.exists():
++        return _checked_handoff(task, response, check)
++    previous = json.loads(review_path.read_bytes())
++    if previous["response_sha256"] != _sha(response):
++        raise ValueError(f"cpos_response_changed: {task.module_id}")
++    prior = tuple(previous["issues"])
++    feedback = _checked_handoff(replace(task, prior_issues=prior), response, check)
++    if prior and not feedback:
++        return _checked_handoff(task, response, check)
++    return feedback
++
++
+ def _handoff(  # noqa: PLR0913 - existing signature
+     task: HandoffTask,
+     directory: Path,
+@@ -351,11 +372,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
+             _put(response_path, response)
+         if retained is not None and response != retained:
+             raise ValueError(f"cpos_response_changed: {task.module_id}")
+-        if review_path.exists():
+-            previous = json.loads(review_path.read_bytes())
+-            if previous["response_sha256"] != _sha(response):
+-                raise ValueError(f"cpos_response_changed: {task.module_id}")
+-        feedback = _checked_handoff(current, response, check)
++        feedback = _judge(current, response, check, review_path)
+         review = {"response_sha256": _sha(response), "issues": feedback}
+         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
+         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
+diff --git a/src/deploy_workflow/owners/cpos_cp1_statements.py b/src/deploy_workflow/owners/cpos_cp1_statements.py
+index 37399ad92..a0797b5f3 100644
+--- a/src/deploy_workflow/owners/cpos_cp1_statements.py
++++ b/src/deploy_workflow/owners/cpos_cp1_statements.py
+@@ -152,6 +152,18 @@ def _money_of(code: str) -> str:
+     return "US$m" if code == "USD" else f"{code}m"
+ 
+ 
++def statement_units(text: str) -> tuple[str, ...]:
++    """The Unit cells, as written, of the statements' fixed and optional rows."""
++    lines = _findings(text)
++    return tuple(
++        unit
++        for found in (_statement(lines, spec) for spec in STATEMENTS)
++        if found
++        for label in (*found.spec.fixed, *found.spec.optional)
++        if (unit := found.unit(label)) is not None
++    )
++
++
+ def money_unit(text: str) -> str | None:
+     """The money unit of CP-1's tables: `US$m` for USD statements, else the statements' currency
+     code and `m` (`GBPm`), in millions even where a statement prints thousands. The single
+diff --git a/src/deploy_workflow/owners/cpos_forecast.py b/src/deploy_workflow/owners/cpos_forecast.py
+index 6e9d3a781..f2f113c7d 100644
+--- a/src/deploy_workflow/owners/cpos_forecast.py
++++ b/src/deploy_workflow/owners/cpos_forecast.py
+@@ -27,7 +27,7 @@ from deploy_vii.readiness import shape_issues
+ from deploy_workflow.method_scripts import currency_of
+ from deploy_workflow.owners import cp2g
+ from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
+-from deploy_workflow.owners.cpos_cp1_statements import money_unit
++from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
+ from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
+ from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
+ 
+@@ -562,6 +562,24 @@ def _unit_problem_in(
+     )
+ 
+ 
++def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
++    """Whether a block that states no `scale`, so is read as millions, sits over another unit:
++    a statement row of CP-1, or a row a base amount names, states a unit and not millions. For
++    acceptance of a new block only: `parse` still reads a retained block without `scale`."""
++    if inputs.scale is not None:
++        return False
++    named = (_units_named(unit) for unit in statement_units(cp1_text))
++    if any(units and "millions" not in units for units in named):
++        return True
++    tables = _tables(cp1_text)
++    return any(
++        operand.row is not None
++        and operand.amount is not None
++        and _unit_problem_in(tables, key, operand, 1) is not None
++        for key, operand in inputs.base.items()
++    )
++
++
+ def _declined(document: dict[str, object], source: str) -> None:
+     """A block whose every driver has all-null values is the method declining to forecast."""
+     drivers = document.get("base_drivers")
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index 2341b36c0..e9cb5a142 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -2239,7 +2239,10 @@ def checker(layout: MarkdownLayout) -> Check:
+         issues += _method_issues(task, text)
+         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
+         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
+-        return (*issues, *_forecast_issues(task, text, require_lines=require_lines))
++        forecast = _forecast_issues(
++            task, text, require_lines=require_lines, prior=task.prior_issues
++        )
++        return (*issues, *forecast)
+ 
+     return check
+ 
+@@ -2365,7 +2368,11 @@ def _reported_year_issues(
+ 
+ 
+ def _forecast_issues(
+-    task: HandoffTask, text: str, *, require_lines: bool = False
++    task: HandoffTask,
++    text: str,
++    *,
++    require_lines: bool = False,
++    prior: tuple[str, ...] | None = None,
+ ) -> tuple[str, ...]:
+     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
+     back for repair here, not dropped after payment. Declining (all null) stays the method's call
+@@ -2407,6 +2414,7 @@ def _forecast_issues(
+         _unnamed_flow_issues(inputs)
+         or _reported_year_issues(task, inputs)
+         or (
++            *_unstated_scale(task, inputs, prior),
+             *_unstated_currency(inputs),
+             *_shock_issues(task, inputs),
+             *_downside_issues(task, text, inputs),
+@@ -2634,6 +2642,25 @@ def _unstated_currency(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
+     return (f"Forecast inputs: {asked}.",)
+ 
+ 
++def _unstated_scale(
++    task: HandoffTask, inputs: cpos_forecast.ForecastInputs, prior: tuple[str, ...] | None
++) -> tuple[str, ...]:
++    """A new block without `scale` is read as millions: over a CP-1 in another unit it is sent
++    back, whatever its pinned instructions asked (a run prepared before them and resumed). A
++    response judged before (`prior`, its issues then) is given this one only if it was then."""
++    if not cpos_forecast.unscaled_other_unit(inputs, task.handoffs["CP-1"].decode("utf-8")):
++        return ()
++    asked = (
++        "CP-1 states figures in a unit other than millions and the block states no `scale`, so "
++        "its amounts would be read as millions; state `scale` (1000 for amounts in thousands as "
++        "CP-1 prints them, 1 for amounts in millions) and `currency`: the three-letter code of "
++        "the currency CP-1 reports its figures in. If you cannot, set every driver's values to "
++        "[null, null, null] and say why in scope_limits."
++    )
++    issue = f"Forecast inputs: {asked}"
++    return (issue,) if prior is None or issue in prior else ()
++
++
+ def _cap(text: str) -> Decimal:
+     try:
+         value = Decimal(text)
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index 6369d1f92..d4483515c 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -2100,6 +2100,7 @@ def _collect_accepted_prefix(
+             1,
+             (),
+             accepted=MappingProxyType(dict(accepted_bytes)),
++            prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
+         )
+         if cpos._checked_handoff(task, resp_bytes, check_fn):
+             break
+diff --git a/tests/test_cpos_prepin_scale.py b/tests/test_cpos_prepin_scale.py
+new file mode 100644
+index 000000000..eabd644fd
+--- /dev/null
++++ b/tests/test_cpos_prepin_scale.py
+@@ -0,0 +1,229 @@
++"""D-ORC-001: a run prepared before the written-lines pin and resumed may still write CP-2G. A newly
++written block that states no `scale` over a CP-1 in a unit other than millions is sent back, because
++delivery reads its amounts as millions. A block accepted before is rechecked as it was."""
++
++import dataclasses
++import hashlib
++
++import pytest
++from test_cpos_launch import (
++    BASE,
++    RULING,
++    answer,
++    forecast_answer,
++    good_task,
++    launch,
++    named_forecast_block,
++    prepare,
++    printed,
++)
++
++from deploy_vii.registry import dependencies
++from deploy_workflow.handoff_delivery import HandoffInput
++from deploy_workflow.owners import cpos, cpos_forecast, cpos_launch
++from deploy_workflow.run_start import submissions
++
++ASKED = "state `scale`"
++PRE_PIN = b"CP-2G instructions written before the written-lines pin."
++
++
++def _cp1(statement_unit: str | None, row_unit: str | None = None) -> str:
++    """CP-1 printing BASE: its statement in `statement_unit`, its base rows naming `row_unit`."""
++    statement = (
++        ""
++        if statement_unit is None
++        else "### T4.4 Income statement\n\n| Line item | FY2025 | Unit | Basis | Source |\n"
++        "| --- | --- | --- | --- | --- |\n"
++        f"| EBITDA (Reported) | 300 | {statement_unit} | Synthetic. | annual.txt |\n\n"
++    )
++    unit = "" if row_unit is None else f" {row_unit} |"
++    rows = "\n".join(f"| {k} | {printed(k, v)} |{unit}" for k, v in BASE.items())
++    head = "| Base | FY2025 |" + ("" if row_unit is None else " Unit |")
++    rule = "| --- | --- |" + ("" if row_unit is None else " --- |")
++    return f"# upstream\n\n## Findings\n\n{statement}### Base operands\n\n{head}\n{rule}\n{rows}\n"
++
++
++def _resumed(tmp_path, cp1: str, block: str):
++    """The CP-2G task of a run whose pinned instructions predate the pin, its answer and check."""
++    prepared, task, context = good_task(tmp_path, "CP-2G", "distressed_restructuring")
++    raw_cp1 = cp1.encode()
++    task = dataclasses.replace(task, instructions=PRE_PIN, handoffs={"CP-1": raw_cp1})
++    context["handoffs"] = {"CP-1": {"sha256": hashlib.sha256(raw_cp1).hexdigest()}}
++    raw = forecast_answer(context, list(prepared.plan.layout.routes), block).encode()
++    return task, raw, cpos_launch.checker(prepared.layout)
++
++
++def _accept(tmp_path, task, raw, check, **kept) -> bytes:
++    response, _ = cpos._handoff(task, tmp_path / "run", lambda _: raw, check, 1, **kept)
++    return response
++
++
++THOUSANDS = {
++    "statements": ("USD thousands", None),
++    "named base rows": ("USD millions", "US$ thousands"),
++    "no statement table": (None, "US$ thousands"),
++    "billions": ("USD millions", "US$ billion"),
++}
++
++
++@pytest.mark.parametrize("units", THOUSANDS.values(), ids=THOUSANDS)
++def test_a_new_block_without_scale_over_another_unit_is_sent_back_on_resume(tmp_path, units):
++    task, raw, check = _resumed(tmp_path, _cp1(*units), named_forecast_block())
++    with pytest.raises(ValueError, match="cpos_module_failed: CP-2G: Forecast inputs: ") as caught:
++        _accept(tmp_path, task, raw, check)
++    assert ASKED in str(caught.value) and "`currency`" in str(caught.value)
++
++
++@pytest.mark.parametrize(
++    "units", [("USD millions", None), ("USD millions", "US$m"), (None, None)], ids=str
++)
++def test_a_new_block_without_scale_over_millions_is_accepted(tmp_path, units):
++    task, raw, check = _resumed(tmp_path, _cp1(*units), named_forecast_block())
++    assert _accept(tmp_path, task, raw, check) == raw
++
++
++def test_the_repair_the_issue_asks_for_is_accepted_and_divided(tmp_path):
++    cp1 = _cp1("USD thousands", "US$ thousands")
++    block = named_forecast_block(scale=1000, currency="USD")
++    task, raw, check = _resumed(tmp_path, cp1, block)
++    assert _accept(tmp_path, task, raw, check) == raw
++    assert cpos_forecast.parse(block, cp1).base["revenue"].amount == "1"
++
++
++@pytest.mark.parametrize("units", THOUSANDS.values(), ids=THOUSANDS)
++def test_a_block_accepted_before_is_rechecked_as_it_was(tmp_path, units):
++    task, raw, check = _resumed(tmp_path, _cp1(*units), named_forecast_block())
++    assert _accept(tmp_path, task, raw, lambda *_: ()) == raw  # accepted before this rule
++    assert _accept(tmp_path, task, raw, check) == raw
++
++
++def test_a_block_never_accepted_is_not_excused_by_its_retained_response(tmp_path):
++    task, raw, check = _resumed(tmp_path, _cp1("USD thousands"), named_forecast_block())
++
++    def rejected(*_):
++        return ("rejected",)
++
++    for first in (rejected, check):  # a retained rejected answer stays new on the next resume
++        with pytest.raises(ValueError, match="cpos_"):
++            _accept(tmp_path, task, raw, first)
++
++
++def test_a_handoff_supplied_as_retained_without_an_earlier_acceptance_is_new(tmp_path):
++    task, raw, check = _resumed(tmp_path, _cp1("USD thousands"), named_forecast_block())
++    with pytest.raises(ValueError, match="cpos_retained_rejected: CP-2G: .*state `scale`"):
++        _accept(tmp_path, task, raw, check, retained=raw)
++
++
++def _prepared_before_the_pins(prepared):
++    """`prepared` with the instructions of CP-2A and CP-2G as a run prepared before the pins."""
++    instructions = dict(prepared.plan.instructions)
++    for module_id in ("CP-2A", "CP-2G"):
++        spec = instructions[module_id]
++        (prepared.manifest.parent / spec.path).write_bytes(PRE_PIN)
++        instructions[module_id] = HandoffInput(
++            path=spec.path, sha256=hashlib.sha256(PRE_PIN).hexdigest()
++        )
++    plan = prepared.plan.model_copy(update={"instructions": instructions})
++    return dataclasses.replace(prepared, plan=plan)
++
++
++def test_a_resume_into_a_new_folder_keeps_an_accepted_block(tmp_path):
++    launch(tmp_path, "--live", "--ruling", str(RULING), pathway="distressed_restructuring")
++    prepared = _prepared_before_the_pins(
++        prepare(
++            tmp_path / "context.json",
++            tmp_path / "issuer",
++            tmp_path / "preview",
++            config="sol-medium",
++            cap="15",
++            modules=("CP-2G",),
++        )
++    )
++    sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
++    instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
++    producers = dependencies(prepared.ordered)
++    old = tmp_path / "old-run"
++    accepted: dict[str, bytes] = {}
++    for module_id in prepared.ordered:
++        built = submissions._module_task_inputs(
++            prepared, module_id, (sources, instructions), accepted, producers
++        )
++        assert built is not None
++        task_sources, supplied, _, _ = built
++        context = {
++            "run": {"pathway": prepared.plan.run.pathway},
++            "module_id": module_id,
++            "sources": {k: hashlib.sha256(v).hexdigest() for k, v in task_sources.items()},
++            "handoffs": {k: {"sha256": hashlib.sha256(v).hexdigest()} for k, v in supplied.items()},
++        }
++        routes = list(prepared.plan.layout.routes)
++        raw = answer(context, routes).encode()
++        if module_id in ("CP-1", "CP-2G"):
++            text = forecast_answer(context, routes, named_forecast_block())
++            if module_id == "CP-1":
++                head = "| Base | FY2025 |\n| --- | --- |"
++                assert head in text
++                text = text.replace(head, "| Base | FY2025 | Unit |\n| --- | --- | --- |")
++                for key, value in BASE.items():
++                    row = f"| {key} | {printed(key, value)} |"
++                    text = text.replace(row, f"{row} US$ thousands |")
++            raw = text.encode()
++        task = cpos.HandoffTask(
++            prepared.plan.run,
++            module_id,
++            instructions[module_id],
++            task_sources,
++            supplied,
++            1,
++            (),
++            accepted=dict(accepted),
++        )
++        # Each module as the earlier checker accepted it.
++        accepted[module_id], _ = cpos._handoff(task, old, lambda _, r=raw: r, lambda *_: (), 1)
++    found, _ = submissions._collect_accepted_prefix(old, prepared, "default", False)
++    assert [item.module_id for item in found] == list(prepared.ordered)
++
++
++def _as_before(check):
++    """`check` as it judged before the scale rule: the same, without that one issue."""
++    return lambda task, raw: tuple(i for i in check(task, raw) if ASKED not in i)
++
++
++def _never(_):
++    raise AssertionError("resume called the executor")
++
++
++def _two_attempts(tmp_path, first_check_is_old: bool):
++    """A pre-pin CP-2G run: attempt 1 sent back, attempt 2 accepted."""
++    cp1 = _cp1("USD thousands")
++    task, good, check = _resumed(tmp_path, cp1, named_forecast_block())
++    if first_check_is_old:  # sent back for the dropped source hashes alone
++        head, _, tail = good.decode().partition("## Sources\n\n")
++        first = f"{head}## Sources\n\n{tail.split(chr(10) * 2, 1)[1]}".encode()
++        judge = _as_before(check)
++    else:  # sent back for the missing scale, then repaired
++        first, judge = good, check
++        (tmp_path / "b").mkdir()
++        _, good, _ = _resumed(tmp_path / "b", cp1, named_forecast_block(scale=1000, currency="USD"))
++    answers = {1: first, 2: good}
++    response, _ = cpos._handoff(task, tmp_path / "run", lambda t: answers[t.attempt], judge, 2)
++    assert response == good != first
++    return task, good, check
++
++
++@pytest.mark.parametrize("first_check_is_old", [True, False], ids=["old checker", "new rule"])
++def test_a_run_accepted_on_its_second_attempt_resumes_in_its_folder(tmp_path, first_check_is_old):
++    task, accepted, check = _two_attempts(tmp_path, first_check_is_old)
++    assert cpos._handoff(task, tmp_path / "run", _never, check, 2)[0] == accepted
++
++
++def test_a_response_retained_but_never_reviewed_gets_the_rule(tmp_path):
++    task, raw, check = _resumed(tmp_path, _cp1("USD thousands"), named_forecast_block())
++
++    def interrupted(*_):
++        raise RuntimeError("stopped before the review")
++
++    with pytest.raises(RuntimeError):
++        _accept(tmp_path, task, raw, interrupted)
++    with pytest.raises(ValueError, match="cpos_module_failed: CP-2G: .*state `scale`"):
++        cpos._handoff(task, tmp_path / "run", _never, check, 1)
+diff --git a/web/src/pages/connected/report/Evidence.tsx b/web/src/pages/connected/report/Evidence.tsx
+index 418432c6b..99c769fe7 100644
+--- a/web/src/pages/connected/report/Evidence.tsx
++++ b/web/src/pages/connected/report/Evidence.tsx
+@@ -692,6 +692,7 @@ function FindFigure({
+     module ? entries.filter(({ output }) => output.module === module) : entries,
+     run,
+     snapshot,
++    module,
+   );
+   return (
+     <div className="grid min-w-0 gap-3 lg:col-span-12">
+diff --git a/web/src/pages/connected/report/EvidenceSearch.ql-F-WRP2-030.test.tsx b/web/src/pages/connected/report/EvidenceSearch.ql-F-WRP2-030.test.tsx
+new file mode 100644
+index 000000000..755c36252
+--- /dev/null
++++ b/web/src/pages/connected/report/EvidenceSearch.ql-F-WRP2-030.test.tsx
+@@ -0,0 +1,82 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ReportEvidence } from "./Evidence";
++import type { OutputEntry, PublishedRun, Snapshot } from "../publishedReport";
++
++const sha = "a".repeat(64);
++const entry = (module: string): OutputEntry => ({
++  selected: true,
++  output: { id: `case/${module}.md`, module, label: module, href: `${module}.md`, sha256: sha },
++  sections: [{ heading: "Key findings", level: 2, line: 3, blocks: [] }],
++});
++const file = (name: string, ...readBy: string[]) => ({
++  name,
++  type: "pdf",
++  documentDate: null,
++  readBy,
++  sha256: sha,
++});
++const run = {
++  folder: "case",
++  evidence: {
++    sources: [file("other.pdf", "CP-1"), file("annual.pdf", "CP-2"), file("chip.pdf")],
++    unused: [file("spare.pdf")],
++    unrecorded: [],
++  },
++} as unknown as PublishedRun;
++// CP-2's line 4 carries a citation of chip.pdf, which no Sources section of CP-2 names.
++const citation = { file: "chip.pdf", sha256: sha, label: "S1 p.1", reason: null };
++const snapshot = {
++  chips: { "case/CP-2.md:4": [citation] },
++  workspace: { models: [], handoffs: {}, outputs: {}, runs: {} },
++} as unknown as Snapshot;
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++  cleanup();
++});
++
++/** The Sources hits, as [text, address], that typing `query` on the `target` tab lists. */
++function search(target: string, query: string) {
++  vi.stubGlobal("fetch", () => new Promise(() => {}));
++  const entries = ["CP-1", "CP-2", "CP-3"].map(entry);
++  const page = { snapshot, run, entries, target };
++  render(<ReportEvidence {...page} mode="synthetic" />);
++  const box = screen.getByRole("searchbox", { name: "Search evidence" });
++  fireEvent.change(box, { target: { value: query } });
++  const region = screen.queryByRole("region", { name: "Sources" });
++  if (!region) return [];
++  return within(region)
++    .getAllByRole("link")
++    .map((link) => [link.textContent, link.getAttribute("href")]);
++}
++const names = (hits: (string | null)[][]) =>
++  hits.map(([text]) => /[a-z]+\.pdf/.exec(text ?? "")?.[0]);
++
++describe("F-WRP2-030", () => {
++  it("module filter narrows sources", () => {
++    expect(names(search("find/CP-2", "other.pdf"))).toEqual([]);
++  });
++
++  it("module filter keeps what the module cites, at the row's place across all files", () => {
++    const hits = search("find/CP-2", "pdf");
++    expect(names(hits)).toEqual(["annual.pdf", "chip.pdf"]);
++    expect(hits.map(([, href]) => href)).toEqual([
++      "#evidence/sources/-/file-1",
++      "#evidence/sources/-/file-2",
++    ]);
++  });
++
++  it("a module citing nothing lists no sources", () => {
++    expect(names(search("find/CP-3", "pdf"))).toEqual([]);
++  });
++
++  it("no module filter lists every matching file", () => {
++    expect(names(search("find", "pdf"))).toEqual([
++      "other.pdf",
++      "annual.pdf",
++      "chip.pdf",
++      "spare.pdf",
++    ]);
++  });
++});
+diff --git a/web/src/pages/connected/report/evidenceSearchModel.ts b/web/src/pages/connected/report/evidenceSearchModel.ts
+index 617814420..df1984446 100644
+--- a/web/src/pages/connected/report/evidenceSearchModel.ts
++++ b/web/src/pages/connected/report/evidenceSearchModel.ts
+@@ -13,6 +13,7 @@ import { handoffBlockAt, traceDetails } from "../ReportContent";
+ import { citationsAt } from "./traceCitations";
+ import { readGaps, registerGapRows } from "./gapReader";
+ import { drawnSections } from "./evidenceDrawn";
++import { citationsByFile } from "./EvidenceSources";
+ import { handoffName } from "./evidenceLabels";
+ 
+ export type SearchHit = {
+@@ -69,17 +70,43 @@ function citedSources(
+     : [];
+ }
+ 
++/**
++ * Whether a source is listed under a module filter: the module's own source references name it,
++ * either its handoff's Sources section (`readBy`) or a citation on a line of its designated
++ * handoff. A citation that names no file is not matched to one by its label. No filter, every source.
++ */
++function moduleCites(
++  run: PublishedRun,
++  entries: OutputEntry[],
++  snapshot: Snapshot | undefined,
++  module: string | undefined,
++) {
++  if (!module) return () => true;
++  const { sources, unused, unrecorded } = run.evidence;
++  const cited =
++    snapshot &&
++    citationsByFile(
++      snapshot,
++      entries.filter((entry) => entry.selected && entry.output.module === module),
++      new Set([...sources, ...unused, ...unrecorded].map(({ name }) => name)),
++    ).byFile;
++  return (source: PublishedRun["evidence"]["sources"][number]) =>
++    source.readBy.includes(module) || Boolean(cited?.has(source.name));
++}
++
+ /**
+  * The run's handoff lines (designated handoffs only), source files and recorded gaps whose text
+  * holds every typed word as a case-insensitive substring. Document order, no ranking, no fuzzy
+  * matching. A table row matches on its cells together; a word is not looked for across a cell edge.
+  * Text is matched as the reader sees it: a module is found by its name, not by its code.
++ * With a module filter, only the source files that module cites are listed.
+  */
+ export function searchEvidence(
+   query: string,
+   entries: OutputEntry[],
+   run: PublishedRun,
+   snapshot?: Snapshot,
++  moduleFilter?: string,
+ ) {
+   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+   const none = {
+@@ -171,6 +198,7 @@ export function searchEvidence(
+       }
+     }
+   }
++  const listed = moduleCites(run, entries, snapshot, moduleFilter);
+   let row = -1;
+   const sources: SearchHit[] = [
+     { label: "Used by a module", rows: run.evidence.sources },
+@@ -179,15 +207,14 @@ export function searchEvidence(
+   ].flatMap(({ label, rows }) =>
+     rows.flatMap((source) => {
+       row += 1;
+-      return holds(
+-        [
+-          source.name,
+-          source.type ?? "",
+-          source.documentDate ?? "",
+-          source.sha256 ?? "",
+-          label,
+-        ].join(" "),
+-      )
++      const text = [
++        source.name,
++        source.type ?? "",
++        source.documentDate ?? "",
++        source.sha256 ?? "",
++        label,
++      ].join(" ");
++      return listed(source) && holds(text)
+         ? [
+             {
+               key: `${label}:${source.name}`,
+diff --git a/web/src/pages/connected/visuals/EdgeMap.tsx b/web/src/pages/connected/visuals/EdgeMap.tsx
+index db1633533..d7977f616 100644
+--- a/web/src/pages/connected/visuals/EdgeMap.tsx
++++ b/web/src/pages/connected/visuals/EdgeMap.tsx
+@@ -1,6 +1,6 @@
+ import { useId } from "react";
+ import { Measured, wrap } from "../report/leads/kit/marks";
+-import type { SourceTable } from "./visualData";
++import type { Refuse, SourceTable } from "./visualData";
+ 
+ const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
+ const STANDARD = { width: 170, height: 64, column: 320, row: 104, pad: 20 };
+@@ -293,15 +293,21 @@ function EdgeFigure({
+   );
+ }
+ 
+-export function edgeMap(table: SourceTable, { compactKey }: { compactKey?: boolean } = {}) {
+-  if (table.headers.join("\0") !== MAP.join("\0")) return null;
++export function edgeMap(
++  table: SourceTable,
++  { compactKey, refuse = () => null }: { compactKey?: boolean; refuse?: Refuse } = {},
++) {
++  if (table.headers.join("\0") !== MAP.join("\0"))
++    return refuse("its table does not have the columns of a map");
+   const edges = table.rows.flatMap(
+     ([from = "", relationship = "", type = "", to = "", evidence = ""]) =>
+       [from, to, type, relationship].some((value) => !value || value.startsWith("Not supplied:"))
+         ? []
+         : [{ from, relationship, type, to, evidence }],
+   );
+-  if (!edges.length || edges.length !== table.rows.length) return null;
++  if (!table.rows.length) return refuse("its table lists no link");
++  if (edges.length !== table.rows.length)
++    return refuse("a link in its table lacks its start, end, type or relationship");
+   return (
+     <EdgeDiagram edges={edges} evidenceInDrawer={table.evidenceInDrawer} compactKey={compactKey} />
+   );
+diff --git a/web/src/pages/connected/visuals/EventLane.tsx b/web/src/pages/connected/visuals/EventLane.tsx
+index dc5b0695c..096f6cca2 100644
+--- a/web/src/pages/connected/visuals/EventLane.tsx
++++ b/web/src/pages/connected/visuals/EventLane.tsx
+@@ -4,7 +4,7 @@ import { Button } from "@/components/base/buttons/button";
+ import { StatusShape } from "@/components/status/shapes";
+ import { cx } from "@/utils/cx";
+ import { periodLabel } from "@/utils/periodLabel";
+-import type { SourceTable } from "./visualData";
++import type { Refuse, SourceTable } from "./visualData";
+ 
+ export const EVENT_HEADERS = [
+   "Event date",
+@@ -95,31 +95,40 @@ function dateSpan(date: string, precision: string) {
+   return { from, to: end.getTime() - DAY };
+ }
+ 
++/** One row's event, or what stops it being read, in words that finish "… is not drawn because". */
++function eventRecord(
++  [
++    date = "",
++    precision = "",
++    published = "",
++    event = "",
++    status = "",
++    source = "",
++    relevance = "",
++  ]: string[],
++  index: number,
++) {
++  const category = EVENT_LANES.find((lane) => status === lane || status.startsWith(`${lane} — `));
++  const span = dateSpan(date, precision);
++  if (!span) return "an event’s date cannot be read at its stated precision";
++  if (!category) return "an event’s status is not one this page can place";
++  if (!event) return "an event in its table has no name";
++  return { index, date, precision, published, event, status, source, relevance, category, ...span };
++}
++
+ export function eventRecords(table: SourceTable) {
+   if (table.headers.join("\0") !== EVENT_HEADERS.join("\0")) return [];
+-  return table.rows.flatMap(
+-    (
+-      [
+-        date = "",
+-        precision = "",
+-        published = "",
+-        event = "",
+-        status = "",
+-        source = "",
+-        relevance = "",
+-      ],
+-      index,
+-    ) => {
+-      const category = EVENT_LANES.find(
+-        (lane) => status === lane || status.startsWith(`${lane} — `),
+-      );
+-      const span = dateSpan(date, precision);
+-      if (!category || !event || !span) return [];
+-      return [
+-        { index, date, precision, published, event, status, source, relevance, category, ...span },
+-      ];
+-    },
+-  );
++  return table.rows.flatMap((row, index) => {
++    const record = eventRecord(row, index);
++    return typeof record === "string" ? [] : [record];
++  });
++}
++
++function eventProblem(table: SourceTable) {
++  if (table.headers.join("\0") !== EVENT_HEADERS.join("\0"))
++    return "its table does not have the columns of an event list";
++  const problem = table.rows.map(eventRecord).find((record) => typeof record === "string");
++  return problem ?? "its table lists no event";
+ }
+ 
+ export type EventRecord = ReturnType<typeof eventRecords>[number];
+@@ -536,9 +545,13 @@ function EventDrawing({ events, evidenceInDrawer, rowDetail }: Drawing) {
+   );
+ }
+ 
+-export function eventLane(table: SourceTable, rowDetail?: (index: number) => ReactNode) {
++export function eventLane(
++  table: SourceTable,
++  rowDetail?: (index: number) => ReactNode,
++  refuse: Refuse = () => null,
++) {
+   const events = eventRecords(table);
+-  if (!events.length || events.length !== table.rows.length) return null;
++  if (!events.length || events.length !== table.rows.length) return refuse(eventProblem(table));
+   events.sort((a, b) => a.from - b.from || a.to - b.to || a.index - b.index);
+   return (
+     <EventDrawing
+diff --git a/web/src/pages/connected/visuals/LegacyVisuals.test.tsx b/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
+index 2fbeb82de..02cbc183a 100644
+--- a/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
++++ b/web/src/pages/connected/visuals/LegacyVisuals.test.tsx
+@@ -36,7 +36,10 @@ it("draws only classified source tables and switches to the exact published valu
+   expect(within(screen.getByRole("dialog")).getByText("$m")).toBeVisible();
+   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+   expect(figure.getByRole("link", { name: "Source table" })).toHaveAttribute("href", "#line-20");
+-  expect(screen.queryByText("Wrong line")).toBeNull();
++  // D-WCV-006: a drawing whose table is absent keeps its place and says so, with no source link.
++  expect(screen.getByRole("note")).toHaveTextContent("its table is missing or cannot be read");
++  expect(screen.getByRole("heading", { name: "Wrong line" })).toBeVisible();
++  expect(screen.getAllByRole("link", { name: "Source table" })).toHaveLength(1);
+   fireEvent.click(figure.getByRole("button", { name: "Table" }));
+   expect(figure.getByRole("table", { name: "Refinancing need" })).toHaveTextContent("250.00");
+   expect(figure.getByRole("table")).toHaveTextContent("Not supplied: No estimate");
+diff --git a/web/src/pages/connected/visuals/charts.tsx b/web/src/pages/connected/visuals/charts.tsx
+index a18b16dde..10be076a7 100644
+--- a/web/src/pages/connected/visuals/charts.tsx
++++ b/web/src/pages/connected/visuals/charts.tsx
+@@ -19,6 +19,7 @@ import {
+   rangeTicks,
+   signedTicks,
+   word,
++  type Refuse,
+   type SourceTable,
+ } from "./visualData";
+ 
+@@ -32,6 +33,13 @@ export interface Frame {
+ 
+ type Descriptor = Record<string, unknown>;
+ 
++const NO_COLUMNS = "its table does not hold the columns the chart names";
++const UNREADABLE_FIGURE = "a figure in its table cannot be read as a number";
++const MIXED_UNITS = "its figures are not all stated in the chart’s unit";
++const REPEATED_LABEL = "a row label in its table is blank or repeated";
++const REPEATED_NAME = "two of its columns have the same name or none";
++const NO_FIGURE = "its table states no figure to plot";
++
+ function indices(table: SourceTable, values: unknown[]): number[] | null {
+   const result: number[] = [];
+   for (const index of values) {
+@@ -86,6 +94,12 @@ function unitsMatch(table: SourceTable, unit: string, columns: number[]) {
+   );
+ }
+ 
++/** Why `columns` cannot be plotted as figures in the chart’s unit; empty when they can. */
++function figureCause(table: SourceTable, descriptor: Descriptor, columns: number[]) {
++  if (!chartCells(table, columns)) return UNREADABLE_FIGURE;
++  return unitsMatch(table, word(descriptor.unit), columns) ? "" : MIXED_UNITS;
++}
++
+ /** A period table's rows in the one period order, each row whole: its cells and its source line.
+  * A Period cell that order cannot place stays last, as authored; the chart names it. */
+ function inPeriodOrder(table: SourceTable): SourceTable {
+@@ -97,17 +111,13 @@ function inPeriodOrder(table: SourceTable): SourceTable {
+   };
+ }
+ 
+-function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame) {
++function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const table = inPeriodOrder(authored);
+   const columns = indices(table, items(descriptor.columns));
+-  if (
+-    table.headers[0] !== "Period" ||
+-    !columns?.length ||
+-    columns.includes(0) ||
+-    !chartCells(table, columns) ||
+-    !unitsMatch(table, word(descriptor.unit), columns)
+-  )
+-    return null;
++  if (table.headers[0] !== "Period" || !columns?.length || columns.includes(0))
++    return refuse(NO_COLUMNS);
++  const cause = figureCause(table, descriptor, columns);
++  if (cause) return refuse(cause);
+   const groups = table.rows.map((row) => row[0] ?? "");
+   const series = columns.map((column) => {
+     const values = columnAmounts(table, column);
+@@ -118,12 +128,9 @@ function periods(authored: SourceTable, descriptor: Descriptor, frame: Frame) {
+     };
+   });
+   const values = series.flatMap((entry) => entry.values);
+-  if (
+-    !distinct(groups) ||
+-    !distinct(series.map((entry) => entry.name)) ||
+-    values.every((value) => value === null)
+-  )
+-    return null;
++  if (!distinct(groups)) return refuse(REPEATED_LABEL);
++  if (!distinct(series.map((entry) => entry.name))) return refuse(REPEATED_NAME);
++  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
+   return (
+     <TrendChart
+       {...frame}
+@@ -145,9 +152,13 @@ function decimalPlaces(value: number) {
+   return Math.max(0, (mantissa.split(".")[1]?.length ?? 0) - Number(exponent));
+ }
+ 
+-function waterfallSteps(table: SourceTable, column: number): WaterfallStep[] | null {
++function waterfallSteps(
++  table: SourceTable,
++  column: number,
++  refuse: Refuse,
++): WaterfallStep[] | null {
+   const labels = table.rows.map((row) => row[0] ?? "");
+-  if (!distinct(labels)) return null;
++  if (!distinct(labels)) return refuse(REPEATED_LABEL);
+   const amounts = columnAmounts(table, column);
+   // The running sum is kept in whole counts of the table's smallest stated decimal unit, so the
+   // closing equality is exact on the amounts as written, not on binary floats.
+@@ -165,6 +176,7 @@ function waterfallSteps(table: SourceTable, column: number): WaterfallStep[] | n
+       index,
+       running,
+       table.rows.length,
++      refuse,
+     );
+     if (!result) return null;
+     steps.push({ ...result.step, from: result.step.from / scale, to: result.step.to / scale });
+@@ -182,14 +194,17 @@ function waterfallStep(
+   index: number,
+   running: number,
+   count: number,
++  refuse: Refuse,
+ ) {
+-  if (amount == null) return null;
++  if (amount == null) return refuse("a step in its table states no amount that can be read");
+   const last = index === count - 1;
+   const total = index === 0 || last;
+   const from = total ? 0 : running;
+   const to = total ? amount : running + amount;
+-  if (!Number.isSafeInteger(to) || to < 0 || !validWaterfallTotal(last, running, amount))
+-    return null;
++  if (!Number.isSafeInteger(to)) return refuse("a figure is too large to add up exactly");
++  if (!validWaterfallTotal(last, running, amount))
++    return refuse("its steps do not add up to the stated closing total");
++  if (to < 0) return refuse("its running total falls below zero, which this chart cannot show");
+   return {
+     step: {
+       label: label ?? "",
+@@ -206,11 +221,12 @@ function validWaterfallTotal(last: boolean, running: number, value: number) {
+   return !last || running === value;
+ }
+ 
+-function waterfall(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function waterfall(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const column = indices(table, [descriptor.amount])?.[0];
+-  if (column === undefined || table.headers[0] !== "Step" || table.rows.length < 2) return null;
+-  if (!unitsMatch(table, word(descriptor.unit), [column])) return null;
+-  const steps = waterfallSteps(table, column);
++  if (column === undefined || table.headers[0] !== "Step") return refuse(NO_COLUMNS);
++  if (table.rows.length < 2) return refuse("its table has no opening and closing step");
++  if (!unitsMatch(table, word(descriptor.unit), [column])) return refuse(MIXED_UNITS);
++  const steps = waterfallSteps(table, column, refuse);
+   if (!steps) return null;
+   return (
+     <WaterfallChart
+@@ -302,26 +318,26 @@ function pairedColumns(
+   );
+ }
+ 
+-function paired(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function paired(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const slots = indices(table, [
+     descriptor.label,
+     ...items(descriptor.periods),
+     descriptor.prior,
+     descriptor.current,
+   ]);
+-  if (slots?.length !== 5) return null;
++  if (slots?.length !== 5) return refuse(NO_COLUMNS);
+   const [label = 0, priorPeriod = 1, currentPeriod = 3, prior = 2, current = 4] = slots;
+-  if (!chartCells(table, [prior, current])) return null;
++  if (!chartCells(table, [prior, current])) return refuse(UNREADABLE_FIGURE);
+   const labels = table.rows.map((row) => row[label] ?? "");
+-  if (!distinct(labels)) return null;
++  if (!distinct(labels)) return refuse(REPEATED_LABEL);
+   const same = sharedPeriods(table, priorPeriod, currentPeriod);
+   const names: [string, string] = same.names
+     ? [same.names[0], same.names[1]]
+     : [table.headers[prior] ?? "", table.headers[current] ?? ""];
+-  if (!distinct(names)) return null;
++  if (!distinct(names)) return refuse(REPEATED_NAME);
+   const pairs = table.rows.map((row) => rowAmounts(row, [prior, current]));
+   const values = pairs.flat();
+-  if (values.every((value) => value === null)) return null;
++  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
+   const sharedUnit = unitsMatch(table, word(descriptor.unit), [prior, current]);
+   if (
+     descriptor.kind === "dumbbell" &&
+@@ -343,12 +359,14 @@ function paired(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+       currentPeriod,
+     );
+   }
+-  if (!sharedUnit || !same.names || values.some((value) => value !== null && value < 0))
+-    return null;
++  if (!sharedUnit) return refuse(MIXED_UNITS);
++  if (!same.names) return refuse("its rows do not all compare the same two periods");
++  if (values.some((value) => value !== null && value < 0))
++    return refuse("a figure is below zero, which these columns cannot show");
+   return pairedColumns(table, frame, names, labels, pairs, label, [prior, current], values);
+ }
+ 
+-function range(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function range(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const slots = indices(table, [
+     descriptor.label,
+     descriptor.issuer,
+@@ -356,15 +374,12 @@ function range(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+     descriptor.median,
+     descriptor.high,
+   ]);
+-  if (slots === null) return null;
++  if (slots === null) return refuse(NO_COLUMNS);
+   const [label = 0, issuer = 1, low = 2, median = 3, high = 4] = slots;
+   const amounts = table.rows.map((row) => rowAmounts(row, [issuer, low, median, high]));
+-  if (
+-    !chartCells(table, [issuer, low, median, high]) ||
+-    amounts.flat().every((value) => value === null) ||
+-    !distinct(table.rows.map((row) => row[label] ?? ""))
+-  )
+-    return null;
++  if (!chartCells(table, [issuer, low, median, high])) return refuse(UNREADABLE_FIGURE);
++  if (amounts.flat().every((value) => value === null)) return refuse(NO_FIGURE);
++  if (!distinct(table.rows.map((row) => row[label] ?? ""))) return refuse(REPEATED_LABEL);
+   return (
+     <RangeStripChart
+       {...frame}
+@@ -399,12 +414,12 @@ function maturityDate(text: string) {
+   return Number.isFinite(date) && new Date(date).toISOString().slice(0, 10) === text ? date : null;
+ }
+ 
+-function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const slots = indices(table, [descriptor.label, descriptor.date, descriptor.yield]);
+-  if (slots === null) return null;
++  if (slots === null) return refuse(NO_COLUMNS);
+   const [label = 0, date = 1, yieldAt = 2] = slots;
+-  if (!chartCells(table, [yieldAt]) || !unitsMatch(table, word(descriptor.unit), [yieldAt]))
+-    return null;
++  const cause = figureCause(table, descriptor, [yieldAt]);
++  if (cause) return refuse(cause);
+   const yields = columnAmounts(table, yieldAt);
+   const points = table.rows.map((row, at) => {
+     const x = maturityDate(row[date] ?? "");
+@@ -417,11 +432,9 @@ function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+       yText: y === null ? null : (row[yieldAt] ?? null),
+     };
+   });
+-  if (
+-    !distinct(points.map((point) => point.name)) ||
+-    !points.some((point) => point.x !== null && point.y !== null)
+-  )
+-    return null;
++  if (!distinct(points.map((point) => point.name))) return refuse(REPEATED_LABEL);
++  if (!points.some((point) => point.x !== null && point.y !== null))
++    return refuse("no row in its table states both a readable date and a figure");
+   const xTitle = table.headers[date] ?? "";
+   const yTitle = table.headers[yieldAt] ?? "";
+   const allDates = points.map((point) => point.x);
+@@ -452,12 +465,12 @@ function scatter(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+   );
+ }
+ 
+-function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const slots = indices(table, [descriptor.label, descriptor.amount]);
+-  if (slots === null) return null;
++  if (slots === null) return refuse(NO_COLUMNS);
+   const [label = 0, column = 3] = slots;
+-  if (!chartCells(table, [column]) || !unitsMatch(table, word(descriptor.unit), [column]))
+-    return null;
++  const cause = figureCause(table, descriptor, [column]);
++  if (cause) return refuse(cause);
+   // Every facility is a part, in rank order. One without a balance above zero is a legend row and
+   // draws no segment, so the key names each colour and every facility left out of the plot.
+   const values = columnAmounts(table, column);
+@@ -466,12 +479,11 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+     value: values[i] ?? null,
+     text: row[column] ?? "",
+   }));
+-  if (
+-    !distinct(parts.map((part) => part.name)) ||
+-    parts.some((part) => (part.value ?? 0) < 0) ||
+-    !parts.some((part) => (part.value ?? 0) > 0)
+-  )
+-    return null;
++  if (!distinct(parts.map((part) => part.name))) return refuse(REPEATED_LABEL);
++  if (parts.some((part) => (part.value ?? 0) < 0))
++    return refuse("a figure is below zero, which a stacked total cannot show");
++  if (!parts.some((part) => (part.value ?? 0) > 0))
++    return refuse("its table states no figure above zero to stack");
+   return (
+     <StackChart
+       {...frame}
+@@ -482,12 +494,12 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+   );
+ }
+ 
+-function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const labels = indices(table, items(descriptor.label));
+   const slots = indices(table, [descriptor.current, descriptor.threshold, descriptor.direction]);
+-  if (!labels?.length || slots === null) return null;
++  if (!labels?.length || slots === null) return refuse(NO_COLUMNS);
+   const [current = 2, threshold = 1, direction = 4] = slots;
+-  if (!chartCells(table, [current, threshold])) return null;
++  if (!chartCells(table, [current, threshold])) return refuse(UNREADABLE_FIGURE);
+   const rows = table.rows.map((row) => {
+     const [value = null, target = null] = rowAmounts(row, [current, threshold]);
+     const unit = row.at(-2) ?? "";
+@@ -502,8 +514,8 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+       text: value === null ? null : (row[current] ?? null),
+     };
+   });
+-  if (rows.every((row) => row.target === null) || !distinct(rows.map((row) => row.label)))
+-    return null;
++  if (rows.every((row) => row.target === null)) return refuse("its table states no threshold");
++  if (!distinct(rows.map((row) => row.label))) return refuse(REPEATED_LABEL);
+   const source = chartTable(table);
+   return (
+     <BulletChart
+@@ -517,19 +529,19 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+   );
+ }
+ 
+-function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
+   const slots = indices(table, [descriptor.label, descriptor.scenario, descriptor.recovery]);
+-  if (slots === null) return null;
++  if (slots === null) return refuse(NO_COLUMNS);
+   const [label = 0, scenario = 1, column = 3] = slots;
+-  if (!chartCells(table, [column]) || !unitsMatch(table, word(descriptor.unit), [column]))
+-    return null;
++  const cause = figureCause(table, descriptor, [column]);
++  if (cause) return refuse(cause);
+   const groups = [...new Set(table.rows.map((row) => row[label] ?? ""))];
+   const names = [...new Set(table.rows.map((row) => row[scenario] ?? ""))];
+   const sourceRows = new Map(groups.map((group) => [group, new Map<string, string[]>()]));
+   for (const row of table.rows) {
+     const byScenario = sourceRows.get(row[label] ?? "");
+     const name = row[scenario] ?? "";
+-    if (byScenario?.has(name)) return null;
++    if (byScenario?.has(name)) return refuse("its table states one scenario twice for a row");
+     byScenario?.set(name, row);
+   }
+   const scope = table.rows.map((row) => row[column] ?? "");
+@@ -542,13 +554,10 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+     return { name, values, labels: texts.map((value, i) => (values[i] === null ? null : value)) };
+   });
+   const values = series.flatMap((entry) => entry.values);
+-  if (
+-    !distinct(groups) ||
+-    !distinct(names) ||
+-    values.every((value) => value === null) ||
+-    values.some((value) => value !== null && value < 0)
+-  )
+-    return null;
++  if (!distinct(groups) || !distinct(names)) return refuse("a row or scenario label is blank");
++  if (values.every((value) => value === null)) return refuse(NO_FIGURE);
++  if (values.some((value) => value !== null && value < 0))
++    return refuse("a figure is below zero, which these columns cannot show");
+   return (
+     <ColumnsChart
+       {...frame}
+@@ -567,31 +576,36 @@ function recovery(table: SourceTable, descriptor: Descriptor, frame: Frame) {
+   );
+ }
+ 
+-export function publishedChart(table: SourceTable, descriptor: Descriptor, frame: Frame) {
++export function publishedChart(
++  table: SourceTable,
++  descriptor: Descriptor,
++  frame: Frame,
++  refuse: Refuse = () => null,
++) {
+   if (table.headers.at(-2) !== "Reporting unit" || table.headers.at(-1) !== "Basis and limitation")
+-    return null;
++    return refuse("its table lacks the closing reporting unit and basis columns");
+   switch (descriptor.kind) {
+     case undefined:
+-      return periods(table, descriptor, frame);
++      return periods(table, descriptor, frame, refuse);
+     case "waterfall":
+-      return waterfall(table, descriptor, frame);
++      return waterfall(table, descriptor, frame, refuse);
+     case "grouped":
+     case "dumbbell":
+-      return paired(table, descriptor, frame);
++      return paired(table, descriptor, frame, refuse);
+     case "limits":
+       // Numeric roles alone do not attest the mandate, exposure date or NAV basis.
+       return null;
+     case "range":
+-      return range(table, descriptor, frame);
++      return range(table, descriptor, frame, refuse);
+     case "scatter":
+-      return scatter(table, descriptor, frame);
++      return scatter(table, descriptor, frame, refuse);
+     case "stack":
+-      return stack(table, descriptor, frame);
++      return stack(table, descriptor, frame, refuse);
+     case "bullet":
+-      return bullet(table, descriptor, frame);
++      return bullet(table, descriptor, frame, refuse);
+     case "recovery":
+-      return recovery(table, descriptor, frame);
++      return recovery(table, descriptor, frame, refuse);
+     default:
+-      return null;
++      return refuse("this page has no chart of the kind it names");
+   }
+ }
+diff --git a/web/src/pages/connected/visuals/index.ql-F-WCV-056.test.tsx b/web/src/pages/connected/visuals/index.ql-F-WCV-056.test.tsx
+new file mode 100644
+index 000000000..4817aa82f
+--- /dev/null
++++ b/web/src/pages/connected/visuals/index.ql-F-WCV-056.test.tsx
+@@ -0,0 +1,103 @@
++// D-WCV-005 (T-WCV-056-E02) and D-WCV-006 (T-WCV-056-E03). Descriptors and sections have the shape
++// `reader_fields` writes (src/deploy_workflow/credit_os/handoff_fields.py:404-580); table headers
++// are the producer's own (CHART_LAST_COLUMNS, STEP_HEADERS, EVENT_HEADERS). Figures are synthetic.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { LegacyVisuals } from ".";
++import { EVENT_HEADERS } from "./EventLane";
++
++afterEach(cleanup);
++
++const table = (line: number, headers: string[], rows: string[][]) => ({
++  heading: "Chart data: synthetic",
++  level: 3,
++  line: line - 2,
++  blocks: [
++    {
++      type: "table",
++      line,
++      headers,
++      rows: rows.map((cells, at) => ({ line: line + 2 + at, cells })),
++    },
++  ],
++});
++
++const STEP = ["Step", "Amount", "Reporting unit", "Basis and limitation"];
++const bridge = (title: string, line: number) => ({
++  title,
++  table: line,
++  unit: "US$m",
++  columns: [1],
++  kind: "waterfall",
++  amount: 1,
++});
++const step = (label: string, amount: string) => [label, amount, "US$m", "Synthetic basis"];
++const FALSE_CAUSE = /not on one comparable scale/;
++
++const note = () => screen.getByRole("note").textContent;
++
++describe("ql F-WCV-056", () => {
++  it("A refused drawing says why it was refused", () => {
++    const events = table(20, EVENT_HEADERS, [
++      [
++        "2027-13",
++        "month",
++        "2026-09-30",
++        "Notes due",
++        'Scheduled — "due 2027"',
++        "Synthetic source",
++        "Wall",
++      ],
++    ]);
++    render(
++      <LegacyVisuals
++        output={{ events: [{ lane: "Financing", table: 20, gap: null }] }}
++        sections={[events]}
++      />,
++    );
++    const eventNote = note();
++    cleanup();
++    // 100 + 20 is 120, not the stated closing 150.
++    const unreconciled = table(20, STEP, [
++      step("Opening", "100"),
++      step("Change", "20"),
++      step("Closing", "150"),
++    ]);
++    render(
++      <LegacyVisuals
++        output={{ charts: [bridge("EBITDA bridge", 20)] }}
++        sections={[unreconciled]}
++      />,
++    );
++    const bridgeNote = note();
++    expect.soft(eventNote).not.toMatch(FALSE_CAUSE);
++    expect.soft(eventNote).toMatch(/date/i);
++    expect.soft(bridgeNote).not.toMatch(FALSE_CAUSE);
++    expect.soft(bridgeNote).toMatch(/reconcil|closing|total|add up|sum/i);
++  });
++
++  it("A bridge the publisher accepts but the page refuses (below zero) is not blamed on scale", () => {
++    // 100 - 150 - -- = -50 reconciles, so `_bridge_amounts` accepts it; the drawing refuses a
++    // running total below zero (charts.tsx waterfallStep).
++    const below = table(20, STEP, [
++      step("Opening", "100"),
++      step("Outflow", "-150"),
++      step("Closing", "-50"),
++    ]);
++    render(
++      <LegacyVisuals output={{ charts: [bridge("Liquidity bridge", 20)] }} sections={[below]} />,
++    );
++    expect(note()).not.toMatch(FALSE_CAUSE);
++  });
++
++  it("An untitled or unmatched drawing leaves a stated gap", () => {
++    const sections = [
++      table(20, STEP, [step("Opening", "100"), step("Change", "20"), step("Closing", "120")]),
++    ];
++    render(<LegacyVisuals output={{ charts: [bridge("Absent table", 99)] }} sections={sections} />);
++    expect.soft(screen.queryAllByRole("note"), "chart at an absent table line").toHaveLength(1);
++    cleanup();
++    render(<LegacyVisuals output={{ charts: [bridge("", 20)] }} sections={sections} />);
++    expect.soft(screen.queryAllByRole("note"), "chart with no title").toHaveLength(1);
++  });
++});
+diff --git a/web/src/pages/connected/visuals/index.tsx b/web/src/pages/connected/visuals/index.tsx
+index 4a251f10a..5ce090a31 100644
+--- a/web/src/pages/connected/visuals/index.tsx
++++ b/web/src/pages/connected/visuals/index.tsx
+@@ -22,6 +22,12 @@ export { LegacyForecast } from "./LegacyForecast";
+ 
+ type Drawing = { descriptor: Record<string, unknown>; category: "chart" | "event" | "map" };
+ 
++const NOUN: Record<Drawing["category"], string> = {
++  chart: "chart",
++  event: "event list",
++  map: "map",
++};
++
+ function byCategory(
+   output: Record<string, unknown>,
+   key: string,
+@@ -55,6 +61,12 @@ function drawingChart({
+   frame: Parameters<typeof publishedChart>[2];
+ }) {
+   let chart: ReactNode;
++  // Every refusal names its cause; these words stand only if one did not.
++  let cause = "this page cannot draw its table";
++  const refuse = (found: string) => {
++    cause = found;
++    return null;
++  };
+   if (category === "chart") {
+     const attested =
+       descriptor.kind === "limits" &&
+@@ -65,15 +77,16 @@ function drawingChart({
+       basis.tableLines.includes(table.line);
+     chart = attested
+       ? portfolioLimits(table, basis, frame)
+-      : publishedChart(table, descriptor, frame);
++      : publishedChart(table, descriptor, frame, refuse);
+   } else {
+-    const drawing = category === "event" ? eventLane(table) : edgeMap(table);
++    const drawing =
++      category === "event" ? eventLane(table, undefined, refuse) : edgeMap(table, { refuse });
+     chart =
+       drawing === null ? null : (
+         <ChartWithTable {...frame} chart={drawing} table={chartTable(table)} />
+       );
+   }
+-  return chart;
++  return { chart, refusal: `The ${NOUN[category]} is not drawn because ${cause}.` };
+ }
+ 
+ interface Entry {
+@@ -97,6 +110,35 @@ function entry(first: boolean, draw: Entry["draw"]): Entry {
+   return { first, draw };
+ }
+ 
++function tableLine(value: unknown) {
++  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
++}
++
++/** Why a drawing with no stated gap of its own has nothing to set out; empty when it has. */
++function unplaceable(
++  category: Drawing["category"],
++  title: string,
++  line: number | undefined,
++  found: boolean,
++) {
++  const cause = !title
++    ? "it has no title"
++    : line === undefined
++      ? "it names no table"
++      : found
++        ? ""
++        : "its table is missing or cannot be read";
++  return cause && `The ${NOUN[category]} is not drawn because ${cause}.`;
++}
++
++/** The module's own gap words; where they cite a source, its leading words and the way to Evidence. */
++function statedGap(gap: string, evidence: boolean) {
++  const lead = /^(Not supplied|Not calculated|Not assessable|Not established|Withheld)\b/i;
++  return evidence && containsReference(gap)
++    ? `${lead.exec(gap)?.[1] ?? "Not established"}. See Evidence.`
++    : readerText(gap);
++}
++
+ interface LegacyVisualsProps {
+   output: unknown;
+   sections?: unknown;
+@@ -136,40 +178,34 @@ export function LegacyVisuals({
+     return compareLines(a, b);
+   });
+   const box = cards ? " rounded-xl border border-border-hairline bg-surface-card p-5" : "";
+-  const entries = drawings.flatMap(({ descriptor, category }): Entry[] => {
+-    const title = word(descriptor.title ?? descriptor.lane ?? descriptor.name);
+-    const line = descriptor.table;
+-    if (!title || typeof line !== "number" || !Number.isSafeInteger(line) || line <= 0) return [];
+-    const link = evidenceHref?.(line);
++  const entries = drawings.map(({ descriptor, category }, at): Entry => {
++    const written = word(descriptor.title ?? descriptor.lane ?? descriptor.name);
++    const title = written || `Untitled ${NOUN[category]}`;
++    const line = tableLine(descriptor.table);
++    const publishedTable = line === undefined ? undefined : tables.get(line);
++    const gap = word(descriptor.gap);
++    // A drawing that cannot be set out keeps its place and says why; it is never dropped.
++    const absent = gap ? "" : unplaceable(category, written, line, publishedTable !== undefined);
++    // A line that names no readable table is no source to link to.
++    const link = line === undefined || (!gap && !publishedTable) ? undefined : evidenceHref?.(line);
+     const actions =
+       link && !print ? (
+         <PublishedSource href={link} name={title}>
+           Source table
+         </PublishedSource>
+       ) : undefined;
+-    const gap = word(descriptor.gap);
+     const first = cards === true && primary !== undefined && title === primary;
+-    const key = `${category}-${title}-${String(line)}`;
+-    if (gap) {
+-      return [
+-        entry(first, (wide) => (
+-          <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
+-            <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
+-            <GapPanel
+-              role="note"
+-              reason={
+-                (link || print) && containsReference(gap)
+-                  ? `${/^(Not supplied|Not calculated|Not assessable|Not established|Withheld)\b/i.exec(gap)?.[1] ?? "Not established"}. See Evidence.`
+-                  : readerText(gap)
+-              }
+-            />
+-            {actions}
+-          </section>
+-        )),
+-      ];
++    // An untitled drawing adds its position, so two of them never share a key.
++    const key = [category, title, String(line), ...(written ? [] : [at])].join("-");
++    if (gap || absent || line === undefined || !publishedTable) {
++      return entry(first, (wide) => (
++        <section key={key} className={`${TRACE_HOST} grid min-w-0 gap-2${box}${wide}`}>
++          <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
++          <GapPanel role="note" reason={absent || statedGap(gap, Boolean(link) || print)} />
++          {actions}
++        </section>
++      ));
+     }
+-    const publishedTable = tables.get(line);
+-    if (!publishedTable) return [];
+     const table = {
+       ...publishedTable,
+       evidenceInDrawer: Boolean(link) || print,
+@@ -189,55 +225,61 @@ export function LegacyVisuals({
+     const note =
+       descriptor.unit === "x" ? "x (times)" : unitLabel(word(descriptor.unit)) || undefined;
+     const frame = { title, note, actions, as: Heading };
+-    const chart = drawingChart({ category, descriptor, published, basis, link, table, frame });
++    const { chart, refusal } = drawingChart({
++      category,
++      descriptor,
++      published,
++      basis,
++      link,
++      table,
++      frame,
++    });
+     const limits = category === "chart" && descriptor.kind === "limits";
+-    return [
+-      entry(first, (wide) => (
+-        <div
+-          className={`${TRACE_HOST} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2${box}${wide}`}
+-          key={key}
+-        >
+-          {chart ?? (
+-            <>
+-              <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
+-              {actions}
+-              {limits && loading ? (
+-                <p role="status" className="text-small text-text-secondary">
+-                  Loading the portfolio limits.
++    return entry(first, (wide) => (
++      <div
++        className={`${TRACE_HOST} grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2${box}${wide}`}
++        key={key}
++      >
++        {chart ?? (
++          <>
++            <Heading className="font-display text-h4 first-letter:uppercase">{title}</Heading>
++            {actions}
++            {limits && loading ? (
++              <p role="status" className="text-small text-text-secondary">
++                Loading the portfolio limits.
++              </p>
++            ) : limits && failed ? (
++              <>
++                <p role="note" className="text-small text-text-secondary">
++                  The portfolio basis could not be loaded.
+                 </p>
+-              ) : limits && failed ? (
+-                <>
+-                  <p role="note" className="text-small text-text-secondary">
+-                    The portfolio basis could not be loaded.
+-                  </p>
+-                  {!print && <ChartTable caption={title} {...chartTable(table)} />}
+-                </>
+-              ) : (
+-                <>
+-                  <GapPanel
+-                    role="note"
+-                    reason={
+-                      limits
+-                        ? "The portfolio limits could not be checked against the mandate for this run."
+-                        : "The chart is not drawn because its figures are not on one comparable scale."
+-                    }
+-                  />
+-                  {!print && <ChartTable caption={title} {...chartTable(table)} />}
+-                </>
+-              )}
+-            </>
+-          )}
+-          {!print && qualified.has(descriptor) && (
+-            <ChartQualifications
+-              category={category}
+-              sections={sourceSections}
+-              line={line}
+-              evidenceHref={evidenceHref}
+-            />
+-          )}
+-        </div>
+-      )),
+-    ];
++                {!print && <ChartTable caption={title} {...chartTable(table)} />}
++              </>
++            ) : (
++              <>
++                <GapPanel
++                  role="note"
++                  reason={
++                    limits
++                      ? "The portfolio limits could not be checked against the mandate for this run."
++                      : refusal
++                  }
++                />
++                {!print && <ChartTable caption={title} {...chartTable(table)} />}
++              </>
++            )}
++          </>
++        )}
++        {!print && qualified.has(descriptor) && (
++          <ChartQualifications
++            category={category}
++            sections={sourceSections}
++            line={line}
++            evidenceHref={evidenceHref}
++          />
++        )}
++      </div>
++    ));
+   });
+   // At lg the cards sit two to a row: the primary card, and a card left alone in its row, take both.
+   const wides = widths(entries.map((e) => e.first));
+diff --git a/web/src/pages/connected/visuals/visualData.ts b/web/src/pages/connected/visuals/visualData.ts
+index 3e92d962b..d24a194ad 100644
+--- a/web/src/pages/connected/visuals/visualData.ts
++++ b/web/src/pages/connected/visuals/visualData.ts
+@@ -24,6 +24,9 @@ export function stringsIn(value: unknown): string[] {
+   return strings(value) ? value : [];
+ }
+ 
++/** Told why a table is not drawn, in words that finish "… is not drawn because"; answers no drawing. */
++export type Refuse = (cause: string) => null;
++
+ export interface SourceTable {
+   line: number;
+   headers: string[];

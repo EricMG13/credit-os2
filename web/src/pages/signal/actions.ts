@@ -32,6 +32,11 @@ export const STALE_SENTENCE =
 
 export type SignalActions = {
   write: (request: SignalWrite) => Promise<SignalAnswer>;
+  /**
+   * A write the page makes on its own (the read marks), not one the reader asked for: it leaves
+   * the page's last sentence in view. Absent where `write` already does that.
+   */
+  automatic?: (request: SignalWrite) => Promise<SignalAnswer>;
   /** The reader pressed Show on the new-stories pill: its stories join the list drawn. */
   reveal: () => void;
   /** Read the service again now (the feed alert's Retry). */

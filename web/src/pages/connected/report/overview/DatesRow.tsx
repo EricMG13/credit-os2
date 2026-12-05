@@ -3,7 +3,7 @@ import { Button } from "@/components/base/buttons/button";
 import type { PublishedRun, Snapshot } from "../../publishedReport";
 import type { ReportView } from "../../reportView";
 import { buildCalendar, upcomingCalendarRows } from "../Calendar";
-import { foldRows } from "../calendarRows";
+import { foldRows, recordingModules } from "../calendarRows";
 import { asOfDate } from "../../runFigures";
 import { cx } from "@/utils/cx";
 import { TextLink, textLinkClass } from "../../../run/TextLink";
@@ -33,7 +33,7 @@ function events(rows: readonly WatchRow[]): Event[] {
 }
 
 const shown = (date: string) => asOfDate(date);
-const owners = (event: Event) => [...new Set(event.rows.map((row) => row.owner))];
+const owners = (event: Event) => recordingModules(event.rows).map(({ owner }) => owner);
 
 /** The events of one day share one mark, numbered by their places in the list below. */
 type Mark = { key: string; from: number; numbers: number[] };
@@ -205,7 +205,7 @@ function EventItem({ event, index }: { event: Event; index: number }) {
         )}
         <Recorded modules={owners(event)} />
       </div>
-      {/* One trace an event: the first module's row. The Calendar holds every module's row. */}
+      {/* One trace an event: the first module's row. The Calendar also draws one control per folded event and lists every module's row in its drawer. */}
       {row && (
         <PublishedSource
           href={row.href}

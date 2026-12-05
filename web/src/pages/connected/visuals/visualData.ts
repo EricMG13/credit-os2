@@ -24,6 +24,9 @@ export function stringsIn(value: unknown): string[] {
   return strings(value) ? value : [];
 }
 
+/** Told why a table is not drawn, in words that finish "… is not drawn because"; answers no drawing. */
+export type Refuse = (cause: string) => null;
+
 export interface SourceTable {
   line: number;
   headers: string[];

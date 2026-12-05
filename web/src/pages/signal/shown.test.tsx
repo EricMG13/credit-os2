@@ -103,7 +103,7 @@ describe("a view that says how many entries are drawn first", () => {
     kind("News");
     expect(headlines()).toEqual([BRIGHTWELL, CORVANE]);
     expect(older()).toBeNull();
-    kind("Regulators");
+    kind("Regulatory cases");
     expect(headlines()).toEqual([TESSALY]);
     expect(older()).toBeNull();
     kind("All");
@@ -113,7 +113,7 @@ describe("a view that says how many entries are drawn first", () => {
 
   it("counts an older entry of the chosen kind as waiting", () => {
     show("/signal/main/feed/for-you", ranked(4, ["lenmark", "karsten"]));
-    kind("Ratings");
+    kind("Rating actions");
     expect(headlines()).toEqual([HALVORSEN]);
     expect(older()).toBeNull();
     kind("News");
@@ -164,7 +164,7 @@ describe("a view that says nothing of it", () => {
   it("draws its whole order and keeps Show older for the older entries, whatever the filter", () => {
     show("/signal/main/feed/for-you");
     expect(headlines()).toEqual([CORVANE, TESSALY, HALVORSEN, BRIGHTWELL]);
-    kind("Ratings");
+    kind("Rating actions");
     expect(headlines()).toEqual([HALVORSEN]);
     // As before: the button stands for the older entries, of any kind.
     expect(older()).not.toBeNull();
