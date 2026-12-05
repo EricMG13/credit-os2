@@ -324,6 +324,7 @@ function exhibit(
   const data = printed.table;
   // A column the page does not draw, such as Source, withholds nothing in the columns it does draw.
   const columns = displayColumns(data.headers, false, table.rows);
+  if (!columns.length) return [];
   const rows = data.rows.map((row) => {
     if (columns.every((at) => !row.cells[at]?.trim() || safe(row.cells[at]))) return row;
     const cells = row.cells.map((cell, at) =>
@@ -331,6 +332,7 @@ function exhibit(
     );
     return { ...row, cells };
   });
+  if (!displayColumns(data.headers, false, rows).length) return [];
   const notes = [...(note ? [note] : []), ...released];
   // Each sentence speaks only of what the page lacks. With no note printed over the table, that is
   // its basis; under a printed note it is the cells, which read "Withheld", and nothing is said of
@@ -1597,14 +1599,15 @@ function archivedPortfolio(
   const decided = archivedPortfolioDecision(committee, safe);
   const archive = decided?.passage;
   const treatment = decisionTreatment(view, run, "CP-6", "committee", safe);
-  const hold = treatment?.status === "withheld" ? treatment.reason : "";
-  if (!archive && !hold) return null;
+  const held = Boolean(treatment?.held);
+  const hold = treatment?.held ? treatment.reason : "";
+  if (!archive && !held) return null;
   const position = portfolioExposure(view, safe, archive ? undefined : (run.asOf ?? ""));
   const historicalFinding = archive?.body === PORTFOLIO_DISPOSITION + " " + PORTFOLIO_EXPLANATION;
   if (!historicalFinding && !position?.observed) return null;
   const status = treatment?.status ?? "unavailable";
   const archiveCut = decided?.cut ?? 0;
-  const stop = positionStop(view, run, safe, Boolean(hold));
+  const stop = positionStop(view, run, safe, held);
   const shown = positionLeft(position, stop);
   const parts = { committee, run, safe, archive, archiveCut, position: shown, hold, status };
   return statingStop(portfolioPurpose(parts), stop);

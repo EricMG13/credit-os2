@@ -119,3 +119,47 @@ it("leaves out a register note that names a register row, and withholds what it 
   expect(screen.queryByRole("cell", { name: "8" })).toBeNull();
   expect(screen.getByText(CELLS_WITHHELD)).toBeVisible();
 });
+
+it("treats a register with zero displayable columns as missing without emitting an orphan heading", () => {
+  const sourceOnly = table("T2DS.6 — Break points", ["Source"], [["Filing p.4"]], 40);
+  const { snapshot } = report("distressed_restructuring", "CP-2A", [SCENARIOS, sourceOnly]);
+  open(snapshot, "distressed-restructuring");
+  expect(screen.getAllByRole("table")).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "Break points" })).toBeNull();
+  expect(screen.getByText("No break points table is shown in this report.")).toBeVisible();
+});
+
+it("never draws a register table or prompt text from hidden Request sections", () => {
+  const { snapshot, run, add } = publication("distressed_restructuring");
+  run.issuer = "Synthetic Borrower";
+  add("CP-2A", [
+    context("Request"),
+    {
+      heading: "T2DS.1 Scenarios",
+      level: 4,
+      line: 4,
+      blocks: [
+        {
+          type: "text",
+          line: 5,
+          end: 5,
+          text: "Prompt instruction inside Request register section.",
+        },
+        {
+          type: "table",
+          line: 6,
+          headers: ["Scenario ID", "Name", "EBITDA decline s"],
+          rows: [{ line: 8, cells: ["s01", "Internal prompt scenario", "0.25"] }],
+        },
+      ],
+    },
+    context("Findings", 12),
+    text("Bottom line", "Downside assessment is limited.", 14),
+  ]);
+  const { container } = open(snapshot, "distressed-restructuring");
+  expect(container.textContent).not.toContain("Internal prompt scenario");
+  expect(container.textContent).not.toContain(
+    "Prompt instruction inside Request register section.",
+  );
+  expect(screen.getByText("No downside stress table is shown in this report.")).toBeVisible();
+});
