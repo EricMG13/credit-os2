@@ -218,7 +218,6 @@ def test_an_all_null_block_keeps_its_own_reason(tmp_path, provider, capsys, monk
     assert "gives no forecast drivers" in _completion(out)["forecast_failure"]
 
 
-
 LAYER1, LAYER1_PATHWAY = ("CP-1", "CP-MODEL"), "covenant_refinancing"
 
 
@@ -405,3 +404,46 @@ def test_library_keeps_both_withheld_paths_across_runs(tmp_path, provider, capsy
     l1_completion = _completion(l1_copy)
     assert l1_completion["cp_forecast_published"] is False
     assert by_folder[l1_copy.name]["forecastWithheld"] == l1_completion["forecast_failure"]
+
+
+def test_library_and_deliver_compose_358_427_428(tmp_path, provider, capsys, monkeypatch):
+    """#358 + #427 + #428: new unscaled Layer-1 (#358), older unscaled CP-2G (#427), and older
+    unscaled Layer-1 (#428) runs all withhold figures and preserve distinct `forecastWithheld`
+    reasons in one library build, while `deliver()` refuses both older manifests."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    with monkeypatch.context() as c427:
+        out_427 = _completed_before(ws, provider, capsys, c427)
+
+    ws_428 = tmp_path / "ws_428"
+    ws_428.mkdir()
+    with monkeypatch.context() as c428:
+        c428.setattr(launcher, "AS_OF", "2025-06-30")
+        out_428_src = _layer1_completed(ws_428, provider, capsys, c428, "US$ thousands")
+    out_428 = ws / "runs" / "older-layer1"
+    shutil.copytree(out_428_src, out_428)
+
+    ws_358 = tmp_path / "ws_358"
+    ws_358.mkdir()
+    with monkeypatch.context() as c358_mp:
+        c358_mp.setattr(launcher, "AS_OF", "2025-12-31")
+        _cp1_in(c358_mp, "US$ thousands")
+        out_358_src = _layer1_run(ws_358, provider, capsys)
+    out_358 = ws / "runs" / "new-layer1"
+    shutil.copytree(out_358_src, out_358)
+
+    assert update_library.update_library(ws).excluded == []
+    data = data_of(ws)
+    assert data["workspace"]["models"] == []
+    by_folder = {r["folder"]: r for r in data["workspace"]["runs"].values()}
+    assert MISSING in by_folder[out_427.name]["forecastWithheld"]
+    assert MISSING in by_folder[out_428.name]["forecastWithheld"]
+    c358 = _completion(out_358)
+    assert c358["cp_forecast_published"] is False
+    assert by_folder[out_358.name]["forecastWithheld"] == c358["forecast_failure"]
+
+    for old_dir in (out_427, out_428):
+        manifest = next(old_dir.glob("delivery-*.json"))
+        with pytest.raises(ValueError, match=MISSING):
+            deliver(manifest, old_dir / "republish")
+        assert not (old_dir / "republish").exists()
