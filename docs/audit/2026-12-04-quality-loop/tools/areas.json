@@ -1,0 +1,29 @@
+{
+ "product": ["web/**", "react_frontend/**", "src/**", "apps/**", "prompts/**", "tools/**", "proof/**"],
+ "tests": ["tests/**", "proof/test_*.py", "**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs", "**/*.fixture.ts", "**/*.fixture.tsx", "**/test-helpers.tsx", "**/test-fixture.ts", "web/test-fixtures/**", "web/src/**/*.cases.json", "web/src/**/*_replay_*.json","web/src/setup.ts", "web/src/pages/connected/report/fixtures/**", "web/src/pages/connected/report/leads/fixtures/**"],
+ "areas": [
+  {"id": "SIG", "role": "priority", "globs": ["src/deploy_workflow/signal/**", "web/src/pages/signal/**", "web/src/pages/connected/signal*", "web/src/pages/connected/signal*/**", "react_frontend/signal_host.py"]},
+  {"id": "INV", "role": "priority", "globs": ["tools/**", "proof/**", "web/scripts/**", "web/src/pages/Kit*", "web/src/pages/Kit*/**", "web/src/pages/kitTransDigmData.ts", "apps/issuer-library/fixtures/**"]},
+  {"id": "WST", "globs": ["web/src/pages/connected/StartRun*", "web/src/pages/connected/start/**", "web/src/pages/connected/startAction.ts", "web/src/pages/connected/issuerEntry*", "web/src/pages/connected/Run*", "web/src/pages/connected/run*", "web/src/pages/connected/run*/**"]},
+  {"id": "WRP1", "globs": ["web/src/pages/connected/report/leads/*", "web/src/pages/connected/report/leads/kit/**"]},
+  {"id": "WRP2", "globs": ["web/src/pages/connected/report/*"]},
+  {"id": "WRP3", "role": "remainder", "globs": ["web/src/pages/connected/report/**", "web/src/pages/connected/export/**", "web/src/pages/connected/Report*", "web/src/pages/connected/publishedReport*", "web/src/pages/connected/reportView*", "web/src/pages/connected/richText*", "web/src/pages/connected/PublishedTable*", "web/src/pages/connected/HeadlineFigures*", "web/src/pages/connected/sourceFiles*"]},
+  {"id": "WSA", "globs": ["web/src/pages/library/**", "web/src/pages/model/**", "web/src/pages/run/**", "web/src/pages/route-table*", "web/src/pages/route-match.ts", "web/src/pages/source.ts", "web/src/pages/worked-example*", "web/src/App*", "web/src/main.tsx", "web/src/data*", "web/src/route*"]},
+  {"id": "WCV", "globs": ["web/src/pages/connected/Coverage*", "web/src/pages/connected/coverage*", "web/src/pages/connected/coverage*/**", "web/src/pages/connected/libraryRows/**", "web/src/pages/connected/libraryTable/**", "web/src/pages/connected/visuals/**", "web/src/pages/connected/MarketFileSettings*"]},
+  {"id": "SVC", "globs": ["react_frontend/**"]},
+  {"id": "RUN", "globs": ["src/deploy_workflow/run_start/**", "src/deploy_workflow/inbox/**", "src/deploy_workflow/accounts/**", "src/deploy_workflow/http_base.py", "src/deploy_workflow/public_origin.py"]},
+  {"id": "ORC", "globs": ["src/deploy_workflow/owners/cpos*", "src/deploy_workflow/owners/pins.py"]},
+  {"id": "MOD1", "globs": ["src/deploy_workflow/owners/cp[12]*.py"]},
+  {"id": "MOD2", "role": "remainder", "globs": ["src/deploy_workflow/owners/**"]},
+  {"id": "MOD3", "globs": ["src/deploy_workflow/method_s*.py", "prompts/**"]},
+  {"id": "MRS", "globs": ["src/deploy_workflow/model/**", "src/deploy_workflow/research/**", "src/deploy_workflow/tools/**", "src/deploy_workflow/prompts/**"]},
+  {"id": "DLV1", "globs": ["src/deploy_workflow/credit_snapshot*.py", "src/deploy_workflow/rv_*.py", "src/deploy_workflow/portfolio_*.py", "src/deploy_workflow/market_*.py", "src/deploy_workflow/reference_*.py", "src/deploy_workflow/sector_*.py", "src/deploy_workflow/bics_*.py", "src/deploy_workflow/openfigi*.py", "src/deploy_workflow/recommendation*.py"]},
+  {"id": "DLV2", "globs": ["src/deploy_workflow/earnings*.py", "src/deploy_workflow/financial_*.py", "src/deploy_workflow/statement_*.py", "src/deploy_workflow/owner_workflow*.py", "src/deploy_workflow/workflow*.py", "src/deploy_workflow/host*.py", "src/deploy_workflow/derived*.py", "src/deploy_workflow/calc_checks*.py", "src/deploy_workflow/cp2_scorecard*.py", "src/deploy_workflow/liquidity*.py", "src/deploy_workflow/restructuring*.py", "src/deploy_workflow/trailing*.py", "src/deploy_workflow/inline_xbrl*.py", "src/deploy_workflow/run_inputs*.py", "src/deploy_workflow/run_events*.py"]},
+  {"id": "DLV3", "role": "remainder", "globs": ["src/deploy_workflow/**", "apps/**"]},
+  {"id": "ENG1", "globs": ["src/deploy_vii/inputs/**", "src/deploy_vii/bindings/**", "src/deploy_vii/live/**", "src/deploy_vii/model/**", "src/deploy_vii/methods/**", "src/deploy_vii/assets/**"]},
+  {"id": "ENG2", "globs": ["src/deploy_vii/cp*.py"]},
+  {"id": "ENG3", "role": "remainder", "globs": ["src/deploy_vii/**"]},
+  {"id": "WSH", "role": "remainder", "globs": ["web/**"]},
+  {"id": "JNY", "globs": []}
+ ]
+}

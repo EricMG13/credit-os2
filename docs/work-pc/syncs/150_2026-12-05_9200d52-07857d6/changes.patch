@@ -1,0 +1,1452 @@
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 212169e3e..e9fa79e83 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -458,8 +458,8 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is
+     (a market-dependent screen with no market read, a news-dependent one with no Signal): nothing
+     is recorded then, so a gap in a source never reads as every issuer leaving. No baseline
+     (first evaluation, or after an edit) records one and notifies nothing. The baseline holds the
+-    time, the members with their names, the level figures and the story ids of each issuer's
+-    seven-day window."""
++    time, the members with their names, the level figures with their stated units and the story
++    ids of each issuer's seven-day window."""
+     filters, notify = screen["filters"], screen["notify"]
+     if (_needs_market(filters) and _no_market(reply)) or (
+         (filters["news7d"] or notify["news"]) and news is None
+@@ -473,12 +473,17 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is
+         level["field"]: {k: t for k in names if (t := view.figure_text(level["field"], k))}
+         for level in notify["levels"]
+     }
++    units = {
++        field: {k: cell[1] for k in found if (cell := view.cell(field, k)) is not None}
++        for field, found in values.items()
++    }
+     state = {
+         "at": at.isoformat(),
+         "group": view.group,
+         "members": sorted(now_members),
+         "names": {k: names[k] for k in sorted(now_members)},
+         "values": values,
++        "units": units,
+         "stories": {key: _recent_ids(item) for key, item in (news or {}).items()},
+         "feed": FEED,
+     }
+@@ -508,9 +513,8 @@ def evaluate(  # noqa: PLR0913 - the store-wide market marks a market screen is
+             gone = names.get(key) or baseline.get("names", {}).get(key) or key
+             note("left", key, f"{gone} left {screen['name']}")
+     if baseline.get("group") == view.group:  # a different period is not a crossing
+-        for key, message in _crossings(
+-            notify["levels"], view, values, baseline["values"], now_members | before
+-        ):
++        seen = now_members | before
++        for key, message in _crossings(notify["levels"], view, state, baseline, seen):
+             note("level", key, message)
+     if notify["news"]:
+         since = _published(baseline.get("at"))
+@@ -666,27 +670,33 @@ def _unit_suffix(unit: str) -> str:
+ def _crossings(
+     levels: Sequence[Mapping[str, str]],
+     view: _Reply,
+-    values: Mapping[str, Mapping[str, str]],
+-    before: Mapping[str, Mapping[str, str]],
++    state: Mapping[str, Any],
++    baseline: Mapping[str, Any],
+     issuers_seen: set[str],
+ ) -> Iterator[tuple[str, str]]:
+     """(issuer, message) for each issuer that was a member before or is now, whose figure moved
+     from not-on-the-side to the chosen side of a level; the figure at the boundary, or a missing
+-    one, is not on either side. The message names the figure now and the level, in the figure's
+-    stated unit: "interest cover 1.95x, crossed below 2.00x"."""
++    one, is not on either side. A prior in another unit is no prior, as for the trend (R17-40);
++    nor is one whose unit is not recorded (two stated units, or a baseline written before units
++    were kept). The message names the figure now and the level, in the figure's stated unit:
++    "interest cover 1.95x, crossed below 2.00x"."""
+     for level in levels:
+         field, op, line = level["field"], level["op"], Decimal(level["level"])
+         label = view.labels.get(field, {}).get("label", field)
++        values, before = state["values"][field], baseline["values"].get(field, {})
++        units, priors = state["units"][field], baseline.get("units", {}).get(field, {})
+         for key in sorted(issuers_seen):
+-            new, old = values[field].get(key), before.get(field, {}).get(key)
++            new, old = values.get(key), before.get(key)
+             if new is None or old is None:
+                 continue  # a missing figure is not a side
++            unit = units.get(key)
++            if unit is None or priors.get(key) != unit:
++                continue  # figures not known to be in one unit are not compared
+             if _side(op, Decimal(new.replace(",", "")), line) and not _side(
+                 op, Decimal(old.replace(",", "")), line
+             ):
+-                cell = view.cell(field, key)
+-                unit = _unit_suffix(cell[1]) if cell is not None else ""
+-                yield key, f"{label} {new}{unit}, crossed {op} {level['level']}{unit}"
++                suffix = _unit_suffix(unit)
++                yield key, f"{label} {new}{suffix}, crossed {op} {level['level']}{suffix}"
+ 
+ 
+ def evaluate_all(
+@@ -767,9 +777,16 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two
+ def _log_cut_over(
+     screen_id: str, screen: Mapping[str, Any], baseline: Mapping[str, Any] | None
+ ) -> None:
+-    """Say, once the new baseline is stored, that a market screen's membership was reset per
+-    issuer at the RV book cut-over (logged after the commit, so a lost write does not log it
+-    twice: the stored baseline now carries the `feed` mark)."""
++    """Say, once the new baseline is stored, what the old one could not be compared on: level
++    figures with no recorded unit, and a market screen's membership, reset per issuer at the RV
++    book cut-over (logged after the commit, so a lost write does not log it twice: the stored
++    baseline now carries the units and the `feed` mark)."""
++    if baseline is not None and screen["notify"]["levels"] and "units" not in baseline:
++        _LOGGER.info(
++            "Screen %s: its baseline records no units for its level figures; no level crossing "
++            "is measured against it.",
++            screen_id,
++        )
+     if baseline is not None and _needs_market(screen["filters"]) and baseline.get("feed") != FEED:
+         _LOGGER.info(
+             "Screen %s: its baseline was written before the RV book cut-over; each issuer's "
+diff --git a/src/deploy_vii/assets/app.js b/src/deploy_vii/assets/app.js
+index 18d657d73..a2eea5e2b 100644
+--- a/src/deploy_vii/assets/app.js
++++ b/src/deploy_vii/assets/app.js
+@@ -190,7 +190,7 @@
+     if (reason) holder.title = reason;
+     if (interactive) {
+       holder.type = "button"; holder.dataset.ref = ref;
+-      holder.setAttribute("aria-label", `${name}: ${cell.text} (${provOfRef(ref) || "reference"} ${ref})`);
++      holder.setAttribute("aria-label", `${name}: ${cell.text} (${provOfRef(ref) || "reference"})`);
+       holder.addEventListener("click", () => openRef(ref, block, holder));
+     }
+     return holder;
+@@ -439,9 +439,9 @@
+     const collapsedKind = block.state === "collapsed";
+     const tabs = hasContent && block.tabs.length ? tabbedParts(block) : null;
+     const head = node("header", null, "block-head" + (tabs ? " has-tabs" : ""));
+-    const right = [block.owner, block.fig_id, block.meta].filter(Boolean).join(" · ");
++    const right = [block.fig_id, block.meta].filter(Boolean).join(" · ");
+     if (tabs) {
+-      // FP 01: the tabs are the head; the right-hand text carries the owner, as-of date and scale.
++      // FP 01: the tabs are the head; the right-hand text carries the as-of date and scale.
+       head.append(node("h3", block.title, "sr-only"), tabs.strip, node("span", null, "spacer"), node("span", right, "meta num tab-meta"));
+     } else head.append(node("h3", block.title), node("span", right, "meta num"));
+     block.tags.forEach(tag => head.append(node("span", tag, "tag")));
+@@ -529,7 +529,7 @@
+       withheld.append(chip(front.call_words.glyph, front.call_words.word), document.createTextNode(front.call_state === "blocked"
+         ? " The call is withheld; the blocking reason is listed under Limitations."
+         : front.call_state === "not-requested"
+-          ? " CP-6 was not requested in this run."
++          ? ` ${moduleTitle(moduleFor("CP-6")?.title, "CP-6")} was not requested in this run.`
+           : ` ${front.pathway.title} does not make this call.`));
+       band.append(withheld);
+     } else if (front.call_state === "no-judgement") band.append(node("p", "No judgement is recorded. Module status and supporting evidence stay visible.", "call-note"));
+@@ -577,28 +577,16 @@
+     });
+     return button;
+   };
+-  const renderModule = (module) => {
+-    const content = node("div");
+-    content.append(chip(module.status_glyph, module.status_word));
+-    if (module.limitations.length) content.append(panel("Scope and limitations", node("p", module.limitations[0], "text-content")));
+-    if (module.aliases.length) content.append(node("p", "Also invoked by " + module.aliases.join(", "), "muted"));
+-    if (!module.facts.length && !module.claims.length) {
+-      const message = module.status_glyph === "na"
+-        ? `${module.title} is not part of the ${front.pathway.title} Pathway, so it is not run.`
+-        : "No validated output is available for this module. Its findings and figures will appear here after the module is run and checked.";
+-      content.append(panel("Analysis", node("p", message, "empty-state")));
+-    }
+-    module.claims.forEach(claim => {
+-      const body = node("div"), text = node("p", null, "text-content");
+-      text.append(...runNodes(claim.runs, {title: "Finding", rows: []}, "")); body.append(text); body.dataset.claimId = claim.claim_id;
+-      const evidence = node("button", "Inspect supporting evidence", "source-button"); evidence.type = "button";
+-      evidence.addEventListener("click", () => openInspector(() => passportCard(claim.citations.length === 0 ? "uncited" : report.run.case_kind === "synthetic" ? "synthetic" : "cited", claim.claim_id, claim.plain, [
+-        ["Claim", claim.claim_id], ["Evidence", sourceText(claim.citations) || "No citation supplied"], ["Limitation", claim.limitation], ["Artifact SHA-256", module.artifact_sha256]]), null, evidence));
+-      body.append(evidence); content.append(panel("Finding", body));
+-    });
+-    const groups = new Map(); const laidOut = new Set(module.tables.map(layout => layout.table_id));
++  // The Model's publication registers hold paths and hashes: they are drawn under Evidence only.
++  const PUBLICATION = new Set(["model-destination", "model-calculation", "model-provenance"]);
++  const isPublication = (module, tableId) => module.module_id === "CP-MODEL" && PUBLICATION.has(tableId);
++  const evidenceNote = (words) => {
++    const note = node("p", words, "muted"), link = node("a", "Evidence page"); link.href = "#evidence"; note.append(link, "."); return note;
++  };
++  const factPanels = (content, module, keep) => {
+     const factsById = new Map(module.facts.map(fact => [fact.fact_id, fact]));
+-    module.tables.forEach(layout => {
++    const groups = new Map(); const laidOut = new Set(module.tables.map(layout => layout.table_id));
++    module.tables.filter(layout => keep(layout.table_id)).forEach(layout => {
+       const headings = layout.columns.map(column => column.label);
+       if (layout.row_header) headings.unshift(layout.row_header);
+       const rows = layout.rows.map(row => {
+@@ -615,12 +603,39 @@
+       if (!rows.length) matrix.append(node("p", "No rows supplied for this register.", "muted"));
+       const body = node("div");
+       if (layout.limitation) body.append(node("p", layout.limitation, "text-content"));
+-      body.append(matrix); content.append(panel(layout.table_id + " · " + layout.title, body));
++      body.append(matrix); content.append(panel(layout.title, body));
++    });
++    module.facts.forEach(fact => { if (laidOut.has(fact.table_id) || !keep(fact.table_id)) return; if (!groups.has(fact.table_id)) groups.set(fact.table_id, []); groups.get(fact.table_id).push(fact); });
++    // A table with no layout has only ids to name it and its records: they are numbered here, and
++    // the inspector's Field row keeps the ids.
++    [...groups.values()].forEach((facts, at) => {
++      const title = groups.size > 1 ? `Recorded values ${at + 1}` : "Recorded values";
++      const records = [...new Set(facts.map(fact => fact.row_id))];
++      content.append(panel(title, plainTable(["Record", "Field", "Value", "Period / units", "Status"], facts.map(fact => [
++        records.indexOf(fact.row_id) + 1, fact.label, factButton(fact, module, false), [fact.period, fact.unit, fact.currency, "scale " + fact.scale].filter(Boolean).join(" · "), fact.status.replace(/_/g, " ")
++      ]), title + " · artifact values")));
++    });
++  };
++  const renderModule = (module) => {
++    const content = node("div");
++    content.append(chip(module.status_glyph, module.status_word));
++    if (module.limitations.length) content.append(panel("Scope and limitations", node("p", module.limitations[0], "text-content")));
++    if (!module.facts.length && !module.claims.length) {
++      const message = module.status_glyph === "na"
++        ? `${module.title} is not part of the ${front.pathway.title} Pathway, so it is not run.`
++        : "No validated output is available for this module. Its findings and figures will appear here after the module is run and checked.";
++      content.append(panel("Analysis", node("p", message, "empty-state")));
++    }
++    module.claims.forEach(claim => {
++      const body = node("div"), text = node("p", null, "text-content");
++      text.append(...runNodes(claim.runs, {title: "Finding", rows: []}, "")); body.append(text); body.dataset.claimId = claim.claim_id;
++      const evidence = node("button", "Inspect supporting evidence", "source-button"); evidence.type = "button";
++      evidence.addEventListener("click", () => openInspector(() => passportCard(claim.citations.length === 0 ? "uncited" : report.run.case_kind === "synthetic" ? "synthetic" : "cited", claim.claim_id, claim.plain, [
++        ["Claim", claim.claim_id], ["Evidence", sourceText(claim.citations) || "No citation supplied"], ["Limitation", claim.limitation], ["Artifact SHA-256", module.artifact_sha256]]), null, evidence));
++      body.append(evidence); content.append(panel("Finding", body));
+     });
+-    module.facts.forEach(fact => { if (laidOut.has(fact.table_id)) return; if (!groups.has(fact.table_id)) groups.set(fact.table_id, []); groups.get(fact.table_id).push(fact); });
+-    groups.forEach((facts, id) => content.append(panel(id, plainTable(["Record", "Field", "Value", "Period / units", "Status"], facts.map(fact => [
+-      fact.row_id, fact.label, factButton(fact, module, false), [fact.period, fact.unit, fact.currency, "scale " + fact.scale].filter(Boolean).join(" · "), fact.status.replace(/_/g, " ")
+-    ]), id + " · artifact values"))));
++    factPanels(content, module, id => !isPublication(module, id));
++    if (module.facts.some(fact => isPublication(module, fact.table_id))) content.append(evidenceNote("Publication records, with their hashes, are on the "));
+     module.limitations.slice(1).forEach(text => content.append(panel("Limitation", node("p", text, "text-content"))));
+     return content;
+   };
+@@ -635,16 +650,16 @@
+     const path = fact("model-destination", "calculation-json", "path"), cp1 = fact("model-provenance", "cp1-head", "sha256"), pack = fact("model-provenance", "pack", "sha256");
+     if (model && model.artifact_sha256 && path && /^[A-Za-z0-9._-]+$/.test(path) && cp1 && pack) {
+       const json = node("p", "Calculation JSON: ", "text-content"), link = node("a", path); link.href = path; json.append(link);
+-      const page = node("p", "Its status and limitations are on the ", "text-content"), anchor = node("a", "CP-MODEL page"); anchor.href = "#CP-MODEL"; page.append(anchor, ".");
+-      body.append(json, node("p", `Published as head ${model.artifact_sha256.slice(0, 12)} from CP-1 head ${cp1.slice(0, 12)} · pack ${pack.slice(0, 12)}`, "muted"), node("p", "This destination shows CP-1 and CP-MODEL only; other modules appear on the Front Page.", "muted"), page);
++      const page = node("p", "Its status and limitations are on the ", "text-content"), anchor = node("a", "Model module page"); anchor.href = "#CP-MODEL"; page.append(anchor, ".");
++      body.append(json, evidenceNote("The publication hashes are on the "), node("p", "This destination shows the Model and its source register only; other modules appear on the Front Page.", "muted"), page);
+       return panel("Model", body);
+     }
+     let words;
+-    if (!model || model.status_glyph === "unrun") words = "Model not run: CP-MODEL has not published the Model destination, so no calculation JSON has been emitted.";
++    if (!model || model.status_glyph === "unrun") words = "Model not run: the Model destination has not been published, so no calculation JSON has been emitted.";
+     else if (model.status_glyph === "na") words = `Model is not part of the ${front.pathway.title} Pathway, so it is not run.`;
+-    else words = "Its status and limitations are on the CP-MODEL page.";
++    else words = "Its status and limitations are on the ";
+     const text = node("p", words, "text-content");
+-    if (model && model.status_glyph !== "unrun" && model.status_glyph !== "na") { const link = node("a", "CP-MODEL"); link.href = "#CP-MODEL"; text.append(" ", link); }
++    if (model && model.status_glyph !== "unrun" && model.status_glyph !== "na") { const link = node("a", "Model module page"); link.href = "#CP-MODEL"; text.append(link, "."); }
+     body.append(text);
+     return panel("Model", body);
+   };
+@@ -669,6 +684,7 @@
+   };
+   const renderSources = () => {
+     const root = node("div");
++    report.modules.forEach(module => factPanels(root, module, id => isPublication(module, id)));
+     if (report.rejected_count) root.append(panel("Rejected attempts", node("p", `${report.rejected_count} rejected attempt(s) are kept in evidence and are not displayed.`, "muted")));
+     if (!report.sources.length) { root.append(panel("Source inventory", node("p", "No source pack has been prepared. Readability and source readiness are unrun.", "empty-state"))); return root; }
+     root.append(panel("Source inventory", plainTable(["Source", "Readiness", "Limitation"], report.sources.map(source => {
+@@ -693,7 +709,7 @@
+     }
+     if (front.unplaced.length) {
+       const list = node("ul", null, "text-content");
+-      front.unplaced.forEach(entry => { const item = node("li"); item.textContent = `${entry.title} · ${entry.block_id} (${report.block_states[entry.state].word}): ${entry.note}`; list.append(item); });
++      front.unplaced.forEach(entry => { const item = node("li"); item.textContent = `${entry.title} (${report.block_states[entry.state].word}): ${entry.note}`; list.append(item); });
+       root.append(panel("Bound outside this Pathway", list));
+     }
+     report.modules.forEach(item => item.limitations.forEach(text => root.append(panel(moduleTitle(item.title, item.module_id), node("p", text, "text-content")))));
+@@ -793,14 +809,14 @@
+     const group = (title, hits) => { if (!hits.length) return; const section = node("div", null, "search-group"); section.append(node("p", title, "caps"), ...hits); box.append(section); };
+     const has = (...parts) => parts.join(" ").toLowerCase().includes(filter);
+     group("Figures", front.blocks.filter(block => has(block.title, block.fig_id || "", block.owner)).slice(0, 6)
+-      .map(block => hit("Figure", block.fig_id || block.owner, block.title, () => {
++      .map(block => hit("Figure", block.fig_id || "", block.title, () => {
+         pendingScroll = "block-" + block.block_id;
+         if (routeOf() === "front") render(); else location.hash = "#front";
+       })));
+     group("Sources", [
+       ...front.passports.filter(item => has(item.ref_id, item.kind, ...item.fields.map(field => field.value))).slice(0, 4)
+-        .map(item => hit("Reference", item.ref_id, item.fields.length ? item.fields[0].value : item.kind, () => openInspector(() => passportCard(item.kind, item.ref_id, item.fields.length ? item.fields[0].value : item.ref_id, item.fields.map(field => [field.name, field.value])), null, null))),
+-      ...report.sources.filter(source => has(source.name, source.source_id)).slice(0, 4).map(source => hit("Source", source.source_id, source.name, () => { location.hash = "#evidence"; }))
++        .map(item => hit("Reference", item.kind, item.fields.length ? item.fields[0].value : item.kind, () => openInspector(() => passportCard(item.kind, item.ref_id, item.fields.length ? item.fields[0].value : item.ref_id, item.fields.map(field => [field.name, field.value])), null, null))),
++      ...report.sources.filter(source => has(source.name, source.source_id)).slice(0, 4).map(source => hit("Source", "source", source.name, () => { location.hash = "#evidence"; }))
+     ]);
+   };
+   const renderOutline = (route) => {
+@@ -846,7 +862,7 @@
+   };
+ 
+   $("nav-issuer").textContent = report.run.issuer_name;
+-  $("nav-meta").textContent = `${report.run.issuer_id} · ${report.run_display.as_of} · ${report.run.case_kind}`;
++  $("nav-meta").textContent = `${report.run_display.as_of} · ${report.run.case_kind}`;
+   $("nav-pathway").textContent = front.pathway.title;
+   buildRail(); renderInspector();
+   $("module-filter").addEventListener("input", () => renderNavigation(routeOf()));
+diff --git a/src/deploy_vii/bindings/cp_model.py b/src/deploy_vii/bindings/cp_model.py
+index 98adedad6..e62a35bc3 100644
+--- a/src/deploy_vii/bindings/cp_model.py
++++ b/src/deploy_vii/bindings/cp_model.py
+@@ -1,8 +1,8 @@
+ """CP-MODEL publication registers -> Evidence page (task 7.1a).
+ 
+ The Model destination manifest, the calculation JSON identity and the publication provenance
+-are provenance of the published Model, not Front Page figures; the Model panel (app.js) and
+-the CP-MODEL module page draw them, so they bind to the Evidence rail destination only.
++are provenance of the published Model, not Front Page figures; they bind to the Evidence rail
++destination only, which is where app.js draws them (the Model panel links to it).
+ """
+ 
+ from deploy_vii.bindings import Binding, BindingMap
+diff --git a/src/deploy_workflow/changes.py b/src/deploy_workflow/changes.py
+index fb2ca5994..eb2882520 100644
+--- a/src/deploy_workflow/changes.py
++++ b/src/deploy_workflow/changes.py
+@@ -88,6 +88,7 @@ from pydantic import Field
+ from deploy_vii.contracts import Contract, Identifier, PathwayId
+ from deploy_workflow import confidence as confidence_method
+ from deploy_workflow.cp2_scorecard import ScorecardError, parse_scorecard
++from deploy_workflow.credit_os.source import describe as describe_error
+ from deploy_workflow.credit_os_catalogue import (
+     CHART_PREFIX,
+     MixedPeriodForms,
+@@ -431,7 +432,9 @@ def find_viable_priors(  # noqa: PLR0913 - the identity of the run and the libra
+         except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
+             log.warning("earlier run %s is not compared: %s", path.name, error)
+             if skipped is not None:
+-                skipped.append(f"{path.name}: {error}")
++                # The note is published: an OSError's own text holds the server's path.
++                why = describe_error(error) if isinstance(error, OSError) else error
++                skipped.append(f"{path.name}: {why}")
+             continue
+         if candidate is not None:
+             prior = candidate[0]
+diff --git a/src/deploy_workflow/changes_publication.py b/src/deploy_workflow/changes_publication.py
+index 0017d7e53..f5e99ffe1 100644
+--- a/src/deploy_workflow/changes_publication.py
++++ b/src/deploy_workflow/changes_publication.py
+@@ -2,6 +2,7 @@
+ 
+ from __future__ import annotations
+ 
++import logging
+ from decimal import InvalidOperation
+ from pathlib import Path
+ from typing import Any
+@@ -13,8 +14,10 @@ from deploy_workflow.changes import (
+     history_observations,
+     number,
+ )
++from deploy_workflow.credit_os.source import describe as describe_error
+ from deploy_workflow.library_index import read_pinned
+ 
++_LOG = logging.getLogger(__name__)
+ _IDENTITY = frozenset({"run", "as_of", "pathway"})
+ _OBSERVATION = (
+     "label",
+@@ -153,4 +156,7 @@ def evidence_problem(pack: dict[str, Any], delivered: dict[str, Any], folder: Pa
+             return "the trajectory figures differ from the immediate comparison"
+         return _frozen_problem(pack, series, delivered, folder)
+     except (ValueError, OSError, InvalidOperation) as error:
+-        return f"the comparison evidence could not be verified ({error})"
++        _LOG.warning("comparison evidence of %s not verified: %s", folder, error)
++        # The problem is published: an OSError's own text holds the server's path.
++        why = describe_error(error) if isinstance(error, OSError) else error
++        return f"the comparison evidence could not be verified ({why})"
+diff --git a/src/deploy_workflow/credit_os_chips.py b/src/deploy_workflow/credit_os_chips.py
+index 0c0abf685..bdf3b2d07 100644
+--- a/src/deploy_workflow/credit_os_chips.py
++++ b/src/deploy_workflow/credit_os_chips.py
+@@ -9,6 +9,7 @@ from __future__ import annotations
+ 
+ import hashlib
+ import json
++import logging
+ import re
+ from collections.abc import Collection, Iterable, Iterator
+ from datetime import date
+@@ -47,6 +48,7 @@ PERIOD_HEADER = re.compile(r"\b(?:period|year|date)s?\b", re.IGNORECASE)
+ SENTENCE_END = re.compile(r"[.;]\s")
+ CLAIM_HEADERS = ("finding", "bottom line")
+ BASIS = "Basis: "
++_LOG = logging.getLogger(__name__)
+ _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
+ BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
+ BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
+@@ -606,7 +608,7 @@ def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
+     """(bytes, their sha256, None) of a source-text file, or (None, None, why it was not read)."""
+     # Imported here: library_index imports this module at load.
+     from deploy_workflow import library_index
+-    from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks
++    from deploy_workflow.credit_os.source import UnreadableFile, describe, regular_chunks
+     from deploy_workflow.credit_os.store import linked
+ 
+     try:
+@@ -618,7 +620,9 @@ def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
+     except UnreadableFile as error:
+         return None, None, f"source text unreadable: {error}"
+     except OSError as error:
+-        return None, None, f"source text unreadable: {type(error).__name__}: {error}"
++        # The reason is published: the kind only. The path and the system's words go to the log.
++        _LOG.warning("source text %s unreadable: %s", path, error)
++        return None, None, f"source text unreadable: {describe(error)}"
+     return raw, hashlib.sha256(raw).hexdigest(), None
+ 
+ 
+diff --git a/src/deploy_workflow/credit_snapshot.py b/src/deploy_workflow/credit_snapshot.py
+index f38bc9353..a8b2e7cee 100644
+--- a/src/deploy_workflow/credit_snapshot.py
++++ b/src/deploy_workflow/credit_snapshot.py
+@@ -451,7 +451,9 @@ class ReferenceView:
+     is then the gap sentence. Limit outcomes are read through `recommendation.read_limits` once with
+     no bucket and no price (`breached`, `not_read`), once per rating bucket and once at a price
+     floor's own value: `rating_limits` is (parameter, ((bucket, outcome words), ...)) and
+-    `price_floors` (parameter, floor). `kind` is the reference's kind and `eligible` the asset
++    `price_floors` (parameter, floor). `weight_note` is the gap sentence when `weight` is None; with
++    a weight it is empty, or says how many matched positions have no figure and are not in it.
++    `kind` is the reference's kind and `eligible` the asset
+     types an issuer's instruments can be read in against it (methodology section 7)."""
+ 
+     key: str
+@@ -461,7 +463,7 @@ class ReferenceView:
+     as_of: str | None
+     medians: tuple[Median, ...]
+     weight: Decimal | None
+-    weight_gap: str
++    weight_note: str
+     breached: tuple[str, ...]
+     not_read: tuple[str, ...]
+     rating_limits: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
+@@ -2206,7 +2208,8 @@ def _medians(portfolio: rp.Portfolio) -> tuple[Median, ...]:
+ 
+ 
+ def _weight(portfolio: rp.Portfolio, issuer: str) -> tuple[Decimal | None, str]:
+-    """The issuer's weight, or the gap sentence: not held or matched, or held with no figure."""
++    """The issuer's weight and what it leaves out (empty when it covers every matched position),
++    or no weight and the gap sentence: not held or matched, or held with no figure."""
+     try:
+         weight = rp.issuer_weight(portfolio, borrower=issuer)
+     except ValueError as error:  # an issuer name with no letters or digits matches nothing
+@@ -2214,7 +2217,17 @@ def _weight(portfolio: rp.Portfolio, issuer: str) -> tuple[Decimal | None, str]:
+         return None, NOT_HELD
+     if not weight.matched:
+         return None, NOT_HELD
+-    return (weight.weight, "") if weight.weight is not None else (None, HELD_NO_WEIGHT)
++    if weight.weight is None:
++        return None, HELD_NO_WEIGHT
++    return weight.weight, _partial_weight(weight)
++
++
++def _partial_weight(weight: rp.Weight) -> str:
++    """What a sum leaves out; empty when every matched position has a figure."""
++    if not weight.unweighted:
++        return ""
++    verb = "has" if weight.unweighted == 1 else "have"
++    return f"{weight.unweighted} of {weight.matched} matched positions {verb} no weight figure"
+ 
+ 
+ def _limits(
+@@ -2319,14 +2332,20 @@ def _median_row(
+ 
+ def _weights(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+     return [
+-        mk.computed(v.name, "Weight (%)", str(v.weight))
++        mk.computed(v.name, "Weight (%)", _weight_text(v.weight, v.weight_note))
+         if v.weight is not None
+-        else mk.gap(v.name, "Weight (%)", v.weight_gap)
++        else mk.gap(v.name, "Weight (%)", v.weight_note)
+         for v in run.views()
+         if v.state == "stored"
+     ]
+ 
+ 
++def _weight_text(weight: Decimal, note: str) -> str:
++    """A partial sum says so in the cell itself, first word first: the cell is then text, and the
++    Recommendation block that refers to it shows the same words with the figure."""
++    return f"partial: {weight} ({note})" if note else str(weight)
++
++
+ def _breached(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+     return [
+         mk.computed(v.name, f"Limit {n}", parameter)
+diff --git a/src/deploy_workflow/credit_snapshot_workbook.py b/src/deploy_workflow/credit_snapshot_workbook.py
+index aae6be0ac..c5daf461e 100644
+--- a/src/deploy_workflow/credit_snapshot_workbook.py
++++ b/src/deploy_workflow/credit_snapshot_workbook.py
+@@ -379,8 +379,9 @@ class _Page:
+             self.rounded.append((first, (spec.block, spec.row)))
+         elif isinstance(value, int | float):
+             self.numbers.setdefault((spec.block, spec.row), []).append(first)
+-        drawn = "" if rounded else spec.text  # a number is drawn on one line, whatever its text
+-        self._height(row, "" if spec.kind == FORMULA else drawn, span)
++        # A number is drawn on one line, whatever its text; a formula's height is _height_text's.
++        drawn = "" if rounded and spec.kind != FORMULA else self._height_text(spec)
++        self._height(row, drawn, span)
+         if item is not None and item.written is not None:
+             self.book.add_written(item)
+         if item is not None and item.basis:
+@@ -392,6 +393,21 @@ class _Page:
+         self.book.add_source(self.layout.sheet, first.coordinate, spec)
+         return str(first.coordinate)
+ 
++    def _height_text(self, spec: _Put) -> str:
++        """The text a cell's row must be tall enough for. A formula has none of its own, except
++        the Recommendation block's weight when the Matrix cell it shows is words (a partial sum):
++        clipped to the first line it would read as the figure alone."""
++        if spec.kind != FORMULA:
++            return spec.text
++        if (spec.block, spec.column) != (fx.RECOMMENDATION, "Weight (%)") or spec.item is None:
++            return ""
++        shown = next(
++            c
++            for c in self.book.plan.found[MATRIX, "Issuer weight"].cells
++            if (c.row, c.column) == (spec.item.row, spec.column)
++        )
++        return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
++
+     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
+         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
+         row."""
+diff --git a/src/deploy_workflow/method_scripts.py b/src/deploy_workflow/method_scripts.py
+index 2455a61ef..9f3743712 100644
+--- a/src/deploy_workflow/method_scripts.py
++++ b/src/deploy_workflow/method_scripts.py
+@@ -21,6 +21,7 @@ reason, so a script can never crash or block a run.
+ 
+ import hashlib
+ import json
++import logging
+ import re
+ import sys
+ import threading
+@@ -34,6 +35,8 @@ from typing import Any, Literal
+ 
+ from deploy_workflow.prose_checks import ISO_4217
+ 
++_LOG = logging.getLogger(__name__)
++
+ ROOT = Path(__file__).resolve().parents[2]
+ ARCHIVE = "docs/reuse/selected-methods/"
+ MANIFEST = ARCHIVE + "manifest.json"
+@@ -1077,7 +1080,10 @@ def _guarded(module: str, path: str, check: Callable[[], list[Outcome]]) -> tupl
+     try:
+         return tuple(check())
+     except Exception as error:  # noqa: BLE001 - a script failure must never stop a run
+-        cause = f"the check could not run: {type(error).__name__}: {error}"
++        _LOG.warning("%s: check %s could not run", module, path, exc_info=error)
++        # The reason is retained with the run: an OSError's own text holds the server's path.
++        said = "" if isinstance(error, OSError) else f": {error}"
++        cause = f"the check could not run: {type(error).__name__}{said}"
+         return (Outcome(module, path, "all", "", "", "not checked", reason=cause),)
+ 
+ 
+diff --git a/src/deploy_workflow/sector_rv_refresh.py b/src/deploy_workflow/sector_rv_refresh.py
+index 25e362e86..8456bfa1b 100644
+--- a/src/deploy_workflow/sector_rv_refresh.py
++++ b/src/deploy_workflow/sector_rv_refresh.py
+@@ -318,10 +318,12 @@ class WorkPcCommandRefresher:
+                 adapter_name=self.adapter_name,
+             )
+         except (OSError, UnicodeDecodeError) as error:
++            _LOG.warning("Work PC Bloomberg refresh failed to start: %s", error)
+             return RefresherReply(
+                 ok=False,
+                 reset_confirmed=False,
+-                reason=sanitize_text(f"Work PC Bloomberg refresh failed to start: {error}"),
++                # The kind only: `sanitize_text` leaves part of a path that holds a space.
++                reason=f"Work PC Bloomberg refresh failed to start: {type(error).__name__}",
+                 adapter_name=self.adapter_name,
+             )
+         return _parse_command_output(done, self.adapter_name)
+@@ -635,7 +637,8 @@ def _read_regular_output(output_path: Path) -> tuple[bytes | None, str]:
+                 return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
+             raw = stream.read(MAX_BYTES + 1)
+     except OSError as error:
+-        return None, sanitize_text(f"refreshed workbook could not be read safely: {error}")
++        _LOG.warning("refreshed workbook %s could not be read: %s", output_path, error)
++        return None, f"refreshed workbook could not be read safely: {type(error).__name__}"
+     if len(raw) > MAX_BYTES:
+         return None, f"refreshed workbook exceeds {MAX_BYTES // (1024 * 1024)} MB limit"
+     return raw, ""
+@@ -1038,7 +1041,9 @@ def load_receipt_document(path: Path) -> tuple[str, bool, tuple[RefreshReceipt,
+     try:
+         payload = json.loads(path.read_bytes().decode("utf-8"))
+     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+-        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {error}") from error
++        # Published as a gap's reason: an OSError's own text holds the server's path.
++        why = type(error).__name__ if isinstance(error, OSError) else error
++        raise ValueError(f"cannot read {RECEIPT_FILENAME}: {why}") from error
+     if not isinstance(payload, dict) or payload.get("schema_version") != SCHEMA_VERSION:
+         raise ValueError(f"invalid {RECEIPT_FILENAME} schema_version")
+     case_kind = payload.get("case_kind", "")
+diff --git a/tests/quality_loop/test_f_dlv1_008.py b/tests/quality_loop/test_f_dlv1_008.py
+new file mode 100644
+index 000000000..8f4b6a06d
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv1_008.py
+@@ -0,0 +1,80 @@
++"""T-DLV1-008-B05 (D-DLV1-013): an issuer weight summed over only some of the matched positions
++must not be shown as the issuer's weight without saying a position has no weight figure.
++
++Inputs: a synthetic CLO pack in the producer's three CSV files
++(tools/synthetic_reference_portfolios.py; its Elm row writes a blank share), read by the reader an
++admin upload goes through. Two loans of the issuer, weights 2.0 and blank, and one other name with
++98.0, so the stated weights are read as percentages. The workbook is read back as a reader opens it.
++"""
++
++import io
++import re
++
++import credit_snapshot_case as cs
++from openpyxl import load_workbook
++from test_credit_snapshot import context, full, run_of
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++from deploy_workflow import reference_portfolios as rp
++from tools import synthetic_reference_portfolios as synth
++
++# A sentence that says a matched position is left out or has no weight figure.
++QUALIFIED = re.compile(
++    r"\b(1|one)\b[^.]{0,80}\bposition|position[^.]{0,80}\b(no|without)\b[^.]{0,20}weight"
++    r"|not counted|left out|partial",
++    re.IGNORECASE,
++)
++
++
++def _portfolio(second_share: str) -> rp.Portfolio:
++    first, second, other = (dict(row) for row in synth.PACK_ROWS[:3])
++    first |= {"Borrower Name": cs.ISSUER_NAME, "Share of Priced MV (%)": "2.0"}
++    second |= {"Borrower Name": cs.ISSUER_NAME, "Share of Priced MV (%)": second_share}
++    other |= {"Share of Priced MV (%)": "98.0" if second_share == "" else "97.0"}
++    files = synth.pack_files([first, second, other])
++    return rp.read_portfolio_files(files, reference=rp.CLO, stored_at=cs.clo_portfolio().stored_at)
++
++
++def _matrix(portfolio: rp.Portfolio) -> tuple[object, list[str]]:
++    """The CLO portfolio's `Weight (%)` cell of the written Matrix sheet, and all its text."""
++    run = run_of(full(), context=context(), references=[(rp.CLO, portfolio)])
++    book = load_workbook(io.BytesIO(writer.workbook_bytes(snap.gather(run))))
++    header = [c.value for c in book["Sources"][1]]
++    rows = (
++        dict(zip(header, (c.value for c in row), strict=True))
++        for row in book["Sources"].iter_rows(min_row=2)
++    )
++    (at,) = [
++        r["Cell"]
++        for r in rows
++        if (r["Sheet"], r["Block"], r["Row"], r["Column"])
++        == ("Matrix", "Issuer weight", rp.CLO.name, "Weight (%)")
++    ]
++    sheet = book["Matrix"]
++    text = [
++        str(part)
++        for row in sheet.iter_rows()
++        for cell in row
++        for part in (cell.value, cell.comment and cell.comment.text)
++        if isinstance(part, str)
++    ]
++    return sheet[at].value, text
++
++
++def test_partial_issuer_weight_is_qualified() -> None:
++    # Control: both weights written (2.0 + 1.0), the whole weight, and nothing reads as partial.
++    value, text = _matrix(_portfolio("1.0"))
++    assert float(str(value)) == 3.0
++    assert not [t for t in text if QUALIFIED.search(t)]
++
++    portfolio = _portfolio("")
++    weight = rp.issuer_weight(portfolio, borrower=cs.ISSUER_NAME)
++    assert (weight.basis, weight.matched, weight.unweighted) == ("stated_weight", 2, 1)
++
++    value, text = _matrix(portfolio)
++    notes = [t for t in text if QUALIFIED.search(t)]
++    assert value != 2.0 or notes, (
++        f"Matrix shows Weight (%) = {value!r} for {rp.CLO.name} and says nothing about the "
++        "matched position with no weight figure"
++    )
+diff --git a/tests/quality_loop/test_f_dlv3_036.py b/tests/quality_loop/test_f_dlv3_036.py
+new file mode 100644
+index 000000000..8ff701bb9
+--- /dev/null
++++ b/tests/quality_loop/test_f_dlv3_036.py
+@@ -0,0 +1,48 @@
++"""T-DLV3-036-S02 (D-DLV3-001): a source-text file that cannot be read must not publish its
++absolute path, in a chip's reason or anywhere in `data.js`.
++
++Inputs: the synthetic run of tests/test_credit_os_chips.py (`library_fixtures.make_run`, its CP-0
++inventory and cited rows), published by `update_library`. The source file's read permission is
++removed, so the operating system raises the real `PermissionError` carrying its path; nothing in
++the reader is patched.
++"""
++
++import hashlib
++import json
++import os
++from pathlib import Path
++
++import pytest
++from library_fixtures import CITED, SOURCE_NAME, SOURCE_PAGES, inventory_text, make_run, method
++
++from deploy_workflow import update_library
++
++
++def test_chip_reason_names_no_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    # As tests/test_credit_os_chips.py: the fixture runs were made by the stand-in method.
++    monkeypatch.setattr("deploy_workflow.library_index.current_method", method)
++    workspace = tmp_path.resolve()
++    digest = hashlib.sha256(SOURCE_PAGES).hexdigest()
++    run = make_run(workspace, "run-a", cp0_extra=inventory_text(digest), cp1_extra=CITED)
++    source = run / "source-text" / SOURCE_NAME
++    source.parent.mkdir()
++    source.write_bytes(SOURCE_PAGES)
++    source.chmod(0)
++    try:
++        assert not os.access(source, os.R_OK), "this user ignores file permissions"
++        update_library.update_library(workspace)
++    finally:
++        source.chmod(0o644)
++
++    text = (workspace / "library" / "data.js").read_text(encoding="utf-8")
++    data = json.loads(text.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
++    reasons = {
++        chip["reason"]
++        for chips in data["chips"].values()
++        for chip in chips
++        if chip["file"] == SOURCE_NAME
++    }
++    assert reasons, "no chip cites the unreadable file"
++    assert all("PermissionError" in reason for reason in reasons), reasons
++    assert not [reason for reason in reasons if str(workspace) in reason], reasons
++    assert str(workspace) not in text
+diff --git a/tests/quality_loop/test_f_eng1_037.py b/tests/quality_loop/test_f_eng1_037.py
+new file mode 100644
+index 000000000..136ce6df1
+--- /dev/null
++++ b/tests/quality_loop/test_f_eng1_037.py
+@@ -0,0 +1,85 @@
++"""F-ENG1-037 (D-ENG1-003): the offline Model page's module and Model destinations draw no hash,
++table id or module code. Synthetic view, opened in headless Chrome. The strings looked for are the
++ones typed here."""
++
++from __future__ import annotations
++
++import hashlib
++import html
++import json
++import re
++from pathlib import Path
++
++import pytest
++from browser_helper import visit
++from test_model_shell_browser import fixture_view
++
++from deploy_vii.contracts import Fact, ModuleView
++from deploy_vii.render import render
++
++pytestmark = pytest.mark.browser
++
++HEAD = hashlib.sha256(b"synthetic model head").hexdigest()
++CP1 = hashlib.sha256(b"synthetic cp1 head").hexdigest()
++PACK = hashlib.sha256(b"synthetic pack").hexdigest()
++
++PROBE = r"""(async () => {
++  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
++  for (let i = 0; i < 100 && !document.querySelector("#module-list a"); i++) await sleep(50);
++  const out = {};
++  for (const hash of ["#CP-MODEL", "#CP-1"]) {
++    location.hash = hash; await sleep(60);
++    out[hash] = document.getElementById("view-root").innerText;
++  }
++  const pre = document.createElement("pre"); pre.id = "probe";
++  pre.textContent = JSON.stringify(out);
++  document.body.append(pre);
++})();"""
++
++
++def _model_module(base: ModuleView) -> ModuleView:
++    def fact(table: str, row: str, field: str, text: str) -> Fact:
++        return Fact(
++            fact_id=f"{row}-{field}",
++            label=field,
++            table_id=table,
++            row_id=row,
++            field=field,
++            text=text,
++        )
++
++    return ModuleView.model_validate(
++        base.model_dump()
++        | {
++            "module_id": "CP-MODEL",
++            "title": "Synthetic cash flow model",
++            "status": "candidate",
++            "artifact_sha256": HEAD,
++            "facts": (
++                fact("model-destination", "calculation-json", "path", "calculation.json"),
++                fact("model-provenance", "cp1-head", "sha256", CP1),
++                fact("model-provenance", "pack", "sha256", PACK),
++            ),
++            "tables": (),
++        }
++    )
++
++
++def test_no_ids_outside_evidence(tmp_path: Path) -> None:
++    view = fixture_view()
++    cp1 = next(module for module in view.modules if module.module_id == "CP-1")
++    others = tuple(module for module in view.modules if module.module_id != "CP-MODEL")
++    view = view.model_copy(update={"modules": (*others, _model_module(cp1))})
++    page = tmp_path / "model.html"
++    page.write_text(
++        render(view).replace("</body>", f"<script>{PROBE}</script></body>"), encoding="utf-8"
++    )
++    dom, console = visit(page)
++    assert console == []
++    found = re.search(r'<pre id="probe">(.*?)</pre>', dom, re.DOTALL)
++    assert found is not None
++    drawn = json.loads(html.unescape(found[1]))
++    assert "Calculation JSON" in drawn["#CP-1"]  # the built Model panel is the one read
++    for route, text in drawn.items():
++        hits = re.findall(rf"\bCP-[A-Z0-9]+\b|\bT4\.4\b|{HEAD[:12]}|{CP1[:12]}|{PACK[:12]}", text)
++        assert not hits, f"{route} draws {sorted(set(hits))}"
+diff --git a/tests/quality_loop/test_f_eng1_037_trace.py b/tests/quality_loop/test_f_eng1_037_trace.py
+new file mode 100644
+index 000000000..1a2aacf96
+--- /dev/null
++++ b/tests/quality_loop/test_f_eng1_037_trace.py
+@@ -0,0 +1,68 @@
++"""F-ENG1-037 (D-ENG1-003): what the offline Model page no longer draws elsewhere stays reachable.
++The publication hashes are on Evidence, and the places where the shell itself drew a module code,
++reference id, block id or issuer id draw none. Words the data holds are not read here. Synthetic
++view in headless Chrome."""
++
++from __future__ import annotations
++
++import html
++import json
++import re
++from pathlib import Path
++
++import pytest
++from browser_helper import visit
++from test_f_eng1_037 import CP1, HEAD, PACK, _model_module
++from test_model_shell_browser import fixture_view
++
++from deploy_vii.render import render
++
++pytestmark = pytest.mark.browser
++
++PROBE = r"""(async () => {
++  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
++  for (let i = 0; i < 100 && !document.querySelector("#module-list a"); i++) await sleep(50);
++  const text = id => document.getElementById(id).innerText;
++  const all = selector => [...document.querySelectorAll(selector)];
++  const out = {};
++  location.hash = "#evidence"; await sleep(60); out.evidence = text("view-root");
++  location.hash = "#CP-1"; await sleep(60); out.module = text("view-root");
++  location.hash = "#front"; await sleep(60);
++  const input = document.getElementById("module-filter");
++  input.value = "s"; input.dispatchEvent(new Event("input")); await sleep(60);
++  out.heads = all("#view-root .block-head .meta").map(el => el.textContent);
++  out.hits = all(".search-hit > .num").map(el => el.textContent);
++  out.figures = all("button.fig").map(el => el.getAttribute("aria-label"));
++  out.meta = text("nav-meta");
++  location.hash = "#limitations"; await sleep(60);
++  out.unplaced = all("#view-root li").map(el => el.textContent);
++  const pre = document.createElement("pre"); pre.id = "probe";
++  pre.textContent = JSON.stringify(out);
++  document.body.append(pre);
++})();"""
++
++
++def test_the_trace_is_on_evidence_and_the_shell_draws_no_ids(tmp_path: Path) -> None:
++    view = fixture_view()
++    cp1 = next(module for module in view.modules if module.module_id == "CP-1")
++    others = tuple(module for module in view.modules if module.module_id != "CP-MODEL")
++    view = view.model_copy(update={"modules": (*others, _model_module(cp1))})
++    page = tmp_path / "model.html"
++    page.write_text(
++        render(view).replace("</body>", f"<script>{PROBE}</script></body>"), encoding="utf-8"
++    )
++    dom, console = visit(page)
++    assert console == []
++    found = re.search(r'<pre id="probe">(.*?)</pre>', dom, re.DOTALL)
++    assert found is not None
++    drawn = json.loads(html.unescape(found[1]))
++    for sha in (CP1, PACK):
++        assert sha in drawn["evidence"]
++    assert HEAD not in drawn["module"] and "1200 US$m" in drawn["module"]  # the figure stays
++    assert drawn["heads"] and drawn["hits"]
++    for part in ("heads", "hits"):
++        assert not [word for word in drawn[part] if re.search(r"\bCP-[A-Z0-9]+\b", word)], part
++    assert not [word for word in drawn["hits"] if re.fullmatch(r"[CKSG]-?\d+|S\d+", word)]
++    assert not [label for label in drawn["figures"] if re.search(r" [CKSG]-?\d+\)$", label)]
++    assert "SYN" not in drawn["meta"]
++    assert not [line for line in drawn["unplaced"] if re.search(r" · [a-z]+(-[a-z0-9]+)+ \(", line)]
+diff --git a/tests/quality_loop/test_f_svc_052.py b/tests/quality_loop/test_f_svc_052.py
+new file mode 100644
+index 000000000..4a6ea55af
+--- /dev/null
++++ b/tests/quality_loop/test_f_svc_052.py
+@@ -0,0 +1,65 @@
++"""T-SVC-052-E04 (D-SVC-001): a figure restated in another unit is not a level crossing.
++
++Reply and screen shapes: tests/test_r17d_design_round.py, with the `unit` a `### Coverage data`
++row writes (react_frontend/coverage_typed.facts). Synthetic figures. The first pair is the case's
++own. The other two are pairs the producer's check accepts today: a money field's unit is the
++statements' currency (`US$m`, `GBPm`; cpos_cp1_statements.money_unit), and CP-2A's `FCF / debt`
++may be written `%` or `fraction` (cpos_launch_tables.R07_COVERAGE_FIELDS). Read as written, none
++of the pairs shows a figure moving across the level in one unit.
++"""
++
++from typing import Any
++
++import pytest
++
++from react_frontend import screens
++
++REVENUE = "cp-1/coverage-data/revenue"
++FCF_DEBT = "cp-2a/coverage-data/fcf-debt"
++
++
++def _reply(field: str, text: str, unit: str) -> dict[str, Any]:
++    fact = {
++        "field": field, "issuer": "a", "period": "FY2024", "row": None, "text": text,
++        "gap": False, "group": "FY/2024-Q4", "unit": unit,
++    }  # fmt: skip
++    return {
++        "issuers": [{"key": "a", "name": "Alpha", "sector": "Tech", "runs": [{"pathway": "full"}]}],
++        "fields": [{"id": field, "label": field.rsplit("/", 1)[1], "typed": True}],
++        "facts": [fact],
++        "periodGroups": {"groups": [], "opens": "FY/2024-Q4"},
++    }
++
++
++def _screen(field: str, level: str) -> dict[str, Any]:
++    filters = {
++        "rating": None, "sector": [], "tenor": [], "ranges": {}, "trend": None,
++        "pathway": [], "state": [], "news7d": False,
++    }  # fmt: skip
++    notify = {
++        "membership": False,
++        "levels": [{"field": field, "op": "below", "level": level}],
++        "news": False,
++    }
++    return {"name": "S", "periodGroup": "FY/2024-Q4", "filters": filters, "notify": notify}
++
++
++@pytest.mark.parametrize(
++    ("field", "level", "before", "after"),
++    [
++        pytest.param(
++            REVENUE, "500", ("900", "USD millions"), ("1.1", "USD billions"), id="millions-billions"
++        ),
++        pytest.param(REVENUE, "500", ("900", "US$m"), ("450", "GBPm"), id="currency"),
++        pytest.param(FCF_DEBT, "5", ("7.5", "%"), ("0.08", "fraction"), id="percent-fraction"),
++    ],
++)
++def test_unit_change_is_no_crossing(
++    field: str, level: str, before: tuple[str, str], after: tuple[str, str]
++) -> None:
++    screen = _screen(field, level)
++    first = screens.evaluate(screen, _reply(field, *before), {}, None)
++    assert first is not None and first[0]["values"][field] == {"a": before[0]}
++    second = screens.evaluate(screen, _reply(field, *after), {}, first[0])
++    assert second is not None
++    assert [note["message"] for note in second[1] if note["kind"] == "level"] == []
+diff --git a/tests/test_credit_snapshot_formulas.py b/tests/test_credit_snapshot_formulas.py
+index 082c1e327..b753711d3 100644
+--- a/tests/test_credit_snapshot_formulas.py
++++ b/tests/test_credit_snapshot_formulas.py
+@@ -1154,6 +1154,32 @@ def test_market_value_weight_is_15_digit_number_and_sources_keeps_all_28_digits(
+     assert text_of(book, "Snapshot", "Recommendation", CLO, "Weight (%)") == f"={absolute(matrix)}"
+ 
+ 
++def test_a_partial_weight_is_words_and_both_rows_are_tall_enough_to_show_them(tmp_path):
++    built = cs.build_case(tmp_path, cs.CASES["full"])
++    weights = (D("2.25"), None, None, D("97.75"))
++    names = (cs.ISSUER_NAME, cs.ISSUER_NAME, cs.ISSUER_NAME, "Another plc")
++    holdings = tuple(
++        rp.Position(at, borrower=name, weight=weight)
++        for at, (name, weight) in enumerate(zip(names, weights, strict=True), 1)
++    )
++    heights = {}
++    for label, positions in (("partial", holdings), ("whole", (holdings[0], holdings[3]))):
++        built.stores.standing.save(replace(cs.clo_portfolio(), positions=positions))
++        book = opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
++        matrix = cell_of(book, sheet="Matrix", block="Issuer weight", row=CLO, column="Weight (%)")
++        shown = cell_of(
++            book, sheet="Snapshot", block="Recommendation", row=CLO, column="Weight (%)"
++        )
++        assert shown.value == f"={absolute(matrix)}"
++        heights[label] = shown.parent.row_dimensions[shown.row].height
++        if label == "partial":
++            assert matrix.value == "partial: 2.25 (2 of 3 matched positions have no weight figure)"
++        else:
++            assert (matrix.data_type, matrix.value) == ("n", 2.25)
++    # 61 characters in one grid column of 10 units at 1.15 characters a unit: six lines of 12 pt.
++    assert heights["partial"] >= 75 > heights["whole"]
++
++
+ def test_held_to_mw_unions_two_binding_rules_and_a_natural_mw_suppresses_them(tmp_path):
+     built = cs.build_case(tmp_path, cs.CASES["full"])
+     portfolio = replace(
+diff --git a/tests/test_published_reasons_name_no_path.py b/tests/test_published_reasons_name_no_path.py
+new file mode 100644
+index 000000000..792b2f0a9
+--- /dev/null
++++ b/tests/test_published_reasons_name_no_path.py
+@@ -0,0 +1,109 @@
++"""D-DLV3-001, the other publishers of the same kind of value: a reason built from an operating
++system error names its kind, never the server's absolute path. Each error below carries the path
++the way the operating system raises it."""
++
++import errno
++from pathlib import Path
++from typing import Any, Never
++
++import pytest
++from test_method_scripts import cp3c
++
++from deploy_workflow import changes, changes_publication, credit_snapshot, method_scripts
++from deploy_workflow import sector_rv_refresh as srv
++
++
++def _denied(path: Path) -> PermissionError:
++    return PermissionError(errno.EACCES, "Permission denied", str(path))
++
++
++def _raises(error: Exception) -> Any:
++    def raiser(*_args: object, **_kwargs: object) -> Never:
++        raise error
++
++    return raiser
++
++
++@pytest.mark.parametrize(
++    ("error", "named"),
++    [
++        (None, "PermissionError"),
++        (ValueError("a figure is not a number"), "a figure is not a number"),
++    ],
++)
++def test_comparison_problem(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception | None, named: str
++) -> None:
++    series = dict.fromkeys(changes_publication.HISTORY_LABELS)
++    monkeypatch.setattr(changes_publication, "_same_custom_scope", lambda *_: True)
++    monkeypatch.setattr(changes_publication, "_index", lambda *_: series)
++    monkeypatch.setattr(
++        changes_publication,
++        "_immediate_measures_match",
++        _raises(error or _denied(tmp_path / "CP-1.md")),
++    )
++    pack = {"run_history": [], "measure_series": [], "measures": []}
++    problem = changes_publication.evidence_problem(pack, {}, tmp_path)
++    assert problem is not None and "could not be verified" in problem and named in problem
++    assert str(tmp_path) not in problem
++
++
++@pytest.mark.parametrize(
++    ("error", "named"),
++    [(None, "PermissionError"), (ValueError("no dated handoff"), "no dated handoff")],
++)
++def test_earlier_run_not_compared(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception | None, named: str
++) -> None:
++    earlier = tmp_path / "runs" / "earlier"
++    earlier.mkdir(parents=True)
++    monkeypatch.setattr(changes, "_candidate", _raises(error or _denied(earlier / "workflow.json")))
++    skipped: list[str] = []
++    changes.find_viable_priors(
++        tmp_path,
++        folder="now",
++        issuer_id="a",
++        issuer_name="Alpha",
++        case_kind="synthetic",
++        pathway="full",
++        as_of="2026-01-01",
++        method=("method", "headings"),  # type: ignore[arg-type]  # handed to _candidate only
++        skipped=skipped,
++    )
++    (line,) = skipped
++    assert line.startswith("earlier: ") and named in line
++    assert str(tmp_path) not in line
++
++
++def test_unreadable_refresh_receipt(tmp_path: Path) -> None:
++    (tmp_path / srv.RECEIPT_FILENAME).mkdir()  # reading it raises a real OSError with its path
++    gap = credit_snapshot._failed_rv_gap(tmp_path)
++    assert gap is not None and srv.RECEIPT_FILENAME in gap.reason
++    assert "Error" in gap.reason and str(tmp_path) not in gap.reason
++
++
++def test_refresher_failures(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    # A folder name with a space: sanitize_text alone leaves the part after it.
++    folder = tmp_path / "my runs"
++    folder.mkdir()
++    output = folder / "refreshed.xlsx"
++    output.write_bytes(b"x")
++    monkeypatch.setattr(srv, "regular_open", _raises(_denied(output)))
++    raw, reason = srv._read_regular_output(output)
++    assert raw is None and "PermissionError" in reason
++    assert "runs" not in reason and "refreshed.xlsx" not in reason
++
++    monkeypatch.setattr(srv.subprocess, "run", _raises(_denied(folder / "refresh.exe")))
++    request = srv.RefreshRequest("run", "book.xlsx", output, "0" * 64, "2026-01-01", "2026-01-01")
++    reply = srv.WorkPcCommandRefresher(["refresh"]).refresh(request, output)
++    assert not reply.ok and "PermissionError" in reply.reason
++    assert "runs" not in reply.reason and "refresh.exe" not in reply.reason
++
++
++def test_method_check_that_cannot_open_its_script(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    monkeypatch.setattr(method_scripts, "_loaded", _raises(_denied(tmp_path / "script.py")))
++    (outcome,) = method_scripts.run("CP-3C", cp3c())
++    assert outcome.status == "not checked"
++    assert outcome.reason == "the check could not run: PermissionError"
+diff --git a/tests/test_screens_level_units.py b/tests/test_screens_level_units.py
+new file mode 100644
+index 000000000..b32018f4a
+--- /dev/null
++++ b/tests/test_screens_level_units.py
+@@ -0,0 +1,55 @@
++"""D-SVC-001, the edges of "a figure in another unit is no prior": the same unit still crosses,
++and a prior whose unit is not recorded is not compared, and the log says so."""
++
++import logging
++from typing import Any
++
++import pytest
++from quality_loop.test_f_svc_052 import REVENUE, _reply, _screen
++
++from react_frontend import screens
++
++SCREEN = _screen(REVENUE, "500")
++
++
++def _levels(reply: dict[str, Any], baseline: dict[str, Any]) -> list[str]:
++    found = screens.evaluate(SCREEN, reply, {}, baseline)
++    assert found is not None
++    return [note["message"] for note in found[1] if note["kind"] == "level"]
++
++
++def _baseline(reply: dict[str, Any]) -> dict[str, Any]:
++    found = screens.evaluate(SCREEN, reply, {}, None)
++    assert found is not None
++    return found[0]
++
++
++def test_the_same_unit_still_crosses() -> None:
++    first = _baseline(_reply(REVENUE, "900", "GBPm"))
++    assert first["units"] == {REVENUE: {"a": "GBPm"}}
++    assert _levels(_reply(REVENUE, "450", "GBPm"), first) == [
++        "revenue 450 GBPm, crossed below 500 GBPm"
++    ]
++
++
++def test_one_figure_stated_in_two_units_is_no_prior() -> None:
++    both = _reply(REVENUE, "900", "GBPm")
++    both["facts"].append({**both["facts"][0], "unit": "US$m"})
++    assert _levels(_reply(REVENUE, "450", "GBPm"), _baseline(both)) == []
++
++
++def test_a_baseline_with_no_units_is_no_prior_and_the_log_says_so(
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    old = _baseline(_reply(REVENUE, "900", "GBPm"))
++    del old["units"]  # as a baseline stored before units were kept
++    now = _reply(REVENUE, "450", "GBPm")
++    assert _levels(now, old) == []
++    with caplog.at_level(logging.INFO, logger=screens.__name__):
++        screens._log_cut_over("s1", SCREEN, old)
++        screens._log_cut_over("s1", SCREEN, _baseline(now))  # units kept: nothing to say
++    said = (
++        "Screen s1: its baseline records no units for its level figures; no level crossing is "
++        "measured against it."
++    )
++    assert [r.getMessage() for r in caplog.records] == [said]
+diff --git a/web/src/pages/connected/Coverage.bento.answerKey.test.tsx b/web/src/pages/connected/Coverage.bento.answerKey.test.tsx
+index de4f97312..5e16d1f47 100644
+--- a/web/src/pages/connected/Coverage.bento.answerKey.test.tsx
++++ b/web/src/pages/connected/Coverage.bento.answerKey.test.tsx
+@@ -177,7 +177,7 @@ describe("K4-3: the strip", () => {
+     vi.setSystemTime(new Date("2026-12-01T15:00:00Z"));
+   });
+   it("holds the saved screens, the save form, the RV book's read line, the period group, the search, the filters and the O-32 button", async () => {
+-    await page();
++    await page(reply(), []);
+     const strip = card(STRIP);
+     const screens = strip.getByRole("group", { name: "Saved screens" });
+     expect(screens).toHaveTextContent("No saved screens");
+@@ -338,7 +338,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
+ 
+ describe("K4-9: saving writes the view the service still requires (S6-Q19)", () => {
+   it("posts view grid, the group and the eleven default columns (plan §3.5, re-keyed at C6)", async () => {
+-    const { posts } = await page();
++    const { posts } = await page(reply(), []);
+     fireEvent.change(screen.getByRole("textbox", { name: "Name for this screen" }), {
+       target: { value: "Mine" },
+     });
+diff --git a/web/src/pages/connected/Coverage.impeccable.audit.test.tsx b/web/src/pages/connected/Coverage.impeccable.audit.test.tsx
+index 602616821..758e93406 100644
+--- a/web/src/pages/connected/Coverage.impeccable.audit.test.tsx
++++ b/web/src/pages/connected/Coverage.impeccable.audit.test.tsx
+@@ -41,7 +41,7 @@ it("E-CV-04: Try again on a failed saved-screens read is a link-styled Button, a
+ });
+ 
+ it("E-CV-04: No saved screens keeps the quiet colour", async () => {
+-  serve(() => new Response("{}", { status: 404 }));
++  serve(() => new Response(JSON.stringify({ screens: [] }), { status: 200 }));
+   render(<Coverage />);
+   const empty = await screen.findByText("No saved screens");
+   expect(empty.className).not.toContain("text-error-text");
+@@ -49,7 +49,7 @@ it("E-CV-04: No saved screens keeps the quiet colour", async () => {
+ 
+ it("E-CV-04: the save-failed alert is in the error colour", async () => {
+   serve(
+-    () => new Response("{}", { status: 404 }),
++    () => new Response(JSON.stringify({ screens: [] }), { status: 200 }),
+     () => new Response("{}", { status: 500 }),
+   );
+   render(<Coverage />);
+diff --git a/web/src/pages/connected/Coverage.page.test.tsx b/web/src/pages/connected/Coverage.page.test.tsx
+index 6b7dcb4bf..90be5bade 100644
+--- a/web/src/pages/connected/Coverage.page.test.tsx
++++ b/web/src/pages/connected/Coverage.page.test.tsx
+@@ -459,7 +459,7 @@ it("opens on ?issuer= with the panel open, in a group that holds the issuer", as
+ });
+ 
+ it("says there are no saved screens when the service has none, and lists chips when it does", async () => {
+-  serve(build([{ key: "a" }]));
++  serve(build([{ key: "a" }]), []);
+   render(<Coverage />);
+   expect(await screen.findByText("No saved screens")).toBeTruthy();
+   cleanup();
+diff --git a/web/src/pages/connected/Coverage.panel.test.tsx b/web/src/pages/connected/Coverage.panel.test.tsx
+index 1dfc33e30..0c61a670a 100644
+--- a/web/src/pages/connected/Coverage.panel.test.tsx
++++ b/web/src/pages/connected/Coverage.panel.test.tsx
+@@ -582,7 +582,7 @@ describe("R16-10: a range states its unit and saves it", () => {
+   });
+ 
+   it("saves the unit in the range record", async () => {
+-    const posts = serve(data());
++    const posts = serve(data(), []);
+     render(<Coverage />);
+     await rowOf("Issuer A");
+     // G-24, chips: the range is in the Liquidity chip's editor.
+@@ -736,7 +736,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
+   });
+ 
+   it("saves the pathway's id, not its title", async () => {
+-    const posts = serve(data());
++    const posts = serve(data(), []);
+     render(<Coverage />);
+     await rowOf("Issuer A");
+     // G-24, chips: the pathway's title is in the Pathway chip's editor.
+@@ -749,7 +749,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
+   });
+ 
+   it("saves the state word", async () => {
+-    const posts = serve(data());
++    const posts = serve(data(), []);
+     render(<Coverage />);
+     await rowOf("Issuer A");
+     // G-24, chips: the state word is in the Report state chip's editor.
+@@ -760,7 +760,7 @@ describe("R17-18/19/31: report state and pathway filters, and a market range's r
+   });
+ 
+   it("saves a market range without a unit and notifications without levels", async () => {
+-    const posts = serve(data());
++    const posts = serve(data(), []);
+     render(<Coverage />);
+     await rowOf("Issuer A");
+     // G-24, chips: the range is in the 3Y DM chip's editor.
+@@ -1099,7 +1099,7 @@ describe("F8: a double submit saves one screen", () => {
+               settle = resolve;
+             });
+           }
+-          return Promise.resolve(new Response("{}", { status: 404 }));
++          return Promise.resolve(new Response(JSON.stringify({ screens: [] }), { status: 200 }));
+         }
+         return Promise.resolve(
+           new Response(JSON.stringify(build(["a"], [fact("a", NET, "6.53", "x")])), {
+diff --git a/web/src/pages/connected/Coverage.ql-F-WCV-004.test.tsx b/web/src/pages/connected/Coverage.ql-F-WCV-004.test.tsx
+new file mode 100644
+index 000000000..d5cd0612e
+--- /dev/null
++++ b/web/src/pages/connected/Coverage.ql-F-WCV-004.test.tsx
+@@ -0,0 +1,32 @@
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { Coverage } from "./Coverage";
++import { build } from "./coverage/replyFixture";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++describe("ql F-WCV-004", () => {
++  it("No save is offered where no screen service exists", async () => {
++    // A service that hosts no saved screens answers 404 (react_frontend/screens.py).
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((address: string) =>
++        Promise.resolve(
++          address.includes("/connected/screens")
++            ? new Response("{}", { status: 404 })
++            : new Response(JSON.stringify(build(["a"], [])), { status: 200 }),
++        ),
++      ),
++    );
++    render(<Coverage />);
++    await screen.findByRole("region", { name: "Coverage grid" });
++    // Lets the screen list's reply settle.
++    await new Promise((resolve) => setTimeout(resolve, 0));
++
++    expect(screen.queryByText("No saved screens")).toBeNull();
++    expect(screen.queryByRole("button", { name: "Save screen" })).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/Coverage.tsx b/web/src/pages/connected/Coverage.tsx
+index b80e34706..5a457022d 100644
+--- a/web/src/pages/connected/Coverage.tsx
++++ b/web/src/pages/connected/Coverage.tsx
+@@ -278,68 +278,71 @@ function Dashboard({ data: served }: { data: Reply }) {
+     <BentoCard key="strip" size="table" span={12} title="Screens and filters" rows={cardRows.strip}>
+       <div ref={measure("strip")} className="flex flex-col gap-3">
+         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+-          <div className="cs-cov-screens" role="group" aria-label="Saved screens">
+-            {listed.length > 0 ? (
+-              listed.map((screen) => (
+-                <Chip
+-                  key={screen.id}
+-                  pressed={
+-                    applied?.id === screen.id &&
+-                    applied.seen === shownState(pick, columnIds, sort, filters)
+-                  }
+-                  onPress={() => {
+-                    apply(screen);
+-                  }}
++          {/* D-WCV-013 hides the strip & save form when no screen service exists (404) or while loading (!screens.value && !screens.error); E-CV-04 keeps the error message, Try again button, and blocked Save state when screens.error is set. */}
++          {(screens.value || screens.error) && (
++            <div className="cs-cov-screens" role="group" aria-label="Saved screens">
++              {listed.length > 0 ? (
++                listed.map((screen) => (
++                  <Chip
++                    key={screen.id}
++                    pressed={
++                      applied?.id === screen.id &&
++                      applied.seen === shownState(pick, columnIds, sort, filters)
++                    }
++                    onPress={() => {
++                      apply(screen);
++                    }}
++                  >
++                    {screen.name}
++                  </Chip>
++                ))
++              ) : (
++                <span
++                  className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
+                 >
+-                  {screen.name}
+-                </Chip>
+-              ))
+-            ) : (
+-              <span
+-                className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
+-              >
+-                {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
+-              </span>
+-            )}
+-            {screens.error && (
+-              <Button color="link-gray" onPress={screens.retry}>
+-                Try again
+-              </Button>
+-            )}
+-            <form
+-              className="cs-cov-save"
+-              onSubmit={(event) => {
+-                event.preventDefault();
+-                save();
+-              }}
+-            >
+-              <input
+-                aria-label="Name for this screen"
+-                placeholder="Name this screen"
+-                value={name}
+-                onChange={(event) => {
+-                  setName(event.target.value);
++                  {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
++                </span>
++              )}
++              {screens.error && (
++                <Button color="link-gray" onPress={screens.retry}>
++                  Try again
++                </Button>
++              )}
++              <form
++                className="cs-cov-save"
++                onSubmit={(event) => {
++                  event.preventDefault();
++                  save();
+                 }}
+-              />
+-              <button
+-                type="submit"
+-                disabled={saving || !name.trim() || Boolean(screens.error)}
+-                aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
+               >
+-                Save screen
+-              </button>
+-              {screens.error && (
+-                <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
+-                  {SAVE_BLOCKED}
++                <input
++                  aria-label="Name for this screen"
++                  placeholder="Name this screen"
++                  value={name}
++                  onChange={(event) => {
++                    setName(event.target.value);
++                  }}
++                />
++                <button
++                  type="submit"
++                  disabled={saving || !name.trim() || Boolean(screens.error)}
++                  aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
++                >
++                  Save screen
++                </button>
++                {screens.error && (
++                  <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
++                    {SAVE_BLOCKED}
++                  </span>
++                )}
++              </form>
++              {saveError && (
++                <span role="alert" className="text-small text-error-text">
++                  {saveError}
+                 </span>
+               )}
+-            </form>
+-            {saveError && (
+-              <span role="alert" className="text-small text-error-text">
+-                {saveError}
+-              </span>
+-            )}
+-          </div>
++            </div>
++          )}
+           <ReadLine state={desk} stale={fileStale} />
+           {data.newsError && (
+             // R16-33: styled as the stale pill; the reply's own words stay on the News cells and the filter.

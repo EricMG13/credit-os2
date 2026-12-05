@@ -97,7 +97,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   })),
   {
     id: "report-history",
-    label: "Runs",
+    label: "Run history",
     href: "#history",
     group: "Destinations" as const,
     keywords: "history earlier runs",
@@ -343,6 +343,9 @@ const ReportPage = memo(function ReportPage({
       ?.focus();
   }, [tab]);
   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
+  // this report stays open (E-RP-03).
+  const [hideSignatures, setHideSignatures] = useState(false);
   const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
@@ -372,7 +375,14 @@ const ReportPage = memo(function ReportPage({
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
           {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
-          {tab === "calendar" && calendar && <Calendar calendar={calendar} asOf={run.asOf} />}
+          {tab === "calendar" && calendar && (
+            <Calendar
+              calendar={calendar}
+              asOf={run.asOf}
+              initialHidden={hideSignatures}
+              onHiddenChange={setHideSignatures}
+            />
+          )}
           {tab === "changes" && (
             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
           )}
@@ -720,18 +730,29 @@ type Loaded =
   | { failure: "unreachable" | "failed" }
   | { failure: "unpublished"; run: ConnectedRun | null };
 
+const isNotFound = (failure: unknown) => failure instanceof RequestError && failure.status === 404;
+
+/** A read that failed for a reason other than the service's 404. */
+const readFailure = (failure: unknown): Loaded => ({
+  failure: failure instanceof TypeError ? "unreachable" : "failed",
+});
+
+/** The run record of an address with no report. Only the service's 404 says there is none. */
+async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded> {
+  try {
+    return { failure: "unpublished", run: await getRun(id, signal) };
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    return isNotFound(failure) ? { failure: "unpublished", run: null } : readFailure(failure);
+  }
+}
+
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
   try {
     return { snapshot: await getSnapshot(signal, id) };
   } catch (failure) {
     if (signal.aborted) throw failure;
-    if (failure instanceof TypeError) return { failure: "unreachable" };
-    if (!(failure instanceof RequestError) || failure.status !== 404) return { failure: "failed" };
-    const run = await getRun(id, signal).catch((reason: unknown) => {
-      if (signal.aborted) throw reason;
-      return null;
-    });
-    return { failure: "unpublished", run };
+    return isNotFound(failure) ? loadUnpublished(signal, id) : readFailure(failure);
   }
 }
 
@@ -1039,6 +1060,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
       />
       {value && found && (
         <ReportPage
+          key={found[0]}
           snapshot={value}
           run={found[1]}
           routeKey={found[0]}

@@ -118,6 +118,16 @@ export function shownBlockId(offered: readonly string[], chosen: string | null):
   return offered[0] ?? null;
 }
 
+/**
+ * The sector-averages blocks with the mapped ones first, each group in the reply's order. A tab with no
+ * saved sector mapping is titled by its own tab name (rvReply `blocksOf`), so it is a block whose title
+ * is its tab; it is listed after the mapped blocks and is the default only when none is mapped (E-CV-16).
+ */
+export function mappedFirst(blocks: readonly RvBlock[]): readonly RvBlock[] {
+  const unmapped = (block: RvBlock) => block.title === tabAndLine(block.id).tab;
+  return [...blocks.filter((block) => !unmapped(block)), ...blocks.filter(unmapped)];
+}
+
 /** "tab" and the header row's line from a block id `${tab}#${line}`. */
 function tabAndLine(id: string): { tab: string; line: string | null } {
   const at = id.lastIndexOf("#");

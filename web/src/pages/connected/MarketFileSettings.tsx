@@ -158,6 +158,10 @@ type Sync = {
   isCurrent: (ticket: number) => boolean;
   /** Marks an admin action pending; returns the call that marks it finished, told whether its reply was applied. */
   hold: () => (applied: boolean) => void;
+  /** Called when an action starts and again when it finishes: every sub-form removes its previous result message. */
+  announce: () => void;
+  /** Registers a sub-form's message clearer; returns the call that removes it. */
+  listen: (clear: () => void) => () => void;
 };
 
 /** One admin action: the pending key, the words after it and the server's text when refused. */
@@ -165,19 +169,28 @@ function useAdminAction(sync: Sync) {
   const [pending, setPending] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  useEffect(
+    () =>
+      sync.listen(() => {
+        setError("");
+        setMessage("");
+      }),
+    [sync],
+  );
   const run = async (key: string, init: RequestInit | undefined, done: string) => {
     setPending(key);
-    setError("");
-    setMessage("");
+    sync.announce();
     const ticket = sync.begin();
     const release = sync.hold();
     let applied = false;
     try {
       const updated = await request<Status>(API, init);
       applied = sync.apply(ticket, updated, true);
+      sync.announce();
       setMessage(done);
       return updated;
     } catch (failure) {
+      sync.announce();
       setError(errorText(failure));
       return null;
     } finally {
@@ -940,8 +953,20 @@ function MarketForm({ initial }: { initial: Status }) {
   // last applied action finished, so its reply may predate the action's write. A refused action
   // wrote nothing, so it leaves the fence where it was.
   const tickets = useRef({ issued: 0, applied: 0, held: 0, fence: 0 });
+  const listeners = useRef(new Set<() => void>());
   const sync = useMemo<Sync>(
     () => ({
+      announce: () => {
+        listeners.current.forEach((clear) => {
+          clear();
+        });
+      },
+      listen: (clear) => {
+        listeners.current.add(clear);
+        return () => {
+          listeners.current.delete(clear);
+        };
+      },
       begin: () => (tickets.current.issued += 1),
       isCurrent: (ticket) => ticket >= tickets.current.applied,
       hold: () => {

@@ -31,7 +31,7 @@ function coverTile(rows: string[][]) {
 
 /** The tile compares FY2024 with FY2025 and links the comparison to its source. */
 function expectCoverCompared(tile: HTMLElement) {
-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x"); // G-7
+  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +2x"); // G-7
   expect(tile.querySelector('[data-part="link"]')).toBeVisible();
 }
 
@@ -59,7 +59,7 @@ it("compares equivalent basis wording and retains zero", () => {
     ["FY2024 / 2024-09-30", "0", "x", "Unadjusted EBITDA / cash interest paid, net."],
     ["FY2025 / 2025-09-30", "5", "x", "EBITDA (Unadjusted) / net cash interest paid."],
   ]);
-  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +5x"); // G-7
+  expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +5x"); // G-7
   // G-7, C-S3-5: the badge's name carries direction and tone; cover up is better.
   expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
     "rose 5x, better",
@@ -149,7 +149,7 @@ it.each(["filing_2024.jsonl, page 71", "C3", "C07"])(
     expectCoverCompared(tile);
     expect(tile).not.toHaveTextContent(locator);
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
-    expect(within(tile).getByRole("row", { name: `FY2024 3 ${basis}` })).toBeVisible();
+    expect(within(tile).getByRole("row", { name: `FY24 3 ${basis}` })).toBeVisible();
   },
 );
 
@@ -216,7 +216,7 @@ it.each([
     ["3x", "5x"],
   );
   expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-    compared ? "FY2024 to FY2025: +2x" : null, // G-7
+    compared ? "FY24 to FY25: +2x" : null, // G-7
   );
   expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
 });
@@ -256,7 +256,7 @@ it.each([
       [...tile.querySelectorAll('[data-part="value"]')].map((part) => part.textContent),
     ).toEqual(["3x", "5x"]);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
     expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
   },
@@ -274,7 +274,7 @@ it.each(["10K", "10K filing", "Source S7", "filing_2024.jsonl, pages 71 and 123"
     expectCoverCompared(tile);
     expect(tile).not.toHaveTextContent(locator);
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
-    expect(within(tile).getByRole("row", { name: `FY2024 3 ${basis}` })).toBeVisible();
+    expect(within(tile).getByRole("row", { name: `FY24 3 ${basis}` })).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
   },
 );
@@ -323,7 +323,7 @@ it.each(["10K", "Source S7", "filing_2024.jsonl, pp. 70–72, 91, and 123"])(
       [`FY2024 / 2024-09-30 (restated per ${locator})`, "3", "x", basis],
       ["FY2025 / 2025-09-30 (restated)", "5", "x", basis],
     ]);
-    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY2024 to FY2025: +2x"); // G-7
+    expect(tile.querySelector('[data-part="change"]')).toHaveTextContent("FY24 to FY25: +2x"); // G-7
     expect(within(tile).getByText(`FY2024 / 2024-09-30 (restated) · ${basis}`)).toBeVisible();
     expect(tile).not.toHaveTextContent(locator);
   },
@@ -371,7 +371,7 @@ it.each([
       [`FY2025 / 2025-09-30 (${latest})`, "5", "x", basis],
     ]);
     expect(tile.querySelector('[data-part="change"]')?.textContent ?? null).toBe(
-      compared ? "FY2024 to FY2025: +2x" : null, // G-7
+      compared ? "FY24 to FY25: +2x" : null, // G-7
     );
     expect(Boolean(tile.querySelector('[data-part="link"]'))).toBe(compared);
     const qualifier = `FY2024 / 2024-09-30${visible}`;
