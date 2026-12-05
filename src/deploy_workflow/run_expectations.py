@@ -865,13 +865,25 @@ def _sector_rv_pending_item(pending: Sequence[RefreshReceipt], configured: bool)
     )
 
 
+def _sector_rv_refused_item(refused: Sequence[str]) -> Item:
+    return _item(
+        RUN,
+        "sector-rv-refused",
+        "check",
+        Words(
+            f"Supplied sheet not read as a Sector RV sheet: {'. '.join(refused)}.",
+            "Leave one of the repeated columns in the header row and supply the workbook again.",
+            _SECTOR_RV_BASIS,
+            "observed offline",
+        ),
+    )
+
+
 def _sector_rv_items(sector_rv: SectorRvCheck) -> list[Item]:
-    if not sector_rv.workbooks:
-        return []
     by_status: dict[str, list[RefreshReceipt]] = {}
     for receipt in sector_rv.workbooks:
         by_status.setdefault(receipt.status, []).append(receipt)
-    items: list[Item] = []
+    items = [_sector_rv_refused_item(sector_rv.refused)] if sector_rv.refused else []
     if refreshed := by_status.get("refreshed"):
         names = ", ".join(r.source_name for r in refreshed)
         timestamps = ", ".join(r.refreshed_at for r in refreshed if r.refreshed_at)

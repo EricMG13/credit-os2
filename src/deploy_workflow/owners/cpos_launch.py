@@ -732,7 +732,7 @@ def _resume_sector_rv(
     receipt_path = directory / srv.RECEIPT_FILENAME
     if not (receipt_path.exists() or receipt_path.is_symlink()):
         if not inspection.workbooks:
-            return srv.NOT_APPLICABLE
+            return inspection.as_check()
         if refresh_rv and any(book.has_bloomberg_formulas for book in inspection.workbooks):
             raise LaunchRefused(
                 f"--out {directory}: run folder was prepared offline without a "
@@ -770,8 +770,9 @@ def _resume_sector_rv(
             "source folder"
         )
     if not receipts:
-        return srv.NOT_APPLICABLE
+        return inspection.as_check()
     return srv.SectorRvCheck(
+        refused=inspection.refused,
         workbooks=receipts,
         snapshots=MappingProxyType(snapshots),
         case_kind=case_kind,

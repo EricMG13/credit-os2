@@ -22,7 +22,7 @@ from zipfile import BadZipFile
 from zlib import error as CompressionError
 
 from deploy_vii.inputs import portfolio_export as workbook
-from deploy_workflow import market_file
+from deploy_workflow import market_file, sector_rv_refresh
 from deploy_workflow.market_file import MarketFileError
 
 logger = logging.getLogger(__name__)
@@ -96,7 +96,7 @@ HEADER_CHANGED = "header changed: "
 
 _SPANS = ("1D", "1W", "1M", "3M", "6M", "1YR", "YTD")
 _ALIASES: Mapping[str, str] = {
-    "Bloomberg ID": "Bloomberg",
+    **dict.fromkeys(sector_rv_refresh.BLOOMBERG_HEADERS, "Bloomberg"),
     "Ratings": "Rating",
     "Size ($Mn)": "Size",
     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
