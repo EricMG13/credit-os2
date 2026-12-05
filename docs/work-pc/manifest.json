@@ -2891,9 +2891,9 @@
   "src/deploy_workflow/credit_os/store.py": "f0ba26ebaaecf3327bb90e4aee0b05c6d7650827",
   "src/deploy_workflow/credit_os_catalogue.py": "dfdf3396c3c748be81d95e161c806f8f499c7708",
   "src/deploy_workflow/credit_os_chips.py": "bdf3b2d07178279f01f03a33728b51a70ff37dc0",
-  "src/deploy_workflow/credit_snapshot.py": "2d46cff5e32f343bd9bda0871fa0c6a136ea861f",
+  "src/deploy_workflow/credit_snapshot.py": "64447e2b7d46c44c9a3407636483e87a52ba9ec6",
   "src/deploy_workflow/credit_snapshot_formulas.py": "45111481250ae544351da595e8e70248d7fca887",
-  "src/deploy_workflow/credit_snapshot_workbook.py": "8af6ae72ea08d54eba78badc72d9e09daaa612ad",
+  "src/deploy_workflow/credit_snapshot_workbook.py": "4fe7185ee29050f67eeee39db494da4925c9f516",
   "src/deploy_workflow/derived.py": "bfbef6b8f0c9c34f168d38d9fe8641882fd4dca0",
   "src/deploy_workflow/docx_text.py": "249ebe361723d1ae269dfba26962255e260954f5",
   "src/deploy_workflow/drawn_names.py": "45fb57ce72bf3b907525db140e1adf24129b4d28",
@@ -3275,12 +3275,14 @@
   "tests/public_filings_fixtures.py": "1bfc5ef66dbcd86faf02bfb9d0855b709d435188",
   "tests/quality_loop/conftest.py": "78ec3d48122826f0d50eb65d84b1d09f060640e5",
   "tests/quality_loop/harness.py": "a3dba3c3bcd631cc24c7544abbbeef5015331f74",
+  "tests/quality_loop/test_d_dlv1_001.py": "5e3ba81694e970f58a87b50da8260ccd1e2df9e2",
   "tests/quality_loop/test_d_orc_006_edges.py": "41665a691f800d7092c5a36486a2a886c86be397",
   "tests/quality_loop/test_d_orc_007_edges.py": "1ac7c61e95c4aa864e2d3ba1220c0eeb7e292d56",
   "tests/quality_loop/test_d_orc_008_pins.py": "6caf9f8bbff996eceb04a534c5531144109bbdb1",
   "tests/quality_loop/test_d_orc_008_refusal.py": "65563afe4504babe4ad9225a8d578d9ba893157e",
   "tests/quality_loop/test_d_orc_011_edges.py": "835481fa3b524fa32bb3c09d410adbd78a2b0c83",
   "tests/quality_loop/test_d_orc_300_edges.py": "7cd922feabd22703de9705780919b5e8644d720b",
+  "tests/quality_loop/test_f_dlv1_002.py": "9ef469fd9155051dd6ac32993f8bfa66e01277ab",
   "tests/quality_loop/test_f_dlv1_007.py": "cf9fccdd82af9212459f5b9226cfa78a5c7af807",
   "tests/quality_loop/test_f_dlv1_008.py": "8f4b6a06d5b76d7acd6e32c5c045927fe1566f10",
   "tests/quality_loop/test_f_dlv1_008_asset_type.py": "cf93e3dba93de44898b45ab552618554fe737df3",
@@ -5904,7 +5906,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "b359730bad623a366916688ff676fca57b0ad9d8",
- "head_date": "2026-12-05T16:30:41Z",
- "last_pack": 165
+ "head": "efebe937fb88d622fb7065c539cbf93e337ecb19",
+ "head_date": "2026-12-05T16:53:44Z",
+ "last_pack": 166
 }
