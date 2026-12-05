@@ -386,7 +386,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
     doc = tmp_path / "approved.md"
     doc.write_text("approved fixture")
     sha = digest(doc)
-    context_args = argparse.Namespace(run="run", attempt="attempt", revision=1, reserve=0)
+    context_args = argparse.Namespace(
+        run="run", attempt="attempt", revision=1, reserve=0, client="codex"
+    )
     cohort = Cohort(
         client="codex",
         environment="local",
@@ -398,9 +400,9 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
     )
     cohort_path = tmp_path / "cohort.json"
     cohort_path.write_text(cohort.model_dump_json())
-    high = {"model": "gpt-6.2-astra", "effort": "high"}
+    disallowed = {"model": "gpt-6.2-astra", "effort": "xhigh"}
     route_path = tmp_path / "route.json"
-    route_path.write_text(json.dumps(high))
+    route_path.write_text(json.dumps(disallowed))
     owner_route(db_path, cohort_path, route_path, "D-OLD", "previous approval")
     context = DispatchContext(
         context_args,
@@ -416,11 +418,118 @@ def test_existing_high_effort_route_cannot_reserve_worker(tmp_path: Path) -> Non
     with connect(db_path) as db:
         start_run(db, argparse.Namespace(run="run", spec=sha, plan=sha, cap=0, workers=1))
         with pytest.raises(ValueError, match="outside the approved policy"), db:
-            admit_dispatch(db, context, [high])
+            admit_dispatch(db, context, {"client": "codex", "routes": [disallowed]})
         assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 0
         assert (
             db.execute("SELECT count(*) FROM events WHERE kind='route-resolved'").fetchone()[0] == 0
         )
+
+
+def test_multi_client_dispatch_admits_codex_route_and_rejects_gemini_route(
+    tmp_path: Path,
+) -> None:
+    import argparse
+
+    from tools.dev_dispatch import DispatchContext, admit_dispatch, authorize_dispatch, digest
+    from tools.dev_ledger import connect, start_run
+    from tools.dev_route import Cohort, owner_route, resolve_route
+
+    db_path = tmp_path / "dev.sqlite"
+    doc = tmp_path / "approved.md"
+    doc.write_text("approved fixture")
+    sha = digest(doc)
+    base = "0123456789abcdef0123456789abcdef01234567"
+    policy = {
+        "client": "gemini",
+        "clients": ["gemini", "codex"],
+        "max_attempt_seconds": 120,
+        "unmetered": True,
+        "routes": [
+            {"client": "gemini", "model": "gemini-4-neon", "effort": "high"},
+            {"client": "codex", "model": "gpt-6.2-astra", "effort": "high"},
+        ],
+    }
+
+    def make_context(attempt: str, task_family: str, client: str = "codex") -> DispatchContext:
+        cohort = Cohort(
+            client=client,
+            environment="local",
+            role="builder",
+            task_family=task_family,
+            risk="low",
+            policy_epoch="1",
+            scoring_protocol="test",
+        )
+        cohort_path = tmp_path / f"cohort-{attempt}.json"
+        cohort_path.write_text(cohort.model_dump_json())
+        route = (
+            {"model": "gpt-6.2-astra", "effort": "high"}
+            if task_family == "codex-task"
+            else {"model": "gemini-4-neon", "effort": "high"}
+        )
+        route_path = tmp_path / f"route-{attempt}.json"
+        route_path.write_text(json.dumps(route))
+        owner_route(db_path, cohort_path, route_path, f"D-{attempt}", "route")
+        args = argparse.Namespace(
+            run="run",
+            attempt=attempt,
+            revision=1,
+            reserve=0,
+            client=client,
+            timeout=60,
+            db=db_path,
+            base=base,
+            task=attempt,
+        )
+        return DispatchContext(
+            args,
+            cohort,
+            resolve_route(db_path, cohort),
+            "",
+            tmp_path / "worker",
+            tmp_path,
+            {doc: sha},
+            doc,
+            doc,
+        )
+
+    codex_ctx = make_context("a-codex", "codex-task", client="codex")
+    cross_ctx = make_context("a-cross", "gemini-task", client="codex")
+    claude_ctx = make_context("a-claude", "codex-task", client="claude")
+
+    with connect(db_path) as db:
+        start_run(
+            db,
+            argparse.Namespace(
+                run="run",
+                spec=sha,
+                plan=sha,
+                cap=0,
+                workers=2,
+                base_sha=base,
+                policy=json.dumps(policy),
+            ),
+        )
+        with pytest.raises(ValueError, match="outside the approved policy"):
+            authorize_dispatch(db, claude_ctx)
+        authorized_policy, remaining = authorize_dispatch(db, codex_ctx)
+        assert remaining == 60
+        selected = admit_dispatch(db, codex_ctx, authorized_policy)
+        assert selected["route"] == {"model": "gpt-6.2-astra", "effort": "high"}
+        with pytest.raises(ValueError, match="outside the approved policy"), db:
+            admit_dispatch(db, cross_ctx, authorized_policy)
+        assert db.execute("SELECT count(*) FROM attempts").fetchone()[0] == 1
+
+        for bad_raw in (
+            (
+                '{"client": "gemini", "client": "codex", "max_attempt_seconds": 120, '
+                '"unmetered": true, "routes": [{"model": "gpt-6.2-astra", "effort": "high"}]}'
+            ),
+            "{malformed",
+        ):
+            db.execute("UPDATE dispatch_policies SET policy=? WHERE run='run'", (bad_raw,))
+            with pytest.raises(ValueError, match="outside the approved policy"):
+                authorize_dispatch(db, codex_ctx)
 
 
 def test_rpc_deadline_is_not_reset_by_partial_messages(monkeypatch: pytest.MonkeyPatch) -> None:
