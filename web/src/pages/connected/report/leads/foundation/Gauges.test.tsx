@@ -38,3 +38,13 @@ it("draws no retired wording and no tint", () => {
   const { container } = strip();
   expect(container.textContent).not.toMatch(/up, better|down, worse|Warm|Hot/);
 });
+
+it("marks by the desk's bands where the report carries them", () => {
+  const props = leadProps(proofHandoff("CP-1"));
+  const creditBands = { leverage: [2, 2.5], cover: [5, 4.5] };
+  render(foundationGauges({ ...props, snapshot: { ...props.snapshot, creditBands } }).content);
+  const band = (label: string) =>
+    tileOf(label).querySelector("[data-temperature]")?.getAttribute("data-band");
+  expect(band("Total leverage")).toBe("2.5x and above: hot band");
+  expect(band("Interest cover")).toBe("below 4.5x: hot band");
+});
