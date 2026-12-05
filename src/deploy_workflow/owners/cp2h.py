@@ -40,6 +40,7 @@ from deploy_vii.business_context import (
     Confidence,
     prohibited_issues,
     referencable,
+    screen_texts,
     spelled,
 )
 from deploy_vii.contracts import (
@@ -184,9 +185,13 @@ Comparison = Literal["Above", "Below"]
 Direction = Literal["Downgrade", "Upgrade"]
 UnitKind = Literal["multiple", "percent"]
 _FIELDS = re.compile(r"\s{2,}")
+_BREACH_FIELDS = re.compile(r"\s{2,}|\t")  # the breach test also reads a tab as a separator
 # The manifest parse rule: `N.NNx` (multiple) or `N.N%` (percent); any other form is refused
 # (round 7 item 8; questions.md Q1).
-_THRESHOLD = re.compile(r"[0-9]+\.[0-9]{2}x|[0-9]+\.[0-9]%")
+# The integer part is bounded to six digits: a published trigger is a few digits (5.50x, 15.0%),
+# `_threshold` uses fullmatch so a longer run is refused as `Trigger terms not found`, and the
+# bound keeps `_Test.headroom`'s 38-digit quantize from overflowing (a policy choice; no oracle).
+_THRESHOLD = re.compile(r"[0-9]{1,6}\.[0-9]{2}x|[0-9]{1,6}\.[0-9]%")
 _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _MONTHS = (
     "January",
@@ -269,6 +274,10 @@ def _fields(line: str) -> list[str]:
     return _FIELDS.split(line.strip())
 
 
+def _breach_fields(line: str) -> list[str]:
+    return _BREACH_FIELDS.split(line.strip())
+
+
 @dataclass(frozen=True)
 class _Rows:
     rows: list[tuple[str, list[str]]]
@@ -286,7 +295,12 @@ def _block(text: str, header: str, width: int) -> _Rows | None:
     """The lines of exactly `width` fields after the header line, up to a line of zero or one
     field (or the page end); a line of two or more fields of another count breaches the block
     (round 11 B2), and so does any later line of two or more fields on the page once the block
-    has ended (round 12 B8), even right after the header. None without the header."""
+    has ended (round 12 B8), even right after the header. A one-field line holding a tab is a
+    row whose fields a tab separates, which this parse does not read; for the breach test alone a
+    tab also separates fields, so a line of two or more such fields, at the block's end or after
+    it, breaches the block and the row is refused instead of dropped. So does a block-ending line
+    that holds text and a tab anywhere (`Source: agency sites<TAB>`: refused as before, which fails
+    closed). A tab-only or whitespace-only line breaches nothing. None without the header."""
     lines = text.split("\n")
     if header not in lines:
         return None
@@ -295,8 +309,9 @@ def _block(text: str, header: str, width: int) -> _Rows | None:
     for n, line in enumerate(rest):
         fields = _fields(line)
         if len(fields) != width:
-            after = any(len(_fields(later)) > 1 for later in rest[n + 1 :])
-            return _Rows(rows, breached=len(fields) > 1 or after)
+            after = any(len(_breach_fields(later)) > 1 for later in rest[n + 1 :])
+            held_tab = "\t" in line and bool(line.strip())  # as at the parent: a tab and text
+            return _Rows(rows, breached=len(_breach_fields(line)) > 1 or after or held_tab)
         rows.append((line, fields))
     return _Rows(rows, breached=False)
 
@@ -1763,12 +1778,12 @@ def phrase_issues(path: str, text: str) -> tuple[str, ...]:
     """The phrase guard (not a semantic check): CP-1A's default prohibited kinds, then the
     core-local rating-call and probability-weighting phrases, case-insensitive, each quoted as
     listed (as `prohibited_issues` quotes)."""
-    low = text.lower()
+    seen = tuple(s.lower() for s in screen_texts(text))
     core = (
         f'{path}: prohibited conclusion ({kind}): "{phrase}"'
         for kind, phrases in CORE_PHRASES.items()
         for phrase in phrases
-        if phrase in low
+        if any(phrase in s for s in seen)
     )
     return (*prohibited_issues(path, text), *core)
 

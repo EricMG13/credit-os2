@@ -43,7 +43,8 @@ def run_json(path: Path, issues: list[str], what: str) -> Any:
         return strict_loads(b"".join(regular_chunks(path, follow=False)).decode("utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError, MemoryError) as error:
+        # RecursionError/MemoryError: a deeply nested file; the set store.MANIFEST_ERRORS names.
         issues.append(f"{what} could not be read ({describe(error)})")
         return None
 
@@ -106,10 +107,24 @@ def document_dates(sections: list[dict[str, Any]]) -> dict[str, str]:
     return found
 
 
+def leaves_run(folder: Path, run_dir: Path) -> bool:
+    """A subfolder that is a symbolic link or Windows junction, or resolves outside the run: it can
+    lead a read out of the run (the store's own test, `store.linked` plus confinement). The file
+    reader refuses a link only in a path's last component, so each folder is checked here."""
+    return (
+        folder.is_symlink()
+        or folder.is_junction()
+        or not folder.resolve().is_relative_to(run_dir.resolve())
+    )
+
+
 def run_calls(run_dir: Path, folder: str, issues: list[str]) -> list[dict[str, Any]]:
     """live/calls.jsonl as recorded: one row per call with the fields as stored. A file that is not
     UTF-8 text lists no call and is named in the issues (documented fail-open: no byte is replaced
-    with a guess)."""
+    with a guess), nor does a `live/` folder that leads out of the run."""
+    if leaves_run(run_dir / "live", run_dir):
+        issues.append(f"{folder}: live/calls.jsonl could not be read (a link out of the run)")
+        return []
     try:
         raw = b"".join(regular_chunks(run_dir / "live" / "calls.jsonl", follow=False))
     except FileNotFoundError:
@@ -131,7 +146,7 @@ def run_calls(run_dir: Path, folder: str, issues: list[str]) -> list[dict[str, A
             continue
         try:
             call = strict_loads(line)
-        except ValueError:
+        except (ValueError, RecursionError, MemoryError):  # damaged or too deeply nested
             call = None
         if not isinstance(call, dict):
             issues.append(f"{folder}: live/calls.jsonl line {number} is not a call record")
@@ -280,6 +295,8 @@ def check_files(folder: Path) -> dict[tuple[int, str], list[Path]]:
     `<n>.method-checks.json` (cpos._retain_review), and the files do not say which was acted on, so
     no file time or name decides anything here."""
     found: dict[tuple[int, str], list[Path]] = {}
+    if folder.is_symlink() or folder.is_junction() or folder.parent.is_symlink():
+        return found  # a linked module or requests folder can lead out of the run
     for path in sorted(folder.glob("*/*.json")):
         named = CHECK_FILE.fullmatch(path.name)
         if named and not path.parent.is_symlink() and not path.is_symlink():
@@ -292,7 +309,8 @@ def attempt_records(paths: list[Path], run_folder: str, issues: list[str]) -> li
     distinct: dict[bytes, Path] = {}
     for path in paths:
         try:
-            distinct.setdefault(path.read_bytes(), path)
+            # Bounded and never blocks on a FIFO (source.regular_chunks); a link is refused.
+            distinct.setdefault(b"".join(regular_chunks(path, follow=False)), path)
         except OSError:
             distinct.setdefault(b"", path)  # unreadable: check_record names it in the issues
     return [r for path in distinct.values() if (r := check_record(path, run_folder, issues))]
@@ -353,6 +371,12 @@ def run_script_checks(
         delivered = {outputs[name]["sha256"] for name in entry["outputs"] if name in outputs}
         accepted: list[tuple[int, dict[str, Any]]] = []
         seen = rechecked = False
+        if leaves_run(run_dir / "requests" / module, run_dir):
+            issues.append(
+                f"{run['folder']}: requests/{module} is a link out of the run; "
+                "its script-check records are not read"
+            )
+            continue
         files = check_files(run_dir / "requests" / module)
         if completed is not None:
             files = {key: paths for key, paths in files.items() if key == completed.get(module)}

@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { fiscalYear } from "../../../visuals/scenarioPeriods";
 import { items } from "../../../visuals/visualData";
 import {
@@ -101,7 +102,7 @@ const amountText = (mark: WallMark) => {
 function wallReading(marks: readonly WallMark[], unit: string) {
   const parts = marks.map(
     (mark) =>
-      `${mark.label} ${mark.kind === "none" ? "no row" : mark.kind === "gap" ? "not supplied" : (mark.text ?? "")}`,
+      `${periodLabel(mark.label)} ${mark.kind === "none" ? "no row" : mark.kind === "gap" ? "not supplied" : (mark.text ?? "")}`,
   );
   return `Debt maturities${unit ? `, ${unit}` : ""}: ${parts.join(", ")}.`;
 }
@@ -185,7 +186,7 @@ function ColumnLabels({ mark, layout }: { mark: WallMark; layout: WallLayout }) 
         className="fill-text-secondary font-body"
       >
         {mark.labelLines.length <= 1
-          ? mark.label
+          ? periodLabel(mark.label)
           : mark.labelLines.map((line, at) => (
               <tspan key={`${String(at)}-${line}`} x={mark.centre} y={layout.labelTop + at * LINE}>
                 {line}
@@ -327,7 +328,7 @@ function MaturityFigure({ lead, source, span }: { lead: LeadProps; source: Ready
       table={{
         caption: `Debt maturities${unit ? `, ${unit}` : ""}`,
         headers: ["Period", "Amount"],
-        rows: marks.map((mark) => [mark.label, amountText(mark)]),
+        rows: marks.map((mark) => [periodLabel(mark.label), amountText(mark)]),
       }}
     >
       <Measured fallback={FALLBACK}>

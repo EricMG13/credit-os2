@@ -4,18 +4,23 @@ Only a live run writes it: ``run_live_handoffs`` passes its directory; retained
 replays and verify scripts pass nothing and so never gain this file.
 """
 
+import io
 import json
+import logging
 import os
 import threading
 import warnings
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from deploy_workflow.model.adapter import LivePauseInForce
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
+
+_LOG = logging.getLogger(__name__)
 
 EVENTS = "events.jsonl"
 # One append at a time in this process: modules in flight at once each write events, and a failed
@@ -26,6 +31,55 @@ _APPENDING = threading.Lock()
 ModuleState = Literal["waiting", "running", "done", "stopped"]
 
 
+class CheckerReason(StrEnum):
+    """The closed list of reasons the engine records for a checker stop (ruling R15, OQ-15; owner
+    D206, 2026-12-04): only causes an analyst can act on, each set by the one check that refused.
+    The log holds the code, never the checker's text; the run page has a sentence for each."""
+
+    # CP-4's source gate (`cpos_launch._source_gate_issues`): no legal documents are declared and
+    # the draft did not stop at the gate.
+    NO_AGREEMENT_CHOSEN = "no_agreement_chosen"
+
+
+class ReasonedIssue(str):
+    """A checker issue whose check has a listed reason. As text it is the issue itself, so what
+    the model is sent and what is retained are unchanged."""
+
+    reason: CheckerReason | None
+
+    def __new__(cls, text: str, reason: CheckerReason | None = None) -> Self:
+        issue = super().__new__(cls, text)
+        issue.reason = reason  # optional above only so that a copy can rebuild the string
+        return issue
+
+
+def listed_reason(issues: Iterable[str]) -> CheckerReason | None:
+    """The listed reason among one refused draft's issues, the first in the checker's order."""
+    return next((i.reason for i in issues if isinstance(i, ReasonedIssue) and i.reason), None)
+
+
+def reason_field(reason: CheckerReason | None) -> dict[str, str]:
+    """The event field that records a listed reason; no field where there is none."""
+    return {} if reason is None else {"checker_reason": reason.value}
+
+
+class ModuleNotAccepted(RuntimeError):
+    """A live module's loop ended without an accepted draft; ``issues`` are the last refused
+    draft's, none when no draft was refused."""
+
+    def __init__(self, message: str, issues: Iterable[str] = ()) -> None:
+        super().__init__(message)
+        self.checker_reason = listed_reason(issues)
+
+
+class ResponseRefused(ValueError):
+    """CP-OS's check refused a response it holds; ``issues`` are that response's."""
+
+    def __init__(self, message: str, issues: Iterable[str]) -> None:
+        super().__init__(message)
+        self.checker_reason = listed_reason(issues)
+
+
 @dataclass(frozen=True)
 class Progress:
     """What a run's event log says (see ``progress``)."""
@@ -34,6 +88,7 @@ class Progress:
     report: ModuleState
     delivered: bool  # some launch delivered
     stop: str | None  # the reason of a ``stopped`` that no later start followed
+    checker_reason: str | None = None  # the listed reason code that ``stopped`` recorded
 
 
 def _ended(states: Mapping[str, ModuleState]) -> dict[str, ModuleState]:
@@ -57,6 +112,7 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
     report: ModuleState = "waiting"
     delivered = False
     stop: str | None = None
+    recorded: str | None = None
     launches = False  # the log names its launches
     for event in events:
         name = event.get("event")
@@ -65,6 +121,8 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
             report = "stopped" if report == "running" else report
             if name == "stopped":
                 stop = str(event.get("reason", ""))
+                code = event.get("checker_reason")
+                recorded = code if isinstance(code, str) else None
             else:
                 launches = True
         elif name == "module_started":
@@ -77,7 +135,31 @@ def progress(events: Iterable[Mapping[str, Any]]) -> Progress:
             modules, report, stop = _ended(modules), "running", None
         elif name == "delivered":
             report, delivered = "done", True
-    return Progress(modules, report, delivered, stop)
+    return Progress(modules, report, delivered, stop, None if stop is None else recorded)
+
+
+def _end_torn_line(handle: io.FileIO) -> bytes:
+    """What must precede the next line of a log whose last line has no newline (a launch killed
+    mid-write); appended to as it is, the next event would share that line and `read_events`
+    would refuse the log from then on. An unparsable remainder is an event never recorded: it is
+    cut off, with a logged warning. A whole event keeps its line: the newline it lacks is
+    returned."""
+    end = handle.seek(0, io.SEEK_END)
+    if not end:
+        return b""
+    handle.seek(end - 1)
+    if handle.read(1) == b"\n":
+        return b""
+    handle.seek(0)
+    data = handle.read()
+    cut = data.rfind(b"\n") + 1
+    try:
+        json.loads(data[cut:])
+    except (ValueError, RecursionError):
+        _LOG.warning("the run event log ended in a torn line; %d bytes dropped", end - cut)
+        handle.truncate(cut)
+        return b""
+    return b"\n"
 
 
 def append_event(directory: Path, event: str, **fields: str | int | list[str]) -> None:
@@ -85,15 +167,17 @@ def append_event(directory: Path, event: str, **fields: str | int | list[str]) -
 
     Documented fail-open: the log is advisory, so an OSError (disk full, permissions) is
     surfaced as a RuntimeWarning and the write is skipped; it never stops or fails a run.
-    A write that fails part-way is cut back to the file's size before it, so the next event
-    starts on its own line and the log stays readable.
+    A write that fails part-way is cut back to the file's size before it, and a torn last line
+    left by a killed launch is ended first (`_end_torn_line`), so the next event starts on its
+    own line and the log stays readable.
     """
     record = {"at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "event": event, **fields}
     line = (json.dumps(record) + "\n").encode("ascii")
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        with _APPENDING, (directory / EVENTS).open("ab", buffering=0) as handle:
-            before = handle.tell()  # append mode opens at the end
+        with _APPENDING, (directory / EVENTS).open("a+b", buffering=0) as handle:
+            line = _end_torn_line(handle) + line
+            before = handle.seek(0, io.SEEK_END)
             try:
                 if handle.write(line) != len(line):  # unbuffered: a short write is a torn line
                     raise OSError("short write")
@@ -122,6 +206,15 @@ def read_events(path: Path, limit: int = 4 * 1024 * 1024) -> list[dict[str, Any]
                 break
             raise ValueError(f"{path.name}: line {number} is not valid JSON") from error
     return events
+
+
+def stop_fields(error: BaseException) -> dict[str, str]:
+    """What a run's ``stopped`` event records: the fixed stop kind and, for a checker stop whose
+    refusing check has a listed reason, that reason's code."""
+    fields = {"reason": stop_reason(error)}
+    if isinstance(error, ModuleNotAccepted | ResponseRefused):
+        fields |= reason_field(error.checker_reason)
+    return fields
 
 
 def stop_reason(error: BaseException) -> str:

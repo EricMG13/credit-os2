@@ -36,7 +36,7 @@ import {
   type LibraryTableRow,
 } from "./model";
 import { GroupHeader, RUN_LINE_HEIGHT, RunsPart } from "./parts";
-import { useRowWindow } from "./useRowWindow";
+import { MAX_WINDOW_ROWS, useRowWindow } from "./useRowWindow";
 
 const ISSUER_ROW_HEIGHT = 36;
 /** Space kept under the table inside the viewport, px. */
@@ -61,6 +61,7 @@ const GAP_FIELDS: Readonly<Record<string, string>> = {
 const STATE_ROLE: Readonly<Record<string, PastelRole>> = {
   Delivered: "green",
   Partial: "amber",
+  Unverified: "amber",
   "Test preview": "blue",
   "No report published": "grey",
 };
@@ -197,10 +198,10 @@ function cellRender(
             : {})}
         />
       ),
-    gap: (row, field, reason) => (
+    gap: (row, field, reason, withValue = false) => (
       <NoteMark
         state="gap"
-        dash
+        dash={!withValue}
         label={`${row.issuer} ${GAP_FIELDS[field] ?? field}: gap`}
         text={reason}
       />
@@ -324,7 +325,7 @@ export function LibraryTable({
   const load = useScopedSnapshots();
   const hasSignal = useHasSignal();
 
-  const display = useMemo(
+  const fullDisplay = useMemo(
     () =>
       libraryDisplayRows(
         groupLibraryRows(
@@ -334,6 +335,12 @@ export function LibraryTable({
         { collapsed, expanded },
       ),
     [rows, sort, collapsed, expanded],
+  );
+  // The window refuses more than MAX_WINDOW_ROWS (deliberate); the page draws the first rows and says so.
+  const capped = fullDisplay.length > MAX_WINDOW_ROWS;
+  const display = useMemo(
+    () => (capped ? fullDisplay.slice(0, MAX_WINDOW_ROWS) : fullDisplay),
+    [capped, fullDisplay],
   );
   const heightOf = useCallback(
     (index: number) => {
@@ -397,7 +404,7 @@ export function LibraryTable({
       window.removeEventListener("resize", fit);
       resizes?.disconnect();
     };
-  }, []);
+  }, [capped]); // the notice sits above the box: fit again when it appears or goes
 
   const context = useMemo<RenderContext>(
     () => ({
@@ -430,37 +437,44 @@ export function LibraryTable({
   });
 
   return (
-    <div
-      ref={setBox}
-      role="region"
-      aria-label="Library"
-      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-      tabIndex={0}
-      style={{
-        height: boxHeight,
-        ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
-      }}
-      // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
-      className="overflow-auto outline-focus-ring focus-visible:outline-2 [overflow-anchor:none]"
-      {...keys}
-    >
-      <div aria-hidden="true" style={{ height: rowWindow.before }} />
-      <DataTable
-        label="Library"
-        columns={columns}
-        rows={slice}
-        rowId={(shown) => shown.id}
-        sort={sort}
-        onSortChange={(next) => {
-          setSort(toLibrarySort(next));
+    <>
+      {capped ? (
+        <p role="status" className="m-0 text-sm text-text-secondary">
+          Showing the first {MAX_WINDOW_ROWS.toLocaleString("en-US")} rows. Narrow the filters to
+          see the rest.
+        </p>
+      ) : null}
+      <div
+        ref={setBox}
+        role="region"
+        aria-label="Library"
+        // The grid inside is the one tab stop (Home and End act on it); a second stop here would repeat its name.
+        style={{
+          height: boxHeight,
+          ...(measured.pinned > 0 ? { scrollPaddingLeft: measured.pinned } : {}),
         }}
-        rowHeight={36}
-        stickyHeader
-        fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
-        rowCount={display.length + 1}
-        rowIndex={ariaIndex}
-      />
-      <div aria-hidden="true" style={{ height: rowWindow.after }} />
-    </div>
+        // Scroll anchoring would move scrollTop when the spacers change; the window owns it.
+        className="overflow-auto outline-focus-ring [overflow-anchor:none] [&_table:focus-visible]:outline-2 [&_table:focus-visible]:outline-focus-ring"
+        {...keys}
+      >
+        <div aria-hidden="true" style={{ height: rowWindow.before }} />
+        <DataTable
+          label="Library"
+          columns={columns}
+          rows={slice}
+          rowId={(shown) => shown.id}
+          sort={sort}
+          onSortChange={(next) => {
+            setSort(toLibrarySort(next));
+          }}
+          rowHeight={36}
+          stickyHeader
+          fullRow={(shown) => fullRowOf(shown, context, toggleGroup)}
+          rowCount={display.length + 1}
+          rowIndex={ariaIndex}
+        />
+        <div aria-hidden="true" style={{ height: rowWindow.after }} />
+      </div>
+    </>
   );
 }

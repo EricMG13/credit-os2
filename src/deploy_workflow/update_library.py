@@ -38,8 +38,8 @@ from deploy_vii.registry import plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
 from deploy_workflow.changes_check import page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
-from deploy_workflow.credit_os.source import strict_loads
-from deploy_workflow.credit_os.store import UnreadableFile, regular_chunks, workspace_store
+from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks, strict_loads
+from deploy_workflow.credit_os.store import workspace_store
 from deploy_workflow.credit_os_catalogue import catalogue
 from deploy_workflow.credit_os_chips import chips
 from deploy_workflow.derived import reuse
@@ -285,6 +285,8 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run["executionMode"] = "host-session"
         else:
             run.pop("executionMode", None)
+        if "forecastWithheld" in record:
+            run["forecastWithheld"] = record["forecastWithheld"]
         delivered = library.deliveries.get(folder)
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)
@@ -399,7 +401,7 @@ def pack_of(
         value = strict_loads(read_pinned(workspace / "runs" / run["id"], path, pin["sha256"]))
     except Refused as error:
         return None, f"{path} could not be read ({error})"
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, f"{path} is not valid JSON"
     if not isinstance(value, dict):
         problem = "is not a JSON object"
@@ -538,10 +540,8 @@ def _read_regular_bytes(path: Path, label: str) -> bytes:
         raise Refused(f"Not written: {label} could not be read ({type(error).__name__})") from error
 
 
-def checked_bytes(path: Path, digest: str, label: str, *, root: Path | None = None) -> bytes:
+def checked_bytes(path: Path, digest: str, label: str) -> bytes:
     """The bytes of a run file, refused when they no longer have the hash the store holds."""
-    if root is not None:
-        _check_contained_path(root, path, label)
     raw = _read_regular_bytes(path, label)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise Refused(f"Not written: {label} changed during the build")

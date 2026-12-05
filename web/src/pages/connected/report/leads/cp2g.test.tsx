@@ -203,15 +203,15 @@ it("shows a saved output's assumptions and exact source when it has no linked mo
   );
 });
 
-it("leaves an unavailable upside as a gap in both the assumptions and statement", () => {
+it("keeps the statement and assumptions unchanged when the unavailable upside chip is pressed", () => {
   const selected = output("a", undefined, true);
   open([selected], [model(selected, "100", false)]);
-  fireEvent.click(caseControl().getByRole("radio", { name: /Upside: not in this run/ }));
-  expect(screen.queryByRole("table", { name: "Forecast grid" })).toBeNull();
-  expect(screen.queryByRole("table", { name: "Forecast assumptions by year" })).toBeNull();
-  expect(screen.getByRole("region", { name: "Forecast grid" })).toHaveTextContent(
-    "Value not available",
-  );
+  const chip = caseControl().getByRole("radio", { name: /Upside: not in this run/ });
+  expect(chip).toHaveAttribute("aria-disabled", "true"); // E-RP-05
+  const before = document.body.innerHTML;
+  fireEvent.click(chip);
+  expect(document.body.innerHTML).toBe(before);
+  expect(screen.getByRole("table", { name: "Forecast grid" })).toBeInTheDocument();
 });
 
 it("uses the exact legacy publication path when no pin was emitted", () => {

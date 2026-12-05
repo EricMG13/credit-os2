@@ -1,7 +1,9 @@
+import type { DeskBands } from "@/utils/creditColour";
 import type { NumberContext } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
 import { moduleCodeName, pathwayName, RequestError, type SourceOrigin } from "./api";
+import { drawnEntry } from "./drawnNames";
 import { asOfDate } from "./runFigures";
 import { changeSign, changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
@@ -249,6 +251,8 @@ export type PublishedRun = {
   executionMode?:
     "host-session" | "retained-response-replay" | "synthetic" | "live-provider" | null;
   forecastReplay?: ForecastReplay;
+  /** Why the run withheld its forward model, as its completion record states it. */
+  forecastWithheld?: string;
   actionTreatment?: Partial<Record<"CP-6" | "CP-3", ActionTreatment>>;
   folder: string;
   issuer: string;
@@ -336,6 +340,8 @@ export type Snapshot = {
   };
   chips: Record<string, Chip[]>;
   preview?: { reason: string };
+  /** The temperature bands an admin changed; absent where the defaults stand. */
+  creditBands?: DeskBands;
 };
 
 export type LibraryIndex = {
@@ -388,14 +394,14 @@ export function outputEntries(
       const output = snapshot.workspace.outputs[id];
       return output && output.module === moduleId && (!output.run || output.run === routeKey)
         ? [
-            {
+            drawnEntry({
               output,
               sections: screeningSections(
                 snapshot.workspace.handoffs[output.sha256] ?? [],
                 run.pathway === "credit_screening" && moduleId === "CP-L10",
               ),
               selected: module.default === id,
-            },
+            }),
           ]
         : [];
     }),

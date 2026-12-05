@@ -23,6 +23,7 @@ from itertools import pairwise
 from typing import Literal
 
 from deploy_vii.contracts import Fact, ModuleView
+from deploy_vii.financial_contracts import DEBT_ADJUSTMENT
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.period_order import structured_period_key
 from deploy_vii.trailing_period import states_trailing_period
@@ -504,7 +505,7 @@ def _in_debt(row: dict[str, Fact]) -> bool:
     """Whether `financial_reconciliation._debt` sums the facility: every facility but a lease of
     either class, and a DEBT ADJUSTMENT however it is classified."""
     return (
-        _text(row["facility_type"]) == "DEBT ADJUSTMENT"
+        _text(row["facility_type"]) == DEBT_ADJUSTMENT
         or _text(row["lease_classification"]) not in _LEASES
     )
 

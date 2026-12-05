@@ -34,6 +34,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from decimal import Decimal, localcontext
 
+from deploy_vii.financial_contracts import DEBT_ADJUSTMENT
 from deploy_vii.model._cells import (
     ABSENT,
     CONTEXT,
@@ -64,7 +65,6 @@ PAYMENT_RANKS: tuple[str, ...] = (
     "Debt adjustments",
 )
 SECURED_RANKS = frozenset({"Super senior", "Senior secured"})
-_DEBT_ADJUSTMENT = "DEBT ADJUSTMENT"
 EXCLUDES_FOREIGN = "excludes facility in another currency"
 EXCLUDES_UNALLOCATED = "excludes unallocated CP-CF movements"
 OPENING_INCOMPLETE = "opening stack incomplete"
@@ -102,7 +102,7 @@ def carried(cells: Iterable[Cell]) -> str | None:
 def is_operating_lease(row: FacilityRow) -> bool:
     """Whether the row is an operating lease: classified so and not a `DEBT
     ADJUSTMENT` row (one is debt however it is classified)."""
-    return row.lease_classification == "OPERATING_LEASE" and row.facility_type != _DEBT_ADJUSTMENT
+    return row.lease_classification == "OPERATING_LEASE" and row.facility_type != DEBT_ADJUSTMENT
 
 
 def payment_rank(row: FacilityRow) -> str:
@@ -111,7 +111,7 @@ def payment_rank(row: FacilityRow) -> str:
     "Not stated", the bucket CP-1 keeps out of every secured or senior
     subtotal. An operating lease ranks like any row; it enters no rank's
     total (`facility_keys`)."""
-    if row.facility_type == _DEBT_ADJUSTMENT:
+    if row.facility_type == DEBT_ADJUSTMENT:
         return "Debt adjustments"
     if row.lease_classification == "FINANCE_LEASE":
         return "Finance leases"
@@ -292,7 +292,7 @@ def _column_debt(regs: Cp1Registers, column: Column, accounts: dict[str, Cell]) 
     leases = [
         row
         for row in stack.values()
-        if row.lease_classification == "FINANCE_LEASE" and row.facility_type != _DEBT_ADJUSTMENT
+        if row.lease_classification == "FINANCE_LEASE" and row.facility_type != DEBT_ADJUSTMENT
     ]
     stated = _account(accounts, "total_debt")
     total = _excluding(

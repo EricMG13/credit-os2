@@ -4,14 +4,17 @@ One book is one entity perimeter/accounting basis/currency/unit. Multiple books
 preserve industrial/finance and other distinct perimeters without blending them.
 """
 
+import json
 from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
     field_validator,
     model_serializer,
     model_validator,
@@ -30,6 +33,10 @@ from deploy_vii.contracts import (
 from deploy_vii.model.dates import fiscal_year_number
 from deploy_vii.model.history import BALANCE_METRICS, FLOW_METRICS
 
+# The one facility type that may carry a negative carrying value and is summed as debt however
+# its lease class reads; the reconciliation, series, period and model readers import it.
+DEBT_ADJUSTMENT = "DEBT ADJUSTMENT"
+
 # Task 7.0d: marks a `Number` node in the JSON schema. The sent copy keeps only its number branch
 # (`live.schema`, "decimal-number-only"); the stored contract and its parse are unchanged, so a
 # stored string amount still validates.
@@ -44,6 +51,73 @@ Number = Annotated[
         json_schema_extra={DECIMAL_MARKER: True},
     ),
 ]
+
+
+def _quoted(node: Any) -> Any:
+    """`node` with every Decimal that a float cannot hold as its own digits in a string (strict
+    `Number` reads one). A Decimal equal to the shortest spelling of its float reading becomes that
+    float, which the plain parse reads as it always did; so an amount's value and spelling depend
+    on that amount alone, never on the other amounts of its parse root."""
+    if isinstance(node, Decimal):
+        reading = float(node)
+        return reading if Decimal(repr(reading)) == node else str(node)
+    if isinstance(node, dict):
+        return {key: _quoted(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_quoted(item) for item in node]
+    return node
+
+
+def validate_json_exact[M: BaseModel](
+    model: type[M], text: str | bytes | bytearray, **options: Any
+) -> M:
+    """`model` parsed from model `text` without a binary float in the path of an amount.
+
+    Pydantic's JSON mode reads a number with a fraction as a float, so `1234567.8912345678` came
+    back as `...679` and `1e-400` as a known zero. The plain parse still gives the verdict on
+    shape and type. Then the text is read again with its fractions kept as Decimal; each amount a
+    float holds exactly stays a number (the plain parse's value and spelling, as before) and each
+    other amount is written as a string of its digits, and the result is parsed once more. Each
+    amount is decided on its own, so the same row or book reads alike inside a larger root and
+    alone. An amount `Number` cannot hold raises the `ValidationError` (refused, never rounded or
+    read as zero); a zero written with an exponent beyond Decimal's range is still a zero.
+    Floats are not read from the text anywhere else: a model with a float field is not parsed
+    here. `options` are `model_validate_json`'s keyword arguments."""
+    plain: M = model.__pydantic_validator__.validate_json(text, **options)
+    fractions = False
+
+    def fraction(literal: str) -> Decimal:
+        nonlocal fractions
+        fractions = True
+        try:
+            return Decimal(literal)
+        except ArithmeticError:
+            if literal.split("e")[0].split("E")[0].strip("-0.") == "":
+                return Decimal("-0" if literal.startswith("-") else "0")  # the plain parse's zero
+            raise
+
+    try:
+        document = json.loads(text, parse_float=fraction)
+    except ArithmeticError as error:  # an exponent beyond Decimal's range: refuse the amount
+        raise ValidationError.from_exception_data(
+            model.__name__,
+            [{"type": "value_error", "loc": (), "input": text, "ctx": {"error": error}}],
+        ) from None
+    if not fractions:
+        return plain
+    exact: M = model.__pydantic_validator__.validate_json(json.dumps(_quoted(document)), **options)
+    return exact
+
+
+class ExactDecimals(BaseModel):
+    """A model whose `model_validate_json` is `validate_json_exact`: every parse of its model text
+    keeps an amount's digits, so a validator and a later re-read agree."""
+
+    @classmethod
+    def model_validate_json(cls, json_data: str | bytes | bytearray, **options: Any) -> Self:
+        return validate_json_exact(cls, json_data, **options)
+
+
 # Task 7.0d fix 1: marks an id whose validator accepts a listed id or an `other:` id; the sent copy
 # states that as `anyOf` [enum, pattern] (`live.schema`, "prefixed-enum"). Python keeps deciding,
 # including the per-statement split the flat enum does not state.
@@ -276,9 +350,9 @@ class FacilityObservation(Contract):
         for field in ("principal", "drawn_amount", "commitment", "annual_amortisation"):
             if (value := getattr(self, field).amount) is not None and value < 0:
                 raise ValueError(f"{field} cannot be negative")
-        if (value := self.carrying_value.amount) is not None and value < 0:
-            if self.facility_type != "DEBT ADJUSTMENT":
-                raise ValueError("only DEBT ADJUSTMENT may have negative carrying value")
+        carrying = self.carrying_value.amount
+        if carrying is not None and carrying < 0 and self.facility_type != DEBT_ADJUSTMENT:
+            raise ValueError("only DEBT ADJUSTMENT may have negative carrying value")
         for value in (self.spread_bps.amount, self.floor_bps.amount):
             if value is not None and value != value.to_integral_value():
                 raise ValueError("spread/floor must use whole basis points")
@@ -575,9 +649,7 @@ class FinancialBook(Contract):
         return self
 
 
-def statement_dimensions(
-    book: FinancialBook, line: StatementLine
-) -> EffectiveStatementDimensions:
+def statement_dimensions(book: FinancialBook, line: StatementLine) -> EffectiveStatementDimensions:
     """Resolve a row's dimensions, preserving the historical monetary fallback.
 
     A missing quantity means the row uses the book's legacy monetary dimensions.

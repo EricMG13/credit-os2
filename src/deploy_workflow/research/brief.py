@@ -22,6 +22,7 @@ from deploy_workflow.research.contracts import (
     ResearchBrief,
     ResearchQuestion,
     receivers_for_focus,
+    write_bytes_atomic,
 )
 
 CONTEXT_PREFIX = "ctx-"
@@ -77,15 +78,14 @@ def merge_questions(
 
 
 def write_locked_brief(path: Path, brief: ResearchBrief) -> None:
-    """Write ``brief.json`` once; a lock is never overwritten."""
+    """Write ``brief.json`` once, atomically (temp file, fsync, replace); never overwrite a lock."""
     if path.exists():
         raise BriefInvalid(f"brief already locked at {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
+    raw = (
         json.dumps(brief.model_dump(mode="json"), sort_keys=True, indent=1, ensure_ascii=False)
-        + "\n",
-        encoding="utf-8",
-    )
+        + "\n"
+    ).encode("utf-8")
+    write_bytes_atomic(path, raw)
 
 
 def lock_brief(

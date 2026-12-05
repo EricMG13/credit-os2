@@ -9,6 +9,7 @@ from deploy_workflow.accounts.store import Account
 
 MAX_NAME = 60
 _WHITESPACE_CONTROLS = {"\t": " ", "\n": " ", "\r": " "}
+_JOINERS = "\u200c\u200d"  # ZWNJ/ZWJ spell Persian and other scripts; accounts keep them in names
 
 
 class IdentityError(ValueError):
@@ -24,12 +25,15 @@ class User:
 def _printable(ch: str) -> str:
     if ch in _WHITESPACE_CONTROLS:
         return " "
+    if ch in _JOINERS:
+        return ch
     return "" if unicodedata.category(ch) in ("Cc", "Cf", "Cs") else ch
 
 
 def _clean(raw: str) -> str:
     text = unicodedata.normalize("NFC", "".join(_printable(ch) for ch in raw))
-    return " ".join(text.split())[:MAX_NAME].strip()
+    name = " ".join(text.split())[:MAX_NAME].strip()
+    return "" if all(ch in _JOINERS or ch == " " for ch in name) else name
 
 
 def clean_name(raw: str) -> str:

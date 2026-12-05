@@ -1,0 +1,2727 @@
+diff --git a/react_frontend/signal_host.py b/react_frontend/signal_host.py
+index 65ad6fe44..c1b5ed085 100644
+--- a/react_frontend/signal_host.py
++++ b/react_frontend/signal_host.py
+@@ -117,6 +117,8 @@ class SignalHost:
+             raise refuse(400, "the query string is not valid")
+         is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None
+         data = None if is_import else _body(handler)
++        if data and handler.command == "POST":
++            _json_object(data, required=True)  # a body that is sent is an object on every route
+         account = cast(_AccountHandler, handler).account
+         request = Incoming(
+             handler.command,
+diff --git a/src/deploy_workflow/signal/cli_issuers.py b/src/deploy_workflow/signal/cli_issuers.py
+index d303c4728..ad54281ef 100644
+--- a/src/deploy_workflow/signal/cli_issuers.py
++++ b/src/deploy_workflow/signal/cli_issuers.py
+@@ -111,6 +111,11 @@ def _add(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+         )
+ 
+ 
++def _proposed(db: sqlite3.Connection, source_id: int) -> bool:
++    row = db.execute("SELECT state FROM sources WHERE id=?", (source_id,)).fetchone()
++    return row is not None and row["state"] == "proposed"
++
++
+ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     old = issuers.get(db, args.id)
+     given = {"aliases": args.aliases, "cik": args.cik, "library_key": args.library_key}
+@@ -126,7 +131,7 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+     said = f"issuer {new.id} changed: {new.name}"
+     if old.source_id is not None and old.source_id != new.source_id:
+         said += f"; its filing source {old.source_id} is paused"
+-    if new.source_id is not None and new.source_id != old.source_id:
++    if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
+         said += f"; its filing source {new.source_id} waits for the owner"
+     print(said)
+ 
+diff --git a/src/deploy_workflow/signal/digestview.py b/src/deploy_workflow/signal/digestview.py
+index 7d818ba86..170040d8f 100644
+--- a/src/deploy_workflow/signal/digestview.py
++++ b/src/deploy_workflow/signal/digestview.py
+@@ -307,7 +307,7 @@ def _form(db: sqlite3.Connection, owner: str | None, *, issuers: bool) -> Json:
+     them only when the snapshot delivers issuers)."""
+     covers = digests.cover_options(db, owner, issuers=issuers)
+     return {
+-        "name": "New digest",
++        "name": "",
+         "covers": covers[0],
+         "coversOptions": covers,
+         "schedule": digests.DEFAULT_SCHEDULE,
+diff --git a/src/deploy_workflow/signal/groups.py b/src/deploy_workflow/signal/groups.py
+index 3466d8b47..710d0ab57 100644
+--- a/src/deploy_workflow/signal/groups.py
++++ b/src/deploy_workflow/signal/groups.py
+@@ -147,7 +147,8 @@ def _visibility(raw: object) -> str:
+ 
+ 
+ def create_group(db: sqlite3.Connection, actor: User, name: object, visibility: object) -> int:
+-    """A new group with no members; the creator is not added (they add members, themselves too)."""
++    """A new group whose first member is its creator (owner D143), added in the same transaction as
++    the group, so a failure to add the member leaves no group. Nobody else is added."""
+     require_manager(actor)
+     cleaned, seen_by = _group_name(name), _visibility(visibility)
+     with _write_transaction(db):
+@@ -160,7 +161,11 @@ def create_group(db: sqlite3.Connection, actor: User, name: object, visibility:
+             )
+         except sqlite3.IntegrityError:
+             raise Conflict(f"a group named {cleaned!r} already exists") from None
+-    assert cur.lastrowid is not None
++        assert cur.lastrowid is not None
++        db.execute(
++            "INSERT INTO group_members(group_id, user_name) VALUES(?, ?)",
++            (cur.lastrowid, actor.name),
++        )
+     return cur.lastrowid
+ 
+ 
+diff --git a/tests/test_audit_s15_creator_member.py b/tests/test_audit_s15_creator_member.py
+new file mode 100644
+index 000000000..0cba06000
+--- /dev/null
++++ b/tests/test_audit_s15_creator_member.py
+@@ -0,0 +1,78 @@
++"""E-SG-04 (SG-058): the creator is the first member of a group they create; nobody else gains it.
++
++Expected values are written by hand. Users: Mara L (writer), Olu A (owner), Ines K (writer),
++Tobias O (reader).
++"""
++
++from __future__ import annotations
++
++import sqlite3
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.signal import groups
++from deploy_workflow.signal.groups import Conflict
++from deploy_workflow.signal.identity import User
++from deploy_workflow.signal.store import open_db
++
++MARA = User("Mara L", "writer")
++OLU = User("Olu A", "owner")
++INES = User("Ines K", "writer")
++TOBIAS = User("Tobias O", "reader")
++
++
++@pytest.fixture
++def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
++    database = open_db(tmp_path)
++    database.executemany(  # registered accounts: a leak to any of them would show as membership
++        "INSERT INTO users(name, role) VALUES(?, ?)",
++        [(user.name, user.role) for user in (MARA, OLU, INES, TOBIAS)],
++    )
++    database.commit()
++    yield database
++    database.close()
++
++
++def test_the_creator_of_a_members_only_group_is_its_first_member_and_sees_it(db):
++    made = groups.create_group(db, MARA, "Shipping desk", "invited")
++    assert groups.members(db, made) == ["Mara L"]
++    assert groups.can_see(db, "Mara L", made)
++    assert groups.visible_group_ids(db, "Mara L") == [made]
++    assert groups.member_group_ids(db, "Mara L") == [made]
++
++
++def test_nobody_else_gains_membership_or_visibility(db):
++    made = groups.create_group(db, MARA, "Shipping desk", "invited")
++    for other in (INES, OLU, TOBIAS):
++        assert not groups.can_see(db, other.name, made)
++        assert groups.visible_group_ids(db, other.name) == []
++        assert groups.member_group_ids(db, other.name) == []
++    assert db.execute("SELECT COUNT(*) FROM group_members").fetchone()[0] == 1
++
++
++def test_an_owner_creating_a_group_is_its_member_and_a_second_group_adds_only_its_own_creator(db):
++    first = groups.create_group(db, OLU, "Owner desk", "invited")
++    second = groups.create_group(db, MARA, "Mara desk", "everyone")
++    assert groups.members(db, first) == ["Olu A"]
++    assert groups.members(db, second) == ["Mara L"]
++    assert groups.member_group_ids(db, "Olu A") == [first]
++
++
++def test_a_refused_group_leaves_no_member(db):
++    groups.create_group(db, MARA, "Desk", "invited")
++    with pytest.raises(Conflict):
++        groups.create_group(db, INES, "Desk", "invited")
++    assert db.execute("SELECT user_name FROM group_members").fetchall()[0][0] == "Mara L"
++    assert db.execute("SELECT COUNT(*) FROM group_members").fetchone()[0] == 1
++
++
++def test_if_adding_the_member_fails_no_group_is_created(db):
++    db.execute(
++        "CREATE TRIGGER no_members BEFORE INSERT ON group_members"
++        " BEGIN SELECT RAISE(ABORT, 'member refused'); END"
++    )
++    with pytest.raises(sqlite3.IntegrityError, match="member refused"):
++        groups.create_group(db, MARA, "Desk", "invited")
++    assert db.execute("SELECT COUNT(*) FROM groups").fetchone()[0] == 0
+diff --git a/tests/test_audit_s15_digest_name.py b/tests/test_audit_s15_digest_name.py
+new file mode 100644
+index 000000000..54c5c5cfa
+--- /dev/null
++++ b/tests/test_audit_s15_digest_name.py
+@@ -0,0 +1,35 @@
++"""E-SG-10 (service side): a new digest form's name is empty and an empty name is refused."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++from test_signal_settings import READER, cookie, digest_body, rows, snapshot_of
++from test_signal_settings import svc as svc_fixture
++
++from deploy_workflow.signal import store
++
++svc = svc_fixture  # the service fixture of the settings tests, reused as is
++
++
++@pytest.fixture
++def root(tmp_path: Path) -> Path:
++    store.open_db(tmp_path).close()
++    return tmp_path
++
++
++def test_the_new_digest_form_starts_with_an_empty_name(svc):
++    form = snapshot_of(svc, READER)["settings"]["digestForm"]
++    assert form["name"] == ""
++
++
++@pytest.mark.parametrize("name", ["", "   "])
++def test_an_empty_digest_name_is_refused_with_a_sentence(svc, root, name):
++    status, _, reply = svc.call(
++        "POST", "/api/digests", body=digest_body(name=name), cookie=cookie(READER)
++    )
++    assert status == 400
++    assert isinstance(reply.get("error"), str) and reply["error"].strip()
++    assert "name" in reply["error"]
++    assert rows(root, "SELECT COUNT(*) FROM digests") == [(0,)]
+diff --git a/tests/test_audit_s15_signal_transport.py b/tests/test_audit_s15_signal_transport.py
+new file mode 100644
+index 000000000..e6ad38134
+--- /dev/null
++++ b/tests/test_audit_s15_signal_transport.py
+@@ -0,0 +1,61 @@
++"""S15.1 audit tests: E-SG-11 (a non-object body on a bodiless write route) and E-SG-13 (the issuer
++edit line after a CIK change)."""
++
++from __future__ import annotations
++
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++from signal_app import Live, short_folder
++from test_react_frontend_signal import rows, seed
++from test_signal_issuer_cli import run
++
++
++@pytest.fixture
++def seeded() -> Iterator[Path]:
++    with short_folder() as name:
++        seed(Path(name))
++        yield Path(name)
++
++
++@pytest.mark.parametrize("sent", ["[1]", '"Dana"', "3", "null", "true"])
++@pytest.mark.parametrize("route", ["/api/topics/1/follow", "/api/stories/1/save"])
++def test_a_non_object_body_on_a_route_that_needs_none_is_400_and_writes_nothing(
++    seeded: Path,
++    sent: str,
++    route: str,
++) -> None:
++    with Live(seeded, signed_in=True) as app:
++        _, token = app.create_account_session("Test Analyst", "analyst")
++        cookie = f"credit_os_session={token}"
++        status, _, body = app.call("POST", route, raw=sent.encode(), cookie=cookie)
++        assert status == 400, (route, sent, body)
++        assert body == {"error": "the request body must be a JSON object"}
++        assert rows(seeded, "SELECT user_name, topic_id FROM topic_follows") == []
++        assert rows(seeded, "SELECT * FROM saves") == []
++
++
++def test_an_empty_body_and_an_object_body_are_still_accepted_on_follow(
++    seeded: Path,
++) -> None:
++    with Live(seeded, signed_in=True) as app:
++        _, token = app.create_account_session("Test Analyst", "analyst")
++        cookie = f"credit_os_session={token}"
++        assert app.call("POST", "/api/topics/1/follow", cookie=cookie)[0] == 200
++        assert app.call("POST", "/api/topics/1/follow", raw=b"{}", cookie=cookie)[0] == 200
++
++
++def test_an_edit_that_changes_the_cik_says_its_filing_source_waits(tmp_path: Path) -> None:
++    assert run(tmp_path, "issuers", "add", "Alpha Corp", "--cik", "0000000001", "--by", "x")[0] == 0
++    code, out, _ = run(tmp_path, "issuers", "edit", "1", "--cik", "0000000002")
++    assert (code, out) == (
++        0,
++        "issuer 1 changed: Alpha Corp; its filing source 1 waits for the owner\n",
++    )
++
++
++def test_an_edit_that_leaves_the_cik_alone_prints_neither(tmp_path: Path) -> None:
++    assert run(tmp_path, "issuers", "add", "Alpha Corp", "--cik", "0000000001", "--by", "x")[0] == 0
++    code, out, _ = run(tmp_path, "issuers", "edit", "1", "--aliases", "Alfa Group")
++    assert (code, out) == (0, "issuer 1 changed: Alpha Corp\n")
+diff --git a/tests/test_signal_digest.py b/tests/test_signal_digest.py
+index 51d66c42e..8ae50c180 100644
+--- a/tests/test_signal_digest.py
++++ b/tests/test_signal_digest.py
+@@ -215,6 +215,7 @@ def test_covers_resolve_topics_and_the_groups_the_owner_can_see(db):
+     shipping = topics.add_topic(db, "Shipping", ["tanker"], [], "Mara L")
+     open_group = groups.create_group(db, WRITER, "Desk", "everyone")
+     hidden = groups.create_group(db, WRITER, "Closed", "invited")
++    groups.remove_member(db, WRITER, hidden, "Mara L")  # the creator leaves: not hers to see
+     make(db, covers=["Group: Desk", "Topic: Shipping", "Topic: Shipping"])
+     digest = digests.list_digests(db, "Mara L")[0]
+     assert (digest.spec.topic_ids, digest.spec.group_ids) == ((shipping,), (open_group,))
+diff --git a/tests/test_signal_digest_snapshot.py b/tests/test_signal_digest_snapshot.py
+index 28afa30a9..43ab96bb0 100644
+--- a/tests/test_signal_digest_snapshot.py
++++ b/tests/test_signal_digest_snapshot.py
+@@ -78,7 +78,7 @@ def test_the_form_offers_what_the_create_route_accepts(db):
+     hidden = groups.create_group(db, WRITER, "Closed", "invited")
+     groups.add_member(db, WRITER, hidden, "Mara L")
+     form = snap(db, WRITER)["settings"]["digestForm"]
+-    assert form["name"] == "New digest"
++    assert form["name"] == ""
+     assert form["covers"] == "All stories"
+     assert form["coversOptions"] == [
+         "All stories",
+diff --git a/tests/test_signal_group_api.py b/tests/test_signal_group_api.py
+index 448b50bf3..1abf4860d 100644
+--- a/tests/test_signal_group_api.py
++++ b/tests/test_signal_group_api.py
+@@ -58,6 +58,7 @@ def seed(root: Path) -> None:
+     groups.add_member(db, mara, desk, "Tobias O")
+     closed = groups.create_group(db, mara, "Closed", "invited")
+     groups.add_member(db, mara, closed, "Ines K")
++    groups.remove_member(db, mara, closed, "Mara L")  # the creator leaves: Closed is Ines K's
+     groups.create_group(db, mara, "Spare", "everyone")
+     threads.share(db, mara, desk, threads.Item(1, "Mine."), now)
+     threads.share(db, ines, closed, threads.Item(2, "Hers."), now)
+@@ -322,7 +323,7 @@ def test_group_management_shows_in_the_next_snapshot(svc, checked):
+     ] == [
+         ("Closed", "Members only", "1 member"),
+         ("Desk", "Members only", "2 members"),
+-        ("Rates", "Visible to everyone", "1 member"),
++        ("Rates", "Visible to everyone", "2 members"),  # its creator and Ines K,
+     ]
+     rules = {g["name"]: [r["on"] for r in g["rules"]] for g in after["settings"]["groups"]}
+     assert rules == {
+diff --git a/tests/test_signal_group_snapshot.py b/tests/test_signal_group_snapshot.py
+index 7057d0e70..e8778c4d2 100644
+--- a/tests/test_signal_group_snapshot.py
++++ b/tests/test_signal_group_snapshot.py
+@@ -77,11 +77,13 @@ def seed_groups(db: sqlite3.Connection) -> None:
+     lev = groups.create_group(db, WRITER, "Leveraged credit", "everyone")
+     ship = groups.create_group(db, WRITER, "Shipping desk", "invited")
+     prep = groups.create_group(db, WRITER, "Committee prep", "invited")
++    groups.remove_member(db, WRITER, lev, "Mara L")  # the creator leaves, to rejoin in this order
+     for name in ("Tobias O", "Ines K", "Mara L", "Jonas W", "Amir S", "Lea P"):
+         groups.add_member(db, WRITER, lev, name)
+     for name in ("Mara L", "Tobias O", "Amir S"):
+         groups.add_member(db, WRITER, ship, name)
+     groups.add_member(db, WRITER, prep, "Ines K")
++    groups.remove_member(db, WRITER, prep, "Mara L")  # the creator leaves: only Ines K remains
+     one, _ = threads.share(db, INES, lev, threads.Item(1, "Sharing for Thursday."), at(hours=1))
+     threads.reply(db, WRITER, 1, "Agreed. Check the test date.", at(minutes=50))
+     threads.comment(db, JONAS, one, "Wrong thread", at(minutes=40))
+@@ -562,6 +564,7 @@ def test_top_counts_only_threads_in_the_viewers_own_groups_and_live_comments(
+     were removed, raise nothing."""
+     db = seed_sample(tmp_path)
+     open_desk = groups.create_group(db, WRITER, "Open desk", "everyone")
++    groups.remove_member(db, WRITER, open_desk, "Mara L")  # its creator, a member from the start
+     thread, _ = threads.share(db, INES, open_desk, threads.Item(1), at(minutes=30))
+     for n in range(8):
+         threads.comment(db, INES, thread, f"point {n}", at(minutes=20))
+@@ -624,6 +627,7 @@ def test_comment_opens_the_thread_in_her_own_group_before_a_livelier_open_one(
+     groups.add_member(db, WRITER, mine, "Mara L")
+     groups.add_member(db, WRITER, mine, "Ines K")
+     lively = groups.create_group(db, WRITER, "Lively", "everyone")
++    groups.remove_member(db, WRITER, lively, "Mara L")  # its creator, a member from the start
+     threads.share(db, INES, mine, threads.Item(1), at(hours=1))
+     other, _ = threads.share(db, INES, lively, threads.Item(1), at(minutes=30))
+     threads.comment(db, INES, other, "Busy here", at(minutes=5))
+diff --git a/tests/test_signal_groups.py b/tests/test_signal_groups.py
+index f5a5cc998..bc12bdfa1 100644
+--- a/tests/test_signal_groups.py
++++ b/tests/test_signal_groups.py
+@@ -87,10 +87,13 @@ def test_the_number_of_groups_is_capped(db, monkeypatch):
+ 
+ def test_visibility_everyone_or_invited_decides_who_sees_a_group(db):
+     open_one = groups.create_group(db, WRITER, "Open", "everyone")
++    groups.remove_member(db, WRITER, open_one, "Mara L")  # its creator, a member from the start
+     closed = groups.create_group(db, WRITER, "Closed", "invited")
++    assert groups.visible_group_ids(db, "Mara L") == [open_one, closed]  # its creator is a member
++    groups.remove_member(db, WRITER, closed, "Mara L")
+     groups.add_member(db, WRITER, closed, "Tobias O")
+     assert groups.visible_group_ids(db, "Tobias O") == [open_one, closed]
+-    assert groups.visible_group_ids(db, "Mara L") == [open_one]  # a writer is not a member
++    assert groups.visible_group_ids(db, "Mara L") == [open_one]  # a writer who is not a member
+     assert groups.visible_group_ids(db, "Someone") == [open_one]
+     assert groups.member_group_ids(db, "Tobias O") == [closed]
+     groups.set_visibility(db, WRITER, open_one, "invited")
+@@ -109,10 +112,10 @@ def test_members_are_added_by_cleaned_name_once_and_removed(db):
+     assert groups.add_member(db, WRITER, made, "  Ines   K ") == "Ines K"
+     groups.add_member(db, OWNER, made, "Ines K")
+     groups.add_member(db, WRITER, made, "<script>")
+-    assert groups.members(db, made) == ["Ines K", "<script>"]
++    assert groups.members(db, made) == ["Mara L", "Ines K", "<script>"]  # the creator first
+     groups.remove_member(db, WRITER, made, "Ines K")
+     groups.remove_member(db, WRITER, made, "nobody")  # not a member: nothing changes
+-    assert groups.members(db, made) == ["<script>"]
++    assert groups.members(db, made) == ["Mara L", "<script>"]
+     with pytest.raises(Forbidden):
+         groups.add_member(db, READER, made, "Tobias O")
+     with pytest.raises(Forbidden):
+@@ -124,10 +127,10 @@ def test_members_are_added_by_cleaned_name_once_and_removed(db):
+ 
+ 
+ def test_the_number_of_members_is_capped(db, monkeypatch):
+-    monkeypatch.setattr(groups, "MAX_MEMBERS", 1)
+-    made = groups.create_group(db, WRITER, "Desk", "invited")
++    monkeypatch.setattr(groups, "MAX_MEMBERS", 2)
++    made = groups.create_group(db, WRITER, "Desk", "invited")  # its creator is the first member
+     groups.add_member(db, WRITER, made, "One")
+-    with pytest.raises(Conflict, match="at most 1 members"):
++    with pytest.raises(Conflict, match="at most 2 members"):
+         groups.add_member(db, WRITER, made, "Two")
+ 
+ 
+diff --git a/tests/test_signal_settings.py b/tests/test_signal_settings.py
+index d8c15745c..0df7e9e24 100644
+--- a/tests/test_signal_settings.py
++++ b/tests/test_signal_settings.py
+@@ -492,7 +492,9 @@ def test_any_named_user_builds_digests_and_the_form_the_snapshot_gave_posts_back
+     svc.call("POST", "/api/topics", body=TOPIC, cookie=cookie(WRITER))
+     for name in (READER, WRITER, OWNER):
+         form = snapshot_of(svc, name)["settings"]["digestForm"]
++        assert form["name"] == ""  # E-SG-10: the reader types the name
+         posted = {key: form[key] for key in ("name", "covers", "schedule", "length", "brief")}
++        posted["name"] = "New digest"
+         status, _, reply = svc.call("POST", "/api/digests", body=posted, cookie=cookie(name))
+         assert status == 200 and reply["id"].isdigit()
+         snap = snapshot_of(svc, name)
+diff --git a/tests/test_signal_snapshot.py b/tests/test_signal_snapshot.py
+index 66b3d88fa..60cc14799 100644
+--- a/tests/test_signal_snapshot.py
++++ b/tests/test_signal_snapshot.py
+@@ -440,7 +440,7 @@ def test_everything_the_service_does_not_have_is_delivered_empty(sample):
+         assert [story[key] for key in empty] == [None] * 6 and story["ratingMoves"] == []
+     form = settings["digestForm"]  # its options meet the routes in test_signal_digest*
+     assert [form[k] for k in ("name", "covers", "schedule", "length", "brief")] == [
+-        "New digest",
++        "",
+         "All stories",
+         "Weekly, Friday 07:00 UTC",
+         "Up to 5 points",
+diff --git a/tests/test_signal_threads.py b/tests/test_signal_threads.py
+index 7e6440373..4aca42ca5 100644
+--- a/tests/test_signal_threads.py
++++ b/tests/test_signal_threads.py
+@@ -39,6 +39,7 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
+     groups.add_member(database, MARA, desk, "Tobias O")
+     closed = groups.create_group(database, MARA, "Closed", "invited")
+     groups.add_member(database, MARA, closed, "Ines K")
++    groups.remove_member(database, MARA, closed, "Mara L")  # the creator leaves: Ines K's only
+     yield database
+     database.close()
+ 
+diff --git a/web/src/clean-sheet/AdminConsole.tsx b/web/src/clean-sheet/AdminConsole.tsx
+index df5e45e9d..ac11f2db1 100644
+--- a/web/src/clean-sheet/AdminConsole.tsx
++++ b/web/src/clean-sheet/AdminConsole.tsx
+@@ -45,6 +45,35 @@ function MarketFileShortcut() {
+   );
+ }
+ 
++/**
++ * The Account-menu line. Where the service runs locally (the account read says `local`) there is
++ * no passcode and no sign-in, so it names who sets the profile; until that read says so, and when
++ * it fails, the Entra sentence stands.
++ */
++function AccountSentence({ signIn }: { signIn: boolean }) {
++  return signIn ? <SignedInSentence /> : <Sentence text={OFF_SENTENCE} />;
++}
++
++const OFF_SENTENCE =
++  "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled.";
++
++function Sentence({ text }: { text: string }) {
++  return <p className="text-small text-[var(--cs-ink-secondary)]">{text}</p>;
++}
++
++function SignedInSentence() {
++  const { value } = useResource(readAccount);
++  return (
++    <Sentence
++      text={
++        value?.local === true
++          ? "This device's profile is set by whoever starts the service."
++          : "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
++      }
++    />
++  );
++}
++
+ /**
+  * Clean-sheet Operations & Governance console at `/admin` reading real `/connected/context`
+  * runtime metadata, pathway USD caps, model configuration, and session permissions.
+@@ -276,11 +305,7 @@ export function AdminConsole({
+                 Account &amp; passcode elevation
+               </h2>
+             </div>
+-            <p className="text-small text-[var(--cs-ink-secondary)]">
+-              {signIn
+-                ? "Use the Account control in the top bar to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out."
+-                : "Sign-in enforcement is off in this local session; account passcodes are managed when Entra sign-in is enabled."}
+-            </p>
++            <AccountSentence signIn={signIn} />
+           </section>
+         </div>
+       </div>
+diff --git a/web/src/clean-sheet/CleanShell.test.tsx b/web/src/clean-sheet/CleanShell.test.tsx
+index 4e810039b..f1d034edc 100644
+--- a/web/src/clean-sheet/CleanShell.test.tsx
++++ b/web/src/clean-sheet/CleanShell.test.tsx
+@@ -262,6 +262,11 @@ describe("CleanShell", () => {
+     }
+   });
+ 
++  it("fades the list's bottom edge so a clipped row does not end mid-text (T0.5 L4)", () => {
++    render(<CommandPalette open items={PALETTE_ITEMS} onClose={vi.fn()} />);
++    expect(screen.getByRole("listbox", { name: "Destinations" }).className).toContain("mask-image");
++  });
++
+   it("wraps ArrowDown and ArrowUp from clampedIndex when items shrink while open", () => {
+     const four = [...PALETTE_ITEMS, dest("run", "Runs"), dest("sig", "Signal")];
+     const { rerender } = render(<CommandPalette open items={four} onClose={vi.fn()} />);
+diff --git a/web/src/clean-sheet/CleanShell.tsx b/web/src/clean-sheet/CleanShell.tsx
+index c1624617e..34aafb320 100644
+--- a/web/src/clean-sheet/CleanShell.tsx
++++ b/web/src/clean-sheet/CleanShell.tsx
+@@ -78,6 +78,8 @@ export function CleanShell(props: Props) {
+       label: navItem.label,
+       href: navItem.href,
+       group: "Destinations" as const,
++      // The run list is also called Run activity on its page and in the drawer (E-SH-04).
++      ...(navItem.area === "run" ? { keywords: "run activity" } : {}),
+     })),
+     ...(props.action
+       ? [
+diff --git a/web/src/clean-sheet/CommandPalette.tsx b/web/src/clean-sheet/CommandPalette.tsx
+index 2379a8868..194a42d38 100644
+--- a/web/src/clean-sheet/CommandPalette.tsx
++++ b/web/src/clean-sheet/CommandPalette.tsx
+@@ -223,7 +223,13 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
+             No matching destinations.
+           </p>
+         ) : (
+-          <ul id={listId} role="listbox" aria-label="Destinations" className="cs-palette-list">
++          <ul
++            id={listId}
++            role="listbox"
++            aria-label="Destinations"
++            // A short fade at the clipped bottom edge, so a row never ends mid-text.
++            className="cs-palette-list [mask-image:linear-gradient(to_bottom,black_calc(100%-12px),transparent)]"
++          >
+             {filtered.map((item, index) => (
+               <Fragment key={item.id}>
+                 {filtered[index - 1]?.group !== item.group && (
+diff --git a/web/src/clean-sheet/LandingPage.tsx b/web/src/clean-sheet/LandingPage.tsx
+index 6abdd068b..ac0486ea2 100644
+--- a/web/src/clean-sheet/LandingPage.tsx
++++ b/web/src/clean-sheet/LandingPage.tsx
+@@ -30,15 +30,7 @@ function readinessValue(value: number | null, loaded: boolean, fallback = "Unava
+  * Branded executive entry surface at `/landing` with live readiness counts and four platform
+  * capability tiles.
+  */
+-export function LandingPage({
+-  readOnly,
+-  signIn,
+-  signal,
+-}: {
+-  readOnly: boolean;
+-  signIn: boolean;
+-  signal: boolean;
+-}) {
++export function LandingPage({ readOnly, signal }: { readOnly: boolean; signal: boolean }) {
+   const stats = useWorkspaceStats(!readOnly);
+ 
+   const capabilities: readonly Capability[] = [
+@@ -117,11 +109,6 @@ export function LandingPage({
+                 Start run
+               </Button>
+             )}
+-            {signIn && (
+-              <Button href="/auth/start" color="secondary">
+-                Sign in
+-              </Button>
+-            )}
+           </div>
+         </div>
+       </section>
+diff --git a/web/src/clean-sheet/NotificationsBell.markError.test.tsx b/web/src/clean-sheet/NotificationsBell.markError.test.tsx
+new file mode 100644
+index 000000000..2c61cbd27
+--- /dev/null
++++ b/web/src/clean-sheet/NotificationsBell.markError.test.tsx
+@@ -0,0 +1,62 @@
++// T0.5 L2 (from the T0 pre-merge probe P2, fac0f727f). NotificationsDrawer.tsx: a good quiet poll must not erase the
++// screen read, quiet polls included, runs setScreensError(null). The same state holds the
++// "Could not mark screen notifications read." line of a failed write, so the next focus or 60 s
++// poll erases it. At base 2cb67cb4f a quiet poll left that line alone.
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { NotificationsBell } from "./NotificationsDrawer";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++it("P2: a failed mark-read line survives the next quiet poll", async () => {
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  let polls = 0;
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
++      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++      if (path === "/connected/notifications/read" || init?.method === "POST")
++        return Promise.resolve(new Response("{}", { status: 500 }));
++      if (path === "/connected/notifications") {
++        polls += 1;
++        return Promise.resolve(
++          Response.json({
++            notifications: [
++              {
++                id: 1,
++                screenId: "s3",
++                screenName: "Wide movers",
++                kind: "entered",
++                issuer: "northbridge",
++                issuerName: "Northbridge",
++                message: "now matches",
++                at: "2026-12-04T08:00:00Z",
++                read: false,
++              },
++            ],
++            unread: 1,
++          }),
++        );
++      }
++      return Promise.resolve(
++        Response.json({ updated: "2026-12-04T08:00:00Z", runs: [], ended: [] }),
++      );
++    }),
++  );
++  render(<NotificationsBell readOnly={false} signal={false} watch />);
++  fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
++  const dialog = await screen.findByRole("dialog", { name: "Notifications" });
++  fireEvent.click(await within(dialog).findByRole("button", { name: "Mark all read" }));
++  await within(dialog).findByText("Could not mark screen notifications read.");
++  const before = polls;
++  fireEvent.focus(window);
++  await waitFor(() => {
++    expect(polls).toBeGreaterThan(before);
++  });
++  await new Promise((resolve) => setTimeout(resolve, 50));
++  expect(within(dialog).queryByText("Could not mark screen notifications read.")).not.toBeNull();
++});
+diff --git a/web/src/clean-sheet/NotificationsDrawer.tsx b/web/src/clean-sheet/NotificationsDrawer.tsx
+index e8813207e..a24b6263e 100644
+--- a/web/src/clean-sheet/NotificationsDrawer.tsx
++++ b/web/src/clean-sheet/NotificationsDrawer.tsx
+@@ -24,6 +24,8 @@ const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
+ 
+ /** How often the closed bell reads the unread count again (R17-32), besides on mount and focus. */
+ const UNREAD_POLL_MS = 60_000;
++const READ_FAILED = "Could not load screen notifications.";
++const MARK_FAILED = "Could not mark screen notifications read.";
+ 
+ const ENDED_LABELS: Record<EndedRun["status"], "Failed" | "Capped" | "Rejected" | "Interrupted"> = {
+   failed: "Failed",
+@@ -188,6 +190,8 @@ export function NotificationsBell({
+   // null: none to show (signed out, or no saved screens here); read from the server, not storage.
+   const [screens, setScreens] = useState<readonly ScreenNotification[] | null>(null);
+   const [screensError, setScreensError] = useState<string | null>(null);
++  // The drawer's own screen read: "All caught up" needs it done and not failed (E-SH-05).
++  const [screensRead, setScreensRead] = useState<"pending" | "done" | "failed">("pending");
+   const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
+   const abortRef = useRef<AbortController | null>(null);
+   const quietRef = useRef<AbortController | null>(null);
+@@ -203,15 +207,24 @@ export function NotificationsBell({
+       setLoading(true);
+       setError(false);
+       setScreensError(null);
++      setScreensRead("pending");
+     }
+     void getScreenNotifications(controller.signal).then(
+       (found) => {
+-        if (!controller.signal.aborted) setScreens(found);
++        if (controller.signal.aborted) return;
++        setScreens(found);
++        // A drawer read is done on success; a quiet poll only clears an earlier failure.
++        setScreensRead((was) => (quiet && was === "pending" ? was : "done"));
++        // A good read ends a read failure only; a failed mark-read stays until one succeeds.
++        setScreensError((was) => (was === READ_FAILED ? null : was));
+       },
+       (failure: unknown) => {
+         if (controller.signal.aborted) return;
+         console.warn("Notifications could not read /connected/notifications", failure);
+-        if (!quiet) setScreensError("Could not load screen notifications.");
++        if (!quiet) {
++          setScreensError(READ_FAILED);
++          setScreensRead("failed");
++        }
+       },
+     );
+     try {
+@@ -282,6 +295,7 @@ export function NotificationsBell({
+     // unread. The server marks them; the list shows them read only once it did.
+     markScreenNotificationsRead(loaded).then(
+       () => {
++        setScreensError((was) => (was === MARK_FAILED ? null : was));
+         const marked = new Set(loaded);
+         setScreens((held) =>
+           (held ?? []).map((item) => (marked.has(item.id) ? { ...item, read: true } : item)),
+@@ -289,7 +303,7 @@ export function NotificationsBell({
+       },
+       (failure: unknown) => {
+         console.warn("Notifications drawer could not mark screen notifications read", failure);
+-        setScreensError("Could not mark screen notifications read.");
++        setScreensError(MARK_FAILED);
+       },
+     );
+   };
+@@ -412,7 +426,7 @@ export function NotificationsBell({
+               )}
+ 
+               {screensError !== null && (
+-                <p role="alert" className="text-small text-[var(--cs-danger,var(--cs-ink))]">
++                <p role="alert" className="text-small text-[var(--color-error-text)]">
+                   {screensError}
+                 </p>
+               )}
+@@ -420,6 +434,7 @@ export function NotificationsBell({
+               <ScreenNotificationSection items={screenItems} onFollow={follow} />
+ 
+               {!error &&
++                screensRead === "done" &&
+                 activity &&
+                 liveRuns.length === 0 &&
+                 endedRuns.length === 0 &&
+diff --git a/web/src/clean-sheet/OpsPages.test.tsx b/web/src/clean-sheet/OpsPages.test.tsx
+index 428392036..55151b9de 100644
+--- a/web/src/clean-sheet/OpsPages.test.tsx
++++ b/web/src/clean-sheet/OpsPages.test.tsx
+@@ -60,7 +60,7 @@ afterEach(() => {
+ });
+ 
+ describe("LandingPage", () => {
+-  it("renders live readiness counts, capability tiles, and sign-in/start CTAs", async () => {
++  it("renders live readiness counts, capability tiles, and a start CTA with no Sign in link", async () => {
+     stubRoutes({
+       "/connected/library": () =>
+         Response.json({ catalogue: { real: [{ id: "a" }, { id: "b" }] } }),
+@@ -72,7 +72,8 @@ describe("LandingPage", () => {
+     ).toBeVisible();
+     expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/");
+     expect(screen.getAllByRole("link", { name: "Start run" }).length).toBeGreaterThanOrEqual(1);
+-    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth/start");
++    // E-SH-06: a viewer with a session is never offered "Sign in" (`/auth/start` is 404 in local mode).
++    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+     const readiness = screen.getByRole("region", { name: "Workspace readiness" });
+     expect(await within(readiness).findByText("2")).toBeVisible();
+     expect(within(readiness).getByText("Active runs").nextElementSibling).toHaveTextContent("1");
+@@ -89,7 +90,7 @@ describe("LandingPage", () => {
+     stubRoutes({
+       "/connected/library": () => Response.json({ error: "down" }, { status: 503 }),
+     });
+-    render(<LandingPage readOnly signIn={false} signal={false} />);
++    render(<LandingPage readOnly signal={false} />);
+     expect(screen.getByText("Preview mode:")).toBeVisible();
+     expect(await screen.findByText("Unavailable")).toBeVisible();
+     expect(warn).toHaveBeenCalled();
+diff --git a/web/src/clean-sheet/copy.audit.test.tsx b/web/src/clean-sheet/copy.audit.test.tsx
+new file mode 100644
+index 000000000..6b9ec2e14
+--- /dev/null
++++ b/web/src/clean-sheet/copy.audit.test.tsx
+@@ -0,0 +1,219 @@
++// Audit E-SH-04/05/06/09/10 and E-RP-01 (SPEC-targets.md SH-033, SH-045, SH-046, SH-056, SH-065,
++// RP-013), plus the T0.2 Low: the /admin tab title while the profile read is pending.
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "../pages/connected/ConnectedApp";
++import { AccountSettings } from "../pages/connected/AccountSettings";
++import { AdminConsole } from "./AdminConsole";
++import { CleanShell } from "./CleanShell";
++import { NotificationsBell } from "./NotificationsDrawer";
++import { sessionEndedStore } from "../pages/connected/api";
++
++afterEach(() => {
++  cleanup();
++  sessionEndedStore.reset();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++const ACTIVITY = {
++  updated: "2026-11-28T10:00:00Z",
++  runs: [
++    {
++      id: "run-live-1",
++      issuer_name: "Northbridge Holdco",
++      pathway: "credit_snapshot",
++      status: "running",
++      started_at: "2026-11-28T09:50:00Z",
++      modules: [],
++    },
++  ],
++};
++
++function stub(routes: Record<string, () => Response>) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      const raw = typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++      const path = raw.split("?")[0] ?? raw;
++      const handler = routes[path];
++      return Promise.resolve(handler ? handler() : new Response(null, { status: 404 }));
++    }),
++  );
++}
++
++const SECTIONS = [
++  { area: "library", href: "/" },
++  { area: "run", href: "/runs" },
++] as const;
++
++function openPalette(query: string) {
++  fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
++  const palette = screen.getByRole("dialog", { name: "Command palette" });
++  fireEvent.change(within(palette).getByRole("combobox"), { target: { value: query } });
++  return palette;
++}
++
++describe("E-SH-04 palette", () => {
++  it.each(["run activity", "runs"])("typing %s lists the /runs destination", (query) => {
++    render(
++      <CleanShell current="library" sections={SECTIONS}>
++        <p>Body</p>
++      </CleanShell>,
++    );
++    const list = openPalette(query);
++    const options = within(list).getAllByRole("option");
++    expect(options.some((option) => option.textContent.includes("Runs"))).toBe(true);
++  });
++});
++
++describe("E-SH-05 drawer", () => {
++  const open = async (watch = false) => {
++    render(<NotificationsBell readOnly={false} signal={false} watch={watch} />);
++    fireEvent.click(screen.getByRole("button", { name: /^Notifications/ }));
++    return screen.findByRole("dialog", { name: "Notifications" });
++  };
++
++  it.each([
++    ["lists the loaded runs", ACTIVITY.runs, true],
++    ["with nothing listed", [], false],
++  ])("a failed screen read %s and never says All caught up", async (_name, runs, listed) => {
++    vi.spyOn(console, "warn").mockImplementation(() => undefined);
++    stub({
++      "/connected/activity": () => Response.json({ updated: ACTIVITY.updated, runs }),
++      "/connected/notifications": () => new Response("{}", { status: 500 }),
++    });
++    const dialog = await open();
++    expect(await within(dialog).findByText("Could not load screen notifications.")).toBeVisible();
++    expect(within(dialog).queryByRole("link", { name: "Northbridge Holdco" }) !== null).toBe(
++      listed,
++    );
++    expect(within(dialog).queryByText("All caught up")).toBeNull();
++    expect(within(dialog).queryByText(/No saved-screen alerts/)).toBeNull();
++    // T0.4: the failure line carries the app's error tone
++    expect(within(dialog).getByRole("alert").className).toContain("--color-error-text");
++  });
++
++  it("a later good quiet poll clears the failed screen read (T0.4)", async () => {
++    vi.spyOn(console, "warn").mockImplementation(() => undefined);
++    let screens = () => new Response("{}", { status: 500 });
++    stub({
++      "/connected/activity": () => Response.json({ updated: ACTIVITY.updated, runs: [] }),
++      "/connected/notifications": () => screens(),
++    });
++    const dialog = await open(true);
++    await within(dialog).findByText("Could not load screen notifications.");
++    screens = () => Response.json({ notifications: [], unread: 0 });
++    fireEvent.focus(window);
++    await waitFor(() => {
++      expect(within(dialog).queryByText("Could not load screen notifications.")).toBeNull();
++    });
++  });
++});
++
++describe("E-SH-06 landing", () => {
++  it.each([{ local: false }, { local: true }])(
++    "draws no Sign in link for a viewer with a session (%j)",
++    async ({ local }) => {
++      stub({
++        "/connected/library": () => Response.json({ catalogue: { real: [] } }),
++        "/connected/activity": () => Response.json({ updated: ACTIVITY.updated, runs: [] }),
++        "/auth/me": () =>
++          Response.json({
++            account: {
++              id: 1,
++              display_name: "Ada",
++              profile_type: "reader",
++              ...(local ? { local: true } : {}),
++            },
++          }),
++      });
++      render(<ConnectedApp path="/landing" mode="live" signIn signal />);
++      expect(
++        await screen.findByRole("heading", { level: 1, name: /Governed credit/ }),
++      ).toBeVisible();
++      await waitFor(() => {
++        expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
++      });
++    },
++  );
++});
++
++describe("E-SH-09 profile text", () => {
++  const props = { signIn: true, readOnly: false, signal: false, profileRevision: 0 };
++  it("local mode: the profile is set by whoever starts the service, no passcode instruction", async () => {
++    stub({
++      "/auth/me": () =>
++        Response.json({
++          account: { id: 4, display_name: "Casey", profile_type: "reader", local: true },
++        }),
++    });
++    render(<AccountSettings {...props} />);
++    expect(await screen.findByText("Casey · Reader")).toBeVisible();
++    expect(screen.getByText(/profile.*set by whoever starts the service/i)).toBeVisible();
++    expect(screen.queryByText(/Access passcode/)).toBeNull();
++  });
++});
++
++describe("E-SH-10 Admin console copy", () => {
++  it("names the Account menu in the left rail", async () => {
++    stub({
++      "/connected/context": () =>
++        Response.json({
++          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
++          identity: { issuer_name: "", issuer_id: "" },
++          copilot_models: {},
++          submission_caps_usd: { credit_snapshot: "30" },
++          run_access: { can_prepare: true, analyst_name: "Ada" },
++        }),
++    });
++    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
++    expect(
++      await screen.findByText(
++        "Use the Account menu in the left rail to view your active Reader, Analyst, or Admin role, apply an Admin passcode, or sign out.",
++      ),
++    ).toBeVisible();
++  });
++
++  it("draws the sentence in secondary-ink small text (T0.5 L3)", async () => {
++    stub({ "/connected/context": () => new Response("{}", { status: 500 }) });
++    vi.spyOn(console, "warn").mockImplementation(() => undefined);
++    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
++    const line = await screen.findByText(/Use the Account menu in the left rail/);
++    expect(line.className).toContain("text-[var(--cs-ink-secondary)]");
++    expect(line.className).not.toContain("text-[var(--cs-ink)]");
++  });
++
++  it("local mode: says the profile is set by whoever starts the service, no passcode (T0.5 L1)", async () => {
++    stub({
++      "/auth/me": () =>
++        Response.json({
++          account: { id: 4, display_name: "Casey", profile_type: "admin", local: true },
++        }),
++      "/connected/context": () =>
++        Response.json({
++          run: { as_of: "2026-11-28", pathway: "credit_snapshot", case_kind: "public" },
++          identity: { issuer_name: "", issuer_id: "" },
++          copilot_models: {},
++          submission_caps_usd: { credit_snapshot: "30" },
++          run_access: { can_prepare: true, analyst_name: "Ada" },
++        }),
++    });
++    render(<AdminConsole mode="live" readOnly={false} signIn signal={false} />);
++    expect(
++      await screen.findByText("This device's profile is set by whoever starts the service."),
++    ).toBeVisible();
++    expect(screen.queryByText(/apply an Admin passcode/)).toBeNull();
++  });
++});
++
++describe("T0.2 Low: /admin tab title while the profile read is pending", () => {
++  it("never names the Admin console until the profile is known", () => {
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() => new Promise<Response>(() => undefined)),
++    );
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    expect(document.title).not.toMatch(/Admin console/);
++  });
++});
+diff --git a/web/src/pages/connected/AccountSettings.tsx b/web/src/pages/connected/AccountSettings.tsx
+index 5a2cf39df..131d729dc 100644
+--- a/web/src/pages/connected/AccountSettings.tsx
++++ b/web/src/pages/connected/AccountSettings.tsx
+@@ -123,8 +123,9 @@ function SignedInSettings({ signal }: { signal: boolean }) {
+               requires Analyst or Admin access.
+             </p>
+             <p className={copy}>
+-              Ask your administrator for an Analyst code. Open the account menu under your name and
+-              enter it in Access passcode.
++              {account.local
++                ? "This device’s profile is set by whoever starts the service."
++                : "Ask your administrator for an Analyst code. Open the account menu under your name and enter it in Access passcode."}
+             </p>
+           </>
+         ) : (
+diff --git a/web/src/pages/connected/ConnectedApp.tsx b/web/src/pages/connected/ConnectedApp.tsx
+index 15395f334..ad50d14d4 100644
+--- a/web/src/pages/connected/ConnectedApp.tsx
++++ b/web/src/pages/connected/ConnectedApp.tsx
+@@ -194,7 +194,13 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
+  * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
+  */
+ function SessionEnded() {
+-  return <SessionExpiredRecovery local={sessionEndedStore.local()} />;
++  // Subscribed, so learning `mode: "local"` from the 401 body redraws a card already drawn.
++  const local = useSyncExternalStore(
++    sessionEndedStore.subscribe,
++    sessionEndedStore.local,
++    sessionEndedStore.local,
++  );
++  return <SessionExpiredRecovery local={local} />;
+ }
+ 
+ function areaOf(route: Route): Area | null {
+@@ -266,8 +272,7 @@ function CurrentPage({
+     );
+   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
+   if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
+-  if (route.kind === "landing")
+-    return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
++  if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
+   if (route.kind === "admin")
+     return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
+   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
+@@ -322,7 +327,10 @@ function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
+     };
+   }, [signedIn, revision]);
+   if (!signedIn) return "off";
+-  if (verdict?.revision !== revision) return "loading";
++  // A non-admin verdict stands while a new revision's read settles (no flash, no remount: showing
++  // less is safe). An admin verdict does not: the profile may have been downgraded, so it is
++  // "loading" until the re-read settles. A failed read is "other" (fail closed).
++  if (!verdict || (verdict.admin && verdict.revision !== revision)) return "loading";
+   return verdict.admin ? "admin" : "other";
+ }
+ 
+@@ -365,7 +373,8 @@ export function ConnectedApp({
+   const route: Route =
+     routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
+   const prior = new URLSearchParams(search).get("from");
+-  const title = routeTitle(route);
++  // While the profile read is pending /admin shows the loading page, so it takes no console title.
++  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
+   useLayoutEffect(watchSessionEnd, []);
+   useEffect(() => {
+     const onPageShow = (event: PageTransitionEvent) => {
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index 1ffa47d8f..f8ae9f065 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -97,7 +97,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
+   })),
+   {
+     id: "report-history",
+-    label: "Runs",
++    label: "Run history",
+     href: "#history",
+     group: "Destinations" as const,
+     keywords: "history earlier runs",
+diff --git a/web/src/pages/connected/adminGate.audit.test.tsx b/web/src/pages/connected/adminGate.audit.test.tsx
+index dc440c37c..f15bd0d70 100644
+--- a/web/src/pages/connected/adminGate.audit.test.tsx
++++ b/web/src/pages/connected/adminGate.audit.test.tsx
+@@ -1,7 +1,7 @@
+ // Audit E-SH-07 / E-SH-08: the Workspace "Admin" card and the /admin console are drawn for an
+ // Admin profile only (SPEC-targets.md SH-052, SH-060). Loading and a failed profile read draw
+ // neither, and the /admin page makes no request for caps, models or posture unless it is Admin.
+-import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import { ConnectedApp } from "./ConnectedApp";
+ 
+@@ -110,3 +110,55 @@ describe("/admin by URL (E-SH-08)", () => {
+     expect(requested).not.toContain("/auth/me");
+   });
+ });
++
++describe("a profile revision change keeps the last verdict until the new read settles (T0.4 R3)", () => {
++  const restore = () => {
++    const event = new Event("pageshow") as PageTransitionEvent;
++    Object.defineProperty(event, "persisted", { value: true });
++    act(() => {
++      window.dispatchEvent(event);
++    });
++  };
++
++  it("keeps a non-admin view without a loading flash while the re-read is pending", async () => {
++    serve("reader");
++    render(<ConnectedApp path="/workspace" mode="live" signIn />);
++    await screen.findByRole("heading", { level: 1, name: "Workspace" });
++    await new Promise((resolve) => setTimeout(resolve, 30));
++    serve("loading");
++    restore();
++    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
++    expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
++  });
++
++  it("keeps a non-admin's /admin not-found view without a loading flash (T0.5)", async () => {
++    serve("reader");
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    await screen.findByRole("heading", { level: 1, name: "Page not found" });
++    serve("loading");
++    restore();
++    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
++    expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
++  });
++
++  it("draws no Admin content for a downgraded admin while the re-read is held", async () => {
++    serve("admin");
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    await screen.findByRole("heading", { level: 1, name: "Admin console" });
++    serve("loading");
++    restore();
++    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
++    serve("reader");
++    restore();
++    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
++  });
++
++  it("fails closed when the re-read fails", async () => {
++    serve("admin");
++    render(<ConnectedApp path="/admin" mode="live" signIn />);
++    await screen.findByRole("heading", { level: 1, name: "Admin console" });
++    serve("failed");
++    restore();
++    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
++  });
++});
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 88bd80edb..056360651 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -389,7 +389,8 @@ function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
+   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+   if (method !== "GET") return false;
+   const href = input instanceof Request ? input.url : String(input);
+-  const { pathname } = new URL(href, window.location.href);
++  const { pathname, origin } = new URL(href, window.location.href);
++  if (origin !== window.location.origin) return false;
+   return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
+ }
+ 
+@@ -412,10 +413,14 @@ export function watchSessionEnd() {
+   if ((inner as unknown as Record<symbol, boolean>)[watchedFetch]) return;
+   const watched: typeof fetch = async (input, init) => {
+     const response = await inner(input, init);
+-    if (response.status === 401 && isConnectedRead(input, init) && !sessionEnded) {
+-      sessionLocal = await isLocalRefusal(response);
++    if (response.status === 401 && isConnectedRead(input, init)) {
++      // The flag is set before the await so a concurrent 401 cannot start a second ending;
++      // `sessionLocal` is only ever upgraded to true by a later reply, never reset.
++      const first = !sessionEnded;
+       sessionEnded = true;
+-      tell();
++      const local = await isLocalRefusal(response);
++      if (local) sessionLocal = true;
++      if (first || local) tell();
+     }
+     return response;
+   };
+diff --git a/web/src/pages/connected/reportPalette.audit.test.tsx b/web/src/pages/connected/reportPalette.audit.test.tsx
+new file mode 100644
+index 000000000..db0bdbb44
+--- /dev/null
++++ b/web/src/pages/connected/reportPalette.audit.test.tsx
+@@ -0,0 +1,91 @@
++// Audit E-RP-01 (SPEC-targets.md RP-013): with a report open the palette never lists two options
++// with the same visible label; the report's history item is "Run history" (href #history).
++import { cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, beforeAll, expect, it, vi } from "vitest";
++import { ConnectedApp } from "./ConnectedApp";
++
++// The first render of the whole reader can pass the 1 s default on a busy machine.
++configure({ asyncUtilTimeout: 5000 });
++
++// Load the lazily imported page module once, so no test waits on it inside its 5 s find.
++beforeAll(() => import("./ReportLibrary"), 60000);
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++const output = "northbridge-2026/outputs/CP-1.md";
++const snapshot = {
++  catalogue: {
++    real: [
++      {
++        id: "northbridge-2026",
++        name: "Northbridge",
++        issuer: "Northbridge",
++        date: "2026-10-31",
++        period: "FY2026",
++        metrics: {},
++      },
++    ],
++  },
++  workspace: {
++    runs: {
++      north: {
++        folder: "northbridge-2026",
++        issuer: "Northbridge",
++        issuerKey: "northbridge-2026",
++        pathway: "credit_snapshot",
++        modules: { "CP-1": { outputs: [output], default: output } },
++      },
++    },
++    outputs: {
++      [output]: {
++        id: output,
++        run: "north",
++        module: "CP-1",
++        label: "Financial foundation",
++        href: output,
++        sha256: "digest",
++        state: { established: true, declared: null },
++      },
++    },
++    handoffs: { digest: [{ heading: "Findings", level: 2, line: 5, blocks: [] }] },
++    models: [],
++  },
++  chips: {},
++};
++
++async function openPalette(query: string) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() => Promise.resolve(Response.json(snapshot))),
++  );
++  window.history.replaceState(null, "", "/report/northbridge-2026#overview");
++  render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
++  await screen.findByRole("navigation", { name: "Report sections" });
++  fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
++  const palette = screen.getByRole("dialog", { name: "Command palette" });
++  if (query) fireEvent.change(within(palette).getByRole("combobox"), { target: { value: query } });
++  return palette;
++}
++
++it(
++  "lists no two options with the same label, and labels the report item Run history",
++  { timeout: 20000 },
++  async () => {
++    const palette = await openPalette("");
++    const labels = within(palette)
++      .getAllByRole("option")
++      .map((option) => option.textContent);
++    const history = within(palette).getByRole("option", { name: /Run history/ });
++    expect(history.closest("a") ?? history.querySelector("a")).toHaveAttribute("href", "#history");
++    expect(labels.filter((label) => label.startsWith("Runs")).length).toBeLessThanOrEqual(1);
++    expect(labels).toEqual([...new Set(labels)]);
++  },
++);
++
++it.each(["runs", "history", "earlier runs"])("finds Run history by %s", async (query) => {
++  const palette = await openPalette(query);
++  expect(within(palette).getByRole("option", { name: /Run history/ })).toBeVisible();
++});
+diff --git a/web/src/pages/connected/session.audit.test.tsx b/web/src/pages/connected/session.audit.test.tsx
+index 3a458f619..e35390f2c 100644
+--- a/web/src/pages/connected/session.audit.test.tsx
++++ b/web/src/pages/connected/session.audit.test.tsx
+@@ -2,7 +2,7 @@
+ // page region, rail drawn, no load-error alert. Texts come from SPEC-targets.md (SH-067).
+ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+-import { sessionEndedStore } from "./api";
++import { sessionEndedStore, watchSessionEnd } from "./api";
+ import { ConnectedApp } from "./ConnectedApp";
+ 
+ const ENDED = { name: "Your session has ended" };
+@@ -111,3 +111,33 @@ describe("what keeps its present handling", () => {
+     expect(screen.queryByRole("heading", ENDED)).toBeNull();
+   });
+ });
++
++describe("the 401 watch (T0.4 R1, R2)", () => {
++  it("ignores a 401 from another origin", async () => {
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() => Promise.resolve(new Response("{}", { status: 401 }))),
++    );
++    watchSessionEnd();
++    await globalThis.fetch("https://thirdparty.example/api/x");
++    expect(sessionEndedStore.snapshot()).toBe(false);
++  });
++
++  it("keeps local once a concurrent 401 named it, even when a later 401 is not JSON", async () => {
++    let n = 0;
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() =>
++        Promise.resolve(
++          ++n === 1
++            ? Response.json({ mode: "local" }, { status: 401 })
++            : new Response("<html>", { status: 401 }),
++        ),
++      ),
++    );
++    vi.spyOn(console, "warn").mockImplementation(() => undefined);
++    watchSessionEnd();
++    await Promise.all([globalThis.fetch("/connected/a"), globalThis.fetch("/connected/b")]);
++    expect(sessionEndedStore.local()).toBe(true);
++  });
++});
+diff --git a/web/src/pages/connected/session.localCard.test.tsx b/web/src/pages/connected/session.localCard.test.tsx
+new file mode 100644
+index 000000000..e25c2ca15
+--- /dev/null
++++ b/web/src/pages/connected/session.localCard.test.tsx
+@@ -0,0 +1,112 @@
++// T0.5 L1 (from the T0 pre-merge probe P1, fac0f727f). E-SH-11: in local work-PC mode the session-ended card offers
++// Reload and never links /auth/start (a 404 there).
++// api.ts watchSessionEnd sets the ended flag BEFORE it reads the 401 body for mode:"local", and
++// ConnectedApp's SessionEnded reads sessionEndedStore.local() outside the subscribed snapshot. Any
++// ConnectedApp render inside that window draws the standard card, and the later tell() cannot
++// redraw it because the snapshot (a boolean, already true) did not change.
++// The probe holds the window open by releasing the 401 body by hand; in a browser the window is
++// the time between a 401's headers and the end of its body read.
++import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { sessionEndedStore } from "./api";
++import { ConnectedApp } from "./ConnectedApp";
++
++const LOCAL_401 = { error: "sign in first", mode: "local" };
++const pathOf = (input: RequestInfo | URL) =>
++  typeof input === "string" ? input : input instanceof URL ? input.pathname : "";
++const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
++
++/** The service's local-mode 401; its body arrives when `released` settles. */
++function local401(released: Promise<void>) {
++  const body = new ReadableStream<Uint8Array>({
++    start(controller) {
++      void released.then(() => {
++        controller.enqueue(new TextEncoder().encode(JSON.stringify(LOCAL_401)));
++        controller.close();
++      });
++    },
++  });
++  return new Response(body, { status: 401, headers: { "Content-Type": "application/json" } });
++}
++
++// One stub for the whole test: the app wraps `fetch` once at mount, so the answers change behind
++// it (re-stubbing the global would drop the app's 401 watch).
++let answer: (path: string) => Response;
++const asked: string[] = [];
++
++const signedIn = (path: string) =>
++  path === "/auth/me"
++    ? Response.json({
++        account: { id: 1, display_name: "Audit T", profile_type: "admin", local: true },
++      })
++    : path === "/connected/notifications"
++      ? Response.json({ notifications: [], unread: 0 })
++      : Response.json({ updated: "2026-12-04T08:00:00Z", runs: [], ended: [] });
++
++afterEach(() => {
++  cleanup();
++  sessionEndedStore.reset();
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++});
++
++async function openThenDisable(redrawBeforeBody: boolean) {
++  vi.spyOn(console, "warn").mockImplementation(() => undefined);
++  answer = signedIn;
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      asked.push(pathOf(input));
++      return Promise.resolve(answer(pathOf(input)));
++    }),
++  );
++  render(<ConnectedApp path="/runs" mode="live" signIn />);
++  await screen.findByRole("heading", { level: 1, name: "Run activity" });
++  await wait(30);
++
++  // The local account is disabled while the page is open: every read is now the local 401.
++  let release: () => void = () => undefined;
++  const released = new Promise<void>((resolve) => {
++    release = resolve;
++  });
++  if (!redrawBeforeBody) release();
++  answer = () => local401(released);
++  asked.length = 0;
++
++  // The tab comes back: the bell re-reads on focus (watched GETs under /connected/).
++  act(() => {
++    window.dispatchEvent(new Event("focus"));
++  });
++  await waitFor(() => {
++    expect(asked.some((path) => path.startsWith("/connected/"))).toBe(true);
++  });
++  await wait(0); // the 401's headers are back; the watch is now reading its body
++  if (redrawBeforeBody) expect(sessionEndedStore.snapshot()).toBe(true);
++
++  // The restored page re-reads the profile (pageshow), which redraws ConnectedApp.
++  const restored = new Event("pageshow") as PageTransitionEvent;
++  Object.defineProperty(restored, "persisted", { value: true });
++  act(() => {
++    window.dispatchEvent(restored);
++  });
++  // The profile read's own 401 comes back and is drawn (ConnectedApp's last redraw) ...
++  await act(() => wait(20));
++  // ... and only then does the watched 401's body finish.
++  release();
++  await act(() => wait(200));
++  expect(sessionEndedStore.local()).toBe(true);
++}
++
++it("control: body read before the redraw -> Reload card, no /auth/start link", async () => {
++  await openThenDisable(false);
++  expect(screen.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
++  expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
++  expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
++});
++
++it("P1: a redraw while the 401 body is still being read must not leave the /auth/start card", async () => {
++  await openThenDisable(true);
++  expect(screen.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
++  expect(document.querySelector('a[href="/auth/start"]')).toBeNull();
++  expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
++});
+diff --git a/web/src/pages/signal/DigestPage.tsx b/web/src/pages/signal/DigestPage.tsx
+index 0f870fe80..308ab9242 100644
+--- a/web/src/pages/signal/DigestPage.tsx
++++ b/web/src/pages/signal/DigestPage.tsx
+@@ -238,7 +238,7 @@ function useDigestRead(scene: SignalScene, digestId: string, issueId: string | u
+   useEffect(() => {
+     // A refusal does not change what the reader sees.
+     if (actions !== null && issueId !== undefined && unread) {
+-      void actions.write(writes.readDigestIssue(digestId, issueId));
++      void (actions.automatic ?? actions.write)(writes.readDigestIssue(digestId, issueId));
+     }
+   }, [actions, digestId, issueId, unread]);
+ }
+diff --git a/web/src/pages/signal/FeedControls.tsx b/web/src/pages/signal/FeedControls.tsx
+index 540fa33e8..5ab1ec081 100644
+--- a/web/src/pages/signal/FeedControls.tsx
++++ b/web/src/pages/signal/FeedControls.tsx
+@@ -16,9 +16,9 @@ const ORDERS: [FeedOrder, string][] = [
+ ];
+ const KINDS: [FeedKind, string][] = [
+   ["all", "All"],
+-  ["regulator", "Regulators"],
++  ["regulator", "Regulatory cases"],
+   ["news", "News"],
+-  ["ratings", "Ratings"],
++  ["ratings", "Rating actions"],
+   ["research", "Research"],
+   ["filing", "Filings"],
+ ];
+diff --git a/web/src/pages/signal/SignalPage.tsx b/web/src/pages/signal/SignalPage.tsx
+index eb4c6eae1..259de9389 100644
+--- a/web/src/pages/signal/SignalPage.tsx
++++ b/web/src/pages/signal/SignalPage.tsx
+@@ -2,6 +2,7 @@ import { RememberFeedThread } from "./threadOrigin";
+ // One Signal address: picks the scene, then what the frame holds.
+ import { UNLINKED_KEY } from "./settings/IssuerLinks";
+ import {
++  useCallback,
+   useContext,
+   useEffect,
+   useLayoutEffect,
+@@ -14,6 +15,7 @@ import { Alert } from "@/components/alert/Alert";
+ import { EmptyState } from "@/components/application/empty-state/empty-state";
+ import { useSource } from "../source";
+ import {
++  SignalActionsContext,
+   SignalPageWriteContext,
+   STALE_SENTENCE,
+   useSignalActions,
+@@ -439,6 +441,9 @@ function useNotice(page: string) {
+   useEffect(() => {
+     shown.current = page;
+   }, [page]);
++  const clear = useCallback(() => {
++    setSaid((last) => ({ ...last, text: "" }));
++  }, []);
+   const say = (text: string, refusal: boolean) => {
+     setSaid((last) => ({ count: last.count + 1, text, refusal, page: shown.current }));
+   };
+@@ -450,9 +455,7 @@ function useNotice(page: string) {
+     note: (text: string) => {
+       say(text, false);
+     },
+-    clear: () => {
+-      setSaid((last) => ({ ...last, text: "" }));
+-    },
++    clear,
+   };
+ }
+ 
+@@ -485,6 +488,24 @@ function SceneView({
+           },
+           note: notice.note,
+         };
++  // Every write a control under the frame makes through the service takes the last sentence away
++  // when it starts, whichever page or dialog sends it (Settings' forms write through the actions).
++  const clear = notice.clear;
++  const writing = useMemo(
++    () =>
++      actions === null
++        ? null
++        : {
++            ...actions,
++            // The automatic read marks are silent when refused and must not take a shown refusal away.
++            automatic: actions.write,
++            write: (request: SignalWrite) => {
++              clear();
++              return actions.write(request);
++            },
++          },
++    [actions, clear],
++  );
+   const sent = (request: (id: string, on: boolean) => SignalWrite) =>
+     actions === null ? null : (id: string, on: boolean) => actions.write(request(id, on));
+   const topics = useChoices(sent(writes.follow), notice.refuse);
+@@ -557,23 +578,25 @@ function SceneView({
+   const held = scene.snapshot.logos;
+   const sample = useMemo(() => (held === null ? null : heldLogos(held)), [held]);
+   return (
+-    <SignalLogosContext value={actions === null ? sample : asked}>
+-      <SignalPageWriteContext value={page}>
+-        <SignalFrame scene={scene} current={current} follows={follows}>
+-          {notice.said === null ? null : (
+-            // It stays in view, 8px under the Channels strip where there is one (the frame's
+-            // `--strip`): the control pressed may be far down the page.
+-            <div
+-              key={notice.said.count}
+-              className="sticky top-[calc(var(--strip,0px)+0.5rem)] z-10 mb-4"
+-            >
+-              <Alert tone={notice.said.refusal ? "error" : "info"} title={notice.said.text} />
+-            </div>
+-          )}
+-          <RememberFeedThread value={remember}>{body}</RememberFeedThread>
+-          {overlay}
+-        </SignalFrame>
+-      </SignalPageWriteContext>
+-    </SignalLogosContext>
++    <SignalActionsContext value={writing}>
++      <SignalLogosContext value={actions === null ? sample : asked}>
++        <SignalPageWriteContext value={page}>
++          <SignalFrame scene={scene} current={current} follows={follows}>
++            {notice.said === null ? null : (
++              // It stays in view, 8px under the Channels strip where there is one (the frame's
++              // `--strip`): the control pressed may be far down the page.
++              <div
++                key={notice.said.count}
++                className="sticky top-[calc(var(--strip,0px)+0.5rem)] z-10 mb-4"
++              >
++                <Alert tone={notice.said.refusal ? "error" : "info"} title={notice.said.text} />
++              </div>
++            )}
++            <RememberFeedThread value={remember}>{body}</RememberFeedThread>
++            {overlay}
++          </SignalFrame>
++        </SignalPageWriteContext>
++      </SignalLogosContext>
++    </SignalActionsContext>
+   );
+ }
+diff --git a/web/src/pages/signal/ThreadPanel.tsx b/web/src/pages/signal/ThreadPanel.tsx
+index b98fa7cf5..ad2352e26 100644
+--- a/web/src/pages/signal/ThreadPanel.tsx
++++ b/web/src/pages/signal/ThreadPanel.tsx
+@@ -214,7 +214,8 @@ function useThreadRead(threadId: string, unread: boolean) {
+   const asOf = useSignalAsOf();
+   useEffect(() => {
+     // A refusal changes nothing the reader did, so nothing is said about it.
+-    if (actions !== null && unread) void actions.write(writes.readThread(threadId, asOf));
++    if (actions !== null && unread)
++      void (actions.automatic ?? actions.write)(writes.readThread(threadId, asOf));
+   }, [actions, threadId, unread, asOf]);
+ }
+ 
+@@ -355,7 +356,11 @@ function Conversation({
+     setRefused((last) => ({ ...last, text: "" }));
+     const accept = () => {
+       setDraft((current) => (current === draft ? { text: "", replyTo: null } : current));
+-      say(replyTo === null ? "Comment posted" : `Reply to ${replyTo.author.name} posted`);
++      say(
++        replyTo === null
++          ? "Comment posted"
++          : `Reply to ${replyTo.own ? "your comment" : replyTo.author.name} posted`,
++      );
+     };
+     if (actions === null) {
+       if (viewer.name === null || viewer.initials === null) {
+@@ -443,7 +448,12 @@ function Conversation({
+         writer={writer}
+         viewer={viewer}
+         composer={{
+-          replyingTo: draft.replyTo?.author.name ?? null,
++          replyingTo:
++            draft.replyTo === null
++              ? null
++              : draft.replyTo.own
++                ? "your comment"
++                : draft.replyTo.author.name,
+           draft: {
+             text: draft.text,
+             sending,
+diff --git a/web/src/pages/signal/actions.ts b/web/src/pages/signal/actions.ts
+index aca0e7c5a..a0a42e0eb 100644
+--- a/web/src/pages/signal/actions.ts
++++ b/web/src/pages/signal/actions.ts
+@@ -32,6 +32,11 @@ export const STALE_SENTENCE =
+ 
+ export type SignalActions = {
+   write: (request: SignalWrite) => Promise<SignalAnswer>;
++  /**
++   * A write the page makes on its own (the read marks), not one the reader asked for: it leaves
++   * the page's last sentence in view. Absent where `write` already does that.
++   */
++  automatic?: (request: SignalWrite) => Promise<SignalAnswer>;
+   /** The reader pressed Show on the new-stories pill: its stories join the list drawn. */
+   reveal: () => void;
+   /** Read the service again now (the feed alert's Retry). */
+diff --git a/web/src/pages/signal/controls.test.tsx b/web/src/pages/signal/controls.test.tsx
+index a35ecb528..e44e0a2a1 100644
+--- a/web/src/pages/signal/controls.test.tsx
++++ b/web/src/pages/signal/controls.test.tsx
+@@ -210,13 +210,13 @@ describe("Top or Latest", () => {
+ });
+ 
+ describe("the kind tabs", () => {
+-  it("offers All, Regulators, News, Ratings, Research and Filings, All selected", () => {
++  it("offers All, Regulatory cases, News, Rating actions, Research and Filings, All selected", () => {
+     show("/signal/main/feed/for-you");
+     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
+       "All",
+-      "Regulators",
++      "Regulatory cases",
+       "News",
+-      "Ratings",
++      "Rating actions",
+       "Research",
+       "Filings",
+     ]);
+@@ -224,9 +224,9 @@ describe("the kind tabs", () => {
+   });
+ 
+   it.each([
+-    ["Regulators", [TESSALY]],
++    ["Regulatory cases", [TESSALY]],
+     ["News", [CORVANE, BRIGHTWELL]],
+-    ["Ratings", [HALVORSEN]],
++    ["Rating actions", [HALVORSEN]],
+     ["All", [CORVANE, TESSALY, HALVORSEN, BRIGHTWELL]],
+   ])("%s shows its stories only, in the view's order", (name, expected) => {
+     show("/signal/main/feed/for-you");
+@@ -259,7 +259,7 @@ describe("the kind tabs", () => {
+     const all = tab("All");
+     all.focus();
+     fireEvent.keyDown(all, { key: "ArrowRight" });
+-    const regulators = tab("Regulators");
++    const regulators = tab("Regulatory cases");
+     expect(regulators).toHaveFocus();
+     fireEvent.keyDown(regulators, { key: "Enter" });
+     fireEvent.keyUp(regulators, { key: "Enter" });
+@@ -366,7 +366,7 @@ describe("new stories and Show older", () => {
+   it("filters the revealed entries too", () => {
+     show("/signal/main/feed/for-you");
+     fireEvent.click(screen.getByRole("button", { name: "Show 4 new stories" }));
+-    fireEvent.click(tab("Ratings"));
++    fireEvent.click(tab("Rating actions"));
+     expect(headlines()).toEqual([AFFIRM, HALVORSEN]);
+   });
+ 
+@@ -411,7 +411,7 @@ describe("focus after the list grows", () => {
+ 
+   it("moves to the first newly shown story when a kind filter hides the earlier older ones", () => {
+     show("/signal/main/feed/for-you");
+-    fireEvent.click(tab("Regulators"));
++    fireEvent.click(tab("Regulatory cases"));
+     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
+     expect(headingOf(KARSTEN)).toHaveFocus();
+   });
+diff --git a/web/src/pages/signal/issuers.test.tsx b/web/src/pages/signal/issuers.test.tsx
+index bc92a0ee0..885b522a7 100644
+--- a/web/src/pages/signal/issuers.test.tsx
++++ b/web/src/pages/signal/issuers.test.tsx
+@@ -280,7 +280,7 @@ describe("the market post", () => {
+   it("is under All only: no other tab shows it", () => {
+     show("/signal/issuers/feed/latest");
+     expect(headlines()[0]).toBe(MARKET);
+-    for (const name of ["Regulators", "News", "Ratings", "Research", "Filings"]) {
++    for (const name of ["Regulatory cases", "News", "Rating actions", "Research", "Filings"]) {
+       fireEvent.click(tab(name));
+       expect(page().queryByRole("heading", { level: 2, name: MARKET })).toBeNull();
+     }
+diff --git a/web/src/pages/signal/live/SignalLive.test.tsx b/web/src/pages/signal/live/SignalLive.test.tsx
+index 04d19af08..3f21264f5 100644
+--- a/web/src/pages/signal/live/SignalLive.test.tsx
++++ b/web/src/pages/signal/live/SignalLive.test.tsx
+@@ -352,7 +352,7 @@ describe("a service with no groups, digests, rules or events yet", () => {
+   });
+ 
+   it("Digests: none yet, and the form for a first one", async () => {
+-    const digests = await section("digests", "New digest");
++    const digests = await section("digests", "Digests");
+     expect(digests.getByText("No digests yet.")).toBeInTheDocument();
+     expect(digests.getByRole("button", { name: "Save digest" })).toBeEnabled();
+     // A run belongs to a digest that exists, so the form offers none.
+diff --git a/web/src/pages/signal/live/admin-settings.test.tsx b/web/src/pages/signal/live/admin-settings.test.tsx
+index 7f2429324..dcfaefc3f 100644
+--- a/web/src/pages/signal/live/admin-settings.test.tsx
++++ b/web/src/pages/signal/live/admin-settings.test.tsx
+@@ -89,7 +89,7 @@ describe("authenticated Settings sections", () => {
+     showLive("#/signal/main/settings/sources");
+ 
+     const row = await screen.findByRole("row", { name: /Freight Monitor/ });
+-    fireEvent.click(within(row).getByRole("button", { name: "Approve" }));
++    fireEvent.click(within(row).getByRole("button", { name: "Approve: Freight Monitor" }));
+     expect(await screen.findByText("Source approved.")).toBeInTheDocument();
+     expect(service.signalCalls()).toEqual([
+       "GET /signal/api/snapshot?format=2",
+@@ -112,9 +112,7 @@ describe("offline XML/Atom source import", () => {
+   async function openAndSelectFeed(file: File, sourceName = /Harbour Wire/) {
+     const button = within(await screen.findByRole("row", { name: sourceName })).getByRole(
+       "button",
+-      {
+-        name: "Import feed",
+-      },
++      { name: /^Import feed: / },
+     );
+     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+     expect(input).not.toBeNull();
+@@ -135,21 +133,21 @@ describe("offline XML/Atom source import", () => {
+         }),
+       ).toBeInTheDocument();
+       expect(
+-        within(row("Harbour Wire")).getByRole("button", { name: "Import feed" }),
++        within(row("Harbour Wire")).getByRole("button", { name: "Import feed: Harbour Wire" }),
+       ).toBeEnabled();
+       expect(
+         within(row("Tessaly Telecom filings \\(SEC\\)")).getByRole("button", {
+-          name: "Import feed",
++          name: "Import feed: Tessaly Telecom filings (SEC)",
+         }),
+       ).toBeEnabled();
+       expect(
+-        within(row("Market backdrop \\(FRED\\)")).queryByRole("button", { name: "Import feed" }),
++        within(row("Market backdrop \\(FRED\\)")).queryByRole("button", { name: /^Import feed/ }),
+       ).toBeNull();
+       expect(
+-        within(row("The Meridian Post")).queryByRole("button", { name: "Import feed" }),
++        within(row("The Meridian Post")).queryByRole("button", { name: /^Import feed/ }),
+       ).toBeNull();
+       expect(
+-        within(row("Freight Monitor")).queryByRole("button", { name: "Import feed" }),
++        within(row("Freight Monitor")).queryByRole("button", { name: /^Import feed/ }),
+       ).toBeNull();
+     },
+   );
+@@ -158,7 +156,7 @@ describe("offline XML/Atom source import", () => {
+     serve(format2Profile("reader"));
+     showLive("#/signal/main/settings/sources");
+     await screen.findByRole("row", { name: /Harbour Wire/ });
+-    expect(screen.queryByRole("button", { name: "Import feed" })).toBeNull();
++    expect(screen.queryByRole("button", { name: /^Import feed/ })).toBeNull();
+     expect(screen.queryByRole("columnheader", { name: /Import|Admin actions/ })).toBeNull();
+   });
+ 
+@@ -221,11 +219,11 @@ describe("offline XML/Atom source import", () => {
+ 
+     const firstButton = within(await screen.findByRole("row", { name: /Harbour Wire/ })).getByRole(
+       "button",
+-      { name: "Import feed" },
++      { name: "Import feed: Harbour Wire" },
+     );
+     const secondButton = within(
+       screen.getByRole("row", { name: /Tessaly Telecom filings \(SEC\)/ }),
+-    ).getByRole("button", { name: "Import feed" });
++    ).getByRole("button", { name: "Import feed: Tessaly Telecom filings (SEC)" });
+     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+     expect(input).not.toBeNull();
+ 
+diff --git a/web/src/pages/signal/live/follow-refresh.audit.test.tsx b/web/src/pages/signal/live/follow-refresh.audit.test.tsx
+new file mode 100644
+index 000000000..cf2c7c291
+--- /dev/null
++++ b/web/src/pages/signal/live/follow-refresh.audit.test.tsx
+@@ -0,0 +1,91 @@
++// E-SG-01 / E-SG-03 (SPEC-targets SG-007, SG-012): a follow that is accepted shows in the open For
++// you list or behind its new-stories pill; a refused write's notice goes when the next write starts.
++import { fireEvent, screen, waitFor, within } from "@testing-library/react";
++import {
++  content,
++  currentWith,
++  refusal,
++  sampleWith,
++  serve,
++  showLive,
++  storyLike,
++  type Snapshot,
++} from "./test-helpers";
++
++const FRESH = "Telecoms follow brings this story";
++const star = (name: string) =>
++  screen.getByRole("button", { name: new RegExp(`^(Follow|Unfollow) ${name}$`) });
++
++/** Telecoms (topic 2) not yet followed, and the For you view without the story that following brings. */
++function unfollowed(snapshot: Snapshot) {
++  for (const topic of snapshot.channels.topics) if (topic.id === "2") topic.followed = false;
++}
++
++/** The same snapshot after the follow: Telecoms followed and one more story in For you. */
++function followed(snapshot: Snapshot) {
++  for (const topic of snapshot.channels.topics) if (topic.id === "2") topic.followed = true;
++  snapshot.feed.stories.unshift(storyLike("901", FRESH));
++  const view = snapshot.feed.views["for-you"];
++  view.top.unshift("901");
++  view.latest.unshift("901");
++}
++
++describe("E-SG-01: a follow while For you is open", () => {
++  it("shows the new story or offers the new-stories pill without a reload", async () => {
++    const service = serve(sampleWith(unfollowed));
++    service.replies.set("POST /signal/api/topics/2/follow", () => {
++      service.snapshot = sampleWith(followed);
++      return Response.json({ following: true });
++    });
++    showLive("#/signal/main/feed/for-you");
++    await screen.findByRole("heading", { level: 1, name: "For you" });
++    fireEvent.click(star("Telecoms"));
++    await waitFor(() => {
++      const drawn = content().queryByText(FRESH) !== null;
++      const pill = content().queryByRole("button", { name: /new stor(y|ies)/ }) !== null;
++      expect(drawn || pill).toBe(true);
++    });
++  });
++});
++
++describe("E-SG-01: an unfollow while For you is open", () => {
++  it("drops the story the topic brought, without a reload", async () => {
++    const service = serve(sampleWith(followed));
++    service.replies.set("DELETE /signal/api/topics/2/follow", () => {
++      service.snapshot = sampleWith(unfollowed);
++      return Response.json({ following: false });
++    });
++    showLive("#/signal/main/feed/for-you");
++    await screen.findByText(FRESH);
++    fireEvent.click(star("Telecoms"));
++    await waitFor(() => {
++      expect(content().queryByText(FRESH)).toBeNull();
++    });
++  });
++});
++
++describe("E-SG-03: a refused write's notice goes when the next write starts", () => {
++  it("leaves no earlier error on Settings after a later accepted write", async () => {
++    const service = serve(currentWith());
++    service.replies.set(
++      "POST /signal/api/groups/1/visibility",
++      refusal(403, "only the owner may do that"),
++    );
++    showLive("#/signal/main/settings/groups");
++    await screen.findByRole("heading", { level: 1, name: "Settings" });
++    fireEvent.click(screen.getByRole("button", { name: /Visibility: Leveraged credit/ }));
++    fireEvent.click(screen.getByRole("option", { name: "Members only" }));
++    expect(await content().findByRole("alert")).toHaveTextContent("only the owner may do that");
++    fireEvent.click(screen.getByRole("button", { name: "Rename: Shipping desk" }));
++    const dialog = within(screen.getByRole("dialog", { name: "Rename Shipping desk" }));
++    fireEvent.change(dialog.getByRole("textbox", { name: /^Name/ }), {
++      target: { value: "Shipping desk 2" },
++    });
++    fireEvent.click(dialog.getByRole("button", { name: "Rename group" }));
++    await waitFor(() => {
++      expect(service.writes()).toContain("POST /signal/api/groups/2/rename");
++      expect(screen.queryByRole("dialog")).toBeNull();
++    });
++    expect(screen.queryByText("only the owner may do that")).toBeNull();
++  });
++});
+diff --git a/web/src/pages/signal/live/forms.audit.test.tsx b/web/src/pages/signal/live/forms.audit.test.tsx
+new file mode 100644
+index 000000000..814ad18ba
+--- /dev/null
++++ b/web/src/pages/signal/live/forms.audit.test.tsx
+@@ -0,0 +1,167 @@
++// Audit S14.3: topic keywords and digest name are required (E-SG-09, E-SG-10), and the automatic
++// read marks do not take a shown refusal away (S14.1 review L1). Expected words are the SPEC's.
++import { fireEvent, screen, waitFor, within } from "@testing-library/react";
++import { currentWith, lookAgain, refusal, serve, showLive, type Snapshot } from "./test-helpers";
++
++const DIGESTS = "#/signal/main/settings/digests";
++const HINT = "Separate keywords with commas. A topic needs at least one.";
++const TOPICS = "#/signal/main/settings/topics";
++
++async function newTopic() {
++  const service = serve(currentWith());
++  showLive(TOPICS);
++  fireEvent.click(await screen.findByRole("button", { name: "New topic" }));
++  const dialog = within(await screen.findByRole("dialog", { name: "New topic" }));
++  const fill = (label: RegExp, value: string) => {
++    fireEvent.change(dialog.getByRole("textbox", { name: label }), { target: { value } });
++  };
++  return { service, dialog, fill };
++}
++
++describe("E-SG-09: a topic needs at least one keyword", () => {
++  it.each([
++    ["none", ""],
++    ["a comma alone", " , "],
++  ])("with %s, saving shows the sentence and sends nothing", async (_case, keywords) => {
++    const { service, dialog, fill } = await newTopic();
++    expect(dialog.getByText(HINT)).toBeVisible();
++    fill(/^Name/, "Empty kw");
++    fill(/^Keywords/, keywords);
++    fireEvent.click(dialog.getByRole("button", { name: "Add topic" }));
++    expect(await dialog.findByText("Enter at least one keyword.")).toBeVisible();
++    expect(service.writes()).toEqual([]);
++  });
++});
++
++describe("E-SG-10: the digest section and its name", () => {
++  it("the heading stays Digests while the name is edited; the lists and hint read as the SPEC", async () => {
++    serve(currentWith());
++    showLive(DIGESTS);
++    const section = within(await screen.findByRole("region", { name: "Digests" }));
++    const name = section.getByRole("textbox", { name: /^Name/ });
++    fireEvent.change(name, { target: { value: "Weekly" } });
++    expect(screen.getByRole("region", { name: "Digests" })).toBeVisible();
++    expect(
++      section.getByText("All stories, a group's topics, a single topic, or an issuer."),
++    ).toBeVisible();
++  });
++
++  it("the list is headed Your digests", async () => {
++    serve(
++      currentWith((s: Snapshot) => {
++        expect(s.digests.length).toBeGreaterThan(0);
++      }),
++    );
++    showLive(DIGESTS);
++    expect(await screen.findByRole("list", { name: "Your digests" })).toBeVisible();
++    expect(screen.getByRole("heading", { name: "Your digests" })).toBeVisible();
++  });
++
++  it("saving with an empty name shows the sentence on the field and sends nothing", async () => {
++    const service = serve(currentWith());
++    showLive(DIGESTS);
++    const save = await screen.findByRole("button", { name: "Save digest" });
++    const name = screen.getByRole("textbox", { name: /^Name/ });
++    fireEvent.change(name, { target: { value: "  " } });
++    fireEvent.click(save);
++    expect(await screen.findByText("Enter the digest's name.")).toBeVisible();
++    expect(service.writes()).toEqual([]);
++    fireEvent.change(name, { target: { value: "Weekly" } });
++    expect(screen.queryByText("Enter the digest's name.")).toBeNull();
++  });
++});
++
++describe("S14.1 L1: an automatic read does not clear a shown refusal", () => {
++  it("a new digest issue's read mark leaves the refusal in view", async () => {
++    const issue3 = "POST /signal/api/digests/1/issues/3/read";
++    const active = (snapshot: Snapshot) => {
++      snapshot.settings.ai = { ...snapshot.settings.ai, state: "on", notice: null };
++      snapshot.digests.forEach((digest) => Object.assign(digest, { paused: null }));
++      snapshot.channels.digests.forEach((one) =>
++        Object.assign(one, { paused: false, unread: one.id === "1" }),
++      );
++    };
++    const later = (snapshot: Snapshot) => {
++      active(snapshot);
++      const digest = snapshot.digests.find((one) => one.id === "1");
++      const previous = digest?.issues[0];
++      const card = snapshot.feed.digests.find((one) => one.id === "d2");
++      if (digest === undefined || previous === undefined || card === undefined)
++        throw new Error("sample");
++      card.unread = false;
++      digest.issues.unshift({
++        ...previous,
++        id: "3",
++        title: "Daily shipping: 25 November",
++        date: "Wed 25 Nov 2026",
++      });
++      snapshot.feed.digests.unshift({
++        ...card,
++        id: "d3",
++        issueId: "3",
++        title: "Daily shipping: 25 November",
++        date: "Wed 25 Nov",
++        unread: true,
++      });
++    };
++    const service = serve(currentWith(active));
++    service.replies.set("POST /signal/api/topics/2/follow", refusal(409, "topic is closed"));
++    showLive("#/signal/main/digest/1");
++    await screen.findByRole("heading", { name: "Daily shipping: 24 November", level: 1 });
++    await waitFor(() => {
++      expect(service.writes()).toEqual(["POST /signal/api/digests/1/issues/2/read"]);
++    });
++    fireEvent.click(screen.getByRole("button", { name: /^(Follow|Unfollow) Telecoms$/ }));
++    expect(await screen.findByText("topic is closed")).toBeInTheDocument();
++    service.snapshot = currentWith(later);
++    await lookAgain();
++    await screen.findByRole("heading", { name: "Daily shipping: 25 November", level: 1 });
++    await waitFor(() => {
++      expect(service.writes()).toContain(issue3);
++    });
++    expect(screen.getByText("topic is closed")).toBeInTheDocument();
++  });
++});
++
++describe("E-SG-10: the name sentence goes with the blank name", () => {
++  it("Edit on a named digest fills the name and takes the sentence away", async () => {
++    serve(
++      currentWith((s: Snapshot) => {
++        expect(s.digests.length).toBeGreaterThan(0);
++      }),
++    );
++    showLive(DIGESTS);
++    const save = await screen.findByRole("button", { name: "Save digest" });
++    fireEvent.change(screen.getByRole("textbox", { name: /^Name/ }), { target: { value: "" } });
++    fireEvent.click(save);
++    expect(await screen.findByText("Enter the digest's name.")).toBeVisible();
++    fireEvent.click(screen.getAllByRole("button", { name: /^Edit: / }).slice(0, 1)[0] ?? save);
++    expect(screen.getByRole("textbox", { name: /^Name/ })).not.toHaveValue("");
++    expect(screen.queryByText("Enter the digest's name.")).toBeNull();
++  });
++});
++
++describe("S14 M1: a refused form focuses the first empty field", () => {
++  it("a refused Add topic focuses Keywords and shows the hint beside the error", async () => {
++    const { dialog, fill } = await newTopic();
++    fill(/^Name/, "Focus kw");
++    fireEvent.click(dialog.getByRole("button", { name: "Add topic" }));
++    const keywords = await dialog.findByRole("textbox", { name: /^Keywords/ });
++    await waitFor(() => {
++      expect(document.activeElement).toBe(keywords);
++    });
++    expect(dialog.getByText(/Enter at least one keyword\./)).toBeVisible();
++    expect(dialog.getByText(new RegExp(HINT))).toBeVisible();
++  });
++
++  it("a refused Save digest focuses Name", async () => {
++    serve(currentWith());
++    showLive(DIGESTS);
++    const save = await screen.findByRole("button", { name: "Save digest" });
++    const name = screen.getByRole("textbox", { name: /^Name/ });
++    fireEvent.change(name, { target: { value: "" } });
++    fireEvent.click(save);
++    await screen.findByText("Enter the digest's name.");
++    expect(document.activeElement).toBe(name);
++  });
++});
+diff --git a/web/src/pages/signal/live/names.audit.test.tsx b/web/src/pages/signal/live/names.audit.test.tsx
+new file mode 100644
+index 000000000..e7bd4f23e
+--- /dev/null
++++ b/web/src/pages/signal/live/names.audit.test.tsx
+@@ -0,0 +1,74 @@
++// Audit S14.2: one name for a control or a kind (E-SG-05..08). Expected words are the SPEC's.
++import { fireEvent, render, screen, within } from "@testing-library/react";
++import { show } from "../test-helpers";
++import { MessageList } from "../parts/Messages";
++import type { SignalComment } from "../slice";
++import { format2With, serve, showLive, type Snapshot } from "./test-helpers";
++
++const comment = (own: boolean, name: string): SignalComment => ({
++  id: own ? "m" : "o",
++  author: { initials: "AB", name },
++  own,
++  time: null,
++  text: "Text.",
++  edited: false,
++  removed: false,
++  reactions: [],
++  replies: [],
++});
++
++describe("names and copy (E-SG-05..08)", () => {
++  it("E-SG-06: an Admin's remove control says whose comment it removes", () => {
++    render(
++      <MessageList
++        comments={[comment(true, "Mara L"), comment(false, "Tobias O")]}
++        onReply={null}
++        isPressed={() => false}
++        onToggle={() => undefined}
++        onModerate={() => undefined}
++      />,
++    );
++    expect(screen.getByRole("button", { name: "Remove your comment" })).toBeVisible();
++    expect(screen.getByRole("button", { name: "Remove comment by Tobias O" })).toBeVisible();
++  });
++
++  it("E-SG-05: replying to your own comment says so, in the banner and the status", () => {
++    show("/signal/main/group/leveraged-credit/thread/corvane-thread");
++    const panel = screen.getByRole("dialog", { name: "Thread" });
++    const box = () => within(panel).getByRole("textbox", { name: "Write a comment" });
++    fireEvent.change(box(), { target: { value: "Mine." } });
++    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
++    const mine = within(panel).getByText("Mine.").closest("li") as HTMLElement;
++    fireEvent.click(within(mine).getByRole("button", { name: /^Reply to / }));
++    expect(within(panel).getByText("Replying to your comment")).toBeInTheDocument();
++    fireEvent.change(box(), { target: { value: "Again." } });
++    fireEvent.click(within(panel).getByRole("button", { name: "Send" }));
++    expect(within(panel).getByRole("status")).toHaveTextContent("Reply to your comment posted");
++  });
++
++  it("E-SG-07: the feed's kind tabs use the service's words", () => {
++    show("/signal/main/feed/for-you");
++    const names = screen.getAllByRole("tab").map((tab) => tab.textContent);
++    expect(names).toContain("Regulatory cases");
++    expect(names).toContain("Rating actions");
++    expect(names).not.toContain("Regulators");
++    expect(names).not.toContain("Ratings");
++  });
++
++  it("E-SG-08: each Sources row's buttons name their source", async () => {
++    const admin = (s: Snapshot) => {
++      s.viewer.profileType = "admin";
++      s.viewer.role = "writer";
++      s.viewer.roleLabel = "Admin";
++    };
++    serve(format2With(admin));
++    showLive("#/signal/main/settings/sources");
++    const row = await screen.findByRole("row", { name: /Harbour Wire/ });
++    expect(within(row).getByRole("button", { name: "Import feed: Harbour Wire" })).toBeVisible();
++    expect(within(row).getByRole("button", { name: "Pause: Harbour Wire" })).toBeVisible();
++    const proposed = await screen.findByRole("row", { name: /Freight Monitor/ });
++    expect(
++      within(proposed).getByRole("button", { name: "Approve: Freight Monitor" }),
++    ).toBeVisible();
++  });
++});
+diff --git a/web/src/pages/signal/live/own-comments.test.tsx b/web/src/pages/signal/live/own-comments.test.tsx
+index 625aebb17..aa520d7cc 100644
+--- a/web/src/pages/signal/live/own-comments.test.tsx
++++ b/web/src/pages/signal/live/own-comments.test.tsx
+@@ -369,7 +369,6 @@ describe("Admin moderation", () => {
+     const ownComment = screen.getByText("I will pull the dates.").closest("li") as HTMLElement;
+     const removeButtons = within(ownComment).getAllByRole("button", { name: /^Remove/ });
+     expect(removeButtons).toHaveLength(1);
+-    expect(within(ownComment).queryByRole("button", { name: "Remove your comment" })).toBeNull();
+-    expect(within(ownComment).getByRole("button", { name: "Remove comment by You" })).toBeVisible();
++    expect(within(ownComment).getByRole("button", { name: "Remove your comment" })).toBeVisible();
+   });
+ });
+diff --git a/web/src/pages/signal/live/screens.test.tsx b/web/src/pages/signal/live/screens.test.tsx
+index f0232b327..2263e4c13 100644
+--- a/web/src/pages/signal/live/screens.test.tsx
++++ b/web/src/pages/signal/live/screens.test.tsx
+@@ -47,7 +47,8 @@ const PRESSABLE = [
+   /^(Edit|Remove) your comment$/, // the author's own, where the service says they still may
+   /^(Agree|Disagree|Seen)(, \d+)?: comment by /, // a reaction
+   /^Send$/, // a comment or a reply
+-  /^(New group|New topic|Propose a source|Import feed|Save digest)$/,
++  /^(New group|New topic|Propose a source|Save digest)$/,
++  /^(Import feed|Approve|Pause): /, // a source row's buttons, named for the source
+   /^(Edit members|Edit|Delete|Run once now): /, // a group's members, a topic, a digest, a group
+   /^(Topics|Rename): /, // a group's topics and its name
+   /^(Top|Latest)$/, // the order of the list on screen
+diff --git a/web/src/pages/signal/live/snapshot.sample.json b/web/src/pages/signal/live/snapshot.sample.json
+index 51732a995..3615bf2ac 100644
+--- a/web/src/pages/signal/live/snapshot.sample.json
++++ b/web/src/pages/signal/live/snapshot.sample.json
+@@ -1052,7 +1052,7 @@
+           ],
+           "sourceWeeksHeading": "Items per week, 6 weeks",
+           "digestForm": {
+-            "name": "New digest",
++            "name": "",
+             "covers": "All stories",
+             "coversOptions": [
+               "All stories",
+diff --git a/web/src/pages/signal/live/sweep-digest-tab.test.tsx b/web/src/pages/signal/live/sweep-digest-tab.test.tsx
+index 73e9153f6..c6cb59e38 100644
+--- a/web/src/pages/signal/live/sweep-digest-tab.test.tsx
++++ b/web/src/pages/signal/live/sweep-digest-tab.test.tsx
+@@ -59,7 +59,7 @@ it.each(["on Topics", "back on Digests"])(
+     await settle(Response.json({ id: 3 }));
+     if (when === "on Topics") await go(DIGESTS);
+     await screen.findByRole("button", { name: "Edit: Credit overview" });
+-    expect(nameBox()).toHaveValue("New digest");
++    expect(nameBox()).toHaveValue("");
+     expect(service.writes()).toEqual([CREATE]);
+   },
+ );
+@@ -101,7 +101,7 @@ it("discards the old account's draft when the write reread changes the viewer",
+   await settle(Response.json({ id: 3 }));
+ 
+   expect(await screen.findByText("Tobias O")).toBeVisible();
+-  expect(nameBox()).toHaveValue("New digest");
++  expect(nameBox()).toHaveValue("");
+ });
+ 
+ it.each(["fresh", "stale"])(
+@@ -136,7 +136,7 @@ it("clears an unchanged submitted draft after an accepted write with a stale rea
+   await settle(Response.json({ id: 3 }));
+ 
+   expect(await screen.findByText(/Saved, but this page could not be refreshed/)).toBeVisible();
+-  expect(nameBox()).toHaveValue("New digest");
++  expect(nameBox()).toHaveValue("");
+   expect(service.writes()).toEqual([CREATE]);
+ });
+ 
+@@ -170,7 +170,7 @@ it("clears an unchanged edit when deletion of that digest settles on a different
+   await go(DIGESTS);
+   await screen.findByRole("button", { name: "Save digest" });
+   expect(screen.queryByRole("button", { name: `Edit: ${DELETED}` })).toBeNull();
+-  expect(nameBox()).toHaveValue("New digest");
++  expect(nameBox()).toHaveValue("");
+ });
+ 
+ it.each(["was editing the other row", "switched edits", "canceled and typed"])(
+diff --git a/web/src/pages/signal/live/writes.test.tsx b/web/src/pages/signal/live/writes.test.tsx
+index e8d220464..50678b6fe 100644
+--- a/web/src/pages/signal/live/writes.test.tsx
++++ b/web/src/pages/signal/live/writes.test.tsx
+@@ -461,6 +461,7 @@ describe("what a form does with the answer", () => {
+     await drawn("Settings");
+     press("New topic");
+     type(/^Name/, "Shipping");
++    type(/^Keywords/, "ports");
+     press("Add topic");
+     const dialog = within(await screen.findByRole("dialog", { name: "New topic" }));
+     expect(await dialog.findByRole("alert")).toHaveTextContent("a topic has that name already");
+diff --git a/web/src/pages/signal/parts/FormDialog.tsx b/web/src/pages/signal/parts/FormDialog.tsx
+index 888331a26..90ee2beab 100644
+--- a/web/src/pages/signal/parts/FormDialog.tsx
++++ b/web/src/pages/signal/parts/FormDialog.tsx
+@@ -26,8 +26,17 @@ const TITLE_ID = "signal-form-title";
+ type ChoiceOption = { id: string; label: string };
+ type Common = { key: string; label: string; hint?: string };
+ export type FormField =
+-  /** `missing`: the sentence shown when the field is left empty; without it the field is optional. */
+-  | (Common & { kind: "text" | "area"; value?: string; missing?: string; maxLength?: number })
++  /**
++   * `missing`: the sentence shown when the field is left empty; without it the field is optional.
++   * `list`: the text is a comma-separated list, empty when it holds no item (" , " is empty).
++   */
++  | (Common & {
++      kind: "text" | "area";
++      value?: string;
++      missing?: string;
++      list?: true;
++      maxLength?: number;
++    })
+   | (Common & { kind: "choice"; options: readonly (string | ChoiceOption)[]; value: string })
+   | (Common & { kind: "switches"; options: readonly string[]; value: readonly string[] });
+ 
+@@ -53,6 +62,10 @@ type Props = {
+   onGone: () => void;
+ };
+ 
++function isEmpty(text: string, list: boolean): boolean {
++  return (list ? text.split(",").join("") : text).trim() === "";
++}
++
+ function start(fields: readonly FormField[]): FormValues {
+   const values: FormValues = { text: {}, chosen: {} };
+   for (const field of fields) {
+@@ -126,7 +139,17 @@ function FieldInput({
+     maxLength: field.maxLength,
+     isInvalid: missing,
+     isDisabled,
+-    hint: missing ? field.missing : field.hint,
++    name: field.key,
++    isRequired: field.missing !== undefined,
++    // A list field keeps its hint beside the error: the hint says how to fill it.
++    hint: missing ? (
++      <>
++        <span>{field.missing}</span>
++        {field.list === true && field.hint !== undefined ? <span> {field.hint}</span> : null}
++      </>
++    ) : (
++      field.hint
++    ),
+     onChange: setText,
+   };
+   return field.kind === "area" ? <TextArea rows={3} {...shared} /> : <Input {...shared} />;
+@@ -149,6 +172,7 @@ function Form({
+   useOnGone(onGone);
+   const [values, setValues] = useState(() => start(fields));
+   const [missing, setMissing] = useState<string | null>(null);
++  const formRef = useRef<HTMLFormElement>(null);
+   const [busy, setBusy] = useState(false);
+   const [refusal, setRefusal] = useState<string | null>(null);
+   const [wasOpen, setWasOpen] = useState(open);
+@@ -183,13 +207,19 @@ function Form({
+         field.kind !== "switches" &&
+         field.kind !== "choice" &&
+         field.missing !== undefined &&
+-        (values.text[field.key] ?? "").trim() === "",
++        isEmpty(values.text[field.key] ?? "", field.list === true),
+     );
+     setMissing(empty?.key ?? null);
++    // Focus the first empty field so its message is read and scrolled into view.
++    if (empty !== undefined) {
++      const control = formRef.current?.elements.namedItem(empty.key);
++      if (control instanceof HTMLElement) control.focus();
++    }
+     if (empty === undefined) run(() => onSend(values));
+   };
+   return (
+     <form
++      ref={formRef}
+       noValidate
+       onSubmit={submit}
+       className={`flex flex-col gap-5 p-5 sm:p-6 ${PHONE_TARGETS}`}
+diff --git a/web/src/pages/signal/parts/Messages.tsx b/web/src/pages/signal/parts/Messages.tsx
+index 470e531dc..0cf4d07f2 100644
+--- a/web/src/pages/signal/parts/Messages.tsx
++++ b/web/src/pages/signal/parts/Messages.tsx
+@@ -258,7 +258,7 @@ function OwnActions({
+       {onModerate == null || comment.removed || canSelfRemove ? null : (
+         <button
+           type="button"
+-          aria-label={`Remove comment by ${author}`}
++          aria-label={comment.own ? "Remove your comment" : `Remove comment by ${author}`}
+           onClick={() => {
+             onModerate(comment);
+           }}
+diff --git a/web/src/pages/signal/save-state.test.tsx b/web/src/pages/signal/save-state.test.tsx
+index 3fe2b79e3..5e28b6d1c 100644
+--- a/web/src/pages/signal/save-state.test.tsx
++++ b/web/src/pages/signal/save-state.test.tsx
+@@ -24,7 +24,7 @@ describe("Save is kept by story id", () => {
+   it("keeps an unsave of a story the slice delivers saved, through the kind tabs", () => {
+     show("/signal/main/feed/for-you");
+     fireEvent.click(content().getByRole("button", { name: `Saved: ${HALVORSEN}` }));
+-    fireEvent.click(screen.getByRole("tab", { name: "Regulators" }));
++    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
+     expect(content().queryByRole("button", { name: /^Saved?: Northgate/ })).toBeNull();
+     fireEvent.click(screen.getByRole("tab", { name: "All" }));
+     expect(content().getByRole("button", { name: `Save: ${HALVORSEN}` })).toHaveAttribute(
+diff --git a/web/src/pages/signal/settings/DigestsSection.tsx b/web/src/pages/signal/settings/DigestsSection.tsx
+index 0738fe800..a55953797 100644
+--- a/web/src/pages/signal/settings/DigestsSection.tsx
++++ b/web/src/pages/signal/settings/DigestsSection.tsx
+@@ -5,6 +5,7 @@
+ // On a service the form adds a digest or changes one of the viewer's, which are listed above it
+ // with Run once now, Edit and Delete; what a run did is the service's own sentence. No model is
+ // called by the page: the service decides, and says, whether an issue was written.
++import { useRef, useState } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { Input } from "@/components/base/input/input";
+ import { Select } from "@/components/base/select/select";
+@@ -15,6 +16,7 @@ import { writes } from "../writes";
+ import { Section } from "./Section";
+ 
+ const SAVE_ID = "signal-digest-save-reason";
++const LIST_ID = "signal-digest-list-title";
+ const RUN_ID = "signal-digest-run-reason";
+ 
+ function Choice({
+@@ -97,48 +99,53 @@ function DigestList({
+     });
+   };
+   return (
+-    <ul aria-label="Your digests">
+-      {digests.map((digest) => (
+-        <li
+-          key={digest.id}
+-          className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-hairline py-4"
+-        >
+-          <div className="min-w-48 flex-1">
+-            <b className="block text-body font-semibold text-text-primary">{digest.name}</b>
+-            {digest.paused === null ? null : (
+-              <small className="block text-small text-text-tertiary">{digest.paused}</small>
+-            )}
+-          </div>
+-          <Button
+-            color="tertiary"
+-            aria-label={`Run once now: ${digest.name}`}
+-            onPress={() => {
+-              run(digest);
+-            }}
++    <section aria-labelledby={LIST_ID} className="flex flex-col gap-1">
++      <h3 id={LIST_ID} className="text-body font-semibold text-text-primary">
++        Your digests
++      </h3>
++      <ul aria-label="Your digests">
++        {digests.map((digest) => (
++          <li
++            key={digest.id}
++            className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-hairline py-4"
+           >
+-            Run once now
+-          </Button>
+-          <Button
+-            color="tertiary"
+-            aria-label={`Edit: ${digest.name}`}
+-            onPress={() => {
+-              onEdit({ id: digest.id, value: valueOf(digest, form) });
+-            }}
+-          >
+-            Edit
+-          </Button>
+-          <Button
+-            color="tertiary"
+-            aria-label={`Delete: ${digest.name}`}
+-            onPress={() => {
+-              onDelete(digest.id);
+-            }}
+-          >
+-            Delete
+-          </Button>
+-        </li>
+-      ))}
+-    </ul>
++            <div className="min-w-48 flex-1">
++              <b className="block text-body font-semibold text-text-primary">{digest.name}</b>
++              {digest.paused === null ? null : (
++                <small className="block text-small text-text-tertiary">{digest.paused}</small>
++              )}
++            </div>
++            <Button
++              color="tertiary"
++              aria-label={`Run once now: ${digest.name}`}
++              onPress={() => {
++                run(digest);
++              }}
++            >
++              Run once now
++            </Button>
++            <Button
++              color="tertiary"
++              aria-label={`Edit: ${digest.name}`}
++              onPress={() => {
++                onEdit({ id: digest.id, value: valueOf(digest, form) });
++              }}
++            >
++              Edit
++            </Button>
++            <Button
++              color="tertiary"
++              aria-label={`Delete: ${digest.name}`}
++              onPress={() => {
++                onDelete(digest.id);
++              }}
++            >
++              Delete
++            </Button>
++          </li>
++        ))}
++      </ul>
++    </section>
+   );
+ }
+ 
+@@ -211,9 +218,18 @@ export function DigestsSection({
+   const page = usePageWrite();
+   const edited = digests.find((digest) => digest.id === editing) ?? null;
+   const missing = editing !== null && edited === null;
++  // Save with no name shows the sentence on the field and sends nothing; typing takes it away.
++  const [refused, setRefused] = useState(false);
++  const nameRef = useRef<HTMLInputElement>(null);
++  // The sentence belongs to a refused Save of a blank name: a filled name never sits beside it.
++  const unnamed = refused && value.name.trim() === "";
++  const switchEdit = (edit: Edit) => {
++    setRefused(false);
++    onEdit(edit);
++  };
+   return (
+     <Section
+-      title={missing ? "Edit digest" : edited === null ? form.name : `Edit ${edited.name}`}
++      title="Digests"
+       hint="A digest is written by a model from the stories it covers, on its schedule."
+     >
+       <div className="flex max-w-[640px] flex-col gap-5">
+@@ -221,23 +237,29 @@ export function DigestsSection({
+           <DigestList
+             digests={digests}
+             page={page}
+-            onEdit={onEdit}
++            onEdit={switchEdit}
+             onDelete={(id) => {
++              setRefused(false);
+               onWrite(writes.dropDigest(id), editing === id);
+             }}
+             form={form}
+           />
+         )}
+         <Input
++          ref={nameRef}
+           label="Name"
++          isRequired
+           value={value.name}
++          isInvalid={unnamed}
++          hint={unnamed ? "Enter the digest's name." : undefined}
+           onChange={(text) => {
++            setRefused(false);
+             onChange("name", text);
+           }}
+         />
+         <Choice
+           label="Covers"
+-          hint="A group's topics, or a single topic."
++          hint="All stories, a group's topics, a single topic, or an issuer."
+           options={form.coversOptions}
+           value={value.covers}
+           onChange={(text) => {
+@@ -283,11 +305,16 @@ export function DigestsSection({
+             missing
+               ? undefined
+               : () => {
++                  if (value.name.trim() === "") {
++                    setRefused(true);
++                    nameRef.current?.focus();
++                    return;
++                  }
+                   onWrite(writes.digest(editing, bodyOf(edited, value)), true);
+                 }
+           }
+           onCancel={() => {
+-            onEdit(null);
++            switchEdit(null);
+           }}
+         />
+       </div>
+diff --git a/web/src/pages/signal/settings/PendingSources.tsx b/web/src/pages/signal/settings/PendingSources.tsx
+index 228f08c7f..a31998494 100644
+--- a/web/src/pages/signal/settings/PendingSources.tsx
++++ b/web/src/pages/signal/settings/PendingSources.tsx
+@@ -8,15 +8,25 @@ import { Section } from "./Section";
+ 
+ type Moderate = (write: ReturnType<typeof writes.approveSource>, note: string) => Promise<void>;
+ 
+-export function ModerationActions({
+-  source,
+-  onModerate,
+-  revision,
+-}: {
+-  revision?: string;
+-  source: Pick<SignalSource, "id" | "state">;
+-  onModerate: Moderate;
+-}) {
++export function ModerationActions(
++  props: {
++    revision?: string;
++    onModerate: Moderate;
++  } & (
++    | {
++        /** Name each button for its source (a table row's buttons). */
++        named: true;
++        source: Pick<SignalSource, "id" | "state" | "name">;
++      }
++    | {
++        /** The proposals list sits under the source's name, so its buttons need none. */
++        named?: false;
++        source: Pick<SignalSource, "id" | "state">;
++      }
++  ),
++) {
++  const { source, revision, onModerate } = props;
++  const named = props.named === true ? props.source.name : undefined;
+   const approve =
+     revision === undefined
+       ? writes.approveSource(source.id)
+@@ -30,6 +40,7 @@ export function ModerationActions({
+       <Button
+         color="secondary"
+         size="sm"
++        aria-label={named === undefined ? undefined : `Approve: ${named}`}
+         isDisabled={source.state === "Approved"}
+         onPress={() => void onModerate(approve, "Source approved.")}
+       >
+@@ -38,6 +49,7 @@ export function ModerationActions({
+       <Button
+         color="secondary"
+         size="sm"
++        aria-label={named === undefined ? undefined : `Pause: ${named}`}
+         isDisabled={source.state === "Paused"}
+         onPress={() => void onModerate(pause, "Source paused.")}
+       >
+diff --git a/web/src/pages/signal/settings/SourcesSection.tsx b/web/src/pages/signal/settings/SourcesSection.tsx
+index 7c96486c9..3fe226479 100644
+--- a/web/src/pages/signal/settings/SourcesSection.tsx
++++ b/web/src/pages/signal/settings/SourcesSection.tsx
+@@ -352,12 +352,13 @@ export function SourcesSection({
+                       <Table.Cell>
+                         <div className="flex flex-wrap gap-2">
+                           {canModerate ? (
+-                            <ModerationActions source={source} onModerate={moderateSource} />
++                            <ModerationActions named source={source} onModerate={moderateSource} />
+                           ) : null}
+                           {canImport && canImportSource(source) ? (
+                             <Button
+                               color="secondary"
+                               size="sm"
++                              aria-label={`Import feed: ${source.name}`}
+                               isDisabled={importingId !== null}
+                               isLoading={importingId === source.id}
+                               onPress={() => {
+diff --git a/web/src/pages/signal/settings/TopicsSection.tsx b/web/src/pages/signal/settings/TopicsSection.tsx
+index 934959aae..1b490c050 100644
+--- a/web/src/pages/signal/settings/TopicsSection.tsx
++++ b/web/src/pages/signal/settings/TopicsSection.tsx
+@@ -1,6 +1,6 @@
+ // Settings, Topics (mock settings frame 4): each topic a row with its name and "N stories this
+-// week", its keywords as tags and the kinds it takes as tags. A topic with no keywords takes every
+-// story of its kinds, and says so. New topic and Edit write: in the sample a writer sees them
++// week", its keywords as tags and the kinds it takes as tags. A topic needs at least one keyword
++// (signal design 5.4); one the service holds with none says so. New topic and Edit write: in the sample a writer sees them
+ // disabled with the reason in view; on a service each opens the topic's form (Edit can also delete
+ // the topic). A reader sees the topics and no write control (ruling 18).
+ import { useState } from "react";
+@@ -40,8 +40,10 @@ function fieldsFor(topic: SignalSettingsTopic | null): FormField[] {
+       key: "keywords",
+       kind: "text",
+       label: "Keywords",
+-      hint: "Separate keywords with commas. With none, the topic takes every story of its kinds.",
++      hint: "Separate keywords with commas. A topic needs at least one.",
+       value: topic?.keywords.join(", "),
++      missing: "Enter at least one keyword.",
++      list: true,
+     },
+     {
+       key: "kinds",
+diff --git a/web/src/pages/signal/shown.test.tsx b/web/src/pages/signal/shown.test.tsx
+index c00def3b6..e0adb77f3 100644
+--- a/web/src/pages/signal/shown.test.tsx
++++ b/web/src/pages/signal/shown.test.tsx
+@@ -103,7 +103,7 @@ describe("a view that says how many entries are drawn first", () => {
+     kind("News");
+     expect(headlines()).toEqual([BRIGHTWELL, CORVANE]);
+     expect(older()).toBeNull();
+-    kind("Regulators");
++    kind("Regulatory cases");
+     expect(headlines()).toEqual([TESSALY]);
+     expect(older()).toBeNull();
+     kind("All");
+@@ -113,7 +113,7 @@ describe("a view that says how many entries are drawn first", () => {
+ 
+   it("counts an older entry of the chosen kind as waiting", () => {
+     show("/signal/main/feed/for-you", ranked(4, ["lenmark", "karsten"]));
+-    kind("Ratings");
++    kind("Rating actions");
+     expect(headlines()).toEqual([HALVORSEN]);
+     expect(older()).toBeNull();
+     kind("News");
+@@ -164,7 +164,7 @@ describe("a view that says nothing of it", () => {
+   it("draws its whole order and keeps Show older for the older entries, whatever the filter", () => {
+     show("/signal/main/feed/for-you");
+     expect(headlines()).toEqual([CORVANE, TESSALY, HALVORSEN, BRIGHTWELL]);
+-    kind("Ratings");
++    kind("Rating actions");
+     expect(headlines()).toEqual([HALVORSEN]);
+     // As before: the button stands for the older entries, of any kind.
+     expect(older()).not.toBeNull();
+diff --git a/web/src/pages/signal/signal-colour.test.tsx b/web/src/pages/signal/signal-colour.test.tsx
+index 191d78f11..e2bda6c43 100644
+--- a/web/src/pages/signal/signal-colour.test.tsx
++++ b/web/src/pages/signal/signal-colour.test.tsx
+@@ -101,9 +101,9 @@ describe("the key above a list", () => {
+     expect(group).not.toBeNull();
+     expect(screen.getAllByRole("group", { name: "Key" })).toHaveLength(1);
+     expect(swatches(group as HTMLElement)).toEqual([
+-      ["Regulators", "fill-category-3"],
++      ["Regulatory cases", "fill-category-3"],
+       ["News", "fill-category-4"],
+-      ["Ratings", "fill-category-5"],
++      ["Rating actions", "fill-category-5"],
+     ]);
+     const tile = screen.getAllByRole("article")[0]?.parentElement;
+     expect(tile?.contains(group)).toBe(false);
+@@ -145,9 +145,9 @@ describe("the key above a list", () => {
+   it("draws the group's key from the stories its threads carry", () => {
+     show("/signal/main/group/leveraged-credit");
+     expect(swatches(key() as HTMLElement)).toEqual([
+-      ["Regulators", "fill-category-3"],
++      ["Regulatory cases", "fill-category-3"],
+       ["News", "fill-category-4"],
+-      ["Ratings", "fill-category-5"],
++      ["Rating actions", "fill-category-5"],
+     ]);
+   });
+ 
+diff --git a/web/src/pages/signal/tab-panels.test.tsx b/web/src/pages/signal/tab-panels.test.tsx
+index eaaceb06d..9e78367c1 100644
+--- a/web/src/pages/signal/tab-panels.test.tsx
++++ b/web/src/pages/signal/tab-panels.test.tsx
+@@ -25,11 +25,11 @@ describe("the feed's kind tabs have a panel", () => {
+     expect(panel.getAllByRole("article").length).toBeGreaterThan(0);
+   });
+ 
+-  it("follows the selection: the Regulators panel holds only regulator stories, and is the one named", () => {
++  it("follows the selection: the Regulatory cases panel holds only regulator stories, and is the one named", () => {
+     show("/signal/main/feed/for-you");
+-    fireEvent.click(screen.getByRole("tab", { name: "Regulators" }));
++    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
+     const tab = selected();
+-    expect(tab).toHaveTextContent("Regulators");
++    expect(tab).toHaveTextContent("Regulatory cases");
+     const panel = within(panelOf(tab));
+     expect(panel.getByRole("heading", { level: 2, name: /Tessaly Telecom/ })).toBeInTheDocument();
+     expect(panel.queryByRole("heading", { level: 2, name: /Corvane/ })).toBeNull();
+diff --git a/web/src/pages/signal/topics-digests.test.tsx b/web/src/pages/signal/topics-digests.test.tsx
+index 61dbe49fa..441cb8f23 100644
+--- a/web/src/pages/signal/topics-digests.test.tsx
++++ b/web/src/pages/signal/topics-digests.test.tsx
+@@ -72,9 +72,9 @@ describe("Topics (frame 4)", () => {
+ });
+ 
+ describe("Digests (frame 5)", () => {
+-  it("draws the form as the frame does: the digest's name as the heading, then its fields", () => {
++  it("draws the form as the frame does: the heading is Digests, then its fields", () => {
+     show("/signal/main/settings/digests");
+-    expect(page().getByRole("heading", { level: 2, name: "Weekly brief" })).toBeTruthy();
++    expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
+     expect(
+       page().getByText(
+         "A digest is written by a model from the stories it covers, on its schedule.",
+@@ -84,7 +84,9 @@ describe("Digests (frame 5)", () => {
+     expect(page().getByRole("button", { name: /Covers/ }).textContent).toContain(
+       "Group: Leveraged credit",
+     );
+-    expect(page().getByText("A group's topics, or a single topic.")).toBeTruthy();
++    expect(
++      page().getByText("All stories, a group's topics, a single topic, or an issuer."),
++    ).toBeTruthy();
+     expect(page().getByRole("button", { name: /Schedule/ }).textContent).toContain(
+       "Weekly, Friday 07:00",
+     );
+@@ -120,8 +122,8 @@ describe("Digests (frame 5)", () => {
+     expect(page().getByRole("button", { name: /Schedule/ }).textContent).toContain("Daily, 07:00");
+     expect(page().getByRole("button", { name: /Length/ }).textContent).toContain("Up to 8 points");
+     expect(page().getByRole("button", { name: /Covers/ }).textContent).toContain("Topic: Shipping");
+-    // The heading is the delivered name: editing the field does not rename the saved digest.
+-    expect(page().getByRole("heading", { level: 2, name: "Weekly brief" })).toBeTruthy();
++    // The heading stays "Digests" while the name field is edited.
++    expect(page().getByRole("heading", { level: 2, name: "Digests" })).toBeTruthy();
+   }, 20000);
+ 
+   it("draws Run once now and Save digest disabled, each tied to its reason in view", () => {

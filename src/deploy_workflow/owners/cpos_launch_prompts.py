@@ -5,15 +5,16 @@ launcher re-exports every name.
 
 import functools
 from collections.abc import Sequence
-from typing import get_args
+from typing import cast, get_args
 
 from deploy_vii.business_context import Category
 from deploy_workflow import confidence
 from deploy_workflow import cp2_scorecard as scorecard
+from deploy_workflow.context import RunContext
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.handoff_delivery import MarkdownRoute
 from deploy_workflow.method_specs import METHOD_MARK
-from deploy_workflow.owners import cp2g, cpos_forecast
+from deploy_workflow.owners import cp2g, cpos_forecast, pins
 from deploy_workflow.owners import cpos_cp1_check as cp1_check
 from deploy_workflow.owners.cpos_cp1_statements import STATEMENTS, StatementSpec
 from deploy_workflow.owners.cpos_launch_tables import (
@@ -164,8 +165,8 @@ _VOICE_HEAD = (
     "ratios, percentages, and decimal durations (`6.0x` "
     "from `6.02x`, `16.3%` from `16.29%`, `3.8 years` from `3.75 years`), while full exact "
     "figures stay in tables and `## Calculations` (never round a non-zero figure to zero).\n"
-    "- In `## Calculations`, write one clean numeric expression per row (for example `Formula` "
-    "`3,085 + 894`, `Result` `3,979`) so CP-OS can check arithmetic mechanically.\n"
+    "- In `## Calculations`, one expression per row: numbers, `+ - × /`, grouping brackets, "
+    "negatives as `-894`, no word operators, one `=` at most (`Formula` `3,085 + 894`).\n"
     "- Single cutoff disclosure: `CP-0` (`Intake & scope` / Source readiness) owns the single "
     "run-level retrospective / as-of-date cutoff note; later modules do not repeat the run-level "
     "cutoff caveat unless a specific filing gap changes that module's own conclusion.\n"
@@ -310,6 +311,42 @@ STRESS_BLOCK = (
     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
 )
+# CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
+# compares T2DS.1 with the pins only where the instructions carry this marker.
+CP2A_SCENARIOS_PIN = "CP-2A pinned scenarios contract v1"
+
+
+def cp2a_pinned_block(context: RunContext) -> str:
+    """The analyst's pinned scenarios as CP-2A is told them; empty when none are pinned."""
+    piece = context.assumptions.cp2a
+    form = pins.form_from_context("CP-2A", context)
+    if piece is None or form is None:
+        return ""
+    rows = cast("list[dict[str, str]]", form["scenarios"])
+    listed = "".join(
+        f"- scenario {number}: EBITDA decline `{row['ebitda_decline']}` "
+        f"({typed.ebitda_decline_pct}%), cash-interest rate increase "
+        f"`{row['interest_increase']}` ({typed.interest_increase_pct}%)\n"
+        for number, (row, typed) in enumerate(zip(rows, piece.scenarios, strict=True), 1)
+    )
+    return (
+        f"{CP2A_SCENARIOS_PIN}. The analyst pinned the stress scenarios in the run settings "
+        "(assumptions.cp2a). This governs over any text above or in the method sections that "
+        "leaves the scenarios or shock sizes to you; the base period and the watch levels stay "
+        "yours. Run exactly these scenarios, in this order, and no other besides the unstressed "
+        f"control:\n{listed}"
+        "They are the analyst's user-supplied assumptions: label them so, not as your own "
+        "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
+        "`T2DS.1 Scenarios`, with `<!-- table-id: T2DS.1 -->` on its own line between that "
+        "heading and the table, and exactly these columns, in this order: "
+        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
+        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
+        "scenario in the order above (the control row, both shocks 0, may come first), each "
+        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
+        "these is rejected.\n\n"
+    )
+
+
 # CP-0 only. The skill's preparation phase assumes a runtime that lists and hashes the sources
 # itself; here the launcher did, before the call. The two rules after it are the later Deploy V
 # corrections in the caos-databricks copy of the skill (D31 V4, G1-18); the skill sent is older.
@@ -419,7 +456,7 @@ FORECAST_BLOCK = (
     "Put separately stated forecast figures in `forecast_lines` with their own basis. "
     "`currency` is the three-letter code of the currency CP-1's statement tables are printed in "
     "(`USD`, `GBP`, `EUR`), and `scale` is `1` for millions and `1000` for thousands. Use that "
-    "currency and unit for every amount in the block. Python publishes its own calculations "
+    "currency and unit for every amount in the block. Python publishes its calculations "
     "in millions. Do not convert a CP-1 amount yourself. "
     + UNIT_RULE
     + '`base` holds exactly these ten operands, each `{"amount": "<decimal>", '
@@ -487,7 +524,7 @@ FORECAST_BLOCK = (
     "only the drivers that differ from base, in the same driver form (every other driver is "
     "inherited from base), or null when you set no such case. "
     "`facilities` is optional: state it when CP-1 prints the debt facilities' balances and rate "
-    "terms, otherwise write null. Each row is "
+    "terms, otherwise null. Each row is "
     '`{"name", "balance", "fixed_rate_pct", "spread_pct", "floor_pct", "reference_rate", '
     '"annual_amortisation", "maturity"}`. `balance` is in the block\'s unit and `fixed_rate_pct`, '
     "`spread_pct` and `floor_pct` are percents, each copied exactly as CP-1 prints it; CP-1 must "
@@ -513,13 +550,13 @@ FORECAST_BLOCK = (
     "`years` is three consecutive fiscal years, each "
     '`{"year": <int>, "start": "YYYY-MM-DD", "end": "YYYY-MM-DD"}`. '
     "`scope_limits` is a list of text limits. Set `schema_version` to "
-    f"`{cpos_forecast.SCHEMA_VERSION}`.\n\n"
+    f"`{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON object.\n\n"
     # Live run tdg-forecast-001 (2026-11-10): with no command qualifier the method's entry protocol
     # found no forecast horizon and blocked, and it named the helper scripts as a second gate.
     "Entry values: this run's command is `Run CP-2G [forecast horizon: the three fiscal years "
     "after the base period] [base period: the current period the context names] "
-    "[cases: base/upside/downside]`. CP-OS has locked these: do not ask for them and do not block "
-    "the forecast for them. The horizon is the block's `years`. The method's helper scripts "
+    "[cases: base/upside/downside]`. CP-OS has locked these: do not ask for them or block "
+    "the forecast on them. The horizon is the block's `years`. The method's helper scripts "
     "(`prepare_invocation.py`, `validate_handoff.py`, the scoring script) cannot be run in this "
     "transport: do each check yourself, with `calculate`, and do not mention the scripts in the "
     "handoff. That, and the lack of an acceptance receipt for a handoff "
@@ -669,7 +706,7 @@ LAYER1_FORECAST_BLOCK = (
     "write the positive magnitude whatever sign the cell shows; for working capital write the "
     "cell's value with its sign reversed (a cell printing (45), an investment, is 45; a cell "
     "printing 45 or +45, a release, is -45). Print your tables as "
-    "you normally would; add nothing for this block. A figure in prose, a basis line or the "
+    "usual; add nothing for this block. A figure in prose, a basis line or the "
     "sources is not a cell. An amount your tables print only in the other unit is stated as "
     "missing, with the reason. Where your tables print the amount under more than one column, "
     "name a column headed by a reporting period. Name every flow (revenue, EBITDA, interest, "
@@ -681,7 +718,7 @@ LAYER1_FORECAST_BLOCK = (
     "quarter-end column "
     "(`Q3 2025`, `H1 2025` or `9M 2025`). The Forecast page shows history only for a line "
     "named under a period header. "
-    "`base_drivers` is a run-rate base case and nothing more "
+    "`base_drivers` is a run-rate base case "
     "(revenue_growth, ebitda_margin, capex_pct_revenue, tax_wc_pct_revenue, interest_rate, "
     "dividends, debt_repayment; each with `values` for the three forecast years, `category`, "
     "`rationale` and `limitation`). Anchor every driver to a figure you state: carry the latest "
@@ -698,11 +735,11 @@ LAYER1_FORECAST_BLOCK = (
     + DRIVER_NULL_RULE
     + " "
     "Set `downside_shock`, `upside_drivers` and "
-    "`downside_drivers` to null: there are no cases and no shock in this forecast. `years` is "
+    "`downside_drivers` to null: there are no cases or shock in this forecast. `years` is "
     'three consecutive fiscal years after the base period, each `{"year": <int>, "start": '
     '"YYYY-MM-DD", "end": "YYYY-MM-DD"}`. `scope_limits` is a list of text limits. Set '
-    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. This block does not change your "
-    "findings or any table.\n\n"
+    f"`schema_version` to `{cpos_forecast.SCHEMA_VERSION}`. Write each key once per JSON "
+    "object. This block changes no finding or table.\n\n"
 )
 
 
@@ -714,8 +751,11 @@ CP8_BLOCK = (
     "registers exactly as the method says. CP-OS checks every issuer row that holds a figure "
     "against the pack measure it names, every difference you print against the pack's, every "
     "module and every limitation ref of the pack for exactly one row, and the fixed Status and "
-    "Cause lists, and sends the handoff back if one fails. The earlier run's handoffs and the "
-    "pack are evidence for this module alone.\n"
+    "Cause lists, and sends the handoff back if one fails. A difference stated without a "
+    "direction word keeps the pack's sign: a negative one a leading minus (`-30 US$m` or "
+    "`-30 EURm`, `-0.60x`), a positive one none; after a direction word (rose, fell, "
+    "increased, declined) it carries no sign. The earlier run's "
+    "handoffs and the pack are evidence for this module alone.\n"
     "For this module the Basis item forms above are replaced by these three: `<plain module "
     "name> (<code>)` for a handoff of this run, `<plain module name> (<code>), earlier run` for "
     "a handoff of the earlier run, and `Run comparison` for the comparison pack, with no page "

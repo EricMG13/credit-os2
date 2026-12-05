@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { useId, useState, type ReactNode } from "react";
 import { cx } from "@/utils/cx";
 import { Figure, Well } from "../../overview/Tile";
@@ -328,7 +329,7 @@ function Strip({ view }: { view: NetDebtView }) {
           >
             {list.map((mark) => (
               <li key={mark.label} className="flex items-baseline gap-1.5">
-                <span className="text-caption text-text-secondary">{mark.label}</span>
+                <span className="text-caption text-text-secondary">{periodLabel(mark.label)}</span>
                 <Figure>{mark.text}</Figure>
               </li>
             ))}
@@ -473,7 +474,7 @@ function Liquidity({ view }: { view: NetDebtView }) {
               data-liquidity={line.label}
               className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-text-secondary"
             >
-              <span className="w-16 flex-none text-text-primary">{line.label}</span>
+              <span className="w-16 flex-none text-text-primary">{periodLabel(line.label)}</span>
               {line.total && <Value value={line.total} strong />}
               <Parts line={line} />
             </li>
@@ -491,8 +492,15 @@ function legendOf(view: NetDebtView, proForma: readonly ProForma[]) {
   const earlier = labels.filter((label) => label !== latest);
   const gap = view.periods.some((p) => [p.net, p.cash, p.gross].some((c) => c.kind !== "number"));
   return [
-    ...(earlier.length ? [{ tone: "prior" as const, text: `${earlier.join(", ")} net debt` }] : []),
-    ...(latest ? [{ tone: "primary" as const, text: `${latest} net debt` }] : []),
+    ...(earlier.length
+      ? [
+          {
+            tone: "prior" as const,
+            text: `${earlier.map((label) => periodLabel(label)).join(", ")} net debt`,
+          },
+        ]
+      : []),
+    ...(latest ? [{ tone: "primary" as const, text: `${periodLabel(latest)} net debt` }] : []),
     { tone: "undated" as const, text: "Cash, to gross debt" },
     ...(proForma.length
       ? [{ kind: "bar" as const, tone: "category-3" as const, text: "Pro forma net debt" }]
@@ -517,7 +525,7 @@ export function NetDebtTile({ lead }: { lead: LeadProps }) {
       props={lead}
       span={5}
       label={LABEL}
-      kicker={`Net debt, ${view.unit} · ${view.periods.map((p) => p.label).join(view.ordered ? " → " : ", ")}`}
+      kicker={`Net debt, ${view.unit} · ${view.periods.map((p) => periodLabel(p.label)).join(view.ordered ? " → " : ", ")}`}
       title={LABEL}
       line={view.tableLine}
       source="net debt"

@@ -52,7 +52,7 @@ _DOCUMENT_NOUN = (
 )
 _NAMED_DOCUMENT = re.compile(
     r"\b(?:defined|set\s+forth|specified"
-    r"|(?:meanings?\s+(?:given|assigned)|ascribed)(?:\s+to\s+\w+(?:\s+\w+)?)?)\s+in\s+"
+    r"|(?:meanings?\s+(?:given|assigned)|ascribed)(?:\s+(?:to\s+\w+(?:\s+\w+)?|thereto))?)\s+in\s+"
     r"(?:(?:section|clause|article|schedule|paragraph)\s+[\w.()]+\s+of\s+)?"
     r"(?:the\s+|that\s+certain\s+)?"
     r"((?!the\b)(?:(?!(?:this|such|that|these|its|each|any)\b|the\s+" + _DOCUMENT_NOUN + r")"

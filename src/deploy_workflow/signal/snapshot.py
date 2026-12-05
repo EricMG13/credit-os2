@@ -227,7 +227,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         settings["groups"] = parts.settings_groups
         settings["rules"] = []  # per group now: settings.groups[].rules
         settings["notifications"] = group_view.notifications(db, user)
-        snapshot = {
+        snapshot: Json = {
             "viewer": _viewer(user),
             "channels": channels,
             "feed": feed,
@@ -238,6 +238,9 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         }
         key = held.rank.key if held.rank is not None else _unranked
         digestview.place(db, drawn, snapshot, (SHOWN + OLDER, 0), key)  # For you: all in latest
+        if user is not None and not notif.switches(db, user.name)["digest"][0]:
+            for entry in snapshot["channels"]["digests"]:
+                entry["unread"] = False  # "A digest of mine is ready": In Signal off, no rail mark
     built: Json = {"scenes": [{"id": "main", "snapshot": snapshot}]}
     if callable(at):
         built["asOf"] = store._utc_text(now)
@@ -431,7 +434,7 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
     """`threaded` holds the story's sharedBy, commentCount and threadRef (group_view); what the AI
     pass wrote for it is delivered only while the pass is on, and never on a filing or a market
     post."""
-    others = feedview.other_sources(cards.db, card.id, cards.read.reading)
+    others = cards.others.get(card.id, ())
     also: Json | None = None
     if others:
         also = {
@@ -501,6 +504,7 @@ class _Cards:
         self.read, self.ai_on = _Read(db, user, now, fmt), ai_on
         self.db, self.user, self.now = db, user, now
         self.found: dict[int, feedview.Card] = {}
+        self.others: dict[int, tuple[tuple[int, str], ...]] = {}
         self.ai: dict[int, ai_view.StoryAi] = {}
         self.issuers: dict[int, list[tuple[int, str]]] = {}
         self.issuer_check = False
@@ -514,6 +518,7 @@ class _Cards:
         if not missing or self.user is None:
             return
         self.found.update(feedview.cards(self.db, self.user.name, missing))
+        self.others.update(feedview.other_sources_many(self.db, missing, self.read.reading))
         if self.ai_on:
             self.ai.update(ai_view.load(self.db, missing))
         if self.read.fmt == 2:

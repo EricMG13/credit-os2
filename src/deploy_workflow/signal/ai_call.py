@@ -148,7 +148,7 @@ def charge(reply: AdapterReply, config_id: str) -> Decimal | None:
 def _outcome(reply: AdapterReply) -> str:
     if reply.kind == "ok":
         return "ok"
-    return f"{reply.kind}: {reply.error_class or 'no class'}"[:80]
+    return f"{reply.kind}: {reply.error_class or 'no class'}"[: ai_ledger.OUTCOME_MAX]
 
 
 def _release(model: Model, digest: str) -> None:
@@ -317,7 +317,7 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
         log.warning("Signal %s call %s raised %s", purpose, call_id, type(error).__name__)
         if not there:
             guard.homes.append(home)  # it may have been sent: the home is this call's
-        _settle(db, call_id, guard, f"raised: {type(error).__name__}"[:80])
+        _settle(db, call_id, guard, f"raised: {type(error).__name__}"[: ai_ledger.OUTCOME_MAX])
         return Answer(None, "raised", call_id)
     if _caused(there, reply, home):
         guard.homes.append(home)

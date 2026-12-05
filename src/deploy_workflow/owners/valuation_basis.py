@@ -5,7 +5,6 @@ Pure arithmetic, no I/O. Every operation runs in CP-1C's 38-digit half-even cont
 returns zero (or any other amount) in place of a value that cannot be calculated.
 """
 
-import calendar
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -13,6 +12,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from deploy_workflow.context import IssuerMarket, UserMultiple
 from deploy_workflow.owners import cp1c
+from deploy_workflow.owners.period_basis import add_months
 
 CTX = cp1c.CTX
 MIN_ADMITTED = cp1c.MIN_INCLUDED_PEERS
@@ -86,11 +86,7 @@ class Selection:
 
 def window_start(as_of: date, months: int) -> date:
     """as_of counted back by calendar months, same day, clamped to the month end."""
-    index = as_of.year * 12 + (as_of.month - 1) - months
-    year, month = divmod(index, 12)
-    month += 1
-    day = min(as_of.day, calendar.monthrange(year, month)[1])
-    return date(year, month, day)
+    return add_months(as_of, -months)
 
 
 def _value_refusal(record: AdmittedRecord) -> str | None:
@@ -176,7 +172,10 @@ def _shown_two_dp(value: Decimal) -> str:
 
 
 def _limit_reason(shown: str, edge: str, limit: Decimal) -> str:
-    return f"the selected multiple {shown} is {edge} the {limit} limit of the CP-4C field; no multiple is selected"
+    return (
+        f"the selected multiple {shown} is {edge} the {limit} limit of the CP-4C field; "
+        "no multiple is selected"
+    )
 
 
 def _gap(
@@ -222,24 +221,30 @@ def _thin(label: str, s: SetStats) -> str:
 
 
 def _median_selection(
-    requested: str, basis: str, s: SetStats, noun: str, months: int, ebitda: Decimal | None
+    basis: str, s: SetStats, noun: str, months: int, ebitda: Decimal | None
 ) -> Selection:
     if s.median is None:
         return _gap(
-            requested,
+            basis,
             None,
             f"requested {basis}, {s.n_admitted} admitted of {MIN_ADMITTED} required; no fallback",
         )
     reason = f"{basis}: median of {s.n_admitted} admitted {noun} ({months}-month window)"
-    return _chosen(requested, basis, s.median, reason, ebitda)
+    return _chosen(basis, basis, s.median, reason, ebitda)
 
 
 def _auto(pub: SetStats, prec: SetStats, ebitda: Decimal | None) -> Selection:
     if pub.median is not None:
-        reason = f"auto: public comps, {pub.n_admitted} admitted of {MIN_ADMITTED} required ({PEER_MONTHS}-month window)"
+        reason = (
+            f"auto: public comps, {pub.n_admitted} admitted of {MIN_ADMITTED} required "
+            f"({PEER_MONTHS}-month window)"
+        )
         return _chosen(AUTO, PUBLIC, pub.median, reason, ebitda)
     if prec.median is not None:
-        reason = f"auto: precedents, {prec.n_admitted} admitted of {MIN_ADMITTED} required ({PRECEDENT_MONTHS}-month window)"
+        reason = (
+            f"auto: precedents, {prec.n_admitted} admitted of {MIN_ADMITTED} required "
+            f"({PRECEDENT_MONTHS}-month window)"
+        )
         return _chosen(AUTO, PRECEDENTS, prec.median, reason, ebitda)
     reason = (
         f"auto: {_thin('public comps', pub)} ({PEER_MONTHS}-month window); "
@@ -271,7 +276,10 @@ def _issuer_ev(market: IssuerMarket) -> tuple[Decimal, str]:
     ev = CTX.add(Decimal(market.market_cap_m), Decimal(market.net_debt_m))
     return (
         ev,
-        f"enterprise value {_one_dp(ev)} (market cap {market.market_cap_m} plus net debt {market.net_debt_m}",
+        (
+            f"enterprise value {_one_dp(ev)} (market cap {market.market_cap_m} "
+            f"plus net debt {market.net_debt_m}"
+        ),
     )
 
 
@@ -305,7 +313,7 @@ def _user(user: UserMultiple | None, ebitda: Decimal | None) -> Selection:
     return _chosen(USER, USER, value, reason, ebitda, user.basis)
 
 
-def select_basis(
+def select_basis(  # noqa: PLR0913 -- public signature; cp1c calls it
     requested: str,
     public: Sequence[Admission],
     precedents: Sequence[Admission],
@@ -317,11 +325,9 @@ def select_basis(
     if requested == AUTO:
         return _auto(pub, prec, issuer_ebitda)
     if requested == PUBLIC:
-        return _median_selection(requested, PUBLIC, pub, "public comps", PEER_MONTHS, issuer_ebitda)
+        return _median_selection(PUBLIC, pub, "public comps", PEER_MONTHS, issuer_ebitda)
     if requested == PRECEDENTS:
-        return _median_selection(
-            requested, PRECEDENTS, prec, "precedents", PRECEDENT_MONTHS, issuer_ebitda
-        )
+        return _median_selection(PRECEDENTS, prec, "precedents", PRECEDENT_MONTHS, issuer_ebitda)
     if requested == BLEND:
         return _blend(pub, prec, issuer_ebitda)
     if requested == ISSUER:

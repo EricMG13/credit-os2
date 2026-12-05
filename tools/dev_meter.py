@@ -27,7 +27,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 from wsgiref.simple_server import WSGIRequestHandler, make_server
 
-from tools.dev_ledger import event
+from tools.dev_ledger import charged_by_owner, event
 
 
 @dataclass(frozen=True)
@@ -173,6 +173,25 @@ def settle_request(
     ``actual`` for an already-settled request) cannot alter the original settlement and
     raises ``ValueError``. ``actual`` may be unknown; use :func:`release_hold` for that.
     """
+    return _settle_request(db, (run, attempt, request_id), actual, after_charge=False)
+
+
+def settle_request_after_charge(
+    db: sqlite3.Connection, run: str, attempt: str, request_id: str, actual: int
+) -> int:
+    """:func:`settle_request` for the gateway's completion of a request the owner may have
+    charged while it was in flight.
+
+    A row already booked by ``charge-held`` at or above ``actual`` stays as booked and
+    nothing is released (returns 0); any other conflict still raises ``ValueError``.
+    """
+    return _settle_request(db, (run, attempt, request_id), actual, after_charge=True)
+
+
+def _settle_request(
+    db: sqlite3.Connection, key: tuple[str, str, str], actual: int, *, after_charge: bool
+) -> int:
+    run, attempt, request_id = key
     if actual < 0:
         raise ValueError("actual cost must be non-negative")
     db.execute("BEGIN IMMEDIATE")
@@ -190,7 +209,14 @@ def settle_request(
             raise ValueError("actual cost exceeds the reserved maximum")
         if row["actual"] is not None:
             if row["actual"] != actual:
-                raise ValueError("conflicting settlement for a settled request")
+                if not (
+                    after_charge
+                    and actual <= int(row["actual"])
+                    and charged_by_owner(db, run, attempt, request_id)
+                ):
+                    raise ValueError("conflicting settlement for a settled request")
+                db.rollback()
+                return 0
             db.rollback()
             return int(row["max_cost"]) - int(row["actual"])
         db.execute(

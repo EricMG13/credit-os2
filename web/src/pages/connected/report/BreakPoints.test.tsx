@@ -27,6 +27,21 @@ function entry(heading: string, headers: string[], rows: string[][]): OutputEntr
 const tile = () => screen.getByRole("region", { name: "EBITDA break points" });
 const items = (node: HTMLElement) => [...node.querySelectorAll("li")];
 
+it.each([
+  // [decline header, cell as written, what the ladder reads, its share of EBITDA]
+  ["EBITDA decline, %", "12.5", "12.5%", "0.125"],
+  ["EBITDA decline, %", "0", "0%", "0"],
+  ["EBITDA decline, %", "18.44%", "18.44%", "0.1844"],
+  ["EBITDA decline", "0.8", "80%", "0.8"],
+])("reads a cell under %s written %s as %s", (header, cell, shown, decline) => {
+  const data = breakPointView(entry("Break points", ["Condition", header], [["Cover", cell]]));
+  if (!data) throw new Error("break points were rejected");
+  render(<BreakPoints data={data} href={() => "#evidence"} />);
+  const chart = within(tile()).getByRole("img");
+  expect(chart.getAttribute("aria-label")).toContain(`Cover ${shown}.`);
+  expect(chart.querySelector("[data-decline]")?.getAttribute("data-decline")).toBe(decline);
+});
+
 it("J3-016 gives the break-point decline one percentage form", () => {
   const data = breakPointView(
     entry(

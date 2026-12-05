@@ -105,7 +105,12 @@ from deploy_vii.cp5_integrity import IntegritySubmission, submit_cp5_step
 from deploy_vii.cp6_committee import CommitteeSubmission, submit_cp6_step
 from deploy_vii.downstream_readiness import DownstreamInputs, DownstreamReview
 from deploy_vii.execution import Attempt, Execution, StepSubmission, StepValidation, clipped
-from deploy_vii.financial_contracts import FacilityObservation, FinancialBook, FinancialReview
+from deploy_vii.financial_contracts import (
+    FacilityObservation,
+    FinancialBook,
+    FinancialReview,
+    validate_json_exact,
+)
 from deploy_vii.live.schema import (
     Marked,
     exact_json,
@@ -538,7 +543,7 @@ def _parsed_hash(model: type[Contract], value: object) -> str | None:
     if not isinstance(value, dict):
         return None
     try:
-        return model.model_validate_json(exact_json(value)).content_hash()
+        return validate_json_exact(model, exact_json(value)).content_hash()
     except ValidationError:
         return None
 
@@ -895,8 +900,8 @@ class _Resolver:
         statement lines); None when it does not parse."""
         if id(book) not in self.books:
             try:
-                parsed = FinancialBook.model_validate_json(
-                    exact_json({**book, "audit_basis_explanations": []})
+                parsed = validate_json_exact(
+                    FinancialBook, exact_json({**book, "audit_basis_explanations": []})
                 )
             except ValidationError:
                 self.books[id(book)] = None
@@ -1319,7 +1324,7 @@ def _checked(kind: str, payload: str) -> _Checked:
     document = json_object(normalised)
     issues: list[str] = []
     try:
-        model.model_validate_json(normalised)
+        validate_json_exact(model, normalised)
     except ValidationError as error:
         unset = (
             {

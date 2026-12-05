@@ -982,26 +982,15 @@ it("lists a model-level limit that starts with a word and a colon which is no ro
   expect(document.body.textContent).not.toContain(ledger);
 });
 
-it("keeps a missing case empty across the assumptions and model, then restores the published cases", () => {
+it("leaves the selected case and tiles unchanged when a missing case's chip is pressed, then restores all cases", () => {
   const { view } = fixture();
   render(<Forecast view={view} run={run} />);
   expect(screen.queryByRole("group", { name: "Assumption cases" })).toBeNull();
-  fireEvent.click(caseButton("Upside: not in this run"));
-  // G-10: the reason is in the chip name (clicked above); no separate "Hatched:" note.
-  expect(screen.queryByText(/^Hatched/)).toBeNull();
-  expect(
-    within(screen.getByRole("region", { name: "Forecast grid" })).getByText(
-      "Upside · not in this run",
-    ),
-  ).toBeVisible();
-  for (const name of ["Assumptions by case", "Forecast grid"]) {
-    const tile = within(screen.getByRole("region", { name }));
-    expect(tile.getByText("Value not available")).toBeInTheDocument();
-    expect(
-      tile.queryByRole("table", { name: /^(Forecast assumptions by year|Forecast grid)$/u }),
-    ).toBeNull();
-  }
-  expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
+  const before = document.body.innerHTML;
+  const absent = caseButton("Upside: not in this run");
+  expect(absent).toHaveAttribute("aria-disabled", "true"); // E-RP-05
+  fireEvent.click(absent);
+  expect(document.body.innerHTML).toBe(before);
   fireEvent.click(caseButton("All"));
   const grid = within(screen.getByRole("table", { name: "Forecast grid" }));
   for (const name of ["Forecast · Base case", "Forecast · Downside shock"]) {

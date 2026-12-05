@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
-import { setUpConnectedPage, standingApart } from "./connectedTesting";
+import { setUpConnectedPage, SNAPSHOT_CONTEXT, standingApart } from "./connectedTesting";
 import { chooseControl } from "./testControls";
 
 // The browser checks a step's controls when it is sent. In place of its bubbles the page says what
@@ -13,11 +13,7 @@ const file = new File(["sample input"], "filing.txt", { type: "text/plain" });
 
 function stubFetch() {
   const entries: Record<string, unknown> = {
-    "/connected/context": {
-      run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
-      identity: { issuer_name: "", issuer_id: "" },
-      submission_caps_usd: { credit_snapshot: "30" },
-    },
+    "/connected/context": SNAPSHOT_CONTEXT,
     "/api/submissions": { id: "sub-1" },
     "/api/submissions/sub-1/files?name=filing.txt": { name: file.name },
     "/api/submissions/sub-1/reading": {
@@ -141,7 +137,9 @@ describe("a control the browser finds invalid", () => {
     });
     expect(cutoff.closest("details")).toHaveAttribute("open");
     expect(turns.closest("details")).not.toHaveAttribute("open");
-    expect(cutoff).toHaveAccessibleDescription(/Enter a date on or before 2026-10-31\./);
+    expect(cutoff).toHaveAccessibleDescription(
+      /Research cutoff must be on or before the as-of date \(2026-10-31\)\./,
+    );
     expect(turns).toHaveAttribute("aria-invalid", "true");
     expect(turns).toHaveAccessibleDescription("Enter a whole number from 1 to 64.");
     // A double click's second click, landing on the opened section's heading, leaves it open.

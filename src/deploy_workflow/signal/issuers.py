@@ -58,6 +58,7 @@ from deploy_workflow.signal.store import (
 MAX_ISSUERS = 100
 MAX_ALIASES = 8
 MAX_NAME = 80
+_NO_JOINERS = {0x200C: None, 0x200D: None}  # ZWNJ, ZWJ: as signal/identity.py keeps them
 MAX_ALIAS = 60
 MAX_LIBRARY_KEY = 120
 FILING_PROPOSALS = MAX_ISSUERS  # filing sources waiting for the owner at once, service-wide
@@ -266,12 +267,12 @@ def _link_source(db: sqlite3.Connection, name: str, cik: str, by: str) -> int:
     return int(held[0]["id"])
 
 
-def _let_go(db: sqlite3.Connection, source_id: int | None) -> None:
+def _let_go(db: sqlite3.Connection, source_id: int | None) -> str | None:
     """A filing source no issuer links any more: deleted when the owner never let it be fetched
     (still proposed, with no check, story or folded copy), else paused (its stories stay). The
-    caller has unlinked it already."""
+    caller has unlinked it already. Says which: "deleted", "paused", or None for no source."""
     if source_id is None:
-        return
+        return None
     never = db.execute(
         "SELECT 1 FROM sources WHERE id=? AND state='proposed'"
         " AND NOT EXISTS(SELECT 1 FROM source_checks WHERE source_id=sources.id)"
@@ -281,9 +282,11 @@ def _let_go(db: sqlite3.Connection, source_id: int | None) -> None:
     ).fetchone()
     if never is None:
         db.execute("UPDATE sources SET state='paused' WHERE id=?", (source_id,))
-        return
+        return "paused"
+    retire_id(db, "sources", source_id)  # a number the owner was told to approve is not reused
     db.execute("DELETE FROM source_logos WHERE source_id=?", (source_id,))  # its icon, if any
     db.execute("DELETE FROM sources WHERE id=?", (source_id,))
+    return "deleted"
 
 
 def _query(phrases: Sequence[str]) -> str:
@@ -311,11 +314,23 @@ def _rematch(db: sqlite3.Connection, issuer: Issuer) -> None:
         )
 
 
+def _writer_name(raw: str) -> str:
+    """The writer's display name as ``identity.clean_name`` keeps it: ZWNJ/ZWJ stay in the name,
+    but they alone are not a name and every other format or control character is refused."""
+    what = "who adds the issuer"
+    name = raw.strip()
+    plain = name.translate(_NO_JOINERS)
+    if len(name) > MAX_NAME or (name and not plain.strip()):  # the bound counts joiners too
+        raise StoreError(f"{what} is at most {MAX_NAME} characters of plain text")
+    plain_text(plain, MAX_NAME, what)
+    return name
+
+
 def add_issuer(db: sqlite3.Connection, form: Form, created_by: str) -> int:
     """Store an issuer, propose its filing source when it has a CIK, and match the stored stories,
     in one write transaction. Conflict at ``MAX_ISSUERS`` or for a phrase or CIK already taken."""
     checked = clean(form)
-    created_by = plain_text(created_by, MAX_NAME, "who adds the issuer")
+    created_by = _writer_name(created_by)
     with _write_transaction(db):
         if db.execute("SELECT COUNT(*) FROM issuers").fetchone()[0] >= MAX_ISSUERS:
             raise Conflict(f"Signal holds {MAX_ISSUERS} issuers, the most it can; remove one first")
@@ -342,18 +357,20 @@ def add_issuer(db: sqlite3.Connection, form: Form, created_by: str) -> int:
     return issuer_id
 
 
-def _new_source(db: sqlite3.Connection, old: Issuer, checked: Form, by: str) -> int | None:
+def _new_source(
+    db: sqlite3.Connection, old: Issuer, checked: Form, by: str
+) -> tuple[int | None, str | None]:
     """The source the edited issuer links: the old one (renamed) while the CIK stays, else the old
-    one paused and the new CIK's linked."""
+    one let go (``_let_go``, whose answer comes second) and the new CIK's linked."""
     if checked.cik == old.cik:
         if old.source_id is not None:
             db.execute(
                 "UPDATE sources SET name=? WHERE id=?", (_source_name(checked.name), old.source_id)
             )
-        return old.source_id
+        return old.source_id, None
     db.execute("UPDATE issuers SET source_id=NULL WHERE id=?", (old.id,))  # its UNIQUE slot
-    _let_go(db, old.source_id)
-    return None if checked.cik is None else _link_source(db, checked.name, checked.cik, by)
+    gone = _let_go(db, old.source_id)
+    return None if checked.cik is None else _link_source(db, checked.name, checked.cik, by), gone
 
 
 KEPT_FIELDS = ("aliases", "cik", "library_key")  # what an edit may leave as stored
@@ -379,10 +396,11 @@ def edit_issuer(
     by: str = "",
     *,
     keep: frozenset[str] = frozenset(),
-) -> None:
+) -> str | None:
     """Set an issuer's name, and its aliases, CIK and library key except those named in `keep`
     (``KEPT_FIELDS``), which stay as stored, in one write transaction. Changed phrases or a
-    changed filing source re-match the stored stories; follows are kept."""
+    changed filing source re-match the stored stories; follows are kept. Returns what became of a
+    filing source the edit let go (``_let_go``)."""
     if not keep <= set(KEPT_FIELDS):
         raise StoreError(f"an edit keeps only {', '.join(KEPT_FIELDS)}")
     given = clean(form)  # what the writer gave is refused (400) before the id is looked up (404)
@@ -390,7 +408,7 @@ def edit_issuer(
         old = get(db, issuer_id)
         checked = _merged(old, given, keep)
         _unclaimed(db, checked, issuer_id)
-        source = _new_source(db, old, checked, by or "issuer edit")
+        source, gone = _new_source(db, old, checked, by or "issuer edit")
         db.execute(
             "UPDATE issuers SET name=?, aliases=?, cik=?, library_key=?, source_id=? WHERE id=?",
             (
@@ -405,16 +423,18 @@ def edit_issuer(
         new = get(db, issuer_id)
         if (new.phrases, new.source_id) != (old.phrases, old.source_id):
             _rematch(db, new)
+    return gone
 
 
-def remove_issuer(db: sqlite3.Connection, issuer_id: int) -> None:
+def remove_issuer(db: sqlite3.Connection, issuer_id: int) -> str | None:
     """Delete an issuer with its matches, follows and digest covers; its filing source is let go
-    (``_let_go``: deleted if never fetched, else paused). Its id is never given again."""
+    (``_let_go``: deleted if never fetched, else paused; returns which). Its id is never given
+    again."""
     with _write_transaction(db):
         old = get(db, issuer_id)
         retire_id(db, "issuers", issuer_id)
         db.execute("DELETE FROM issuers WHERE id=?", (issuer_id,))
-        _let_go(db, old.source_id)
+        return _let_go(db, old.source_id)
 
 
 def follow(db: sqlite3.Connection, user_name: str, issuer_id: int) -> None:

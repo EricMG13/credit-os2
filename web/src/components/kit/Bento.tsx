@@ -36,7 +36,8 @@ export interface BentoCardProps {
   size: BentoSize;
   /** The card's name; the expand button reads "Expand <title>" and "Collapse <title>". */
   title: string;
-  /** Allowed only on `chart` and `table`. Widens the card to the full row. Not kept on reload. */
+  /** Draws only on `chart`: widens the card to the full row. A `table` card spans it already, so
+   * it takes no button (one would cover its top-right content). Not kept on reload. */
   expandable?: boolean;
   /** Columns of 12, overriding `size`. For the Coverage layout only: 4, 8 or 12. */
   span?: 4 | 8 | 12;
@@ -75,7 +76,7 @@ export function BentoCard({
 }: BentoCardProps): ReactElement | null {
   const [expanded, setExpanded] = useState(false);
   if (children === null || children === undefined || children === false) return null;
-  const canExpand = expandable === true && (size === "chart" || size === "table");
+  const canExpand = expandable === true && size === "chart";
   const width = expanded && canExpand ? EXPANDED : span ? SPAN_CLASS[span] : SIZE_CLASS[size];
   const Icon = expanded ? Minimize01 : Maximize01;
   return (

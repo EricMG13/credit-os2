@@ -1,80 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
+import type { Section, Snapshot, Table } from "../publishedReport";
 import { IssuerFrontPage } from "../report/IssuerFrontPage";
 import { buildIssuerFrontPage } from "../report/frontPage";
 import { buildReportView } from "../reportView";
 import { specialistOverview } from "./purposeReport";
+import { context, date, folder, publication, table, text } from "./purposeReport.fixture";
 import { exportRoute, reportExports, type ExportId } from "./reportExport";
-
-const folder = "verified-fixture";
-const date = "2025-11-30";
-
-function text(heading: string, value: string, line = 10): Section {
-  return {
-    heading,
-    level: 3,
-    line: line - 1,
-    blocks: [{ type: "text", line, end: line, text: value }],
-  };
-}
-
-function context(heading: string, line = 3): Section {
-  return { level: 2, heading, line, blocks: [] };
-}
-
-function table(heading: string, headers: string[], cells: string[][], line = 20): Section {
-  const block: Table = {
-    type: "table",
-    line,
-    headers,
-    rows: cells.map((values, index) => ({ line: line + index + 2, cells: values })),
-  };
-  return { heading, level: 3, line: line - 1, blocks: [block] };
-}
-
-function publication(pathway: string) {
-  const run: PublishedRun = {
-    issuer: "Example Issuer",
-    pathway,
-    folder,
-    asOf: date,
-    period: "",
-    title: "",
-    publicationVerified: true,
-    assessmentScope: "partial",
-    modules: {},
-    evidence: {
-      sources: [],
-      unused: [],
-      unrecorded: [],
-      noSourcesModules: [],
-      handoffs: [],
-      zip: null,
-      downloads: [],
-      record: { hashes: [], instructions: [], calls: [], cap: null },
-    },
-  };
-  const snapshot: Snapshot = {
-    reportFolder: folder,
-    catalogue: { real: [] },
-    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
-    chips: {},
-  };
-  function add(module: string, sections: Section[], key = "selected") {
-    const id = `${folder}/${module}-${key}.md`;
-    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
-      .toString(16)
-      .padStart(64, "a");
-    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
-    snapshot.workspace.handoffs[sha256] = sections;
-    const slot = run.modules[module] ?? { outputs: [], default: id };
-    slot.outputs.push(id);
-    run.modules[module] = slot;
-    return { id, sha256 };
-  }
-  return { snapshot, run, add };
-}
 
 function open(snapshot: Snapshot, id: ExportId) {
   const available = reportExports(snapshot, folder, "live");
@@ -1410,6 +1342,48 @@ it("prints no not-shown label or reason beside a printed archived disposition wi
   ).toEqual({
     label: "Portfolio action and size withheld",
     reason: "Committee action requires more work.",
+  });
+});
+
+it("keeps CP-6 hold suppression on archived CP-3 passages when the hold reason fails safe", () => {
+  const held = archivedPortfolio("Committee action withheld pending check of filing p. 4.");
+  const id = "verified-fixture/CP-3-selected.md";
+  const sha256 = "b".repeat(64);
+  held.run.modules["CP-3"] = { outputs: [id], default: id };
+  held.snapshot.workspace.outputs[id] = {
+    id,
+    run: folder,
+    module: "CP-3",
+    sha256,
+    label: "",
+    href: "",
+  };
+  held.snapshot.workspace.handoffs[sha256] = [
+    context("Findings"),
+    text("Portfolio view", datedExposure, 19),
+    text(
+      "Portfolio view",
+      "A purely conditional40%-of-par recovery assumption implies a20,253,033.40 USD loss against the held market value, 6.570576451 fund-NAV basis points. No fund loss budget is supplied, so this is loss transmission, not risk-budget utilization or an actual recovery forecast.",
+      21,
+    ),
+  ];
+  const { snapshot, run } = held;
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(container.textContent).not.toContain("33,773,000 USD");
+  expect(container.textContent).not.toContain("20,253,033.40 USD");
+  expect(container.textContent).not.toContain("filing p. 4");
+  expect(screen.getByText("Portfolio action and size unavailable")).toBeVisible();
+  expect(screen.getByText(UNAVAILABLE_DECISION)).toBeVisible();
+  expect(
+    screen.getByText("No portfolio passage of the security selection module is shown."),
+  ).toBeVisible();
+  const overview = specialistOverview(buildReportView(snapshot, folder, run), run, (t) =>
+    t.includes("filing p. 4") ? "" : t,
+  );
+  expect(overview?.findings.map(({ owner }) => owner.module)).toEqual(["CP-6"]);
+  expect(overview?.restriction).toEqual({
+    label: "Portfolio action and size unavailable",
+    reason: `${UNAVAILABLE_DECISION} No portfolio passage of the security selection module is shown.`,
   });
 });
 

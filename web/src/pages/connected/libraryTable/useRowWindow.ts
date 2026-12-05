@@ -16,7 +16,7 @@ export type RowWindowOptions = {
 };
 
 export type RowWindow = {
-  /** Callback ref for the scroll box the caller owns, names and makes focusable. */
+  /** Callback ref for the scroll box the caller owns and names; the Library gives it no tabindex. */
   scrollRef: (element: HTMLElement | null) => void;
   /** Draw rows[start, end). */
   start: number;

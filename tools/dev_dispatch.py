@@ -18,6 +18,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from contextlib import redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,15 @@ from typing import Any, cast
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.dev_ledger import connect, event, launch_run, settle_run, valid_route
+from tools.dev_ledger import (
+    connect,
+    event,
+    launch_run,
+    parse_policy_json,
+    policy_allows_client,
+    policy_allows_route,
+    settle_run,
+)
 from tools.dev_route import (
     Cohort,
     canary_attempt_key,
@@ -562,16 +571,18 @@ def prepare_dispatch(args: argparse.Namespace) -> DispatchContext:
 
 def authorize_dispatch(
     db: sqlite3.Connection, context: DispatchContext
-) -> tuple[list[dict[str, Any]], int]:
+) -> tuple[dict[str, Any], int]:
     args = context.args
     policy_row = db.execute(
         "SELECT policy FROM dispatch_policies WHERE run=?", (args.run,)
     ).fetchone()
     if policy_row is None:
         raise ValueError("run has no approved dispatch policy")
-    policy = json.loads(policy_row["policy"])
-    permitted_routes = policy.get("routes", [])
-    if policy.get("client") != args.client:
+    try:
+        policy = parse_policy_json(policy_row["policy"])
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise ValueError("resolved client or route is outside the approved policy") from exc
+    if not policy_allows_client(policy, args.client):
         raise ValueError("resolved client or route is outside the approved policy")
     if args.client != "codex":
         raise ValueError("Claude effort identity is not exposed by its local CLI protocol")
@@ -598,11 +609,11 @@ def authorize_dispatch(
     remaining_seconds = min(args.timeout, expires - int(time.time()))
     if remaining_seconds < 1:
         raise ValueError("not enough time remains in the approved run")
-    return permitted_routes, remaining_seconds
+    return policy, remaining_seconds
 
 
 def admit_dispatch(
-    db: sqlite3.Connection, context: DispatchContext, permitted_routes: list[dict[str, Any]]
+    db: sqlite3.Connection, context: DispatchContext, policy: Mapping[str, object]
 ) -> dict[str, Any]:
     args, route_data, resolved = context.args, context.cohort, context.resolved
     selected = dict(resolved)
@@ -633,11 +644,7 @@ def admit_dispatch(
                 )
             )
         current_route = cast(dict[str, Any], selected["route"])
-        allowed = valid_route(current_route) and any(
-            item.get("model") == current_route.get("model")
-            and item.get("effort") == current_route.get("effort")
-            for item in permitted_routes
-        )
+        allowed = policy_allows_route(policy, args.client, current_route)
         if not allowed or not selected.get("decision_id"):
             raise ValueError("resolved route is outside the approved policy")
         event(
@@ -768,8 +775,8 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any]:
     context = prepare_dispatch(args)
     with connect(args.db) as db:
         ensure_registry_schema(db)
-        permitted_routes, remaining_seconds = authorize_dispatch(db, context)
-        selected = admit_dispatch(db, context, permitted_routes)
+        policy, remaining_seconds = authorize_dispatch(db, context)
+        selected = admit_dispatch(db, context, policy)
         outcome = execute_dispatch(context, selected, remaining_seconds)
         return finish_dispatch(db, context, selected, outcome)
 

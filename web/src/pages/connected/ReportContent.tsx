@@ -10,6 +10,7 @@ import { TraceDrawer } from "../library/parts/TraceDrawer";
 import type { Trace, TreeNode } from "../library/slice";
 import { moduleName, serviceText } from "./api";
 import { traceKey } from "./reportView";
+import { writtenPlace } from "./drawnNames";
 import { plainText, richParts } from "./richText";
 import { card, heading } from "./layout";
 import { drawnQualificationLines } from "./visuals/drawnQualifications";
@@ -309,6 +310,7 @@ function buildTrace(
   pathway?: string | null,
   cleanSheet = false,
 ): Trace {
+  ({ entry, section, block } = writtenPlace(entry, section, block));
   const details = traceDetails(snapshot, entry, section, block, line, cleanSheet);
   const { statement } = details;
   const confidence = section.heading === CONFIDENCE_INPUTS;
@@ -832,16 +834,18 @@ export function FindingParagraph({
   const lead = "lead" in finding ? finding.lead : undefined;
   if (!finding.body && !lead) return null;
   const visibleLead = lead && !containsReference(lead) ? readerText(lead, pathway) : "";
-  const heldReference =
-    containsReference(finding.body) || Boolean(!finding.body && lead && !visibleLead);
-  const body = (finding.body || heldReference) && (
+  const heldLead = Boolean(lead && !visibleLead);
+  const heldBody = containsReference(finding.body);
+  // A held lead or body leaves one pointer to Evidence; a clean body is still drawn beside it.
+  const body = (finding.body || heldLead) && (
     <p className="reading-copy min-w-0 text-body text-text-secondary">
-      {heldReference ? (
-        <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
-          Read this passage in Evidence
-        </Button>
-      ) : (
-        richParts(finding.body, (text) => readerText(text, pathway))
+      {!heldBody && richParts(finding.body, (text) => readerText(text, pathway))}
+      {(heldBody || heldLead) && (
+        <span className="block">
+          <Button href={href} color="link-gray" size="sm" iconTrailing={ArrowRight}>
+            Read this passage in Evidence
+          </Button>
+        </span>
       )}
     </p>
   );
