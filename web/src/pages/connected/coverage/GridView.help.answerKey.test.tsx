@@ -65,7 +65,7 @@ const HELPED: readonly { id: string; name: string; help: string }[] = [
   },
   {
     id: LIQUIDITY,
-    name: "Liquidity",
+    name: "Liquidity (cash + undrawn)",
     help: `${MEDIAN} c = computed: cash + undrawn committed facilities.`,
   },
 ];

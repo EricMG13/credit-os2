@@ -459,9 +459,6 @@ const STANDING_PORTFOLIOS = "/api/reference-portfolios";
 const standingPortfolio = (key: string) => `${STANDING_PORTFOLIOS}/${encodeURIComponent(key)}`;
 export const getStandingPortfolios = (signal?: AbortSignal) =>
   request<StandingListing>(STANDING_PORTFOLIOS, { signal });
-/** Fetches each index fund's holdings that has never been fetched; answers the listing. */
-export const ensureStandingPortfolios = () =>
-  request<StandingListing>(`${STANDING_PORTFOLIOS}/ensure`, { method: "POST" });
 /** One fetch of an index fund's holdings; answers what it did and the listing after it. */
 export const refreshStandingPortfolio = (key: string) =>
   request<StandingFetch & StandingListing>(`${standingPortfolio(key)}/refresh`, {

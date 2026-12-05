@@ -60,7 +60,7 @@ it("keeps EUR pro forma amounts off the USD net debt scale and labels them in bo
   const tile = screen.getByRole("region", { name: "Net debt" });
   expect(tile.querySelector('[data-bar="Pro forma"]')).toBeNull();
   expect(within(tile).getByRole("img", { name: /Net debt, \$m,/ })).toHaveAccessibleName(
-    /FY2024 Net 80.*FY2025 Net 90/,
+    /FY24 Net 80.*FY25 Net 90/,
   );
 
   fireEvent.click(within(tile).getByRole("button", { name: /^Adjustments/ }));
@@ -77,10 +77,10 @@ it("preserves each liquidity row's reporting unit and literal amounts", () => {
   render(<NetDebtTile lead={leadProps(handoff)} />);
   const liquidity = screen.getByRole("group", { name: "Liquidity" });
   expect(liquidity.querySelector('[data-liquidity="FY2024"]')).toHaveTextContent(
-    "FY2024cash €12m · undrawn committed facilities €31m",
+    "FY24cash €12m · undrawn committed facilities €31m",
   );
   expect(liquidity.querySelector('[data-liquidity="FY2025"]')).toHaveTextContent(
-    "FY2025cash 0 USD thousands · undrawn committed facilities 5 USD thousands",
+    "FY25cash 0 USD thousands · undrawn committed facilities 5 USD thousands",
   );
   expect(netDebtView(handoff)?.liquidity.map(({ unit }) => unit)).toEqual([
     "EUR millions",

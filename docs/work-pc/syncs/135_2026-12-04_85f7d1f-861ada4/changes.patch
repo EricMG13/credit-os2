@@ -1,0 +1,317 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 1e40be2f6..79c0862b0 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-04 — Unknown addresses show "Page not found"; one Coverage screen per save (#360, `claude/production-scale-local-testing-f999aa`)
++
++- Scope: production-scale local test on stress-harness synthetic data (7 accounts, ~11.7k Signal stories, 24 run folders, 150-run index; real `web/dist`). F4: a signed-in browser GET no route answers (Accept `text/html`, outside API, asset, `/library/` and `/auth/` paths) gets 404 with the app page, so "Page not found" draws; JSON and file 404s and the auth gate unchanged. F8: Coverage "Save screen" sends one request per pending save. Candidate `53e02b27d`, base `2cb67cb4f`.
++- Fidelity (presentation change): browser on the candidate as reader, analyst and admin: `/nope`, `/covrage` draw Page not found (HTTP 404); JSON Accept keeps JSON 404; signed-out stays 401; double-click Save screen adds one screen; every app route 200 per role; permission matrix unchanged. Impeccable on both states: no material issue.
++- Gates: pytest `test_react_frontend`, `test_auth_deny_by_default`, `test_auth_gate` 165 passed; quality gate `--base 2cb67cb4f` 0; vitest Coverage 879 passed; tsc, eslint, prettier 0.
++- Reviews: tests first; `mx-precise` PASS per fix; `confidence-review` no defect; `/sweep refactoring discover changed-update` no defect; pre-merge `mx-architect` (Fable 5.2, fallback review) PASS, one Low (`/sign-in` with sign-in on and no Entra, test-only configuration), fixed in `a543292c7` with the four `/code-review` nits (exclusions derived from `STATIC_DIRS`/`STATIC_FILES`, case-insensitive Accept, a name typed during a pending save kept, plain-404 test asserts the JSON body); `/security-review` no High or Medium.
++- Ledger: `F4 unknown address page: agent=mx-feature fix-rounds=0 gates-first-pass=y`; `F8 Coverage save guard: agent=mx-scaffold fix-rounds=0 gates-first-pass=y`.
++- Parked: Lows (Admin copy, Signal badge counts, palette focus); owner decisions (`/admin` by URL for non-admins, Signal comment links, signed-out unknown address 401).
++- Not verified: the full suite (weekly CI); Entra sign-in and `/auth/*`; paid Submit/Resume; external fetches; `adversarial-reviewer` personas.
++
+ ## 2026-12-04 — Three flaky web tests made deterministic (C2-002, K7, C3-012; `claude/confident-elgamal-6d65d1`)
+ 
+ - Scope: test-only, 3 files. Base `main` `3f5baf14a`. CI `web tests shard 2` failed at random on #332, #359, #360, #383, #387, #388 and #400. C3-012 (`report.auditFollowups`): `useReportTitle` writes the title in a passive effect; the test now awaits it as C1-014 does (reproduced 1/50 reading `Credit OS`). C2-002 (`ConnectedApp.leaving`): `useStepHistory` pushes a step's history entry in a passive effect, so Back could run first (reproduced 1/50, state `context` on the review sheet, CI's error); `atEntry(place)` waits for `history.state` before all ten Back/Forward calls. D231: test-side fix, no product change (the effect flushes long before a user can press Back). K7 (`ConnectedApp.options`): 5 s timeout, not a race; six whole-form label queries were ~1 s of ~2.7 s; scoped to the "Issuer market values" region, ~35% faster locally, same labels, values and expectation.
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index ff422a674..79d8831f5 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -622,6 +622,25 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
+         raise reply
+ 
+ 
++_PAGE_HEADERS = {
++    "Content-Type": "text/html; charset=utf-8",
++    "Content-Security-Policy": "frame-ancestors 'none'",
++    "X-Frame-Options": "DENY",
++    "Cache-Control": "no-store",
++}
++_NOT_ADDRESSES = ("/connected/", "/api/", "/signal/api/", "/auth/", "/library/", *STATIC_DIRS)
++_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/activity.js", "/sign-in", *STATIC_FILES})
++
++
++def _is_browser_address(path: str, accept: str) -> bool:
++    """Whether an unanswered GET is a page address a browser asked for (not an API or file path)."""
++    return (
++        "text/html" in accept.lower()
++        and path not in _NOT_ADDRESS_PATHS
++        and not path.startswith(_NOT_ADDRESSES)
++    )
++
++
+ def _other_method(
+     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
+ ) -> None:
+@@ -645,16 +664,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
+     if path in auth_gate.LIBRARY_PATHS:
+         raise http_base.Reply(308, b"", {"Location": "/"})
+     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
+-        raise http_base.Reply(
+-            200,
+-            routes.page,
+-            {
+-                "Content-Type": "text/html; charset=utf-8",
+-                "Content-Security-Policy": "frame-ancestors 'none'",
+-                "X-Frame-Options": "DENY",
+-                "Cache-Control": "no-store",
+-            },
+-        )
++        raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
+     signal_host.divert(routes.signal, handler, url)
+     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
+     run_access = _run_access(handler.accounts, handler.account)
+@@ -675,6 +685,9 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
+         raise handler._file(base, relative, direct=direct, cache_control=cache)
+     _require_run_preparer(handler, "GET", path)
+     service.Handler._get(handler, url)
++    if _is_browser_address(path, handler.headers.get("Accept", "")):
++        # An unknown address typed in a browser: the app's own "Page not found" screen, still 404.
++        raise http_base.Reply(404, routes.page, _PAGE_HEADERS)
+ 
+ 
+ def _handler(
+diff --git a/tests/test_auth_gate.py b/tests/test_auth_gate.py
+index 63bf6db13..bd45cedae 100644
+--- a/tests/test_auth_gate.py
++++ b/tests/test_auth_gate.py
+@@ -149,6 +149,32 @@ def test_no_session_refuses_data_and_redirects_pages(on: Server) -> None:
+     assert send(on, "/", "HEAD")[0] == 501
+ 
+ 
++def test_sign_in_address_is_not_the_app_page_for_a_browser(on: Server) -> None:
++    connection = HTTPConnection("127.0.0.1", on.server_address[1], timeout=5)
++    try:
++        connection.request("GET", "/sign-in", headers={"Accept": "text/html"})
++        reply = connection.getresponse()
++        status, body, kind = reply.status, reply.read(), reply.getheader("Content-Type") or ""
++    finally:
++        connection.close()
++    assert status != 200
++    assert not kind.startswith("text/html")
++    assert body != send(on, "/", cookies=[])[1]
++    assert b"<html" not in body
++
++
++def test_no_session_on_an_unknown_address_stays_401_for_a_browser(on: Server) -> None:
++    connection = HTTPConnection("127.0.0.1", on.server_address[1], timeout=5)
++    try:
++        connection.request("GET", "/nope", headers={"Accept": "text/html"})
++        reply = connection.getresponse()
++        status, body = reply.status, reply.read()
++    finally:
++        connection.close()
++    assert status == 401
++    assert json.loads(body) == {"error": "sign in first"}
++
++
+ def test_no_session_on_the_signal_routes(on: Server) -> None:
+     assert send(on, "/signal")[0] == 303
+     assert send(on, "/signal/api/me")[0] == 401
+diff --git a/tests/test_react_frontend.py b/tests/test_react_frontend.py
+index 9bd416011..29fad3142 100644
+--- a/tests/test_react_frontend.py
++++ b/tests/test_react_frontend.py
+@@ -111,6 +111,44 @@ def test_react_page_routes_serve_the_build(hosted: _Server, web: Path) -> None:
+         assert request(hosted, path)[0] == 404
+ 
+ 
++def test_an_unknown_address_in_a_browser_gets_the_app_page_with_404(hosted: _Server) -> None:
++    page = request(hosted, "/")[1]
++    status, body, headers = request(hosted, "/nope", headers={"Accept": "text/html,*/*"})
++    assert status == 404
++    assert headers["Content-Type"].startswith("text/html")
++    assert body == page
++    assert headers["X-Frame-Options"] == "DENY"
++    assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
++    assert headers["Cache-Control"] == "no-store"
++    status, body, headers = request(hosted, "/nope", headers={"Accept": "application/json"})
++    assert status == 404
++    assert not headers["Content-Type"].startswith("text/html")
++    assert json.loads(body) == {"error": "not found"}
++    status, body, headers = request(hosted, "/nope", headers={"Accept": "TEXT/HTML"})
++    assert status == 404
++    assert headers["Content-Type"].startswith("text/html")
++    assert body == page
++
++
++@pytest.mark.parametrize(
++    "path",
++    [
++        "/connected/nope",
++        "/api/nope",
++        "/library/downloads/missing",
++        "/signal/api",
++        "/assets/nope.js",
++        "/THIRD-PARTY-NOTICES.md",
++    ],
++)
++def test_an_unknown_api_or_file_address_keeps_its_plain_404(hosted: _Server, path: str) -> None:
++    status, body, headers = request(hosted, path, headers={"Accept": "text/html"})
++    assert status == 404
++    assert headers["Content-Type"].startswith("application/json")
++    assert json.loads(body) == {"error": "not found"}
++    assert body != request(hosted, "/")[1]
++
++
+ def _form_template() -> dict[str, Any]:
+     """The example case the start form opens from: its settings, but no issuer (J2-002)."""
+     template = json.loads((PROJECT / "cases/context/research-minimal.json").read_bytes())
+diff --git a/web/src/pages/connected/Coverage.panel.test.tsx b/web/src/pages/connected/Coverage.panel.test.tsx
+index 235dc07b5..5968cd1da 100644
+--- a/web/src/pages/connected/Coverage.panel.test.tsx
++++ b/web/src/pages/connected/Coverage.panel.test.tsx
+@@ -1084,3 +1084,92 @@ describe("B7: Trend opens on the most common unit", () => {
+     ]);
+   });
+ });
++
++describe("F8: a double submit saves one screen", () => {
++  const holdSave = () => {
++    const posts: unknown[] = [];
++    let settle: (response: Response) => void = () => undefined;
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((address: string, init?: RequestInit) => {
++        if (address.includes("/connected/screens")) {
++          if (init?.method === "POST") {
++            posts.push(JSON.parse(init.body as string));
++            return new Promise<Response>((resolve) => {
++              settle = resolve;
++            });
++          }
++          return Promise.resolve(new Response("{}", { status: 404 }));
++        }
++        return Promise.resolve(
++          new Response(JSON.stringify(build(["a"], [fact("a", NET, "6.53", "x")])), {
++            status: 200,
++          }),
++        );
++      }),
++    );
++    return {
++      posts,
++      settle: (response: Response) => {
++        settle(response);
++      },
++    };
++  };
++  const submitTwice = async () => {
++    await rowOf("Issuer A");
++    const input = screen.getByLabelText("Name for this screen");
++    fireEvent.change(input, { target: { value: "Watch" } });
++    const button = screen.getByRole("button", { name: "Save screen" });
++    fireEvent.click(button);
++    fireEvent.click(button);
++    return button as HTMLButtonElement;
++  };
++  const settleSaved = async (held: ReturnType<typeof holdSave>) => {
++    await act(async () => {
++      held.settle(
++        new Response(JSON.stringify({ id: "s1", owner: "u", ...(held.posts[0] as object) }), {
++          status: 200,
++        }),
++      );
++      await Promise.resolve();
++    });
++    await waitFor(() => {
++      expect(screen.getAllByText("Watch")).toHaveLength(1);
++    });
++  };
++
++  it("sends one request while pending, disables the button, then adds one chip", async () => {
++    const held = holdSave();
++    render(<Coverage />);
++    const button = await submitTwice();
++    expect(held.posts).toHaveLength(1);
++    expect(button.disabled).toBe(true);
++    await settleSaved(held);
++    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("");
++  });
++
++  it("keeps a name typed while the save was pending", async () => {
++    const held = holdSave();
++    render(<Coverage />);
++    await submitTwice();
++    fireEvent.change(screen.getByLabelText("Name for this screen"), {
++      target: { value: "Watch 2" },
++    });
++    await settleSaved(held);
++    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch 2");
++  });
++
++  it("keeps the name and re-enables the button when the save fails", async () => {
++    const held = holdSave();
++    render(<Coverage />);
++    const button = await submitTwice();
++    await act(async () => {
++      held.settle(new Response("{}", { status: 500 }));
++      await Promise.resolve();
++    });
++    await screen.findByRole("alert");
++    expect(held.posts).toHaveLength(1);
++    expect(screen.getByLabelText<HTMLInputElement>("Name for this screen").value).toBe("Watch");
++    expect(button.disabled).toBe(false);
++  });
++});
+diff --git a/web/src/pages/connected/Coverage.tsx b/web/src/pages/connected/Coverage.tsx
+index ff05c851a..b80e34706 100644
+--- a/web/src/pages/connected/Coverage.tsx
++++ b/web/src/pages/connected/Coverage.tsx
+@@ -1,4 +1,4 @@
+-import { Fragment, useEffect, useMemo, useReducer, useState } from "react";
++import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
+ import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
+ import { Button } from "@/components/base/buttons/button";
+ import { Callout } from "@/components/alert/Alert";
+@@ -138,6 +138,8 @@ function Dashboard({ data: served }: { data: Reply }) {
+   const [blockPick, setBlockPick] = useState<string | null>(null);
+   const [name, setName] = useState("");
+   const [saveError, setSaveError] = useState("");
++  const [saving, setSaving] = useState(false);
++  const savingNow = useRef(false);
+   const [notice, setNotice] = useState("");
+   const [linkUnknown, setLinkUnknown] = useState(start.unknown);
+   const [added, setAdded] = useState<ScreenRecord[]>([]);
+@@ -200,7 +202,9 @@ function Dashboard({ data: served }: { data: Reply }) {
+   };
+   const save = () => {
+     const title = name.trim();
+-    if (!title) return;
++    if (!title || savingNow.current) return;
++    savingNow.current = true;
++    setSaving(true);
+     setSaveError("");
+     saveScreen(
+       recordOf(title, {
+@@ -213,10 +217,14 @@ function Dashboard({ data: served }: { data: Reply }) {
+     ).then(
+       (saved) => {
+         setAdded((list) => [...list, saved]);
+-        setName("");
++        setName((current) => (current.trim() === title ? "" : current));
++        savingNow.current = false;
++        setSaving(false);
+       },
+       (error: unknown) => {
+         setSaveError(error instanceof Error ? error.message : "The screen could not be saved.");
++        savingNow.current = false;
++        setSaving(false);
+       },
+     );
+   };
+@@ -315,7 +323,7 @@ function Dashboard({ data: served }: { data: Reply }) {
+               />
+               <button
+                 type="submit"
+-                disabled={!name.trim() || Boolean(screens.error)}
++                disabled={saving || !name.trim() || Boolean(screens.error)}
+                 aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
+               >
+                 Save screen
