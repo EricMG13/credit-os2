@@ -399,7 +399,8 @@ SOURCE_SUFFIXES = frozenset(
     }
 )
 FIRST_PAGES = 3  # Pages of each source kept for the offline document guess (page 1 is the cover).
-Cover = tuple[str, tuple[str, ...]]  # A source's file name and its first pages.
+# A source's file name, its first pages and whether any page of it holds readable text.
+Cover = tuple[str, tuple[str, ...], bool]
 MAX_OUTPUT_TOKENS = 32000  # What the retained live campaigns ran with.
 # Anthropic spends thinking tokens out of the same limit: in tdg-proof-snapshot-opus-001 CP-4's
 # 7,431 thinking tokens plus its handoff did not fit in 32,000, the turn stopped on max_tokens
@@ -558,6 +559,13 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
     return _pages(key, readable)
 
 
+def _has_readable_text(pages: Sequence[str]) -> bool:
+    """Some page holds a character a reader could see: not whitespace and not a control code.
+    The launch refuses a file with none of even a non-blank character; this is stricter so that
+    bytes such as a 3-byte "PDF" that merely decode as control codes are not counted as text."""
+    return any(ch.isprintable() and not ch.isspace() for page in pages for ch in page)
+
+
 def _folder_entries(folder: Path) -> list[Path]:
     """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
     path leaves the resolved ``folder``, whether or not the launcher would read it."""
@@ -616,7 +624,7 @@ def _issuer_files(
             raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
         if not any(page.strip() for page in pages):
             raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
-        covers[key] = (name, tuple(pages[:FIRST_PAGES]))
+        covers[key] = (name, tuple(pages[:FIRST_PAGES]), _has_readable_text(pages))
         if is_html:
             converted[f"source-text/{key}"] = readable
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(readable))
@@ -632,13 +640,14 @@ class Reading:
     documents: tuple[dict[str, Any], ...]  # Each pinned source's guess, as Prepared.documents.
     ignored: tuple[str, ...]  # Names the launcher skips without reading.
     sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE
+    unread: tuple[str, ...] = ()  # Sources (as in ``documents``) from which no readable text came.
 
 
 def _documents(
     covers: dict[str, Any],
 ) -> tuple[dict[str, Any], tuple[dict[str, Any], ...]]:
     """Each source's guess, and the same guesses as ``Prepared.documents`` rows."""
-    guesses = {key: guess_kind(name, pages) for key, (name, pages) in covers.items()}
+    guesses = {key: guess_kind(name, pages) for key, (name, pages, _) in covers.items()}
     rows = tuple(
         {
             "source": key,
@@ -830,9 +839,11 @@ def _apply_sector_rv(
                 path=rel_path, sha256=receipt.snapshot_sha256
             )
             staged[rel_path] = snap_bytes
+            snap_pages = _pages(receipt.source_name, snap_bytes)
             covers[receipt.source_name] = (
                 receipt.source_name,
-                tuple(_pages(receipt.source_name, snap_bytes)[:FIRST_PAGES]),
+                tuple(snap_pages[:FIRST_PAGES]),
+                _has_readable_text(snap_pages),
             )
         elif receipt.status == "failed":
             pinned.pop(receipt.source_name, None)
@@ -869,7 +880,8 @@ def read_documents(folder: Path) -> Reading:
         )
     except (OSError, ValueError) as error:
         raise LaunchRefused(f"--sources: cannot inspect Sector RV workbook: {error}") from error
-    return Reading(_documents(covers)[1], ignored, inspection.as_check())
+    unread = tuple(key for key, (_, _, text_read) in covers.items() if not text_read)
+    return Reading(_documents(covers)[1], ignored, inspection.as_check(), unread)
 
 
 HTML_MODEL_SCOPE = "The HTML Model and calculation JSON are not published by this launcher."
