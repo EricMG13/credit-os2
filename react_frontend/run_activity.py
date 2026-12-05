@@ -25,8 +25,6 @@ from deploy_workflow.run_start import submissions
 
 from .run_metadata import execution, library_admission, module_outputs
 
-_log = logging.getLogger(__name__)
-
 _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected"})
 _RUN_EVENTS = frozenset(
     {"delivery_started", "delivered", "stopped", "changes_not_produced", "model_not_published"}
@@ -288,7 +286,7 @@ def _checker_sentence(directory: Path) -> str | None:
     except (OSError, ValueError) as error:
         # Documented fail-open (display only): the generic checker sentence is sent instead, which
         # claims no cause.
-        _log.warning("run %s: stop reason not read from its log: %s", directory.name, error)
+        _LOG.warning("run %s: stop reason not read from its log: %s", directory.name, error)
         return None
     if state.stop != "checker" or state.checker_reason is None:
         return None

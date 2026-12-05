@@ -19,7 +19,7 @@ from react_frontend.run_activity import listing, reply
 provider = launching.provider  # the launcher tests' fake provider
 
 _CODE = "no_agreement_chosen"
-_RETRY = "To try again, choose Use this run’s inputs on the run's page."
+_RETRY = "To try again, choose Use this run's inputs on the run's page."
 _GENERIC = f"The run stopped because a module's answer did not pass the checks. {_RETRY}"
 _NO_AGREEMENT = (
     "The run stopped at the checks: no agreement was chosen under Legal documents, and the legal "
