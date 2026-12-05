@@ -2,6 +2,7 @@
 // earnings figure, and a maturity table whose one row is a long undated bucket. The fixtures the
 // figures were built on carried "FY2023"-sized labels only.
 import { describe, expect, it } from "vitest";
+import { periodLabel } from "@/utils/periodLabel";
 import { textWidth, SIZE } from "../kit/marks/text";
 import { lineLayout, PERIOD_BASE } from "./earningsDebtGeometry";
 import type { EarningsAgainstDebt } from "./foundationData";
@@ -68,8 +69,10 @@ describe("earnings small multiple with the real period labels", () => {
             expect(apart || stacked).toBe(true);
           });
         });
-        // Every period keeps its full name: no label is shortened.
-        expect(panel.periodLines.map((lines) => lines.join(" "))).toEqual(PERIODS);
+        // Every period is drawn compactly (E-RP-08) and whole: no label is cut.
+        expect(panel.periodLines.map((lines) => lines.join(" "))).toEqual(
+          PERIODS.map((period) => periodLabel(period)),
+        );
       }
     },
   );
@@ -81,8 +84,9 @@ describe("the zero tick and the first period label", () => {
     const first = Math.max(
       ...(panel?.periodLines[0] ?? []).map((line) => textWidth(line, SIZE.tick)),
     );
-    // The label does run left of the plot, under the tick gutter, where the "0" sits.
-    expect((panel?.points[0]?.x ?? 0) - first / 2).toBeLessThan((panel?.left ?? 0) + 50);
+    // Drawn compactly ("9M-23", E-RP-08) the label no longer runs left of the plot into the tick
+    // gutter where the "0" sits: its left edge is at or right of the plot's.
+    expect((panel?.points[0]?.x ?? 0) - first / 2).toBeGreaterThanOrEqual(panel?.left ?? 0);
     // The tick's 12 px text is drawn with its baseline 4 px under the axis and descends 4 px more.
     const tickBottom = 4 + 4;
     expect(PERIOD_BASE - SIZE.tick).toBeGreaterThanOrEqual(tickBottom + 2);

@@ -194,3 +194,15 @@ describe("the SEC filings panel", () => {
     });
   });
 });
+
+describe("a listing that keeps an older suggested filing", () => {
+  it("does not call the filings left out the oldest", async () => {
+    const route = `GET ${BASE}/filings?cik=${CIK}&as_of=2026-11-30`;
+    service({ ...ROUTES, [route]: { ...(ROUTES[route] as object), more: 1, kept_older: 1 } });
+    render(<Panel fetchAll={vi.fn(() => Promise.resolve(true))} />);
+    await chooseCaesars();
+    expect(screen.getByText(/Filings by the as-of date 2026-11-30\./)).toHaveTextContent(
+      "Filings by the as-of date 2026-11-30. 1 filing is not listed; every suggested filing is, however old.",
+    );
+  });
+});
