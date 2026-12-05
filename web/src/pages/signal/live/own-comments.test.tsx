@@ -369,7 +369,6 @@ describe("Admin moderation", () => {
     const ownComment = screen.getByText("I will pull the dates.").closest("li") as HTMLElement;
     const removeButtons = within(ownComment).getAllByRole("button", { name: /^Remove/ });
     expect(removeButtons).toHaveLength(1);
-    expect(within(ownComment).queryByRole("button", { name: "Remove your comment" })).toBeNull();
-    expect(within(ownComment).getByRole("button", { name: "Remove comment by You" })).toBeVisible();
+    expect(within(ownComment).getByRole("button", { name: "Remove your comment" })).toBeVisible();
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
@@ -84,10 +84,13 @@ import {
   lostDraftText,
   lostSubmitText,
   REFETCH,
+  FILINGS_LEFT,
+  refusedUnread,
   startingContext,
   carriedLegal,
   carriedModules,
   noteIndex,
+  FROM_REFUSAL,
 } from "./start/intake";
 import {
   type FieldKey,
@@ -96,6 +99,10 @@ import {
   stepOfField,
   focusField,
   withoutFields,
+  cutoffAfterAsOf,
+  AnalystNameGapProvider,
+  NAME_PENDING,
+  useAnalystNameGapSentence,
 } from "./start/fields";
 import { IntakePanels } from "./start/IntakePanels";
 import { useComparisonPortfolio } from "./start/referencePortfolio";
@@ -280,7 +287,13 @@ export function StartRun({
         const prior = await getPriorInputs(from);
         return { ...runOptions, initial: { run: from, prior }, profileRevision };
       } catch (failure) {
-        return { ...runOptions, warning: errorText(failure), profileRevision };
+        // The service refuses an ID it holds no run for with 404; the page says what that means here.
+        const unknown = failure instanceof RequestError && failure.status === 404;
+        return {
+          ...runOptions,
+          warning: unknown ? FROM_REFUSAL : errorText(failure),
+          profileRevision,
+        };
       }
     },
     [from, profileRevision, signIn],
@@ -615,6 +628,28 @@ function IntakeForm({
     fetchAll: addPublicDocuments,
   });
   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
+  const analystNameGap = useAnalystNameGapSentence(signIn && effectiveSubmittedBy === "");
+
+  // A refusal on the empty analyst name is worded from the account read as it settles: it never
+  // keeps the wording it was raised with (E-ST-04). Not refocused when only the words change.
+  const shownProblem = useMemo(
+    () =>
+      signIn &&
+      effectiveSubmittedBy === "" &&
+      fieldError?.field === "submitted_by" &&
+      analystNameGap &&
+      fieldError.message !== analystNameGap
+        ? new FieldProblem(
+            "submitted_by",
+            analystNameGap,
+            fieldError.others,
+            fieldError.offer,
+            fieldError.also,
+            false,
+          )
+        : fieldError,
+    [signIn, effectiveSubmittedBy, fieldError, analystNameGap],
+  );
 
   function clearProblem(...fields: FieldKey[]) {
     setFieldError((previous) => withoutFields(previous, fields));
@@ -934,16 +969,37 @@ function IntakeForm({
     setIgnoredCopies([]);
     setNewestOverride(undefined);
     setReading(undefined);
+    leaveDraft();
+  }
+
+  /**
+   * Starting over leaves the draft behind. Chosen files are uploaded again from the page; filings
+   * fetched from the SEC are only in the draft, so the analyst is told they are gone.
+   */
+  function leaveDraft() {
+    const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
     draftRef.current = null;
     setDocumentsCopied(false);
     setSameContent({});
     setUploaded(new Map());
     setFetched([]);
+    if (heldFetched) setError(FILINGS_LEFT);
   }
 
   async function copyLatest() {
+    if (activeRef.current) return;
+    // An earlier lookup's notice goes when a new lookup starts or fails its check.
+    setPriorNote("");
+    setError("");
     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(issuerId)) {
-      setError("Enter an issuer ID before looking up its latest run.");
+      setFieldError(
+        new FieldProblem(
+          "issuer_id",
+          issuerId === ""
+            ? "Enter an issuer ID before looking up its latest run."
+            : "Enter an issuer ID using letters a–z, digits or hyphens.",
+        ),
+      );
       return;
     }
     await withDraft("copy", copyLatestWork);
@@ -978,17 +1034,21 @@ function IntakeForm({
 
   function checkResearchCutoff() {
     if (run.cutoff && run.cutoff > run.as_of)
-      throw new FieldProblem("cutoff", "Research cutoff must be on or before the as-of date.");
+      throw new FieldProblem("cutoff", cutoffAfterAsOf(run.as_of));
   }
 
   function checkEarningsPeriods() {
-    if (earnings) {
-      for (const [key, title] of [
+    if (!earnings) return;
+    const blank = (
+      [
         ["current_period", "Current period"],
         ["prior_period", "Prior period"],
-      ] as const)
-        if (!run[key]) throw new FieldProblem(key, `${title} is required for Earnings Update.`);
-    }
+      ] as const
+    )
+      .filter(([key]) => !run[key])
+      .map(([key, title]) => [key, `${title} is required for Earnings Update.`] as const);
+    const [first, ...rest] = blank;
+    if (first) throw new FieldProblem(first[0], first[1], undefined, undefined, new Map(rest));
   }
 
   function makeAnswers(result: Reading, details: Record<string, unknown>, id: string): Answers {
@@ -1042,7 +1102,7 @@ function IntakeForm({
       );
     }
     if (signIn && !isAnalystName(effectiveSubmittedBy))
-      throw new Error("an Admin must set your analyst name");
+      throw new FieldProblem("submitted_by", analystNameGap || NAME_PENDING);
     if (!signIn && !isAnalystName(submittedBy.trim()))
       throw new FieldProblem("submitted_by", ANALYST_NAME_RULE);
     const details = reviewContextDetails();
@@ -1264,6 +1324,9 @@ function IntakeForm({
           setError(
             `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
           );
+        } else if (refusedUnread(failure, uncertainRef.current)) {
+          // The draft, the review and the approval stand: Submit again once access is restored.
+          setError(`${asSentence(failure.message)} The run did not start.`);
         } else {
           uncertainRef.current = true;
           setSubmitUncertain(true);
@@ -1362,11 +1425,7 @@ function IntakeForm({
     selectionRevisionRef.current += 1;
     setRepeatedContent(new Map());
     setNewestOverride(undefined);
-    draftRef.current = null;
-    setDocumentsCopied(false);
-    setSameContent({});
-    setUploaded(new Map());
-    setFetched([]);
+    leaveDraft();
   }
 
   function toggleModule(code: string, checked: boolean) {
@@ -1507,6 +1566,7 @@ function IntakeForm({
     ignored,
     shownDocs,
     sectorRv: reading?.sector_rv,
+    unread: reading?.unread,
     read: reading !== undefined,
     inspections,
     attachments,
@@ -1611,7 +1671,7 @@ function IntakeForm({
     },
     toggleModule,
     chooseModules,
-    problem: fieldError,
+    problem: shownProblem,
     idNote: reviewIssuerNote(review, settledSlug),
     missing: missingAtLastReview(lastReview, run.pathway, issuerId),
     selectionProblem,
@@ -1651,34 +1711,36 @@ function IntakeForm({
   useStepHistory(review ? "review" : step, showPlace);
 
   return (
-    <IntakePanels
-      step={step}
-      review={review}
-      error={error}
-      otherProblems={otherProblems}
-      accepted={accepted}
-      approved={approved}
-      checksComplete={checksComplete === true}
-      busy={busy}
-      submitUncertain={submitUncertain}
-      capText={capText}
-      cap={cap}
-      synthetic={synthetic}
-      view={view}
-      folderInput={folderInput}
-      title={title}
-      previous={previous}
-      next={next}
-      readiness={readiness}
-      focusHeading={moved}
-      onAccept={acceptReviewItems}
-      onApprove={setApproved}
-      onEdit={editReviewedInputs}
-      onModules={changeReviewedModules}
-      onSubmit={submitReviewedRun}
-      onAdvance={advanceCurrentStep}
-      onPrevious={returnToPreviousStep}
-    />
+    <AnalystNameGapProvider value={analystNameGap}>
+      <IntakePanels
+        step={step}
+        review={review}
+        error={error}
+        otherProblems={otherProblems}
+        accepted={accepted}
+        approved={approved}
+        checksComplete={checksComplete === true}
+        busy={busy}
+        submitUncertain={submitUncertain}
+        capText={capText}
+        cap={cap}
+        synthetic={synthetic}
+        view={view}
+        folderInput={folderInput}
+        title={title}
+        previous={previous}
+        next={next}
+        readiness={readiness}
+        focusHeading={moved}
+        onAccept={acceptReviewItems}
+        onApprove={setApproved}
+        onEdit={editReviewedInputs}
+        onModules={changeReviewedModules}
+        onSubmit={submitReviewedRun}
+        onAdvance={advanceCurrentStep}
+        onPrevious={returnToPreviousStep}
+      />
+    </AnalystNameGapProvider>
   );
 }
 

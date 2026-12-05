@@ -16,7 +16,7 @@ from deploy_workflow import http_base
 from deploy_workflow.inbox import activity, runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import plain_reason as _plain_reason
-from deploy_workflow.library_index import Refused, read_inside
+from deploy_workflow.library_index import Refused, chain_execution, read_inside
 from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.owners.cpos_launch import METHODS
@@ -31,6 +31,7 @@ _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected
 _RUN_EVENTS = frozenset(
     {"delivery_started", "delivered", "stopped", "changes_not_produced", "model_not_published"}
 )
+_LOG = logging.getLogger(__name__)
 _FEED_LIMIT = 80
 _ENDED: tuple[runs.Status, ...] = ("failed", "capped", "rejected", "interrupted")
 _ENDED_SHOWN = 20
@@ -149,14 +150,14 @@ def _held(layout: Layout) -> str:
     return held if isinstance(held, str) else ""
 
 
-_TRY_AGAIN = "To try again, choose Use this run’s inputs on the run's page."
+_TRY_AGAIN = "To try again, choose Use this run's inputs on the run's page."
 _REPEATS = "If it ends the same way again, ask whoever runs the service to check the run's"
 _ASK_LOG = f"{_REPEATS} log."
 _ASK_RECORD = f"{_REPEATS} record."
 # The scheduler writes the details of a failure of its own (a start, a filing, a save, a rebuild)
 # to the service's log, not to the run's log (``logs/<run>.log`` holds only the launcher's output).
 _SERVICE_LOG_THEN_TRY_AGAIN = (
-    "Ask whoever runs the service to check the service's log, then choose Use this run’s inputs on "
+    "Ask whoever runs the service to check the service's log, then choose Use this run's inputs on "
     "the run's page."
 )
 _NO_REASON = (
@@ -188,6 +189,12 @@ _NOT_REBUILT = (
     "tries again on each check; if this stays, ask whoever runs the service to check the "
     "service's log."
 )
+# What ``runs.outcome`` stores as "stopped at the cap" and the scheduler as "approval not in place".
+_CAPPED = "The run reached its spending cap and stopped before the report."
+_REJECTED = "The run was not started because its approval was not in place."
+_UNREADABLE_RECORD = (
+    "this run's record cannot be read; ask whoever runs the service to check its log"
+)
 _STOPPED = re.compile(r"stopped: (?P<kind>.*)", re.DOTALL)  # ``outcome``: the log's stop kind
 _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "capped", not here)
     "provider": (
@@ -215,6 +222,8 @@ _CHECKER_REASONS: Mapping[str, str] = {
 # reader's sentence. The stored text, with its exit code, log path, file and module codes, stays
 # in the run record.
 _REASONS = (
+    (re.compile(r"stopped at the cap"), _CAPPED),
+    (re.compile(r"approval not in place"), _REJECTED),
     (re.compile(r"launcher exited -?\d+; see logs/\S+\.log"), _NO_REASON),  # -N: signal N
     (re.compile(r"not listed: .*", re.DOTALL), _NOT_LISTED),
     (re.compile(r"expected one deliveries/\*/delivery\.json, found \d+"), _DELIVERIES),
@@ -313,19 +322,25 @@ def _texts_are_strings(record: runs.Record) -> bool:
 
 
 def _active_resumes(records: Sequence[runs.Record]) -> dict[str, str]:
-    """Map stopped run ID -> active (queued/running) resumed run ID."""
-    return {
-        item.resumed_from: item.id
+    """Map stopped run ID -> the active (queued/running) resumed run of its resume chain."""
+    chains = runs.resume_chains(records)
+    active = {
+        chains[item.id]: item.id
         for item in records
         if item.resumed_from and item.status in ("queued", "running")
+    }
+    return {
+        item.id: active[chains[item.id]]
+        for item in records
+        if item.status in runs.RESUMABLE_STATUSES and chains[item.id] in active
     }
 
 
 def _finished_resumes(records: Sequence[runs.Record]) -> frozenset[str]:
-    """Return stopped run IDs that already have a finished resumed child run."""
-    return frozenset(
-        item.resumed_from for item in records if item.resumed_from and item.status == "finished"
-    )
+    """Return the run IDs whose resume chain holds a finished resumed run."""
+    chains = runs.resume_chains(records)
+    done = {chains[item.id] for item in records if item.resumed_from and item.status == "finished"}
+    return frozenset(item.id for item in records if chains[item.id] in done)
 
 
 def _resume_fields_for_live(record: runs.Record) -> dict[str, Any]:
@@ -350,81 +365,6 @@ def _resume_fields_for_ended(
     ):
         fields["resumable"] = True
     return fields
-
-
-def _has_calls_file(run_dir: Path) -> bool:
-    live = run_dir / "live"
-    calls = live / "calls.jsonl"
-    return not live.is_symlink() and calls.is_file() and not calls.is_symlink()
-
-
-def _has_live_symlink(run_dir: Path) -> bool:
-    live = run_dir / "live"
-    return live.is_symlink() or (live / "calls.jsonl").is_symlink()
-
-
-def _safe_run_dir(runs_root: Path, run_id: str) -> Path | None:
-    if not run_id:
-        return None
-    candidate = runs_root / run_id
-    if candidate.parent != runs_root or candidate.resolve() != candidate or not candidate.is_dir():
-        return None
-    if _has_live_symlink(candidate):
-        return None
-    return candidate
-
-
-def _collect_ancestor_modes(
-    runs_root: Path,
-    record: runs.Record,
-    by_id: Mapping[str, runs.Record],
-    modes: set[str],
-) -> bool:
-    seen = {record.id}
-    cur = record.resumed_from
-    while cur:
-        if cur in seen:
-            return False
-        seen.add(cur)
-        parent = by_id.get(cur)
-        if parent is None:
-            return False
-        parent_dir = _safe_run_dir(runs_root, parent.id)
-        if parent_dir is None:
-            return False
-        manifest = _manifest(parent_dir)
-        if (
-            _has_calls_file(parent_dir)
-            or not parent.resumed_from
-            or manifest.get("execution") != "live-provider"
-        ):
-            parent_exec = execution(parent_dir, parent, manifest)
-            if parent_exec is None:
-                return False
-            modes.add(parent_exec)
-        cur = parent.resumed_from
-    return True
-
-
-def _execution_with_origin(
-    layout: Layout,
-    record: runs.Record,
-    directory: Path,
-    manifest: dict[str, Any],
-    by_id: Mapping[str, runs.Record],
-) -> str | None:
-    """Resolve execution provenance across resumed chains, checking every ancestor."""
-    direct = execution(directory, record, manifest)
-    if not record.resumed_from or direct != "live-provider":
-        return direct
-    if _has_live_symlink(directory):
-        return None
-    modes: set[str] = {direct} if _has_calls_file(directory) else set()
-    if not _collect_ancestor_modes(layout.runs.resolve(), record, by_id, modes):
-        return None
-    if len(modes) > 1:
-        return None
-    return next(iter(modes)) if len(modes) == 1 else direct
 
 
 def listing(layout: Layout) -> http_base.Reply:
@@ -506,8 +446,16 @@ def listing(layout: Layout) -> http_base.Reply:
 def reply(layout: Layout, run_id: str) -> http_base.Reply:
     readable, bad_files = runs.load_readable(layout)
     if f"{run_id}.json" in bad_files:
-        # As before: a run whose own record cannot be read is an error, not an answer.
-        raise ValueError(f"{run_id}.json: unreadable run record")
+        # A run whose own record cannot be read is an error, not an answer: the page is told in
+        # words, and the cause (the exception's class, not its text or path) goes to the log.
+        try:
+            runs._load(layout.state / f"{run_id}.json")
+        except ValueError as error:
+            cause = f"cause {type(error.__cause__ or error).__name__}"
+        else:
+            cause = "unreadable at the first read; readable on re-read"
+        _LOG.error("run %s: its record cannot be read (%s)", run_id, cause)
+        raise http_base.refuse(500, _UNREADABLE_RECORD)
     record = next((item for item in readable if item.id == run_id), None)
     if record is None:
         raise http_base.refuse(404, "unknown run")
@@ -520,7 +468,6 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
     states = shown.get("modules", activity.module_states(record.pathway, [], record.modules))
     manifest = _manifest(directory)
     modules = _planned(manifest, states)
-    by_id = {item.id: item for item in readable}
     active = _active_resumes(readable)
     finished = _finished_resumes(readable)
     resume_fields = _resume_fields_for_ended(
@@ -550,7 +497,9 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             "approved_summary_limits": record.approved_summary_limits,
             "module_outputs": module_outputs(directory, record),
             "library_admission": library_admission(layout, record),
-            "execution": _execution_with_origin(layout, record, directory, manifest, by_id),
+            "execution": chain_execution(
+                directory, execution(directory, record, manifest), manifest.get("run")
+            ),
             "cap": _cap(manifest, shown.get("cap")),
             **usage,
             **resume_fields,

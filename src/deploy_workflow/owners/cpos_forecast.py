@@ -27,7 +27,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_workflow.method_scripts import currency_of
 from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
-from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
 from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
@@ -56,7 +56,8 @@ SOURCES = ("CP-2G", "CP-1")
 # A block that predates `currency` states none and is read as USD, the only currency the field's
 # absence ever meant. A block that states `scale` without `currency` is refused at acceptance when
 # CP-2G writes it (`cpos_launch._unstated_currency`) and withheld in `parse` when it is a layer-1
-# block; a retained CP-2G block that skipped acceptance still reads USD millions.
+# block; a retained CP-2G block that skipped acceptance still reads USD millions. A layer-1 block
+# that states neither is withheld from a new publication (`require_layer1_scale`).
 UNSTATED_CURRENCY = "USD"
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 
@@ -559,6 +560,24 @@ def _unit_problem_in(
         f"base {key}: row `{_cut(_plain(operand.row or ''), 60)}` states its {_cut(what, 40)} as "
         f"`{_cut(_plain(cell), 40)}`, not the block's unit ({_unit_of(scale, currency)}); state a "
         "reason instead of an amount"
+    )
+
+
+def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
+    """Whether a block that states no `scale`, so is read as millions, sits over another unit:
+    a statement row of CP-1, or a row a base amount names, states a unit and not millions. For
+    acceptance of a new block only: `parse` still reads a retained block without `scale`."""
+    if inputs.scale is not None:
+        return False
+    named = (_units_named(unit) for unit in statement_units(cp1_text))
+    if any(units and "millions" not in units for units in named):
+        return True
+    tables = _tables(cp1_text)
+    return any(
+        operand.row is not None
+        and operand.amount is not None
+        and _unit_problem_in(tables, key, operand, 1) is not None
+        for key, operand in inputs.base.items()
     )
 
 
@@ -1281,6 +1300,19 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
     inputs, _ = _stated_block(text, "CP-2G", False)
     _, results, _ = _computed(inputs)
     return {case: [_published(y) for y in result.years] for case, result in results.items()}
+
+
+def require_layer1_scale(cp1: bytes) -> None:
+    """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
+    `scale`: no acceptance check reads that block and no unit is inferred, so published, its
+    thousands would read as millions. Not part of `parse` or `model_files`: a delivery already
+    made from such a block still re-derives. ValueError, as for any unreadable block."""
+    inputs, _ = _stated_block(cp1.decode("utf-8"), "CP-1", False)
+    if inputs.scale is None:
+        raise ValueError(
+            "the forecast inputs state no `scale` or `currency`, so it is unknown whether their "
+            "amounts are millions or thousands"
+        )
 
 
 def model_files(

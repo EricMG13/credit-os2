@@ -302,6 +302,27 @@ def _retain_method_checks(path: Path, task: HandoffTask, response: bytes) -> Non
         _retain_review(path, json.dumps(record, sort_keys=True, indent=2).encode())
 
 
+def _judge(
+    task: HandoffTask,
+    response: bytes,
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    review_path: Path,
+) -> tuple[str, ...]:
+    """The issues of `response`, rechecked as it was first judged where that review is retained.
+    One sent back then and clean on that recheck would be newly accepted, so it is checked as
+    never judged."""
+    if not review_path.exists():
+        return _checked_handoff(task, response, check)
+    previous = json.loads(review_path.read_bytes())
+    if previous["response_sha256"] != _sha(response):
+        raise ValueError(f"cpos_response_changed: {task.module_id}")
+    prior = tuple(previous["issues"])
+    feedback = _checked_handoff(replace(task, prior_issues=prior), response, check)
+    if prior and not feedback:
+        return _checked_handoff(task, response, check)
+    return feedback
+
+
 def _handoff(  # noqa: PLR0913 - existing signature
     task: HandoffTask,
     directory: Path,
@@ -351,11 +372,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
             _put(response_path, response)
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
-        if review_path.exists():
-            previous = json.loads(review_path.read_bytes())
-            if previous["response_sha256"] != _sha(response):
-                raise ValueError(f"cpos_response_changed: {task.module_id}")
-        feedback = _checked_handoff(current, response, check)
+        feedback = _judge(current, response, check, review_path)
         review = {"response_sha256": _sha(response), "issues": feedback}
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
@@ -1215,6 +1232,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             try:
                 source = "CP-2G" if "CP-2G" in handoffs else "CP-1"
                 cpos_forecast.model_files(handoffs["CP-1"], handoffs[source], source, history=True)
+                if source == "CP-1":
+                    cpos_forecast.require_layer1_scale(handoffs["CP-1"])
             except ValueError as error:
                 # Fail-open, by design and only for ValueError (the inputs block is missing or
                 # invalid): the report is complete without the forecast, so the run still
@@ -1358,7 +1377,9 @@ def _delivered_execution(
 ) -> dict[str, Any]:
     """The words a delivered module carries: a run whose call log shows adapter calls only reads
     ``synthetic`` where it recorded ``live-provider``, by the one rule the app, the Library and the
-    workbook share (E-DL-08b). The completion record keeps the recorded value."""
+    workbook share (E-DL-08b). A run resumed from another run, with no call log of its own, reads
+    the kind its resume chain shows (E-DL-08c, `library_index.chain_execution`). The completion
+    record keeps the recorded value."""
     workflow = {"run": request.run.model_dump(mode="json"), "instructions": request.instructions}
     return displayed_execution(directory, workflow, execution)
 

@@ -3,7 +3,8 @@
 // the unit to a value and nothing else. A series that could not be read shows its note in place of
 // figures; a series with a value and a note shows both, the note beneath; and a change with no
 // earlier observation shows a dash. A move is a sign and a number:
-// no colour or arrow says whether it is good or bad, which this page does not know.
+// no colour or arrow says whether it is good or bad, which this page does not know. The delivered
+// attribution notices follow the table.
 //
 // The series' short name is a control: it shows the full name and where the series comes from on
 // a row beneath, and names both for a screen reader. In a card narrower than the table (a phone)
@@ -207,6 +208,12 @@ export function MarketTable({ market, headline }: { market: SignalMarket; headli
         The date under a value is that series&apos; own; the date under a change is the earlier
         observation it is measured from.
       </p>
+      {/* The publishers' attribution texts, a licence duty: drawn as delivered. */}
+      {market.notices.map((notice) => (
+        <p key={notice} className="mt-2 text-caption text-text-tertiary">
+          {notice}
+        </p>
+      ))}
     </div>
   );
 }

@@ -400,7 +400,8 @@ SOURCE_SUFFIXES = frozenset(
     }
 )
 FIRST_PAGES = 3  # Pages of each source kept for the offline document guess (page 1 is the cover).
-Cover = tuple[str, tuple[str, ...]]  # A source's file name and its first pages.
+# A source's file name, its first pages and whether any page of it holds readable text.
+Cover = tuple[str, tuple[str, ...], bool]
 MAX_OUTPUT_TOKENS = 32000  # What the retained live campaigns ran with.
 # Anthropic spends thinking tokens out of the same limit: in tdg-proof-snapshot-opus-001 CP-4's
 # 7,431 thinking tokens plus its handoff did not fit in 32,000, the turn stopped on max_tokens
@@ -559,6 +560,30 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
     return _pages(key, readable)
 
 
+def _has_readable_text(pages: Sequence[str]) -> bool:
+    """Some page holds a character a reader could see: not whitespace and not a control code.
+    The launch refuses a file with none of even a non-blank character; this is stricter so that
+    bytes such as a 3-byte "PDF" that merely decode as control codes are not counted as text."""
+    return any(ch.isprintable() and not ch.isspace() for page in pages for ch in page)
+
+
+def _folder_entries(folder: Path) -> list[Path]:
+    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
+    path leaves the resolved ``folder``, whether or not the launcher would read it."""
+    root = Path(os.path.realpath(folder))
+    entries = sorted(folder.rglob("*"))
+    if outside := [
+        path.relative_to(folder).as_posix()
+        for path in entries
+        if not Path(os.path.realpath(path)).is_relative_to(root)
+    ]:
+        raise LaunchRefused(
+            f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
+            "the link, or put a copy of what it points to in the folder"
+        )
+    return entries
+
+
 def _issuer_files(
     folder: Path, context: Path, directory: Path, *, cover_only: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
@@ -573,7 +598,7 @@ def _issuer_files(
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
-    for path in sorted(folder.rglob("*")):
+    for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
@@ -600,7 +625,7 @@ def _issuer_files(
             raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
         if not any(page.strip() for page in pages):
             raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
-        covers[key] = (name, tuple(pages[:FIRST_PAGES]))
+        covers[key] = (name, tuple(pages[:FIRST_PAGES]), _has_readable_text(pages))
         if is_html:
             converted[f"source-text/{key}"] = readable
             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(readable))
@@ -616,13 +641,14 @@ class Reading:
     documents: tuple[dict[str, Any], ...]  # Each pinned source's guess, as Prepared.documents.
     ignored: tuple[str, ...]  # Names the launcher skips without reading.
     sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE
+    unread: tuple[str, ...] = ()  # Sources (as in ``documents``) from which no readable text came.
 
 
 def _documents(
     covers: dict[str, Any],
 ) -> tuple[dict[str, Any], tuple[dict[str, Any], ...]]:
     """Each source's guess, and the same guesses as ``Prepared.documents`` rows."""
-    guesses = {key: guess_kind(name, pages) for key, (name, pages) in covers.items()}
+    guesses = {key: guess_kind(name, pages) for key, (name, pages, _) in covers.items()}
     rows = tuple(
         {
             "source": key,
@@ -814,9 +840,11 @@ def _apply_sector_rv(
                 path=rel_path, sha256=receipt.snapshot_sha256
             )
             staged[rel_path] = snap_bytes
+            snap_pages = _pages(receipt.source_name, snap_bytes)
             covers[receipt.source_name] = (
                 receipt.source_name,
-                tuple(_pages(receipt.source_name, snap_bytes)[:FIRST_PAGES]),
+                tuple(snap_pages[:FIRST_PAGES]),
+                _has_readable_text(snap_pages),
             )
         elif receipt.status == "failed":
             pinned.pop(receipt.source_name, None)
@@ -853,7 +881,8 @@ def read_documents(folder: Path) -> Reading:
         )
     except (OSError, ValueError) as error:
         raise LaunchRefused(f"--sources: cannot inspect Sector RV workbook: {error}") from error
-    return Reading(_documents(covers)[1], ignored, inspection.as_check())
+    unread = tuple(key for key, (_, _, text_read) in covers.items() if not text_read)
+    return Reading(_documents(covers)[1], ignored, inspection.as_check(), unread)
 
 
 HTML_MODEL_SCOPE = "The HTML Model and calculation JSON are not published by this launcher."
@@ -2228,7 +2257,10 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += _method_issues(task, text)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
-        return (*issues, *_forecast_issues(task, text, require_lines=require_lines))
+        forecast = _forecast_issues(
+            task, text, require_lines=require_lines, prior=task.prior_issues
+        )
+        return (*issues, *forecast)
 
     return check
 
@@ -2354,7 +2386,11 @@ def _reported_year_issues(
 
 
 def _forecast_issues(
-    task: HandoffTask, text: str, *, require_lines: bool = False
+    task: HandoffTask,
+    text: str,
+    *,
+    require_lines: bool = False,
+    prior: tuple[str, ...] | None = None,
 ) -> tuple[str, ...]:
     """Live run tdg-forecast-004 (2026-11-10): a forecast block delivery cannot parse is sent
     back for repair here, not dropped after payment. Declining (all null) stays the method's call
@@ -2396,6 +2432,7 @@ def _forecast_issues(
         _unnamed_flow_issues(inputs)
         or _reported_year_issues(task, inputs)
         or (
+            *_unstated_scale(task, inputs, prior),
             *_unstated_currency(inputs),
             *_shock_issues(task, inputs),
             *_downside_issues(task, text, inputs),
@@ -2621,6 +2658,25 @@ def _unstated_currency(inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
         return ()
     asked = "state `currency`: the three-letter code of the currency CP-1 reports its figures in"
     return (f"Forecast inputs: {asked}.",)
+
+
+def _unstated_scale(
+    task: HandoffTask, inputs: cpos_forecast.ForecastInputs, prior: tuple[str, ...] | None
+) -> tuple[str, ...]:
+    """A new block without `scale` is read as millions: over a CP-1 in another unit it is sent
+    back, whatever its pinned instructions asked (a run prepared before them and resumed). A
+    response judged before (`prior`, its issues then) is given this one only if it was then."""
+    if not cpos_forecast.unscaled_other_unit(inputs, task.handoffs["CP-1"].decode("utf-8")):
+        return ()
+    asked = (
+        "CP-1 states figures in a unit other than millions and the block states no `scale`, so "
+        "its amounts would be read as millions; state `scale` (1000 for amounts in thousands as "
+        "CP-1 prints them, 1 for amounts in millions) and `currency`: the three-letter code of "
+        "the currency CP-1 reports its figures in. If you cannot, set every driver's values to "
+        "[null, null, null] and say why in scope_limits."
+    )
+    issue = f"Forecast inputs: {asked}"
+    return (issue,) if prior is None or issue in prior else ()
 
 
 def _cap(text: str) -> Decimal:
@@ -3080,6 +3136,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+        if not 1 <= args.max_turns <= 64:
+            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
         _check_cli_route(args.config, args.live, args.ruling)
         adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)

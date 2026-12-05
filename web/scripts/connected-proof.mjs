@@ -831,22 +831,62 @@ async function checkCalendar(report, artifacts, channel, page) {
   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
   const list = report.getByRole("region", { name: "Event list", exact: true });
   const table = list.getByRole("table", { name: "Published events", exact: true });
-  // dc033f20 added the CP-1B handoff, one more four-event table: 10 handoffs x 4 events plus the
-  // header row is 41 rows, and each handoff has one "Synthetic note" row.
-  assert.equal(await table.getByRole("row").count(), 41);
+  // E-RP-02: the 10 handoffs record the same 4 events, and an event with the same label, date and
+  // precision is drawn once. The table is the header plus 4 folded rows, and the one "Synthetic
+  // note" row states its recording modules.
+  assert.equal(await table.getByRole("row").count(), 5);
+  const folded = table.getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "Synthetic note", exact: true }),
+  });
   assert.equal(
     await table.getByRole("rowheader", { name: "Synthetic note", exact: true }).count(),
-    10,
+    1,
   );
+  assert.match(
+    (await folded
+      .getByRole("cell")
+      .filter({ hasText: /^Recorded by/u })
+      .textContent()) ?? "",
+    /^Recorded by 10 modules/u,
+  );
+  // S7b: the folded row has one sources control. Its drawer states the 10 recording modules and
+  // gives each a link to its own Evidence row.
   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
-  const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
-  const href = await checkTraceFocus(page, source, /Filing p\.1/u);
-  assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
-  await table.waitFor();
+  const source = folded.getByRole("button", {
+    name: "Show sources for Synthetic note",
+    exact: true,
+  });
+  assert.equal(await source.count(), 1);
   await source.press("Enter");
-  await page.getByRole("dialog").getByRole("link", { name: "Open in Evidence" }).click();
-  await page.waitForURL(new URL(href, page.url()).href);
-  await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
+  const drawer = page.getByRole("dialog");
+  await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
+  const links = drawer.getByRole("link", { name: /^Recorded by /u });
+  assert.equal(await links.count(), 10);
+  const hrefs = await links.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href")));
+  assert.equal(new Set(hrefs).size, 10);
+  for (const href of hrefs) assert.match(href, /#evidence\/.+~[0-9a-f]{64}-\d+$/u);
+  // Closing the drawer with Escape returns focus to its trigger.
+  const trigger = await source.elementHandle();
+  try {
+    await page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "hidden" });
+    await page.waitForFunction((element) => document.activeElement === element, trigger);
+  } finally {
+    await trigger.dispose();
+  }
+  // The first and the last module's links each land on their own Evidence row.
+  const last = hrefs.length - 1;
+  for (const at of [0, last]) {
+    await source.press("Enter");
+    await drawer.getByText("Recorded by 10 modules", { exact: true }).waitFor();
+    await links.nth(at).click();
+    await page.waitForURL(new URL(hrefs[at], page.url()).href);
+    await report.getByRole("cell", { name: "Filing p.1", exact: true }).waitFor();
+    if (at !== last) {
+      await page.goBack();
+      await table.waitFor();
+    }
+  }
 }
 
 async function checkModuleRecords(report, page, modules) {
@@ -1403,9 +1443,10 @@ async function checkReadingLayout(report, page, channel) {
 async function checkDebtEvidence(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Financial foundation, Delivered/u }).click();
   const debt = report.getByRole("region", { name: "Debt maturities", exact: true });
+  // Drawn periods are compact (ruling 2026-11-30-redo-review, E-RP-08); the drawer keeps the written period.
   assert.equal(
     await debt.getByRole("img", { name: /^Debt maturities, \$m: / }).getAttribute("aria-label"),
-    "Debt maturities, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
+    "Debt maturities, $m: FY26 500, FY27 not supplied, FY28 1,250.",
   );
   await debt.screenshot({ path: path.join(artifacts, `${channel}-debt-maturities.png`) });
   await showTable(debt, "Debt maturities");

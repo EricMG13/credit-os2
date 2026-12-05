@@ -5,6 +5,7 @@
 // On a service the form adds a digest or changes one of the viewer's, which are listed above it
 // with Run once now, Edit and Delete; what a run did is the service's own sentence. No model is
 // called by the page: the service decides, and says, whether an issue was written.
+import { useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import { Select } from "@/components/base/select/select";
@@ -15,6 +16,7 @@ import { writes } from "../writes";
 import { Section } from "./Section";
 
 const SAVE_ID = "signal-digest-save-reason";
+const LIST_ID = "signal-digest-list-title";
 const RUN_ID = "signal-digest-run-reason";
 
 function Choice({
@@ -97,48 +99,53 @@ function DigestList({
     });
   };
   return (
-    <ul aria-label="Your digests">
-      {digests.map((digest) => (
-        <li
-          key={digest.id}
-          className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-hairline py-4"
-        >
-          <div className="min-w-48 flex-1">
-            <b className="block text-body font-semibold text-text-primary">{digest.name}</b>
-            {digest.paused === null ? null : (
-              <small className="block text-small text-text-tertiary">{digest.paused}</small>
-            )}
-          </div>
-          <Button
-            color="tertiary"
-            aria-label={`Run once now: ${digest.name}`}
-            onPress={() => {
-              run(digest);
-            }}
+    <section aria-labelledby={LIST_ID} className="flex flex-col gap-1">
+      <h3 id={LIST_ID} className="text-body font-semibold text-text-primary">
+        Your digests
+      </h3>
+      <ul aria-label="Your digests">
+        {digests.map((digest) => (
+          <li
+            key={digest.id}
+            className="flex flex-wrap items-center gap-x-2 gap-y-2 border-t border-border-hairline py-4"
           >
-            Run once now
-          </Button>
-          <Button
-            color="tertiary"
-            aria-label={`Edit: ${digest.name}`}
-            onPress={() => {
-              onEdit({ id: digest.id, value: valueOf(digest, form) });
-            }}
-          >
-            Edit
-          </Button>
-          <Button
-            color="tertiary"
-            aria-label={`Delete: ${digest.name}`}
-            onPress={() => {
-              onDelete(digest.id);
-            }}
-          >
-            Delete
-          </Button>
-        </li>
-      ))}
-    </ul>
+            <div className="min-w-48 flex-1">
+              <b className="block text-body font-semibold text-text-primary">{digest.name}</b>
+              {digest.paused === null ? null : (
+                <small className="block text-small text-text-tertiary">{digest.paused}</small>
+              )}
+            </div>
+            <Button
+              color="tertiary"
+              aria-label={`Run once now: ${digest.name}`}
+              onPress={() => {
+                run(digest);
+              }}
+            >
+              Run once now
+            </Button>
+            <Button
+              color="tertiary"
+              aria-label={`Edit: ${digest.name}`}
+              onPress={() => {
+                onEdit({ id: digest.id, value: valueOf(digest, form) });
+              }}
+            >
+              Edit
+            </Button>
+            <Button
+              color="tertiary"
+              aria-label={`Delete: ${digest.name}`}
+              onPress={() => {
+                onDelete(digest.id);
+              }}
+            >
+              Delete
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -211,9 +218,18 @@ export function DigestsSection({
   const page = usePageWrite();
   const edited = digests.find((digest) => digest.id === editing) ?? null;
   const missing = editing !== null && edited === null;
+  // Save with no name shows the sentence on the field and sends nothing; typing takes it away.
+  const [refused, setRefused] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  // The sentence belongs to a refused Save of a blank name: a filled name never sits beside it.
+  const unnamed = refused && value.name.trim() === "";
+  const switchEdit = (edit: Edit) => {
+    setRefused(false);
+    onEdit(edit);
+  };
   return (
     <Section
-      title={missing ? "Edit digest" : edited === null ? form.name : `Edit ${edited.name}`}
+      title="Digests"
       hint="A digest is written by a model from the stories it covers, on its schedule."
     >
       <div className="flex max-w-[640px] flex-col gap-5">
@@ -221,23 +237,29 @@ export function DigestsSection({
           <DigestList
             digests={digests}
             page={page}
-            onEdit={onEdit}
+            onEdit={switchEdit}
             onDelete={(id) => {
+              setRefused(false);
               onWrite(writes.dropDigest(id), editing === id);
             }}
             form={form}
           />
         )}
         <Input
+          ref={nameRef}
           label="Name"
+          isRequired
           value={value.name}
+          isInvalid={unnamed}
+          hint={unnamed ? "Enter the digest's name." : undefined}
           onChange={(text) => {
+            setRefused(false);
             onChange("name", text);
           }}
         />
         <Choice
           label="Covers"
-          hint="A group's topics, or a single topic."
+          hint="All stories, a group's topics, a single topic, or an issuer."
           options={form.coversOptions}
           value={value.covers}
           onChange={(text) => {
@@ -283,11 +305,16 @@ export function DigestsSection({
             missing
               ? undefined
               : () => {
+                  if (value.name.trim() === "") {
+                    setRefused(true);
+                    nameRef.current?.focus();
+                    return;
+                  }
                   onWrite(writes.digest(editing, bodyOf(edited, value)), true);
                 }
           }
           onCancel={() => {
-            onEdit(null);
+            switchEdit(null);
           }}
         />
       </div>

@@ -47,7 +47,8 @@ const PRESSABLE = [
   /^(Edit|Remove) your comment$/, // the author's own, where the service says they still may
   /^(Agree|Disagree|Seen)(, \d+)?: comment by /, // a reaction
   /^Send$/, // a comment or a reply
-  /^(New group|New topic|Propose a source|Import feed|Save digest)$/,
+  /^(New group|New topic|Propose a source|Save digest)$/,
+  /^(Import feed|Approve|Pause): /, // a source row's buttons, named for the source
   /^(Edit members|Edit|Delete|Run once now): /, // a group's members, a topic, a digest, a group
   /^(Topics|Rename): /, // a group's topics and its name
   /^(Top|Latest)$/, // the order of the list on screen
