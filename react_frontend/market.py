@@ -208,8 +208,12 @@ def issuer_identities(
                 key = linked.library_key
                 if key in found:  # explicit links only; None and UNLINKED are not keys (R17-15)
                     found[key].append(_signal_identity(key, linked, library))
-    base = tuple(issuer for listed in found.values() for issuer in listed)
-    return base + tuple(_signal_identity(i.key, i, found) for i in pinned if i.key in found)
+    elif pinned:
+        library = {key: tuple(held) for key, held in found.items()}
+        for issuer in pinned:
+            if issuer.key in found:
+                found[issuer.key].append(_signal_identity(issuer.key, issuer, library))
+    return tuple(issuer for listed in found.values() for issuer in listed)
 
 
 def _folded(text: str) -> str:
@@ -325,7 +329,7 @@ def admin_reply(
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
-_PINNED_IDENTITIES = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
+_PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _CONFIGURE_TRIES = 3
 _COMMIT_TRIES = 3
 _DECODE_ERRORS = (
@@ -1373,7 +1377,12 @@ def _computed_sections(
 
 
 def _pinned_issuers(rows: Sequence[sqlite3.Row]) -> tuple[MarketIssuer, ...]:
-    return tuple(MarketIssuer(r[0], r[1], r[2], aliases=tuple(json.loads(r[3]))) for r in rows)
+    with _decoding("The stored pinned Signal identities"):
+        items = []
+        for r in rows:
+            k, n, c = _stored_text(r[0]), _stored_text(r[1]), _stored_text(r[2])
+            items.append(MarketIssuer(k, n, c, aliases=_texts(json.loads(_stored_text(r[3])))))
+        return tuple(items)
 
 
 class Desk:
@@ -1393,6 +1402,9 @@ class Desk:
         self._purge_hooks = [on_purge] if on_purge is not None else []
         self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
         self._pinned_loaded: bool = False
+        self._pin_epoch = 0
+        self._pin_inflight: threading.Event | None = None
+        self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
         self._wake = threading.Event()
         self._stopped = threading.Event()
@@ -1510,29 +1522,28 @@ class Desk:
         with self._lock:
             self._purge_hooks.append(cb)
 
-    def _connect_readonly(self) -> sqlite3.Connection | None:
+    def query_history[T](
+        self, fn: Callable[[sqlite3.Connection], T], *, timeout: float = 5.0
+    ) -> T | None:
         _refuse_links(self._store)
         if not self._store.exists():
             return None
         try:
-            db = sqlite3.connect(f"{self._store.absolute().as_uri()}?mode=ro", uri=True)
+            db = sqlite3.connect(
+                f"{self._store.absolute().as_uri()}?mode=ro", uri=True, timeout=timeout
+            )
         except sqlite3.OperationalError:
             if self._store.exists():
                 raise
             return None
-        db.row_factory = sqlite3.Row
-        return db
-
-    def query_history[T](self, fn: Callable[[sqlite3.Connection], T]) -> T | None:
-        if (db := self._connect_readonly()) is not None:
-            with closing(db):
-                try:
-                    return fn(db)
-                except sqlite3.OperationalError as error:
-                    if not str(error).startswith("no such table: rv_") and str(error) != (
-                        "no such table: pinned_signal_identities"
-                    ):
-                        raise
+        with closing(db):
+            db.row_factory = sqlite3.Row
+            missing = "no such table: pinned_signal_identities"
+            try:
+                return fn(db)
+            except sqlite3.OperationalError as error:
+                if str(error) != missing and not str(error).startswith("no such table: rv_"):
+                    raise
         return None
 
     def history_revision(self) -> int:
@@ -1542,29 +1553,51 @@ class Desk:
                     return int(market_history.history_status(db)["revision"])
         return 0
 
+    def _refresh_pins(self, epoch: int, *, timeout: float) -> tuple[MarketIssuer, ...]:
+        rows = self.query_history(lambda db: db.execute(_PINS_SQL).fetchall(), timeout=timeout)
+        issuers = _pinned_issuers(rows) if rows is not None else ()
+        with self._pin_lock:
+            if self._pin_epoch == epoch:
+                self._pinned_snapshot, self._pinned_loaded = issuers, rows is not None
+            return self._pinned_snapshot
+
+    def _warm_pins(self, epoch: int, done: threading.Event) -> None:
+        try:
+            self._refresh_pins(epoch, timeout=0.0)
+        except (OSError, sqlite3.Error) as error:
+            _LOGGER.warning("Pinned Signal identity read failed (%s).", type(error).__name__)
+        finally:
+            done.set()
+            with self._pin_lock:
+                if self._pin_inflight is done:
+                    self._pin_inflight = None
+
     def pinned_signal_identities(
         self, *, deadline_s: float | None = None
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
-        if deadline_s is None:
-            if self._pinned_loaded and self._store.exists():
-                _refuse_links(self._store)
+        with self._pin_lock:
+            if self._pinned_loaded and (deadline_s is not None or self._store.exists()):
+                if deadline_s is None:
+                    _refuse_links(self._store)
                 return self._pinned_snapshot
-            self._pin_lock.acquire()
-        elif (
-            self._pinned_loaded
-            or deadline_s <= 0
-            or not self._pin_lock.acquire(timeout=min(deadline_s, 0.020))
-        ):
-            return self._pinned_snapshot
-        try:
-            if deadline_s is None or not self._pinned_loaded:
-                rows = self.query_history(lambda db: db.execute(_PINNED_IDENTITIES).fetchall())
-                self._pinned_snapshot = _pinned_issuers(rows or ())
-                self._pinned_loaded = rows is not None
-            return self._pinned_snapshot
-        finally:
-            self._pin_lock.release()
+            epoch = self._pin_epoch
+            if deadline_s is None:
+                done = None
+            elif deadline_s <= 0 or self._stopped.is_set():
+                return self._pinned_snapshot
+            elif (done := self._pin_inflight) is None:
+                done = threading.Event()
+                worker = threading.Thread(
+                    target=self._warm_pins, args=(epoch, done), name="pin-read", daemon=True
+                )
+                worker.start()
+                self._pin_inflight, self._pin_thread = done, worker
+        if done is not None:
+            done.wait(deadline_s)
+            with self._pin_lock:
+                return self._pinned_snapshot
+        return self._refresh_pins(epoch, timeout=5.0)
 
     def update_pinned_signal_identities(
         self, identities: Sequence[MarketIssuer], *, generation: int | None = None
@@ -1574,34 +1607,30 @@ class Desk:
             if generation is None and not pins and not self._store.exists():
                 return
             with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-                stored = db.execute(
-                    """SELECT MAX(pinned_signal_generation,
-                        (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
-                       FROM state WHERE id = 1"""
-                ).fetchone()[0]
+                sql = """SELECT MAX(pinned_signal_generation,
+                    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
+                    FROM state WHERE id = 1"""
+                if (row := db.execute(sql).fetchone()) is None:
+                    raise sqlite3.DatabaseError("The market store has no state row.")
+                stored = row[0]
                 gen = stored if generation is None else generation
                 if gen < stored:
-                    snapshot = _pinned_issuers(db.execute(_PINNED_IDENTITIES).fetchall())
+                    snapshot = _pinned_issuers(db.execute(_PINS_SQL).fetchall())
                 else:
                     rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
-                    if gen != stored or rows != {
-                        r[:3]: r[3] for r in db.execute(_PINNED_IDENTITIES)
-                    }:
+                    if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINS_SQL)}:
                         # The generation survives a projection with no explicit links.
-                        db.execute(
-                            "UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,)
-                        )
-                        db.execute("DELETE FROM pinned_signal_identities")
-                        sql = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
+                        up = "UPDATE state SET pinned_signal_generation = ? WHERE id = 1"
+                        ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
                         at = self._clock().isoformat()
-                        db.executemany(
-                            sql, ((*key, aliases, at, gen) for key, aliases in rows.items())
-                        )
+                        db.execute(up, (gen,))
+                        db.execute("DELETE FROM pinned_signal_identities")
+                        db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
                     snapshot = tuple(pins[key] for key in sorted(pins))
             with self._pin_lock:
                 # Publish after commit while the writer lock still orders updates on this desk.
-                self._pinned_snapshot = snapshot
-                self._pinned_loaded = True
+                self._pin_epoch += 1
+                self._pinned_snapshot, self._pinned_loaded = snapshot, True
 
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
@@ -2095,11 +2124,15 @@ class Desk:
         self._wake.set()
         with self._lock:
             stop, checking = self._check_stop, self._check_thread
+        with self._pin_lock:
+            pin_thread = self._pin_thread
         if stop is not None:
             stop.set()
         for thread in (self._worker, checking):
             if thread is not None:
                 thread.join(timeout=1)
+        if pin_thread is not None:
+            pin_thread.join(timeout=0.1)
 
 
 RvDesk = Desk  # the answer keys import the desk under this name; one class, two names

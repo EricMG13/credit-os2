@@ -16,6 +16,11 @@ from deploy_workflow.signal import issuers, store
 from react_frontend import market, screens, signal_host
 from react_frontend.coverage_engine import signal_projection as sp
 
+_PUB = {
+    "workspace": {"runs": {"a": {"folder": "r1", "issuerKey": "k1"}}},
+    "catalogue": {"real": [{"id": "r1", "name": "Alpha"}]},
+}
+
 
 def test_projection_refresh_triggers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     host = signal_host.SignalHost(tmp_path, environ={})
@@ -41,6 +46,11 @@ def test_projection_refresh_triggers(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(host.loop, "run_once", lambda _: passed.set())
     with signal_host.running(host):
         assert refreshed.wait(2) and passed.is_set()
+    both = market.issuer_identities(_PUB, tmp_path, pinned=(MarketIssuer("k1", "Alpha"),))
+    assert len(both) == 2
+    for err in (TypeError, KeyError):
+        bad_host = signal_host.SignalHost(tmp_path, environ={}, library=Mock(side_effect=err("x")))
+        assert bad_host.publish_projection() is None
 
 
 def test_newer_projection_wins_when_older_thread_finishes_last(tmp_path: Path) -> None:
@@ -60,23 +70,23 @@ def test_pins_reject_stale_generation_even_after_empty_publication(tmp_path: Pat
     desk.update_pinned_signal_identities(new, generation=4)
     desk.update_pinned_signal_identities(old, generation=3)
     assert market.Desk(tmp_path).pinned_signal_identities() == new
+    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db, db:
+        db.execute("UPDATE pinned_signal_identities SET aliases_json = '{'")
+    with pytest.raises(sqlite3.DatabaseError):
+        market.Desk(tmp_path).pinned_signal_identities()
     desk.update_pinned_signal_identities((), generation=5)
     reopened = market.Desk(tmp_path)
     reopened.update_pinned_signal_identities(old, generation=4)
     assert reopened.pinned_signal_identities() == ()
 
 
-@pytest.mark.parametrize("delay", ["pin write", "warm metadata"])
+@pytest.mark.parametrize("delay", ["pin write", "warm metadata", "cold stat", "cold lock"])
 def test_outage_pins_fit_the_caller_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay: str
 ) -> None:
     desk, reader = market.Desk(tmp_path), sp.SignalProjectionReader()
-    writing, release = Event(), Event()
+    target, holder, writing, release = desk, None, Event(), Event()
     library, pin = MarketIssuer("k1", "Alpha"), MarketIssuer("k1", "Linked")
-    publication = {
-        "workspace": {"runs": {"a": {"folder": "r1", "issuerKey": "k1"}}},
-        "catalogue": {"real": [{"id": "r1", "name": "Alpha"}]},
-    }
     clock, stat = desk._clock, Path.stat
 
     def slow_clock():
@@ -97,12 +107,19 @@ def test_outage_pins_fit_the_caller_deadline(
                 assert writing.wait(1)
             else:
                 desk.update_pinned_signal_identities((pin,), generation=1)
-                monkeypatch.setattr(Path, "stat", slow_stat)
+                if delay in {"cold stat", "cold lock"}:
+                    desk.close()
+                    target = market.Desk(tmp_path)
+                if delay in {"warm metadata", "cold stat"}:
+                    monkeypatch.setattr(Path, "stat", slow_stat)
+                elif delay == "cold lock":
+                    holder = sqlite3.connect(desk._store, isolation_level=None)
+                    holder.execute("BEGIN EXCLUSIVE")
             start = monotonic()
             identities = sp.issuer_identities_with_pin(
-                publication,
+                _PUB,
                 signal_root=None,
-                market_desk=desk,
+                market_desk=target,
                 signal_reader=reader,
                 projection_path=sp.projection_path(tmp_path),
                 reader_fn=lambda _: (release.wait(1), None)[1],
@@ -110,12 +127,14 @@ def test_outage_pins_fit_the_caller_deadline(
             assert monotonic() - start <= 0.250
             if delay == "pin write":
                 writer.result(timeout=1)
-                assert identities == (library,)
-            else:
-                assert identities == (library, pin)
+            assert identities == ((library, pin) if delay == "warm metadata" else (library,))
         finally:
             release.set()
+            if holder is not None:
+                holder.execute("ROLLBACK")
+                holder.close()
             reader.close()
+            target.close()
 
 
 def test_reader_never_submits_a_third_wedged_read(
@@ -129,6 +148,8 @@ def test_reader_never_submits_a_third_wedged_read(
         release.wait(2)
 
     try:
+        assert reader.read(tmp_path, deadline_s=0.040, reader_fn=load).state == "locked"
+        assert submit.call_count == 0
         for _ in range(4):
             assert reader.read(tmp_path, deadline_s=0.1, reader_fn=load).state == "locked"
         assert submit.call_count == 2

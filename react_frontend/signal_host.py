@@ -42,7 +42,6 @@ import threading
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import MappingProxyType
@@ -118,6 +117,7 @@ class SignalHost:
         library: Callable[[], Sequence[Any]] | None = None,
     ) -> None:
         self.loop = service.Loop(root, ai=ai_run.Setup(environ=ai_environ(environ)))
+        self.loop.on_pass = lambda: self.publish_projection()
         self.publisher = SignalProjectionPublisher(root)
         self._library = library
 
@@ -126,7 +126,7 @@ class SignalHost:
             if library is None and self._library is not None:
                 library = self._library()
             return self.publisher.publish_from_store(library if library is not None else ())
-        except (OSError, ValueError, sqlite3.Error, store.StoreError) as error:
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, store.StoreError) as error:
             log.warning("Signal projection refresh failed (%s)", type(error).__name__)
             return None
 
@@ -284,14 +284,6 @@ def _loop_log(root: Path, worker: threading.Thread) -> Iterator[Path]:
         handler.close()
 
 
-def _run_loop(host: SignalHost, stop: threading.Event, tick: float) -> None:
-    while True:
-        host.loop.run_once(datetime.now(UTC))
-        host.publish_projection()
-        if stop.wait(tick):
-            return
-
-
 @contextmanager
 def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
     """Run the hosted loop for the length of the block: recovery, then a pass every `tick`
@@ -302,7 +294,7 @@ def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
         return
     stop = threading.Event()
     worker = threading.Thread(
-        target=_run_loop, args=(host, stop, tick), name="signal-loop", daemon=True
+        target=host.loop.run_until, args=(stop, tick), name="signal-loop", daemon=True
     )
     with _loop_log(host.loop.root, worker):
         host.recover()

@@ -5,7 +5,8 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import CancelledError, ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError as _Cancel
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -19,12 +20,13 @@ from react_frontend import market
 
 PROJECTION_RELATIVE_PATH = Path("_engine") / "coverage_signal_projection.json"
 CALLER_DEADLINE_SECONDS = 0.250
+INTERNAL_WAIT_CAP_SECONDS = 0.200
 SIGNAL_STATES = frozenset({"ok", "empty", "stale", "locked", "disconnected", "disabled"})
 type _State = Literal["ok", "empty", "stale", "locked", "disconnected", "disabled"]
 type _Payload = Mapping[str, Any]
 type _Load = Callable[[Path], SignalProjection | None] | None
 _LOG = logging.getLogger(__name__)
-_READ_ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, CancelledError)
+_READ_ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError, _Cancel)
 _LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS: dict[Path, threading.Lock] = {}
 _RESERVED: dict[Path, int] = {}
@@ -189,13 +191,13 @@ class SignalProjectionReader:
         with self._lock:
             if self._closed:
                 return _result("disconnected", self._last_good, t0)
-            if not self._slots.acquire(blocking=False):
+            cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
+            if cap <= 0 or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
             future = self._executor.submit(run)
-        cap = min(0.200, deadline_s - (monotonic() - t0) - 0.050)
         state: _State = "disconnected"
         proj = None
-        if cap <= 0 or not wait([future], timeout=cap).done:
+        if not wait([future], timeout=cap).done:
             if future.cancel():
                 self._slots.release()
             state = "locked"
@@ -252,7 +254,7 @@ def issuer_identities_with_pin(
             if desk is not None:
                 desk.update_pinned_signal_identities(pinned, generation=proj.generation)
     if desk is not None:
-        remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.015)
+        remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
         pinned = desk.pinned_signal_identities(deadline_s=remaining)
     ordered = sorted(pinned, key=lambda i: (i.key, i.name, i.cik))
     return market.issuer_identities(publication, None, pinned=ordered)
