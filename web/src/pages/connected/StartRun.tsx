@@ -698,7 +698,10 @@ function IntakeForm({
     const issuerChanged =
       key === "issuer_name" && String(value).trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
-    if (issuerChanged) clearRvMatch();
+    if (issuerChanged) {
+      if (!identity.sector?.trim()) manualSectorRef.current = false;
+      clearRvMatch();
+    }
     if (key === "sector") {
       manualSectorRef.current = true;
       markSectorOverridden();
@@ -985,7 +988,7 @@ function IntakeForm({
     setCopy({ run: latestRun, prior });
     setPriorNote(prior.error || "");
     setContext(startingContext(prior.context ? template : context, prior));
-    manualSectorRef.current = Boolean(prior.context?.identity.sector?.trim());
+    if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector?.trim());
     clearRvMatch();
     setPurposeTouched(Boolean(prior.context));
     setPurposeChosen(false);

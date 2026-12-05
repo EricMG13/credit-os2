@@ -1,5 +1,7 @@
 """Read-only RV Book issuer match and taxonomy suggestion for StartRun."""
 
+import logging
+import sqlite3
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -47,11 +49,7 @@ def _catalog(rows: Sequence[RvRow], mapping: TabMapping) -> dict[str, Any]:
 
 
 def _borrower(rows: Sequence[RvRow]) -> str | None:
-    for row in rows:
-        cell = row.values.get("Borrower Name")
-        if cell is not None and isinstance(cell.value, str) and cell.value.strip():
-            return cell.value.strip()
-    return None
+    return next((name.strip() for row in rows if (name := rvm._text(row, "Borrower Name"))), None)
 
 
 def _uniform(items: Sequence[Any], attr: str) -> Any:
@@ -84,9 +82,9 @@ def _unique(
         "bicsL2": bics_l2,
         "sourceField": first.source_field,
         "rvSnapshotAt": book.read_at.isoformat(),
-        "suggestedSector": f"{first.l1} / {first.l2}" if first.l2 else base,
+        "suggestedSector": f"{first.l1} / {first.l2}" if base and first.l2 else base,
     }
-    return _reply("stale" if stale else "unique", catalog, found, cls)
+    return _reply("stale" if stale else "unique", catalog, replace(found, reason=None), cls)
 
 
 class _MatchInputs(TypedDict, total=False):
@@ -109,17 +107,17 @@ def match_issuer_suggestion(
     eligible = (TAB_KIND_UNIVERSE, TAB_KIND_LEGACY_ISSUER)
     rows = tuple(r for tab in book.tabs if tab.tab_kind in eligible for r in tab.rows)
     catalog = _catalog(rows, mapping)
-    name_q, figi_q = name.strip(), figi.strip()
-    if not name_q and not figi_q:
+    name, figi = name.strip(), figi.strip()
+    if not name and not figi:
         return _reply("unmatched", catalog)
     found = rvm.match_issuers(
         rows,
-        (rvm.RvIssuer("query", (name_q,) if name_q else ()),),
+        (rvm.RvIssuer("query", (name,) if name else ()),),
         inputs.get("aliases", ()),
         mapping,
-        stored={"query": frozenset({figi_q})} if figi_q else {},
+        stored={"query": frozenset({figi})} if figi else {},
     ).issuers["query"]
-    if found.matched_by is not None and found.reason is None and found.rows:
+    if found.matched_by is not None and found.reason in (None, rvm.SECTORS_DIFFER) and found.rows:
         matched_tabs = {row.tab for row in found.rows}
         stale = stale or any(tab.kept and tab.tab in matched_tabs for tab in book.tabs)
         return _unique(found, book, mapping, catalog, stale=stale)
@@ -131,9 +129,9 @@ def _query(raw: str) -> tuple[str, str]:
     if len(raw) > 2048:
         raise http_base.refuse(400, "Query exceeds maximum length.")
     try:
-        params = parse_qs(raw, keep_blank_values=True, errors="strict")
-    except UnicodeDecodeError as error:
-        raise http_base.refuse(400, "Query must be valid UTF-8.") from error
+        params = parse_qs(raw, keep_blank_values=True, strict_parsing=True, errors="strict")
+    except (UnicodeDecodeError, ValueError) as error:
+        raise http_base.refuse(400, "Invalid query parameter.") from error
     for key, (value, *repeated) in params.items():
         if key not in {"name", "figi"} or repeated:
             raise http_base.refuse(400, "Invalid query parameter.")
@@ -149,7 +147,7 @@ def match_reply(
     accounts: Path | None,
     account: account_store.Account | None,
 ) -> http_base.Reply | None:
-    """Serve ``GET /connected/market/match`` from ``desk.snapshot()`` with zero network calls."""
+    """Serve the match offline, leaving StartRun usable when the optional book is unreadable."""
     if url.path != MATCH_PATH:
         return None
     if accounts is not None:
@@ -159,8 +157,16 @@ def match_reply(
             raise http_base.refuse(403, service.PREPARATION_DENIAL)
     if handler.command != "GET":
         return http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
+    if url.fragment:
+        raise http_base.refuse(400, "Invalid query parameter.")
     name, figi = _query(url.query)
-    snap = desk.snapshot() if desk is not None else market.Snapshot(None, False)
+    try:
+        snap = desk.snapshot() if desk is not None else market.Snapshot(None, False)
+    except (sqlite3.Error, OSError, market.MarketStoreCorrupt):
+        logging.getLogger(__name__).warning(
+            "Market book unavailable for StartRun match", exc_info=True
+        )
+        return http_base.Reply(200, _reply("unavailable"), {"Cache-Control": "no-store"})
     inputs: _MatchInputs = {"aliases": snap.aliases, "mapping": snap.mapping}
     body = match_issuer_suggestion(snap.book, name=name, figi=figi, stale=snap.stale, **inputs)
     return http_base.Reply(200, body, {"Cache-Control": "no-store"})

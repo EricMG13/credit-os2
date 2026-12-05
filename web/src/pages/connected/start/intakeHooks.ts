@@ -153,7 +153,6 @@ export function useRvMatchPrefill(
   const inFlight = useRef<AbortController>(null);
   const lastQueriedRef = useRef<string>(null);
   const applySector = useEffectEvent(onPrefillSector);
-
   useEffect(() => {
     const trimmed = issuerName.trim();
     if (!enabled || !trimmed || lastQueriedRef.current === trimmed) return;
@@ -162,9 +161,13 @@ export function useRvMatchPrefill(
     const { signal } = controller;
     const lookup = async () => {
       try {
-        const res = await fetch(`/connected/market/match?name=${encodeURIComponent(trimmed)}`, {
-          signal,
-        });
+        const url = `/connected/market/match?name=${encodeURIComponent(trimmed)}`;
+        const res = await fetch(url, { signal });
+        if (!res.ok && !signal.aborted) {
+          lastQueriedRef.current = trimmed;
+          console.warn("RV Book sector lookup failed", res.status);
+          return;
+        }
         const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json()) : undefined;
         if (!parsed || signal.aborted) return;
         lastQueriedRef.current = trimmed;
@@ -183,7 +186,6 @@ export function useRvMatchPrefill(
       controller.abort();
     };
   }, [enabled, issuerName, manualSectorRef]);
-
   return {
     rvMatch,
     clearRvMatch: () => {
