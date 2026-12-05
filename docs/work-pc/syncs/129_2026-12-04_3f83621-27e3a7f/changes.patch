@@ -1,0 +1,923 @@
+diff --git a/docs/rulings/2026-12-04-market-route-other-methods.md b/docs/rulings/2026-12-04-market-route-other-methods.md
+new file mode 100644
+index 000000000..1c3177867
+--- /dev/null
++++ b/docs/rulings/2026-12-04-market-route-other-methods.md
+@@ -0,0 +1,39 @@
++# The market route answers its own other methods (CV-069)
++
++by: the audit coordinator (not the owner); relayed after the PR manager's message (owner-approved channel D225)
++date: 2026-12-04
++
++A decision record for PR #390. It carries no `lifts:` or `configs:` line, changes no pathway cap and
++calls no provider. It is the committed reference for the change to the auth deny-by-default answer
++key (`tests/test_auth_deny_by_default.py`).
++
++## Source
++
++The 2026-12-04 user-story audit, story CV-069 (coverage, "Admin: market API access control"). Its
++row in the audit's story sheet, `docs/audit/2026-12-04-user-stories/user-stories.csv` (on branch
++`claude/feature-audit-user-stories-2fce7a`, not yet on `main`), gives the expected behaviour as
++"... 403 'Only an Admin can manage the market file.' for non-admins; 400 on query/fragment or bad
++body; 405 for other methods; ..." and records the failure as "E-CV-06: a PATCH to
++/connected/admin/market returns 501 with Python's default HTML error page ('Unsupported method')
++instead of the documented JSON 405". The audit's targets file (`SPEC-targets.md`, gitignored) sets
++E-CV-06 as a fix under audit ruling CR-8: "CV-069 is a fix (the route's own 405 is unreachable
++today)."
++
++## Rule
++
++PATCH, PUT, HEAD and OPTIONS to `/connected/admin/market` are answered by the market route, never
++by the server's HTML 501 page. Requests to other paths keep their present answers, and
++`/signal/api/` keeps its own table.
++
++## Order of answers
++
++1. The auth gate, or the local-user origin check, answers first. With no session the answer is 401
++   and no route code runs.
++2. Then the route's own checks run, in this order: session, disabled account, Admin. A non-admin
++   gets 403 "Only an Admin can manage the market file."
++3. An Admin gets 405 with the JSON body `{"error": "Method not allowed."}` and `Allow: GET, POST`.
++
++## Consequence for the answer key
++
++`tests/test_auth_deny_by_default.py` expects exactly this for those four methods on that one path,
++and spies the market route so that a gate bypass fails the key. Every other row is unchanged.
+diff --git a/proof/admission.py b/proof/admission.py
+index e865acd49..5eb257451 100644
+--- a/proof/admission.py
++++ b/proof/admission.py
+@@ -15,6 +15,19 @@ RECOVERY_NOTICE = Path(__file__).with_name("northbridge-restructuring-notice.txt
+ RATINGS_MODULES = ("CP-0", "CP-1", "CP-2A", "CP-2G", "CP-2H")
+ MARKET_MODULES = ("CP-0", "CP-1", "CP-3D")
+ RECOVERY_MODULES = ("CP-0", "CP-1", "CP-2A", "CP-4", "CP-2G", "CP-4C")
++STRUCTURAL_MODULES = ("CP-0", "CP-1", "CP-4")
++# The dates the canned handoffs' Period cells support: April as written, March by the launcher's
++# rewrite. A Full run on any other date fails CP-3's Period-equals-as-of rule, so Review refuses it.
++FULL_DATES = ("2025-03-31", "2025-04-30")
++CUSTOM_CASES = (
++    "Custom walkthroughs cover only these documented cases. Structural priority (within Legal & "
++    f"covenants): Northbridge Synthetic Group, 2025-03-31, {FILING.name} and {AGREEMENT.name} "
++    "with the agreement marked executed. Ratings & triggers or Market-implied risk: Example "
++    f"Synthetic Group, 2025-04-30, {FILING.name} only with no legal documents. Recovery & "
++    "fulcrum: Northbridge Synthetic Group, 2025-04-30, "
++    f"{FILING.name}, {AGREEMENT.name} and {RECOVERY_NOTICE.name} with the agreement marked "
++    "executed."
++)
+ 
+ 
+ def verify_upload(sources: Path, context: Path) -> str:
+@@ -49,6 +62,11 @@ def verify_case(
+         raise ValueError("Walkthroughs require a first run with no earlier comparison.")
+     if context.run.pathway not in {"credit_snapshot", "custom"}:
+         raise ValueError("This pathway is for exploration only. Choose Full for a walkthrough.")
++    if context.run.pathway == "credit_snapshot" and context.run.as_of not in FULL_DATES:
++        raise ValueError(
++            "A Full walkthrough supports only the as-of dates "
++            f"{FULL_DATES[0]} and {FULL_DATES[1]}; the canned handoffs carry no other period."
++        )
+     digest = verify_upload(sources, context_path)
+     has_recovery_notice = (sources / RECOVERY_NOTICE.name).is_file()
+     if has_recovery_notice and context.run.pathway != "custom":
+@@ -88,10 +106,13 @@ def verify_case(
+             and not (sources / PORTFOLIO.name).is_file()
+         )
+         if not (recovery or ((structural or filing_only) and not has_recovery_notice)):
+-            raise ValueError(
+-                "Custom walkthroughs require the documented Structural priority, "
+-                "Ratings & triggers, Market-implied risk, or Recovery & fulcrum case."
++            hint = (
++                " Your selection is the whole Legal & covenants module: choose the Structural "
++                "priority scope."
++                if selection.modules == STRUCTURAL_MODULES and not selection.phases
++                else ""
+             )
++            raise ValueError(CUSTOM_CASES + hint)
+     return digest
+ 
+ 
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index da8b9cb75..ff422a674 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -12,7 +12,6 @@ import threading
+ from collections.abc import Iterator, Mapping
+ from contextlib import closing, contextmanager
+ from datetime import UTC, datetime
+-from functools import partialmethod
+ from pathlib import Path
+ from typing import Any, NamedTuple
+ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
+@@ -438,6 +437,9 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
+     template["identity"].update(issuer_name="", issuer_id="")
+     if synthetic:
+         template["run"]["case_kind"] = "synthetic"
++        # The canned handoffs carry April 2025 periods; the form must open on a date a Full
++        # walkthrough admits (proof.admission.FULL_DATES), not the example case's own date.
++        template["run"]["as_of"] = "2025-04-30"
+     return template
+ 
+ 
+@@ -620,6 +622,17 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
+         raise reply
+ 
+ 
++def _other_method(
++    handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
++) -> None:
++    """PATCH, PUT, HEAD, OPTIONS: the market route answers its own 405 (JSON, with Allow); every
++    other path is Signal's (or the 501)."""
++    if urlsplit(handler.path).path == market.ADMIN_PATH:
++        handler.serve_request(lambda url: _market_request(handler, url, routes))
++    else:
++        signal_host.other_method(handler, signal)
++
++
+ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+     path = url.path
+     handler._auth_get(url)
+@@ -721,14 +734,17 @@ def _handler(
+             _require_writable(read_only)
+             super()._delete(url)
+ 
+-        do_PATCH = do_HEAD = do_OPTIONS = partialmethod(signal_host.other_method, signal)
++        def _other_method(self) -> None:
++            _other_method(self, signal, routes)
++
++        do_PATCH = do_HEAD = do_OPTIONS = _other_method
+ 
+         def do_PUT(self) -> None:
+             # A saved screen is updated by PUT; every other PUT is Signal's (or the 501).
+             if urlsplit(self.path).path.startswith(screens.PREFIX + "/"):
+                 self.serve_request(self._put_screen)
+             else:
+-                signal_host.other_method(self, signal)
++                self._other_method()
+ 
+         def _put_screen(self, url: SplitResult) -> None:
+             _screens_request(self, url, routes)
+@@ -749,6 +765,7 @@ class Server(service._Server):
+     signal: signal_host.SignalHost | None = None
+     market_desk: market.Desk | None = None
+     auth_config: EntraRuntimeConfig | None = None
++    unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
+ 
+ 
+ def _is_inside(folder: Path, root: Path) -> bool:
+@@ -868,10 +885,17 @@ def _check_local_user(
+     account_store.validate_local_name(local_user)
+ 
+ 
+-def _ensure_local_account(accounts: Path, local_user: str) -> int:
++def _unnamed(account: account_store.Account | None) -> str | None:
++    """The account's display name when it yields no analyst name, else None."""
++    if account is None or account_store.effective_analyst_name(account) is not None:
++        return None
++    return account.display_name
++
++
++def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
+     db = account_store.open_db(accounts)
+     try:
+-        return account_store.ensure_local_admin(db, local_user, now=datetime.now(UTC)).id
++        return account_store.ensure_local_admin(db, local_user, now=datetime.now(UTC))
+     finally:
+         db.close()
+ 
+@@ -983,7 +1007,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+         accounts_dir=selected_accounts_dir,
+         preview=preview,
+     )
+-    local_user_id = (
++    local_account = (
+         _ensure_local_account(accounts, local_user)
+         if local_user is not None and accounts is not None
+         else None
+@@ -1011,7 +1035,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+             read_only=read_only,
+         )
+         handler.accounts = accounts
+-        handler.local_user_id = local_user_id
++        handler.local_user_id = local_account.id if local_account is not None else None
+         handler.auth_config = auth_config
+         handler.auth_routes = (
+             auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
+@@ -1024,7 +1048,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+             )
+             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+             server.public = None if hosted is None else public_sources.Desk(root)
+-            server.market_desk = market_desk
++            server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
+             with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+                 yield server
+ 
+@@ -1068,6 +1092,13 @@ def serve(  # noqa: PLR0913 - match the server options
+         with signal_host.running(server.signal):
+             if not synthetic and not sign_in and local_user is None and server.auth_config is None:
+                 print("sign-in is off", file=sys.stderr, flush=True)
++            if server.unnamed_local_user is not None:
++                print(
++                    f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
++                    "be prepared. Use a first and last name.",
++                    file=sys.stderr,
++                    flush=True,
++                )
+             worker = threading.Thread(target=server.serve_forever)
+             worker.start()
+             try:
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index fc63de39e..2341b36c0 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -399,7 +399,8 @@ SOURCE_SUFFIXES = frozenset(
+     }
+ )
+ FIRST_PAGES = 3  # Pages of each source kept for the offline document guess (page 1 is the cover).
+-Cover = tuple[str, tuple[str, ...]]  # A source's file name and its first pages.
++# A source's file name, its first pages and whether any page of it holds readable text.
++Cover = tuple[str, tuple[str, ...], bool]
+ MAX_OUTPUT_TOKENS = 32000  # What the retained live campaigns ran with.
+ # Anthropic spends thinking tokens out of the same limit: in tdg-proof-snapshot-opus-001 CP-4's
+ # 7,431 thinking tokens plus its handoff did not fit in 32,000, the turn stopped on max_tokens
+@@ -558,6 +559,13 @@ def _source_pages(key: str, readable: bytes, *, is_html: bool, cover_only: bool)
+     return _pages(key, readable)
+ 
+ 
++def _has_readable_text(pages: Sequence[str]) -> bool:
++    """Some page holds a character a reader could see: not whitespace and not a control code.
++    The launch refuses a file with none of even a non-blank character; this is stricter so that
++    bytes such as a 3-byte "PDF" that merely decode as control codes are not counted as text."""
++    return any(ch.isprintable() and not ch.isspace() for page in pages for ch in page)
++
++
+ def _issuer_files(
+     folder: Path, context: Path, directory: Path, *, cover_only: bool = False
+ ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
+@@ -599,7 +607,7 @@ def _issuer_files(
+             raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+         if not any(page.strip() for page in pages):
+             raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
+-        covers[key] = (name, tuple(pages[:FIRST_PAGES]))
++        covers[key] = (name, tuple(pages[:FIRST_PAGES]), _has_readable_text(pages))
+         if is_html:
+             converted[f"source-text/{key}"] = readable
+             pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(readable))
+@@ -615,13 +623,14 @@ class Reading:
+     documents: tuple[dict[str, Any], ...]  # Each pinned source's guess, as Prepared.documents.
+     ignored: tuple[str, ...]  # Names the launcher skips without reading.
+     sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE
++    unread: tuple[str, ...] = ()  # Sources (as in ``documents``) from which no readable text came.
+ 
+ 
+ def _documents(
+     covers: dict[str, Any],
+ ) -> tuple[dict[str, Any], tuple[dict[str, Any], ...]]:
+     """Each source's guess, and the same guesses as ``Prepared.documents`` rows."""
+-    guesses = {key: guess_kind(name, pages) for key, (name, pages) in covers.items()}
++    guesses = {key: guess_kind(name, pages) for key, (name, pages, _) in covers.items()}
+     rows = tuple(
+         {
+             "source": key,
+@@ -813,9 +822,11 @@ def _apply_sector_rv(
+                 path=rel_path, sha256=receipt.snapshot_sha256
+             )
+             staged[rel_path] = snap_bytes
++            snap_pages = _pages(receipt.source_name, snap_bytes)
+             covers[receipt.source_name] = (
+                 receipt.source_name,
+-                tuple(_pages(receipt.source_name, snap_bytes)[:FIRST_PAGES]),
++                tuple(snap_pages[:FIRST_PAGES]),
++                _has_readable_text(snap_pages),
+             )
+         elif receipt.status == "failed":
+             pinned.pop(receipt.source_name, None)
+@@ -852,7 +863,8 @@ def read_documents(folder: Path) -> Reading:
+         )
+     except (OSError, ValueError) as error:
+         raise LaunchRefused(f"--sources: cannot inspect Sector RV workbook: {error}") from error
+-    return Reading(_documents(covers)[1], ignored, inspection.as_check())
++    unread = tuple(key for key, (_, _, text_read) in covers.items() if not text_read)
++    return Reading(_documents(covers)[1], ignored, inspection.as_check(), unread)
+ 
+ 
+ HTML_MODEL_SCOPE = "The HTML Model and calculation JSON are not published by this launcher."
+diff --git a/src/deploy_workflow/run_start/__main__.py b/src/deploy_workflow/run_start/__main__.py
+new file mode 100644
+index 000000000..3dc2bcc8f
+--- /dev/null
++++ b/src/deploy_workflow/run_start/__main__.py
+@@ -0,0 +1,8 @@
++"""``python -m deploy_workflow.run_start``: start the run-start service."""
++
++import sys
++
++from deploy_workflow.run_start.service import main
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index f22e148a3..2b8139153 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -808,8 +808,8 @@ def main(argv: Sequence[str] | None = None) -> int:
+         print(f"cannot listen on {args.host}:{args.port}: {error}", file=sys.stderr)
+         return 2
+     threading.Thread(target=server.serve_forever, daemon=True).start()
+-    print(f"serving http://{args.host}:{server.server_address[1]}/", file=sys.stderr)
+-    try:
++    try:  # the line is inside it: a stop sent the moment it is read is still a clean stop
++        print(f"serving http://{args.host}:{server.server_address[1]}/", file=sys.stderr)
+         _loop(scheduler)
+     except KeyboardInterrupt:
+         pass
+diff --git a/src/deploy_workflow/run_start/submissions.py b/src/deploy_workflow/run_start/submissions.py
+index db28f65d7..6369d1f92 100644
+--- a/src/deploy_workflow/run_start/submissions.py
++++ b/src/deploy_workflow/run_start/submissions.py
+@@ -895,6 +895,8 @@ def reading(layout: Layout, sid: str) -> dict[str, Any]:
+         return {"documents": [], "ignored": [], "error": _without_path(str(refusal), root)}
+     return {
+         "documents": list(got.documents),
++        # The sources (as in ``documents``) from which the launcher's extraction read no text.
++        "unread": list(got.unread),
+         "ignored": list(got.ignored),
+         "error": "",
+         "sector_rv": _rv_readiness(got.sector_rv),
+diff --git a/tests/test_audit_s5_local_user_market.py b/tests/test_audit_s5_local_user_market.py
+new file mode 100644
+index 000000000..d8bbc7cbe
+--- /dev/null
++++ b/tests/test_audit_s5_local_user_market.py
+@@ -0,0 +1,93 @@
++"""Audit S5.3: the local-user start-up line (E-ST-04) and the market route's own 405 (E-CV-06).
++
++Expectations are the SPEC targets' literal texts, not read from the code under test."""
++
++from __future__ import annotations
++
++import json
++from collections.abc import Iterator
++from contextlib import closing
++from http.client import HTTPConnection
++from pathlib import Path
++from typing import Any
++
++import pytest
++from signal_app import PAGE, short_folder, start_serving
++
++import react_frontend
++from react_frontend import make_server, serve
++
++
++@pytest.fixture
++def dirs() -> Iterator[tuple[Path, Path, Path]]:
++    with short_folder() as name:
++        r, w, a = (Path(name) / d for d in ("root", "web", "accounts"))
++        r.mkdir(), w.mkdir(), (w / "index.html").write_text(PAGE, encoding="utf-8")
++        yield r, w, a
++
++
++def _serve_once(dirs: tuple[Path, Path, Path], name: str, monkeypatch: pytest.MonkeyPatch) -> None:
++    r, w, a = dirs
++    monkeypatch.setattr(react_frontend.service, "_loop", lambda _s: None)
++    serve(r, web=w, local_user=name, accounts_dir=a, environ={})
++
++
++@pytest.mark.parametrize("name", ["Tester", "Solo"])
++def test_one_word_local_user_prints_the_startup_line_and_still_starts(
++    dirs: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
++) -> None:
++    _serve_once(dirs, name, monkeypatch)  # returns: the server started and stopped
++    lines = [line for line in capsys.readouterr().err.splitlines() if line]
++    expected = f"Local user {name} has no analyst name: runs cannot be prepared. "
++    assert lines == [expected + "Use a first and last name."]
++
++
++def test_two_word_local_user_prints_nothing(
++    dirs: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
++) -> None:
++    _serve_once(dirs, "Eric Green", monkeypatch)
++    assert capsys.readouterr().err == ""
++
++
++def _call(server: Any, method: str) -> tuple[int, bytes, dict[str, str]]:
++    port = server.server_address[1]
++    headers = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"}
++    with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
++        conn.request(method, "/connected/admin/market", headers=headers)
++        reply = conn.getresponse()
++        return reply.status, reply.read(), {k.lower(): v for k, v in reply.getheaders()}
++
++
++@pytest.mark.parametrize("method", ["PATCH", "PUT", "OPTIONS", "HEAD"])
++def test_market_route_other_methods_are_405_json_with_allow(dirs: Any, method: str) -> None:
++    r, w, a = dirs
++    with make_server(r, web=w, local_user="Eric Green", accounts_dir=a, environ={}) as server:
++        thread = start_serving(server, daemon=False)
++        try:
++            status, body, headers = _call(server, method)
++        finally:
++            server.shutdown()
++            thread.join()
++    assert status == 405
++    assert headers["allow"] == "GET, POST"
++    assert "json" in headers["content-type"]
++    if method != "HEAD":
++        assert json.loads(body) == {"error": "Method not allowed."}
++
++
++def test_other_paths_keep_the_501_for_unlisted_methods(dirs: Any) -> None:
++    r, w, a = dirs
++    with make_server(r, web=w, local_user="Eric Green", accounts_dir=a, environ={}) as server:
++        thread = start_serving(server, daemon=False)
++        try:
++            port = server.server_address[1]
++            with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
++                conn.request(
++                    "PATCH",
++                    "/connected/sector-rv/status",
++                    headers={"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"},
++                )
++                assert conn.getresponse().status == 501
++        finally:
++            server.shutdown()
++            thread.join()
+diff --git a/tests/test_audit_s5_market_auth.py b/tests/test_audit_s5_market_auth.py
+new file mode 100644
+index 000000000..1167bbb7c
+--- /dev/null
++++ b/tests/test_audit_s5_market_auth.py
+@@ -0,0 +1,44 @@
++"""Audit S5.4: the market route answers a caller who may not use it the same for every method
++(401 with no session, 403 for an Analyst or Reader), bodies equal to GET's. E-CV-06 neighbours."""
++
++from __future__ import annotations
++
++from pathlib import Path
++
++import pytest
++from signal_app import Live
++from test_react_frontend_signal import call
++
++from react_frontend.market import ADMIN_PATH
++
++_METHODS = ("PATCH", "PUT", "HEAD", "OPTIONS")
++
++
++def _answer(app: Live, method: str, cookie: str | None) -> tuple[int, bytes]:
++    headers = {"Cookie": cookie} if cookie else {}
++    status, body, _ = call(app.server, ADMIN_PATH, method, headers=headers)
++    return status, body
++
++
++@pytest.mark.parametrize(
++    ("kind", "status", "error"),
++    [
++        (None, 401, "sign in first"),
++        ("analyst", 403, "Only an Admin can manage the market file."),
++        ("reader", 403, "Only an Admin can manage the market file."),
++    ],
++)
++def test_market_route_refuses_every_method_like_get(
++    tmp_path: Path, kind: str | None, status: int, error: str
++) -> None:
++    with Live(tmp_path, signed_in=True) as app:
++        cookie = None
++        if kind:
++            cookie = f"credit_os_session={app.create_account_session(f'M {kind}', kind)[1]}"
++        get_status, get_body = _answer(app, "GET", cookie)
++        assert get_status == status
++        assert get_body == f'{{"error": "{error}"}}'.encode()
++        for method in _METHODS:
++            got_status, got_body = _answer(app, method, cookie)
++            assert got_status == status, method
++            assert got_body == (b"" if method == "HEAD" else get_body), method
+diff --git a/tests/test_audit_s5_reading_text.py b/tests/test_audit_s5_reading_text.py
+new file mode 100644
+index 000000000..8687ed250
+--- /dev/null
++++ b/tests/test_audit_s5_reading_text.py
+@@ -0,0 +1,62 @@
++"""D188 / E-ST-14 server half: each reading row says whether the launcher read any text from it."""
++
++from __future__ import annotations
++
++import io
++import tempfile
++from collections.abc import Iterator
++from pathlib import Path
++
++import pytest
++from test_pdf_form_text import NO_FORM
++from test_pdf_form_text import make as text_pdf
++
++from deploy_workflow.inbox.layout import Layout, ensure_layout
++from deploy_workflow.run_start.submissions import add_file, new, reading
++
++BIN_PDF = b"\x00\x01\x02"  # the audit probe's 3-byte "pdf": not a PDF, no readable characters
++
++
++@pytest.fixture
++def layout() -> Iterator[Layout]:
++    with tempfile.TemporaryDirectory(prefix="ib", dir="/tmp") as short:
++        yield ensure_layout(Path(short))
++
++
++def _reply(layout: Layout, folder: Path) -> dict[str, object]:
++    sid = new(layout)
++    for path in sorted(folder.iterdir()):
++        data = path.read_bytes()
++        add_file(layout, sid, path.name, io.BytesIO(data), len(data))
++    return reading(layout, sid)
++
++
++def _folder(tmp_path: Path) -> Path:
++    folder = tmp_path / "issuer"
++    folder.mkdir()
++    (folder / "bin.pdf").write_bytes(BIN_PDF)
++    (folder / "memo.txt").write_text("Net sales were 100.")
++    (folder / "real.pdf").write_bytes(text_pdf(NO_FORM))
++    return folder
++
++
++def test_a_file_with_no_readable_text_is_named_and_readable_ones_are_not(layout, tmp_path):
++    got = _reply(layout, _folder(tmp_path))
++    assert got["error"] == ""
++    assert got["unread"] == ["bin.pdf"]
++    assert {row["source"] for row in got["documents"]} == {"bin.pdf", "memo.txt", "real.pdf"}
++
++
++def test_a_folder_of_readable_files_names_none_and_rows_are_unchanged(layout, tmp_path):
++    folder = _folder(tmp_path)
++    (folder / "bin.pdf").unlink()
++    got = _reply(layout, folder)
++    assert got["unread"] == []
++    memo = next(row for row in got["documents"] if row["source"] == "memo.txt")
++    assert memo == {
++        "source": "memo.txt",
++        "kind": "unrecognised",
++        "signal": "",
++        "executed": None,
++        "period_end": None,
++    }
+diff --git a/tests/test_audit_s5_run_start_entry.py b/tests/test_audit_s5_run_start_entry.py
+new file mode 100644
+index 000000000..ce357c5ba
+--- /dev/null
++++ b/tests/test_audit_s5_run_start_entry.py
+@@ -0,0 +1,102 @@
++"""E-ST-07: `python -m deploy_workflow.run_start` starts the service, exits with main()."""
++
++import os
++import re
++import selectors
++import signal
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++from typing import IO
++
++import pytest
++
++_MODULE = [sys.executable, "-m", "deploy_workflow.run_start"]
++
++
++def _env() -> dict[str, str]:
++    env = dict(os.environ)
++    src = str(Path(__file__).resolve().parents[1] / "src")
++    env["PYTHONPATH"] = src + os.pathsep + env.get("PYTHONPATH", "")
++    return env
++
++
++@pytest.mark.parametrize(
++    ("extra", "message"),
++    [
++        (["--port", "70000"], "--port must be from 0 to 65535"),
++        (["--max-running", "0"], "at least 1"),
++        (["--max-per-day", "0"], "at least 1"),
++        (["--host", "10.1.2.3"], "Use the authenticated application for office access."),
++        (["--host", "0.0.0.0"], "--host: pass this machine's own address, not 0.0.0.0"),
++    ],
++)
++def test_documented_refusals_exit_2(tmp_path: Path, extra: list[str], message: str) -> None:
++    done = subprocess.run(
++        [*_MODULE, "--root", str(tmp_path / "r"), *extra],
++        capture_output=True,
++        text=True,
++        env=_env(),
++        timeout=120,
++        check=False,
++    )
++    assert done.returncode == 2, done.stderr
++    assert message in done.stderr
++    assert done.stderr.strip()
++
++
++def _read_line(stream: IO[str], seconds: float = 60) -> str:
++    """One line from the child's stderr within `seconds`; a hung child fails, not hangs."""
++    with selectors.DefaultSelector() as selector:
++        selector.register(stream, selectors.EVENT_READ)
++        if not selector.select(timeout=seconds):
++            raise AssertionError(f"no line from the service within {seconds} s")
++    return stream.readline()
++
++
++def _start(root: Path) -> subprocess.Popen[str]:
++    return subprocess.Popen(
++        [*_MODULE, "--root", str(root), "--port", "0"],
++        stderr=subprocess.PIPE,
++        text=True,
++        env=_env(),
++    )
++
++
++def _stop(proc: subprocess.Popen[str]) -> None:
++    if proc.poll() is None:
++        proc.kill()
++    proc.wait(timeout=60)
++    if proc.stderr:
++        proc.stderr.close()
++
++
++def test_starts_prints_serving_and_stops_cleanly() -> None:
++    with tempfile.TemporaryDirectory() as folder:
++        proc = _start(Path(folder) / "r")
++        try:
++            assert proc.stderr is not None
++            line = _read_line(proc.stderr)
++            assert re.fullmatch(r"serving http://127\.0\.0\.1:\d+/\n", line), line
++            proc.send_signal(signal.SIGINT)
++            assert proc.wait(timeout=60) == 0
++        finally:
++            _stop(proc)
++
++
++def test_sigint_the_moment_the_line_is_read_exits_0_without_traceback() -> None:
++    """A stop sent as soon as the serving line is out must not leave a traceback (10 tries)."""
++    with tempfile.TemporaryDirectory() as folder:
++        for attempt in range(10):
++            proc = _start(Path(folder) / f"r{attempt}")
++            try:
++                assert proc.stderr is not None
++                _read_line(proc.stderr)
++                proc.send_signal(signal.SIGINT)
++                code = proc.wait(timeout=60)
++                rest = proc.stderr.read()
++            finally:
++                _stop(proc)
++            assert "Traceback" not in rest, (attempt, rest)
++            assert code == 0, (attempt, code, rest)
+diff --git a/tests/test_audit_s5_synthetic.py b/tests/test_audit_s5_synthetic.py
+new file mode 100644
+index 000000000..c86b01765
+--- /dev/null
++++ b/tests/test_audit_s5_synthetic.py
+@@ -0,0 +1,150 @@
++"""Audit S5.1: the synthetic walkthrough's default date and its refusal text (E-ST-06, E-ST-11).
++
++The expectations come from the SPEC targets and the canned handoffs' own dates, not from the
++code under test."""
++
++import json
++import threading
++from collections.abc import Iterator
++from http.client import HTTPConnection
++from pathlib import Path
++from tempfile import TemporaryDirectory
++
++import pytest
++
++from deploy_workflow.run_start import submissions
++from proof.launcher import AGREEMENT, FILING, HANDOFFS
++from proof.test_launcher import open_offline_scheduler, upload_case
++from react_frontend import make_server
++
++PROJECT = Path(__file__).resolve().parents[1]
++SUPPORTED = {"2025-03-31", "2025-04-30"}
++
++
++def _answers(
++    *,
++    pathway: str,
++    as_of: str,
++    modules: list[str],
++    issuer: str = "Example Synthetic Group",
++    legal: str = "none",
++) -> submissions.Answers:
++    data = json.loads((PROJECT / "cases/context/research-minimal.json").read_text())
++    data["run"].update(pathway=pathway, as_of=as_of, cutoff="", case_kind="synthetic")
++    data["identity"].update(issuer_name=issuer, issuer_id=issuer.lower().replace(" ", "-"))
++    data["attachments"]["legal_documents"] = legal
++    return submissions.validated(
++        {
++            "context": data,
++            "modules": modules,
++            "max_turns": 32,
++            "level": "advanced",
++            "model": "gpt",
++            "effort": "balanced",
++            "submitted_by": "Proof T",
++        }
++    )
++
++
++def test_canned_handoffs_support_only_the_two_documented_dates() -> None:
++    """The oracle for SUPPORTED: the Period cells of the canned CP-3 handoff."""
++    periods = {
++        cell.strip()
++        for line in (HANDOFFS / "CP-3.md").read_text().splitlines()
++        for cell in line.split("|")
++        if cell.strip().startswith("2025-")
++    }
++    assert SUPPORTED <= periods
++
++
++@pytest.mark.parametrize("as_of", ["2026-10-31", "2025-05-31", "2024-12-31"])
++def test_full_synthetic_review_blocks_an_unsupported_as_of(as_of: str) -> None:
++    with open_offline_scheduler() as scheduler:
++        sid = upload_case(scheduler, FILING)
++        summary = scheduler.issue_summary(
++            sid, _answers(pathway="credit_snapshot", as_of=as_of, modules=[])
++        )
++        blocker = summary["synthetic_blocker"]
++        assert "2025-03-31" in blocker
++        assert "2025-04-30" in blocker
++
++
++@pytest.mark.parametrize("as_of", ["2025-03-31", "2025-04-30"])
++def test_full_synthetic_review_admits_a_supported_as_of(as_of: str) -> None:
++    with open_offline_scheduler() as scheduler:
++        sid = upload_case(scheduler, FILING, AGREEMENT)
++        summary = scheduler.issue_summary(
++            sid,
++            _answers(
++                pathway="credit_snapshot",
++                as_of=as_of,
++                modules=[],
++                issuer="Northbridge Synthetic Group",
++                legal="executed",
++            ),
++        )
++        assert not summary["error"], summary["error"]
++        assert "synthetic_blocker" not in summary
++
++
++@pytest.fixture
++def synthetic_form() -> Iterator[dict[str, object]]:
++    with TemporaryDirectory(dir="/tmp") as name, TemporaryDirectory() as site:
++        web = Path(site)
++        (web / "assets").mkdir()
++        (web / "index.html").write_text(
++            '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
++            '<script src="./assets/app.js"></script></head><body></body></html>'
++        )
++        (web / "assets" / "app.js").write_text("void 0")
++        with make_server(Path(name), web=web, launcher=("unused",), synthetic=True) as server:
++            thread = threading.Thread(target=server.serve_forever)
++            thread.start()
++            try:
++                connection = HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
++                connection.request("GET", "/connected/context")
++                yield json.loads(connection.getresponse().read())
++                connection.close()
++            finally:
++                server.shutdown()
++                thread.join()
++
++
++def test_synthetic_start_form_opens_on_a_supported_date(
++    synthetic_form: dict[str, dict[str, str]],
++) -> None:
++    assert synthetic_form["run"]["as_of"] in SUPPORTED
++    assert synthetic_form["run"]["case_kind"] == "synthetic"
++
++
++CASES = ("Structural priority", "Ratings & triggers", "Market-implied risk", "Recovery & fulcrum")
++
++
++def test_custom_refusal_lists_the_four_documented_cases_with_their_inputs() -> None:
++    with open_offline_scheduler() as scheduler:
++        sid = upload_case(scheduler, FILING, AGREEMENT)
++        # Covenant Capacity: the whole Legal & covenants module, no phase scope.
++        summary = scheduler.issue_summary(
++            sid,
++            _answers(
++                pathway="custom",
++                as_of="2025-03-31",
++                modules=["CP-4"],
++                issuer="Northbridge Synthetic Group",
++                legal="executed",
++            ),
++        )
++    blocker = summary["synthetic_blocker"]
++    for case in CASES:
++        assert case in blocker
++    for needed in (
++        "Northbridge Synthetic Group",
++        "Example Synthetic Group",
++        "2025-03-31",
++        "2025-04-30",
++        "northbridge-filing.txt",
++        "northbridge-credit-agreement.txt",
++        "northbridge-restructuring-notice.txt",
++    ):
++        assert needed in blocker
++    assert "choose the Structural priority scope" in blocker
+diff --git a/tests/test_auth_deny_by_default.py b/tests/test_auth_deny_by_default.py
+index ce2684bf5..4ae006c7c 100644
+--- a/tests/test_auth_deny_by_default.py
++++ b/tests/test_auth_deny_by_default.py
+@@ -332,6 +332,18 @@ class Spies:
+         for name in ("_get", "_post", "_delete"):
+             monkeypatch.setattr(handler, name, self._wrap(name, getattr(handler, name)))
+         monkeypatch.setattr(signal_host, "divert", self._wrap("divert", signal_host.divert))
++        # the market route answers its own anonymous 401, so without this spy a gate bypass on
++        # its four own-answer rows (CV-069) would leave calls == [] (#390 review M1)
++        # (GET, POST and DELETE reach it on every request, and their rows pin their own calls)
++        original = react_frontend._market_request
++        calls = self.calls
++
++        def market_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
++            if handler.command in ("PATCH", "PUT", "HEAD", "OPTIONS"):
++                calls.append("market")
++            return original(handler, *args, **kwargs)
++
++        monkeypatch.setattr(react_frontend, "_market_request", market_spy)
+ 
+     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
+         calls = self.calls
+@@ -369,6 +381,9 @@ class Client:
+             connection.close()
+ 
+ 
++MARKET_PATH = "/connected/admin/market"
++
++
+ def _own_path(path: str) -> str:
+     """The path the server routes on: the query dropped, and leading slashes collapsed to one
+     as ``http.server`` does before routing."""
+@@ -384,6 +399,22 @@ def _under_signal_api(path: str) -> bool:
+ # -- the answer key's rows (hand-written) ----------------------------------------------------------
+ 
+ 
++def _market_own_answer(path: str, method: str) -> bool:
++    """CV-069 (#390): PATCH, PUT, HEAD and OPTIONS on the market path are answered by the market
++    route itself, not the server's 501. Without a session the gate still answers first (401); with
++    a reader's session the route's own account check answers 403 (never 405, which needs an
++    Admin). No other path or method is special-cased.
++    Ruling: docs/rulings/2026-12-04-market-route-other-methods.md."""
++    return method in ("PATCH", "PUT", "HEAD", "OPTIONS") and _own_path(path) == MARKET_PATH
++
++
++def _closed_row(path: str, method: str) -> tuple[list[str], int]:
++    """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
++    row outside Signal's table: the market route runs and refuses a non-admin (403); every other
++    path gets the server's 501 with no route run."""
++    return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
++
++
+ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
+     """The status the key fixes for a named row, else None (the row is checked against the set)."""
+     if method == "GET":
+@@ -394,8 +425,8 @@ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | N
+         if path in DATA_401:
+             return 401
+         return None
+-    if method in ("POST", "DELETE"):
+-        return 401
++    if method in ("POST", "DELETE") or _market_own_answer(path, method):
++        return 401  # CV-069: the market route's four methods meet the gate first
+     # PUT, PATCH, HEAD, OPTIONS: the 501 is sent before the gate unless Signal's route table
+     # answers them, which only a hosted Signal under /signal/api/ does (the gate comes first there)
+     return 401 if hosted and _under_signal_api(path) else 501
+@@ -673,7 +704,7 @@ def _assert_configured_session_row(
+     elif _under_signal_api(path):
+         assert calls == ["divert"], row
+     else:
+-        assert calls == [] and status == 501, row
++        assert (calls, status) == _closed_row(path, method), row
+ 
+ 
+ @pytest.mark.parametrize("index", range(len(CONFIGURED_SHARDS)))
+@@ -783,7 +814,7 @@ def test_the_same_rows_reach_their_routes_with_a_session(
+         elif hosted and _under_signal_api(path):
+             assert calls == ["divert"], row
+         else:
+-            assert calls == [] and status == 501, row
++            assert (calls, status) == _closed_row(path, method), row
+         fired += bool(calls)
+         refused += status == 501
+     assert fired == client.sent - refused
+diff --git a/tests/test_react_frontend.py b/tests/test_react_frontend.py
+index 7bc320b82..618238584 100644
+--- a/tests/test_react_frontend.py
++++ b/tests/test_react_frontend.py
+@@ -625,6 +625,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
+             assert b"credit-os-signal" not in page  # a proof run hosts no Signal
+             expected = _form_template()
+             expected["run"]["case_kind"] = "synthetic"
++            expected["run"]["as_of"] = "2025-04-30"  # a date the canned handoffs support
+             expected["copilot_models"] = {
+                 "gpt": ["fast", "balanced", "high"],
+                 "claude": ["fast", "balanced", "high"],

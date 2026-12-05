@@ -392,6 +392,12 @@ describe("the market post", () => {
     ).toBeInTheDocument();
   });
 
+  it("ends at the date footnote where the post owes no attribution notice", () => {
+    show("/signal/issuers/feed/latest");
+    const footnote = card(MARKET).getByText(/^The date under a value is that series' own/);
+    expect(footnote.nextElementSibling).toBeNull();
+  });
+
   it("shows a dash, named, where a change has no earlier observation", () => {
     show("/signal/issuers/feed/latest");
     expect(cells(/^Sample rate:/)).toEqual([

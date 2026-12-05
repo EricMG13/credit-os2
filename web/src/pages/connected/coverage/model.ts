@@ -17,6 +17,7 @@ import {
 import { DIRECTION_RULES } from "../directionRule";
 import { changeText, tone } from "../signal";
 import {
+  compare,
   dec,
   sum,
   marketGroup,
@@ -206,6 +207,10 @@ export const MEASURES: readonly { id: Measure; label: string }[] = [
   { id: "yield", label: "3Y yield" },
 ];
 
+/** Whether any instrument of the RV book carries a 3Y spread; the book writes none today (C-S4-T5b-L3). */
+export const rvBookHasSpread = (market: Market | null | undefined): boolean =>
+  (market?.instruments ?? []).some((item) => marketText(item.spread, "spread") !== null);
+
 /**
  * A market value as exact decimal text; null if missing or not a plain figure. One trailing percent
  * sign is accepted for yield only (R15-17): a DM or spread written with `%` is not read as bps.
@@ -365,19 +370,31 @@ export type Column = {
 /** The fifteen default columns (3.5); the catalogue in `columnChooser.ts` owns the list. */
 export const DEFAULT_COLUMNS: readonly string[] = DEFAULT_COLUMN_KEYS;
 
+/** A name compared for a clash: lower case, "Int" written out. */
+const bareName = (text: string) => text.trim().toLowerCase().replace(/^int /, "interest ");
+
 /**
  * What a reader is shown for each Coverage data field: its label, with the module's name added where
- * two fields share one label (L8), so a reported and a stressed figure are told apart.
+ * two fields share one label (L8), so a reported and a stressed figure are told apart, and where the
+ * label is a fixed column's name (the computed Liquidity, CP-1's Int cover), so the chooser never lists
+ * two columns by one name (E-CV-08). A field's own catalogue heading is not a clash.
  */
 export function fieldNames(data: Coverage): ReadonlyMap<string, string> {
   const fields = dataFields(data);
+  const headings = COVERAGE_COLUMNS.filter((item) => !item.key.startsWith("delta:")).map((item) =>
+    bareName(item.header.replace(/\(.*\)/, "")),
+  );
+  const own = new Set(COVERAGE_COLUMNS.map((item) => item.key));
   const shared = new Set(
     fields.map((item) => item.label).filter((label, at, all) => all.indexOf(label) !== at),
   );
+  const named = (item: Field) =>
+    shared.has(item.label) ||
+    (!own.has(`fact:${item.id}`) && headings.includes(bareName(item.label)));
   return new Map(
     fields.map((item) => [
       item.id,
-      shared.has(item.label) ? `${item.label} (${moduleName(item.module)})` : item.label,
+      named(item) ? `${item.label} (${moduleName(item.module)})` : item.label,
     ]),
   );
 }
@@ -914,8 +931,8 @@ export const NO_FILTERS: Filters = {
   news7d: false,
 };
 
-/** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
-export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
+/** The Library's report-state words a run carries (R17-18, D194), in the Library's `RUN_STATES` order. */
+export const REPORT_STATES = ["Delivered", "Partial", "Unverified", "Test preview"] as const;
 
 /** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
 export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {
@@ -1128,10 +1145,23 @@ export function peerWhy(
   return statesNet ? "closest net leverage" : "same period group";
 }
 
-/** The unit an issuer's net leverage is written in for the group; "" where it has no stated figure. */
+/**
+ * The unit an issuer's net leverage is written in for the group. Only facts that state a figure (as
+ * `cellOf` reads one) count, so words beside a figure do not hide its unit; "" where none states one,
+ * or the figures differ in value or in unit.
+ */
 export const netLeverageUnit = (rows: readonly Row[], issuer: string): string => {
   const row = rows.find((item) => item.issuer.key === issuer);
-  return (row && cellOf(row, F_NET, "net leverage")?.unit) || "";
+  const stated = (row?.facts.get(F_NET) ?? []).flatMap((fact) => {
+    const value = fact.gap || fact.at === null ? null : dec(fact.text);
+    return value === null ? [] : [{ value, unit: fact.unit ?? "" }];
+  });
+  const [first] = stated;
+  if (!first) return "";
+  const one = stated.every(
+    (item) => item.unit === first.unit && compare(item.value, first.value) === 0,
+  );
+  return one ? first.unit : "";
 };
 
 /** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
