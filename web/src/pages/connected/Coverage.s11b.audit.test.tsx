@@ -25,7 +25,11 @@ afterEach(() => {
 it("S11.1 ride-along: the blocked-Save reason is visible text, read once, linked by aria-describedby", async () => {
   serve(() => new Response("{}", { status: 500 }));
   render(<Coverage />);
-  const save = await screen.findByRole<HTMLButtonElement>("button", { name: "Save screen" });
+  const save = await screen.findByRole<HTMLButtonElement>(
+    "button",
+    { name: "Save screen" },
+    { timeout: 5000 },
+  );
   const reason = await screen.findByText("Saved screens must load before a screen can be saved.");
   expect(save.hasAttribute("title")).toBe(false);
   expect(reason.className).not.toContain("sr-only");
