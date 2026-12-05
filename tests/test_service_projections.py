@@ -6,6 +6,7 @@ from decimal import Decimal
 
 import pytest
 
+from react_frontend.coverage_engine import query_engine as qe
 from react_frontend.coverage_engine import service_projections as sp
 from react_frontend.coverage_engine.snapshot_store import SnapshotEntry, SnapshotKey
 
@@ -121,3 +122,38 @@ def test_instrument_expansion_deltas_sector_validation_and_exact_rounding() -> N
         lambda _: "t1",
     )
     assert res_t["series"][0]["transformedValues"] == ["100.00", "33.33"]
+
+
+def test_round3_measures_tuples_parent_rv_and_rec() -> None:
+    wc = {"cp1.ratio.working_capital": "millions"}
+    r_wc = {"working_capital": Decimal(250)}
+    u_wc = {"key": "a", "currency": "USD", "units": wc, "cp1": {"ratio": r_wc}}
+    e_wc = dict(u_wc, key="b", currency="EUR", cp1={"ratio": {"working_capital": Decimal(100)}})
+    assert sp.delta(u_wc, e_wc, None) == {}
+    assert sp.delta(u_wc, dict(u_wc, key="c", currency=None), None) == {}
+    u2 = dict(u_wc, key="d", cp1={"ratio": {"working_capital": Decimal(100)}})
+    assert sp.delta(u_wc, u2, None) == {"cp1.ratio.working_capital": Decimal(150)}
+    gm = {"cp1.ratio.gross_margin": "%"}
+    u_gm = {"key": "a", "currency": "USD", "units": gm, "cp1": {"ratio": {"gross_margin": 54}}}
+    e_gm = dict(u_gm, key="b", currency="EUR", cp1={"ratio": {"gross_margin": 45}})
+    assert sp.delta(u_gm, e_gm, None) == {"cp1.ratio.gross_margin": Decimal(9)}
+    c1 = {"key": "a", "rv": {"Coupon": Decimal("0.59"), "Currency": "USD"}}
+    c2 = {"key": "b", "rv": {"Coupon": Decimal(59), "Currency": "USD"}}
+    assert sp.delta(c1, c2, None) == {}
+    cu = {"rv.Coupon": "%"}
+    c2u = {"key": "b", "rv": {"Coupon": Decimal("0.09"), "Currency": "USD"}, "units": cu}
+    assert sp.delta(dict(c1, units=cu), c2u, None) == {"rv.Coupon": Decimal("0.5")}
+    rm = {"standing:CLO": {"finalRecommendation": "OW"}}
+    leg = {"key": "t1", "Bloomberg": "BB", "figi": "F", "recommendations": rm}
+    tup = sp.recommended({"key": "i", "tranches": (leg,)}, {"kind": "none"})
+    assert set(tup["tranches"][0]) == {"key"}
+    ts = [{"key": "T1", "quoteDate": "2026-12-01"}, {"mid_3y_dm": Decimal(400)}]
+    rows = [{"key": "iss", "rv.quote_date": "2026-11-01", "tranches": ts}]
+    legs = list(sp.project_rows(rows, {"kind": "none"}, instruments=True))
+    assert legs[0]["quoteDate"] == "2026-12-01" and "rv.quote_date" not in legs[0]
+    assert "rv.quote_date" not in legs[1] and legs[1]["key"] == "iss:1"
+    r0 = {"key": "A", "rec": {"valuation_score": 3, "final": "MW"}, "rec.final": "MW"}
+    rec_row = sp.recommended(r0, {"kind": "none"})
+    assert "rec" not in rec_row and "rec.final" not in rec_row
+    flt = {"op": "eq", "field": "rec.valuation_score", "value": 3}
+    assert qe.evaluate_query([rec_row], qe.validate_query_spec({"filter": flt})).total_count == 0

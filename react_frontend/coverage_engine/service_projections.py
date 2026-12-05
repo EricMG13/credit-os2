@@ -8,9 +8,7 @@ from fractions import Fraction
 from math import isfinite
 from typing import Any
 
-from deploy_workflow.prose_checks import ISO_4217
-
-from . import analytics
+from . import analytics, statements
 from . import query_engine as qe
 from .authz import AuthzDenied, CoverageAuthorizer, Principal
 from .profiles import _proposal_fields
@@ -21,7 +19,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS)
+_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
 _REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
@@ -118,7 +116,7 @@ def sector_matches(row: Row, scope: Row) -> bool:
 
 
 def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]:
-    projected = {k: v for k, v in row.items() if k not in _HIDDEN}
+    projected = {k: v for k, v in row.items() if k not in _HIDDEN and not k.startswith("rec.")}
     if ref["kind"] != "none":
         identity = _identity(ref, ref["kind"])
         for name in _REC_MAPS:
@@ -128,8 +126,11 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
                 )
                 break
     for key in _LEGS:
-        if isinstance(legs := projected.get(key), list):
-            projected[key] = [recommended(leg, ref, instruments) for leg in legs]
+        if isinstance(legs := projected.get(key), (list, tuple)):
+            projected[key] = [
+                recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
+                for leg in legs
+            ]
     if not instruments and isinstance(rv := projected.get("rv"), Mapping):
         projected["rv"] = {k: v for k, v in rv.items() if issuer_field(k)}
     return projected if instruments else {k: v for k, v in projected.items() if issuer_field(k)}
@@ -153,11 +154,16 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
         if not instruments or legs is None:
             yield row
         else:
-            market = _MARKET | {"rv", *_IDENTIFIERS, *_LEGS}
-            parent = {k: v for k, v in row.items() if k.lower().removeprefix("rv.") not in market}
-            for leg in legs:
-                key = leg.get("key") or leg.get("trancheKey") or leg.get("id")
-                yield dict(parent | leg, issuerKey=row["key"], key=key)
+            market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
+            market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
+            parent = {
+                k: v
+                for k, v in row.items()
+                if not k.lower().startswith("rv.") and k.lower() not in market
+            }
+            for idx, leg in enumerate(legs):
+                kid = leg.get("key") or leg.get("trancheKey") or leg.get("id")
+                yield dict(parent | leg, issuerKey=row["key"], key=kid or f"{row['key']}:{idx}")
 
 
 def _listed(row: Row, items: set[str]) -> bool:
@@ -245,19 +251,36 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
     return result
 
 
-def _measure(row: Row, field: str, period: str | None) -> tuple[str, str] | None:
-    unit = (qe.field_unit(row, field, period) or "").strip()
-    if not field.startswith("rv."):
-        return (unit, "") if unit or not field.startswith("cp1.") else None
-    if not unit and field[3:].lower() not in _MARKET:
-        return None
+def _currency(row: Row, field: str, record: Any, unit: str) -> str:
+    if field in qe._RV_SIZE_FIELDS:
+        return unit.upper()
     rv = _mapping(row.get("rv"))
-    currency = unit if field in qe._RV_SIZE_FIELDS else rv.get("Currency") or rv.get("currency")
-    if field not in qe._RV_SIZE_FIELDS:
-        currency = currency or row.get("currency")
-    if isinstance(currency, str) and (code := currency.strip()) in ISO_4217:
-        return unit, code
-    return None
+    rec_ccy = _mapping(record).get("Currency") or _mapping(record).get("currency")
+    raw = rec_ccy or rv.get("Currency") or rv.get("currency") or row.get("currency")
+    return raw.strip().upper() if isinstance(raw, str) else ""
+
+
+def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
+    unit = (qe.field_unit(row, field, period) or "").strip()
+    if not unit:
+        return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
+    stated = _currency(row, field, qe._field_record(row, field, period), unit)
+    if field in qe._RV_SIZE_FIELDS:
+        units = _mapping(row.get("units"))
+        extra = units.get(field) or units.get("rv.Size") or units.get("rv.size")
+        if isinstance(extra, str) and extra.strip():
+            unit = extra.strip()
+    if not field.startswith("rv.") and (kind0 := statements._unit(unit, "")[0]) in (
+        "percent",
+        "multiple",
+    ):
+        return (kind0, "", "")
+    kind, code, scale = statements._unit(unit, stated)
+    if kind == "incompatible":
+        return None
+    if kind != "money" and not field.startswith(("cp1.", "rv.")):
+        return (kind, "", "")
+    return (kind, code, scale or "") if code is not None else None
 
 
 def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
