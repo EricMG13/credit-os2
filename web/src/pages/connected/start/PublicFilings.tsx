@@ -287,6 +287,13 @@ function Registrant({ view }: { view: PublicFilingsView }) {
   );
 }
 
+/** Which filings are left out: the oldest, unless older suggested ones are listed all the same. */
+function notListed(more: number, keptOlder: number) {
+  if (keptOlder === 0) return `The ${String(more)} oldest are not listed.`;
+  const left = more === 1 ? "filing is" : "filings are";
+  return `${String(more)} ${left} not listed; every suggested filing is, however old.`;
+}
+
 function Listing({ view }: { view: PublicFilingsView }) {
   const listing = view.listing;
   // A listing made for another as-of date is not offered: the next one is being made.
@@ -299,7 +306,7 @@ function Listing({ view }: { view: PublicFilingsView }) {
         {`Filings by the as-of date ${listing.as_of}.`}
         {listing.later > 0 &&
           ` ${String(listing.later)} filed after it ${listing.later === 1 ? "is" : "are"} not offered.`}
-        {listing.more > 0 && ` The ${String(listing.more)} oldest are not listed.`}
+        {listing.more > 0 && ` ${notListed(listing.more, listing.kept_older ?? 0)}`}
       </p>
       <Segmented
         label="Filings shown"

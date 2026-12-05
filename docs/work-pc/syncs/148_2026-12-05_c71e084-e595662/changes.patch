@@ -1,0 +1,2811 @@
+diff --git a/react_frontend/run_activity.py b/react_frontend/run_activity.py
+index 5bd3888fc..f474dc962 100644
+--- a/react_frontend/run_activity.py
++++ b/react_frontend/run_activity.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import json
++import logging
+ import os
+ import re
+ from collections.abc import Mapping, Sequence
+@@ -28,6 +29,7 @@ _MODULE_EVENTS = frozenset({"module_started", "module_accepted", "draft_rejected
+ _RUN_EVENTS = frozenset(
+     {"delivery_started", "delivered", "stopped", "changes_not_produced", "model_not_published"}
+ )
++_LOG = logging.getLogger(__name__)
+ _FEED_LIMIT = 80
+ _ENDED: tuple[runs.Status, ...] = ("failed", "capped", "rejected", "interrupted")
+ _ENDED_SHOWN = 20
+@@ -146,14 +148,14 @@ def _held(layout: Layout) -> str:
+     return held if isinstance(held, str) else ""
+ 
+ 
+-_TRY_AGAIN = "To try again, choose Use this run’s inputs on the run's page."
++_TRY_AGAIN = "To try again, choose Use this run's inputs on the run's page."
+ _REPEATS = "If it ends the same way again, ask whoever runs the service to check the run's"
+ _ASK_LOG = f"{_REPEATS} log."
+ _ASK_RECORD = f"{_REPEATS} record."
+ # The scheduler writes the details of a failure of its own (a start, a filing, a save, a rebuild)
+ # to the service's log, not to the run's log (``logs/<run>.log`` holds only the launcher's output).
+ _SERVICE_LOG_THEN_TRY_AGAIN = (
+-    "Ask whoever runs the service to check the service's log, then choose Use this run’s inputs on "
++    "Ask whoever runs the service to check the service's log, then choose Use this run's inputs on "
+     "the run's page."
+ )
+ _NO_REASON = (
+@@ -185,6 +187,12 @@ _NOT_REBUILT = (
+     "tries again on each check; if this stays, ask whoever runs the service to check the "
+     "service's log."
+ )
++# What ``runs.outcome`` stores as "stopped at the cap" and the scheduler as "approval not in place".
++_CAPPED = "The run reached its spending cap and stopped before the report."
++_REJECTED = "The run was not started because its approval was not in place."
++_UNREADABLE_RECORD = (
++    "this run's record cannot be read; ask whoever runs the service to check its log"
++)
+ _STOPPED = re.compile(r"stopped: (?P<kind>.*)", re.DOTALL)  # ``outcome``: the log's stop kind
+ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "capped", not here)
+     "provider": (
+@@ -203,6 +211,8 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
+ # reader's sentence. The stored text, with its exit code, log path, file and module codes, stays
+ # in the run record.
+ _REASONS = (
++    (re.compile(r"stopped at the cap"), _CAPPED),
++    (re.compile(r"approval not in place"), _REJECTED),
+     (re.compile(r"launcher exited -?\d+; see logs/\S+\.log"), _NO_REASON),  # -N: signal N
+     (re.compile(r"not listed: .*", re.DOTALL), _NOT_LISTED),
+     (re.compile(r"expected one deliveries/\*/delivery\.json, found \d+"), _DELIVERIES),
+@@ -396,8 +406,16 @@ def listing(layout: Layout) -> http_base.Reply:
+ def reply(layout: Layout, run_id: str) -> http_base.Reply:
+     readable, bad_files = runs.load_readable(layout)
+     if f"{run_id}.json" in bad_files:
+-        # As before: a run whose own record cannot be read is an error, not an answer.
+-        raise ValueError(f"{run_id}.json: unreadable run record")
++        # A run whose own record cannot be read is an error, not an answer: the page is told in
++        # words, and the cause (the exception's class, not its text or path) goes to the log.
++        try:
++            runs._load(layout.state / f"{run_id}.json")
++        except ValueError as error:
++            cause = f"cause {type(error.__cause__ or error).__name__}"
++        else:
++            cause = "unreadable at the first read; readable on re-read"
++        _LOG.error("run %s: its record cannot be read (%s)", run_id, cause)
++        raise http_base.refuse(500, _UNREADABLE_RECORD)
+     record = next((item for item in readable if item.id == run_id), None)
+     if record is None:
+         raise http_base.refuse(404, "unknown run")
+diff --git a/src/deploy_workflow/owners/cpos_launch.py b/src/deploy_workflow/owners/cpos_launch.py
+index e9cb5a142..1dc09c02c 100644
+--- a/src/deploy_workflow/owners/cpos_launch.py
++++ b/src/deploy_workflow/owners/cpos_launch.py
+@@ -3118,6 +3118,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
+     try:
+         if args.live and not allow_live:
+             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
++        if not 1 <= args.max_turns <= 64:
++            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
+         _check_cli_route(args.config, args.live, args.ruling)
+         adaptations = _test_adaptations(args, allow_live=allow_live)
+         width = module_width(args.parallel_modules, os.environ)
+diff --git a/src/deploy_workflow/run_start/service.py b/src/deploy_workflow/run_start/service.py
+index 2b8139153..185dfe314 100644
+--- a/src/deploy_workflow/run_start/service.py
++++ b/src/deploy_workflow/run_start/service.py
+@@ -75,7 +75,7 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes
+     the digest is not the one issued for exactly the files and answers now held.
+ ``GET /api/runs/<run id>``
+     200 ``{"id", "status", "reason", "started_at", "ended_at", "issuer_name", "pathway",
+-    "report", "modules"}``. ``modules`` is ``[[module, "done"|"running"|"waiting"], ...]`` in
++    "cap", "report", "modules"}``. ``modules`` is ``[[module, "done"|"running"|"waiting"], ...]`` in
+     plan order, then ``["Report", ...]``; ``stalled`` is added (true) when no event for an hour.
+     ``report`` is a path under the library folder, relative to the root, once filed.
+ ``GET /api/runs/<run id>/inputs``
+diff --git a/tests/test_audit_s2_launch.py b/tests/test_audit_s2_launch.py
+new file mode 100644
+index 000000000..b6fe4f5bf
+--- /dev/null
++++ b/tests/test_audit_s2_launch.py
+@@ -0,0 +1,49 @@
++"""Audit S2.4: the --max-turns bound (E-RN-08); the unreadable-record log line (S2.3 ride-along)."""
++
++import logging
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.inbox import runs
++from deploy_workflow.inbox.layout import Layout
++from deploy_workflow.owners.cpos_launch import main
++from react_frontend.run_activity import reply
++from tests.test_cpos_launch import context_file, issuer_folder
++
++_MESSAGE = "--max-turns must be a whole number from 1 to 64"
++
++
++def _argv(tmp_path, turns):
++    return [
++        *("--context", str(context_file(tmp_path)), "--sources", str(issuer_folder(tmp_path))),
++        *("--config", "sol-medium", "--cap", "15", "--out", str(tmp_path / "out")),
++        *("--max-turns", str(turns)),
++    ]
++
++
++@pytest.mark.parametrize("turns", [0, -1, 65, 1000])
++def test_max_turns_outside_one_to_sixty_four_exits_2_before_any_run_folder(tmp_path, capsys, turns):
++    assert main(_argv(tmp_path, turns)) == 2
++    assert _MESSAGE in capsys.readouterr().err
++    assert not (tmp_path / "out").exists()
++
++
++@pytest.mark.parametrize("turns", [1, 64])
++def test_max_turns_bounds_are_accepted(tmp_path, capsys, turns):
++    assert main(_argv(tmp_path, turns)) == 0
++    assert _MESSAGE not in capsys.readouterr().err
++    assert (tmp_path / "out").exists()
++
++
++def test_second_read_success_logs_no_invented_exception_class(tmp_path, monkeypatch, caplog):
++    layout = Layout(tmp_path)
++    layout.state.mkdir(parents=True)
++    (layout.state / "x.json").write_text("{not json")
++    monkeypatch.setattr(runs, "_load", lambda path: object())  # the re-read succeeds
++    monkeypatch.setattr(runs, "load_readable", lambda _l: ([], {"x.json"}))
++    with caplog.at_level(logging.ERROR), pytest.raises(http_base.Reply):
++        reply(layout, "x")
++    text = " ".join(r.getMessage() for r in caplog.records)
++    assert "ValueError" not in text
++    assert "readable on re-read" in text
+diff --git a/tests/test_audit_s2_reasons.py b/tests/test_audit_s2_reasons.py
+new file mode 100644
+index 000000000..162929dba
+--- /dev/null
++++ b/tests/test_audit_s2_reasons.py
+@@ -0,0 +1,77 @@
++"""Audit S2.3: stop reasons in words (E-RN-05) and an unreadable run record (E-RN-04)."""
++
++import json
++import logging
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.inbox import runs
++from deploy_workflow.inbox.layout import Layout
++from react_frontend.run_activity import listing, reply
++
++_CAPPED = "The run reached its spending cap and stopped before the report."
++_REJECTED = "The run was not started because its approval was not in place."
++_UNREADABLE = "this run's record cannot be read; ask whoever runs the service to check its log"
++
++
++def _save(layout: Layout, status: runs.Status, reason: str) -> None:
++    layout.state.mkdir(parents=True, exist_ok=True)
++    record = runs.Record(
++        id="ended",
++        pathway="credit_snapshot",
++        folder="ended",
++        status=status,
++        claimed_at="2026-11-17T08:00:00Z",
++        ended_at="2026-11-17T08:03:00Z",
++        reason=reason,
++    )
++    runs.save(layout, record)
++    (layout.runs / "ended").mkdir(parents=True, exist_ok=True)
++
++
++@pytest.mark.parametrize(
++    ("status", "stored", "shown"),
++    [("capped", "stopped at the cap", _CAPPED), ("rejected", "approval not in place", _REJECTED)],
++)
++def test_capped_and_rejected_reasons_are_sent_in_words_and_the_record_keeps_the_stored_text(
++    tmp_path, status, stored, shown
++):
++    layout = Layout(tmp_path)
++    _save(layout, status, stored)
++
++    assert listing(layout).body["ended"][0]["reason"] == shown
++    assert reply(layout, "ended").body["reason"] == shown
++    assert json.loads((layout.state / "ended.json").read_text("utf-8"))["reason"] == stored
++
++
++def test_a_run_whose_own_record_cannot_be_read_answers_500_in_words_and_logs_the_cause(
++    tmp_path, caplog
++):
++    layout = Layout(tmp_path)
++    layout.state.mkdir(parents=True)
++    (layout.state / "broken.json").write_text("{not json", encoding="utf-8")
++
++    with caplog.at_level(logging.ERROR), pytest.raises(http_base.Reply) as caught:
++        reply(layout, "broken")
++
++    assert caught.value.status == 500
++    assert caught.value.body == {"error": _UNREADABLE}
++    assert "broken" in caplog.text
++    assert "JSONDecodeError" in caplog.text
++    assert str(tmp_path) not in caught.value.body["error"]
++
++
++def test_reason_sentences_use_one_apostrophe_form():
++    from react_frontend import run_activity
++
++    texts = [v for k, v in vars(run_activity).items() if k.startswith("_") and isinstance(v, str)]
++    texts += [
++        t
++        for v in vars(run_activity).values()
++        if isinstance(v, dict)
++        for t in v.values()
++        if isinstance(t, str)
++    ]
++    assert any("run's" in t for t in texts)
++    assert not [t for t in texts if "’" in t]
+diff --git a/tests/test_react_frontend.py b/tests/test_react_frontend.py
+index 29fad3142..dd2a6c2d2 100644
+--- a/tests/test_react_frontend.py
++++ b/tests/test_react_frontend.py
+@@ -25,6 +25,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD
+ from deploy_workflow import (
+     credit_snapshot,
+     credit_snapshot_workbook,
++    http_base,
+     library_index,
+ )
+ from deploy_workflow import reference_portfolios as portfolios
+@@ -858,8 +859,9 @@ def test_activity_of_a_run_whose_own_record_is_unreadable_is_still_an_error(root
+     layout = ensure_layout(root)
+     (layout.state / "broken.json").write_text("{not json", encoding="utf-8")
+ 
+-    with pytest.raises(ValueError, match="broken.json"):
++    with pytest.raises(http_base.Reply) as refused:
+         run_activity.reply(layout, "broken")
++    assert refused.value.status == 500
+ 
+ 
+ @pytest.mark.parametrize("bad_id", [None, 7, ["x"]])
+diff --git a/tests/test_react_run_activity.py b/tests/test_react_run_activity.py
+index 90d8f9a65..219cac307 100644
+--- a/tests/test_react_run_activity.py
++++ b/tests/test_react_run_activity.py
+@@ -73,10 +73,10 @@ def test_activity_cap_missing_and_pinned_legacy_workflow_cap():
+     assert _cap({"provider_cap_usd": "50.00"}, "25") == "50.00"
+ 
+ 
+-_RETRY = "To try again, choose Use this run’s inputs on the run's page."
++_RETRY = "To try again, choose Use this run's inputs on the run's page."
+ _ASK = "If it ends the same way again, ask whoever runs the service to check the run's"
+ _SERVICE_LOG_THEN_RETRY = (
+-    "Ask whoever runs the service to check the service's log, then choose Use this run’s inputs on "
++    "Ask whoever runs the service to check the service's log, then choose Use this run's inputs on "
+     "the run's page."
+ )
+ _NO_REASON = (
+@@ -218,7 +218,7 @@ def test_a_launcher_exit_reaches_the_page_in_the_readers_words(tmp_path, code):
+ 
+ @pytest.mark.parametrize(
+     "stored",
+-    ["stopped at the cap", "the run's process ended without a result", "Provider error"],
++    ["the run's process ended without a result", "Provider error"],
+ )
+ def test_a_reason_that_is_already_plain_or_unknown_is_sent_as_stored(tmp_path, stored):
+     layout = Layout(tmp_path)
+diff --git a/web/src/pages/connected/ConnectedApp.leaving.test.tsx b/web/src/pages/connected/ConnectedApp.leaving.test.tsx
+index 1871d4527..f8471d55b 100644
+--- a/web/src/pages/connected/ConnectedApp.leaving.test.tsx
++++ b/web/src/pages/connected/ConnectedApp.leaving.test.tsx
+@@ -445,12 +445,19 @@ describe("T08: run options, Submit failures and required periods", () => {
+     expect(screen.queryByText(/^Optional\. You can continue/)).toBeNull();
+     expect(screen.getByLabelText("Current period (required)")).not.toHaveAttribute("required");
+     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+-    const alert = await screen.findByRole("alert");
+-    expect(alert).toHaveTextContent("Current period is required for Earnings Update.");
++    const alerts = await screen.findAllByRole("alert");
++    expect(alerts.map((alert) => alert.textContent)).toEqual([
++      "Current period is required for Earnings Update.",
++      "Prior period is required for Earnings Update.",
++    ]);
+     expect(screen.getByLabelText("Current period (required)")).toHaveAttribute(
+       "aria-invalid",
+       "true",
+     );
++    expect(screen.getByLabelText("Prior period (required)")).toHaveAttribute(
++      "aria-invalid",
++      "true",
++    );
+     fireEvent.change(screen.getByLabelText("Current period (required)"), {
+       target: { value: "q3-2026" },
+     });
+diff --git a/web/src/pages/connected/RunActivity.tsx b/web/src/pages/connected/RunActivity.tsx
+index 3962dd282..3c040c651 100644
+--- a/web/src/pages/connected/RunActivity.tsx
++++ b/web/src/pages/connected/RunActivity.tsx
+@@ -57,7 +57,15 @@ function useActivity(beforeUpdate: (next: Activity) => void) {
+ }
+ 
+ /** Nothing in flight: one sentence and the one action that changes that. */
+-function Empty({ title, children }: { title: string; children: string }) {
++function Empty({
++  title,
++  canPrepare,
++  children,
++}: {
++  title: string;
++  canPrepare: boolean;
++  children: string;
++}) {
+   return (
+     <EmptyState>
+       <EmptyState.Header>
+@@ -69,9 +77,11 @@ function Empty({ title, children }: { title: string; children: string }) {
+       </EmptyState.Content>
+       <EmptyState.Footer className="flex-wrap items-center justify-center">
+         {/* Secondary, and in the top bar's own words: that bar holds the page's one primary action. */}
+-        <Button href="/start" color="secondary" className="max-md:min-h-11">
+-          Start run
+-        </Button>
++        {canPrepare && (
++          <Button href="/start" color="secondary" className="max-md:min-h-11">
++            Start run
++          </Button>
++        )}
+         <TextLink href="/" className="min-h-8 items-center">
+           Open the library
+         </TextLink>
+@@ -268,7 +278,10 @@ export function RunActivity({ mode }: { mode?: Mode }) {
+         ) : null}
+         {read && none && (
+           <div className="cs-ops-card">
+-            <Empty title={read.unreadable ? "No active runs listed" : "No run in progress"}>
++            <Empty
++              title={read.unreadable ? "No active runs listed" : "No run in progress"}
++              canPrepare={canPrepare}
++            >
+               {read.unreadable
+                 ? "Other runs may be in progress if their records could not be read."
+                 : "No run is running or waiting. Finished runs are in the library."}
+diff --git a/web/src/pages/connected/RunProgress.hiddenRetry.audit.test.tsx b/web/src/pages/connected/RunProgress.hiddenRetry.audit.test.tsx
+new file mode 100644
+index 000000000..d9b1daac6
+--- /dev/null
++++ b/web/src/pages/connected/RunProgress.hiddenRetry.audit.test.tsx
+@@ -0,0 +1,65 @@
++import { act, cleanup, render } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++
++const RUN_ID = "20261124-210000-02";
++const run = (over: Record<string, unknown> = {}) => ({
++  id: RUN_ID,
++  status: "running",
++  issuer_name: "Harbour",
++  pathway: "credit_snapshot",
++  modules: [],
++  cap: "20",
++  spent: "1",
++  events: [],
++  ...over,
++});
++
++// Each read answers with the next entry: a body, or "fail" for a dropped connection.
++function reads(answers: unknown[]) {
++  const fetchMock = vi.fn(() => {
++    const next = answers.length > 1 ? answers.shift() : answers[0];
++    return next === "fail"
++      ? Promise.reject(new TypeError("Failed to fetch"))
++      : Promise.resolve(Response.json(next));
++  });
++  vi.stubGlobal("fetch", fetchMock);
++  return fetchMock;
++}
++
++beforeEach(() => {
++  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
++});
++afterEach(() => {
++  vi.unstubAllGlobals();
++  vi.restoreAllMocks();
++  vi.useRealTimers();
++  cleanup();
++});
++
++describe("E-RN-03 a failed read retries by what the last good read showed", () => {
++  it("a running run retries within the poll interval while the tab is hidden", async () => {
++    const fetchMock = reads([run(), "fail", run()]);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await act(() => vi.advanceTimersByTimeAsync(0));
++    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
++
++    await act(() => vi.advanceTimersByTimeAsync(2000)); // the poll that fails
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++    await act(() => vi.advanceTimersByTimeAsync(2000)); // the retry, still hidden
++    expect(fetchMock).toHaveBeenCalledTimes(3);
++  });
++
++  it("an ended resumable run does not retry while the tab is hidden", async () => {
++    const ended = run({ status: "failed", resumable: true, active_resume: false });
++    const fetchMock = reads([ended, "fail"]);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await act(() => vi.advanceTimersByTimeAsync(0));
++
++    await act(() => vi.advanceTimersByTimeAsync(30_000)); // the watch read that fails
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
++    await act(() => vi.advanceTimersByTimeAsync(600_000));
++    expect(fetchMock).toHaveBeenCalledTimes(2);
++  });
++});
+diff --git a/web/src/pages/connected/RunProgress.tsx b/web/src/pages/connected/RunProgress.tsx
+index 1cf93e40d..7605a9976 100644
+--- a/web/src/pages/connected/RunProgress.tsx
++++ b/web/src/pages/connected/RunProgress.tsx
+@@ -45,7 +45,7 @@ import {
+   spendFigure,
+   spendParts,
+ } from "./runFigures";
+-import { isUnreachable } from "./useResource";
++import { asSentence, isUnreachable } from "./useResource";
+ 
+ const WORDS = {
+   queued: "Queued",
+@@ -59,6 +59,8 @@ const WORDS = {
+ const RESTARTABLE: readonly RunStatus[] = ["failed", "capped", "rejected", "interrupted"];
+ 
+ const POLL_MS = 2000;
++/** How often an ended run that can be resumed, and is not yet, is read again (E-RN-03). */
++const RESUME_WATCH_MS = 30_000;
+ /** How long a finished run's report may be missing before the page says none was published. */
+ const REPORT_WAIT_MS = 10_000;
+ 
+@@ -156,6 +158,8 @@ export function RunProgress({
+   // Reading the run and reading its report fail apart, so one poll never clears the other's
+   // alert: an alert that is removed and inserted again is announced again.
+   const [problem, setProblem] = useState<Problem>();
++  // The service's own sentence for an HTTP error reply, shown before the page's retry note.
++  const [why, setWhy] = useState("");
+   const [report, setReport] = useState<ReportState>("pending");
+   const [notAssessable, setNotAssessable] = useState<string[]>([]);
+   // Counts of presses of "Try again" (the run) and "Check for report" (the report); each restarts the poll.
+@@ -169,12 +173,38 @@ export function RunProgress({
+     let finishedAt: number | undefined = rechecks > 0 ? 0 : undefined;
+     const cancelled = () => signal.aborted;
+     const waitOver = () => Date.now() - (finishedAt ?? Date.now()) >= REPORT_WAIT_MS;
+-    function schedule() {
+-      if (!cancelled())
+-        timer = setTimeout(() => {
+-          void poll();
+-        }, POLL_MS);
++    // A hidden tab does not read; it asks again when the tab is shown.
++    let waitingForTab = false;
++    const onVisibility = () => {
++      if (waitingForTab && document.visibilityState !== "hidden") {
++        waitingForTab = false;
++        void poll();
++      }
++    };
++    document.addEventListener("visibilitychange", onVisibility);
++    // Every re-read waits its turn. With `pauseHidden`, a tab hidden by then reads once when it is
++    // shown; without it the read goes ahead (a running run keeps updating in a background tab, RN-028).
++    function readAfter(ms: number, pauseHidden: boolean) {
++      if (cancelled()) return;
++      timer = setTimeout(() => {
++        if (pauseHidden && document.visibilityState === "hidden") waitingForTab = true;
++        else void poll();
++      }, ms);
+     }
++    const watchForResume = () => {
++      readAfter(RESUME_WATCH_MS, true);
++    };
++    // The poll of a live run and of a report still being written reads whatever the visibility.
++    const schedule = () => {
++      readAfter(POLL_MS, false);
++    };
++    // The retry of a failed read waits for a visible tab only when the last good read was an ended
++    // run (the resumable watch). After a live or report-pending read the retry goes ahead whatever
++    // the visibility (RN-028); before any good read it still waits (E-RN-03, CR-4).
++    let lastReadLive = false;
++    const retry = () => {
++      readAfter(POLL_MS, !lastReadLive);
++    };
+     async function reportState(giveUp: boolean): Promise<ReportState> {
+       try {
+         const publication = await getReport(id, signal);
+@@ -199,8 +229,15 @@ export function RunProgress({
+             .map((output) => output.module),
+         );
+         setProblem(undefined);
++        setWhy("");
++        lastReadLive =
++          next.status === "queued" || next.status === "running" || next.status === "finished";
+         if (next.status === "queued" || next.status === "running") {
+           schedule();
++        } else if (RESTARTABLE.includes(next.status)) {
++          // Another session may resume this run: keep reading until it is resumed.
++          const { resumable, active_resume }: RunWithResume = next;
++          if (resumable && !active_resume) watchForResume();
+         } else if (next.status === "finished") {
+           finishedAt ??= Date.now();
+           // Decided once per look: the same answer chooses the state and whether to look again.
+@@ -214,13 +251,17 @@ export function RunProgress({
+         if (cancelled()) return;
+         const found = problemOf(failure);
+         setProblem(found);
+-        if (found !== "missing") schedule();
++        setWhy(
++          found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "",
++        );
++        if (found !== "missing") retry();
+       }
+     }
+     void poll();
+     return () => {
+       controller.abort();
+       clearTimeout(timer);
++      document.removeEventListener("visibilitychange", onVisibility);
+     };
+   }, [id, retries, rechecks]);
+ 
+@@ -253,7 +294,7 @@ export function RunProgress({
+     run?.status === "finished" && report !== "pending" && report !== "ready"
+       ? REPORT_PROBLEMS[report]
+       : undefined;
+-  const mayRestart = restartable || report === "ready" || report === "absent";
++  const mayRestart = canPrepare && (restartable || report === "ready" || report === "absent");
+   const restartNote = (
+     <span id="run-restart-note">
+       Review the inputs in a new draft. The new run has its own spending cap.
+@@ -319,7 +360,7 @@ export function RunProgress({
+                   aria-describedby="run-restart-note"
+                   className="max-md:min-h-11"
+                 >
+-                  Use this run’s inputs
++                  Use this run's inputs
+                 </Button>
+               )}
+             </div>
+@@ -347,7 +388,7 @@ export function RunProgress({
+               )
+             }
+           >
+-            {runProblem.text}
++            {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
+           </Alert>
+         </div>
+       )}
+@@ -395,18 +436,20 @@ export function RunProgress({
+                       </div>
+                     )
+                   )}
+-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+-                    <Button
+-                      size="sm"
+-                      color="secondary"
+-                      href={`/start?from=${encodeURIComponent(id)}`}
+-                      aria-describedby="run-restart-note"
+-                      className="max-md:min-h-11"
+-                    >
+-                      Use this run’s inputs
+-                    </Button>
+-                    <span className="text-small text-text-primary">{restartNote}</span>
+-                  </div>
++                  {canPrepare && (
++                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
++                      <Button
++                        size="sm"
++                        color="secondary"
++                        href={`/start?from=${encodeURIComponent(id)}`}
++                        aria-describedby="run-restart-note"
++                        className="max-md:min-h-11"
++                      >
++                        Use this run's inputs
++                      </Button>
++                      <span className="text-small text-text-primary">{restartNote}</span>
++                    </div>
++                  )}
+                 </div>
+               }
+             >
+diff --git a/web/src/pages/connected/StartRun.tsx b/web/src/pages/connected/StartRun.tsx
+index bc0ce89b8..349d1b450 100644
+--- a/web/src/pages/connected/StartRun.tsx
++++ b/web/src/pages/connected/StartRun.tsx
+@@ -1,4 +1,4 @@
+-import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
++import { useCallback, useEffect, useMemo, useRef, useState, type SubmitEvent } from "react";
+ import { Badge } from "@/components/base/badges/badges";
+ import { Alert } from "@/components/alert/Alert";
+ import { Button } from "@/components/base/buttons/button";
+@@ -88,6 +88,7 @@ import {
+   carriedLegal,
+   carriedModules,
+   noteIndex,
++  FROM_REFUSAL,
+ } from "./start/intake";
+ import {
+   type FieldKey,
+@@ -96,6 +97,10 @@ import {
+   stepOfField,
+   focusField,
+   withoutFields,
++  cutoffAfterAsOf,
++  AnalystNameGapProvider,
++  NAME_PENDING,
++  useAnalystNameGapSentence,
+ } from "./start/fields";
+ import { IntakePanels } from "./start/IntakePanels";
+ import { useComparisonPortfolio } from "./start/referencePortfolio";
+@@ -280,7 +285,13 @@ export function StartRun({
+         const prior = await getPriorInputs(from);
+         return { ...runOptions, initial: { run: from, prior }, profileRevision };
+       } catch (failure) {
+-        return { ...runOptions, warning: errorText(failure), profileRevision };
++        // The service refuses an ID it holds no run for with 404; the page says what that means here.
++        const unknown = failure instanceof RequestError && failure.status === 404;
++        return {
++          ...runOptions,
++          warning: unknown ? FROM_REFUSAL : errorText(failure),
++          profileRevision,
++        };
+       }
+     },
+     [from, profileRevision, signIn],
+@@ -615,6 +626,28 @@ function IntakeForm({
+     fetchAll: addPublicDocuments,
+   });
+   const effectiveSubmittedBy = signIn ? (runAccess?.analyst_name ?? "") : submittedBy.trim();
++  const analystNameGap = useAnalystNameGapSentence(signIn && effectiveSubmittedBy === "");
++
++  // A refusal on the empty analyst name is worded from the account read as it settles: it never
++  // keeps the wording it was raised with (E-ST-04). Not refocused when only the words change.
++  const shownProblem = useMemo(
++    () =>
++      signIn &&
++      effectiveSubmittedBy === "" &&
++      fieldError?.field === "submitted_by" &&
++      analystNameGap &&
++      fieldError.message !== analystNameGap
++        ? new FieldProblem(
++            "submitted_by",
++            analystNameGap,
++            fieldError.others,
++            fieldError.offer,
++            fieldError.also,
++            false,
++          )
++        : fieldError,
++    [signIn, effectiveSubmittedBy, fieldError, analystNameGap],
++  );
+ 
+   function clearProblem(...fields: FieldKey[]) {
+     setFieldError((previous) => withoutFields(previous, fields));
+@@ -942,8 +975,19 @@ function IntakeForm({
+   }
+ 
+   async function copyLatest() {
++    if (activeRef.current) return;
++    // An earlier lookup's notice goes when a new lookup starts or fails its check.
++    setPriorNote("");
++    setError("");
+     if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(issuerId)) {
+-      setError("Enter an issuer ID before looking up its latest run.");
++      setFieldError(
++        new FieldProblem(
++          "issuer_id",
++          issuerId === ""
++            ? "Enter an issuer ID before looking up its latest run."
++            : "Enter an issuer ID using letters a–z, digits or hyphens.",
++        ),
++      );
+       return;
+     }
+     await withDraft("copy", copyLatestWork);
+@@ -978,17 +1022,21 @@ function IntakeForm({
+ 
+   function checkResearchCutoff() {
+     if (run.cutoff && run.cutoff > run.as_of)
+-      throw new FieldProblem("cutoff", "Research cutoff must be on or before the as-of date.");
++      throw new FieldProblem("cutoff", cutoffAfterAsOf(run.as_of));
+   }
+ 
+   function checkEarningsPeriods() {
+-    if (earnings) {
+-      for (const [key, title] of [
++    if (!earnings) return;
++    const blank = (
++      [
+         ["current_period", "Current period"],
+         ["prior_period", "Prior period"],
+-      ] as const)
+-        if (!run[key]) throw new FieldProblem(key, `${title} is required for Earnings Update.`);
+-    }
++      ] as const
++    )
++      .filter(([key]) => !run[key])
++      .map(([key, title]) => [key, `${title} is required for Earnings Update.`] as const);
++    const [first, ...rest] = blank;
++    if (first) throw new FieldProblem(first[0], first[1], undefined, undefined, new Map(rest));
+   }
+ 
+   function makeAnswers(result: Reading, details: Record<string, unknown>, id: string): Answers {
+@@ -1042,7 +1090,7 @@ function IntakeForm({
+       );
+     }
+     if (signIn && !isAnalystName(effectiveSubmittedBy))
+-      throw new Error("an Admin must set your analyst name");
++      throw new FieldProblem("submitted_by", analystNameGap || NAME_PENDING);
+     if (!signIn && !isAnalystName(submittedBy.trim()))
+       throw new FieldProblem("submitted_by", ANALYST_NAME_RULE);
+     const details = reviewContextDetails();
+@@ -1507,6 +1555,7 @@ function IntakeForm({
+     ignored,
+     shownDocs,
+     sectorRv: reading?.sector_rv,
++    unread: reading?.unread,
+     read: reading !== undefined,
+     inspections,
+     attachments,
+@@ -1611,7 +1660,7 @@ function IntakeForm({
+     },
+     toggleModule,
+     chooseModules,
+-    problem: fieldError,
++    problem: shownProblem,
+     idNote: reviewIssuerNote(review, settledSlug),
+     missing: missingAtLastReview(lastReview, run.pathway, issuerId),
+     selectionProblem,
+@@ -1651,34 +1700,36 @@ function IntakeForm({
+   useStepHistory(review ? "review" : step, showPlace);
+ 
+   return (
+-    <IntakePanels
+-      step={step}
+-      review={review}
+-      error={error}
+-      otherProblems={otherProblems}
+-      accepted={accepted}
+-      approved={approved}
+-      checksComplete={checksComplete === true}
+-      busy={busy}
+-      submitUncertain={submitUncertain}
+-      capText={capText}
+-      cap={cap}
+-      synthetic={synthetic}
+-      view={view}
+-      folderInput={folderInput}
+-      title={title}
+-      previous={previous}
+-      next={next}
+-      readiness={readiness}
+-      focusHeading={moved}
+-      onAccept={acceptReviewItems}
+-      onApprove={setApproved}
+-      onEdit={editReviewedInputs}
+-      onModules={changeReviewedModules}
+-      onSubmit={submitReviewedRun}
+-      onAdvance={advanceCurrentStep}
+-      onPrevious={returnToPreviousStep}
+-    />
++    <AnalystNameGapProvider value={analystNameGap}>
++      <IntakePanels
++        step={step}
++        review={review}
++        error={error}
++        otherProblems={otherProblems}
++        accepted={accepted}
++        approved={approved}
++        checksComplete={checksComplete === true}
++        busy={busy}
++        submitUncertain={submitUncertain}
++        capText={capText}
++        cap={cap}
++        synthetic={synthetic}
++        view={view}
++        folderInput={folderInput}
++        title={title}
++        previous={previous}
++        next={next}
++        readiness={readiness}
++        focusHeading={moved}
++        onAccept={acceptReviewItems}
++        onApprove={setApproved}
++        onEdit={editReviewedInputs}
++        onModules={changeReviewedModules}
++        onSubmit={submitReviewedRun}
++        onAdvance={advanceCurrentStep}
++        onPrevious={returnToPreviousStep}
++      />
++    </AnalystNameGapProvider>
+   );
+ }
+ 
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index 056360651..d3151c612 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -67,6 +67,8 @@ export type Reading = {
+   documents: DocumentRecord[];
+   ignored: Ignored[];
+   sector_rv?: SectorRvReadiness;
++  /** Sources from which no printable text was read; absent on an older service (none). */
++  unread?: string[];
+ };
+ export type Answers = {
+   context: Context;
+diff --git a/web/src/pages/connected/runActivityParts.tsx b/web/src/pages/connected/runActivityParts.tsx
+index 117327817..417573a7d 100644
+--- a/web/src/pages/connected/runActivityParts.tsx
++++ b/web/src/pages/connected/runActivityParts.tsx
+@@ -181,13 +181,7 @@ export function WaitingRow({ run, held }: { run: LiveRunWithResume; held: string
+ }
+ 
+ /** A run that stopped without a report: its state, when, and the reason in words on the row. */
+-export function EndedRow({
+-  run,
+-  canPrepare = true,
+-}: {
+-  run: EndedRunWithResume;
+-  canPrepare?: boolean;
+-}) {
++export function EndedRow({ run, canPrepare }: { run: EndedRunWithResume; canPrepare: boolean }) {
+   const reason = (
+     <p className="reading-copy text-small text-text-secondary wrap-anywhere">
+       {serviceText(run.reason, run.pathway) || "The run record gives no reason."}
+@@ -237,12 +231,14 @@ export function EndedRow({
+                 Resume stopped run
+               </TextLink>
+             )}
+-            <TextLink
+-              href={`/start?from=${encodeURIComponent(run.id)}`}
+-              className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
+-            >
+-              Start new run from these files
+-            </TextLink>
++            {canPrepare && (
++              <TextLink
++                href={`/start?from=${encodeURIComponent(run.id)}`}
++                className="min-h-8 items-center font-normal text-text-secondary max-[480px]:min-h-11"
++              >
++                Start new run from these files
++              </TextLink>
++            )}
+           </div>
+         </div>
+       ) : (
+diff --git a/web/src/pages/connected/runBackgroundPoll.audit.test.tsx b/web/src/pages/connected/runBackgroundPoll.audit.test.tsx
+new file mode 100644
+index 000000000..120f03d83
+--- /dev/null
++++ b/web/src/pages/connected/runBackgroundPoll.audit.test.tsx
+@@ -0,0 +1,51 @@
++import { act, cleanup, render } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++
++const RUN_ID = "20261124-210000-01";
++
++const run = (over: Record<string, unknown> = {}) => ({
++  id: RUN_ID,
++  status: "running",
++  issuer_name: "Northbridge",
++  pathway: "credit_snapshot",
++  modules: [["CP-2", "running"]],
++  cap: "30",
++  spent: "6.4",
++  events: [],
++  ...over,
++});
++
++const tab = (state: "visible" | "hidden") => {
++  vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
++  document.dispatchEvent(new Event("visibilitychange"));
++};
++
++beforeEach(() => {
++  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
++});
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++describe("RN-028 a running run keeps updating in a background tab", () => {
++  it("shows the ended state in the tab title while the tab stays hidden", async () => {
++    const current: { body: unknown } = { body: run() };
++    vi.stubGlobal(
++      "fetch",
++      vi.fn(() => Promise.resolve(Response.json(current.body))),
++    );
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await act(() => vi.advanceTimersByTimeAsync(0));
++    expect(document.title).toBe("Running · Northbridge run — Credit OS");
++
++    tab("hidden");
++    current.body = run({ status: "failed", reason: "Draft rejected for CP-2.", resumable: false });
++    await act(() => vi.advanceTimersByTimeAsync(600_000));
++
++    expect(document.title).toBe("Failed · Northbridge run — Credit OS");
++  });
++});
+diff --git a/web/src/pages/connected/runEndedReread.audit.test.tsx b/web/src/pages/connected/runEndedReread.audit.test.tsx
+new file mode 100644
+index 000000000..0b4b6d70d
+--- /dev/null
++++ b/web/src/pages/connected/runEndedReread.audit.test.tsx
+@@ -0,0 +1,102 @@
++import { act, cleanup, render, screen } from "@testing-library/react";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++
++const RUN_ID = "20261124-210000-01";
++const NEW_RUN_ID = "20261124-220000-02";
++const RUN_URL = `/connected/activity/${RUN_ID}`;
++
++const run = (over: Record<string, unknown> = {}) => ({
++  id: RUN_ID,
++  status: "failed",
++  issuer_name: "Northbridge",
++  pathway: "credit_snapshot",
++  modules: [["CP-2", "stopped"]],
++  cap: "30",
++  spent: "6.4",
++  reason: "Draft rejected for CP-2.",
++  events: [],
++  resumable: true,
++  ...over,
++});
++
++/** Answers the run URL from `current.body`, which a test may change between reads. */
++function serve(current: { body: unknown }) {
++  const counts = { run: 0 };
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      const url =
++        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
++      if (url === RUN_URL) {
++        counts.run += 1;
++        return Promise.resolve(Response.json(current.body));
++      }
++      throw new Error(`Unexpected fetch ${url}`);
++    }),
++  );
++  return counts;
++}
++
++const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
++
++function setVisibility(state: "visible" | "hidden") {
++  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
++  document.dispatchEvent(new Event("visibilitychange"));
++}
++
++beforeEach(() => {
++  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
++});
++afterEach(() => {
++  cleanup();
++  setVisibility("visible");
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++describe("E-RN-03 an ended run's page learns of another session's resume", () => {
++  it("re-reads a resumable run within 30 s and swaps Resume stopped run for Open resumed run, with no reload", async () => {
++    const current: { body: unknown } = { body: run() };
++    const counts = serve(current);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await advance(0);
++    expect(screen.getByRole("button", { name: "Resume stopped run" })).toBeVisible();
++    expect(counts.run).toBe(1);
++    current.body = run({ active_resume: NEW_RUN_ID });
++    await advance(30_000);
++    expect(counts.run).toBe(2);
++    expect(screen.getByRole("link", { name: "Open resumed run" })).toHaveAttribute(
++      "href",
++      `/run/${NEW_RUN_ID}`,
++    );
++    expect(screen.queryByRole("button", { name: "Resume stopped run" })).toBeNull();
++    // An active resume stops the re-reading.
++    await advance(120_000);
++    expect(counts.run).toBe(2);
++  });
++
++  it.each([
++    ["is not resumable", { resumable: false }],
++    ["already has an active resume", { active_resume: NEW_RUN_ID }],
++  ])("does not re-read a run that %s", async (_name, over) => {
++    const counts = serve({ body: run(over) });
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await advance(0);
++    await advance(120_000);
++    expect(counts.run).toBe(1);
++  });
++
++  it("does not poll while the tab is hidden, and reads again once it is visible", async () => {
++    const counts = serve({ body: run() });
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await advance(0);
++    expect(counts.run).toBe(1);
++    setVisibility("hidden");
++    await advance(120_000);
++    expect(counts.run).toBe(1);
++    setVisibility("visible");
++    await advance(0);
++    expect(counts.run).toBe(2);
++  });
++});
+diff --git a/web/src/pages/connected/runLayout.test.tsx b/web/src/pages/connected/runLayout.test.tsx
+index 0f47afcd5..e3ada36e1 100644
+--- a/web/src/pages/connected/runLayout.test.tsx
++++ b/web/src/pages/connected/runLayout.test.tsx
+@@ -269,10 +269,10 @@ describe("Run progress layout", () => {
+     // The badge and the notice's title say the run failed; the notice does not say it a third time.
+     expect(within(alert).queryByText(/Run failed\./)).toBeNull();
+     expect(within(alert).getByText("The run record gives no reason.")).toBeVisible();
+-    const again = within(alert).getByRole("link", { name: "Use this run’s inputs" });
++    const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
+     expect(again).toHaveAttribute("href", `/start?from=${ID}`);
+     // One such control, not one in the header as well.
+-    expect(screen.getAllByRole("link", { name: "Use this run’s inputs" })).toHaveLength(1);
++    expect(screen.getAllByRole("link", { name: "Use this run's inputs" })).toHaveLength(1);
+   });
+ 
+   it("states the gap when the record does not say where a stopped run stopped", async () => {
+@@ -348,7 +348,7 @@ describe("Run progress layout", () => {
+     expect(lines).toHaveLength(2);
+     expect(lines[0]).toHaveTextContent(/^The checks rejected a draft\.$/);
+     expect(lines[1]).toHaveTextContent(/^Where it stopped: /);
+-    const again = within(alert).getByRole("link", { name: "Use this run’s inputs" });
++    const again = within(alert).getByRole("link", { name: "Use this run's inputs" });
+     // The action is not inside a sentence, and its note sits beside it.
+     expect(again.closest("p")).toBeNull();
+     expect(again.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+@@ -373,7 +373,7 @@ describe("Run progress layout", () => {
+   it("makes the page's buttons and links 44px tall on a phone", async () => {
+     serve({ ...stopped, reason: "x" });
+     render(<ConnectedApp path={`/run/${ID}`} mode="live" />);
+-    const again = await screen.findByRole("link", { name: "Use this run’s inputs" });
++    const again = await screen.findByRole("link", { name: "Use this run's inputs" });
+     expect(again).toHaveClass("max-md:min-h-11");
+   });
+ 
+diff --git a/web/src/pages/connected/runReaderGate.audit.test.tsx b/web/src/pages/connected/runReaderGate.audit.test.tsx
+new file mode 100644
+index 000000000..2e9dbbc4a
+--- /dev/null
++++ b/web/src/pages/connected/runReaderGate.audit.test.tsx
+@@ -0,0 +1,186 @@
++import { cleanup, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { RunActivity } from "./RunActivity";
++import { RunProgress } from "./RunProgress";
++
++const RUN_ID = "20261124-210000-01";
++const NEW_RUN_ID = "20261124-220000-02";
++
++function setSignIn(on: boolean) {
++  for (const old of document.head.querySelectorAll('meta[name="credit-os-sign-in"]')) old.remove();
++  if (on)
++    document.head.insertAdjacentHTML("beforeend", '<meta name="credit-os-sign-in" content="on">');
++}
++
++const activity = (over: Record<string, unknown> = {}) => ({
++  updated: "2026-11-24T21:05:00Z",
++  held: "",
++  unreadable: 0,
++  runs: [],
++  ended: [],
++  ended_total: 0,
++  ...over,
++});
++
++const endedRow = (over: Record<string, unknown> = {}) => ({
++  id: RUN_ID,
++  issuer_name: "Northbridge",
++  pathway: "credit_snapshot",
++  status: "failed",
++  reason: "Stopped at CP-2.",
++  ended_at: "2026-11-24T21:05:00Z",
++  submitted_by: "Eric G",
++  ...over,
++});
++
++const run = (over: Record<string, unknown> = {}) => ({
++  id: RUN_ID,
++  status: "failed",
++  issuer_name: "Northbridge",
++  as_of: "2025-03-31",
++  pathway: "credit_snapshot",
++  modules: [
++    ["CP-0", "done"],
++    ["CP-2", "stopped"],
++  ],
++  cap: "30",
++  spent: "6.4",
++  settled_spent: "5.2",
++  held: "1.2",
++  started_at: "2026-11-24T21:00:00Z",
++  ended_at: "2026-11-24T21:05:00Z",
++  observed_at: "2026-11-24T21:05:00Z",
++  stopped_by: "checker",
++  reason: "Draft rejected for CP-2.",
++  events: [],
++  resumable: true,
++  ...over,
++});
++
++type Access = "reader" | "preparer" | "fails" | "never";
++
++function stub(access: Access, routes: Record<string, unknown>) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((input: RequestInfo | URL) => {
++      const url =
++        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
++      if (url === "/connected/context") {
++        if (access === "never") return new Promise<Response>(() => undefined);
++        if (access === "fails") return Promise.resolve(new Response("{}", { status: 500 }));
++        return Promise.resolve(
++          Response.json({
++            run: { as_of: "2026-11-24", pathway: "credit_snapshot", case_kind: "credit" },
++            identity: { issuer_name: "", issuer_id: "" },
++            run_access: { can_prepare: access === "preparer", analyst_name: "Casey" },
++          }),
++        );
++      }
++      if (url in routes) return Promise.resolve(Response.json(routes[url]));
++      throw new Error(`Unexpected fetch ${url}`);
++    }),
++  );
++}
++
++afterEach(() => {
++  cleanup();
++  setSignIn(false);
++  vi.unstubAllGlobals();
++});
++
++describe("E-RN-01 empty Run activity card", () => {
++  const empty = { "/connected/activity": activity() };
++  it("Reader: no Start run button, Open the library stays", async () => {
++    setSignIn(true);
++    stub("reader", empty);
++    render(<RunActivity mode="live" />);
++    await screen.findByText("No run in progress");
++    await waitFor(() => {
++      expect(screen.getByRole("link", { name: "Open the library" })).toBeVisible();
++    });
++    expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
++  });
++  it("hidden while the profile loads and when the context read fails", async () => {
++    setSignIn(true);
++    stub("never", empty);
++    const first = render(<RunActivity mode="live" />);
++    await screen.findByText("No run in progress");
++    expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
++    first.unmount();
++    stub("fails", empty);
++    render(<RunActivity mode="live" />);
++    await screen.findByText("No run in progress");
++    await new Promise((r) => setTimeout(r, 50));
++    expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
++  });
++  it("Analyst sees the button; so does sign-in off", async () => {
++    setSignIn(true);
++    stub("preparer", empty);
++    const first = render(<RunActivity mode="live" />);
++    expect(await screen.findByRole("link", { name: "Start run" })).toBeVisible();
++    first.unmount();
++    setSignIn(false);
++    stub("reader", empty);
++    render(<RunActivity mode="live" />);
++    expect(await screen.findByRole("link", { name: "Start run" })).toBeVisible();
++  });
++});
++
++describe("E-RN-06 Start new run from these files", () => {
++  const ended = activity({
++    ended: [
++      endedRow({ id: "plain", issuer_name: "Plain Co", resumable: true }),
++      endedRow({
++        id: "ended-active",
++        issuer_name: "Active Co",
++        resumable: true,
++        active_resume: NEW_RUN_ID,
++      }),
++    ],
++    ended_total: 2,
++  });
++  it("Reader sees none, including on a row with an active resume; Open resumed run stays", async () => {
++    setSignIn(true);
++    stub("reader", { "/connected/activity": ended });
++    render(<RunActivity mode="live" />);
++    await screen.findByRole("link", { name: "Active Co" });
++    expect(screen.getByRole("link", { name: "Open resumed run" })).toBeVisible();
++    await new Promise((r) => setTimeout(r, 50));
++    expect(screen.queryByRole("link", { name: "Start new run from these files" })).toBeNull();
++  });
++  it("Analyst sees it on both rows", async () => {
++    setSignIn(true);
++    stub("preparer", { "/connected/activity": ended });
++    render(<RunActivity mode="live" />);
++    await waitFor(() => {
++      expect(screen.getAllByRole("link", { name: "Start new run from these files" })).toHaveLength(
++        2,
++      );
++    });
++  });
++});
++
++describe("E-RN-07 Use this run's inputs", () => {
++  const routes = { [`/connected/activity/${RUN_ID}`]: run() };
++  it("Reader sees no button on an ended run page", async () => {
++    setSignIn(true);
++    stub("reader", routes);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await screen.findByRole("alert");
++    await new Promise((r) => setTimeout(r, 50));
++    expect(screen.queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
++  });
++  it("hidden while the profile loads", async () => {
++    setSignIn(true);
++    stub("never", routes);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    await screen.findByRole("alert");
++    expect(screen.queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
++  });
++  it("Analyst sees it", async () => {
++    setSignIn(true);
++    stub("preparer", routes);
++    render(<RunProgress id={RUN_ID} mode="live" />);
++    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toBeVisible();
++  });
++});
+diff --git a/web/src/pages/connected/runReasons.audit.test.tsx b/web/src/pages/connected/runReasons.audit.test.tsx
+new file mode 100644
+index 000000000..369e6efe0
+--- /dev/null
++++ b/web/src/pages/connected/runReasons.audit.test.tsx
+@@ -0,0 +1,50 @@
++import { act, cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { RunProgress } from "./RunProgress";
++
++const UNREADABLE =
++  "this run's record cannot be read; ask whoever runs the service to check its log";
++
++/** Mounts the page on a service that answers every read with the 500 above; counts the reads. */
++async function open() {
++  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
++  const read = vi.fn(() => Promise.resolve(Response.json({ error: UNREADABLE }, { status: 500 })));
++  vi.stubGlobal("fetch", read);
++  render(<RunProgress id="20261124-210000-01" mode="live" />);
++  await act(() => vi.advanceTimersByTimeAsync(0));
++  return read;
++}
++
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++  vi.useRealTimers();
++  vi.unstubAllGlobals();
++});
++
++describe("E-RN-04 the run page says why the run could not be loaded", () => {
++  it("shows the service's sentence, capitalised and closed, before the retry note", async () => {
++    await open();
++    const alert = screen.getByRole("alert");
++    expect(within(alert).getByText("The run could not be loaded")).toBeVisible();
++    expect(alert).toHaveTextContent(
++      "This run's record cannot be read; ask whoever runs the service to check its log. " +
++        "This page retries automatically. You can also retry now.",
++    );
++  });
++});
++
++describe("S2.2 Low: the 2 s retry waits while the tab is hidden", () => {
++  it("does not retry a failed read in a hidden tab, and reads once when shown", async () => {
++    const read = await open();
++    const tab = vi.spyOn(document, "visibilityState", "get");
++    tab.mockReturnValue("hidden");
++    document.dispatchEvent(new Event("visibilitychange"));
++    await act(() => vi.advanceTimersByTimeAsync(20_000));
++    expect(read).toHaveBeenCalledTimes(1);
++    tab.mockReturnValue("visible");
++    document.dispatchEvent(new Event("visibilitychange"));
++    await act(() => vi.advanceTimersByTimeAsync(0));
++    expect(read).toHaveBeenCalledTimes(2);
++  });
++});
+diff --git a/web/src/pages/connected/runResume.test.tsx b/web/src/pages/connected/runResume.test.tsx
+index 1a92ebbc4..d2708b0d9 100644
+--- a/web/src/pages/connected/runResume.test.tsx
++++ b/web/src/pages/connected/runResume.test.tsx
+@@ -136,7 +136,7 @@ describe("RunProgress fault-tolerant resume", () => {
+     expect(
+       within(alert).getByText(/skip already-accepted modules without re-paying/i),
+     ).toBeVisible();
+-    const restart = within(alert).getByRole("link", { name: "Use this run’s inputs" });
++    const restart = within(alert).getByRole("link", { name: "Use this run's inputs" });
+     expect(restart).toHaveAttribute("href", `/start?from=${RUN_ID}`);
+     expect(restart.closest("p")).toBeNull();
+     expect(restart.parentElement).toHaveTextContent("Review the inputs in a new draft.");
+@@ -151,7 +151,7 @@ describe("RunProgress fault-tolerant resume", () => {
+     render(<RunProgress id={RUN_ID} mode="live" />);
+     const alert = await screen.findByRole("alert");
+     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
+-    expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible();
++    expect(within(alert).getByRole("link", { name: "Use this run's inputs" })).toBeVisible();
+   });
+ 
+   it.each([
+@@ -505,9 +505,11 @@ describe("RunProgress fault-tolerant resume", () => {
+ 
+     render(<RunProgress id={RUN_ID} mode="live" />);
+     const alert = await screen.findByRole("alert");
+-    await waitFor(() =>
+-      expect(within(alert).getByRole("link", { name: "Use this run’s inputs" })).toBeVisible(),
+-    );
++    await waitFor(() => {
++      expect(within(alert).getByText(/Draft rejected/)).toBeVisible();
++    });
++    // E-RN-07: a Reader does not prepare runs, so no "Use this run's inputs" either.
++    expect(within(alert).queryByRole("link", { name: "Use this run's inputs" })).toBeNull();
+     expect(within(alert).queryByRole("button", { name: "Resume stopped run" })).toBeNull();
+     expect(screen.queryByRole("dialog")).toBeNull();
+     expect(previewCalled).toBe(false);
+diff --git a/web/src/pages/connected/runStates.test.tsx b/web/src/pages/connected/runStates.test.tsx
+index fcb913746..b27fc2778 100644
+--- a/web/src/pages/connected/runStates.test.tsx
++++ b/web/src/pages/connected/runStates.test.tsx
+@@ -149,7 +149,7 @@ describe("a finished run whose report is not published", () => {
+     const alert = screen.getByRole("alert");
+     expect(within(alert).getByText("No report was published for this run")).toBeVisible();
+     expect(within(alert).getByRole("button", { name: "Check for report" })).toBeVisible();
+-    expect(screen.getByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
++    expect(screen.getByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
+       "href",
+       `/start?from=${ID}`,
+     );
+diff --git a/web/src/pages/connected/shellFinalAudit.test.tsx b/web/src/pages/connected/shellFinalAudit.test.tsx
+index 3338ab09b..b70733510 100644
+--- a/web/src/pages/connected/shellFinalAudit.test.tsx
++++ b/web/src/pages/connected/shellFinalAudit.test.tsx
+@@ -177,10 +177,10 @@ describe("Run activity batch findings", () => {
+ });
+ 
+ describe("Run progress batch findings", () => {
+-  it("J2-009 says Use this run’s inputs opens a separate run with its own cap", async () => {
++  it("J2-009 says Use this run's inputs opens a separate run with its own cap", async () => {
+     reply(run);
+     render(<RunProgress id={run.id} mode="synthetic" />);
+-    expect(await screen.findByRole("link", { name: "Use this run’s inputs" })).toHaveAttribute(
++    expect(await screen.findByRole("link", { name: "Use this run's inputs" })).toHaveAttribute(
+       "href",
+       "/start?from=north-run",
+     );
+diff --git a/web/src/pages/connected/start/CustomPicker.tsx b/web/src/pages/connected/start/CustomPicker.tsx
+index c51447e20..4c0cb76aa 100644
+--- a/web/src/pages/connected/start/CustomPicker.tsx
++++ b/web/src/pages/connected/start/CustomPicker.tsx
+@@ -77,7 +77,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
+           {`${ESTIMATE_LABEL}: the cap for a custom selection is unavailable. Reload the form. ${CAPTION}`}
+         </p>
+       )}
+-      <ul className="grid gap-2 lg:grid-cols-2">
++      <ul className="grid items-start gap-2 lg:grid-cols-2">
+         {OFFERED.map((module, at) => {
+           const reason = done.reasons[module.id];
+           const row = figureOf(module.id);
+diff --git a/web/src/pages/connected/start/DocumentsStep.tsx b/web/src/pages/connected/start/DocumentsStep.tsx
+index 1d4cbc656..766748425 100644
+--- a/web/src/pages/connected/start/DocumentsStep.tsx
++++ b/web/src/pages/connected/start/DocumentsStep.tsx
+@@ -12,19 +12,23 @@ import { ISSUE_CLASSES, ISSUE_CLASSIFICATION, ISSUER_ID, storedName } from "./pl
+ import type { LimitGroup } from "./limits";
+ import { OUTCOME_STATE, moduleNames } from "./limitWords";
+ import {
++  FROM_REFUSAL,
+   SOURCE_TYPE_HINT,
+   type DocumentRow,
+   type IntakeView,
+   documentsRead,
+   carriedIntro,
+ } from "./intake";
+-import { FieldMessage, problemAttrs, problemOn, SelectField } from "./fields";
++import { FieldMessage, problemAttrs, problemOn, SelectField, useAnalystNameGap } from "./fields";
+ import { Legend, type LegendColour, type LegendEntry } from "../report/leads/kit/marks/Legend";
+ import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
+ import { ComparisonPortfolio } from "./ComparisonPortfolio";
+ import { StandingPortfolios } from "./StandingPortfolios";
+ import { PublicFilings } from "./PublicFilings";
+ 
++/** The restart flag the local analyst-name sentence names. */
++const LOCAL_FLAG = '--local-user "First Last"';
++
+ /** At least 32 px tall everywhere, 44 px at phone width. */
+ const TARGET = "min-h-8 max-[480px]:min-h-11";
+ const FIELD = cx(field, "text-body", TARGET);
+@@ -76,6 +80,7 @@ function documentBadge({
+   repeat,
+   reason,
+   description,
++  unread,
+   pendingCopy,
+   copied,
+   sameAs,
+@@ -83,12 +88,14 @@ function documentBadge({
+   repeat?: string;
+   reason?: string;
+   description?: string;
++  unread?: boolean;
+   pendingCopy: DocumentRow["pendingCopy"];
+   copied: DocumentRow["copied"];
+   sameAs: DocumentRow["sameAs"];
+ }) {
+   if (repeat) return { color: "error", text: "Repeated content" } as const;
+   if (reason) return { color: "error", text: "Ignored" } as const;
++  if (unread) return { color: "warning", text: "No text read" } as const;
+   if (description) return { color: "success", text: "Inspected" } as const;
+   if (sameAs) return { color: "gray", text: "Not carried" } as const;
+   if (pendingCopy) return { color: "gray", text: "Will be copied" } as const;
+@@ -102,6 +109,10 @@ function factsOf(description: string | undefined, kind: string | undefined) {
+   return description === words ? "" : description.replace(`${words} · `, "");
+ }
+ 
++/** How many of the shown documents the service read no text from. */
++const unreadShown = (view: IntakeView) =>
++  view.shownDocs.filter((doc) => view.unread?.includes(doc.source)).length;
++
+ function IntakeDocumentRow({
+   row,
+   view,
+@@ -117,10 +128,14 @@ function IntakeDocumentRow({
+   const description = stored ? view.inspected.get(stored) : undefined;
+   const record = stored ? view.shownDocs.find((doc) => storedName(doc) === stored) : undefined;
+   const family = record?.kind ? documentFamily(record.kind) : null;
+-  const badge = documentBadge({ repeat, reason, description, pendingCopy, copied, sameAs });
++  const unread = record !== undefined && view.unread?.includes(record.source) === true;
++  const badge = documentBadge({ repeat, reason, description, unread, pendingCopy, copied, sameAs });
+   const uploading = view.busy === "documents" && file !== undefined && !stored;
+   const facts =
+     reason ||
++    (unread
++      ? `No text could be read from ${name}. A scanned or damaged file cannot be analysed.`
++      : undefined) ||
+     factsOf(description, record?.kind) ||
+     (sameAs ? `Same content as ${sameAs}, so it is not carried.` : undefined);
+   return (
+@@ -364,8 +379,17 @@ export function DocumentFields({
+   const root = useRef<HTMLDivElement>(null);
+   const removing = useFocusAfterRemove(root, view.documentRows.length);
+   const legend = familyLegend(view);
++  const refusedFrom = view.priorNote === FROM_REFUSAL;
+   return (
+     <>
++      {refusedFrom && (
++        <div className="grid gap-1 rounded-ds-lg border border-border-subtle bg-surface-card p-4 sm:col-span-2">
++          <h2 className="text-small font-medium text-text-primary">Starting from an earlier run</h2>
++          <p role="status" className="text-small text-text-secondary">
++            {view.priorNote}
++          </p>
++        </div>
++      )}
+       <FileUpload.Root ref={root} className="sm:col-span-2">
+         <FileUpload.DropZone
+           inputLabel="Documents"
+@@ -419,7 +443,7 @@ export function DocumentFields({
+         <p role="status" className="text-small text-text-small-strong empty:hidden">
+           {view.read && view.documentRows.length > 0 ? (
+             <span key={view.inspections}>
+-              {documentsRead(view.shownDocs.length, view.ignored.size)}
++              {documentsRead(view.shownDocs.length, view.ignored.size, unreadShown(view))}
+             </span>
+           ) : null}
+         </p>
+@@ -479,7 +503,7 @@ export function DocumentFields({
+             </Button>
+           </>
+         )}
+-        {view.priorNote && (
++        {view.priorNote && !refusedFrom && (
+           <p role="status" className="text-small text-text-small-strong">
+             {view.priorNote}
+           </p>
+@@ -537,9 +561,11 @@ export function DocumentFields({
+             </Button>
+           </div>
+         )}
+-        <p className="text-small text-text-small-strong">
+-          Letters a–z, digits and hyphens, up to 40 characters.
+-        </p>
++        {problemOn(view.problem, "issuer_id") === undefined && (
++          <p className="text-small text-text-small-strong">
++            Letters a–z, digits and hyphens, up to 40 characters.
++          </p>
++        )}
+         {view.issuerNotice && (
+           <p className="text-small text-text-small-strong">{view.issuerNotice}</p>
+         )}
+@@ -563,11 +589,11 @@ export function DocumentFields({
+         <FieldMessage problem={view.problem} field="as_of" />
+       </div>
+       {view.signedIn ? (
+-        <p className="text-small text-text-small-strong">
+-          {view.submittedBy
+-            ? `Your analyst name: ${view.submittedBy}`
+-            : "an Admin must set your analyst name"}
+-        </p>
++        view.submittedBy ? (
++          <p className="text-small text-text-small-strong">{`Your analyst name: ${view.submittedBy}`}</p>
++        ) : (
++          <AnalystNameGapNote problem={view.problem} />
++        )
+       ) : (
+         <div className="grid gap-1.5">
+           <Labelled text="Your name">
+@@ -625,3 +651,38 @@ export function DocumentFields({
+     </>
+   );
+ }
++
++/** The analyst-name slot of a signed-in profile with no name: a warning, announced, that Review run points at. */
++function AnalystNameGapNote({ problem }: { problem: IntakeView["problem"] }) {
++  // The slot is drawn whenever Review run has refused on it, so the focus has somewhere to land.
++  const sentence = useAnalystNameGap() || problemOn(problem, "submitted_by");
++  if (!sentence) return null;
++  // The restart flag is drawn as code on one line: a wrapped flag reads as two.
++  const [before, after] = sentence.split(LOCAL_FLAG);
++  return (
++    <div className="grid gap-1.5">
++      <div className="flex items-baseline justify-between gap-2">
++        <span className="text-small font-medium text-text-primary">Your name</span>
++        <span className="text-caption font-medium whitespace-nowrap text-text-small-strong">
++          Required
++        </span>
++      </div>
++      <p
++        role="alert"
++        tabIndex={-1}
++        data-field="submitted_by"
++        className="text-small text-warning-text"
++      >
++        {after === undefined ? (
++          sentence
++        ) : (
++          <>
++            {before}
++            <code className="font-mono whitespace-nowrap">{LOCAL_FLAG}</code>
++            {after}
++          </>
++        )}
++      </p>
++    </div>
++  );
++}
+diff --git a/web/src/pages/connected/start/PurposeStep.cards.audit.test.tsx b/web/src/pages/connected/start/PurposeStep.cards.audit.test.tsx
+new file mode 100644
+index 000000000..bdaa75d7f
+--- /dev/null
++++ b/web/src/pages/connected/start/PurposeStep.cards.audit.test.tsx
+@@ -0,0 +1,71 @@
++/** S3.3 answer key (SPEC-targets.md ST-038 and ST-051): E-ST-11 card note, E-ST-12 card layout. */
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { CustomPicker } from "./CustomPicker";
++import type { IntakeView } from "./intake";
++import { PurposeFields } from "./PurposeStep";
++
++afterEach(cleanup);
++
++const base = {
++  caps: { custom: "50" },
++  run: { pathway: "custom", run_type: "research", case_kind: "synthetic" },
++  earnings: false,
++  level: "advanced",
++  effort: "balanced",
++  modules: ["CP-0", "CP-1", "CP-4", "CP-4B"],
++  busy: undefined,
++  changePathway: () => undefined,
++  changePurpose: () => undefined,
++  changeRun: () => undefined,
++  changeLevel: () => undefined,
++  chooseModules: () => undefined,
++};
++
++it("E-ST-11: the Custom card note lists the four documented cases with issuer, date and files", () => {
++  render(<PurposeFields view={{ ...base, synthetic: true } as unknown as IntakeView} />);
++  const note = screen.getByRole("table", { name: "Custom selection walkthroughs" });
++  const cells = (name: string) => {
++    const row = within(note).getByRole("rowheader", { name }).closest("tr") as HTMLElement;
++    return [
++      ...within(row)
++        .getAllByRole("cell")
++        .map((cell) => cell.textContent),
++    ];
++  };
++  expect(cells("Structural priority")).toEqual([
++    "Northbridge Synthetic Group2025-03-31",
++    "northbridge-filing.txtnorthbridge-credit-agreement.txtexecuted",
++  ]);
++  expect(cells("Ratings & triggers")).toEqual([
++    "Example Synthetic Group2025-04-30",
++    "northbridge-filing.txtonly, no legal documents",
++  ]);
++  expect(cells("Market-implied risk")).toEqual([
++    "Example Synthetic Group2025-04-30",
++    "northbridge-filing.txtonly, no legal documents",
++  ]);
++  expect(cells("Recovery & fulcrum")).toEqual([
++    "Northbridge Synthetic Group2025-04-30",
++    "northbridge-filing.txtnorthbridge-credit-agreement.txtexecutednorthbridge-restructuring-notice.txt",
++  ]);
++});
++
++it("E-ST-11: no walkthrough note off the synthetic server", () => {
++  render(<PurposeFields view={{ ...base, synthetic: false } as unknown as IntakeView} />);
++  expect(screen.queryByRole("table", { name: "Custom selection walkthroughs" })).toBeNull();
++});
++
++it("E-ST-12: module cards keep their own height when a neighbour expands", () => {
++  render(<CustomPicker view={{ ...base, synthetic: true } as unknown as IntakeView} />);
++  const grid = screen.getAllByRole("listitem")[0]?.parentElement;
++  expect(grid?.className).toContain("items-start");
++});
++
++it("E-ST-11: the general synthetic note agrees with the four-case list", () => {
++  render(<PurposeFields view={{ ...base, synthetic: true } as unknown as IntakeView} />);
++  expect(document.body.textContent).not.toContain("covers only");
++  expect(document.body.textContent).toContain(
++    "The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files",
++  );
++});
+diff --git a/web/src/pages/connected/start/PurposeStep.tsx b/web/src/pages/connected/start/PurposeStep.tsx
+index dcdb54acf..287665202 100644
+--- a/web/src/pages/connected/start/PurposeStep.tsx
++++ b/web/src/pages/connected/start/PurposeStep.tsx
+@@ -1,3 +1,4 @@
++import { Badge } from "@/components/base/badges/badges";
+ import { Segmented } from "@/components/kit/Segmented";
+ import { cx } from "@/utils/cx";
+ import { Well } from "../report/overview/Tile";
+@@ -29,9 +30,110 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
+ 
+ const WALKTHROUGHS: Record<string, string> = {
+   credit_snapshot: "Full walkthrough · USD 0.00",
+-  [CUSTOM]: "Structural priority walkthrough · USD 0.00",
++  [CUSTOM]: "Four documented walkthroughs · USD 0.00",
+ };
+ 
++type Walkthrough = {
++  name: string;
++  issuer: string;
++  asOf: string;
++  files: readonly { name: string; executed?: boolean }[];
++  note?: string;
++};
++
++const FILING = { name: "northbridge-filing.txt" };
++const AGREEMENT = { name: "northbridge-credit-agreement.txt", executed: true };
++
++/** The Custom cases `proof/admission.py` admits: issuer, as-of date and files for each. */
++const CUSTOM_WALKTHROUGHS: readonly Walkthrough[] = [
++  {
++    name: "Structural priority",
++    issuer: "Northbridge Synthetic Group",
++    asOf: "2025-03-31",
++    files: [FILING, AGREEMENT],
++  },
++  {
++    name: "Ratings & triggers",
++    issuer: "Example Synthetic Group",
++    asOf: "2025-04-30",
++    files: [FILING],
++    note: "only, no legal documents",
++  },
++  {
++    name: "Market-implied risk",
++    issuer: "Example Synthetic Group",
++    asOf: "2025-04-30",
++    files: [FILING],
++    note: "only, no legal documents",
++  },
++  {
++    name: "Recovery & fulcrum",
++    issuer: "Northbridge Synthetic Group",
++    asOf: "2025-04-30",
++    files: [FILING, AGREEMENT, { name: "northbridge-restructuring-notice.txt" }],
++  },
++];
++
++const HEAD = "px-2 py-1 text-left text-caption font-medium text-text-tertiary";
++const CELL = "px-2 py-1.5 align-top text-small text-text-secondary";
++
++/** The four admitted Custom cases as a compact grid: file names as mono tags, executed as a badge. */
++function CustomWalkthroughs() {
++  return (
++    <Well className="sm:col-span-2">
++      <table aria-label="Custom selection walkthroughs" className="w-full border-collapse">
++        <thead>
++          <tr>
++            <th scope="col" className={HEAD}>
++              Walkthrough
++            </th>
++            <th scope="col" className={HEAD}>
++              Issuer · as-of
++            </th>
++            <th scope="col" className={HEAD}>
++              Files
++            </th>
++          </tr>
++        </thead>
++        <tbody className="divide-y divide-border-hairline">
++          {CUSTOM_WALKTHROUGHS.map((walkthrough) => (
++            <tr key={walkthrough.name}>
++              <th scope="row" className={cx(CELL, "text-left font-medium text-text-primary")}>
++                {walkthrough.name}
++              </th>
++              <td className={CELL}>
++                {walkthrough.issuer}
++                <span className="block font-mono text-caption tabular-nums text-text-tertiary">
++                  {walkthrough.asOf}
++                </span>
++              </td>
++              <td className={CELL}>
++                <span className="flex flex-wrap items-center gap-1.5">
++                  {walkthrough.files.map((file) => (
++                    <span key={file.name} className="inline-flex items-center gap-1">
++                      <code className="rounded-ds-xs bg-surface-card px-1.5 py-0.5 font-mono text-caption text-text-primary">
++                        {file.name}
++                      </code>
++                      {file.executed && (
++                        <Badge size="sm" color="brand">
++                          executed
++                        </Badge>
++                      )}
++                    </span>
++                  ))}
++                  {walkthrough.note && (
++                    <span className="text-caption text-text-tertiary">{walkthrough.note}</span>
++                  )}
++                </span>
++              </td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++    </Well>
++  );
++}
++
+ export function PurposeFields({ view }: { view: IntakeView }) {
+   return (
+     <>
+@@ -64,6 +166,9 @@ export function PurposeFields({ view }: { view: IntakeView }) {
+           onChange={view.changePathway}
+         />
+       </div>
++      {view.synthetic && view.level === "advanced" && view.run.pathway === CUSTOM && (
++        <CustomWalkthroughs />
++      )}
+       {view.synthetic && (
+         <p className="text-small text-text-secondary sm:col-span-2">{SYNTHETIC_LIMITS}</p>
+       )}
+diff --git a/web/src/pages/connected/start/ReviewStep.cost.audit.test.tsx b/web/src/pages/connected/start/ReviewStep.cost.audit.test.tsx
+new file mode 100644
+index 000000000..9f588b982
+--- /dev/null
++++ b/web/src/pages/connected/start/ReviewStep.cost.audit.test.tsx
+@@ -0,0 +1,104 @@
++/** S3.2 answer key (SPEC-targets.md ST-062): E-ST-05, the cost line follows Submit's state. */
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { Answers, Summary } from "../api";
++import type { Review } from "./intake";
++import { ReviewConfirmation } from "./ReviewStep";
++
++afterEach(cleanup);
++
++const answers = {
++  context: {
++    run: { as_of: "2025-03-31", pathway: "credit_snapshot", case_kind: "private" },
++    identity: { issuer_name: "Northbridge", issuer_id: "northbridge" },
++  },
++  modules: [],
++  max_turns: 32,
++  level: "basic",
++  model: "gpt",
++  effort: "balanced",
++  submitted_by: "Ana L",
++} as Answers;
++const summary = {
++  error: "",
++  digest: "d",
++  cap: "30",
++  documents: [],
++  ignored: [],
++  modules: ["CP-0"],
++  items: [],
++  omitted: [],
++  changes: "first run",
++  web_search: true,
++  model: "gpt",
++  effort: "balanced",
++} as Summary;
++const review: Review = { id: "sub-1", answers, summary, cap: "30", attachmentNames: {} };
++
++function show(over: { modelVerified?: boolean; capText?: string | null; approved?: boolean }) {
++  const { modelVerified = true, capText = "USD 30.00", approved = true } = over;
++  render(
++    <ReviewConfirmation
++      modelVerified={modelVerified}
++      idNote=""
++      review={review}
++      accepted={new Set()}
++      approved={approved}
++      checksComplete
++      error=""
++      submitUncertain={false}
++      capText={capText}
++      capAvailable={capText !== null}
++      synthetic={false}
++      ready="ready"
++      onAccept={vi.fn()}
++      onApprove={vi.fn()}
++      onEdit={vi.fn()}
++      onModules={vi.fn()}
++      onSubmit={vi.fn()}
++    />,
++  );
++  return {
++    submit: screen.getByRole("button", { name: /^Submit,/ }),
++    cost: document.getElementById("run-submit-cost")?.textContent ?? "",
++  };
++}
++
++describe("E-ST-05 cost line", () => {
++  it("states why Submit is unavailable for an unverified model and effort", () => {
++    const { submit, cost } = show({ modelVerified: false });
++    expect(submit).toBeDisabled();
++    expect(cost).not.toContain("Submit opens a confirmation");
++    expect(cost).toContain(
++      "Submit is unavailable: this model and effort are not verified for this service.",
++    );
++  });
++
++  it("does not promise a confirmation while Submit waits for approval", () => {
++    const { submit, cost } = show({ approved: false });
++    expect(submit).toBeDisabled();
++    expect(cost).not.toContain("Submit opens a confirmation");
++  });
++
++  it("keeps the existing sentences when Submit is enabled", () => {
++    const { submit, cost } = show({});
++    expect(submit).toBeEnabled();
++    expect(cost).toContain("Submit opens a confirmation. Once confirmed, this run can spend up to");
++  });
++
++  it("keeps the cap-unavailable sentence", () => {
++    const { cost } = show({ capText: null });
++    expect(cost).toContain(
++      "The spending cap is unavailable. Reopen the form to load it before submitting.",
++    );
++  });
++
++  it("gives both reasons when the cap is unavailable and the pair is unverified", () => {
++    const { cost } = show({ capText: null, modelVerified: false });
++    const cap = "The spending cap is unavailable. Reopen the form to load it before submitting.";
++    const pair = "Submit is unavailable: this model and effort are not verified for this service.";
++    expect(cost).toContain(cap);
++    expect(cost).toContain(pair);
++    expect(cost.indexOf(cap)).toBeLessThan(cost.indexOf(pair));
++  });
++});
+diff --git a/web/src/pages/connected/start/ReviewStep.test.tsx b/web/src/pages/connected/start/ReviewStep.test.tsx
+index 20be9e971..cc815b981 100644
+--- a/web/src/pages/connected/start/ReviewStep.test.tsx
++++ b/web/src/pages/connected/start/ReviewStep.test.tsx
+@@ -1,7 +1,7 @@
+ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+ import { afterEach, describe, expect, it, vi } from "vitest";
+ import type { Answers, Summary } from "../api";
+-import { PREFLIGHT_GUIDANCE, type Review } from "./intake";
++import type { Review } from "./intake";
+ import { ReviewConfirmation } from "./ReviewStep";
+ 
+ afterEach(cleanup);
+@@ -215,8 +215,10 @@ describe("Review and start", () => {
+     });
+     const submit = screen.getByRole("button", { name: /^Submit,/ });
+     expect(submit).toBeDisabled();
+-    expect(submit).toHaveAccessibleDescription(new RegExp(PREFLIGHT_GUIDANCE.slice(0, 40)));
+-    expect(screen.getAllByText(PREFLIGHT_GUIDANCE)).toHaveLength(1);
++    const action =
++      "Ask the person running Credit OS to start the service with --copilot-preflight.";
++    expect(submit).toHaveAccessibleDescription(new RegExp(action));
++    expect(screen.getAllByText(action)).toHaveLength(1);
+   });
+ 
+   it("explains both remaining approval and an unavailable spending cap at Submit", () => {
+@@ -240,9 +242,8 @@ describe("Review and start", () => {
+     expect(decision).toHaveTextContent("uses canned responses locally");
+     expect(decision).not.toHaveTextContent("OpenAI");
+     expect(scope).toHaveTextContent("Full credit assessment");
+-    expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
+-    expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");
+-    expect(scope).toHaveTextContent("northbridge-filing.txt and northbridge-credit-agreement.txt");
++    expect(scope).toHaveTextContent("four documented first runs, each with its own issuer");
++    expect(scope).toHaveTextContent("northbridge-filing.txt");
+     expect(scope).not.toHaveTextContent(/CP-4|Intercreditor control|Covenant capacity/);
+     expect(within(decision).getByRole("button", { name: "Submit run" })).toBeEnabled();
+   });
+diff --git a/web/src/pages/connected/start/ReviewStep.tsx b/web/src/pages/connected/start/ReviewStep.tsx
+index cddabceda..1f60b7281 100644
+--- a/web/src/pages/connected/start/ReviewStep.tsx
++++ b/web/src/pages/connected/start/ReviewStep.tsx
+@@ -6,9 +6,13 @@ import { ErrorNotice, heading } from "../layout";
+ import { decided, groupLimits } from "./limits";
+ import { moduleNames } from "./limitWords";
+ import { ReviewSheet } from "./ReviewSheet";
+-import { type FormStep, PREFLIGHT_GUIDANCE, SYNTHETIC_LIMITS, type Review } from "./intake";
++import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
+ import { HEADING_FOCUS, focusStep } from "./fields";
+ 
++/** Beside the unverified-pair sentence, the review-only line is its action alone (the reason is said once). */
++const PREFLIGHT_ACTION =
++  "Ask the person running Credit OS to start the service with --copilot-preflight.";
++
+ function ReviewApproval({
+   blocker,
+   approved,
+@@ -168,11 +172,16 @@ function ReviewSubmit({
+       {error && <ErrorNotice>{error}</ErrorNotice>}
+       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
+         <p id="run-submit-cost" className="min-w-48 flex-1 text-small text-text-secondary">
+-          <SubmissionCost synthetic={synthetic} capText={capText} />
++          <SubmissionCost
++            synthetic={synthetic}
++            capText={capText}
++            disabled={submitDisabled}
++            modelVerified={modelVerified}
++          />
+           {!synthetic && !modelVerified && (
+             <span className="mt-2 block">
+               {reviewOnly
+-                ? PREFLIGHT_GUIDANCE
++                ? PREFLIGHT_ACTION
+                 : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
+             </span>
+           )}
+@@ -304,19 +313,37 @@ function submitBlocker(undecided: number, approved: boolean) {
+   return approved ? "" : "Approve the summary before submitting.";
+ }
+ 
+-function SubmissionCost({ synthetic, capText }: { synthetic: boolean; capText: string | null }) {
++/**
++ * The cost sentence follows Submit: while Submit is disabled it never promises a confirmation, and
++ * for an unverified model and effort it says that is why (E-ST-05).
++ */
++function SubmissionCost({
++  synthetic,
++  capText,
++  disabled,
++  modelVerified,
++}: {
++  synthetic: boolean;
++  capText: string | null;
++  disabled: boolean;
++  modelVerified: boolean;
++}) {
++  const opens = disabled ? "" : "Submit opens a confirmation. ";
+   if (synthetic)
++    return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
++  const unverified =
++    "Submit is unavailable: this model and effort are not verified for this service.";
++  if (capText === null)
+     return (
+       <>
+-        Submit opens a confirmation. The test uses the supplied documents and makes no paid provider
+-        calls.
++        The spending cap is unavailable. Reopen the form to load it before submitting.
++        {!modelVerified && ` ${unverified}`}
+       </>
+     );
+-  if (capText === null)
+-    return <>The spending cap is unavailable. Reopen the form to load it before submitting.</>;
++  if (!modelVerified) return <>{unverified}</>;
+   return (
+     <>
+-      Submit opens a confirmation. Once confirmed, this run can spend up to{" "}
++      {opens}Once confirmed, this run can spend up to{" "}
+       <strong className="tabular-nums">{capText}</strong>.
+     </>
+   );
+diff --git a/web/src/pages/connected/start/S3.impeccable.audit.test.tsx b/web/src/pages/connected/start/S3.impeccable.audit.test.tsx
+new file mode 100644
+index 000000000..30d3bf34f
+--- /dev/null
++++ b/web/src/pages/connected/start/S3.impeccable.audit.test.tsx
+@@ -0,0 +1,228 @@
++/**
++ * S3.4 answer key (SPEC-targets.md): E-ST-11 card note, E-ST-13, E-ST-04 page, E-ST-05, E-ST-02.
++ * Each test reads the rendered surface where the Impeccable review saw the fault (M1-M3, L4, L5).
++ */
++import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "../ConnectedApp";
++import { setUpConnectedPage, standingApart } from "./connectedTesting";
++import { FROM_REFUSAL, type IntakeView, type Review } from "./intake";
++import { PurposeFields } from "./PurposeStep";
++import { ReviewConfirmation } from "./ReviewStep";
++
++setUpConnectedPage();
++afterEach(cleanup);
++
++const caps = { credit_snapshot: "30", custom: "50" };
++const context = {
++  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
++  identity: { issuer_name: "", issuer_id: "" },
++  submission_caps_usd: caps,
++};
++
++function serve(extra: Record<string, () => Response> = {}) {
++  const entries: Record<string, () => Response> = {
++    "/connected/context": () => Response.json(context),
++    "/api/submissions": () => Response.json({ id: "sub-1" }),
++    ...extra,
++  };
++  const issuerLookup = () => Response.json({ latest_run: "", runs: 0, latest_as_of: "" });
++  const handler = vi.fn((path: string) => {
++    const answer = path.startsWith("/api/issuers/") ? issuerLookup : entries[path];
++    if (!answer) throw new Error(`Unexpected request ${path}`);
++    return Promise.resolve(answer());
++  });
++  vi.stubGlobal("fetch", standingApart(handler));
++}
++
++const lookupLatest = () =>
++  fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++
++const purposeView = (pathway: string, synthetic = true) =>
++  ({
++    caps: { custom: "50", credit_snapshot: "30" },
++    run: { pathway, run_type: "research", case_kind: "synthetic" },
++    earnings: false,
++    level: "advanced",
++    effort: "balanced",
++    modules: ["CP-0"],
++    busy: undefined,
++    synthetic,
++    changePathway: () => undefined,
++    changePurpose: () => undefined,
++    changeRun: () => undefined,
++    changeLevel: () => undefined,
++    chooseModules: () => undefined,
++  }) as unknown as IntakeView;
++
++describe("M1 (E-ST-11): the Custom walkthroughs as a grid in a Well", () => {
++  it("draws Walkthrough | Issuer · as-of | Files, files as mono tags and executed as a badge", () => {
++    render(<PurposeFields view={purposeView("custom")} />);
++    const grid = screen.getByRole("table", { name: "Custom selection walkthroughs" });
++    const heads = within(grid)
++      .getAllByRole("columnheader")
++      .map((head) => head.textContent);
++    expect(heads).toEqual(["Walkthrough", "Issuer · as-of", "Files"]);
++    const rows = within(grid).getAllByRole("row").slice(1);
++    expect(rows).toHaveLength(4);
++    const structural = within(rows[0] as HTMLElement);
++    expect(structural.getByText("Structural priority")).toBeVisible();
++    expect(structural.getByText(/Northbridge Synthetic Group/)).toHaveTextContent("2025-03-31");
++    const tags = within(grid).getAllByText("northbridge-filing.txt");
++    expect(tags).toHaveLength(4);
++    for (const tag of tags) expect(tag.tagName).toBe("CODE");
++    expect(structural.getByText("executed").tagName).not.toBe("LI");
++    expect(within(grid).getAllByText("executed")).toHaveLength(2);
++    expect(grid.closest("div")?.className).toContain("bg-surface-subtle");
++  });
++
++  it("is drawn only when Custom selection is the chosen pathway", () => {
++    render(<PurposeFields view={purposeView("credit_snapshot")} />);
++    expect(screen.queryByRole("table", { name: "Custom selection walkthroughs" })).toBeNull();
++    expect(screen.queryByText(/Structural priority/)).toBeNull();
++    expect(screen.queryByLabelText("Custom selection walkthroughs")).toBeNull();
++  });
++
++  it("names each walkthrough once: the general note no longer lists them", () => {
++    render(<PurposeFields view={purposeView("custom")} />);
++    expect(screen.getAllByText(/Structural priority/)).toHaveLength(1);
++    expect(document.body.textContent).toContain(
++      "The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files.",
++    );
++  });
++});
++
++describe("M2 (E-ST-13): the ?from= refusal at the top of Documents", () => {
++  // The one shared constant: a drift between StartRun and the step breaks the first test below.
++  const sentence = FROM_REFUSAL;
++
++  it("says the sentence the answer key names, whatever the constant", () => {
++    expect(FROM_REFUSAL).toBe("No earlier run was found with that ID. The form is empty.");
++  });
++
++  it("sits above the document drop zone, outside Issuer and case date", async () => {
++    const refused = () => Response.json({ error: "unknown run" }, { status: 404 });
++    serve({ "/api/runs/nope/inputs": refused });
++    render(<ConnectedApp path="/start" search="?from=nope" mode="synthetic" />);
++    const note = await screen.findByText(sentence, {}, { timeout: 5000 });
++    const heading = screen.getByRole("heading", { name: "Issuer and case date" });
++    const dropZone = screen.getByLabelText("Documents");
++    expect(note.compareDocumentPosition(dropZone) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++    expect(note.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++    expect(screen.queryByText(/unknown run/)).toBeNull();
++  });
++
++  it("keeps the in-section note for a latest-run lookup", async () => {
++    serve();
++    render(<ConnectedApp path="/start" mode="synthetic" />);
++    fireEvent.change(await screen.findByLabelText("Issuer ID", {}, { timeout: 5000 }), {
++      target: { value: "northbridge" },
++    });
++    fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
++    lookupLatest();
++    const note = await screen.findByText("No earlier run was found for this issuer.");
++    const heading = screen.getByRole("heading", { name: "Issuer and case date" });
++    expect(heading.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  });
++});
++
++describe("M3 (E-ST-04): the nameless local slot", () => {
++  const LOCAL =
++    'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
++
++  it("keeps Your name and Required above the slot and the flag on one line in code", async () => {
++    serve({
++      "/connected/context": () =>
++        Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
++      "/auth/me": () =>
++        Response.json({
++          account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
++        }),
++    });
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    const flag = await screen.findByText('--local-user "First Last"', {}, { timeout: 5000 });
++    expect(flag.tagName).toBe("CODE");
++    expect(flag.className).toContain("whitespace-nowrap");
++    const slot = flag.closest("[data-field='submitted_by']");
++    expect(slot).not.toBeNull();
++    expect(slot?.textContent).toBe(LOCAL);
++    const label = screen.getByText("Your name");
++    expect(
++      label.compareDocumentPosition(slot as Node) & Node.DOCUMENT_POSITION_FOLLOWING,
++    ).toBeTruthy();
++    expect(label.parentElement).toHaveTextContent("Required");
++  }, 30000);
++});
++
++describe("L4 (E-ST-05): the review-only span", () => {
++  const review = {
++    id: "sub-1",
++    cap: "30",
++    attachmentNames: {},
++    answers: {
++      context: {
++        run: { as_of: "2025-03-31", pathway: "credit_snapshot", case_kind: "private" },
++        identity: { issuer_name: "Northbridge", issuer_id: "northbridge" },
++      },
++      modules: [],
++      submitted_by: "Ana L",
++    },
++    summary: { items: [], documents: [], ignored: [], modules: ["CP-0"], omitted: [], changes: "" },
++  } as unknown as Review;
++
++  it("gives the action only once the unverified-pair sentence is shown", () => {
++    render(
++      <ReviewConfirmation
++        modelVerified={false}
++        reviewOnly
++        idNote=""
++        review={review}
++        accepted={new Set()}
++        approved
++        checksComplete
++        error=""
++        submitUncertain={false}
++        capText="USD 30.00"
++        capAvailable
++        synthetic={false}
++        ready="ready"
++        onAccept={vi.fn()}
++        onApprove={vi.fn()}
++        onEdit={vi.fn()}
++        onModules={vi.fn()}
++        onSubmit={vi.fn()}
++      />,
++    );
++    const cost = document.getElementById("run-submit-cost")?.textContent ?? "";
++    expect(cost).toContain(
++      "Submit is unavailable: this model and effort are not verified for this service.",
++    );
++    expect(cost).toContain(
++      "Ask the person running Credit OS to start the service with --copilot-preflight.",
++    );
++    expect(cost).not.toContain("You can prepare and review this run");
++    expect(cost).not.toContain("Paid Submit needs a verified Copilot model and effort.");
++    expect(cost).not.toContain("Refreshing or leaving");
++  });
++});
++
++describe("L5 (E-ST-02): the Issuer ID helper", () => {
++  const helper = "Letters a–z, digits and hyphens, up to 40 characters.";
++
++  it("is hidden while the field error is shown and back once it clears", async () => {
++    serve();
++    render(<ConnectedApp path="/start" mode="synthetic" />);
++    const id = await screen.findByLabelText("Issuer ID", {}, { timeout: 5000 });
++    expect(screen.getByText(helper)).toBeVisible();
++    fireEvent.change(id, { target: { value: "Bad_ID!" } });
++    lookupLatest();
++    const invalid = "Enter an issuer ID using letters a–z, digits or hyphens.";
++    expect(await screen.findByText(invalid)).toBeVisible();
++    expect(screen.queryByText(helper)).toBeNull();
++    expect(id).toHaveAccessibleDescription(invalid);
++    fireEvent.change(id, { target: { value: "northbridge" } });
++    await waitFor(() => {
++      expect(screen.getByText(helper)).toBeVisible();
++    });
++  });
++});
+diff --git a/web/src/pages/connected/start/S3.unread.audit.test.tsx b/web/src/pages/connected/start/S3.unread.audit.test.tsx
+new file mode 100644
+index 000000000..fda68c7ae
+--- /dev/null
++++ b/web/src/pages/connected/start/S3.unread.audit.test.tsx
+@@ -0,0 +1,90 @@
++/** E-ST-14 (D188): a file the service read no text from is not shown as inspected. */
++import { createRef } from "react";
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import type { IntakeView } from "./intake";
++import { DocumentFields } from "./DocumentsStep";
++
++afterEach(cleanup);
++
++const BIN = {
++  source: "bin.pdf",
++  kind: "unrecognised",
++  period_end: undefined,
++  executed: undefined,
++  signal: "",
++};
++const GOOD = {
++  source: "notes.txt",
++  kind: "credit_agreement",
++  period_end: "2025-12-31",
++  executed: true,
++  signal: "found 'Credit Agreement'",
++};
++
++function view(unread: string[]) {
++  const docs = [BIN, GOOD];
++  const rows = docs.map((d) => ({
++    name: d.source,
++    stored: d.source,
++    pendingCopy: false,
++    copied: false,
++  }));
++  const bare = { open: false, openPanel: vi.fn(), busy: false };
++  return {
++    step: "documents",
++    unread,
++    shownDocs: docs,
++    documentRows: rows,
++    inspected: new Map(docs.map((d) => [d.source, d.kind.replaceAll("_", " ")])),
++    ignored: new Map(),
++    repeatedContent: new Map(),
++    read: true,
++    inspections: 1,
++    canRead: true,
++    run: { as_of: "2025-12-31" },
++    identity: { issuer_name: "", issuer_id: "" },
++    comparison: { name: "", holds: "", files: [], fileProblem: "" },
++    standing: { problem: "", working: {}, notes: {} },
++    publicFilings: bare,
++    addFiles: vi.fn(),
++    discardDocument: vi.fn(),
++    priorNote: "",
++    issuerNotice: "",
++    changeNotice: "",
++    issuerId: "",
++    submittedBy: "",
++  } as unknown as IntakeView;
++}
++
++const draw = (v: IntakeView) =>
++  render(<DocumentFields view={v} folderInput={createRef<HTMLInputElement>()} />);
++
++describe("E-ST-14: a document with no readable text", () => {
++  it("shows the warning badge and the sentence, not Inspected, for the unread file only", () => {
++    draw(view(["bin.pdf"]));
++    const rows = screen.getAllByRole("listitem");
++    const bin = within(rows.find((r) => r.textContent.includes("bin.pdf")) as HTMLElement);
++    expect(bin.getByText("No text read")).toBeVisible();
++    expect(bin.queryByText("Inspected")).toBeNull();
++    expect(bin.getByText(/bin\.pdf.*scanned or damaged file cannot be analysed/i)).toBeVisible();
++    const good = within(rows.find((r) => r.textContent.includes("notes.txt")) as HTMLElement);
++    expect(good.getByText("Inspected")).toBeVisible();
++  });
++
++  it("counts it as not read in the status line, and leaves the page free of the CLI prefix", () => {
++    draw(view(["bin.pdf"]));
++    expect(screen.getByText(/documents? inspected/)).toHaveTextContent(
++      "1 document inspected, 1 could not be read",
++    );
++    expect(document.body.textContent).not.toContain("--sources:");
++  });
++
++  it("keeps the existing wording when every file read", () => {
++    draw(view([]));
++    expect(screen.getByText(/documents? inspected/)).toHaveTextContent(
++      "2 documents inspected, 0 ignored.",
++    );
++    expect(screen.queryByText("No text read")).toBeNull();
++  });
++});
+diff --git a/web/src/pages/connected/start/StartRun.auth.test.tsx b/web/src/pages/connected/start/StartRun.auth.test.tsx
+index ce5d32374..3f3df359b 100644
+--- a/web/src/pages/connected/start/StartRun.auth.test.tsx
++++ b/web/src/pages/connected/start/StartRun.auth.test.tsx
+@@ -266,7 +266,9 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
+ it("lets an Analyst without a canonical name prepare files but refuses review before summary", async () => {
+   const calls = page({ can_prepare: true, analyst_name: null }, "analyst");
+ 
+-  expect(await screen.findByText("an Admin must set your analyst name")).toBeVisible();
++  expect(
++    await screen.findByText("An Admin must set your analyst name before you can review a run."),
++  ).toBeVisible();
+   expect(screen.queryByLabelText("Your name")).toBeNull();
+   fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
+   fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
+@@ -280,7 +282,9 @@ it("lets an Analyst without a canonical name prepare files but refuses review be
+   await screen.findByRole("heading", { name: "More context" });
+   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+ 
+-  expect(await screen.findByRole("alert")).toHaveTextContent("an Admin must set your analyst name");
++  expect(await screen.findByRole("alert")).toHaveTextContent(
++    "An Admin must set your analyst name before you can review a run.",
++  );
+   expect(calls.some((path) => path.endsWith("/summary"))).toBe(false);
+   expect(calls.some((path) => path.endsWith("/submit"))).toBe(false);
+ });
+diff --git a/web/src/pages/connected/start/StartRun.fieldErrors.audit.test.tsx b/web/src/pages/connected/start/StartRun.fieldErrors.audit.test.tsx
+new file mode 100644
+index 000000000..26852defa
+--- /dev/null
++++ b/web/src/pages/connected/start/StartRun.fieldErrors.audit.test.tsx
+@@ -0,0 +1,270 @@
++/**
++ * S3.1 answer key (SPEC-targets.md): E-ST-02, E-ST-03, E-ST-04, E-ST-13, E-ST-15. Each test reads
++ * the page where the audit saw the fault and asserts the SPEC Target text.
++ */
++import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import { ConnectedApp } from "../ConnectedApp";
++import { setUpConnectedPage, standingApart } from "./connectedTesting";
++
++setUpConnectedPage();
++
++const caps = { credit_snapshot: "30", lite_credit_assessment: "20", deep_credit_assessment: "50" };
++const file = new File(["sample input"], "filing.txt", { type: "text/plain" });
++const context = {
++  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
++  identity: { issuer_name: "", issuer_id: "" },
++  submission_caps_usd: caps,
++};
++
++type Served = Record<string, () => Response | Promise<Response>>;
++
++function serve(extra: Served = {}) {
++  const calls: string[] = [];
++  const entries: Served = {
++    "/connected/context": () => Response.json(context),
++    "/api/submissions": () => Response.json({ id: "sub-1" }),
++    "/api/submissions/sub-1/files?name=filing.txt": () => Response.json({ name: file.name }),
++    "/api/submissions/sub-1/reading": () =>
++      Response.json({
++        documents: [{ source: file.name, kind: "annual_report", period_end: "2026-06-30" }],
++        ignored: [],
++        error: "",
++      }),
++    ...extra,
++  };
++  const fetchMock = vi.fn((path: string) => {
++    calls.push(path);
++    const answer = entries[path];
++    if (answer) return Promise.resolve(answer());
++    if (path.startsWith("/api/issuers/"))
++      return Promise.resolve(Response.json({ latest_run: "", runs: 0, latest_as_of: "" }));
++    throw new Error(`Unexpected request ${path}`);
++  });
++  vi.stubGlobal("fetch", standingApart(fetchMock));
++  return calls;
++}
++
++async function toContext(pathway: string | null = "Deep credit assessment", name = true) {
++  fireEvent.change(await screen.findByLabelText("Issuer name", {}, { timeout: 5000 }), {
++    target: { value: "Northbridge" },
++  });
++  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
++  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [file] } });
++  if (name) fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
++  fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
++  await screen.findByRole("heading", { name: "Purpose" });
++  if (pathway) fireEvent.click(screen.getByRole("radio", { name: pathway }));
++  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
++  await screen.findByRole("heading", { name: "More context" });
++}
++
++const ADMIN = "An Admin must set your analyst name before you can review a run.";
++const LOCAL =
++  'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
++/** The sentence is split by its flag's code tag: match the slot by its whole text. */
++const slotText = (text: string) => (_: string, node: Element | null) =>
++  node?.getAttribute("data-field") === "submitted_by" && node.textContent === text;
++
++function signedIn(local: boolean) {
++  return serve({
++    "/connected/context": () =>
++      Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
++    "/auth/me": () =>
++      Response.json({
++        account: {
++          id: 1,
++          display_name: "Casey R",
++          profile_type: "analyst",
++          ...(local ? { local: true } : {}),
++        },
++      }),
++  });
++}
++
++describe("E-ST-03: a signed-in analyst with no analyst name", () => {
++  it("shows the Admin sentence in the slot, announced, and refuses Review run with it and focus", async () => {
++    const calls = signedIn(false);
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    const slot = await screen.findByText(ADMIN, {}, { timeout: 5000 });
++    expect(slot).toBeVisible();
++    expect(slot.closest("[role='alert'],[aria-live]")).not.toBeNull();
++    expect(screen.queryByText("an Admin must set your analyst name")).toBeNull();
++    await toContext(null, false);
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    await screen.findByRole("heading", { name: "Documents" });
++    expect(await screen.findByRole("button", { name: new RegExp(ADMIN) })).toBeVisible();
++    await waitFor(() => {
++      expect(screen.getByText(ADMIN)).toHaveFocus();
++    });
++    expect(calls.some((path) => path.endsWith("/summary"))).toBe(false);
++  }, 30000);
++});
++
++describe("E-ST-04: local work-PC mode with no analyst name", () => {
++  it("says how to restart with a first and last name and does not mention an Admin", async () => {
++    signedIn(true);
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    expect(await screen.findByText(slotText(LOCAL), {}, { timeout: 5000 })).toBeVisible();
++    expect(screen.queryByText(/Admin/)).toBeNull();
++    await toContext(null, false);
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    expect(await screen.findByRole("button", { name: new RegExp("--local-user") })).toBeVisible();
++    await waitFor(() => {
++      expect(screen.getByText(slotText(LOCAL))).toHaveFocus();
++    });
++  }, 30000);
++});
++
++describe("E-ST-02: Use inputs from latest run", () => {
++  it("marks the Issuer ID field for an invalid ID, and for an empty one, one message at a time", async () => {
++    serve();
++    render(<ConnectedApp path="/start" mode="synthetic" />);
++    const id = await screen.findByLabelText("Issuer ID", {}, { timeout: 5000 });
++    fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
++    // A lookup that finds nothing leaves a notice ...
++    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++    expect(await screen.findByText("No earlier run was found for this issuer.")).toBeVisible();
++    // ... which goes when the next lookup fails validation on the field.
++    fireEvent.change(id, { target: { value: "Bad_ID!" } });
++    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++    const invalid = "Enter an issuer ID using letters a–z, digits or hyphens.";
++    expect(await screen.findByText(invalid)).toBeVisible();
++    expect(id).toHaveAttribute("aria-invalid", "true");
++    expect(id).toHaveAccessibleDescription(new RegExp(invalid));
++    expect(screen.queryByText("No earlier run was found for this issuer.")).toBeNull();
++    fireEvent.change(id, { target: { value: "" } });
++    fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
++    const empty = "Enter an issuer ID before looking up its latest run.";
++    expect(await screen.findByText(empty)).toBeVisible();
++    expect(id).toHaveAttribute("aria-invalid", "true");
++    expect(screen.queryByText(invalid)).toBeNull();
++    expect(within(document.body).queryAllByText(empty)).toHaveLength(1);
++  });
++});
++
++describe("E-ST-13: /start?from= an unknown run", () => {
++  it("shows a note on Documents that no earlier run was found and the form is empty", async () => {
++    serve({
++      "/api/runs/nope/inputs": () => Response.json({ error: "unknown run" }, { status: 404 }),
++    });
++    render(<ConnectedApp path="/start" search="?from=nope" mode="synthetic" />);
++    expect(
++      await screen.findByText(
++        "No earlier run was found with that ID. The form is empty.",
++        {},
++        { timeout: 5000 },
++      ),
++    ).toBeVisible();
++    expect(screen.queryByText(/unknown run/)).toBeNull();
++    expect(screen.getByLabelText("Issuer name")).toHaveValue("");
++  });
++});
++
++describe("E-ST-15: research cutoff and Earnings Update periods", () => {
++  const sentence = "Research cutoff must be on or before the as-of date (2026-10-31).";
++
++  it("words the review check and the field's own check alike, with the date", async () => {
++    serve();
++    render(<ConnectedApp path="/start" mode="synthetic" />);
++    await toContext();
++    const cutoff = screen.getByLabelText("Research cutoff");
++    fireEvent.change(cutoff, { target: { value: "2026-12-31" } });
++    cutoff.dispatchEvent(new Event("invalid", { cancelable: true }));
++    await waitFor(() => {
++      expect(cutoff).toHaveAccessibleDescription(sentence);
++    });
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    await waitFor(() => {
++      expect(cutoff).toHaveAccessibleDescription(sentence);
++    });
++    expect(cutoff).toHaveAttribute("aria-invalid", "true");
++  });
++
++  it("marks both periods at once on an Earnings Update with both blank", async () => {
++    serve();
++    render(<ConnectedApp path="/start" mode="synthetic" />);
++    await toContext("Earnings Update");
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    const current = await screen.findByLabelText(/^Current period/);
++    const prior = screen.getByLabelText(/^Prior period/);
++    await waitFor(() => {
++      expect(current).toHaveAttribute("aria-invalid", "true");
++    });
++    expect(current).toHaveAccessibleDescription("Current period is required for Earnings Update.");
++    expect(prior).toHaveAttribute("aria-invalid", "true");
++    expect(prior).toHaveAccessibleDescription("Prior period is required for Earnings Update.");
++  });
++});
++
++describe("E-ST-04: the account read", () => {
++  function holdMe(me: () => Promise<Response>) {
++    const fetchMock = vi.fn((path: string) => {
++      if (path === "/connected/context")
++        return Promise.resolve(
++          Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
++        );
++      if (path === "/auth/me") return me();
++      throw new Error(`Unexpected request ${path}`);
++    });
++    vi.stubGlobal("fetch", standingApart(fetchMock));
++  }
++
++  it("draws no analyst-name sentence until /auth/me answers, then the one that applies", async () => {
++    let release: (answer: Response) => void = () => {};
++    holdMe(
++      () =>
++        new Promise<Response>((resolve) => {
++          release = resolve;
++        }),
++    );
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    await screen.findByLabelText("Issuer name", {}, { timeout: 5000 });
++    expect(screen.queryByText(ADMIN)).toBeNull();
++    expect(screen.queryByText(slotText(LOCAL))).toBeNull();
++    release(
++      Response.json({
++        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
++      }),
++    );
++    expect(await screen.findByText(slotText(LOCAL))).toBeVisible();
++    expect(screen.queryByText(ADMIN)).toBeNull();
++  }, 30000);
++
++  it("focuses the name slot for a Review run pressed before /auth/me answers, then words it for a local session", async () => {
++    let release: (answer: Response) => void = () => {};
++    serve({
++      "/connected/context": () =>
++        Response.json({ ...context, run_access: { can_prepare: true, analyst_name: null } }),
++      "/auth/me": () =>
++        new Promise<Response>((resolve) => {
++          release = resolve;
++        }),
++    });
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    await toContext(null, false);
++    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
++    await screen.findByRole("heading", { name: "Documents" });
++    await waitFor(() => {
++      expect(document.querySelector("[data-field='submitted_by']")).toHaveFocus();
++    });
++    release(
++      Response.json({
++        account: { id: 1, display_name: "T", profile_type: "analyst", local: true },
++      }),
++    );
++    expect(await screen.findByRole("button", { name: new RegExp("--local-user") })).toBeVisible();
++    expect(screen.queryByText(/Admin/)).toBeNull();
++  }, 30000);
++
++  it("logs a non-OK /auth/me and then shows the Admin sentence", async () => {
++    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++    holdMe(() => Promise.resolve(Response.json({ error: "boom" }, { status: 500 })));
++    render(<ConnectedApp path="/start" mode="live" signIn />);
++    expect(await screen.findByText(ADMIN, {}, { timeout: 5000 })).toBeVisible();
++    expect(
++      warn.mock.calls.some(([message]) => String(message).includes("Local work-PC mode")),
++    ).toBe(true);
++    warn.mockRestore();
++  }, 30000);
++});
+diff --git a/web/src/pages/connected/start/StartRun.finalAudit.test.tsx b/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
+index 4c7114b2d..fc0a82707 100644
+--- a/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
++++ b/web/src/pages/connected/start/StartRun.finalAudit.test.tsx
+@@ -135,7 +135,10 @@ describe("final audit: connected intake", () => {
+         expect(submit).toBeEnabled();
+       } else {
+         expect(submit).toBeDisabled();
+-        expect(screen.getByText(/discards your browser draft/)).toBeVisible();
++        // Review only says its action alone beside Submit (the reason and the draft warning are above).
++        expect(
++          screen.getByText(reviewOnly ? /--copilot-preflight/ : /discards your browser draft/),
++        ).toBeVisible();
+       }
+     },
+   );
+@@ -552,10 +555,7 @@ describe("final audit: connected intake", () => {
+       "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
+     );
+     expect(limits).toHaveTextContent(
+-      "only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31",
+-    );
+-    expect(limits).toHaveTextContent(
+-      "Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed.",
++      "four documented first runs, each with its own issuer, as-of date and files",
+     );
+     expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
+   });
+diff --git a/web/src/pages/connected/start/fields.tsx b/web/src/pages/connected/start/fields.tsx
+index 85a6b1b55..e4bd6ba27 100644
+--- a/web/src/pages/connected/start/fields.tsx
++++ b/web/src/pages/connected/start/fields.tsx
+@@ -1,5 +1,6 @@
+-import { useId } from "react";
++import { createContext, useContext, useEffect, useId, useState } from "react";
+ import { RequestError } from "../api";
++import { readAccount } from "../account";
+ import { field, label } from "../layout";
+ import { refusalProblems } from "./plain";
+ import { ANALYST_NAME_RULE } from "./analystName";
+@@ -239,8 +240,58 @@ export function invalidMessage(
+   if (control instanceof HTMLInputElement) {
+     if (validity.rangeUnderflow || validity.rangeOverflow || validity.stepMismatch)
+       return control.type === "date"
+-        ? `Enter a date on or before ${control.max}.`
++        ? field === "cutoff"
++          ? cutoffAfterAsOf(control.max)
++          : `Enter a date on or before ${control.max}.`
+         : `Enter a whole number from ${control.min} to ${control.max}.`;
+   }
+   return undefined;
+ }
++
++/** The one wording of a research cutoff after the as-of date, whichever check finds it. */
++export const cutoffAfterAsOf = (asOf: string) =>
++  `Research cutoff must be on or before the as-of date (${asOf}).`;
++
++/** Said in the name slot when Review run is pressed before `/auth/me` has answered. */
++const NAME_PENDING = "Checking your analyst name.";
++const ADMIN_SETS_NAME = "An Admin must set your analyst name before you can review a run.";
++const LOCAL_NAME_MISSING =
++  'No analyst name is set for this device. Restart the service with --local-user "First Last" to prepare runs.';
++
++/** What the analyst-name slot says when a signed-in profile has no analyst name; empty until known. */
++const AnalystNameGap = createContext("");
++export const AnalystNameGapProvider = AnalystNameGap.Provider;
++export const useAnalystNameGap = () => useContext(AnalystNameGap);
++export { NAME_PENDING };
++
++/**
++ * The sentence for a missing analyst name, empty until `/auth/me` has answered so that no wrong
++ * sentence is drawn or announced meanwhile. On a local work-PC session (`local`) no Admin can set a
++ * name, so it says how to restart the service. If the session cannot be read (a refusal, a failed
++ * request) the Admin sentence stands (fail-open): it is the wording for every signed-in session,
++ * and the failure is logged with console.warn.
++ */
++export function useAnalystNameGapSentence(missing: boolean) {
++  const [sentence, setSentence] = useState("");
++  useEffect(() => {
++    if (!missing) return;
++    const abort = new AbortController();
++    const unreadable = (detail: unknown) => {
++      console.warn("Local work-PC mode could not be read; the Admin wording stands.", detail);
++      setSentence(ADMIN_SETS_NAME);
++    };
++    readAccount(abort.signal).then(
++      (account) => {
++        if (account === null) unreadable("no account in the /auth/me answer");
++        else setSentence(account.local === true ? LOCAL_NAME_MISSING : ADMIN_SETS_NAME);
++      },
++      (failure: unknown) => {
++        if (!abort.signal.aborted) unreadable(failure);
++      },
++    );
++    return () => {
++      abort.abort();
++    };
++  }, [missing]);
++  return missing ? sentence : "";
++}
+diff --git a/web/src/pages/connected/start/intake.ts b/web/src/pages/connected/start/intake.ts
+index d93add413..e4c399933 100644
+--- a/web/src/pages/connected/start/intake.ts
++++ b/web/src/pages/connected/start/intake.ts
+@@ -88,7 +88,10 @@ export const SOURCE_TYPES = /\.(?:pdf|htm|html|docx|pptx|txt|md|xlsx|csv|json|js
+ export const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV, JSON and JSONL";
+ 
+ export const SYNTHETIC_LIMITS =
+-  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthrough covers only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31. Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed. Only the listed files are accepted for each walkthrough.";
++  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files. Only the listed files are accepted for each walkthrough.";
++
++/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
++export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
+ 
+ export type EditedSections = {
+   valuation?: boolean;
+@@ -287,6 +290,8 @@ export type IntakeView = {
+   ignored: Map<string, string>;
+   shownDocs: DocumentRecord[];
+   sectorRv?: Reading["sector_rv"];
++  /** Sources the service read no text from; a row for one is not shown as inspected. */
++  unread?: readonly string[];
+   read: boolean;
+   inspections: number;
+   attachments: Partial<Record<Attachment, string>>;
+@@ -531,9 +536,11 @@ export function placeOf(state: unknown): Place | undefined {
+   return PLACES.find((place) => place === state.startRun);
+ }
+ 
+-export function documentsRead(inspected: number, ignored: number) {
+-  const noun = inspected === 1 ? "document" : "documents";
+-  return `${String(inspected)} ${noun} inspected, ${String(ignored)} ignored.`;
++export function documentsRead(inspected: number, ignored: number, unread = 0) {
++  const read = inspected - unread;
++  const noun = read === 1 ? "document" : "documents";
++  const gap = unread > 0 ? `${String(unread)} could not be read, ` : "";
++  return `${String(read)} ${noun} inspected, ${gap}${String(ignored)} ignored.`;
+ }
+ 
+ /** One file's bytes, read on their own so no two reads overlap. */
+diff --git a/web/src/pages/connected/start/invalidControls.test.tsx b/web/src/pages/connected/start/invalidControls.test.tsx
+index b82b1d5ec..0060f73a5 100644
+--- a/web/src/pages/connected/start/invalidControls.test.tsx
++++ b/web/src/pages/connected/start/invalidControls.test.tsx
+@@ -141,7 +141,9 @@ describe("a control the browser finds invalid", () => {
+     });
+     expect(cutoff.closest("details")).toHaveAttribute("open");
+     expect(turns.closest("details")).not.toHaveAttribute("open");
+-    expect(cutoff).toHaveAccessibleDescription(/Enter a date on or before 2026-10-31\./);
++    expect(cutoff).toHaveAccessibleDescription(
++      /Research cutoff must be on or before the as-of date \(2026-10-31\)\./,
++    );
+     expect(turns).toHaveAttribute("aria-invalid", "true");
+     expect(turns).toHaveAccessibleDescription("Enter a whole number from 1 to 64.");
+     // A double click's second click, landing on the opened section's heading, leaves it open.

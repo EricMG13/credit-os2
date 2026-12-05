@@ -144,7 +144,7 @@ describe("adapter extras", () => {
       issuers: { a: { sectorL1: "X", sectorReason: "no BICS tab", ratingReason: "not rated" } },
     };
     expect(libraryTableRows(reply({ rv }))[0]?.gaps).toEqual([
-      { field: "sectorL1", reason: "no BICS tab" },
+      { field: "sectorL2", reason: "no BICS tab" },
       { field: "rating", reason: "not rated" },
     ]);
   });

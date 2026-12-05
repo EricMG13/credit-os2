@@ -598,6 +598,24 @@ def _streak(desk: object, name: str) -> FailureStreak:
     return streak
 
 
+def credit_bands(desk: market_desk.Desk | None) -> dict[str, Any]:
+    """The report reply's `creditBands`: the temperature bands an admin changed, so report pages
+    mark figures as Coverage does; no key while they are the defaults the pages hold, or without a
+    desk. Documented fail-open: a market store that cannot be read is logged (one traceback per
+    failure streak) and the key is left out, so the report is still served and its pages mark by
+    the default bands, each mark naming its band."""
+    if desk is None:
+        return {}
+    streak = _streak(desk, "report_band_failures")
+    try:
+        bands = desk.bands()
+    except (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt) as error:
+        streak.failed(error, "Report: the temperature bands could not be read")
+        return {}
+    streak.succeeded("Report: the temperature bands are readable again")
+    return {} if bands == market_desk.DEFAULT_BANDS else {"creditBands": bands}
+
+
 def _market(
     desk: market_desk.Desk | None,
     snapshot: dict[str, Any],

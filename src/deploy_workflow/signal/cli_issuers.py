@@ -111,6 +111,11 @@ def _add(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         )
 
 
+def _proposed(db: sqlite3.Connection, source_id: int) -> bool:
+    row = db.execute("SELECT state FROM sources WHERE id=?", (source_id,)).fetchone()
+    return row is not None and row["state"] == "proposed"
+
+
 def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     old = issuers.get(db, args.id)
     given = {"aliases": args.aliases, "cik": args.cik, "library_key": args.library_key}
@@ -127,7 +132,7 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     if gone:
         said += f"; its filing source {old.source_id} is {gone}"
     # By CIK, not source id: a deleted source's id can be given to the new one.
-    if new.source_id is not None and new.cik != old.cik:
+    if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
         said += f"; its filing source {new.source_id} waits for the owner"
     print(said)
 

@@ -45,7 +45,7 @@ import {
   spendFigure,
   spendParts,
 } from "./runFigures";
-import { isUnreachable } from "./useResource";
+import { asSentence, isUnreachable } from "./useResource";
 
 const WORDS = {
   queued: "Queued",
@@ -59,6 +59,8 @@ const WORDS = {
 const RESTARTABLE: readonly RunStatus[] = ["failed", "capped", "rejected", "interrupted"];
 
 const POLL_MS = 2000;
+/** How often an ended run that can be resumed, and is not yet, is read again (E-RN-03). */
+const RESUME_WATCH_MS = 30_000;
 /** How long a finished run's report may be missing before the page says none was published. */
 const REPORT_WAIT_MS = 10_000;
 
@@ -156,6 +158,8 @@ export function RunProgress({
   // Reading the run and reading its report fail apart, so one poll never clears the other's
   // alert: an alert that is removed and inserted again is announced again.
   const [problem, setProblem] = useState<Problem>();
+  // The service's own sentence for an HTTP error reply, shown before the page's retry note.
+  const [why, setWhy] = useState("");
   const [report, setReport] = useState<ReportState>("pending");
   const [notAssessable, setNotAssessable] = useState<string[]>([]);
   // Counts of presses of "Try again" (the run) and "Check for report" (the report); each restarts the poll.
@@ -169,12 +173,38 @@ export function RunProgress({
     let finishedAt: number | undefined = rechecks > 0 ? 0 : undefined;
     const cancelled = () => signal.aborted;
     const waitOver = () => Date.now() - (finishedAt ?? Date.now()) >= REPORT_WAIT_MS;
-    function schedule() {
-      if (!cancelled())
-        timer = setTimeout(() => {
-          void poll();
-        }, POLL_MS);
+    // A hidden tab does not read; it asks again when the tab is shown.
+    let waitingForTab = false;
+    const onVisibility = () => {
+      if (waitingForTab && document.visibilityState !== "hidden") {
+        waitingForTab = false;
+        void poll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    // Every re-read waits its turn. With `pauseHidden`, a tab hidden by then reads once when it is
+    // shown; without it the read goes ahead (a running run keeps updating in a background tab, RN-028).
+    function readAfter(ms: number, pauseHidden: boolean) {
+      if (cancelled()) return;
+      timer = setTimeout(() => {
+        if (pauseHidden && document.visibilityState === "hidden") waitingForTab = true;
+        else void poll();
+      }, ms);
     }
+    const watchForResume = () => {
+      readAfter(RESUME_WATCH_MS, true);
+    };
+    // The poll of a live run and of a report still being written reads whatever the visibility.
+    const schedule = () => {
+      readAfter(POLL_MS, false);
+    };
+    // The retry of a failed read waits for a visible tab only when the last good read was an ended
+    // run (the resumable watch). After a live or report-pending read the retry goes ahead whatever
+    // the visibility (RN-028); before any good read it still waits (E-RN-03, CR-4).
+    let lastReadLive = false;
+    const retry = () => {
+      readAfter(POLL_MS, !lastReadLive);
+    };
     async function reportState(giveUp: boolean): Promise<ReportState> {
       try {
         const publication = await getReport(id, signal);
@@ -199,8 +229,15 @@ export function RunProgress({
             .map((output) => output.module),
         );
         setProblem(undefined);
+        setWhy("");
+        lastReadLive =
+          next.status === "queued" || next.status === "running" || next.status === "finished";
         if (next.status === "queued" || next.status === "running") {
           schedule();
+        } else if (RESTARTABLE.includes(next.status)) {
+          // Another session may resume this run: keep reading until it is resumed.
+          const { resumable, active_resume }: RunWithResume = next;
+          if (resumable && !active_resume) watchForResume();
         } else if (next.status === "finished") {
           finishedAt ??= Date.now();
           // Decided once per look: the same answer chooses the state and whether to look again.
@@ -214,13 +251,17 @@ export function RunProgress({
         if (cancelled()) return;
         const found = problemOf(failure);
         setProblem(found);
-        if (found !== "missing") schedule();
+        setWhy(
+          found === "failed" && failure instanceof RequestError ? asSentence(failure.message) : "",
+        );
+        if (found !== "missing") retry();
       }
     }
     void poll();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [id, retries, rechecks]);
 
@@ -253,7 +294,7 @@ export function RunProgress({
     run?.status === "finished" && report !== "pending" && report !== "ready"
       ? REPORT_PROBLEMS[report]
       : undefined;
-  const mayRestart = restartable || report === "ready" || report === "absent";
+  const mayRestart = canPrepare && (restartable || report === "ready" || report === "absent");
   const restartNote = (
     <span id="run-restart-note">
       Review the inputs in a new draft. The new run has its own spending cap.
@@ -319,7 +360,7 @@ export function RunProgress({
                   aria-describedby="run-restart-note"
                   className="max-md:min-h-11"
                 >
-                  Use this run’s inputs
+                  Use this run's inputs
                 </Button>
               )}
             </div>
@@ -347,7 +388,7 @@ export function RunProgress({
               )
             }
           >
-            {runProblem.text}
+            {problem === "failed" && why ? `${why} ${runProblem.text}` : runProblem.text}
           </Alert>
         </div>
       )}
@@ -395,18 +436,20 @@ export function RunProgress({
                       </div>
                     )
                   )}
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <Button
-                      size="sm"
-                      color="secondary"
-                      href={`/start?from=${encodeURIComponent(id)}`}
-                      aria-describedby="run-restart-note"
-                      className="max-md:min-h-11"
-                    >
-                      Use this run’s inputs
-                    </Button>
-                    <span className="text-small text-text-primary">{restartNote}</span>
-                  </div>
+                  {canPrepare && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <Button
+                        size="sm"
+                        color="secondary"
+                        href={`/start?from=${encodeURIComponent(id)}`}
+                        aria-describedby="run-restart-note"
+                        className="max-md:min-h-11"
+                      >
+                        Use this run's inputs
+                      </Button>
+                      <span className="text-small text-text-primary">{restartNote}</span>
+                    </div>
+                  )}
                 </div>
               }
             >
