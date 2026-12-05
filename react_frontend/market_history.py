@@ -31,6 +31,15 @@ HISTORY_TABLES = (
         index_id TEXT, currency TEXT, conflict_reason TEXT, metrics_json TEXT NOT NULL,
         quote_date TEXT NOT NULL, PRIMARY KEY (workbook_as_of_date, series_key))""",
 )
+_INS_INSTR = "INSERT INTO rv_history_instruments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+_INS_INDEX = "INSERT INTO rv_history_indices VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+_OBS_INSTR = """SELECT i.*, s.date_source FROM rv_history_instruments i JOIN rv_snapshots s
+    USING (workbook_as_of_date) WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ?
+    AND ?) AND (? IS NULL OR tranche_key = ?) ORDER BY workbook_as_of_date DESC"""
+_OBS_INDEX = """SELECT i.*, s.date_source FROM rv_history_indices i JOIN rv_snapshots s
+    USING (workbook_as_of_date) WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ?
+    AND ?) AND (? IS NULL OR series_key = ? OR conflict_reason IS NOT NULL)
+    ORDER BY workbook_as_of_date DESC"""
 _STATUS_KEYS = ("retain", "revision", "snapshot_count", "earliest_date", "latest_date")
 EMPTY_STATUS = dict(zip(_STATUS_KEYS, (False, 0, 0, None, None), strict=True))
 _RATINGS = {s.upper(): rank for scale in COMBINED_SCALE.values() for s, rank in scale.items()}
@@ -190,26 +199,18 @@ def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     ).rowcount
     if not changed:
         return False
-    for table, rows in zip(("rv_history_instruments", "rv_history_indices"), payload, strict=True):
-        db.execute(f"DELETE FROM {table} WHERE workbook_as_of_date = ?", (day,))
+    db.execute("DELETE FROM rv_history_instruments WHERE workbook_as_of_date = ?", (day,))
+    db.execute("DELETE FROM rv_history_indices WHERE workbook_as_of_date = ?", (day,))
+    for sql, rows in zip((_INS_INSTR, _INS_INDEX), payload, strict=True):
         if rows:
             operands = [(day, *head, day if q is None else q, *tail) for head, q, tail in rows]
-            placeholders = ", ".join("?" for _ in operands[0])
-            db.executemany(f"INSERT INTO {table} VALUES ({placeholders})", operands)
+            db.executemany(sql, operands)
     return True
 
 
 def _observations(db: sqlite3.Connection, days: _Days, key: str | None = None) -> list[_Row]:
-    table, match = "instruments", "tranche_key = ?"
-    if key and key.startswith(("id:", "pair:")):
-        table, match = "indices", "series_key = ? OR conflict_reason IS NOT NULL"
-    cursor = db.execute(
-        f"""SELECT i.*, s.date_source FROM rv_history_{table} i
-        JOIN rv_snapshots s USING (workbook_as_of_date)
-        WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ? AND ?)
-        AND (? IS NULL OR {match}) ORDER BY workbook_as_of_date DESC""",
-        (*(day.isoformat() for day in days), key, key),
-    )
+    sql = _OBS_INDEX if key and key.startswith(("id:", "pair:")) else _OBS_INSTR
+    cursor = db.execute(sql, (*(day.isoformat() for day in days), key, key))
     cursor.row_factory = sqlite3.Row
     return cursor.fetchall()
 
@@ -356,8 +357,9 @@ def history_status(db: sqlite3.Connection) -> dict[str, Any]:
 
 
 def purge_history_rows(db: sqlite3.Connection, at: datetime) -> int:
-    for table in ("rv_history_instruments", "rv_history_indices", "rv_snapshots"):
-        db.execute(f"DELETE FROM {table}")
+    db.execute("DELETE FROM rv_history_instruments")
+    db.execute("DELETE FROM rv_history_indices")
+    db.execute("DELETE FROM rv_snapshots")
     row = db.execute(
         """UPDATE rv_history_meta SET market_history_revision = market_history_revision + 1,
         last_purged_at = ?, audit_log_json = json_insert(audit_log_json, '$[#]',
