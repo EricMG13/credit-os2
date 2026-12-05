@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown } from "@untitledui/icons";
+import { Badge } from "@/components/base/badges/badges";
 import { cx } from "@/utils/cx";
 import { moduleName, drawnModules } from "../api";
 import { focusChoices as focusChoicesFor, runModules } from "./focus";
@@ -275,6 +276,18 @@ function FileRoleFields({ view, roles }: { view: IntakeView; roles: readonly Fil
 }
 
 function IssuerDetailsFields({ view }: { view: IntakeView }) {
+  const rvMatch = view.rvMatch;
+  const catalog = rvMatch?.catalog;
+  const sector = (view.identity.sector ?? "").trim();
+  const matches = (l1: string, l2: string) => `${l1} / ${l2}` === sector;
+  const selectedL1 =
+    catalog?.l1.find((l1) => l1 === sector) ??
+    catalog?.l1.find((l1) => catalog.l2ByL1[l1]?.some((l2) => matches(l1, l2))) ??
+    "";
+  const l2Options = catalog?.l2ByL1[selectedL1] ?? [];
+  const selectedL2 = l2Options.find((l2) => matches(selectedL1, l2)) ?? "";
+  const suggested =
+    rvMatch?.matchState === "unique" && !rvMatch.overridden && rvMatch.suggestedSector;
   return (
     <>
       {ISSUER_TEXT_BOXES.map(([key, title, example]) => (
@@ -290,6 +303,37 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
           />
         </label>
       ))}
+      {catalog && catalog.l1.length > 0 && (
+        <>
+          <SelectField
+            title="Sector level 1"
+            value={selectedL1}
+            choices={{ "": "Choose level 1", ...Object.fromEntries(catalog.l1.map((x) => [x, x])) }}
+            onChange={(value) => {
+              view.changeIdentity("sector", value);
+            }}
+          />
+          <SelectField
+            title="Sector level 2"
+            disabled={!selectedL1 || l2Options.length === 0}
+            value={selectedL2}
+            choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
+            onChange={(nextL2) => {
+              view.changeIdentity("sector", nextL2 ? `${selectedL1} / ${nextL2}` : selectedL1);
+            }}
+          />
+        </>
+      )}
+      {rvMatch?.matchState === "stale" && (
+        <p className={cx(HINT, "col-span-full")}>
+          RV Book is stale — confirm or enter sector manually
+        </p>
+      )}
+      {suggested && suggested === sector && (
+        <Badge size="sm" color="brand" className="col-span-full justify-self-start">
+          Suggested from RV Book — editable
+        </Badge>
+      )}
       {ISSUER_LIST_BOXES.map(([key, title], at) => (
         <label key={key} className={cx(LABEL, at === 0 && "lg:col-start-1")}>
           {title}
