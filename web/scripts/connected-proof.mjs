@@ -831,13 +831,32 @@ async function checkCalendar(report, artifacts, channel, page) {
   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
   const list = report.getByRole("region", { name: "Event list", exact: true });
   const table = list.getByRole("table", { name: "Published events", exact: true });
-  // dc033f20 added the CP-1B handoff, one more four-event table: 10 handoffs x 4 events plus the
-  // header row is 41 rows, and each handoff has one "Synthetic note" row.
-  assert.equal(await table.getByRole("row").count(), 41);
+  // E-RP-02: the 10 handoffs record the same 4 events, and an event with the same label, date and
+  // precision is drawn once. The table is the header plus 4 folded rows, and the one "Synthetic
+  // note" row states its recording modules.
+  assert.equal(await table.getByRole("row").count(), 5);
+  const folded = table.getByRole("row").filter({
+    has: page.getByRole("rowheader", { name: "Synthetic note", exact: true }),
+  });
   assert.equal(
     await table.getByRole("rowheader", { name: "Synthetic note", exact: true }).count(),
-    10,
+    1,
   );
+  assert.match(
+    (await folded
+      .getByRole("cell")
+      .filter({ hasText: /^Recorded by/u })
+      .textContent()) ?? "",
+    /^Recorded by 10 modules/u,
+  );
+  // The folded row's sources control still reaches the evidence of each of the 10 modules.
+  const sources = folded.getByRole("button", { name: /^Show sources for Synthetic note ·/u });
+  assert.equal(await sources.count(), 10);
+  const reached = new Set();
+  for (let index = 0; index < 10; index += 1) {
+    reached.add(await checkTraceFocus(page, sources.nth(index), /Filing p\.1/u));
+  }
+  assert.equal(reached.size, 10);
   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
   const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
   const href = await checkTraceFocus(page, source, /Filing p\.1/u);
@@ -1403,9 +1422,10 @@ async function checkReadingLayout(report, page, channel) {
 async function checkDebtEvidence(report, modules, artifacts, channel, page) {
   await modules.getByRole("link", { name: /^Financial foundation, Delivered/u }).click();
   const debt = report.getByRole("region", { name: "Debt maturities", exact: true });
+  // Drawn periods are compact (ruling 2026-11-30-redo-review, E-RP-08); the drawer keeps the written period.
   assert.equal(
     await debt.getByRole("img", { name: /^Debt maturities, \$m: / }).getAttribute("aria-label"),
-    "Debt maturities, $m: FY2026 500, FY2027 not supplied, FY2028 1,250.",
+    "Debt maturities, $m: FY26 500, FY27 not supplied, FY28 1,250.",
   );
   await debt.screenshot({ path: path.join(artifacts, `${channel}-debt-maturities.png`) });
   await showTable(debt, "Debt maturities");

@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { moneyCode } from "@/utils/moneyNotation";
 import { orderPeriods } from "@/utils/periodOrder";
@@ -457,7 +458,7 @@ function basisItems(model: Model, group: string | undefined, units: string, case
             label: "Forecast years",
             value:
               first && last
-                ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
+                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
                 : "Not recorded",
           },
         ]

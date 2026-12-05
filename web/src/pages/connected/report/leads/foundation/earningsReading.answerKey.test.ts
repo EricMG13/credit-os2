@@ -21,7 +21,7 @@ describe("earnings and leverage readings (G-7)", () => {
   it("leverage reading states the change as the badge's sentence", () => {
     const { read, leverage } = data();
     const reading = leverageReading(leverage, read.comparison);
-    expect(reading).toContain("FY2023 6.27x, FY2024 6.53x");
+    expect(reading).toContain("FY23 6.27x, FY24 6.53x");
     expect(reading).toContain("rose 0.26x year on year, worse");
     expect(reading).not.toMatch(OLD_SIGNED);
     expect(reading).not.toMatch(OLD_ARROW);
