@@ -8,6 +8,7 @@ from hashlib import sha256
 from operator import ge, gt, le, lt
 from typing import Any, TypeGuard
 
+from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
@@ -38,12 +39,31 @@ _FIELDS = {
 }
 _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
 _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
-_RV_NUMERIC = ("mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw", "bid", "ask")
+_RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
+_RV_NUMERIC = (
+    *_RV_PRICING.values(),
+    "zSpread",
+    "Size",
+    "Margin",
+    "Coupon",
+    "Mid",
+    "Δ1D",
+    "Δ1W",
+    "Δ1M",
+    "ΔYTD",
+)
 _NUMERIC = {"rating.rank", *(f"rv.{name}" for name in _RV_NUMERIC)}
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
+_EQUALITY_OPS = ("eq", "in")
 _MISSING = (None, "", "Unclassified", "NR", "–")
-_ALIASES = {"deskGroup": "desk_group", "subGroup": "sub_group", "quote_date": "quoteDate"}
+_ALIASES = {
+    "deskGroup": "desk_group",
+    "subGroup": "sub_group",
+    "quote_date": "quoteDate",
+    "zSpread": "z_spread",
+}
+_SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 
 
 class QueryError(ValueError):
@@ -59,11 +79,22 @@ def _page(offset: int, limit: int, maximum: int) -> None:
         raise QueryError("invalid_page")
 
 
+def _prefix(field: str) -> str:
+    return next((prefix for prefix in _PREFIXES if field.startswith(prefix)), "")
+
+
 def _allowed(field: object) -> TypeGuard[str]:
-    return isinstance(field, str) and (
-        field in _FIELDS
-        or any(field.startswith(prefix) and field[len(prefix) :].strip() for prefix in _PREFIXES)
+    if not isinstance(field, str) or not field or field != field.strip():
+        return False
+    prefix = _prefix(field)
+    suffix = field[len(prefix) :]
+    return field in _FIELDS or bool(
+        prefix and suffix and suffix == suffix.strip() and "." not in suffix
     )
+
+
+def _is_numeric_field(field: str) -> bool:
+    return field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES)
 
 
 def _number(value: object) -> Decimal | None:
@@ -80,15 +111,34 @@ def _check_leaf(node: Mapping[str, Any], op: str) -> None:
     field = node.get("field")
     if not _allowed(field):
         raise QueryError("invalid_field")
-    if op not in _ORDERED and op not in ("eq", "in", "between", "contains_literal", "is_missing"):
+    if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator")
-    args = node.get("values") if op == "in" else [node.get(k) for k in ("min", "max", "value")]
-    if not isinstance(args, (list, tuple)):
+    equality = op in _EQUALITY_OPS
+    flags = equality and field.startswith("completeness.")
+    numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
+    for arg in _predicate_args(node, op):
+        if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
+            _check_bound(arg, flags=flags, numeric=numeric)
+
+
+def _predicate_args(node: Row, op: str) -> Sequence[object]:
+    if op == "in":
+        if not isinstance(values := node.get("values"), list):
+            raise QueryError("invalid_predicate")
+        return values
+    if op == "between":
+        lo, hi = node.get("min"), node.get("max")
+        if lo is None and hi is None:
+            raise QueryError("invalid_predicate")
+        return lo, hi
+    if op == "is_missing":
+        return ()
+    value = node.get("value")
+    if "value" not in node or (op in _ORDERED and value is None):
         raise QueryError("invalid_predicate")
-    flags = op in ("eq", "in") and field.startswith("completeness.")
-    numeric = op in _NUMERIC_OPS and (field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES))
-    for arg in args:
-        _check_bound(arg, flags=flags, numeric=numeric)
+    if op == "contains_literal" and not isinstance(value, str):
+        raise QueryError("invalid_predicate")
+    return (value,)
 
 
 def _check_bound(arg: object, *, flags: bool, numeric: bool) -> None:
@@ -145,7 +195,10 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
 def _field(row: Row, field: str, period: object) -> Any:
     if not _allowed(field):
         return None
-    group, _, key = field.rpartition(".")
+    if prefix := _prefix(field):
+        group, key = prefix[:-1], field[len(prefix) :]
+    else:
+        group, _, key = field.rpartition(".")
     data = row.get("factors" if group == "cp2.factor" else group)
     if group == "cp1.ratio":
         data = (row.get("ratios") or {}).get(period)
@@ -177,18 +230,17 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
 
 
 def _eval_leaf(node: Row, op: str, value: Any, *, field: str) -> bool:
-    if op in _NUMERIC_OPS and (field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES)):
+    numeric = _is_numeric_field(field) and op != "contains_literal"
+    if numeric:
         value = _number(value)
-    if isinstance(value, Decimal) and not an.finite(value):
+    elif isinstance(value, Decimal) and not an.finite(value):
         return op == "is_missing" or node.get("includeMissing") is True
-    missing = value in _MISSING
-    if op in ("eq", "in"):
-        bounds = node["values"] if op == "in" else (node.get("value"),)
-        if missing:
-            return node.get("includeMissing") is True or value in bounds
-        return any(_compare("eq", value, b) for b in bounds)
-    if op == "is_missing" or missing:
-        return missing and (op == "is_missing" or node.get("includeMissing") is True)
+    if op in _EQUALITY_OPS:
+        return _eval_equality(node, op, value, numeric=numeric)
+    if op == "is_missing":
+        return value in _MISSING
+    if value in _MISSING:
+        return node.get("includeMissing") is True
     if op == "between":
         lo, hi = node.get("min"), node.get("max")
         above = lo is None or _compare("gte", value, lo)
@@ -196,8 +248,20 @@ def _eval_leaf(node: Row, op: str, value: Any, *, field: str) -> bool:
     return _compare(op, value, node.get("value"))
 
 
-def _sort_key(value: Any, descending: bool) -> tuple[bool, int, Any]:
-    if isinstance(value, int) or an.finite(value):
+def _eval_equality(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
+    bounds = node["values"] if op == "in" else (node["value"],)
+    if numeric:
+        # Validation ensures only explicit missing sentinels normalize to None.
+        return any(value == _number(bound) for bound in bounds)
+    if value in _MISSING:
+        return node.get("includeMissing") is True or value in bounds
+    return any(_compare("eq", value, bound) for bound in bounds)
+
+
+def _sort_key(value: Any, descending: bool, *, numeric: bool) -> tuple[bool, int, Any]:
+    if numeric:
+        value = _number(value)
+    if type(value) is int or an.finite(value):
         return descending, 0, value
     if isinstance(value, str) and value not in _MISSING:
         return descending, 1, value.casefold()
@@ -228,9 +292,9 @@ class QueryResult:
 
 def _period_grain(grain: object, period: tuple[str, ...]) -> an.CohortKey | None:
     key = tuple(grain) if isinstance(grain, (list, tuple)) else ()
-    if len(key) != 5 or key[:2] != period or not all(period):
+    if len(key) != 5 or key[:2] != period:
         return None
-    return key if all(k is None or isinstance(k, str) for k in key) else None
+    return key if all(isinstance(k, str) and k.strip() for k in key) else None
 
 
 def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.CohortEvaluation:
@@ -277,7 +341,11 @@ def evaluate_query(universe: Sequence[Row], spec: Mapping[str, Any]) -> QueryRes
     rows.sort(key=lambda row: row["key"])
     for item in reversed(spec.get("sort", ())):
         desc, field = item.get("dir") == "desc", item["field"]
-        rows.sort(key=lambda row: _sort_key(_field(row, field, period), desc), reverse=desc)
+        numeric = _is_numeric_field(field)
+        rows.sort(
+            key=lambda row: _sort_key(_field(row, field, period), desc, numeric=numeric),
+            reverse=desc,
+        )
     page = spec.get("page", {})
     offset, limit = page.get("offset", 0), page.get("limit", DEFAULT_PAGE_LIMIT)
     selected = tuple(map(dict, rows[offset : offset + limit]))
@@ -308,10 +376,18 @@ def build_issuer_detail(universe: Sequence[Row], issuer_key: str) -> dict[str, A
 
 
 def _size_currency(tab: TabRead, row: RvRow) -> str | None:
-    if unit := tab.headers.get("Size", "Size").strip()[4:].strip(" ()"):
-        return "USD" if unit.casefold() == "$mn" else unit.partition(" ")[0]
+    _, _, hint = tab.headers.get("Size", "").strip().partition("(")
+    if hint.endswith(")"):
+        hint = hint[:-1].strip().upper()
+        for prefix, code in _SIZE_CURRENCIES.items():
+            if hint.startswith(prefix):
+                return code
+        tokens = hint.split(maxsplit=1)
+        if tokens and tokens[0] in ISO_4217:
+            return tokens[0]
     cell = row.values.get("Currency")
-    return cell.value if cell and isinstance(cell.value, str) else None
+    code = cell.value.strip().upper() if cell and isinstance(cell.value, str) else ""
+    return code if code in ISO_4217 else None
 
 
 def rv_book_instruments(
@@ -319,8 +395,7 @@ def rv_book_instruments(
 ) -> list[dict[str, Any]]:
     if book is None:
         return []
-    measures = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
-    measures["Quote Date"] = "quoteDate"
+    measures = _RV_PRICING | {"Quote Date": "quoteDate"}
     rules = mapping or {}
     return [
         {
