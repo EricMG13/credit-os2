@@ -219,9 +219,43 @@ def same_identity(other: object, identity: Mapping[str, str], what: str) -> None
             raise Refused(f"{what} names a different run ({key})")
 
 
+# The files of a forecast model that hold its computed figures.
+FORECAST_FIGURES = ("forecast_exact.json", "calculation.json")
+
+
+def withheld_model(folder: Path, relative: str, files: Mapping[str, str]) -> str | None:
+    """Why the forecast model a delivery holds is not published (D256): it was computed from a
+    CP-2G block that states no `scale` over a CP-1 in another unit than millions. None when it is
+    published or the delivery holds no such model. The delivery is read, never rewritten."""
+    if not {"forecast_exact.json", "CP-1.md", "CP-2G.md"} <= set(files):
+        return None
+
+    def held(name: str) -> bytes:
+        return read_pinned(folder, f"{relative}/{name}", files[name])
+
+    exact = json_object(held("forecast_exact.json"), "forecast_exact.json")
+    consumed = exact.get("consumed")
+    if "scale" in exact or not isinstance(consumed, dict):
+        return None
+    if consumed.get("CP-2G.md") != files["CP-2G.md"]:  # Not computed from this CP-2G block.
+        return None
+    cp1, cp2g = held("CP-1.md"), held("CP-2G.md")
+    from deploy_workflow.owners.cpos_forecast import require_stated_scale
+
+    try:
+        require_stated_scale(cp1, cp2g)
+    except ValueError as error:
+        # Fail closed: a block that cannot be read now states no readable scale either. The model
+        # is left out of what is published, with the reason logged and carried on the delivery.
+        _LOG.warning("%s: forecast model not published: %s", folder.name, error)
+        return str(error)
+    return None
+
+
 def verified_delivery(folder: Path, completion: Mapping[str, Any]) -> dict[str, Any]:
-    """The checked delivery: its manifest, folder, receipt or report hash, handoffs and the
-    ``VIEW_FIELDS`` of its view.json."""
+    """The checked delivery: its manifest, folder, receipt or report hash, handoffs, the
+    ``VIEW_FIELDS`` of its view.json and the files to publish. A forecast model `withheld_model`
+    refuses is not among those files, and ``forecast_withheld`` states why."""
     manifest_sha = completion.get("delivery_manifest_sha256")
     delivery_sha = completion.get("delivery_sha256")
     report_sha = completion.get("report_sha256")
@@ -259,7 +293,11 @@ def verified_delivery(folder: Path, completion: Mapping[str, Any]) -> dict[str, 
         read_pinned(folder, str(path), pin.get("sha256"))
         if files.get(f"{module}.md") != pin["sha256"]:
             raise Refused(f"the delivery's copy of {module}'s handoff is not the one it names")
+    withheld = withheld_model(folder, relative, files)
+    if withheld is not None:
+        files = {name: pin for name, pin in files.items() if name not in FORECAST_FIGURES}
     return {
+        "forecast_withheld": withheld,
         "manifest": manifest,
         "manifest_sha256": manifest_sha,
         "view": view,
@@ -873,7 +911,9 @@ def admit_run(
     method_changes = check_methodology(folder, delivered, execution, run, method)
     requested = run.get("requested_modules")
     cap = completion.get("provider_cap_usd")
+    withheld = delivered["forecast_withheld"]
     record = {
+        **({} if withheld is None else {"forecastWithheld": withheld}),
         "id": folder.name,
         **identity,
         **{key: text_or_none(run.get(key)) for key in ("case_kind", "method_version")},
