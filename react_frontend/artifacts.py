@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import re
 from pathlib import Path
 from typing import Any
@@ -19,6 +22,8 @@ NAMES = {
     "calculation.json": "Calculation JSON",
     "forecast_exact.json": "Exact forecast JSON",
 }
+_LOG = logging.getLogger(__name__)
+RECEIPT_LIMIT = 1 << 20
 LINK = re.compile(r"\.\./runs/([^/]+)/deliveries/([0-9a-f]{64})/([^/]+)")
 
 
@@ -42,14 +47,39 @@ def artifacts(record: dict[str, Any], root: Path, folder: str) -> dict[tuple[str
     return result
 
 
+def published_hash(file: Path, name: str) -> str | None:
+    """The SHA-256 the delivery's own `delivery.json` publishes for `name`, only when it is the
+    SHA-256 of the bytes this file serves; None for a file with no published hash (or a record
+    that is missing, unreadable or states a different hash, which the page shows as no hash)."""
+    raw = http_base.read_regular(file.parent / "delivery.json", limit=RECEIPT_LIMIT)
+    data = http_base.read_regular(file)
+    if raw is None or data is None:
+        return None
+    try:
+        files = json.loads(raw).get("files")
+    except (ValueError, AttributeError):
+        _LOG.warning("delivery.json beside %s is not a JSON object; no hash published", file)
+        return None
+    stated = files.get(name) if isinstance(files, dict) else None
+    if stated is not None and stated != hashlib.sha256(data).hexdigest():
+        _LOG.warning(
+            "delivery.json hash for %s differs from the served bytes; none published", file
+        )
+        return None
+    return stated
+
+
 def entries(available: dict[tuple[str, str], Path], folder: str) -> list[dict[str, str]]:
-    return [
-        {
+    rows = []
+    for (digest, name), file in available.items():
+        row = {
             "label": NAMES[name],
             "href": f"/connected/artifacts/{quote(folder, safe='')}/{digest}/{name}",
         }
-        for digest, name in available
-    ]
+        if (sha := published_hash(file, name)) is not None:
+            row["sha256"] = sha
+        rows.append(row)
+    return rows
 
 
 def admitted(

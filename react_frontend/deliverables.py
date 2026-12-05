@@ -257,6 +257,18 @@ def _plain_folder(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
+_NAME_ID = re.compile(r"[a-z0-9-]+")
+_NAME_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def snapshot_filename(issuer_id: str, as_of: str) -> str:
+    """The download's name from the run's issuer ID and as-of date; the plain name when either is
+    absent or outside `[a-z0-9-]` / `YYYY-MM-DD`."""
+    if _NAME_ID.fullmatch(issuer_id) and _NAME_DATE.fullmatch(as_of):
+        return f"credit-snapshot-{issuer_id}-{as_of}.xlsx"
+    return "credit-snapshot.xlsx"
+
+
 def reply(
     match: re.Match[str],
     layout: Layout,
@@ -276,12 +288,23 @@ def reply(
     except library_index.Refused as reason:
         _LOG.warning("credit snapshot refused for run %r: %s", folder, reason)
         raise http_base.refuse(404, "credit snapshot unavailable") from None
+    try:
+        issuer_id = library_index.workflow_run(path)[2].get("issuer_id")
+    except (library_index.Refused, OSError) as reason:
+        # The file name never costs the download: the workbook is verified and built, so a
+        # workflow.json that fails only now gives the plain name.
+        _LOG.warning(
+            "credit snapshot for run %r: the file name falls back to plain: %s", folder, reason
+        )
+        issuer_id = None
     return http_base.Reply(
         200,
         data,
         {
             "Content-Type": XLSX,
-            "Content-Disposition": 'attachment; filename="credit-snapshot.xlsx"',
+            "Content-Disposition": (
+                f'attachment; filename="{snapshot_filename(str(issuer_id or ""), run.as_of)}"'
+            ),
             "Cache-Control": "no-store",
         },
     )
