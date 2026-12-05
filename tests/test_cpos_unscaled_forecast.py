@@ -4,6 +4,7 @@ scale is missing. Synthetic: the fake provider proves wiring only."""
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,7 @@ def test_an_all_null_block_keeps_its_own_reason(tmp_path, provider, capsys, monk
     assert "gives no forecast drivers" in _completion(out)["forecast_failure"]
 
 
+
 LAYER1, LAYER1_PATHWAY = ("CP-1", "CP-MODEL"), "covenant_refinancing"
 
 
@@ -322,3 +324,84 @@ def test_other_completed_layer1_blocks_stay_published(
     assert FIGURES <= set(credit_snapshot.load_run(out, []).model_files)
     again = deliver(next(out.glob("delivery-*.json")), out / "again")
     assert FIGURES <= {p.name for p in again.parent.iterdir()}
+
+
+def test_cp2g_with_scale_publishes_even_when_cp1_layer1_lacks_scale(
+    tmp_path, provider, capsys, monkeypatch
+):
+    """#358 + #427: CP-2G's stated-scale block wins over an unscaled CP-1 layer-1 block."""
+    _cp1_in(monkeypatch, "US$ thousands")
+    code, out, seen = forecast_run(
+        tmp_path,
+        provider,
+        capsys,
+        named_forecast_block(scale=1000, currency="USD"),
+        modules=("CP-2G", "CP-MODEL"),
+        cp1_block=launcher.layer1_block(),
+    )
+    assert code == 0, seen.err
+    assert FIGURES <= {p.name for p in _delivery(out).iterdir()}
+    assert _completion(out)["cp_forecast_published"] is True
+    update_library.update_library(tmp_path)
+    data = data_of(tmp_path)
+    (model,) = data["workspace"]["models"]
+    assert model["cashflow"] is not None
+    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
+    assert "forecastWithheld" not in run
+
+
+def test_unscaled_cp2g_over_thousands_is_withheld_even_when_cp1_states_scale(
+    tmp_path, provider, capsys, monkeypatch
+):
+    """#358 + #427: CP-2G without scale over thousands is withheld even if CP-1 states scale."""
+    _cp1_in(monkeypatch, "US$ thousands")
+    _accepted_as_before(monkeypatch)
+    code, out, seen = forecast_run(
+        tmp_path,
+        provider,
+        capsys,
+        named_forecast_block(),
+        modules=("CP-2G", "CP-MODEL"),
+        cp1_block=launcher.layer1_block(scale=1000, currency="USD"),
+    )
+    assert code == 0, seen.err
+    _assert_withheld(out, seen.err)
+    update_library.update_library(tmp_path)
+    data = data_of(tmp_path)
+    assert data["workspace"]["models"] == []
+    (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
+    assert run["forecastWithheld"] == _completion(out)["forecast_failure"]
+
+
+def test_library_keeps_both_withheld_paths_across_runs(tmp_path, provider, capsys, monkeypatch):
+    """#358 + #427: delivered-model withholding and completion-time withholding coexist in one
+    library build without shadowing or overwriting each other."""
+    ws1 = tmp_path / "ws1"
+    ws1.mkdir()
+    out_cp2g = _completed_before(ws1, provider, capsys, monkeypatch)
+
+    ws2 = tmp_path / "ws2"
+    ws2.mkdir()
+    monkeypatch.setattr(launcher, "AS_OF", "2025-12-31")
+    code, out_l1, seen = forecast_run(
+        ws2,
+        provider,
+        capsys,
+        None,
+        modules=("CP-1", "CP-MODEL"),
+        cp1_block=launcher.layer1_block(),
+        pathway="covenant_refinancing",
+    )
+    assert code == 0, seen.err
+    assert not FIGURES & {p.name for p in _delivery(out_l1).iterdir()}
+    l1_copy = ws1 / "runs" / "layer1-unscaled"
+    shutil.copytree(out_l1, l1_copy)
+
+    assert update_library.update_library(ws1).excluded == []
+    data = data_of(ws1)
+    assert data["workspace"]["models"] == []
+    by_folder = {r["folder"]: r for r in data["workspace"]["runs"].values()}
+    assert MISSING in by_folder[out_cp2g.name]["forecastWithheld"]
+    l1_completion = _completion(l1_copy)
+    assert l1_completion["cp_forecast_published"] is False
+    assert by_folder[l1_copy.name]["forecastWithheld"] == l1_completion["forecast_failure"]

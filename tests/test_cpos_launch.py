@@ -5510,7 +5510,8 @@ def test_cp_model_without_cp2g_publishes_a_model_from_cp1s_block(tmp_path, provi
         capsys,
         None,
         modules=modules,
-        cp1_block=layer1_block(),
+        # A new publication needs the block's unit (D-ORC-016); CP-1 prints `US$m`.
+        cp1_block=layer1_block(scale=1, currency="USD"),
         pathway="covenant_refinancing",
     )
     assert code == 0, seen.err
@@ -5575,6 +5576,8 @@ def test_cp2gs_block_wins_when_both_modules_state_one(tmp_path, provider, capsys
             ),
             "CP-1: base revenue 1234 is not CP-1's cell at row `revenue`, period `FY2025`",
         ),
+        # D-ORC-016, over millions statements: no unit is inferred, so none is published.
+        (layer1_block(), "the forecast inputs state no `scale` or `currency`"),
     ],
 )
 def test_a_bad_layer1_block_withholds_the_model_and_never_rejects_cp1(

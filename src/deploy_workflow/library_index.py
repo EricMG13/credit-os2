@@ -648,6 +648,15 @@ def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
     return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
 
 
+def withheld_forecast(completion: Mapping[str, Any]) -> dict[str, str]:
+    """``forecastWithheld``: why the run withheld a forward model it set out to publish, in its
+    completion record's words; no key when the record states no withholding."""
+    reason = completion.get("forecast_failure")
+    if completion.get("cp_forecast_published") is False and isinstance(reason, str) and reason:
+        return {"forecastWithheld": reason}
+    return {}
+
+
 def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     """The folder's workflow.json bytes, its object and its run object, or ``Refused``."""
     raw = read_inside(folder, "workflow.json")
@@ -964,6 +973,7 @@ def admit_run(
         "execution": execution_record(folder),
         "method_changes": method_changes,
         "changes": changes_record(delivered, completion),
+        **withheld_forecast(completion),
     }
     if deliveries is not None:  # Only a run that is listed is kept.
         deliveries[folder.name] = {

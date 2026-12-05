@@ -1234,6 +1234,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 if source == "CP-2G":
                     cpos_forecast.require_stated_scale(handoffs["CP-1"], handoffs[source])
                 cpos_forecast.model_files(handoffs["CP-1"], handoffs[source], source, history=True)
+                if source == "CP-1":
+                    cpos_forecast.require_layer1_scale(handoffs["CP-1"])
             except ValueError as error:
                 # Fail-open, by design and only for ValueError (the inputs block is missing or
                 # invalid): the report is complete without the forecast, so the run still

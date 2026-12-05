@@ -190,7 +190,7 @@
     if (reason) holder.title = reason;
     if (interactive) {
       holder.type = "button"; holder.dataset.ref = ref;
-      holder.setAttribute("aria-label", `${name}: ${cell.text} (${provOfRef(ref) || "reference"} ${ref})`);
+      holder.setAttribute("aria-label", `${name}: ${cell.text} (${provOfRef(ref) || "reference"})`);
       holder.addEventListener("click", () => openRef(ref, block, holder));
     }
     return holder;
@@ -439,9 +439,9 @@
     const collapsedKind = block.state === "collapsed";
     const tabs = hasContent && block.tabs.length ? tabbedParts(block) : null;
     const head = node("header", null, "block-head" + (tabs ? " has-tabs" : ""));
-    const right = [block.owner, block.fig_id, block.meta].filter(Boolean).join(" · ");
+    const right = [block.fig_id, block.meta].filter(Boolean).join(" · ");
     if (tabs) {
-      // FP 01: the tabs are the head; the right-hand text carries the owner, as-of date and scale.
+      // FP 01: the tabs are the head; the right-hand text carries the as-of date and scale.
       head.append(node("h3", block.title, "sr-only"), tabs.strip, node("span", null, "spacer"), node("span", right, "meta num tab-meta"));
     } else head.append(node("h3", block.title), node("span", right, "meta num"));
     block.tags.forEach(tag => head.append(node("span", tag, "tag")));
@@ -529,7 +529,7 @@
       withheld.append(chip(front.call_words.glyph, front.call_words.word), document.createTextNode(front.call_state === "blocked"
         ? " The call is withheld; the blocking reason is listed under Limitations."
         : front.call_state === "not-requested"
-          ? " CP-6 was not requested in this run."
+          ? ` ${moduleTitle(moduleFor("CP-6")?.title, "CP-6")} was not requested in this run.`
           : ` ${front.pathway.title} does not make this call.`));
       band.append(withheld);
     } else if (front.call_state === "no-judgement") band.append(node("p", "No judgement is recorded. Module status and supporting evidence stay visible.", "call-note"));
@@ -577,28 +577,16 @@
     });
     return button;
   };
-  const renderModule = (module) => {
-    const content = node("div");
-    content.append(chip(module.status_glyph, module.status_word));
-    if (module.limitations.length) content.append(panel("Scope and limitations", node("p", module.limitations[0], "text-content")));
-    if (module.aliases.length) content.append(node("p", "Also invoked by " + module.aliases.join(", "), "muted"));
-    if (!module.facts.length && !module.claims.length) {
-      const message = module.status_glyph === "na"
-        ? `${module.title} is not part of the ${front.pathway.title} Pathway, so it is not run.`
-        : "No validated output is available for this module. Its findings and figures will appear here after the module is run and checked.";
-      content.append(panel("Analysis", node("p", message, "empty-state")));
-    }
-    module.claims.forEach(claim => {
-      const body = node("div"), text = node("p", null, "text-content");
-      text.append(...runNodes(claim.runs, {title: "Finding", rows: []}, "")); body.append(text); body.dataset.claimId = claim.claim_id;
-      const evidence = node("button", "Inspect supporting evidence", "source-button"); evidence.type = "button";
-      evidence.addEventListener("click", () => openInspector(() => passportCard(claim.citations.length === 0 ? "uncited" : report.run.case_kind === "synthetic" ? "synthetic" : "cited", claim.claim_id, claim.plain, [
-        ["Claim", claim.claim_id], ["Evidence", sourceText(claim.citations) || "No citation supplied"], ["Limitation", claim.limitation], ["Artifact SHA-256", module.artifact_sha256]]), null, evidence));
-      body.append(evidence); content.append(panel("Finding", body));
-    });
-    const groups = new Map(); const laidOut = new Set(module.tables.map(layout => layout.table_id));
+  // The Model's publication registers hold paths and hashes: they are drawn under Evidence only.
+  const PUBLICATION = new Set(["model-destination", "model-calculation", "model-provenance"]);
+  const isPublication = (module, tableId) => module.module_id === "CP-MODEL" && PUBLICATION.has(tableId);
+  const evidenceNote = (words) => {
+    const note = node("p", words, "muted"), link = node("a", "Evidence page"); link.href = "#evidence"; note.append(link, "."); return note;
+  };
+  const factPanels = (content, module, keep) => {
     const factsById = new Map(module.facts.map(fact => [fact.fact_id, fact]));
-    module.tables.forEach(layout => {
+    const groups = new Map(); const laidOut = new Set(module.tables.map(layout => layout.table_id));
+    module.tables.filter(layout => keep(layout.table_id)).forEach(layout => {
       const headings = layout.columns.map(column => column.label);
       if (layout.row_header) headings.unshift(layout.row_header);
       const rows = layout.rows.map(row => {
@@ -615,12 +603,39 @@
       if (!rows.length) matrix.append(node("p", "No rows supplied for this register.", "muted"));
       const body = node("div");
       if (layout.limitation) body.append(node("p", layout.limitation, "text-content"));
-      body.append(matrix); content.append(panel(layout.table_id + " · " + layout.title, body));
+      body.append(matrix); content.append(panel(layout.title, body));
     });
-    module.facts.forEach(fact => { if (laidOut.has(fact.table_id)) return; if (!groups.has(fact.table_id)) groups.set(fact.table_id, []); groups.get(fact.table_id).push(fact); });
-    groups.forEach((facts, id) => content.append(panel(id, plainTable(["Record", "Field", "Value", "Period / units", "Status"], facts.map(fact => [
-      fact.row_id, fact.label, factButton(fact, module, false), [fact.period, fact.unit, fact.currency, "scale " + fact.scale].filter(Boolean).join(" · "), fact.status.replace(/_/g, " ")
-    ]), id + " · artifact values"))));
+    module.facts.forEach(fact => { if (laidOut.has(fact.table_id) || !keep(fact.table_id)) return; if (!groups.has(fact.table_id)) groups.set(fact.table_id, []); groups.get(fact.table_id).push(fact); });
+    // A table with no layout has only ids to name it and its records: they are numbered here, and
+    // the inspector's Field row keeps the ids.
+    [...groups.values()].forEach((facts, at) => {
+      const title = groups.size > 1 ? `Recorded values ${at + 1}` : "Recorded values";
+      const records = [...new Set(facts.map(fact => fact.row_id))];
+      content.append(panel(title, plainTable(["Record", "Field", "Value", "Period / units", "Status"], facts.map(fact => [
+        records.indexOf(fact.row_id) + 1, fact.label, factButton(fact, module, false), [fact.period, fact.unit, fact.currency, "scale " + fact.scale].filter(Boolean).join(" · "), fact.status.replace(/_/g, " ")
+      ]), title + " · artifact values")));
+    });
+  };
+  const renderModule = (module) => {
+    const content = node("div");
+    content.append(chip(module.status_glyph, module.status_word));
+    if (module.limitations.length) content.append(panel("Scope and limitations", node("p", module.limitations[0], "text-content")));
+    if (!module.facts.length && !module.claims.length) {
+      const message = module.status_glyph === "na"
+        ? `${module.title} is not part of the ${front.pathway.title} Pathway, so it is not run.`
+        : "No validated output is available for this module. Its findings and figures will appear here after the module is run and checked.";
+      content.append(panel("Analysis", node("p", message, "empty-state")));
+    }
+    module.claims.forEach(claim => {
+      const body = node("div"), text = node("p", null, "text-content");
+      text.append(...runNodes(claim.runs, {title: "Finding", rows: []}, "")); body.append(text); body.dataset.claimId = claim.claim_id;
+      const evidence = node("button", "Inspect supporting evidence", "source-button"); evidence.type = "button";
+      evidence.addEventListener("click", () => openInspector(() => passportCard(claim.citations.length === 0 ? "uncited" : report.run.case_kind === "synthetic" ? "synthetic" : "cited", claim.claim_id, claim.plain, [
+        ["Claim", claim.claim_id], ["Evidence", sourceText(claim.citations) || "No citation supplied"], ["Limitation", claim.limitation], ["Artifact SHA-256", module.artifact_sha256]]), null, evidence));
+      body.append(evidence); content.append(panel("Finding", body));
+    });
+    factPanels(content, module, id => !isPublication(module, id));
+    if (module.facts.some(fact => isPublication(module, fact.table_id))) content.append(evidenceNote("Publication records, with their hashes, are on the "));
     module.limitations.slice(1).forEach(text => content.append(panel("Limitation", node("p", text, "text-content"))));
     return content;
   };
@@ -635,16 +650,16 @@
     const path = fact("model-destination", "calculation-json", "path"), cp1 = fact("model-provenance", "cp1-head", "sha256"), pack = fact("model-provenance", "pack", "sha256");
     if (model && model.artifact_sha256 && path && /^[A-Za-z0-9._-]+$/.test(path) && cp1 && pack) {
       const json = node("p", "Calculation JSON: ", "text-content"), link = node("a", path); link.href = path; json.append(link);
-      const page = node("p", "Its status and limitations are on the ", "text-content"), anchor = node("a", "CP-MODEL page"); anchor.href = "#CP-MODEL"; page.append(anchor, ".");
-      body.append(json, node("p", `Published as head ${model.artifact_sha256.slice(0, 12)} from CP-1 head ${cp1.slice(0, 12)} · pack ${pack.slice(0, 12)}`, "muted"), node("p", "This destination shows CP-1 and CP-MODEL only; other modules appear on the Front Page.", "muted"), page);
+      const page = node("p", "Its status and limitations are on the ", "text-content"), anchor = node("a", "Model module page"); anchor.href = "#CP-MODEL"; page.append(anchor, ".");
+      body.append(json, evidenceNote("The publication hashes are on the "), node("p", "This destination shows the Model and its source register only; other modules appear on the Front Page.", "muted"), page);
       return panel("Model", body);
     }
     let words;
-    if (!model || model.status_glyph === "unrun") words = "Model not run: CP-MODEL has not published the Model destination, so no calculation JSON has been emitted.";
+    if (!model || model.status_glyph === "unrun") words = "Model not run: the Model destination has not been published, so no calculation JSON has been emitted.";
     else if (model.status_glyph === "na") words = `Model is not part of the ${front.pathway.title} Pathway, so it is not run.`;
-    else words = "Its status and limitations are on the CP-MODEL page.";
+    else words = "Its status and limitations are on the ";
     const text = node("p", words, "text-content");
-    if (model && model.status_glyph !== "unrun" && model.status_glyph !== "na") { const link = node("a", "CP-MODEL"); link.href = "#CP-MODEL"; text.append(" ", link); }
+    if (model && model.status_glyph !== "unrun" && model.status_glyph !== "na") { const link = node("a", "Model module page"); link.href = "#CP-MODEL"; text.append(link, "."); }
     body.append(text);
     return panel("Model", body);
   };
@@ -669,6 +684,7 @@
   };
   const renderSources = () => {
     const root = node("div");
+    report.modules.forEach(module => factPanels(root, module, id => isPublication(module, id)));
     if (report.rejected_count) root.append(panel("Rejected attempts", node("p", `${report.rejected_count} rejected attempt(s) are kept in evidence and are not displayed.`, "muted")));
     if (!report.sources.length) { root.append(panel("Source inventory", node("p", "No source pack has been prepared. Readability and source readiness are unrun.", "empty-state"))); return root; }
     root.append(panel("Source inventory", plainTable(["Source", "Readiness", "Limitation"], report.sources.map(source => {
@@ -693,7 +709,7 @@
     }
     if (front.unplaced.length) {
       const list = node("ul", null, "text-content");
-      front.unplaced.forEach(entry => { const item = node("li"); item.textContent = `${entry.title} · ${entry.block_id} (${report.block_states[entry.state].word}): ${entry.note}`; list.append(item); });
+      front.unplaced.forEach(entry => { const item = node("li"); item.textContent = `${entry.title} (${report.block_states[entry.state].word}): ${entry.note}`; list.append(item); });
       root.append(panel("Bound outside this Pathway", list));
     }
     report.modules.forEach(item => item.limitations.forEach(text => root.append(panel(moduleTitle(item.title, item.module_id), node("p", text, "text-content")))));
@@ -793,14 +809,14 @@
     const group = (title, hits) => { if (!hits.length) return; const section = node("div", null, "search-group"); section.append(node("p", title, "caps"), ...hits); box.append(section); };
     const has = (...parts) => parts.join(" ").toLowerCase().includes(filter);
     group("Figures", front.blocks.filter(block => has(block.title, block.fig_id || "", block.owner)).slice(0, 6)
-      .map(block => hit("Figure", block.fig_id || block.owner, block.title, () => {
+      .map(block => hit("Figure", block.fig_id || "", block.title, () => {
         pendingScroll = "block-" + block.block_id;
         if (routeOf() === "front") render(); else location.hash = "#front";
       })));
     group("Sources", [
       ...front.passports.filter(item => has(item.ref_id, item.kind, ...item.fields.map(field => field.value))).slice(0, 4)
-        .map(item => hit("Reference", item.ref_id, item.fields.length ? item.fields[0].value : item.kind, () => openInspector(() => passportCard(item.kind, item.ref_id, item.fields.length ? item.fields[0].value : item.ref_id, item.fields.map(field => [field.name, field.value])), null, null))),
-      ...report.sources.filter(source => has(source.name, source.source_id)).slice(0, 4).map(source => hit("Source", source.source_id, source.name, () => { location.hash = "#evidence"; }))
+        .map(item => hit("Reference", item.kind, item.fields.length ? item.fields[0].value : item.kind, () => openInspector(() => passportCard(item.kind, item.ref_id, item.fields.length ? item.fields[0].value : item.ref_id, item.fields.map(field => [field.name, field.value])), null, null))),
+      ...report.sources.filter(source => has(source.name, source.source_id)).slice(0, 4).map(source => hit("Source", "source", source.name, () => { location.hash = "#evidence"; }))
     ]);
   };
   const renderOutline = (route) => {
@@ -846,7 +862,7 @@
   };
 
   $("nav-issuer").textContent = report.run.issuer_name;
-  $("nav-meta").textContent = `${report.run.issuer_id} · ${report.run_display.as_of} · ${report.run.case_kind}`;
+  $("nav-meta").textContent = `${report.run_display.as_of} · ${report.run.case_kind}`;
   $("nav-pathway").textContent = front.pathway.title;
   buildRail(); renderInspector();
   $("module-filter").addEventListener("input", () => renderNavigation(routeOf()));
