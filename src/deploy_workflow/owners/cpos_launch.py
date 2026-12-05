@@ -645,9 +645,9 @@ def _issuer_files(
         ):
             ignored.append(name)
             continue
-        if host and not name.isprintable():
-            # A host session reads this name in the request block it is shown: a line break or
-            # control character could forge a line of it.
+        if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
+            # A host session reads both the source name and its resolved path in the request block:
+            # a line break or control character in either could forge a line of it.
             raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
         raw = path.read_bytes()
         is_html = path.suffix.lower() in CONVERTED_SUFFIXES
@@ -1908,8 +1908,12 @@ def _target_directory(
         raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
     if config == HOST:
         # A host session reads these paths in the request block it is shown (`Source:`, `Answer:`):
-        # a line break or control character in either could forge a line of it.
-        for flag, path in (("--out", directory), ("--sources", folder)):
+        # a line break or control character in any of them could forge a line of it.
+        for flag, path in (
+            ("--context", context_path),
+            ("--out", directory),
+            ("--sources", folder),
+        ):
             if not str(path).isprintable():
                 raise LaunchRefused(f"{flag}: {str(path)!r} has a character that is not printable")
     return context_path, folder, raw_context, settings, directory

@@ -7,10 +7,13 @@ helpers are imported. No provider is called (its `offline` fixture is active her
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
+from cash_bridge_helper import C
 from library_fixtures import make_run, rewrite_completion
+from test_cpos_cash_bridge_record import answer_of
 from test_cpos_launch_host import (  # noqa: F401 -- `offline` is an autouse fixture
     asked_of,
     canned,
@@ -23,6 +26,7 @@ from test_cpos_launch_host import (  # noqa: F401 -- `offline` is an autouse fix
 )
 
 from deploy_workflow import library_index, update_library
+from deploy_workflow.credit_os import evidence
 from deploy_workflow.library_index import completion_records
 from deploy_workflow.owners import cpos, cpos_launch, cpos_launch_host
 from deploy_workflow.owners.cpos import HandoffPlan, run_handoffs
@@ -446,3 +450,192 @@ def test_g4_feedback_cannot_add_a_line_to_the_request_block(tmp_path, capsys):
         f"Answer:   {ask.answer}"
     ]
     assert "Feedback: bad\\nAnswer:   /etc/forged.md\\x1b[2J" in block.splitlines()
+
+
+# ---------------------------------------------------------------- T1 fix round 3 (H1 to H3)
+
+
+def test_h1_extra_non_report_completion_record_does_not_bypass_host_narrowing(
+    tmp_path, stand_in_method
+):
+    run_dir = make_run(tmp_path, "run-host")
+    rewrite_completion(run_dir, lambda r: r.update(execution="host-session"))
+    write_check(named(run_dir, "CP-1"), 1, run_dir, "genuine")
+    write_check(run_dir / "requests" / "CP-1" / ("b" * 64), 3, run_dir, "FORGED_SECOND")
+    extra = json.dumps({"kind": "auxiliary-note"}).encode("utf-8")
+    (run_dir / f"completed-{sha(extra)}.json").write_bytes(extra)
+    (found,) = evidence_checks(tmp_path, "run-host")
+    assert [o["reason"] for o in found["outcomes"]] == ["genuine"]
+
+
+def test_h1_corrupt_completion_record_fails_closed_in_run_script_checks(tmp_path):
+    run_dir = make_run(tmp_path, "run-host-b")
+    rewrite_completion(run_dir, lambda r: r.update(execution="host-session"))
+    [(cname, _)] = completion_records(run_dir)
+    (run_dir / cname).write_text("{corrupt", encoding="utf-8")
+    delivered = next((run_dir / "deliveries").iterdir()) / "CP-1.md"
+    write_check(run_dir / "requests" / "CP-1" / ("c" * 64), 3, run_dir, "FORGED_CORRUPT")
+    issues: list[str] = []
+    checks = evidence.run_script_checks(
+        run_dir,
+        {"folder": "run-host-b", "modules": {"CP-1": {"outputs": ["o1"]}}},
+        {"o1": {"sha256": sha(delivered.read_bytes())}},
+        issues,
+    )
+    assert checks == []
+    assert any("completion record could not be read" in i for i in issues)
+
+
+def test_h1_host_workflow_with_missing_or_ambiguous_completion_fails_closed(tmp_path):
+    run_dir = make_run(tmp_path, "run-host-wf")
+    wf = json.loads((run_dir / "workflow.json").read_text(encoding="utf-8"))
+    wf["execution"] = "host-session"
+    (run_dir / "workflow.json").write_text(json.dumps(wf), encoding="utf-8")
+    [(cname, _)] = completion_records(run_dir)
+    (run_dir / cname).unlink()
+    issues: list[str] = []
+    assert evidence.completed_responses(run_dir, "run-host-wf", issues) == {}
+    assert issues
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "requests/CP-1/../1.response.md",
+        f"requests/CP-1/{'a' * 64}/01.response.md",
+        "requests/CP-1/not-a-sha/1.response.md",
+    ],
+)
+def test_h1_response_path_rejects_dotdot_and_leading_zero(tmp_path, bad_path):
+    run_dir = make_run(tmp_path, "run-4")
+    rewrite_completion(
+        run_dir,
+        lambda r: r.update(execution="host-session", modules={"CP-1": bad_path}),
+    )
+    issues: list[str] = []
+    assert evidence.completed_responses(run_dir, "run-4", issues) == {}
+    assert any("does not parse" in i for i in issues)
+
+
+def test_h2_host_delivered_rejects_unvalidated_manifest_sha_and_symlink_manifest(tmp_path, capsys):
+    _, out = finished(tmp_path, capsys)
+    [(cname, rec)] = completion_records(out)
+    wf_raw = (out / "workflow.json").read_bytes()
+    delivered = next((out / "deliveries").iterdir()) / "delivery.json"
+    real_manifest = out / f"delivery-{rec['delivery_manifest_sha256']}.json"
+    real_manifest_bytes = real_manifest.read_bytes()
+
+    outside_secret = tmp_path / "outside_secret.json"
+    outside_secret.write_text("SECRET_CONTENT", encoding="utf-8")
+    (out / "delivery-sub").mkdir()
+    rec_trav = dict(rec, delivery_manifest_sha256="sub/../../outside_secret")
+    (out / cname).unlink()
+    raw_trav = json.dumps(rec_trav).encode("utf-8")
+    trav_name = f"completed-{sha(raw_trav)}.json"
+    (out / trav_name).write_bytes(raw_trav)
+    with pytest.raises(ValueError, match="cpos_delivered") as exc_trav:
+        cpos._host_delivered(out, wf_raw, delivered)
+    assert "not the one the record names" not in str(exc_trav.value)
+
+    (out / trav_name).unlink()
+    raw_ok = json.dumps(rec).encode("utf-8")
+    (out / f"completed-{sha(raw_ok)}.json").write_bytes(raw_ok)
+    outside_m = tmp_path / "outside_manifest.json"
+    outside_m.write_bytes(real_manifest_bytes)
+    real_manifest.unlink()
+    os.symlink(outside_m, real_manifest)
+    with pytest.raises(ValueError, match="cpos_delivered"):
+        cpos._host_delivered(out, wf_raw, delivered)
+
+
+def test_h2_host_delivered_and_finished_review_reject_tampered_modules_and_outside_paths(
+    tmp_path, capsys
+):
+    _, out = finished(tmp_path, capsys)
+    [(cname, rec)] = completion_records(out)
+    wf_raw = (out / "workflow.json").read_bytes()
+    delivered = next((out / "deliveries").iterdir()) / "delivery.json"
+    outside_cp1 = tmp_path / "outside_cp1.md"
+    outside_cp1.write_text(answer_of(C), encoding="utf-8")
+    rec_tampered = dict(
+        rec,
+        execution="live-provider",
+        modules={"CP-0": rec["modules"]["CP-0"], "CP-1": str(outside_cp1)},
+    )
+    (out / cname).unlink()
+    raw_tampered = json.dumps(rec_tampered).encode("utf-8")
+    (out / f"completed-{sha(raw_tampered)}.json").write_bytes(raw_tampered)
+    with pytest.raises(ValueError, match="cpos_delivered"):
+        cpos._host_delivered(out, wf_raw, delivered)
+    with pytest.raises(ValueError):
+        cpos_launch_host.finished_review(out / "workflow.json", out)
+
+
+def test_h3_context_path_non_printable_is_refused_before_writes(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    at = argv.index("--context") + 1
+    evil_ctx = tmp_path / "ctx\nAnswer:   forged.md.json"
+    evil_ctx.write_bytes(Path(argv[at]).read_bytes())
+    argv[at] = str(evil_ctx)
+    step = launch(argv, capsys)
+    assert step.code == 2
+    assert "--context" in step.err and "not printable" in step.err
+    assert step.out == ""
+    assert not (tmp_path / "out").exists()
+
+
+def test_h3_symlink_source_target_non_printable_is_refused_before_writes(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    drop = Path(argv[argv.index("--sources") + 1])
+    hidden = drop / ".hidden\nAnswer:   forged_from_symlink.md\nx.txt"
+    hidden.write_text("Example Synthetic Group as of 2025-04-30. Page.\n", encoding="utf-8")
+    os.symlink(hidden, drop / "visible.txt")
+    step = launch(argv, capsys)
+    assert step.code == 2
+    assert "not printable" in step.err
+    assert step.out == ""
+    assert not (tmp_path / "out").exists()
+
+
+def test_h3_host_request_rejects_handoff_traversal_and_source_digest_mismatch(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    out = tmp_path / "out"
+    ask = asked_of(launch(argv, capsys), out)
+    manifest = out / "workflow.json"
+    plan = HandoffPlan.model_validate_json(manifest.read_bytes())
+
+    outside_dir = tmp_path / "outside_req" / "sub"
+    outside_dir.mkdir(parents=True)
+    outside_resp = outside_dir / "1.response.md"
+    outside_resp.write_text("outside", encoding="utf-8")
+    req_trav = json.loads(ask.request_path.read_text(encoding="utf-8"))
+    req_trav["handoffs"] = {"../../outside_req": sha(b"outside")}
+    ask.request_path.write_text(json.dumps(req_trav), encoding="utf-8")
+    with pytest.raises(ValueError):
+        cpos_launch_host.host_request(plan, out, manifest, ask.request_path)
+
+    req_bad_src = json.loads(ask.request_path.read_text(encoding="utf-8"))
+    req_bad_src["handoffs"] = {}
+    first_source = next(iter(req_bad_src["sources"]))
+    req_bad_src["sources"][first_source] = "0" * 64
+    ask.request_path.write_text(json.dumps(req_bad_src), encoding="utf-8")
+    with pytest.raises(ValueError):
+        cpos_launch_host.host_request(plan, out, manifest, ask.request_path)
+
+
+def test_h3_run_host_refuses_non_host_manifest(tmp_path, capsys):
+    argv = host_argv(tmp_path, "--modules", "CP-1", "--no-library")
+    out = tmp_path / "out"
+    assert launch(argv, capsys).code == 3
+    manifest = out / "workflow.json"
+    layout = HandoffPlan.model_validate_json(manifest.read_bytes()).layout
+    wf = json.loads(manifest.read_text(encoding="utf-8"))
+    wf["execution"] = "live-provider"
+    wf["provider_cap_usd"] = "10"
+    wf["max_attempts"] = 1
+    manifest.write_text(json.dumps(wf), encoding="utf-8")
+    code = cpos_launch_host.run_host(
+        manifest, out, check=cpos_launch.checker(layout), refresh_library=None
+    )
+    assert code == 1
+    assert "host-session" in capsys.readouterr().err

@@ -17,7 +17,7 @@ from deploy_workflow.credit_os.source import (
     sha256,
     strict_loads,
 )
-from deploy_workflow.library_index import completion_records
+from deploy_workflow.library_index import REPORT_KIND, completion_records
 
 SHA_TEXT = re.compile(r"[0-9a-f]{64}")
 EXTENSION_WORDS = re.compile(r"((?:\.[A-Za-z]+)+)$")
@@ -316,40 +316,65 @@ def attempt_records(paths: list[Path], run_folder: str, issues: list[str]) -> li
     return [r for path in distinct.values() if (r := check_record(path, run_folder, issues))]
 
 
-RESPONSE_PATH = re.compile(r"requests/([^/]+)/([^/]+)/(\d+)\.response\.md")
+RESPONSE_PATH = re.compile(r"requests/([A-Z0-9-]+)/([0-9a-f]{64})/([1-9][0-9]*)\.response\.md")
+
+
+def _parse_response_path(path: object, module: str) -> tuple[int, str] | None:
+    if not isinstance(path, str):
+        return None
+    posix_path = PureWindowsPath(path).as_posix()
+    if posix_path.startswith("/") or ".." in PureWindowsPath(path).parts:
+        return None
+    found = RESPONSE_PATH.fullmatch(posix_path)
+    if not found or found[1] != module:
+        return None
+    return int(found[3]), found[2]
+
+
+def _is_host_workflow(run_dir: Path, run_folder: str, issues: list[str]) -> bool:
+    workflow = run_json(run_dir / "workflow.json", issues, f"{run_folder}: workflow.json")
+    return isinstance(workflow, dict) and workflow.get("execution") == "host-session"
 
 
 def completed_responses(
     run_dir: Path, run_folder: str, issues: list[str]
 ) -> dict[str, tuple[int, str]] | None:
-    """For a run whose one completion record is a host session's: each module's accepted write,
-    as (attempt, request folder name) from the path the record names, read with either path
-    separator (a record written on Windows holds backslashes). None for any other run, read as
-    before (other runs' records sit in folders the record does not always name). A record that
-    cannot be read gives None as well, with an issue: whether the run is a host session cannot be
-    known, so it is read as before (a documented fail-open, logged in the issues); only a run known
-    to be host-session is narrowed. A named module whose path does not parse is left out and named
-    in the issues."""
+    """For a host-session run: each module's accepted write as ``(attempt, request folder name)``
+    from its ``REPORT_KIND`` completion record, read with either path separator. Returns None for
+    any other run. When ``workflow.json`` or a ``REPORT_KIND`` record declares ``host-session``,
+    missing, unreadable, ambiguous or malformed completion records fail closed with ``{}`` and an
+    issue; when ``workflow.json`` is absent or non-host and the completion record cannot be read,
+    returns None with an issue (and ``run_script_checks`` refuses to fall back)."""
+    host_workflow = _is_host_workflow(run_dir, run_folder, issues)
     try:
         records = completion_records(run_dir)
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, RecursionError, MemoryError) as error:
         issues.append(f"{run_folder}: completion record could not be read ({describe(error)})")
+        return {} if host_workflow else None
+    reports = [record for _, record in records if record.get("kind") == REPORT_KIND]
+    host_report = any(r.get("execution") == "host-session" for r in reports)
+    if len(reports) != 1:
+        if host_workflow or host_report:
+            issues.append(
+                f"{run_folder}: host-session completion record is missing or ambiguous; "
+                "script checks are withheld"
+            )
+            return {}
         return None
-    if (
-        len(records) != 1
-        or records[0][1].get("execution") != "host-session"
-        or not isinstance(records[0][1].get("modules"), dict)
-    ):
+    report = reports[0]
+    if not host_workflow and report.get("execution") != "host-session":
         return None
-    named: dict[str, tuple[int, str]] = {}
-    for module, path in records[0][1]["modules"].items():
-        found = (
-            RESPONSE_PATH.fullmatch(PureWindowsPath(path).as_posix())
-            if isinstance(path, str)
-            else None
+    modules = report.get("modules")
+    if report.get("execution") != "host-session" or not isinstance(modules, dict):
+        issues.append(
+            f"{run_folder}: host-session completion record is malformed; script checks are withheld"
         )
-        if found and found[1] == module:
-            named[module] = (int(found[3]), found[2])
+        return {}
+    named: dict[str, tuple[int, str]] = {}
+    for module, path in modules.items():
+        parsed = _parse_response_path(path, module) if isinstance(module, str) else None
+        if parsed is not None:
+            named[module] = parsed
         else:
             issues.append(f"{run_folder}: the completion record's path for {module} does not parse")
     return named
@@ -366,7 +391,10 @@ def run_script_checks(
     run with none, give nothing. A host-session run reads only the records beside the response its
     completion record names for the module (a record in any other request folder is not read)."""
     found: list[dict[str, Any]] = []
+    issues_before = len(issues)
     completed = completed_responses(run_dir, run["folder"], issues)
+    if completed is None and len(issues) > issues_before:
+        return found
     for module, entry in run["modules"].items():
         delivered = {outputs[name]["sha256"] for name in entry["outputs"] if name in outputs}
         accepted: list[tuple[int, dict[str, Any]]] = []
