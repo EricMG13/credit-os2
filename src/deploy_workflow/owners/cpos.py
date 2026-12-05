@@ -42,6 +42,7 @@ from deploy_workflow import (
     method_scripts,
     method_scripts_completeness,
     platform_io,
+    rv_history_pin,
 )
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
@@ -89,6 +90,7 @@ from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 if TYPE_CHECKING:
@@ -140,6 +142,7 @@ class HandoffPlan(Contract):
     prior_runs: tuple[cpos_history.HistoryPin, ...] = Field(
         default=(), max_length=25, exclude_if=lambda v: not v
     )
+    rv_snapshot_pins: tuple[RvSnapshotPin, ...] = Field(default=(), exclude_if=lambda v: not v)
     overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
@@ -1100,6 +1103,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
     workflow_raw = manifest.read_bytes()
     request = HandoffPlan.model_validate_json(workflow_raw)
+    if request.rv_snapshot_pins:
+        rv_history_pin.verify_pinned_rv_snapshots(manifest.parent, request.rv_snapshot_pins)
     live = _live_binding(request, execute, directory, check)
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
