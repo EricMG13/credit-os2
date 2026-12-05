@@ -1,5 +1,6 @@
 """P10 Q-08: a deeply nested run JSON file is named in issues, not a crash (fail-open)."""
 
+import hashlib
 from pathlib import Path
 
 from deploy_workflow.credit_os import evidence
@@ -21,3 +22,13 @@ def test_run_calls_names_a_deeply_nested_line(tmp_path: Path) -> None:
     issues: list[str] = []
     assert evidence.run_calls(tmp_path, "f", issues) == []
     assert issues == ["f: live/calls.jsonl line 1 is not a call record"]
+
+
+def test_completed_responses_names_a_deeply_nested_completion_record(tmp_path: Path) -> None:
+    raw = DEEP.encode("utf-8")
+    digest = hashlib.sha256(raw).hexdigest()
+    (tmp_path / f"completed-{digest}.json").write_bytes(raw)
+    issues: list[str] = []
+    assert evidence.completed_responses(tmp_path, "f", issues) is None
+    assert len(issues) == 1
+    assert "completion record could not be read" in issues[0]

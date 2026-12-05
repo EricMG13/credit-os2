@@ -28,7 +28,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
@@ -74,6 +74,8 @@ from deploy_workflow.library_index import (
     completion_records,
     delivery_folder,
     displayed_execution,
+    json_object,
+    read_pinned,
     withheld_model,
 )
 from deploy_workflow.method_scripts_cp1b import period_columns_pinned
@@ -1173,15 +1175,22 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     )
     directory.mkdir(parents=True, exist_ok=True)
     with contextlib.nullcontext() if _locked else _single_writer(directory):
+        # A finished host folder is answered, and a replay or synthetic run refused, before
+        # anything is written: neither may put an identity.json back (host-mode-port, F7).
+        if (
+            request.execution != "live-provider"
+            and (delivered := _recorded_delivery(directory)) is not None
+        ):
+            if request.execution == "host-session":
+                return _host_delivered(directory, workflow_raw, delivered)
+            # A replay checks bytes by delivering them; a finished folder cannot take it.
+            raise ValueError(
+                "cpos_delivered: the folder already holds its delivery; replay into a new "
+                "folder to check the bytes"
+            )
         _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
         delivered = _recorded_delivery(directory)  # after the identity: same request, or refused
         if delivered is not None:
-            if request.execution != "live-provider":
-                # A replay checks bytes by delivering them; a finished folder cannot take it.
-                raise ValueError(
-                    "cpos_delivered: the folder already holds its delivery; replay into a new "
-                    "folder to check the bytes"
-                )
             print(
                 f"Delivered: {delivered.relative_to(directory)} (recorded by the earlier launch of "
                 "this run; no new call, the delivery is left as it is)",
@@ -1367,6 +1376,76 @@ def _recorded_delivery(directory: Path) -> Path | None:
             f"cpos_delivered: {error}; the folder is finished, start a new run"
         ) from error
     return directory / folder / "delivery.json"
+
+
+_HOST_MANIFEST_SHA = re.compile(r"^[0-9a-f]{64}$")
+_HOST_RESPONSE_PATH = re.compile(
+    r"^requests/([A-Z0-9-]+)/([0-9a-f]{64})/([1-9][0-9]*)\.response\.md$"
+)
+
+
+def _verify_host_completion(
+    directory: Path, record: Mapping[str, Any], delivery_manifest: Mapping[str, Any]
+) -> None:
+    handoffs = delivery_manifest.get("handoffs")
+    modules = record.get("modules")
+    module_execution = record.get("module_execution")
+    if (
+        not isinstance(handoffs, dict)
+        or not isinstance(modules, dict)
+        or not isinstance(module_execution, dict)
+        or set(modules) != set(handoffs)
+        or set(module_execution) != set(handoffs)
+    ):
+        raise ValueError("the completion record's modules do not match the delivery manifest")
+    for module, rec_path in modules.items():
+        spec = handoffs[module]
+        if (
+            not isinstance(module, str)
+            or not isinstance(rec_path, str)
+            or not isinstance(spec, dict)
+            or spec.get("path") != rec_path
+            or module_execution.get(module) not in ("host-session", "retained-response-replay")
+        ):
+            raise ValueError(f"the completion record's entry for {module} is invalid")
+        posix_path = PureWindowsPath(rec_path).as_posix()
+        if posix_path.startswith("/") or ".." in PureWindowsPath(rec_path).parts:
+            raise ValueError(f"the completion record's path for {module} escapes the run")
+        match = _HOST_RESPONSE_PATH.fullmatch(posix_path)
+        if not match or match[1] != module:
+            raise ValueError(f"the completion record's path for {module} is not a response path")
+        read_pinned(directory, posix_path, spec.get("sha256"))
+
+
+def _host_delivered(directory: Path, workflow_raw: bytes, delivered: Path) -> Path:
+    """The delivery of a finished host-session folder, returned only when it is still this run's:
+    the folder's one completion record is host-session, names the manifest read
+    (``workflow_sha256``), names a valid pinned delivery manifest, matches ``modules`` and
+    ``module_execution`` to that manifest's confined response paths, and rebuilds byte for byte from
+    the retained answers (``verify_delivery``). Otherwise ``cpos_delivered`` with the reason.
+    Writes nothing. A replay or synthetic run is never admitted to a finished folder
+    (`run_handoffs`)."""
+    [(_, record)] = completion_records(directory)  # `_recorded_delivery` found exactly one
+    try:
+        if record.get("workflow_sha256") != _sha(workflow_raw):
+            raise ValueError("the manifest is not the one the delivery was made from")
+        if record.get("execution") != "host-session":
+            raise ValueError("the completion record is not a host-session run")
+        manifest_sha = record.get("delivery_manifest_sha256")
+        if not isinstance(manifest_sha, str) or not _HOST_MANIFEST_SHA.fullmatch(manifest_sha):
+            raise ValueError("the completion record does not name a valid delivery manifest sha256")
+        manifest_name = f"delivery-{manifest_sha}.json"
+        delivery_manifest = json_object(
+            read_pinned(directory, manifest_name, manifest_sha), manifest_name
+        )
+        _verify_host_completion(directory, record, delivery_manifest)
+        verify_delivery(directory / manifest_name, delivered.parent)
+    except (ValueError, OSError, KeyError, RecursionError, MemoryError) as error:
+        raise ValueError(
+            f"cpos_delivered: {error}; the folder is finished, start a new run"
+        ) from error
+    _report_withheld_model(directory, delivered)
+    return delivered
 
 
 def _report_withheld_model(directory: Path, receipt: Path) -> None:
