@@ -1107,6 +1107,10 @@ COMMAND_WRAPPERS = frozenset(
         "eval",
         "command",
         "uvx",
+        "npx",
+        "bunx",
+        "pnpx",
+        "pipx",
     }
 )
 SAFE_UV_FLAGS = frozenset({"-q", "--quiet", "--no-progress", "--offline", "--frozen", "--locked"})
@@ -1141,25 +1145,18 @@ WRAPPER_PY_MODULES = frozenset(
         "ensurepip",
     }
 )
-NODE_FORBIDDEN_INLINE = frozenset({"-e", "--eval", "-p", "--print"})
-NODE_FORBIDDEN_LONG = frozenset(
+SAFE_NODE_FLAGS = frozenset({"--test", "--no-warnings"})
+SAFE_NODE_VALUE_OPTS = frozenset(
     {
-        "--eval",
-        "--print",
-        "--require",
-        "--import",
-        "--loader",
-        "--experimental-loader",
-        "--env-file",
-        "--env-file-if-exists",
-        "--experimental-config-file",
-        "--experimental-default-config-file",
-        "--input-type",
-        "--interactive",
-        "--check",
+        "--test-reporter",
+        "--test-reporter-destination",
+        "--test-concurrency",
+        "--disable-warning",
     }
 )
-NODE_FORBIDDEN_SHORT = frozenset("epric")
+SAFE_NPM_FLAGS = frozenset({"-s", "--silent", "--no-audit", "--no-fund", "--offline"})
+SAFE_NPM_SUBCOMMANDS = frozenset({"run", "run-script", "test"})
+NPM_FORBIDDEN_SHELL_OPTS = frozenset({"--script-shell", "--shell"})
 SCRIPT_INTERPRETERS = frozenset(
     {
         "perl",
@@ -1496,19 +1493,17 @@ def _inspect_python(command: list[str], start: int) -> tuple[bool, bool, list[st
     return False, False, _trailing_problems(command[j:])
 
 
-def _node_option_problem(word: str) -> tuple[bool, str | None]:
+def _node_opt_step(args: list[str], idx: int) -> tuple[int, bool, bool, str | None]:
+    word = args[idx]
     if word == "-":
-        return True, "node stdin '-' is not allowed"
-    if word.startswith("--"):
-        opt = word.split("=", 1)[0]
-        if opt in NODE_FORBIDDEN_LONG:
-            return opt in NODE_FORBIDDEN_INLINE, f"node option {word!r} is not allowed"
-        return False, None
-    if word.startswith("-") and len(word) > 1:
-        flags = word[1:].split("=", 1)[0]
-        if any(ch in NODE_FORBIDDEN_SHORT for ch in flags):
-            return any(ch in "ep" for ch in flags), f"node option {word!r} is not allowed"
-    return False, None
+        return idx + 1, False, True, "node stdin '-' is not allowed"
+    if word in SAFE_NODE_FLAGS or ("=" in word and word.split("=", 1)[0] in SAFE_NODE_VALUE_OPTS):
+        return idx + 1, word == "--test", False, None
+    if word in SAFE_NODE_VALUE_OPTS:
+        if idx + 1 < len(args) and not args[idx + 1].startswith("-"):
+            return idx + 2, False, False, None
+        return idx + 1, False, True, f"node option {word!r} requires a value"
+    return idx + 1, False, True, f"node option {word!r} is not allowed"
 
 
 def _inspect_node(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
@@ -1517,26 +1512,68 @@ def _inspect_node(command: list[str], start: int) -> tuple[bool, bool, list[str]
     is_inline = False
     has_test = False
     has_target = False
-    for i, word in enumerate(args):
+    idx = 0
+    while idx < len(args):
+        word = args[idx]
         if word == "--":
-            has_target = has_target or i + 1 < len(args)
+            has_target = has_target or idx + 1 < len(args)
             break
         if word == "inspect" and not has_target and not has_test:
             problems.append("node inspect is not allowed")
-        elif word == "--test":
-            has_test = True
-        elif not word.startswith("-"):
-            has_target = True
-            if not has_test:
-                break
-        else:
-            inline, problem = _node_option_problem(word)
+            idx += 1
+        elif word.startswith("-"):
+            idx, test_flag, inline, problem = _node_opt_step(args, idx)
+            has_test = has_test or test_flag
             is_inline = is_inline or inline
             if problem:
                 problems.append(problem)
+        else:
+            has_target = True
+            idx += 1
+            if not has_test:
+                break
     if not has_target and not has_test:
         problems.append("bare node command is not allowed")
     return False, is_inline, problems
+
+
+def _consume_npm_flags(command: list[str], start: int) -> tuple[int, list[str]]:
+    idx = start + 1
+    while idx < len(command):
+        word = command[idx]
+        if not word.startswith("-"):
+            break
+        if word == "--prefix":
+            if idx + 1 >= len(command) or command[idx + 1].startswith("-"):
+                return len(command), ["npm option '--prefix' requires a directory"]
+            idx += 2
+        elif word.startswith("--prefix=") or word in SAFE_NPM_FLAGS:
+            idx += 1
+        else:
+            return len(command), [f"npm option {word!r} is not allowed"]
+    return idx, []
+
+
+def _inspect_npm(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
+    idx, problems = _consume_npm_flags(command, start)
+    if problems:
+        return False, False, problems
+    if idx >= len(command):
+        return False, False, ["npm command is missing a subcommand"]
+    sub = command[idx]
+    if sub not in SAFE_NPM_SUBCOMMANDS:
+        return False, False, [f"npm subcommand {sub!r} is not allowed"]
+    idx += 1
+    if sub in ("run", "run-script"):
+        if idx >= len(command) or command[idx].startswith("-"):
+            return False, False, [f"npm {sub} is missing a script name"]
+        idx += 1
+    rest = command[idx:]
+    found = _trailing_problems(rest)
+    for word in rest:
+        if word.split("=", 1)[0] in NPM_FORBIDDEN_SHELL_OPTS:
+            found.append(f"npm option {word!r} is not allowed")
+    return False, False, found
 
 
 def _inspect_script_interpreter(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
@@ -1581,6 +1618,8 @@ def _inspect_executable(command: list[str], idx: int) -> tuple[bool, bool, list[
         result = _inspect_python(command, idx)
     elif _is_node_exe(exe):
         result = _inspect_node(command, idx)
+    elif name == "npm":
+        result = _inspect_npm(command, idx)
     elif name in SCRIPT_INTERPRETERS:
         result = _inspect_script_interpreter(command, idx)
     else:
@@ -1844,6 +1883,8 @@ class Evidence:
             return
         info = _inspect_command(cmd)
         self.problems.extend(f"{path.name}: {p}" for p in info.problems)
+        if row.get("xpass_plugin") and not info.is_pytest:
+            self.problems.append(f"{path.name}: xpass_plugin claimed by non-pytest command")
         if info.is_inline and (row["results"] or row.get("xpass_plugin")):
             self.problems.append(f"{path.name}: inline code cannot supply test results")
 

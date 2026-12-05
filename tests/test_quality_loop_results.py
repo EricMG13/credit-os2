@@ -90,9 +90,11 @@ def evidence(repo: Fixture, name: str, text: str, **manifest: Any) -> None:
     if manifest.get("manifest", True) is None:
         return
     head = git(repo.root, "rev-parse", "HEAD")
+    is_pytest_file = name.endswith(".xml") and not name.startswith(("vitest", "web-scripts"))
+    default_cmd = ["pytest"] if is_pytest_file else ["node", "web/scripts/ql-journey-j1.mjs"]
     row: dict[str, Any] = {"iteration": 1, "root": str(repo.root), "head": head}
-    row |= {"head_after": head, "clean": True, "clean_after": True, "command": ["x"]}
-    row |= {"exit_code": 0, "xpass_plugin": True, "shard": [0, 1]}
+    row |= {"head_after": head, "clean": True, "clean_after": True, "command": default_cmd}
+    row |= {"exit_code": 0, "xpass_plugin": is_pytest_file, "shard": [0, 1]}
     row |= {"started": "2026-12-04T10:00:00+00:00", "ended": "2026-12-04T10:01:00+00:00"}
     row["results"] = {name: hashlib.sha256(text.encode()).hexdigest()}
     row.update(manifest)
@@ -1476,3 +1478,86 @@ def test_run_help_n1_uses_no_shell_and_all_examples_pass_inspector() -> None:
         info = ql._inspect_command(cmd)
         assert info.problems == [], f"{cmd}: {info.problems}"
         assert info.is_pytest is expected_pytest
+
+
+# --- round-4 causal regression tests (node/npm allowlists, wrappers, xpass_plugin) -----------
+
+
+@pytest.mark.parametrize(
+    ("command", "needle"),
+    [
+        (("node", "-C", "development", "-e", "console.log(1)"), "node option '-C' is not allowed"),
+        (
+            ("node", "--title", "foo", "--env-file=.env", "-e", "console.log(1)"),
+            "node option '--title' is not allowed",
+        ),
+        (
+            ("node", "--test-name-pattern=only_this", "--test", "web/scripts/a.test.mjs"),
+            "node option '--test-name-pattern=only_this' is not allowed",
+        ),
+        (
+            ("node", "--test", "web/scripts/a.test.mjs", "--test-only"),
+            "node option '--test-only' is not allowed",
+        ),
+        (
+            ("node", "--test-reporter", "--eval", "web/scripts/a.test.mjs"),
+            "node option '--test-reporter' requires a value",
+        ),
+        (("npm", "exec", "--", "node", "-e", "console.log(1)"), "npm subcommand 'exec'"),
+        (("npm", "x", "--", "node", "-e", "console.log(1)"), "npm subcommand 'x'"),
+        (("npm", "start"), "npm subcommand 'start'"),
+        (("npm", "--script-shell=/bin/sh", "run", "lint"), "npm option '--script-shell=/bin/sh'"),
+        (("npm", "run", "lint", "--script-shell=/bin/sh"), "npm option '--script-shell=/bin/sh'"),
+        (("npm", "run", "lint", "--shell=/bin/sh"), "npm option '--shell=/bin/sh'"),
+        (("npm", "run"), "npm run is missing a script name"),
+        (("npx", "node", "-e", "console.log(1)"), "command wrapper 'npx' is not allowed"),
+        (("bunx", "node", "-e", "console.log(1)"), "command wrapper 'bunx' is not allowed"),
+        (("pnpx", "node", "-e", "console.log(1)"), "command wrapper 'pnpx' is not allowed"),
+        (("pipx", "run", "pytest"), "command wrapper 'pipx' is not allowed"),
+    ],
+)
+def test_run_refuses_round4_node_npm_and_wrapper_bypasses(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], command: tuple[str, ...], needle: str
+) -> None:
+    assert run(repo, *command) == 1
+    assert needle in capsys.readouterr().out
+    assert not folder(repo).exists()
+
+
+def test_node_disallowed_options_mark_inline_and_safe_node_options_pass() -> None:
+    bad = ql._inspect_command(["node", "-C", "development", "-e", "console.log(1)"])
+    assert bad.is_inline is True
+    assert bad.problems
+    safe = ql._inspect_command(
+        [
+            "node",
+            "--test",
+            "--test-reporter",
+            "junit",
+            "--test-reporter-destination",
+            "ev/web-scripts.xml",
+            "--test-concurrency",
+            "2",
+            "--no-warnings",
+            "--disable-warning",
+            "DEP0001",
+            "web/scripts/*.test.mjs",
+        ]
+    )
+    assert safe.is_inline is False
+    assert safe.problems == []
+
+
+def test_manifest_claiming_xpass_plugin_for_non_pytest_fails_closed(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases_are(repo, REF)
+    evidence(
+        repo, "pytest.xml", pytest_xml(("test_ok", "pass")), command=["true"], xpass_plugin=True
+    )
+    assert results(repo) == 1
+    assert (
+        "manifest-pytest.json: xpass_plugin claimed by non-pytest command"
+        in capsys.readouterr().out
+    )
+    assert not (repo.root / AUDIT / "results/1.jsonl").exists()
