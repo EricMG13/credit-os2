@@ -895,6 +895,8 @@ def reading(layout: Layout, sid: str) -> dict[str, Any]:
         return {"documents": [], "ignored": [], "error": _without_path(str(refusal), root)}
     return {
         "documents": list(got.documents),
+        # The sources (as in ``documents``) from which the launcher's extraction read no text.
+        "unread": list(got.unread),
         "ignored": list(got.ignored),
         "error": "",
         "sector_rv": _rv_readiness(got.sector_rv),
