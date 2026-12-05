@@ -931,17 +931,31 @@ export function NodeList({
           </li>
         ))}
       </ul>
-      {gaps.length > 0 && (
-        <ul aria-label={`${label}: rows not drawn`} className="flex flex-col gap-1.5">
-          {gaps.map((gap) => (
-            <li key={gap.line} className="flex items-start justify-between gap-2">
-              <span className="text-caption wrap-anywhere text-gap-text">{`Row not drawn: ${gap.reason}`}</span>
-              {href && <Trace href={href(gap.line)} name={`${label}, row not drawn`} />}
-            </li>
-          ))}
-        </ul>
-      )}
+      <RowsNotDrawn label={label} gaps={gaps} href={href} />
     </div>
+  );
+}
+
+/** A map's rows that are not drawn as edges, each with its reason and its trace; none, nothing. */
+export function RowsNotDrawn({
+  label,
+  gaps,
+  href,
+}: {
+  label: string;
+  gaps: readonly MapGap[];
+  href?: (line: number) => string;
+}) {
+  if (!gaps.length) return null;
+  return (
+    <ul aria-label={`${label}: rows not drawn`} className="flex flex-col gap-1.5">
+      {gaps.map((gap) => (
+        <li key={gap.line} className="flex items-start justify-between gap-2">
+          <span className="text-caption wrap-anywhere text-gap-text">{`Row not drawn: ${gap.reason}`}</span>
+          {href && <Trace href={href(gap.line)} name={`${label}, row not drawn`} />}
+        </li>
+      ))}
+    </ul>
   );
 }
 

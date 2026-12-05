@@ -1,7 +1,16 @@
+import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Missing } from "@/components/gap/Missing";
-import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import {
@@ -24,11 +33,24 @@ import {
 } from "../visuals/EventLane";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
-import { type CalendarRow, type EventLocation, type FoldedEvent, foldRows } from "./calendarRows";
+import {
+  type CalendarRow,
+  type EventLocation,
+  type FoldedEvent,
+  foldRows,
+  recordedBy,
+  recordingModules,
+} from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
-type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
+type CalendarGap = EventLocation & {
+  title: string;
+  reason: string;
+  unplaced?: UnplacedEvent[];
+  /** The events are held back because of the analysis’s state, not because a row was unreadable. */
+  withheld?: boolean;
+};
 
 const UNPLACED_REASON = "The recorded event name, status, date or precision could not be plotted.";
 const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
@@ -108,7 +130,9 @@ function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: st
   const rows: CalendarRow[] = events.flatMap(({ index, from, to }) => {
     const at = readable[index] ?? -1;
     const row = block.rows[at];
-    return row ? [{ owner, href: href(at), cells: eventDisplay(row.cells), from, to }] : [];
+    if (!row) return [];
+    const written = { status: row.cells[4] ?? "", source: row.cells[5] ?? "" };
+    return [{ owner, href: href(at), cells: eventDisplay(row.cells), written, from, to }];
   });
   const unplaced: UnplacedEvent[] = block.rows.flatMap(({ cells }, index) => {
     if (placed.has(index)) return [];
@@ -140,7 +164,13 @@ function tableProblem(block: Table, blocks: Block[], readable: ReturnType<typeof
 
 export function buildCalendar(entries: OutputEntry[], folder: string, pathway?: string | null) {
   const calendars = entries.map((entry) => entryCalendar(entry, folder, pathway));
-  const rows = calendars.flatMap(({ rows }) => rows);
+  const read = (text: string) => readerText(text, pathway);
+  const rows = calendars
+    .flatMap(({ rows }) => rows)
+    .map((row) => ({
+      ...row,
+      written: { status: read(row.written.status), source: read(row.written.source) },
+    }));
   const gaps = calendars.flatMap(({ gaps }) => gaps);
   rows.sort((a, b) => a.from - b.from || a.to - b.to);
   return { rows, gaps, folder };
@@ -154,25 +184,24 @@ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | nu
   const owner = [moduleName(output.module, pathway), output.state?.declared]
     .filter(Boolean)
     .join(" · ");
-  const assessable = output.state?.established !== false && !blocked(entry);
+  const withheld = withheldReason(entry);
   const tables = publishedTables(sections);
   const blocks = sections.flatMap((section) => section.blocks);
   const seen = new Set<number>();
   for (const descriptor of output.events) {
-    addCalendarEvent(
-      descriptor,
-      entry,
-      folder,
-      owner,
-      assessable,
-      tables,
-      blocks,
-      seen,
-      rows,
-      gaps,
-    );
+    addCalendarEvent(descriptor, entry, folder, owner, withheld, tables, blocks, seen, rows, gaps);
   }
   return { rows, gaps };
+}
+
+/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
+function withheldReason(entry: OutputEntry) {
+  const cause = blocked(entry)
+    ? "this analysis is not assessable"
+    : entry.output.state?.established === false
+      ? "the state of this analysis is not established"
+      : "";
+  return cause && `These dated events are withheld because ${cause}.`;
 }
 
 function addCalendarEvent(
@@ -180,7 +209,7 @@ function addCalendarEvent(
   entry: OutputEntry,
   folder: string,
   owner: string,
-  assessable: boolean,
+  withheld: string,
   tables: ReturnType<typeof publishedTables>,
   blocks: Block[],
   seen: Set<number>,
@@ -196,11 +225,11 @@ function addCalendarEvent(
   if (!gap && !block.rows.length) return;
   seen.add(block.line);
   const href = evidencePath(folder, entry, block.line);
-  if (gap) {
-    gaps.push({ owner, href, title, reason: gap });
+  // A stated gap is the module's own reason; withheld events are stated too, never left out.
+  if (gap || withheld) {
+    gaps.push({ owner, href, title, reason: gap || withheld, ...(gap ? {} : { withheld: true }) });
     return;
   }
-  if (!assessable) return;
   addPlacedEvents(block, entry, folder, owner, href, title, tables, blocks, rows, gaps);
 }
 
@@ -277,6 +306,91 @@ function EventSource({ href, name }: { href: string; name: string }) {
   );
 }
 
+/** The written date, status and source of each recording module's row, in that order. */
+function writtenFields({ cells, written }: CalendarRow) {
+  return [cells[0] ? eventDateLabel(cells[0]) : "", written.status, written.source];
+}
+
+/**
+ * One trace control for a folded event. No single module's row heads it: the drawer says how many
+ * modules recorded the event, shows what they all wrote once, and gives each module a link to its
+ * own Evidence row with only what that module wrote differently.
+ */
+function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
+  const [isOpen, setOpen] = useState(false);
+  const modules = recordingModules(rows);
+  const fields = rows.map(writtenFields);
+  const shared = (at: number) => {
+    const first = fields[0]?.[at] ?? "";
+    return first !== "" && fields.every((field) => field[at] === first);
+  };
+  const close = () => {
+    setOpen(false);
+  };
+  return (
+    <>
+      <TraceButton
+        label={`Show sources for ${name}`}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      <SlideoutMenu
+        isOpen={isOpen}
+        onOpenChange={setOpen}
+        isDismissable
+        aria-label={`Sources for ${name}`}
+      >
+        <SlideoutMenu.Header onClose={close}>
+          <p className="pr-10 text-caption text-text-tertiary">
+            {recordedBy(modules.map(({ owner }) => owner))}
+          </p>
+          <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
+        </SlideoutMenu.Header>
+        <SlideoutMenu.Content>
+          <p className="flex flex-wrap gap-x-2 text-small text-text-secondary">
+            {(fields[0] ?? []).flatMap((value, at) =>
+              shared(at)
+                ? [
+                    <span key={at} className="whitespace-nowrap">
+                      {value}
+                    </span>,
+                  ]
+                : [],
+            )}
+          </p>
+          <ul className="grid gap-3">
+            {modules.map(({ owner, rows: own }) => (
+              <li key={owner} className="flex flex-col gap-1 border-t border-border-hairline pt-3">
+                {own.map((row, k) => (
+                  <Fragment key={row.href}>
+                    <a
+                      href={row.href}
+                      onClick={close}
+                      className="text-small font-medium text-pastel-blue-ink underline"
+                    >
+                      {own.length > 1
+                        ? `Recorded by ${owner} (${String(k + 1)} of ${String(own.length)})`
+                        : `Recorded by ${owner}`}
+                    </a>
+                    {writtenFields(row).map((value, at) =>
+                      shared(at) || fields.every((field) => field[at] === "") ? null : (
+                        <span key={at} className="text-small text-text-secondary">
+                          {value || <Missing />}
+                        </span>
+                      ),
+                    )}
+                  </Fragment>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </SlideoutMenu.Content>
+      </SlideoutMenu>
+    </>
+  );
+}
+
 const TABLE_HEAD = ["Event", "Date", "Status", "Credit relevance", "Module", "Evidence trace"];
 const CAPTION =
   "Events keep their recorded status (Historical or Scheduled) regardless of the run’s as-of date. Dates can be precise to the day, month, quarter or year.";
@@ -324,7 +438,7 @@ function RecordedBy({ owners }: { owners: string[] }) {
   if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
   return (
     <span className="min-w-0">
-      {`Recorded by ${String(owners.length)} modules`}
+      <span title={owners.join(", ")}>{recordedBy(owners)}</span>
       <span className="sr-only">{`: ${owners.join(", ")}`}</span>
     </span>
   );
@@ -386,12 +500,19 @@ function EventsTable({
                 {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
               </td>
               <td data-label="Module" className={CELL}>
-                <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
+                <RecordedBy owners={recordingModules(rows).map(({ owner }) => owner)} />
               </td>
               <td data-label="Evidence trace" className={CELL}>
-                {rows.map(({ href, owner }) => (
-                  <EventSource key={href} href={href} name={`${eventName(cells)} · ${owner}`} />
-                ))}
+                {rows.length > 1 ? (
+                  <FoldedSources rows={rows} name={eventName(cells)} />
+                ) : (
+                  rows[0] && (
+                    <EventSource
+                      href={rows[0].href}
+                      name={`${eventName(cells)} · ${rows[0].owner}`}
+                    />
+                  )
+                )}
               </td>
             </tr>
           );

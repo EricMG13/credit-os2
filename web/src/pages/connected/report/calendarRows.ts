@@ -1,5 +1,11 @@
 export type EventLocation = { owner: string; href: string };
-export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
+/** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
+export type CalendarRow = EventLocation & {
+  cells: string[];
+  written: { status: string; source: string };
+  from: number;
+  to: number;
+};
 
 /** What the Calendar draws for a name that only cites a register; it says nothing about the event. */
 const PLACEHOLDER_NAME = "See Evidence";
@@ -29,4 +35,20 @@ export function foldRows<R extends CalendarRow & { timingWithinRecordedPeriod?: 
     else found.set(key, { key, rows: [row] });
   }
   return [...found.values()];
+}
+
+/**
+ * The modules that recorded a folded event, in the order first recorded, each with its own rows.
+ * A module is its owner name: one module writing the event in two tables is one module. Every
+ * module count and "Recorded by" line reads this.
+ */
+export function recordingModules<R extends CalendarRow>(rows: readonly R[]) {
+  const found = new Map<string, R[]>();
+  for (const row of rows) found.set(row.owner, [...(found.get(row.owner) ?? []), row]);
+  return [...found].map(([owner, own]) => ({ owner, rows: own }));
+}
+
+/** "Recorded by N modules", or the one module's name: the table cell and the drawer header. */
+export function recordedBy(owners: readonly string[]) {
+  return owners.length > 1 ? `Recorded by ${String(owners.length)} modules` : (owners[0] ?? "");
 }

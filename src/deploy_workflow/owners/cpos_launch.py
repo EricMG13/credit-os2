@@ -566,6 +566,23 @@ def _has_readable_text(pages: Sequence[str]) -> bool:
     return any(ch.isprintable() and not ch.isspace() for page in pages for ch in page)
 
 
+def _folder_entries(folder: Path) -> list[Path]:
+    """Everything under ``folder`` in name order. Refuses, naming each, any entry whose resolved
+    path leaves the resolved ``folder``, whether or not the launcher would read it."""
+    root = Path(os.path.realpath(folder))
+    entries = sorted(folder.rglob("*"))
+    if outside := [
+        path.relative_to(folder).as_posix()
+        for path in entries
+        if not Path(os.path.realpath(path)).is_relative_to(root)
+    ]:
+        raise LaunchRefused(
+            f"--sources: {', '.join(outside)}: a link leads outside the sources folder; remove "
+            "the link, or put a copy of what it points to in the folder"
+        )
+    return entries
+
+
 def _issuer_files(
     folder: Path, context: Path, directory: Path, *, cover_only: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
@@ -580,7 +597,7 @@ def _issuer_files(
     ignored: list[str] = []
     origins: dict[str, str] = {}
     covers: dict[str, Cover] = {}
-    for path in sorted(folder.rglob("*")):
+    for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
@@ -3118,6 +3135,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+        if not 1 <= args.max_turns <= 64:
+            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
         _check_cli_route(args.config, args.live, args.ruling)
         adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)

@@ -97,7 +97,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   })),
   {
     id: "report-history",
-    label: "Runs",
+    label: "Run history",
     href: "#history",
     group: "Destinations" as const,
     keywords: "history earlier runs",
@@ -730,18 +730,29 @@ type Loaded =
   | { failure: "unreachable" | "failed" }
   | { failure: "unpublished"; run: ConnectedRun | null };
 
+const isNotFound = (failure: unknown) => failure instanceof RequestError && failure.status === 404;
+
+/** A read that failed for a reason other than the service's 404. */
+const readFailure = (failure: unknown): Loaded => ({
+  failure: failure instanceof TypeError ? "unreachable" : "failed",
+});
+
+/** The run record of an address with no report. Only the service's 404 says there is none. */
+async function loadUnpublished(signal: AbortSignal, id: string): Promise<Loaded> {
+  try {
+    return { failure: "unpublished", run: await getRun(id, signal) };
+  } catch (failure) {
+    if (signal.aborted) throw failure;
+    return isNotFound(failure) ? { failure: "unpublished", run: null } : readFailure(failure);
+  }
+}
+
 async function loadReport(signal: AbortSignal, id: string): Promise<Loaded> {
   try {
     return { snapshot: await getSnapshot(signal, id) };
   } catch (failure) {
     if (signal.aborted) throw failure;
-    if (failure instanceof TypeError) return { failure: "unreachable" };
-    if (!(failure instanceof RequestError) || failure.status !== 404) return { failure: "failed" };
-    const run = await getRun(id, signal).catch((reason: unknown) => {
-      if (signal.aborted) throw reason;
-      return null;
-    });
-    return { failure: "unpublished", run };
+    return isNotFound(failure) ? loadUnpublished(signal, id) : readFailure(failure);
   }
 }
 

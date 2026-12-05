@@ -645,6 +645,15 @@ def run_execution_mode(completion: Mapping[str, Any]) -> str | None:
     return execution if isinstance(execution, str) and execution in _EXECUTION_MODES else None
 
 
+def withheld_forecast(completion: Mapping[str, Any]) -> dict[str, str]:
+    """``forecastWithheld``: why the run withheld a forward model it set out to publish, in its
+    completion record's words; no key when the record states no withholding."""
+    reason = completion.get("forecast_failure")
+    if completion.get("cp_forecast_published") is False and isinstance(reason, str) and reason:
+        return {"forecastWithheld": reason}
+    return {}
+
+
 def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     """The folder's workflow.json bytes, its object and its run object, or ``Refused``."""
     raw = read_inside(folder, "workflow.json")
@@ -744,18 +753,22 @@ def _run_dir(runs_root: Path, run_id: str) -> Path | None:
     return None if _has_live_symlink(candidate) else candidate
 
 
-def _resumed_from(folder: Path) -> str:
+def _resumed_from(folder: Path, *, recorded: bool = False) -> str:
     """The run this one was resumed from, "" when it was not.
 
     The only record of the link is the inbox's ``<engine>/state/<id>.json`` (no file in the run
     folder names its parent). It is read here, not through ``inbox.runs``, which sits above this
     module. A folder outside an engine ``runs`` folder, or one with no state record (a command-line
-    run), is not resumed. A record that is not this run's or names an odd parent raises ``Refused``.
+    run), is not resumed, unless ``recorded``: an ancestor with no record cannot be the chain's root
+    unseen, so that raises ``Refused`` too (E-DL-08c). A record that is not this run's or names an
+    odd parent raises ``Refused``.
     """
     if folder.parent.name != "runs":
         return ""
     state, name = folder.parent.resolve().parent / "state", f"{folder.name}.json"
     if not os.path.lexists(state / name):
+        if recorded:
+            raise Refused("an ancestor run has no inbox record")
         return ""
     record = json_object(read_inside(state, name), name)
     parent = record.get("resumed_from", "")
@@ -821,7 +834,7 @@ def _ancestor_modes(folder: Path, run: object, modes: set[str]) -> set[str] | No
             _LOG.warning("run %s: resume chain not followed", folder.name)
             return None
         seen.add(current)
-        parent = _resumed_from(directory)
+        parent = _resumed_from(directory, recorded=True)
         if (
             _has_calls_file(directory)
             or not parent
@@ -861,25 +874,37 @@ def chain_execution(folder: Path, direct: str | None, run: object) -> str | None
     return next(iter(modes)) if modes else direct
 
 
+_UNPROVEN = "not-recorded"  # Not a run kind: the words table has none, so readers say so.
+
+
 def displayed_execution(
-    folder: Path, workflow: Mapping[str, Any], execution: Mapping[str, Any]
+    folder: Path,
+    workflow: Mapping[str, Any],
+    execution: Mapping[str, Any],
+    *,
+    unproven_on_refusal: bool = False,
 ) -> dict[str, Any]:
     """The modules' execution as readers describe it. A run whose call log, or whose resume
     chain's call logs, show adapter calls only made no provider call: each module the files record
     as ``live-provider`` reads ``synthetic``, the one rule the app, the Library and the workbook
     share (`synthetic_run`, `chain_execution`). Nothing recorded is rewritten. A log or chain that
-    is missing, unreadable, mixed or inconsistent leaves the record as it is and is logged, never
-    guessed at."""
+    is unreadable, mixed or inconsistent is logged, never guessed at, and leaves the record as it
+    is, unless ``unproven_on_refusal``: the Library and the workbook then read each
+    ``live-provider`` module as a value their words table does not name, so they print "Not
+    recorded" (E-DL-08d). A missing log is not a refusal."""
     run = workflow.get("run")
     if not isinstance(run, dict):
         return dict(execution)
+    kept = dict(execution)
+    if unproven_on_refusal:
+        kept = {m: _UNPROVEN if how == "live-provider" else how for m, how in execution.items()}
     direct = _log_execution(folder, run, workflow.get("instructions"))
     if direct is None:
-        return dict(execution)
+        return kept
     shown = chain_execution(folder, direct, run)
     if shown is None:
         _LOG.warning("run %s: recorded execution kept", folder.name)
-        return dict(execution)
+        return kept
     return {
         module: "synthetic" if shown == "synthetic" and how == "live-provider" else how
         for module, how in execution.items()
@@ -924,7 +949,7 @@ def admit_run(
             folder,
             page_dir,
             delivered,
-            displayed_execution(folder, workflow, execution),
+            displayed_execution(folder, workflow, execution, unproven_on_refusal=True),
             identity["pathway"],
         ),
         "scope": text_or_none(completion.get("scope")) or "",
@@ -945,6 +970,7 @@ def admit_run(
         "execution": execution_record(folder),
         "method_changes": method_changes,
         "changes": changes_record(delivered, completion),
+        **withheld_forecast(completion),
     }
     if deliveries is not None:  # Only a run that is listed is kept.
         deliveries[folder.name] = {

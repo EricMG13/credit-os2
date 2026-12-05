@@ -177,7 +177,7 @@ describe("K4-3: the strip", () => {
     vi.setSystemTime(new Date("2026-12-01T15:00:00Z"));
   });
   it("holds the saved screens, the save form, the RV book's read line, the period group, the search, the filters and the O-32 button", async () => {
-    await page();
+    await page(reply(), []);
     const strip = card(STRIP);
     const screens = strip.getByRole("group", { name: "Saved screens" });
     expect(screens).toHaveTextContent("No saved screens");
@@ -338,7 +338,7 @@ describe("K4-8: a saved screen changes neither the layout nor the depth (brief)"
 
 describe("K4-9: saving writes the view the service still requires (S6-Q19)", () => {
   it("posts view grid, the group and the eleven default columns (plan §3.5, re-keyed at C6)", async () => {
-    const { posts } = await page();
+    const { posts } = await page(reply(), []);
     fireEvent.change(screen.getByRole("textbox", { name: "Name for this screen" }), {
       target: { value: "Mine" },
     });

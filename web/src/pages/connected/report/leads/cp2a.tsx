@@ -6,7 +6,7 @@ import type { OutputEntry } from "../../publishedReport";
 import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
-import { edgeTable, LeadFigure, LeadGap, Trace, WrittenSections } from "./parts";
+import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
 import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
@@ -14,6 +14,7 @@ import type { LeadProps, ModuleSlot } from "./types";
 const LADDER = "EBITDA break points";
 const SCENARIOS = "Downside scenarios";
 const FLOW = "Stress flow";
+const LANE = "Stress paths";
 
 /** Find the handoff address even when the page could not bind the old register's shape. */
 function registerLine(entry: OutputEntry, id: string) {
@@ -93,18 +94,15 @@ function StressFlow({
       title={FLOW}
       trace={<Trace href={href(map.line)} name={FLOW} />}
       figure={
-        <div className="grid min-w-0 gap-3">
-          <section className="rounded-ds-md border border-info-edge bg-info-fill p-3">
-            <h4 className="text-small font-medium text-pastel-blue-ink">Supports credit</h4>
-            <p className="text-caption text-text-small-strong">
-              No supporting paths in this stress map.
-            </p>
-          </section>
-          <section className="grid min-w-0 gap-2 rounded-ds-md border border-error-edge p-3">
-            <h4 className="text-small font-medium text-worse-mark">Pressures credit</h4>
-            {graph}
-          </section>
-        </div>
+        // One neutral lane: no column or edge word of a stress map states a side (D202).
+        <section
+          aria-label={LANE}
+          className="grid min-w-0 gap-2 rounded-ds-md border border-border-hairline p-3"
+        >
+          <h4 className="text-small font-medium text-text-primary">{LANE}</h4>
+          {graph}
+          <RowsNotDrawn label={FLOW} gaps={map.gaps} href={href} />
+        </section>
       }
       table={edgeTable(map.edges, href)}
     />

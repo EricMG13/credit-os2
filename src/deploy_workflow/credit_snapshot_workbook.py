@@ -379,8 +379,9 @@ class _Page:
             self.rounded.append((first, (spec.block, spec.row)))
         elif isinstance(value, int | float):
             self.numbers.setdefault((spec.block, spec.row), []).append(first)
-        drawn = "" if rounded else spec.text  # a number is drawn on one line, whatever its text
-        self._height(row, "" if spec.kind == FORMULA else drawn, span)
+        # A number is drawn on one line, whatever its text; a formula's height is _height_text's.
+        drawn = "" if rounded and spec.kind != FORMULA else self._height_text(spec)
+        self._height(row, drawn, span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -391,6 +392,21 @@ class _Page:
                 self._comment(first, item.basis)
         self.book.add_source(self.layout.sheet, first.coordinate, spec)
         return str(first.coordinate)
+
+    def _height_text(self, spec: _Put) -> str:
+        """The text a cell's row must be tall enough for. A formula has none of its own, except
+        the Recommendation block's weight when the Matrix cell it shows is words (a partial sum):
+        clipped to the first line it would read as the figure alone."""
+        if spec.kind != FORMULA:
+            return spec.text
+        if (spec.block, spec.column) != (fx.RECOMMENDATION, "Weight (%)") or spec.item is None:
+            return ""
+        shown = next(
+            c
+            for c in self.book.plan.found[MATRIX, "Issuer weight"].cells
+            if (c.row, c.column) == (spec.item.row, spec.column)
+        )
+        return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources
@@ -643,6 +659,13 @@ def _block_of(part: _Part) -> str:
     return next(c.block for _, cells in part.table.rows for c in cells if c is not None)
 
 
+def _with_row_unit(page: _Page, spec: _Put) -> _Put:
+    """An EBITDA measures row name with its unit; every other row name as it is."""
+    if spec.block != fx.MEASURES:
+        return spec
+    return replace(spec, text=page.book.measure_captions.get(spec.row, spec.text))
+
+
 def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
     if spans is None:
         spans = _spans(_part_weights(part), frame.width)
@@ -660,7 +683,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 else fx.RULE_CAPTIONS.get((block, label), label)
             )
             spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
-            page.put(row, col, spans[0], spec)
+            page.put(row, col, spans[0], _with_row_unit(page, spec))
             col, offset = col + spans[0], 1
         for i, span in zip(part.indexes, spans[offset:], strict=True):
             cell = cells[i]
@@ -830,6 +853,22 @@ def _rubric(sheet: str) -> snap.Block:
             for name, text in zip(names[2:], parts[2:], strict=True)
         ]
     return snap.Block(sheet, RUBRIC, tuple(cells))
+
+
+def _measure_captions(snapshot: snap.Snapshot) -> dict[str, str]:
+    """The EBITDA measures row captions that carry a unit, `<row> (<unit>)`: the Unit cell of the
+    row's own T4.4 line, as Financials holds it. A line that writes none keeps its plain name."""
+    cells = {b.name: b.cells for b in snapshot.blocks if b.sheet == SNAPSHOT}
+    units = {
+        (c.section, c.line): c.text
+        for c in cells.get(FINANCIALS, ())
+        if c.column == "Unit" and c.kind != snap.GAP
+    }
+    return {
+        c.row: f"{c.row} ({units[c.section, c.line]})"
+        for c in cells.get(fx.MEASURES, ())
+        if (c.section, c.line) in units
+    }
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
@@ -1118,9 +1157,13 @@ def _model_source_financials(snapshot: snap.Snapshot) -> list[snap.SnapshotCell]
         if existing is None or existing.text == cell.text:
             unique.setdefault(identity, cell)
             continue
-        unique[(f"{cell.row} ({cell.text})", cell.column)] = replace(
-            cell, row=f"{cell.row} ({cell.text})"
-        )
+        renamed = f"{cell.row} ({cell.text})"
+        unique[(renamed, cell.column)] = replace(cell, row=renamed)
+        # the row set apart keeps the unit and currency its own source row writes
+        source = (cell.row, cell.section, cell.line)
+        for own in cells:
+            if own.column in fx.TAIL_COLUMNS and (own.row, own.section, own.line) == source:
+                unique.setdefault((renamed, own.column), replace(own, row=renamed))
     return list(unique.values())
 
 
@@ -2966,6 +3009,7 @@ def _bands(
 class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
+        self.measure_captions = _measure_captions(snapshot)
         self.sources: list[tuple[str, str, _Put]] = []
         self.bases: list[snap.SnapshotCell] = []
         self.writtens: list[snap.SnapshotCell] = []

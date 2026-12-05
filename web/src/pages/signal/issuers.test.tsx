@@ -280,7 +280,7 @@ describe("the market post", () => {
   it("is under All only: no other tab shows it", () => {
     show("/signal/issuers/feed/latest");
     expect(headlines()[0]).toBe(MARKET);
-    for (const name of ["Regulators", "News", "Ratings", "Research", "Filings"]) {
+    for (const name of ["Regulatory cases", "News", "Rating actions", "Research", "Filings"]) {
       fireEvent.click(tab(name));
       expect(page().queryByRole("heading", { level: 2, name: MARKET })).toBeNull();
     }
@@ -390,6 +390,12 @@ describe("the market post", () => {
     expect(
       within(table()).getByText("An observation dated 26 Nov, after today (UTC), was left out"),
     ).toBeInTheDocument();
+  });
+
+  it("ends at the date footnote where the post owes no attribution notice", () => {
+    show("/signal/issuers/feed/latest");
+    const footnote = card(MARKET).getByText(/^The date under a value is that series' own/);
+    expect(footnote.nextElementSibling).toBeNull();
   });
 
   it("shows a dash, named, where a change has no earlier observation", () => {
