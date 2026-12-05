@@ -175,7 +175,9 @@ def _text(value: object) -> str:
 
 
 def issuer_identities(
-    publication: dict[str, Any] | None, signal_root: Path | None
+    publication: Mapping[str, Any] | None,
+    signal_root: Path | None,
+    pinned: Sequence[MarketIssuer] = (),
 ) -> tuple[MarketIssuer, ...]:
     """Use the Library identities plus the explicit Admin links only (R17-15); no automatic
     link is made, and where both name an identifier the Library identifier wins."""
@@ -206,7 +208,8 @@ def issuer_identities(
                 key = linked.library_key
                 if key in found:  # explicit links only; None and UNLINKED are not keys (R17-15)
                     found[key].append(_signal_identity(key, linked, library))
-    return tuple(issuer for listed in found.values() for issuer in listed)
+    base = tuple(issuer for listed in found.values() for issuer in listed)
+    return base + tuple(_signal_identity(i.key, i, found) for i in pinned if i.key in found)
 
 
 def _folded(text: str) -> str:
@@ -218,7 +221,9 @@ def _plain_cik(text: str) -> str:
 
 
 def _signal_identity(
-    key: str, linked: signal_issuers.Issuer, found: Mapping[str, Sequence[MarketIssuer]]
+    key: str,
+    linked: signal_issuers.Issuer | MarketIssuer,
+    found: Mapping[str, Sequence[MarketIssuer]],
 ) -> MarketIssuer:
     """A Signal issuer's identifiers for its explicit Library key, leaving out any CIK, name or
     alias that is another Library issuer's own identifier: the Library's identities win (R17-15)."""
@@ -320,6 +325,7 @@ def admin_reply(
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
+_PINNED_IDENTITIES = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _CONFIGURE_TRIES = 3
 _COMMIT_TRIES = 3
 _DECODE_ERRORS = (
@@ -346,7 +352,8 @@ _STORE_TABLES = (
         book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT,
         schema_version TEXT NOT NULL DEFAULT 'legacy_multitab_v1', workbook_as_of_date TEXT,
         date_source TEXT NOT NULL DEFAULT 'read_time',
-        book_notices_json TEXT NOT NULL DEFAULT '[]')""",
+        book_notices_json TEXT NOT NULL DEFAULT '[]',
+        pinned_signal_generation INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -369,6 +376,10 @@ _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS check_runs (
         id INTEGER PRIMARY KEY CHECK (id = 1), ran_at TEXT NOT NULL, book_read_at TEXT,
         failures_json TEXT NOT NULL)""",
+    """CREATE TABLE IF NOT EXISTS pinned_signal_identities (
+        library_key TEXT NOT NULL, name TEXT NOT NULL, cik TEXT NOT NULL,
+        aliases_json TEXT NOT NULL, updated_at TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (library_key, name, cik))""",
     *market_history.HISTORY_TABLES,
 )
 
@@ -1367,11 +1378,17 @@ class Desk:
     commits only for the settings it started with, last good never crosses files)."""
 
     def __init__(
-        self, root: Path, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self,
+        root: Path,
+        clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        on_purge: Callable[[int], None] | None = None,
     ) -> None:
         self._store = root / "_engine" / "market.sqlite"
         self._clock = clock
         self._lock = threading.Lock()
+        self._purge_hooks = [on_purge] if on_purge is not None else []
+        self._pinned_cache: tuple[int, tuple[MarketIssuer, ...]] | None = None
+        self._pin_lock = threading.Lock()
         self._wake = threading.Event()
         self._stopped = threading.Event()
         self._worker: threading.Thread | None = None
@@ -1478,8 +1495,40 @@ class Desk:
     def purge_history(self) -> int:
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             revision = market_history.purge_history_rows(db, self._clock())
+            hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
+        for hook in hooks:
+            hook(revision)
         return revision
+
+    def register_on_purge(self, cb: Callable[[int], None]) -> None:
+        with self._lock:
+            self._purge_hooks.append(cb)
+
+    def _connect_readonly(self) -> sqlite3.Connection | None:
+        _refuse_links(self._store)
+        if not self._store.exists():
+            return None
+        try:
+            db = sqlite3.connect(f"{self._store.absolute().as_uri()}?mode=ro", uri=True)
+        except sqlite3.OperationalError:
+            if self._store.exists():
+                raise
+            return None
+        db.row_factory = sqlite3.Row
+        return db
+
+    def query_history[T](self, fn: Callable[[sqlite3.Connection], T]) -> T | None:
+        if (db := self._connect_readonly()) is not None:
+            with closing(db):
+                try:
+                    return fn(db)
+                except sqlite3.OperationalError as error:
+                    if not str(error).startswith("no such table: rv_") and str(error) != (
+                        "no such table: pinned_signal_identities"
+                    ):
+                        raise
+        return None
 
     def history_revision(self) -> int:
         with self._lock:
@@ -1487,6 +1536,51 @@ class Desk:
                 with closing(self._connect()) as db:
                     return int(market_history.history_status(db)["revision"])
         return 0
+
+    def pinned_signal_identities(self) -> tuple[MarketIssuer, ...]:
+        if (cached := self._pinned_cache) is not None and self._store.exists():
+            _refuse_links(self._store)
+            return cached[1]
+        with self._pin_lock:
+            rows = self.query_history(lambda db: db.execute(_PINNED_IDENTITIES).fetchall())
+            if rows is None:
+                self._pinned_cache = None
+                return ()
+            pins = tuple(
+                MarketIssuer(r[0], r[1], r[2], aliases=tuple(json.loads(r[3]))) for r in rows
+            )
+            columns = rows[0].keys() if rows else ()
+            gen = rows[0]["generation"] if "generation" in columns else 0
+            self._pinned_cache = (gen, pins)
+            return pins
+
+    def update_pinned_signal_identities(
+        self, identities: Sequence[MarketIssuer], *, generation: int | None = None
+    ) -> None:
+        pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
+        with self._lock, self._pin_lock:
+            if generation is None and not pins and not self._store.exists():
+                return
+            with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+                stored = db.execute(
+                    """SELECT MAX(pinned_signal_generation,
+                        (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
+                       FROM state WHERE id = 1"""
+                ).fetchone()[0]
+                if generation is not None and generation < stored:
+                    if self._pinned_cache is not None and self._pinned_cache[0] != stored:
+                        self._pinned_cache = None
+                    return
+                gen = generation or stored
+                rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+                if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINNED_IDENTITIES)}:
+                    # The generation survives a projection with no explicit links.
+                    db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
+                    db.execute("DELETE FROM pinned_signal_identities")
+                    sql = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
+                    at = self._clock().isoformat()
+                    db.executemany(sql, ((*key, aliases, at, gen) for key, aliases in rows.items()))
+            self._pinned_cache = (gen, tuple(pins[key] for key in sorted(pins)))
 
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""

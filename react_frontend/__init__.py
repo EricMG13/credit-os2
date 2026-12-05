@@ -610,6 +610,7 @@ def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRout
             handler.account,
             signal_root,
             lambda: _library_issuers(handler._layout),
+            on_link_change=routes.signal.publish_projection if routes.signal is not None else None,
         )
     if reply is not None:
         raise reply
@@ -1054,7 +1055,13 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
-    hosted = None if preview else signal_host.SignalHost(root, environ=environment)
+    hosted = (
+        None
+        if preview
+        else signal_host.SignalHost(
+            root, environ=environment, library=lambda: _library_issuers(scheduler.layout)
+        )
+    )
     page = _read_page(
         dist,
         synthetic=synthetic,
