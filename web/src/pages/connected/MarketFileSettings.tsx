@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { Modal, ModalOverlay } from "@/components/application/modals/modal";
 import { Button } from "@/components/base/buttons/button";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { SelectMenu } from "@/components/base/select/select-menu";
@@ -77,6 +78,12 @@ type Status = {
   sector_notes: { tab: string; line: number; l1: string; l2: string; reason: string }[];
   openfigi: OpenFigi;
   bindings: Binding[];
+  rv_history?: {
+    retain: boolean;
+    snapshot_count: number;
+    earliest_date: string | null;
+    latest_date: string | null;
+  };
 };
 
 /** The status is re-read this often while the OpenFIGI check runs, and at most this many times. */
@@ -942,6 +949,60 @@ function SettingsForm({ status, sync }: { status: Status; sync: Sync }) {
   );
 }
 
+function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
+  const { pending, message, error, run } = useAdminAction(sync);
+  const [confirm, setConfirm] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), [confirm]);
+  const { retain, snapshot_count: count, earliest_date, latest_date } = status.rv_history ?? {};
+  const dates = [...new Set([earliest_date, latest_date])].join(" to ");
+  const policy = { action: "retain_history", enabled: !retain };
+  const toggle = () => void run(policy.action, postJson(policy), "RV history policy saved.");
+  const purge = () => {
+    setConfirm(false);
+    void run("purge_history", postJson({ action: "purge_history" }), "RV history purged.");
+  };
+  const open = setConfirm.bind(null, true);
+  const dismiss = setConfirm.bind(null, false);
+  const alert = { role: "alertdialog", "aria-modal": true, "aria-label": "Purge RV history" };
+  return (
+    <section className={GROUP} aria-label="RV history">
+      <h3 className={HEADING}>RV history</h3>
+      <p className="text-small text-text-secondary">
+        {count
+          ? `${String(count)} stored ${count === 1 ? "snapshot" : "snapshots"} · ${dates}`
+          : "No stored RV history yet"}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" color="secondary" isDisabled={!!pending} onPress={toggle}>
+          Retain RV history: {retain ? "On" : "Off"}
+        </Button>
+        <Button color="link-destructive" isDisabled={!!pending || !count} onPress={open}>
+          Purge stored RV history
+        </Button>
+      </div>
+      <ModalOverlay isOpen={confirm} onOpenChange={setConfirm}>
+        <Modal className="max-w-md">
+          <div {...alert} aria-describedby="rv-purge-description" className="grid gap-4 p-5">
+            <p id="rv-purge-description" className="text-small text-text-primary">
+              Purge retained daily RV snapshots? The active current RV Book stays intact.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button ref={cancel} color="secondary" onPress={dismiss}>
+                Cancel
+              </Button>
+              <Button size="sm" color="primary-destructive" onPress={purge}>
+                Confirm purge
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      </ModalOverlay>
+      {(message || error) && <Feedback message={message} error={error} />}
+    </section>
+  );
+}
+
 function MarketForm({ initial }: { initial: Status }) {
   const [status, setStatus] = useState(initial);
   const [mapping, setMapping] = useState(() => mappingRows(initial));
@@ -1002,6 +1063,7 @@ function MarketForm({ initial }: { initial: Status }) {
     <>
       <SettingsForm status={status} sync={sync} />
       <MarketReadStatus status={status} />
+      <RvHistorySection status={status} sync={sync} />
       <Tabs status={status} />
       <MappingTable status={status} mapping={mapping} setMapping={setMapping} sync={sync} />
       <AliasEditor status={status} aliases={aliases} setAliases={setAliases} sync={sync} />

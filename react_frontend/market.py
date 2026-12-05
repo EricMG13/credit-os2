@@ -49,6 +49,8 @@ from deploy_workflow.rv_matching import (
 from deploy_workflow.signal import issuers as signal_issuers
 from deploy_workflow.signal import store as signal_store
 
+from . import market_history
+
 _LOGGER = logging.getLogger(__name__)
 
 ADMIN_PATH = "/connected/admin/market"
@@ -259,6 +261,11 @@ def _act(desk: Desk, body: object, identities: Callable[[], Sequence[MarketIssue
         desk.start_check(identities())
     elif action == "clear_binding":
         desk.clear_binding(_action_body(body, frozenset({"action", "issuer"}))["issuer"])
+    elif action == "retain_history":
+        desk.set_retain_history(_action_body(body, frozenset({"action", "enabled"}))["enabled"])
+    elif action == "purge_history":
+        _action_body(body, frozenset({"action"}))
+        desk.purge_history()
     else:
         raise MarketFileError("Unknown market action.")
 
@@ -362,6 +369,7 @@ _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS check_runs (
         id INTEGER PRIMARY KEY CHECK (id = 1), ran_at TEXT NOT NULL, book_read_at TEXT,
         failures_json TEXT NOT NULL)""",
+    *market_history.HISTORY_TABLES,
 )
 
 
@@ -451,6 +459,7 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
         db.execute("UPDATE reads SET seq = id")
     if ("state", "attempt_seq") in added:
         db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
+    market_history.ensure_history_schema(db)
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -732,6 +741,7 @@ class _Stored:
     mapping: tuple[dict[str, Any], ...]
     aliases: tuple[dict[str, Any], ...]
     checks: tuple[str, ...]
+    rv_history: dict[str, Any]
     book: RvBookRead | None = None
     identifiers: tuple[dict[str, Any], ...] = ()
     inputs: tuple[dict[str, Any], ...] = ()
@@ -775,6 +785,7 @@ def _load(
             _all(db, "SELECT tab, l1, l2 FROM mapping ORDER BY position"),
             _all(db, "SELECT name, borrower_name FROM aliases ORDER BY position"),
             tuple(row[0] for row in db.execute("SELECT result_json FROM figi_checks")),
+            market_history.history_status(db),
             identifiers=_all(db, "SELECT * FROM identifiers ORDER BY issuer, tab, line"),
             last_check=None if ran is None else dict(ran),
             inputs=_all(db, "SELECT * FROM name_inputs ORDER BY issuer"),
@@ -887,6 +898,7 @@ def _rv_admin_status(
         "notices": [] if book is None else list(book.notices),
         "stale": snapshot.stale,
         "history": reads,
+        "rv_history": stored.rv_history if stored else market_history.EMPTY_STATUS.copy(),
         "reader": reader,
         "in_flight_since": None if in_flight_since is None else in_flight_since.isoformat(),
         "tabs": [
@@ -1456,6 +1468,26 @@ class Desk:
         stored = self._stored(history=False)
         return dict(DEFAULT_BANDS) if stored is None else dict(stored.options.bands)
 
+    def set_retain_history(self, enabled: object) -> None:
+        if not isinstance(enabled, bool):
+            raise MarketFileError("Retain RV history must be on or off.")
+        sql = "UPDATE rv_history_meta SET retain_history = ? WHERE id = 1 RETURNING id"
+        with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+            market_history.require_meta(db.execute(sql, (enabled,)).fetchone())
+
+    def purge_history(self) -> int:
+        with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+            revision = market_history.purge_history_rows(db, self._clock())
+        _LOGGER.warning("RV history purged (revision %s).", revision)
+        return revision
+
+    def history_revision(self) -> int:
+        with self._lock:
+            if self._store.exists():
+                with closing(self._connect()) as db:
+                    return int(market_history.history_status(db)["revision"])
+        return 0
+
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
         delete, insert = _CATALOG_STATEMENTS[table]
@@ -1883,6 +1915,9 @@ class Desk:
             " book_notices_json = ? WHERE id = 1",
             (*stamp, book.schema_version, day, book.date_source, json.dumps(book.notices)),
         )
+        row = db.execute("SELECT retain_history FROM rv_history_meta WHERE id = 1").fetchone()
+        if market_history.require_meta(row)[0]:
+            market_history.record_snapshot(db, book)
 
     @staticmethod
     def _insert_read(
