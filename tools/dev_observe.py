@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from tools.dev_ledger import valid_route
+from tools.dev_ledger import parse_policy_json, policy_allows_client, policy_allows_route
 from tools.dev_route import (
     AuthorizedRegistry,
     Cohort,
@@ -206,12 +206,17 @@ def approved_route_policy(db: sqlite3.Connection, policy: RoutePolicy) -> Effect
     }
     if any(approval.get(key) != value for key, value in expected.items()):
         raise ValueError("route policy differs from the coordinator owner's recorded decision")
-    recorded = json.loads(run["policy"])
-    if policy.cohort.client != recorded["client"] or recorded.get("unmetered") is not True:
+    try:
+        recorded = parse_policy_json(run["policy"])
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise ValueError("route policy client is outside the approved subscription run") from exc
+    if (
+        not policy_allows_client(recorded, policy.cohort.client)
+        or recorded.get("unmetered") is not True
+    ):
         raise ValueError("route policy client is outside the approved subscription run")
-    allowed = {(item["model"], item["effort"]) for item in recorded["routes"]}
     if any(
-        (route.model, route.effort) not in allowed or not valid_route(route.model_dump())
+        not policy_allows_route(recorded, policy.cohort.client, route.model_dump())
         for route in (policy.incumbent, policy.challenger)
     ):
         raise ValueError("route is outside the approved model and effort allowlist")

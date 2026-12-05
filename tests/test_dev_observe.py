@@ -635,3 +635,100 @@ def test_verified_high_escape_stops_live_canary(
         assert current["canary_route"] is None
         assert current["route"] == (previous or INCUMBENT)
         assert apply_completed_reviews(db, db_path, root, policy) == []
+
+
+def test_multi_client_approved_route_policy_isolates_routes_by_client(tmp_path: Path) -> None:
+    db_path = tmp_path / "dev.sqlite"
+    astra_med = {"model": "gpt-6.2-astra", "effort": "medium"}
+    astra_high = {"model": "gpt-6.2-astra", "effort": "high"}
+    gemini_route = {"model": "gemini-4-neon", "effort": "high"}
+    dispatch_policy = json.dumps(
+        {
+            "client": "gemini",
+            "clients": ["gemini", "codex"],
+            "routes": [
+                {"client": "gemini", **gemini_route},
+                {"client": "codex", **astra_med},
+                {"client": "codex", **astra_high},
+            ],
+            "max_attempt_seconds": 100,
+            "unmetered": True,
+        }
+    )
+    with connect_ledger(db_path) as ledger:
+        start_run(
+            ledger,
+            SimpleNamespace(
+                run="run-1",
+                spec="spec-sha",
+                plan="plan-sha",
+                cap=0,
+                workers=2,
+                deadline=int(time.time()) + 3600,
+                policy=dispatch_policy,
+            ),
+        )
+        for idx, (cohort_client, inc, chal) in enumerate(
+            [
+                ("codex", astra_med, astra_high),
+                ("codex", astra_med, gemini_route),
+                ("claude", astra_med, astra_high),
+            ],
+            1,
+        ):
+            cohort = COHORT.model_copy(update={"client": cohort_client})
+            decision_id = f"D-APPROVE-{idx}"
+            decision_run(
+                ledger,
+                SimpleNamespace(
+                    run="run-1",
+                    id=decision_id,
+                    expected_revision=idx,
+                    payload=json.dumps(
+                        {
+                            "action": "approve-route-policy",
+                            "cohort": cohort.model_dump(mode="json"),
+                            "incumbent": inc,
+                            "challenger": chal,
+                        }
+                    ),
+                ),
+            )
+        valid_policy = RoutePolicy(
+            run_id="run-1",
+            approval_decision_id="D-APPROVE-1",
+            cohort=COHORT,
+            incumbent=Route(**astra_med),
+            challenger=Route(**astra_high),
+        )
+        assert approved_route_policy(ledger, valid_policy).challenger == Route(**astra_high)
+        cross_client = RoutePolicy(
+            run_id="run-1",
+            approval_decision_id="D-APPROVE-2",
+            cohort=COHORT,
+            incumbent=Route(**astra_med),
+            challenger=Route(**gemini_route),
+        )
+        with pytest.raises(ValueError, match="outside the approved model and effort allowlist"):
+            approved_route_policy(ledger, cross_client)
+        unapproved_client = RoutePolicy(
+            run_id="run-1",
+            approval_decision_id="D-APPROVE-3",
+            cohort=COHORT.model_copy(update={"client": "claude"}),
+            incumbent=Route(**astra_med),
+            challenger=Route(**astra_high),
+        )
+        with pytest.raises(ValueError, match="outside the approved subscription run"):
+            approved_route_policy(ledger, unapproved_client)
+
+        for bad_raw in (
+            (
+                '{"client": "gemini", "client": "codex", "routes": [{"model": "gpt-6.2-astra", '
+                '"effort": "medium"}, {"model": "gpt-6.2-astra", "effort": "high"}], '
+                '"max_attempt_seconds": 100, "unmetered": true}'
+            ),
+            "{malformed",
+        ):
+            ledger.execute("UPDATE dispatch_policies SET policy=? WHERE run='run-1'", (bad_raw,))
+            with pytest.raises(ValueError, match="outside the approved subscription run"):
+                approved_route_policy(ledger, valid_policy)

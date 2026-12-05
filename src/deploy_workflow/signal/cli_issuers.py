@@ -131,7 +131,7 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     said = f"issuer {new.id} changed: {new.name}"
     if gone:
         said += f"; its filing source {old.source_id} is {gone}"
-    # By CIK, not source id: a deleted source's id can be given to the new one.
+    # By CIK, not source id: a rename keeps the source, a new CIK links one that waits.
     if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
         said += f"; its filing source {new.source_id} waits for the owner"
     print(said)

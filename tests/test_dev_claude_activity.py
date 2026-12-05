@@ -111,3 +111,56 @@ def test_binder_and_hooks_resolve_the_same_project_ledger(
     monkeypatch.setenv("CREDIT_OS2_DEV_DB", str(tmp_path / "unrelated.sqlite"))
     with pytest.raises(ValueError, match="absolute path in the project's"):
         dev_claude_activity.hook_database(None)
+
+
+def test_bind_supports_multi_client_policies_and_guards_non_array_clients(tmp_path: Path) -> None:
+    with connect(tmp_path / "dev.sqlite") as db:
+        invalid_raw_policies = (
+            (
+                "multi-without-claude",
+                json.dumps({"client": "gemini", "clients": ["gemini", "codex"]}),
+            ),
+            ("missing-primary", json.dumps({"client": "gemini", "clients": ["claude"]})),
+            (
+                "non-str-client",
+                json.dumps({"client": "gemini", "clients": ["gemini", 123, "claude"]}),
+            ),
+            ("scalar-clients", json.dumps({"client": "gemini", "clients": "claude"})),
+            ("null-clients", json.dumps({"client": "gemini", "clients": None})),
+            ("int-clients", json.dumps({"client": "gemini", "clients": 123})),
+            ("dup-client-key", '{"client": "codex", "client": "claude"}'),
+            (
+                "dup-clients-key",
+                (
+                    '{"client": "gemini", "clients": ["gemini", "codex"], '
+                    '"clients": ["gemini", "claude"]}'
+                ),
+            ),
+            ("malformed-json", "{malformed"),
+            ("non-object-json", '["claude"]'),
+        )
+        for run_id, policy_raw in (
+            (
+                "multi-with-claude",
+                json.dumps({"client": "gemini", "clients": ["gemini", "claude"]}),
+            ),
+            *invalid_raw_policies,
+        ):
+            start_run(db, argparse.Namespace(run=run_id, spec="s", plan="p", cap=0, workers=20))
+            db.execute("INSERT INTO dispatch_policies VALUES(?,?)", (run_id, policy_raw))
+            launch_run(
+                db,
+                argparse.Namespace(
+                    run=run_id, id="A", expected_revision=1, reserve=0, spec="s", plan="p"
+                ),
+            )
+
+        bind(db, argparse.Namespace(run="multi-with-claude", attempt="A", session="s1", role="r1"))
+        row = db.execute(
+            "SELECT kind FROM events WHERE run='multi-with-claude' AND id='claude-bind:A'"
+        ).fetchone()
+        assert row is not None and row["kind"] == "claude-bind"
+
+        for rejected, _ in invalid_raw_policies:
+            with pytest.raises(ValueError, match="reserved Claude attempt"), db:
+                bind(db, argparse.Namespace(run=rejected, attempt="A", session="s2", role="r2"))

@@ -1621,7 +1621,11 @@ def test_a_workflow_that_is_not_the_one_the_completion_names_gives_a_logged_gap_
     assert isinstance(run.market, snap.MarketGap) and "completion record names" in run.market.reason
     assert [r for r in caplog.records if "no market data sheet" in r.getMessage()]
     snapshot = snap.gather(run)
-    assert where(snapshot, "Market identifiers")[0].text == snap.NO_MARKET
+    (gap,) = where(snapshot, "Market identifiers")  # the gap says why, not "none supplied"
+    assert gap.text == (
+        "No market data is read: the run's record of its supplied sources could not be verified."
+    )
+    assert "completion record names" in (gap.written or "")
     assert {c.kind for c in ids(snapshot, LOAN_B).values()} == {"analyst"}
 
 
