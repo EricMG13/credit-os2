@@ -191,23 +191,23 @@ def _filters(value: object) -> dict[str, Any]:
     }
 
 
-def _level(value: object) -> dict[str, str]:
+def _level(value: object, field_limit: int = MAX_ID) -> dict[str, str]:
     one = _keys(value, ("field", "op", "level"), "a level", required=("field", "op", "level"))
     return {
-        "field": _text(one["field"], "a level field", MAX_ID),
+        "field": _text(one["field"], "a level field", field_limit),
         "op": _choice(one["op"], OPS, "a level op"),
         "level": decimal_text(one["level"], "a level"),
     }
 
 
-def _notify(value: object) -> dict[str, Any]:
+def _notify(value: object, field_limit: int = MAX_ID) -> dict[str, Any]:
     one = _keys(value if value is not None else {}, ("membership", "levels", "news"), "notify")
     levels = _kind(one.get("levels", []), list, "levels")
     if len(levels) > MAX_LEVELS:
         raise ScreenError(f"levels holds at most {MAX_LEVELS} entries")
     return {
         "membership": _kind(one.get("membership", False), bool, "membership"),
-        "levels": [_level(item) for item in levels],
+        "levels": [_level(item, field_limit) for item in levels],
         "news": _kind(one.get("news", False), bool, "news"),
     }
 
@@ -327,42 +327,38 @@ def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
 def _public(
     row: sqlite3.Row, viewer: int | None = None, *, schema: int | None = None
 ) -> dict[str, Any]:
-    """The screen as read by `viewer`. The owner's ``notify`` (the levels they watch) is theirs
-    alone: another account's read of a shared screen omits it. ``viewer=None`` is the owner's
-    own record, for the evaluator."""
+    """Read a screen, disclosing alerts only to the owner or evaluator."""
+    from deploy_workflow.accounts import screens_v2
+
+    record = json.loads(row["record"])
     result = {
         "id": row["id"],
         "owner": row["owner"],
-        **json.loads(row["record"]),
+        **record,
         "shared": bool(row["shared"]),
         "deskDefault": bool(row["desk_default"]),
     }
-    if schema is not None:
-        result = _project(result, schema, row["revision"])
+    if schema == 2:
+        result = screens_v2.project_v2({**result, "revision": row["revision"]})
+    elif schema == 1:
+        try:
+            result = screens_v2.project_v1(result)
+        except ScreenError as error:
+            raise V2SchemaRequired("v2_screen_requires_schema_2") from error
     if viewer is not None and viewer != row["owner"]:
         result.pop("notify", None)
     return result
 
 
-def _project(record: dict[str, Any], schema: int, revision: int) -> dict[str, Any]:
-    from deploy_workflow.accounts import screens_v2
-
-    if type(schema) is not int or schema not in (1, 2):
-        raise ScreenError("unsupported screen schema")
-    if schema == 2:
-        return screens_v2.project_v2({**record, "revision": revision})
-    try:
-        return screens_v2.project_v1(record)
-    except ScreenError as error:
-        raise V2SchemaRequired("v2_screen_requires_schema_2") from error
-
-
 def _validate(record: object, schema: int) -> dict[str, Any]:
-    if schema == 1:
-        return validate(record)
     from deploy_workflow.accounts.screens_v2 import validate_v2
 
-    return validate_v2(record)
+    return validate(record) if schema == 1 else validate_v2(record)
+
+
+def _check_schema(schema: int) -> None:
+    if type(schema) is not int or schema not in (1, 2):
+        raise ScreenError("schema must be 1 or 2")
 
 
 class Store:
@@ -406,27 +402,29 @@ class Store:
         return self.listing_v1_with_omitted(account)[0]
 
     def listing_v1_with_omitted(self, account: int) -> tuple[list[dict[str, Any]], int]:
-        rows = self._listing_rows(account)
-        screens = []
-        for row in rows:
-            try:
-                screens.append(_public(row, account, schema=1))
-            except V2SchemaRequired:
-                continue
-        return screens, len(rows) - len(screens)
+        return self._listing(account, 1)
 
     def listing_v2(self, account: int) -> list[dict[str, Any]]:
-        return [_public(row, account, schema=2) for row in self._listing_rows(account)]
+        return self._listing(account, 2)[0]
 
-    def _listing_rows(self, account: int) -> list[sqlite3.Row]:
+    def _listing(self, account: int, schema: int) -> tuple[list[dict[str, Any]], int]:
+        """Omit projections the requested schema cannot express."""
         with self._db() as db:
-            return db.execute(
+            rows = db.execute(
                 "SELECT * FROM screens WHERE owner = ? OR shared = 1"
                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
                 (account, account),
             ).fetchall()
+        screens = []
+        for row in rows:
+            try:
+                screens.append(_public(row, account, schema=schema))
+            except (ScreenError, V2SchemaRequired):
+                continue
+        return screens, len(rows) - len(screens)
 
     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+        _check_schema(schema)
         with self._db() as db:
             return _public(self._visible(db, account, screen_id), account, schema=schema)
 
@@ -443,6 +441,7 @@ class Store:
     def create(
         self, account: int, *, admin: bool, record: object, now: datetime, schema: int = 1
     ) -> dict[str, Any]:
+        _check_schema(schema)
         clean = _validate(record, schema)
         _desk(clean, admin=admin, stored=False)
         with self._write() as db:
@@ -480,24 +479,26 @@ class Store:
         if unknown := options.keys() - {"schema", "expected_revision"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
+        _check_schema(schema)
         with self._write() as db:
             row = self._visible(db, account, screen_id)
+            owns_screen = row["owner"] == account
+            if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+                raise Forbidden("only the owner may change a shared screen")
             if schema == 2 and (type(expected) is not int or expected != row["revision"]):
                 raise RevisionConflict("screen revision changed")
             stored = _public(row, schema=schema)
             clean = _validate(record, schema)
-            if row["owner"] == account:
+            if owns_screen:
                 if clean["shared"]:
                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
                 else:
                     clean["deskDefault"] = False  # the owner may always unshare; it is no default
             else:
                 stored = _with_levels(stored)
-                compare_notify = schema == 2 and isinstance(record, dict) and "notify" in record
-                self._desk_only(stored, clean, admin=admin, compare_notify=compare_notify)
-                clean["notify"] = stored["notify"]
+                self._desk_only(stored, clean, admin=admin)
             desk = int(clean["deskDefault"] and clean["shared"])
-            if _content(clean) == _content(stored):
+            if not owns_screen or _content(clean) == _content(stored):
                 db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
             else:
                 self._replace(db, screen_id, clean, desk, now)
@@ -516,14 +517,9 @@ class Store:
         db.execute("DELETE FROM baselines WHERE screen_id = ?", (screen_id,))
 
     @staticmethod
-    def _desk_only(
-        stored: dict[str, Any], clean: dict[str, Any], *, admin: bool, compare_notify: bool
-    ) -> None:
+    def _desk_only(stored: dict[str, Any], clean: dict[str, Any], *, admin: bool) -> None:
         """Another account's shared screen: an Admin may change only its ``deskDefault``."""
-        before, after = _content(stored), _content(clean)
-        if not compare_notify:
-            after["notify"] = before["notify"]
-        if not admin or after != before:
+        if not admin or _content(clean, "notify") != _content(stored, "notify"):
             raise Forbidden("only the owner may change a shared screen")
 
     def delete(self, account: int, screen_id: str) -> None:
@@ -541,6 +537,8 @@ class Store:
 
     def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
         """`to_evaluate`'s list and the market marks, read in one read transaction."""
+        from deploy_workflow.accounts import screens_v2
+
         with self._db() as db:
             db.execute("BEGIN")
             rows = db.execute(
@@ -561,6 +559,8 @@ class Store:
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
+            if screens_v2.is_v1_representable(record):
+                record = screens_v2.project_v1(record)
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
             self._read[record["id"]] = row["baseline"] if current else None
             found.append(
@@ -586,6 +586,8 @@ class Store:
         owner. False (nothing stored) when the screen was edited or deleted since it was read, or
         when the baseline this Store read for it (``to_evaluate``) is no longer the stored one:
         another evaluator on the same file has recorded the change already."""
+        if type(revision) is not int:
+            return False
         if unknown := options.keys() - {"marks", "expected_baseline"}:
             raise TypeError(f"unexpected evaluation options: {sorted(unknown)}")
         if len(market_marks) > 1 or (market_marks and "marks" in options):
@@ -701,8 +703,10 @@ class Store:
             return cur.rowcount
 
 
-def _content(record: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in record.items() if k not in ("id", "owner", "revision", "deskDefault")}
+def _content(record: dict[str, Any], *omit: str) -> str:
+    excluded = ("id", "owner", "revision", "deskDefault", *omit)
+    body = {key: value for key, value in record.items() if key not in excluded}
+    return json.dumps(body, sort_keys=True)
 
 
 def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:

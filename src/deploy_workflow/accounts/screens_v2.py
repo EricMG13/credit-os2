@@ -1,12 +1,10 @@
 """Validate saved Coverage screens and translate the legacy wire contract."""
 
-from __future__ import annotations
-
-import unicodedata
 from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any
 
+from deploy_workflow.accounts import screens
 from deploy_workflow.accounts.screens import ScreenError, decimal_text
 
 _VIEWS = {
@@ -29,20 +27,21 @@ _LEGACY_FIELDS = {val: key for key, val in _FIELDS.items()}
 _LEGACY_COLUMNS = {val: key for key, val in _COLUMNS.items()}
 _LEGACY = "legacy:"
 _TIE_BREAK = {"field": "issuer.key", "dir": "asc"}
-_LISTS = (
-    ("state", "run.state"),
-    ("sector", "run.sector"),
-    ("sectorL1", "taxonomy.l1"),
-    ("sectorL2", "taxonomy.l2"),
-    ("rating", "rating.bucket"),
-    ("tenor", "rv.tenor_bucket"),
-    ("pathway", "run.pathway"),
-)
+_LISTS = {
+    "run.state": "state",
+    "run.sector": "sector",
+    "taxonomy.l1": "sectorL1",
+    "taxonomy.l2": "sectorL2",
+    "rating.bucket": "rating",
+    "rv.tenor_bucket": "tenor",
+    "run.pathway": "pathway",
+}
 _RATINGS = {"rating.bucket": "composite", **{f"rating.{k}": k for k in ("moodys", "sp", "fitch")}}
 _SIGNAL_7D = {"field": "completeness.signal_7d", "op": "eq", "value": True}
 _PUBLIC = ("id", "owner", "revision")
 _FLAGS = ("shared", "deskDefault")
 _BOUND_KEYS = ("min", "max", "unit")
+_MAX_PREDICATES = 32
 _SAFE_INT = 2**53 - 1
 _LOGIC = ("and", "or", "not")
 _LEAVES = ("between", "in", "is_missing", "eq", "contains_literal", "gt", "gte", "lt", "lte")
@@ -50,13 +49,17 @@ _CONTEXT = ("schemaVersion", "name", "lens", "subView", "scope", "recommendation
 _REQUIRED = (*_CONTEXT, "period", "columns", "sort", "filter", "instrumentMatchMode")
 _PERIODS = {"latest": (), "group": ("groupId",), "range": ("start", "end")}
 _WATCH = ("watchlistId",)
-_SCOPES = {"all": (), "sector": ("sector",), "watchlist": _WATCH}
+_SCOPES = {
+    "all": (),
+    "sector": ("sector",),
+    "watchlist": _WATCH,
+    "portfolio": ("portfolioScope", "key"),
+}
 _REFERENCES = {"none": (), "standing": ("key",), "run": ("key", "runFolder"), "watchlist": _WATCH}
 
 
 def _field(field: str, *, column: bool = False) -> str:
-    # Position determines the canonical legacy spelling. Escape alternate spellings, unknown
-    # legacy IDs and spread, which cannot safely stand for either OAS or Z-spread.
+    # Escape alternate spellings, unknown IDs and spread (distinct from OAS and Z-spread).
     return (_COLUMNS if column else _FIELDS).get(field, _LEGACY + field)
 
 
@@ -71,27 +74,27 @@ def _levels(notify: Mapping[str, Any], translate: Callable[[str], str]) -> dict[
     return {**notify, "levels": levels}
 
 
-def _v2_leaves(filters: Mapping[str, Any]) -> list[dict[str, Any]]:
+def migrate_v1_to_v2(v1: Mapping[str, Any]) -> dict[str, Any]:
+    """Translate a validated v1 body, preserving its selection and alert preferences."""
+    filters = v1["filters"]
     leaves = []
-    for key, field in _LISTS:
+    for field, key in _LISTS.items():
         values = filters.get(key)
-        if key == "rating" and values:
+        if values is None or (key != "rating" and not values):
+            continue
+        if key == "rating":
             basis = values["basis"]
             field = field if basis == "composite" else f"rating.{basis}"
-            values = values["values"]
-        if values:
-            leaves.append({"field": field, "op": "in", "values": values})
+            values = list(values["values"])
+        leaves.append({"field": field, "op": "in", "values": values})
     if filters["news7d"]:
         leaves.append(dict(_SIGNAL_7D))
     for field, bounds in filters["ranges"].items():
         leaves.append({**bounds, "field": _field(field), "op": "between", "includeMissing": False})
-    return leaves
-
-
-def migrate_v1_to_v2(v1: Mapping[str, Any]) -> dict[str, Any]:
-    """Translate a validated v1 body, without exposing or inventing alert preferences."""
+    if len(leaves) > _MAX_PREDICATES:
+        raise ScreenError("legacy screen exceeds the 32-predicate v2 limit")
     lens, subview = _VIEWS[v1["view"]]
-    group, sort, filters = v1["periodGroup"], v1["sort"], v1["filters"]
+    group, sort = v1["periodGroup"], v1["sort"]
     order = [{**sort, "field": _field(sort["field"], column=True)}] if sort else []
     return {
         "schemaVersion": 2,
@@ -103,7 +106,7 @@ def migrate_v1_to_v2(v1: Mapping[str, Any]) -> dict[str, Any]:
         "period": {"mode": "latest"} if group is None else {"mode": "group", "groupId": group},
         "columns": [_field(field, column=True) for field in v1["columns"]],
         "sort": [*order, dict(_TIE_BREAK)],
-        "filter": {"op": "and", "children": _v2_leaves(filters)},
+        "filter": {"op": "and", "children": leaves},
         "instrumentMatchMode": "same_tranche",
         **({"trend": filters["trend"]} if filters.get("trend") is not None else {}),
         **({"notify": _levels(v1["notify"], _field)} if "notify" in v1 else {}),
@@ -111,21 +114,13 @@ def migrate_v1_to_v2(v1: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _object(value: object, required: tuple[str, ...], *optional: str) -> dict[str, Any]:
-    if not isinstance(value, dict) or set(required) - value.keys():
-        raise ScreenError(f"expected an object with keys {required}")
-    if value.keys() - set(required + optional):
-        raise ScreenError(f"invalid object; expected keys {required + optional}")
+    if not isinstance(value, dict) or not set(required) <= value.keys() <= set(required + optional):
+        raise ScreenError(f"expected keys {required}, with optional keys {optional}")
     return value
 
 
 def _text(value: object, limit: int = 200) -> str:
-    if (
-        not isinstance(value, str)
-        or not 1 <= len(value) <= limit
-        or any(unicodedata.category(char).startswith("C") for char in value)
-    ):
-        raise ScreenError(f"expected 1 to {limit} printable characters")
-    return value
+    return screens._text(value, "a screen string", limit)
 
 
 def _list(value: object, limit: int) -> list[Any]:
@@ -143,29 +138,17 @@ def _choice(value: object, *options: str) -> str:
 def _variant(value: object, tag: str, variants: Mapping[str, tuple[str, ...]]) -> None:
     if not isinstance(value, dict):
         raise ScreenError(f"invalid {tag}")
-    keys = variants[_choice(value.get(tag), *variants)]
+    variant = _choice(value.get(tag), *variants)
+    keys = variants[variant]
+    if variant == "portfolio" and _choice(value.get("portfolioScope"), "standing", "run") == "run":
+        keys = (*keys, "runFolder")
     obj = _object(value, (tag, *keys))
     for key in keys:
         _text(obj[key])
 
 
-def _scope(value: object) -> None:
-    if isinstance(value, dict) and value.get("kind") == "portfolio":
-        mode = _choice(value.get("portfolioScope"), "standing", "run")
-        keys = ("portfolioScope", "key")
-        _variant(value, "kind", {"portfolio": (*keys, "runFolder") if mode == "run" else keys})
-    else:
-        _variant(value, "kind", _SCOPES)
-
-
-def _flag(value: object) -> bool:
-    if type(value) is not bool:
-        raise ScreenError("expected a boolean")
-    return value
-
-
-def _scalar(value: object, *, flag: bool = False) -> None:
-    if value is None or isinstance(value, str) or (flag and type(value) is bool):
+def _scalar(value: object) -> None:
+    if value is None or isinstance(value, str):
         return
     if type(value) is not int or abs(value) > _SAFE_INT:
         raise ScreenError("expected a string, null or safe integer")
@@ -182,7 +165,7 @@ def _predicate(node: dict[str, Any], op: str) -> None:
     field = _text(node.get("field"), 207)
     key = ("field", "op")
     if "includeMissing" in node:
-        _flag(node["includeMissing"])
+        screens._kind(node["includeMissing"], bool, "includeMissing")
     if op == "between":
         _object(node, (*key, "min", "max"), "includeMissing", "unit")
         low, high = _bound(node["min"]), _bound(node["max"])
@@ -200,20 +183,22 @@ def _predicate(node: dict[str, Any], op: str) -> None:
         value = _object(node, (*key, "value"), "includeMissing")["value"]
         if op == "contains_literal":
             _text(value)
+        elif op == "eq" and field.startswith("completeness."):
+            screens._kind(value, bool, field)
         elif op == "eq":
-            _scalar(value, flag=field.startswith("completeness."))
+            _scalar(value)
         elif _bound(value) is None:
             raise ScreenError("an ordered comparison needs a bound")
 
 
-def _ast(value: object, depth: int = 1, remaining: int = 32) -> int:
+def _ast(value: object, depth: int = 1, remaining: int = _MAX_PREDICATES) -> int:
     if depth > 4 or not isinstance(value, dict):
         raise ScreenError("invalid filter or depth exceeds 4")
     op = _choice(value.get("op"), *_LOGIC, *_LEAVES)
     if op == "not":
         return _ast(_object(value, ("op", "child"))["child"], depth + 1, remaining)
     if op in ("and", "or"):
-        children = _list(_object(value, ("op", "children"))["children"], 32)
+        children = _list(_object(value, ("op", "children"))["children"], _MAX_PREDICATES)
         if not children and (depth != 1 or op != "and"):
             raise ScreenError("empty filter group")
         for child in children:
@@ -223,26 +208,6 @@ def _ast(value: object, depth: int = 1, remaining: int = 32) -> int:
         raise ScreenError("filter exceeds 32 predicates")
     _predicate(value, op)
     return remaining - 1
-
-
-def _notify(value: object) -> dict[str, Any]:
-    notify = _object(value, (), "membership", "levels", "news")
-    levels = _list(notify.get("levels", []), 20)
-    for item in levels:
-        level = _object(item, ("field", "op", "level"))
-        _text(level["field"], 207)
-        _choice(level["op"], "above", "below")
-        decimal_text(level["level"], "a level")
-    flags = {key: _flag(notify.get(key, False)) for key in ("membership", "news")}
-    return {**flags, "levels": levels}
-
-
-def _trend(value: object) -> dict[str, Any]:
-    trend = _object(value, ("field", "span", "word"))
-    _text(trend["field"])
-    _choice(trend["span"], "YoY", "QoQ")
-    _choice(trend["word"], "better", "worse", "no change")
-    return trend
 
 
 def validate_v2(record: object) -> dict[str, Any]:
@@ -257,7 +222,7 @@ def validate_v2(record: object) -> dict[str, Any]:
             raise ScreenError(f"{key} must be a safe integer")
     _choice(one["lens"], "monitor", "screener", "charts_compare", "credit_risk", "qualitative")
     _text(one["subView"])
-    _scope(one["scope"])
+    _variant(one["scope"], "kind", _SCOPES)
     _variant(one["recommendationReference"], "kind", _REFERENCES)
     _variant(one["period"], "mode", _PERIODS)
     _choice(one["instrumentMatchMode"], "same_tranche", "any_tranche")
@@ -268,43 +233,30 @@ def validate_v2(record: object) -> dict[str, Any]:
         _text(sort["field"], 207)
         _choice(sort["dir"], "asc", "desc")
     _ast(one["filter"])
-    return {
-        **{key: one[key] for key in _REQUIRED},
-        "name": _text(_text(one["name"]).strip(), 80),
-        **{key: _flag(one.get(key, False)) for key in _FLAGS},
-        **({"trend": _trend(one["trend"])} if one.get("trend") is not None else {}),
-        "notify": _notify(one.get("notify", {})),
-    }
+    flags = {key: screens._kind(one.get(key, False), bool, key) for key in _FLAGS}
+    if flags["deskDefault"] and not flags["shared"]:
+        raise ScreenError("a desk default must be a shared screen")
+    body = {key: one[key] for key in _REQUIRED} | flags
+    body["name"] = _text(_text(one["name"]).strip(), 80)
+    body["notify"] = screens._notify(screens._kind(one.get("notify", {}), dict, "notify"), 207)
+    if one.get("trend") is not None:
+        body["trend"] = screens._trend(one["trend"])
+    return body
 
 
 def _legacy_filters(v2: Mapping[str, Any]) -> dict[str, Any]:
-    filters: dict[str, Any] = {key: [] for key, _ in _LISTS}
-    filters.update(rating=None, ranges={}, trend=v2.get("trend"), news7d=False)
+    filters: dict[str, Any] = {"ranges": {}, "trend": v2.get("trend")}
     for leaf in v2["filter"].get("children", []):
         field = leaf.get("field")
         if leaf["op"] == "in" and field in _RATINGS:
-            values = [_text(value, 20) for value in leaf["values"]]
-            filters["rating"] = {"basis": _RATINGS[field], "values": values}
-        elif leaf["op"] == "in":
-            for key, target in _LISTS:
-                if target == field:
-                    filters[key] = [_text(value, 80) for value in leaf["values"]]
+            filters["rating"] = {"basis": _RATINGS[field], "values": leaf["values"]}
+        elif leaf["op"] == "in" and field in _LISTS:
+            filters[_LISTS[field]] = leaf["values"]
         elif leaf["op"] == "between":
-            legacy = _legacy_field(field)
-            bounds = {k: leaf[k] for k in _BOUND_KEYS if k in leaf}
-            for key in ("min", "max"):
-                if bounds[key] is not None:
-                    decimal_text(bounds[key], "a legacy bound")
-            if "unit" in bounds and legacy in ("dm", "spread", "yield"):
-                raise ScreenError("a legacy market range has a fixed unit")
-            filters["ranges"][legacy] = bounds
+            filters["ranges"][_legacy_field(field)] = {k: leaf[k] for k in _BOUND_KEYS if k in leaf}
         elif leaf.get("value") is True and leaf == _SIGNAL_7D:
             filters["news7d"] = True
-    if len(filters["ranges"]) > 30 or any(
-        tenor not in ("under 3 years", "3 to 5 years", "over 5 years") for tenor in filters["tenor"]
-    ):
-        raise ScreenError("invalid legacy ranges or tenor")
-    return filters
+    return screens._filters(filters)
 
 
 def is_v1_representable(stored_record: Mapping[str, Any]) -> bool:
@@ -326,9 +278,8 @@ def project_v1(stored_record: Mapping[str, Any]) -> dict[str, Any]:
         raise ScreenError("v2_screen_requires_schema_2")
     group = v2["period"].get("groupId")
     sorts = v2["sort"]
-    sort = None
-    if len(sorts) == 2:
-        sort = {**sorts[0], "field": _legacy_field(sorts[0]["field"], column=True)}
+    order = sorts[0] if len(sorts) == 2 else None
+    sort = {**order, "field": _legacy_field(order["field"], column=True)} if order else None
     v1 = {
         **{key: v2[key] for key in ("name", *_FLAGS)},
         "view": view,
