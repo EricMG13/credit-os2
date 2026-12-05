@@ -239,6 +239,7 @@ def _layer1_completed(tmp_path, provider, capsys, monkeypatch, unit: str, **chan
     with monkeypatch.context() as earlier:
         # Absent here; a tree that also withholds every new unscaled layer-1 block has it.
         earlier.setattr(cpos_forecast, "require_layer1_scale", lambda *_: None, raising=False)
+        earlier.setattr(cpos_forecast, "require_stated_scale", lambda *_: None, raising=False)
         out = _layer1_run(tmp_path, provider, capsys, **changes)
     assert FIGURES <= {p.name for p in _delivery(out).iterdir()}
     assert _completion(out)["cp_forecast_published"] is True
@@ -263,6 +264,31 @@ def test_the_library_publishes_no_layer1_model_of_a_completed_run(
     assert _files(out) == before
     manifest = next(out.glob("delivery-*.json"))
     assert verify_delivery(manifest, _delivery(out)) == _delivery(out) / "delivery.json"
+
+
+def test_a_new_publication_from_an_earlier_layer1_manifest_is_refused(
+    tmp_path, provider, capsys, monkeypatch
+):
+    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
+    manifest = next(out.glob("delivery-*.json"))
+    with pytest.raises(ValueError, match=MISSING):
+        deliver(manifest, out / "again")
+    assert not (out / "again").exists()
+    assert not (out / "again" / "forecast_exact.json").exists()
+
+
+def test_deliver_leaves_no_forecast_layer1_manifest_untouched(
+    tmp_path, provider, capsys, monkeypatch
+):
+    out = _layer1_completed(tmp_path, provider, capsys, monkeypatch, "US$ thousands")
+    manifest = next(out.glob("delivery-*.json"))
+    payload = json.loads(manifest.read_text())
+    payload["forecast"] = False
+    no_forecast = out / "delivery-no-forecast.json"
+    no_forecast.write_text(json.dumps(payload))
+    receipt = deliver(no_forecast, out / "again-no-forecast")
+    assert receipt.is_file()
+    assert not (out / "again-no-forecast" / "forecast_exact.json").exists()
 
 
 def test_running_a_completed_layer1_folder_again_says_the_model_is_withheld(
@@ -294,3 +320,5 @@ def test_other_completed_layer1_blocks_stay_published(
     (run,) = (r for r in data["workspace"]["runs"].values() if r["folder"] == out.name)
     assert "forecastWithheld" not in run
     assert FIGURES <= set(credit_snapshot.load_run(out, []).model_files)
+    again = deliver(next(out.glob("delivery-*.json")), out / "again")
+    assert FIGURES <= {p.name for p in again.parent.iterdir()}
