@@ -205,6 +205,9 @@ def test_a_very_long_digit_run_is_read_and_does_not_fail_other_calls(joined: str
         "1.37481926.2",
         "37481926.1.2",
         "1.2.37,481,926",
+        "1.234.567,890.37481926",
+        "37481926.1.cash",
+        "37481926.1..cash",
     ],
 )
 def test_adjacent_dots_and_numeric_dotted_chains_hide_no_figure(query: str) -> None:
@@ -221,6 +224,8 @@ def test_adjacent_dots_and_numeric_dotted_chains_hide_no_figure(query: str) -> N
         ("Studio425", "studio425.37481926.1"),
         ("Studio425", "studio425..1.37481926"),
         ("Studio425", "studio425..37481926.1"),
+        ("Studio425", "37481926.1.studio425"),
+        ("Studio425", "37481926.1..studio425"),
         ("nbh-2024", "nbh-2024..37481926"),
         ("ir.163.com", "ir.163.com..37481926"),
         ("ir.163.com", "ir.163.com.1.37481926"),
@@ -241,6 +246,26 @@ def test_dotted_chain_handling_preserves_decimals_groupings_and_declared_terms()
             "Peer Co 1.375% notes", {"lender-pack.txt": "Revenue 375."}, allowed_terms=("Peer Co",)
         )
         is None
+    )
+    assert (
+        check_outgoing_query(
+            "EBITDA margin 4.125. Next",
+            {"lender-pack.txt": "Debt 4125. EBITDA 125."},
+            allowed_terms=("Northbridge",),
+        )
+        is None
+    )
+    assert (
+        check_outgoing_query(
+            "section 567",
+            {"lender-pack.txt": "Cash EUR 1.234.567,89."},
+            allowed_terms=("Northbridge",),
+        )
+        is None
+    )
+    assert check_outgoing_query("1234567.89", {"lender-pack.txt": "Cash EUR 1.234.567,89."}) == (
+        "source_figure",
+        "matched source figure 1234567.89",
     )
     assert (
         check_outgoing_query(

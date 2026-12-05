@@ -1735,9 +1735,11 @@ _NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?
 _LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.+"))
 _DOTS = re.compile(r"\.+")
 _MULTI_DOT = re.compile(r"\.{2,}")
+_SEG = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
 _DOTTED_CHAIN = re.compile(
-    r"(?<![0-9.])\.+(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.+(?:\d{1,3}(?:,\d{3})+|\d+))+(?!\d)"
-    r"|(?<![0-9.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.+(?:\d{1,3}(?:,\d{3})+|\d+)){2,}(?!\d)"
+    rf"(?<![0-9.])\.+{_SEG}(?:\.+{_SEG})+(?!\d)"
+    rf"|(?<![0-9.]){_SEG}(?:\.+{_SEG}){{2,}}(?!\d)"
+    rf"|(?<![0-9.]){_SEG}\.+{_SEG}(?=\.+[a-z\x00])"
 )
 _DOT_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3}){2,6}")
 # Thousands written with one separator: dot, space (NFKC folds the no-break spaces to it) or
@@ -1816,8 +1818,8 @@ def _dotted_chain_numbers(text: str) -> list[str]:
     not dot-separated thousands groupings."""
     tokens: list[str] = []
     for chain in _DOTTED_CHAIN.findall(text):
-        head = chain.split(",", 1)[0]
-        if _DOT_THOUSANDS.fullmatch(head):
+        head, _, tail = chain.partition(",")
+        if _DOT_THOUSANDS.fullmatch(head) and "." not in tail:
             continue
         tokens.extend(seg for seg in _DOTS.split(chain) if seg)
     return tokens
@@ -1825,7 +1827,7 @@ def _dotted_chain_numbers(text: str) -> list[str]:
 
 def _letter_and_dot_figures(text: str) -> list[str]:
     """Extract numbers and multi-dot chain segments after stripping letters and adjacent dots."""
-    found: list[str] = []
+    found = _dotted_chain_numbers(text)
     for letters in _LETTERS:
         stripped = letters.sub(" ", text)
         for candidate in dict.fromkeys((stripped, _MULTI_DOT.sub(" ", stripped))):
@@ -1916,12 +1918,13 @@ def _without_coded_names(variant: str, declared: Sequence[str], *, strip_dots: b
     ("studio425", "ir.163.com"), so a declared name is not read as a figure. When ``strip_dots``
     is true, trailing dots after a declared name are removed so attached figures are read whole."""
     suffix = r"\.*" if strip_dots else ""
+    replacement = "\n" if strip_dots else "\x00"
     for term in declared:
         name = _normalise_leak_text(term)
         for word in (name, *_ALLOWED_TOKEN.findall(name)):
             if any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
                 pattern = rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9]){suffix}"
-                variant = re.sub(pattern, "\n", variant)
+                variant = re.sub(pattern, replacement, variant)
     return variant
 
 
