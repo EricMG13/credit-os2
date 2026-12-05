@@ -40,7 +40,7 @@ const CITES_CASED =
 const CITES_WORDED = /\bsee\b|\bcf\.|\bsources?\s*:|\bbasis\s*:|\bnote\s+\d{1,3}\b/iu;
 
 /** Whether text cites a source, a file, a page, a register id, a marker or a module code. */
-const citesSource = (text: string) =>
+export const citesSource = (text: string) =>
   CITES_CASED.test(text) ||
   CITES_WORDED.test(text) ||
   containsReference(text) ||

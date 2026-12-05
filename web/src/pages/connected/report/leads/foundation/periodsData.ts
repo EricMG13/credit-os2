@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { unitLabel, type OutputEntry } from "../../../publishedReport";
 import type { Reading } from "../kit/numbers";
 import { comparisonOf, latestReportedItem, type Period } from "../kit/tables";
@@ -279,6 +280,6 @@ export function periodsCaption(entry: OutputEntry): string | null {
     strip.ordered &&
     strip.axis.every((period) => period.state.kind === "figures" && !period.partly);
   return plain
-    ? `Each figure in its stated period: ${strip.axis.map((p) => p.label).join(", ")}`
+    ? `Each figure in its stated period: ${strip.axis.map((p) => periodLabel(p.label)).join(", ")}`
     : null;
 }

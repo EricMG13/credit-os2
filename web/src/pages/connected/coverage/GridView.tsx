@@ -10,7 +10,7 @@ import { TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceCitation } from "@/pages/library/parts/TraceParts";
 import { displayNumber } from "@/utils/displayNumber";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
-import { columnHelp } from "./columnHelp";
+import { columnHelp, rvBookNote } from "./columnHelp";
 import { AgencyMark } from "./AgencyMark";
 import { figiFlagsOf } from "./rvReply";
 import { TemperatureDot } from "./TemperatureDot";
@@ -329,6 +329,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     return shown.text;
   };
 
+  const rvNote = rvBookNote(data, rows);
   const tableColumns: DataTableColumn<Row>[] = columns.map((column) => ({
     key: column.id,
     header: columnLabel(column),
@@ -336,7 +337,7 @@ export function GridView({ data, rows, columns, sort, onSort, selected, onSelect
     sortable: true,
     pinned: column.id === "issuer",
     // S6-Q11 / S6-Q27: the heading is the tooltip trigger; its words are the heading's description.
-    help: columnHelp(column, data.market) ?? undefined,
+    help: columnHelp(column, data.market, rvNote) ?? undefined,
     // §3.2 / R16-24: one line in every cell. The issuer cell alone truncates, by design.
     cell: (row) => {
       const drawn = cell(row, column);

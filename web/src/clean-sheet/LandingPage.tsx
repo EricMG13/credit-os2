@@ -30,15 +30,7 @@ function readinessValue(value: number | null, loaded: boolean, fallback = "Unava
  * Branded executive entry surface at `/landing` with live readiness counts and four platform
  * capability tiles.
  */
-export function LandingPage({
-  readOnly,
-  signIn,
-  signal,
-}: {
-  readOnly: boolean;
-  signIn: boolean;
-  signal: boolean;
-}) {
+export function LandingPage({ readOnly, signal }: { readOnly: boolean; signal: boolean }) {
   const stats = useWorkspaceStats(!readOnly);
 
   const capabilities: readonly Capability[] = [
@@ -115,11 +107,6 @@ export function LandingPage({
             {!readOnly && (
               <Button href="/start" color="secondary">
                 Start run
-              </Button>
-            )}
-            {signIn && (
-              <Button href="/auth/start" color="secondary">
-                Sign in
               </Button>
             )}
           </div>

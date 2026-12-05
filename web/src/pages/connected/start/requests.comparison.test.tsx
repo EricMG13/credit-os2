@@ -165,7 +165,7 @@ describe("a run with a comparison portfolio", { timeout: 30000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "Read portfolio" }));
     const status = await screen.findByText(/^As of 2026-10-31\./);
     expect(status).toHaveTextContent(
-      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Not found in the file: CUSIP, Coupon.",
+      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Optional columns not in the file: CUSIP, Coupon.",
     );
     await review();
     expect(fact("Comparison portfolio")).toHaveTextContent(

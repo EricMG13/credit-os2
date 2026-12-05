@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Activity } from "../pages/connected/api";
+import { isActivity, type Activity } from "../pages/connected/api";
 
 export type WorkspaceStats = {
   loaded: boolean;
@@ -21,12 +21,7 @@ function isLibrarySummary(value: unknown): value is LibrarySummary {
 }
 
 function isActivityPayload(value: unknown): value is Activity {
-  return (
-    isRecord(value) &&
-    typeof value.updated === "string" &&
-    Array.isArray(value.runs) &&
-    (value.ended === undefined || value.ended === null || Array.isArray(value.ended))
-  );
+  return isRecord(value) && typeof value.updated === "string" && isActivity(value);
 }
 
 /**

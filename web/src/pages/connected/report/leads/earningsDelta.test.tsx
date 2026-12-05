@@ -1575,6 +1575,118 @@ describe("EarningsDeltaLead gaps", () => {
   });
 });
 
+describe("rows that are no money amount under the unit sentence", () => {
+  // Synthetic rows. The expected unit is written by hand: the sentence states money amounts only.
+  const unitOf = (label: string) => {
+    const rows = [[label, "100", "120"]];
+    const { movers } = earningsDelta(delta(earningsTable(["Line Item", "FY2023", "FY2024"], rows)));
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    return movers.groups[0]?.unit;
+  };
+
+  it.each([
+    "Net leverage",
+    "Total debt / EBITDA",
+    "Net debt / adjusted EBITDA",
+    "Debt-to-equity",
+    "EBITDA / cash interest",
+    "Interest cover",
+    "Fixed charge coverage",
+    "Effective tax rate",
+    "Revenue growth",
+    "Cash conversion",
+    "Receivable days",
+    "Store count",
+    "Employees",
+    "Dividend per share",
+    "FCF to debt",
+    "Cash flow to total debt",
+    // Fail closed (ruling D156): a slash before debt, or a label that is no listed line item.
+    "Short-term / long-term debt",
+    "Employee costs",
+    "Corporate costs",
+    "Occupancy",
+    "Revenues per user",
+    "Revenues growth",
+    "Total revenues CAGR",
+    "Capital expenditures intensity",
+    "Cash flows / debt",
+    "Operating cash flows to debt",
+    "Interest expenses cover",
+    "Net earnings per share",
+    "Net earnings yield",
+    "Sales (kt)",
+    "Revenue (units)",
+    "Capex (days)",
+    "Revenue (x)",
+    "EBITDA (bps)",
+    "Revenue (000s)",
+    "FCF (% of EBITDA)",
+    "Revenue (m units)",
+    "EBITDA (pre-IFRS 16, months)",
+    "Capex (incl. sites)",
+    "Net income (to debt)",
+    "Revenues (tonnes)",
+  ])("gives %s no money unit", (label) => {
+    expect(unitOf(label)).toBe("");
+  });
+
+  // The 19 lines of CP-1B's T4.4 (REF_CP-1B_05) but its two margins, and money rows near a denial.
+  it.each([
+    "Revenue",
+    "COGS",
+    "Gross Profit",
+    "SG&A",
+    "EBITDA",
+    "D&A",
+    "EBIT",
+    "Cash Interest Paid",
+    "Cash Taxes Paid",
+    "Total Capex",
+    "Maint Capex",
+    "Growth Capex",
+    "WC Change",
+    "OCF",
+    "FCF",
+    "DCF",
+    "Net Income",
+    "Intangible amortization",
+    "Levered FCF",
+    "Run-rate EBITDA",
+    "Adjustments to EBITDA",
+    "Total capex, signed outflow",
+    "Free cash flow (FCF)",
+    "Operating cash flow (OCF)",
+    "Discretionary cash flow (DCF)",
+    "EBITDA (pre-IFRS 16)",
+    "Capex (incl. leases)",
+    "Revenue (constant currency)",
+    "Net income (attributable to parent)",
+    "Revenues",
+    "Total revenues",
+    "Capital expenditures",
+    "Operating cash flows",
+    "Interest expenses",
+    "Net earnings",
+  ])("keeps the money unit on %s", (label) => {
+    expect(unitOf(label)).toBe("$m");
+  });
+
+  it("gives a row whose cell carries its own mark no money unit, whatever its label", () => {
+    const { movers } = earningsDelta(
+      delta(
+        earningsTable(
+          ["Line Item", "FY2023", "FY2024", "YoY Change (Abs)"],
+          [["Gearing", "5.2x", "4.8", "-0.4"]],
+        ),
+      ),
+    );
+    if (movers.kind !== "ready") throw new Error("expected movers");
+    const [pair] = movers.groups.flatMap(({ drawn }) => drawn);
+    expect(pair).toMatchObject({ sourceUnit: "", change: { text: "−0.4", basis: "stated" } });
+  });
+});
+
 describe("a stated change written in basis points", () => {
   // Synthetic handoff (the S9a probe's shape): the module states +50 bps and 100 basis points.
   const bps = earningsTable(

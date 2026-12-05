@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
   type RefCallback,
 } from "react";
-import { layoutRows, type CardId } from "../coverageBento/layoutRows";
+import { gridReserve, layoutRows, type CardId } from "../coverageBento/layoutRows";
 import type { PanelId } from "../coverageBento/layoutModel";
 
 type Heights = Partial<Record<CardId, number>>;
@@ -71,6 +71,8 @@ function heightStore() {
  */
 export function useRowUnits(expanded: PanelId | null): {
   rows: Partial<Record<CardId, number>>;
+  /** Rows to keep empty under the grid card (see `gridReserve`). */
+  reserve: number;
   measure: (id: CardId) => RefCallback<HTMLElement>;
 } {
   const wrappers = useRef(new Map<CardId, HTMLElement>());
@@ -119,5 +121,6 @@ export function useRowUnits(expanded: PanelId | null): {
   // Cards come and go with the page's state: read again after every render (a no-op when nothing moved).
   useLayoutEffect(read);
 
-  return { rows: layoutRows(heights, expanded), measure };
+  const rows = layoutRows(heights);
+  return { rows, reserve: gridReserve(rows, expanded), measure };
 }

@@ -69,7 +69,8 @@ export function CleanEmptyState(props: {
 /** Error alert with sibling `aria-live="polite"` outside `role="alert"`, retry lock, and focus return. */
 export function CleanErrorState(props: {
   title: string;
-  description: string;
+  /** Left out when the title already says it. */
+  description?: string;
   onRetry?: () => void | Promise<void>;
   retryLabel?: string;
   pendingLabel?: string;
@@ -136,7 +137,9 @@ export function CleanErrorState(props: {
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <strong className="text-[14.5px] font-semibold">{props.title}</strong>
-          <p className="m-0 text-[13.5px] leading-normal">{props.description}</p>
+          {props.description && (
+            <p className="m-0 text-[13.5px] leading-normal">{props.description}</p>
+          )}
           {(props.onRetry || props.actions) && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               {props.onRetry && (

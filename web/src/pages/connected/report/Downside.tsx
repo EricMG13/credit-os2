@@ -588,9 +588,16 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
       const matching = matrix.rows.filter(({ cells }) => pattern.test(cells[0] ?? ""));
       const row = matching.length === 1 ? matching[0] : undefined;
       const measure = row?.cells[0] ?? "";
+      const basisOf = (name: string) => readerCell(name.replace(/ \(x\)$/u, ""));
+      // Several matching measures are recorded figures, not missing ones: the row says why it is empty.
+      const unchosen =
+        matching.length > 1 &&
+        `${String(matching.length)} measures recorded, not chosen between: ${matching
+          .map(({ cells }) => basisOf(cells[0] ?? ""))
+          .join("; ")}`;
       return {
         label,
-        basis: label === "Cover" ? readerCell(measure.replace(/ \(x\)$/u, "")) : undefined,
+        basis: unchosen || (label === "Cover" ? basisOf(measure) : undefined),
         line: row?.line ?? matrix.line,
         cells: columns.map((at) => {
           const cell = row?.cells[at] ?? "";
