@@ -1,0 +1,139 @@
+"""Watchlist requests through the application handler with in-memory HTTP streams."""
+
+import json
+from io import BytesIO
+from pathlib import Path
+
+import pytest
+from test_http_base import parse
+from test_watchlists_http_answer_key import _mint_accounts
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts.watchlists import WatchlistStore
+from react_frontend import Server, _AppRoutes, _handler
+
+HOST = "127.0.0.1:8080"
+ORIGIN = f"Origin: http://{HOST}"
+HEADERS = (f"Host: {HOST}", ORIGIN)
+COLLECTION = "/connected/watchlists"
+METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS")
+
+
+class Client:
+    def __init__(self, accounts: Path | None = None, token: str | None = None) -> None:
+        watchlists = WatchlistStore(accounts) if accounts is not None else None
+        routes = _AppRoutes(Path("."), b"", {}, {}, None, None, None, watchlists=watchlists)
+        self.handler_type = _handler(routes, read_only=accounts is None)
+        self.handler_type.accounts = accounts
+        self.token = token
+
+    def send(
+        self, method: str, path: str, body: object = None, *, headers: tuple[str, ...] = HEADERS
+    ) -> tuple[int, dict[str, str], bytes]:
+        handler = self.handler_type.__new__(self.handler_type)
+        server = Server.__new__(Server)
+        server.advertised_port = 8080
+        server.allowed_hosts = http_base.hosts("127.0.0.1", server.advertised_port)
+        handler.server = server
+        handler.client_address = ("127.0.0.1", 50000)
+        raw = b"" if body is None else json.dumps(body).encode()
+        request = [f"{method} {path} HTTP/1.1", *headers, f"Content-Length: {len(raw)}"]
+        if self.token is not None:
+            request.append(f"Cookie: credit_os_session={self.token}")
+        handler.rfile = BytesIO("\r\n".join((*request, "", "")).encode() + raw)
+        handler.wfile = BytesIO()
+        handler.handle_one_request()
+        return parse(handler.wfile.getvalue())
+
+
+@pytest.fixture
+def signed_in(tmp_path: Path) -> Client:
+    accounts = tmp_path / "accounts"
+    owner, _, _ = _mint_accounts(accounts)
+    return Client(accounts, owner)
+
+
+@pytest.mark.parametrize("body", ({}, {"revision": True}, {"revision": "1"}, []))
+def test_put_requires_an_integer_revision(signed_in: Client, body: object) -> None:
+    status, _, raw = signed_in.send("PUT", f"{COLLECTION}/abc", body)
+    assert (status, json.loads(raw)) == (
+        400,
+        {"error": "invalid_watchlist", "message": "Expected revision must be an integer."},
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "status", "allow"),
+    (
+        ("GET", "?x=1", 400, None),
+        ("PUT", "/abc?x=1", 400, None),
+        ("PATCH", "/abc#fragment", 400, None),
+        ("HEAD", "/", 404, None),
+        ("PATCH", "/abc/def", 404, None),
+        ("GET", "/a-b", 404, None),
+        ("PUT", "/a_b", 404, None),
+        ("PUT", "/" + "a" * 65, 404, None),
+        ("PUT", "/abc", 400, None),
+        ("PUT", "", 405, "GET, POST"),
+        ("HEAD", "/abc", 405, "GET, PUT, DELETE"),
+        ("PATCH", "/a-b", 405, "GET, PUT, DELETE"),
+    ),
+)
+def test_watchlist_target_and_method_order(
+    signed_in: Client, method: str, suffix: str, status: int, allow: str | None
+) -> None:
+    actual, headers, raw = signed_in.send(method, COLLECTION + suffix)
+    assert (actual, headers.get("Allow")) == (status, allow)
+    if method == "HEAD":
+        assert raw == b""
+    elif status == 405:
+        assert json.loads(raw) == {"error": "method_not_allowed", "message": "Method not allowed."}
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_watchlists_use_host_origin_and_session_checks(
+    tmp_path: Path, signed_in: Client, method: str
+) -> None:
+    target = f"{COLLECTION}/abc"
+    assert (
+        signed_in.send(method, target, headers=(f"Host: {HOST}", "Origin: http://elsewhere"))[0]
+        == 403
+    )
+    assert signed_in.send(method, target, headers=("Host: localhost:8081", ORIGIN))[0] == 403
+    status_without_origin = 404 if method == "GET" else 403
+    assert signed_in.send(method, target, headers=(f"Host: {HOST}",))[0] == status_without_origin
+    assert Client(tmp_path / "accounts").send(method, target)[0] == 401
+    assert Client().send(method, target)[0] == 404
+
+
+def test_watchlist_http_errors_follow_store_visibility_and_revision(tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts"
+    owner, peer, _ = _mint_accounts(accounts)
+    original = Client(accounts, owner)
+    other = Client(accounts, peer)
+    body = {"name": "Coverage", "kind": "issuers", "items": ["issuer-1"], "shared": False}
+    status, _, raw = original.send("POST", COLLECTION, body)
+    created = json.loads(raw)
+    assert status == 201 and created["revision"] == 1
+    target = f"{COLLECTION}/{created['id']}"
+    assert other.send("GET", target)[0] == 404
+    assert other.send("PUT", target, {**body, "revision": 1})[0] == 404
+    assert other.send("DELETE", target)[0] == 404
+    status, _, raw = original.send("PUT", target, {**body, "shared": True, "revision": 1})
+    assert status == 200 and json.loads(raw)["revision"] == 2
+    status, _, raw = original.send("PUT", target, {**body, "revision": 1})
+    assert (status, json.loads(raw)) == (
+        409,
+        {"error": "revision_conflict", "message": "Watchlist revision has changed."},
+    )
+    status, _, raw = other.send("GET", COLLECTION)
+    assert status == 200 and json.loads(raw)["watchlists"][0]["id"] == created["id"]
+    assert other.send("DELETE", target)[0] == 403
+    assert original.send("DELETE", target)[0] == 200
+
+
+@pytest.mark.parametrize(("method", "suffix"), (("POST", ""), ("PUT", "/abc")))
+def test_watchlist_body_limit(signed_in: Client, method: str, suffix: str) -> None:
+    body = "x" * (65536 - 2)  # JSON quotes add the last two bytes.
+    assert signed_in.send(method, COLLECTION + suffix, body)[0] == 400
+    assert signed_in.send(method, COLLECTION + suffix, body + "x")[0] == 413

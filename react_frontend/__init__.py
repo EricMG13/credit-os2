@@ -33,6 +33,7 @@ from deploy_workflow.accounts.entra import (
     configured_https_origin,
     microsoft_provider,
 )
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -55,6 +56,7 @@ from . import (
     signal_host,
     sources,
 )
+from .coverage_engine import watchlist_routes
 from .library_cards import (
     calendar_payload,
     lead_summary,
@@ -582,6 +584,7 @@ class _AppRoutes(NamedTuple):
     rv_configured: bool | None
     market_desk: market.Desk | None
     screens: screen_store.Store | None = None
+    watchlists: WatchlistStore | None = None
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -631,6 +634,12 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
         raise reply
 
 
+def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
+    if reply is not None:
+        raise reply
+
+
 _PAGE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -653,17 +662,30 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """PATCH, PUT, HEAD, OPTIONS: the market route answers its own 405 (JSON, with Allow); every
-    other path is Signal's (or the 501)."""
-    if urlsplit(handler.path).path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
+    """Run the gate for watchlist and market requests before their method checks."""
+    path = urlsplit(handler.path).path
+    if watchlist_routes.is_watchlist_path(path):
+        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
         handler.serve_request(lambda url: _market_request(handler, url, routes))
     else:
         signal_host.other_method(handler, signal)
 
 
+def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
+    path = urlsplit(handler.path).path
+    if watchlist_routes.is_watchlist_path(path):
+        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif path.startswith(screens.PREFIX + "/"):
+        handler.serve_request(lambda url: _screens_request(handler, url, routes))
+    else:
+        _other_method(handler, routes.signal, routes)
+
+
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    _watchlists_request(handler, url, routes)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
@@ -739,6 +761,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _watchlists_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -748,6 +771,7 @@ def _handler(
             super()._post(url)
 
         def _delete(self, url: SplitResult) -> None:
+            _watchlists_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -762,14 +786,7 @@ def _handler(
         do_PATCH = do_HEAD = do_OPTIONS = _other_method
 
         def do_PUT(self) -> None:
-            # A saved screen is updated by PUT; every other PUT is Signal's (or the 501).
-            if urlsplit(self.path).path.startswith(screens.PREFIX + "/"):
-                self.serve_request(self._put_screen)
-            else:
-                self._other_method()
-
-        def _put_screen(self, url: SplitResult) -> None:
-            _screens_request(self, url, routes)
+            _app_put(self, routes)
 
         def _get(self, url: SplitResult) -> None:
             _app_get(self, url, routes)
@@ -1053,7 +1070,17 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     screen_db = screen_store.Store(accounts) if accounts is not None else None
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
         handler = _handler(
-            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk, screen_db),
+            _AppRoutes(
+                dist,
+                page,
+                context,
+                caps,
+                hosted,
+                rv_configured,
+                market_desk,
+                screen_db,
+                WatchlistStore(accounts) if accounts is not None else None,
+            ),
             read_only=read_only,
         )
         handler.accounts = accounts

@@ -131,6 +131,11 @@ FIXED_ODD = (
     "/sign-in?x=1",
     "/auth%2Fme",
     "/connected%2Freports",
+    "/connected/watchlists/",
+    "/connected/watchlists/a/b",
+    "/connected/watchlists/a-b",
+    "/connected/watchlists/a?x=1",
+    "/connected/watchlists/a#fragment",
     "/sign-in/",
 )
 
@@ -139,9 +144,9 @@ FIXED_ODD = (
 
 
 def _source_files() -> list[Path]:
-    return sorted((REPO / "react_frontend").glob("*.py")) + [
-        REPO / "src" / "deploy_workflow" / "run_start" / "service.py"
-    ]
+    return sorted(
+        p for p in (REPO / "react_frontend").rglob("*.py") if "__pycache__" not in p.parts
+    ) + [REPO / "src" / "deploy_workflow" / "run_start" / "service.py"]
 
 
 def _literal_paths() -> set[str]:
@@ -161,11 +166,11 @@ def _literal_paths() -> set[str]:
 def _modules() -> list[Any]:
     names = [
         info.name
-        for info in pkgutil.iter_modules(react_frontend.__path__)
-        if info.name != "__main__"
+        for info in pkgutil.walk_packages(react_frontend.__path__, "react_frontend.")
+        if not info.name.endswith(".__main__")
     ]
     mods = [importlib.import_module("react_frontend")]
-    mods += [importlib.import_module(f"react_frontend.{name}") for name in names]
+    mods += [importlib.import_module(name) for name in names]
     mods.append(run_start_service)
     return mods
 
@@ -345,6 +350,15 @@ class Spies:
 
         monkeypatch.setattr(react_frontend, "_market_request", market_spy)
 
+        original_watchlists = react_frontend._watchlists_request
+
+        def watchlists_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
+            if handler.command in OTHER_METHODS:
+                calls.append("watchlists")
+            return original_watchlists(handler, *args, **kwargs)
+
+        monkeypatch.setattr(react_frontend, "_watchlists_request", watchlists_spy)
+
     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
         calls = self.calls
 
@@ -382,6 +396,7 @@ class Client:
 
 
 MARKET_PATH = "/connected/admin/market"
+WATCHLISTS_PATH = "/connected/watchlists"
 
 
 def _own_path(path: str) -> str:
@@ -410,23 +425,46 @@ def _market_own_answer(path: str, method: str) -> bool:
     }
 
 
+def _watchlist_own_answer(path: str, method: str) -> bool:
+    own = _own_path(path)
+    return method in METHODS and (own == WATCHLISTS_PATH or own.startswith(WATCHLISTS_PATH + "/"))
+
+
+def _watchlist_closed_status(path: str, method: str) -> int:
+    target = urllib.parse.urlsplit(path)
+    if target.query or target.fragment:
+        return 400
+    suffix = _own_path(path).removeprefix(WATCHLISTS_PATH)
+    if not suffix:
+        return 405
+    item = suffix[1:]
+    if not item or "/" in item:
+        return 404
+    if method != "PUT":
+        return 405
+    if not re.fullmatch(r"[A-Za-z0-9]{1,64}", item):
+        return 404
+    return 400  # Client sends an empty body for PUT.
+
+
 def _closed_row(path: str, method: str) -> tuple[list[str], int]:
     """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
-    row outside Signal's table: the market route runs and refuses a non-admin (403); every other
-    path gets the server's 501 with no route run."""
+    row outside Signal's table."""
+    if _watchlist_own_answer(path, method):
+        return ["watchlists"], _watchlist_closed_status(path, method)
     return (["market"], 403) if _market_own_answer(path, method) else ([], 501)
 
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
+    if _watchlist_own_answer(path, method):
+        return 401
     if method == "GET":
         if path in PAGES_303:
             return 303
         if path in SIGNAL_PAGES:
             return 303 if hosted else 401
-        if path in DATA_401:
-            return 401
-        return None
+        return 401 if path in DATA_401 else None
     if method in ("POST", "DELETE") or _market_own_answer(path, method):
         return 401  # CV-069: the market route's four methods meet the gate first
     # PUT, PATCH, HEAD, OPTIONS: the 501 is sent before the gate unless Signal's route table
@@ -670,6 +708,8 @@ def _assert_configured_closed_row(
     assert calls == [], f"a configured route ran for a closed pair: {row} {calls}"
     assert status not in (400, 403), f"request did not reach the auth gate: {row}"
     assert status in {401, 303, 501}, row
+    if _watchlist_own_answer(path, method):
+        assert status == 401, row
     if status == 303:
         assert method == "GET" and headers["Location"] == "/sign-in", row
 
