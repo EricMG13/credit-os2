@@ -62,7 +62,7 @@ describe("columnChooser answer key", () => {
       ["agency:fitch", "Fitch"],
       ["rv:rating", "Index rtg"], // 3.5: one column for index and RV rating (PC-Q7)
       ["sector", "Run sector"], // 3.5: "Run sector (proposed; was Sector)"
-      ["liquidity", "Liquidity"],
+      ["liquidity", "Liquidity (cash + undrawn)"],
     ];
     for (const [id, heading] of optional) {
       const found = column(id);

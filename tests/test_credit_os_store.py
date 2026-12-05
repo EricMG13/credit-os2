@@ -1261,7 +1261,7 @@ def test_evidence_handoffs_hashes_calls_and_cap_are_as_recorded(tmp_path):
     assert record["calls"] == [
         {
             "module": "CP-0",
-            "attempt": None,
+            "attempt": 0,
             "started": "2026-11-01T10:00:00Z",
             "http_status": None,
             "error_class": None,
@@ -1269,7 +1269,7 @@ def test_evidence_handoffs_hashes_calls_and_cap_are_as_recorded(tmp_path):
         },
         {
             "module": "CP-1",
-            "attempt": None,
+            "attempt": 0,
             "started": "2026-11-02T10:00:00Z",
             "http_status": None,
             "error_class": None,

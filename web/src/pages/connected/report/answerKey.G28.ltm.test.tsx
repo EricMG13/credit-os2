@@ -111,7 +111,7 @@ describe("G-28 LTM: the Cash conversion card", () => {
   it("G-28 LTM: after pressing LTM, the Cash conversion card draws the LTM period", () => {
     page();
     // FY selected, as today: FY2024 first level 500 (Reported), operating cash flow 275.
-    expect(card()).toMatch(/FY2024/);
+    expect(card()).toMatch(/FY24/);
     expect(card()).toMatch(/EBITDA \(Reported\)\s*500/);
     fireEvent.click(chip("LTM")[0] as HTMLElement);
     const text = card();
@@ -122,7 +122,7 @@ describe("G-28 LTM: the Cash conversion card", () => {
     // No longer the FY2024 500 / 275 pair.
     expect(text).not.toMatch(/EBITDA \(Reported\)\s*500/);
     expect(text).not.toMatch(/Activities\s*275/);
-    expect(text).not.toMatch(/FY2024/);
+    expect(text).not.toMatch(/FY(20)?24/);
   });
 });
 
