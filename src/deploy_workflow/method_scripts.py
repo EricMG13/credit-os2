@@ -21,6 +21,7 @@ reason, so a script can never crash or block a run.
 
 import hashlib
 import json
+import logging
 import re
 import sys
 import threading
@@ -33,6 +34,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from deploy_workflow.prose_checks import ISO_4217
+
+_LOG = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = "docs/reuse/selected-methods/"
@@ -1077,7 +1080,10 @@ def _guarded(module: str, path: str, check: Callable[[], list[Outcome]]) -> tupl
     try:
         return tuple(check())
     except Exception as error:  # noqa: BLE001 - a script failure must never stop a run
-        cause = f"the check could not run: {type(error).__name__}: {error}"
+        _LOG.warning("%s: check %s could not run", module, path, exc_info=error)
+        # The reason is retained with the run: an OSError's own text holds the server's path.
+        said = "" if isinstance(error, OSError) else f": {error}"
+        cause = f"the check could not run: {type(error).__name__}{said}"
         return (Outcome(module, path, "all", "", "", "not checked", reason=cause),)
 
 

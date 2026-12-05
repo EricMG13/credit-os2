@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Collection, Iterable, Iterator
 from datetime import date
@@ -47,6 +48,7 @@ PERIOD_HEADER = re.compile(r"\b(?:period|year|date)s?\b", re.IGNORECASE)
 SENTENCE_END = re.compile(r"[.;]\s")
 CLAIM_HEADERS = ("finding", "bottom line")
 BASIS = "Basis: "
+_LOG = logging.getLogger(__name__)
 _SPAN = r"\d+(?:\s*[-–]\s*\d+)?"
 BASIS_FILE = re.compile(rf"(?P<file>.+?), (?P<marker>pages?) (?P<pages>{_SPAN}(?:, {_SPAN})*)")
 BASIS_MODULE = re.compile(r".+ \((?P<module>CP-[0-9A-Z]+)\)")
@@ -606,7 +608,7 @@ def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
     """(bytes, their sha256, None) of a source-text file, or (None, None, why it was not read)."""
     # Imported here: library_index imports this module at load.
     from deploy_workflow import library_index
-    from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks
+    from deploy_workflow.credit_os.source import UnreadableFile, describe, regular_chunks
     from deploy_workflow.credit_os.store import linked
 
     try:
@@ -618,7 +620,9 @@ def source_bytes(path: Path) -> tuple[bytes | None, str | None, str | None]:
     except UnreadableFile as error:
         return None, None, f"source text unreadable: {error}"
     except OSError as error:
-        return None, None, f"source text unreadable: {type(error).__name__}: {error}"
+        # The reason is published: the kind only. The path and the system's words go to the log.
+        _LOG.warning("source text %s unreadable: %s", path, error)
+        return None, None, f"source text unreadable: {describe(error)}"
     return raw, hashlib.sha256(raw).hexdigest(), None
 
 
