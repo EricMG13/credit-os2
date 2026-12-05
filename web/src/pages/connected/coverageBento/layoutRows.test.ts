@@ -6,7 +6,7 @@ describe("layoutRows", () => {
     expect(rowUnits(-5)).toBe(1);
   });
   it("leaves a grid taller than the panel sum alone, and excludes strip from the sum", () => {
-    expect(layoutRows({ strip: 900, grid: 400, scatter: 100 }, null)).toEqual({
+    expect(layoutRows({ strip: 900, grid: 400, scatter: 100 })).toEqual({
       strip: 20,
       grid: 9,
       scatter: 3,
