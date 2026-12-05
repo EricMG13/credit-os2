@@ -56,7 +56,8 @@ SOURCES = ("CP-2G", "CP-1")
 # A block that predates `currency` states none and is read as USD, the only currency the field's
 # absence ever meant. A block that states `scale` without `currency` is refused at acceptance when
 # CP-2G writes it (`cpos_launch._unstated_currency`) and withheld in `parse` when it is a layer-1
-# block; a retained CP-2G block that skipped acceptance still reads USD millions.
+# block; a retained CP-2G block that skipped acceptance still reads USD millions. A layer-1 block
+# that states neither is withheld from a new publication (`require_layer1_scale`).
 UNSTATED_CURRENCY = "USD"
 CURRENCY_CODE = re.compile(r"[A-Z]{3}")
 
@@ -1299,6 +1300,19 @@ def calculated_cases(text: str) -> dict[str, list[dict[str, dict[str, str | None
     inputs, _ = _stated_block(text, "CP-2G", False)
     _, results, _ = _computed(inputs)
     return {case: [_published(y) for y in result.years] for case, result in results.items()}
+
+
+def require_layer1_scale(cp1: bytes) -> None:
+    """A run deciding whether to publish CP-1's layer-1 block refuses one that states no
+    `scale`: no acceptance check reads that block and no unit is inferred, so published, its
+    thousands would read as millions. Not part of `parse` or `model_files`: a delivery already
+    made from such a block still re-derives. ValueError, as for any unreadable block."""
+    inputs, _ = _stated_block(cp1.decode("utf-8"), "CP-1", False)
+    if inputs.scale is None:
+        raise ValueError(
+            "the forecast inputs state no `scale` or `currency`, so it is unknown whether their "
+            "amounts are millions or thousands"
+        )
 
 
 def model_files(
