@@ -1075,7 +1075,7 @@ def test_equity_and_cash_captions_identify_their_basis(book):
     sheet = book["Snapshot"]
     captions = {c.value for row in sheet.iter_rows() for c in row if c.data_type == "s"}
     assert "EV multiple (times)" in captions
-    assert "Liquidity (cash)" in captions
+    assert "Liquidity (cash) (GBP millions)" in captions
     assert "Equity value (selected net debt reporting unit)" in captions
     unit = cell_of(book, block="Capital structure totals", row="Net debt", column="Unit")
     assert unit.value == "GBP millions"

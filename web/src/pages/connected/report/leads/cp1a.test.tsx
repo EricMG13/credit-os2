@@ -562,15 +562,15 @@ it("joins operating outcomes from the same saved map and keeps unsupported links
   });
   render(<BusinessFixture {...leadProps(made)} />);
   const operating = within(regionNamed("Operating model to credit")); // G-6
-  const support = within(operating.getByRole("region", { name: "Supports credit" }));
-  const pressure = within(operating.getByRole("region", { name: "Pressures credit" }));
-  expect(support.getByText("Cash-flow durability")).toBeVisible();
-  expect(pressure.getByText("Cash-flow volatility")).toBeVisible();
+  // D212: one neutral lane; no relationship wording files a path on a side or keeps it out.
+  const lane = within(operating.getByRole("region", { name: "Operating paths" }));
+  expect(lane.getByText("Cash-flow durability")).toBeVisible();
+  expect(lane.getByText("Cash-flow volatility")).toBeVisible();
   expect(
-    support.getByRole("link", { name: "Source for Supports debt-service resilience" }),
+    lane.getByRole("link", { name: "Source for Supports debt-service resilience" }),
   ).toHaveAttribute("href", expect.stringMatching(/-33$/));
-  expect(support.queryByText("Unclassified result")).toBeNull();
-  expect(support.queryByText("Credit risk")).toBeNull();
+  expect(lane.getByText("Unclassified result")).toBeVisible();
+  expect(lane.getByText("Credit risk")).toBeVisible();
   fireEvent.click(operating.getByRole("button", { name: "Table" }));
   expect(operating.getByRole("cell", { name: "Unclassified result" })).toBeVisible();
 });
