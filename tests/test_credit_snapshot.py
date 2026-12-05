@@ -1917,10 +1917,10 @@ def test_a_control_character_in_copied_text_is_that_cells_gap(char, caplog):
     ("execution", "kind"),
     [
         ({"CP-1": "live-provider"}, "Model provider"),
-        ({"CP-1": "synthetic", "CP-1A": "live-provider"}, "Model provider; Synthetic"),
+        ({"CP-1": "synthetic", "CP-1A": "live-provider"}, "Model provider; Synthetic test"),
         (
             {"a": "synthetic", "b": "retained-response-replay", "c": "host-session"},
-            "Host session; Reused from an earlier run; Synthetic",
+            "Host session; Reused from an earlier run; Synthetic test",
         ),
         ({"CP-1": "live-provider", "CP-1A": "oddity"}, "Model provider; Not recorded"),
         ({"CP-1": "oddity"}, "Not recorded"),

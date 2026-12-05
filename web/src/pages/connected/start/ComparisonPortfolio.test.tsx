@@ -103,7 +103,7 @@ describe("the comparison portfolio control", () => {
     const status = screen.getByRole("status");
     expect(status).toHaveTextContent("Example comparison fund");
     expect(status).toHaveTextContent(
-      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Not found in the file: CUSIP, ISIN, Coupon.",
+      "As of 2026-10-31. 7 positions. 1 position has no price. 3 limits read. Optional columns not in the file: CUSIP, ISIN, Coupon.",
     );
     expect(
       within(screen.getByRole("list", { name: "Notes on the portfolio's files" })).getByRole(
@@ -167,7 +167,7 @@ describe("the comparison portfolio in plain words", () => {
       "7 positions.",
       "2 positions have no price.",
       "No limits were read.",
-      "Not found in the file: CUSIP, ISIN, Coupon.",
+      "Optional columns not in the file: CUSIP, ISIN, Coupon.",
     ]);
     expect(comparisonFacts({ ...READ, unpriced: 0, found: ["Borrower", "Weight"] })[2]).toBe(
       "The file has no price or market value column.",
