@@ -831,7 +831,7 @@ def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
     desk.configure(_options(book))
     with sqlite3.connect(_store(root)) as db:
         db.executemany(
-            "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [_tab_values(place, tab) for place, tab in enumerate(big.tabs)],
         )
         db.execute(
@@ -860,8 +860,8 @@ def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
         asker.start()
         asker.join(2)
         assert not asker.is_alive()
-        assert result["status"]["row_count"] == 3_200 + 91
-        assert len(result["snapshot"].book.rows()) == 3_200 + 91
+        assert result["status"]["row_count"] == 3_200 + 187
+        assert len(result["snapshot"].book.rows()) == 3_200 + 187
     finally:
         release.set()
         thread.join(5)
@@ -1761,3 +1761,129 @@ def test_a_table_with_the_right_columns_but_another_key_or_default_is_refused(
         db.execute(statement)
     with pytest.raises(sqlite3.DatabaseError, match="another shape"):
         _desk(root).snapshot()
+
+
+def test_legacy_peer_rows_are_excluded_from_admin_matching_openfigi_and_cutover_bindings(
+    tmp_path: Path,
+) -> None:
+    from datetime import date
+
+    from openpyxl import Workbook
+
+    from deploy_workflow.market_file import MarketIssuer
+    from react_frontend import coverage_market as cm
+    from react_frontend.market import DEFAULT_BANDS
+
+    def write_sheets(path: Path, sheets: list[tuple[str, list[list[Any]]]]) -> Path:
+        wb = Workbook()
+        wb.remove(wb.active)
+        for title, rows in sheets:
+            ws = wb.create_sheet(title)
+            for row in rows:
+                ws.append(row)
+        wb.save(str(path))
+        return path
+
+    # 1. Built legacy workbook: Marlow Ridge is only in legacy_peer `chemicals`.
+    clock = Clock()
+    book1 = build_rv_book(tmp_path / "legacy.xlsx")
+    desk1 = _desk(tmp_path / "desk1", clock)
+    desk1.configure(_options(book1))
+    desk1.refresh_due()
+    peer_issuer = (MarketIssuer("m", "Marlow Ridge"),)
+    status1 = desk1.admin_status(peer_issuer)
+    assert status1["row_count"] == 267
+    tabs_by_name = {t["tab"]: t for t in status1["tabs"]}
+    assert tabs_by_name["chemicals"]["tab_kind"] == "legacy_peer"
+    assert tabs_by_name["chemicals"]["rows"] == 24
+    assert status1["unmatched"] == [
+        {"issuer": "m", "name": "Marlow Ridge", "reason": "no RV book row"}
+    ]
+    assert status1["bindings"] == []
+    with sqlite3.connect(_store(tmp_path / "desk1")) as db:
+        assert db.execute("SELECT issuer, tab, line FROM identifiers").fetchall() == []
+
+    # 2. Legacy_peer tab with optional FIGI + BICS columns and blank Borrower Name:
+    #    must not bind FIGI, appear in openfigi skipped/entries, produce sector_notes,
+    #    or poison a subsequent Universe cutover match.
+    book2 = write_sheets(
+        tmp_path / "peer_with_figi.xlsx",
+        [
+            (
+                "peers",
+                [
+                    [
+                        "Group",
+                        "Company",
+                        "Bloomberg",
+                        "FIGI",
+                        "Ranking",
+                        "Rating",
+                        "Maturity",
+                        "Bid",
+                        "BICS_LEVEL_1_SECTOR_NAME",
+                        "BICS_LEVEL_2_INDUSTRY_GROUP_NAME",
+                    ],
+                    [
+                        "Software",
+                        "Alpha",
+                        "SYNALPHA1",
+                        "BBG000SHARED",
+                        "1L",
+                        "B2 / B",
+                        date(2030, 6, 15),
+                        99.0,
+                        "Invalid L1",
+                        "Invalid L2",
+                    ],
+                ],
+            )
+        ],
+    )
+    desk2 = _desk(tmp_path / "desk2", clock)
+    desk2.configure(_options(book2))
+    desk2.refresh_due()
+    issuers = (MarketIssuer("alpha", "Alpha"), MarketIssuer("beta", "Beta"))
+    status2 = desk2.admin_status(issuers)
+    assert status2["bindings"] == []
+    assert status2["sector_notes"] == []
+    assert status2["openfigi"]["skipped"] == []
+    matched2 = desk2._matched(issuers, history=False, rematch=False)
+    assert desk2._figi_entries(matched2) == []
+
+    # Cut over to Universe where Beta owns BBG000SHARED.
+    write_sheets(
+        book2,
+        [
+            (
+                "Universe",
+                [
+                    [
+                        "Company",
+                        "Borrower Name",
+                        "FIGI",
+                        "Bloomberg",
+                        "Ranking",
+                        "Rating",
+                        "Maturity",
+                        "Bid",
+                    ],
+                    [
+                        "Beta",
+                        "Beta Holdco LLC",
+                        "BBG000SHARED",
+                        "SYNBETA1",
+                        "1L",
+                        "B2 / B",
+                        date(2030, 6, 15),
+                        99.5,
+                    ],
+                ],
+            )
+        ],
+    )
+    clock.now += timedelta(hours=1)
+    desk2.refresh_due()
+    reply = cm.market_reply(desk2.snapshot(), DEFAULT_BANDS, issuers, {})
+    assert reply["matched"] == ["beta"]
+    assert reply["sectors"]["beta"]["tab"] == "Universe"

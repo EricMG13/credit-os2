@@ -18,7 +18,7 @@ from rv_book_workbook import FIXTURES, Formula, build_rv_book, csv_table
 FIRST_AT = datetime(2026, 6, 27, 9, 0)
 SECOND_AT = datetime(2026, 6, 27, 10, 0)
 ISSUER_SHEETS = {"entertainment": 16, "telecoms": 40, "it-services": 35, "software": 80}
-PEER_SHEETS = ("chemicals", "healthcare", "power")
+PEER_SHEETS = {"chemicals": 24, "healthcare": 45, "power": 27}
 RATINGS_TABS = tuple(f"{sheet}-ratings-average" for sheet in ISSUER_SHEETS)
 SCHEMA = json.loads((FIXTURES / "schema.json").read_text(encoding="utf-8"))
 DIRTY = ("#N/A N/A", "#N/A Field Not Applicable")
@@ -48,16 +48,21 @@ def plain(tmp_path_factory: pytest.TempPathFactory) -> Any:
 # --- 1. Rows read
 
 
-def test_each_issuer_tab_reads_its_rows_and_the_book_reads_171(plain: Any):
+def test_each_issuer_and_peer_tab_reads_its_rows_and_the_book_reads_267(plain: Any):
+    # Ruling 2026-12-05 §3.1 amended O-13: legacy_peer tabs read with issuer tabs (171 + 96).
     assert {tab: len(plain.tab(tab).rows) for tab in ISSUER_SHEETS} == ISSUER_SHEETS
     assert {plain.tab(tab).result for tab in ISSUER_SHEETS} == {"rows"}
-    assert len(plain.rows()) == 171
+    assert {plain.tab(tab).tab_kind for tab in ISSUER_SHEETS} == {"legacy_issuer"}
+    assert len(plain.rows()) == 267
 
 
-def test_the_peer_layout_tabs_are_not_read(plain: Any):
-    for tab in PEER_SHEETS:
-        assert plain.tab(tab).result == "peer layout: not read"
-        assert plain.tab(tab).rows == ()
+def test_the_peer_layout_tabs_are_read_as_legacy_peer(plain: Any):
+    for tab, count in PEER_SHEETS.items():
+        found = plain.tab(tab)
+        assert found.result == "rows"
+        assert found.tab_kind == "legacy_peer"
+        assert len(found.rows) == count
+        assert found.rows[0].values["Group"].supplied
 
 
 def test_index_statistics_and_the_ratings_average_tabs_hold_no_issuer_table(plain: Any):

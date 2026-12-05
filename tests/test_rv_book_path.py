@@ -59,4 +59,4 @@ def test_the_same_sheets_as_a_workbook_read_as_item_one_says(tmp_path: Path, nam
 
     read = read_rv_book(build_rv_book(tmp_path / name), read_at=READ_AT)
     assert {tab: len(read.tab(tab).rows) for tab in COUNTS} == COUNTS
-    assert len(read.rows()) == 171
+    assert len(read.rows()) == 267

@@ -34,8 +34,9 @@ SCHEMA = json.loads((FIXTURES / "schema.json").read_text(encoding="utf-8"))
 ISSUER_SHEETS = {
     tab: found["rows"] for tab, found in SCHEMA["sectors"].items() if found["layout"] == "issuers"
 }
-PEER_SHEETS = [tab for tab, found in SCHEMA["sectors"].items() if found["layout"] == "peers"]
-PEER_LAYOUT = "peer layout: not read"
+PEER_SHEETS = {
+    tab: found["rows"] for tab, found in SCHEMA["sectors"].items() if found["layout"] == "peers"
+}
 CSV_REFUSED = "Use an XLSX workbook as the RV book."
 LINKS_REFUSED = "Market file paths cannot use links."
 HEADER_RENAMED = {"software": {"Mid 3Y DM": "3Y DM"}}
@@ -149,23 +150,24 @@ def _replace(book: Path, with_bytes_of: Path) -> None:
 # --- 1. First read ------------------------------------------------------------------------------
 
 
-def test_first_read_holds_171_rows_with_the_tab_results(tmp_path: Path) -> None:
+def test_first_read_holds_267_rows_with_the_tab_results(tmp_path: Path) -> None:
+    # Ruling 2026-12-05 §3.1 amended O-13: 171 issuer rows + 96 legacy_peer rows = 267.
     desk, _ = _first_read(tmp_path, Clock())
     status = desk.admin_status()
     assert status["last_read"] == START_TEXT
     assert status["last_error"] is None
     assert status["stale"] is False
-    assert status["row_count"] == 171 == sum(ISSUER_SHEETS.values())
+    assert status["row_count"] == 267 == sum(ISSUER_SHEETS.values()) + sum(PEER_SHEETS.values())
     assert ISSUER_SHEETS == {"entertainment": 16, "telecoms": 40, "it-services": 35, "software": 80}
     for tab, count in ISSUER_SHEETS.items():
         assert (_tab(status, tab)["result"], _tab(status, tab)["rows"]) == ("rows", count)
-    assert PEER_SHEETS == ["chemicals", "healthcare", "power"]
-    for tab in PEER_SHEETS:
-        assert (_tab(status, tab)["result"], _tab(status, tab)["rows"]) == (PEER_LAYOUT, 0)
-    assert status["history"] == [{"read_at": START_TEXT, "row_count": 171, "error": None}]
+    assert PEER_SHEETS == {"chemicals": 24, "healthcare": 45, "power": 27}
+    for tab, count in PEER_SHEETS.items():
+        assert (_tab(status, tab)["result"], _tab(status, tab)["rows"]) == ("rows", count)
+    assert status["history"] == [{"read_at": START_TEXT, "row_count": 267, "error": None}]
     snapshot = desk.snapshot()
     assert (snapshot.read_at, snapshot.stale) == (START_TEXT, False)
-    assert len(snapshot.book.rows()) == 171
+    assert len(snapshot.book.rows()) == 267
 
 
 def test_snapshot_never_holds_the_path(tmp_path: Path) -> None:
@@ -200,7 +202,7 @@ def test_a_failed_file_read_keeps_every_row_and_marks_the_book_stale(tmp_path: P
     assert stale.read_at == first.read_at
     assert _rows(stale.book) == _rows(first.book)
     assert stale.book == first.book
-    assert status["row_count"] == 171
+    assert status["row_count"] == 267
     again = _desk(tmp_path, clock).snapshot()
     assert again.stale is True
     assert again.book == first.book
@@ -230,8 +232,8 @@ def test_a_header_change_keeps_the_tab_and_a_later_clean_read_clears_it(tmp_path
     assert status["header_changes"] == [HEADER_TEXT]
     assert status["last_error"] is None
     assert status["stale"] is False
-    assert status["row_count"] == 171
-    assert status["history"][0]["row_count"] == 171 - ISSUER_SHEETS["software"]
+    assert status["row_count"] == 267
+    assert status["history"][0]["row_count"] == 267 - ISSUER_SHEETS["software"]
     software = _tab(status, "software")
     assert (software["kept"], software["rows"]) == (True, 80)
     assert software["rows_read_at"] == START_TEXT
@@ -453,7 +455,7 @@ def test_a_reader_that_raises_is_recorded_rows_are_kept_and_the_next_read_works(
     assert recovered["last_error"] is None
     assert recovered["stale"] is False
     assert recovered["last_read"] == "2026-12-01T12:00:00+00:00"
-    assert recovered["history"][0]["row_count"] == 171
+    assert recovered["history"][0]["row_count"] == 267
     assert len(recovered["history"]) == 3
 
 

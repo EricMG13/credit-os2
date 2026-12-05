@@ -84,6 +84,31 @@ def one_row(**changes: Any) -> bytes:
     return mini({"tab": table({**SAMPLE, **changes})})
 
 
+@pytest.mark.parametrize("side", [True, False])
+def test_universe_reads_sector_and_index_blocks(side: bool):
+    head = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "Bid"]
+    row = ["Acme", "Acme Corp", "1L", "B2", date(2030, 6, 15), 99.5]
+    sector = [list(rv_book.SECTOR_AVERAGE_COLUMNS), ["B2", 4, *([None] * 14)]]
+    index = [list(rv_book.INDEX_COLUMNS), ["US HY", "JNK"]]
+    rows = [head, row]
+    aligned = zip(rows, sector, index, strict=True)
+    rows = [[*a, None, *b, None, *c] for a, b, c in aligned] if side else [*rows, *sector, *index]
+    tab = parse_rv_book(_book(Universe=rows), read_at=ONE).tab("Universe")
+    assert len(tab.rows) == len(tab.sector_averages) == len(tab.index_statistics) == 1
+    with pytest.raises(MarketFileError, match="missing pricing column"):
+        parse_rv_book(_book(Universe=[head[:-1]]), read_at=ONE)
+
+
+@pytest.mark.parametrize(("column", "kind"), [("FIGI", "figi"), ("Bloomberg ID", "bloomberg_id")])
+def test_legacy_merge_deduplicates_case_variant_conflicts(column: str, kind: str):
+    first = table({**SAMPLE, "FIGI": None, column: "syn_dup"})
+    second = table({**SAMPLE, "FIGI": None, column: "SYN_DUP", "Borrower Name": "Other"})
+    current = parse_rv_book(_book(a=first), read_at=TWO)
+    assert rv_book.tranche_identity(current.rows()[0]).key == "SYN_DUP"
+    merged = merge_last_good(parse_rv_book(_book(b=second), read_at=ONE), current)
+    assert merged.notices == (f"Conflicting {kind}: SYN_DUP",)
+
+
 # --- values ------------------------------------------------------------------------------------
 
 
@@ -135,6 +160,29 @@ def test_a_repeated_header_reads_repeated_and_no_rows():
     tab = parse_rv_book(book, read_at=ONE).tab("tab")
     assert tab.result == "header changed: repeated Bid"
     assert tab.rows == ()
+
+
+@pytest.mark.parametrize(
+    ("header", "error"),
+    [
+        (["Index", "Avg Price", "Avg Price"], "header changed: repeated Avg Price"),
+        (["Index", "Currency", "Bid"], "no valid index table"),
+        (["Index", "Index ID", "Δ 1D", "Δ1D"], "header changed: repeated Δ1D"),
+    ],
+)
+def test_v2_rejects_invalid_index_headers(header: list[str], error: str) -> None:
+    raw = mini({"Universe": table(SAMPLE), "Index Statistics": [header]})
+    with pytest.raises(MarketFileError, match=f"RV book Index Statistics: {error}"):
+        parse_rv_book(raw, read_at=ONE)
+
+
+def test_v2_prefers_explicit_index_statistics() -> None:
+    index = [["Index", "Index ID"]]
+    raw = _book(Universe=table(SAMPLE), **{"index-statistics": index, "Index Statistics": index})
+    book = parse_rv_book(raw, read_at=ONE)
+    kinds = [(tab.tab, tab.tab_kind) for tab in book.tabs]
+    assert kinds == [("Universe", "universe"), ("Index Statistics", "index")]
+    assert book.notices == ("Ignored tab during Universe cutover: index-statistics",)
 
 
 def test_a_second_issuer_table_on_a_tab_becomes_a_note():
@@ -273,6 +321,10 @@ def _book(**sheets: list[list[Any]]) -> bytes:
 def test_merge_without_a_previous_read_is_the_current_read():
     current = parse_rv_book(one_row(), read_at=ONE)
     assert merge_last_good(None, current) is current
+    rows = table({**SAMPLE, "Ranking": "1L"})
+    previous = parse_rv_book(_book(Universe=rows), read_at=ONE)
+    current = parse_rv_book(_book(universe=rows), read_at=TWO)
+    assert [tab.tab for tab in merge_last_good(previous, current).tabs] == ["universe"]
 
 
 def test_a_tab_that_lost_its_table_or_the_sheet_keeps_rows_and_reports_why(
@@ -449,8 +501,11 @@ def test_a_block_beside_the_table_does_not_cut_it_short():
 def test_a_kept_tab_that_became_a_peer_layout_is_listed():
     first = parse_rv_book(_book(a=table(SAMPLE)), read_at=ONE)
     peers = [["Group", "Company", "Bloomberg ID", "Loan Type", "Ratings", "Size", "Bid"]]
-    merged = merge_last_good(first, parse_rv_book(_book(a=peers), read_at=TWO))
-    assert merged.header_changes() == ("header changed: a, peer layout: not read",)
+    current = parse_rv_book(_book(a=peers), read_at=TWO)
+    assert (current.tab("a").tab_kind, current.tab("a").rows) == ("legacy_peer", ())
+    merged = merge_last_good(first, current)
+    assert merged.header_changes() == ("header changed: a, missing Ranking, Maturity",)
+    assert merged.tab("a").tab_kind == "legacy_issuer"
 
 
 def test_a_not_available_token_may_carry_dots_but_not_a_slash():
@@ -714,3 +769,104 @@ def test_a_token_with_extra_spaces_is_still_a_token_and_is_kept_as_written():
     text = "#N/A Field  Not Applicable"
     row = parse_rv_book(one_row(Company=text), read_at=ONE).tab("tab").rows[0]
     assert row.values["Company"] == RvValue(None, token=text)
+
+
+def test_universe_cutover_ignores_legacy_tabs_with_broken_index_headers():
+    uni_head = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "Bid"]
+    uni_row = ["Acme", "Acme Corp", "1L", "B2 / B", date(2030, 6, 15), 99.5]
+    idx_head = ["Index", "Avg Price", "YTM"]
+    idx_row = ["US HY", 98.5, 6.25]
+    bad_index = ["Index", "Avg Price", "Avg Price"]
+
+    # Case 1: lingering legacy index tab alongside Universe + Index Statistics
+    book1 = parse_rv_book(
+        mini(
+            {
+                "Universe": [uni_head, uni_row],
+                "Index Statistics": [idx_head, idx_row],
+                "old-index": [bad_index, ["Old HY", 99.0, 99.0]],
+            }
+        ),
+        read_at=ONE,
+    )
+    assert [t.tab for t in book1.tabs] == ["Universe", "Index Statistics"]
+    assert "Ignored tab during Universe cutover: old-index" in book1.notices
+
+    # Case 2: lingering legacy sector tab with broken inline Index block (with Index Statistics)
+    sw_rows = [
+        *table({**SAMPLE}),
+        [],
+        bad_index,
+        ["Old HY", 99.0, 99.0],
+    ]
+    book2 = parse_rv_book(
+        mini(
+            {
+                "Universe": [uni_head, uni_row],
+                "Index Statistics": [idx_head, idx_row],
+                "software": sw_rows,
+            }
+        ),
+        read_at=ONE,
+    )
+    assert [t.tab for t in book2.tabs] == ["Universe", "Index Statistics"]
+    assert "Ignored tab during Universe cutover: software" in book2.notices
+
+    # Case 3: lingering legacy sector tab with broken inline Index block (no Index Statistics)
+    book3 = parse_rv_book(
+        mini({"Universe": [uni_head, uni_row], "software": sw_rows}),
+        read_at=ONE,
+    )
+    assert [t.tab for t in book3.tabs] == ["Universe"]
+    assert "Ignored tab during Universe cutover: software" in book3.notices
+
+
+def test_book_notices_sanitize_control_characters(monkeypatch: pytest.MonkeyPatch):
+    from deploy_vii.inputs import portfolio_export as wb_mod
+
+    uni_head = ["Company", "Borrower Name", "Bloomberg", "Ranking", "Rating", "Maturity", "Bid"]
+    dirty_id = "SYN_DUP\r\nFAKE: note\x85\u2028"
+    book = parse_rv_book(
+        mini(
+            {
+                "Universe": [
+                    uni_head,
+                    ["Acme", "Acme Corp", dirty_id, "1L", "B2 / B", date(2029, 1, 1), 99.0],
+                    ["Beta", "Beta Corp", dirty_id, "1L", "B2 / B", date(2031, 1, 1), 98.0],
+                ]
+            }
+        ),
+        read_at=ONE,
+    )
+    assert len(book.notices) == 1
+    assert all(ch.isprintable() for note in book.notices for ch in note)
+    assert "\r" not in book.notices[0] and "\n" not in book.notices[0]
+
+    dirty_title = "old\r\nFake\x1b[31m\x00tab"
+    fake_sheets = [
+        (
+            "Universe",
+            [
+                (1, [wb_mod.Cell(h) for h in uni_head]),
+                (
+                    2,
+                    [
+                        wb_mod.Cell("Acme"),
+                        wb_mod.Cell("Acme Corp"),
+                        wb_mod.Cell("SYN1"),
+                        wb_mod.Cell("1L"),
+                        wb_mod.Cell("B2 / B"),
+                        wb_mod.Cell("2029-01-01"),
+                        wb_mod.Cell("99.0", numeric=True),
+                    ],
+                ),
+            ],
+        ),
+        (dirty_title, [(1, [wb_mod.Cell("other")])]),
+    ]
+    monkeypatch.setattr(rv_book, "_workbook_rows", lambda _raw: fake_sheets)
+    book2 = parse_rv_book(b"unused", read_at=ONE)
+    assert len(book2.notices) == 1
+    assert book2.notices[0].startswith("Ignored tab during Universe cutover: ")
+    assert all(ch.isprintable() for note in book2.notices for ch in note)
+    assert "\r" not in book2.notices[0] and "\n" not in book2.notices[0]

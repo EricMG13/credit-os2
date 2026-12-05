@@ -353,7 +353,7 @@ def _match(snapshot: Snapshot, identities: Sequence[MarketIssuer]) -> MatchResul
     if snapshot.book is None:
         return None
     return match_issuers(
-        snapshot.book.rows(),
+        snapshot.book.issuer_rows(),
         rv_issuers(identities),
         snapshot.aliases,
         snapshot.mapping,
@@ -454,7 +454,7 @@ def _block(block: Block) -> dict[str, Any]:
 
 def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
     """The tabs holding rows, each with its own stale mark and read time."""
-    held = () if snapshot.book is None else snapshot.book.tabs
+    held = () if snapshot.book is None else snapshot.book.issuer_tabs()
     return [
         {
             "tab": tab.tab,
@@ -469,7 +469,7 @@ def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
 
 
 def _averages(snapshot: Snapshot) -> list[dict[str, Any]]:
-    held = () if snapshot.book is None else snapshot.book.tabs
+    held = () if snapshot.book is None else snapshot.book.issuer_tabs()
     return [
         {**_block(block), "sector": tab_sector(snapshot, block.tab)}
         for tab in held
@@ -544,9 +544,10 @@ def market_reply(
             if match.matched_by is not None
             for row in match.rows
         }
-        names = figi_borrower_names(snapshot.book.rows())
-        tabs = {tab.tab: tab for tab in snapshot.book.tabs}
-        for row in snapshot.book.rows():  # book order: tab, then line
+        rows = snapshot.book.issuer_rows()
+        names = figi_borrower_names(rows)
+        tabs = {tab.tab: tab for tab in snapshot.book.issuer_tabs()}
+        for row in rows:  # book order: tab, then line
             owner = owners.get((row.tab, row.line))
             if owner is not None:
                 made = _instrument(owner, row, tabs[row.tab], snapshot, names)
