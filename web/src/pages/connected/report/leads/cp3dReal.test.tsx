@@ -65,12 +65,15 @@ it("keeps the five transcribed records exact in the table and their original tra
     ["N", "2033-02-10", "6.2", "248 bp three-year DM"],
   ] as const;
   for (const [instrument, ...cells] of expected) {
-    const row = within(tile.getByRole("row", { name: new RegExp(`^TransDigm ${instrument} /`) }));
+    const row = within(
+      tile.getByRole("row", { name: new RegExp(`^TransDigm ${instrument} (?!/)`) }),
+    );
     for (const name of cells) expect(row.getByRole("cell", { name })).toBeVisible();
   }
   fireEvent.click(tile.getByRole("button", { name: /sources for TransDigm L/ }));
   const trace = screen.getByRole("dialog");
   expect(trace).toHaveTextContent("Handoff line 46");
+  expect(trace).toHaveTextContent(/TransDigm L \/ BL\d+/);
   expect(trace).toHaveTextContent(
     "Maturity reproduced from sheet, whereas annual report states 2032-01-19",
   );

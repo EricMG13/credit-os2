@@ -16,6 +16,7 @@ import {
   unitLabel,
 } from "../publishedReport";
 import { namedTable } from "../reportView";
+import { withoutInstrumentCode } from "../drawnNames";
 import { amount, distinct } from "../visuals/visualData";
 import { GapCell, KeyValues, LeadFigure, statedGap, TableOrCards, Trace } from "./leads/parts";
 import { PublishedSource } from "./PublishedTrace";
@@ -705,7 +706,8 @@ export function SecurityBasis({
   );
 }
 
-/** Peer and benchmark levels against the instrument, the module's passage and table as written. */
+/** Peer and benchmark levels against the instrument, the module's passage and table as written; a
+ * market identifier closing a cell is left to the row's trace. */
 export function PeerLevels({
   peers,
   href,
@@ -714,7 +716,9 @@ export function PeerLevels({
   href: EvidenceHref;
 }) {
   const label = "Comparables";
-  const written = writtenTable(sourceOf(peers.table), href);
+  const source = sourceOf(peers.table);
+  const rows = source.rows.map((cells) => cells.map(withoutInstrumentCode));
+  const written = writtenTable({ ...source, rows }, href);
   return (
     <Tile
       span={12}

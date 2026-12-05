@@ -283,6 +283,7 @@ def _let_go(db: sqlite3.Connection, source_id: int | None) -> str | None:
     if never is None:
         db.execute("UPDATE sources SET state='paused' WHERE id=?", (source_id,))
         return "paused"
+    retire_id(db, "sources", source_id)  # a number the owner was told to approve is not reused
     db.execute("DELETE FROM source_logos WHERE source_id=?", (source_id,))  # its icon, if any
     db.execute("DELETE FROM sources WHERE id=?", (source_id,))
     return "deleted"
