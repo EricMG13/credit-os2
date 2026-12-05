@@ -1553,6 +1553,9 @@ def _signal_rows_from_db(
     db_path: Path, query: str, cutoff: date, limit: int
 ) -> list[dict[str, Any]]:
     if not db_path.is_file():
+        # Documented fail-open, as for a bad database below: the research loop goes on without the
+        # archive, and the log names the path, so a mistyped --signal-root is not read as no news.
+        log.warning("signal_search found no Signal database at %s; returning no stories", db_path)
         return []
     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
     if not tokens:
