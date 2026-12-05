@@ -8,7 +8,7 @@ describe("earnings reading for a unit outside the ruled symbol table", () => {
     const read = earningsAgainstDebt(cp1Entry());
     if (!read) throw new Error("the CP-1 fixture must carry earnings");
     const reading = earningsReading({ ...read, unit: "R$m" }, "FY2023, FY2024");
-    expect(reading).toContain("FY2023 6,585");
+    expect(reading).toContain("FY23 6,585");
     expect(reading).not.toContain("year on year");
   });
 });

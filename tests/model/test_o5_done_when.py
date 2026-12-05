@@ -300,13 +300,13 @@ class Trap(Mapping[str, str]):
 
 
 def test_the_live_pause_refuses_and_touches_no_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    ruling = REPO / "docs" / "rulings" / "2026-10-31-context-plan.md"
-    assert ruling.is_file()
+    ruling = REPO / "docs" / "rulings" / "2026-11-13-negative-cash-not-calculable.md"
+    assert ruling.is_file()  # a real user ruling that lifts no pause
     trap, os_trap = Trap(), Trap()
     with monkeypatch.context() as scoped:  # pytest itself reads os.environ outside the test body
         scoped.setattr(os, "environ", os_trap)
         for environ in (trap, None):
-            with pytest.raises(LivePauseInForce):
+            with pytest.raises(LivePauseInForce, match="exactly one lifts: line"):
                 live_adapter(SPEC, ruling, environ=environ)
     assert trap.touched == [] and os_trap.touched == []
 

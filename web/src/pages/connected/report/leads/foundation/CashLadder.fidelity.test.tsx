@@ -38,10 +38,10 @@ function draw(cfo: string) {
 it("draws the stated FY2023 amounts with their unit and the distinct FY2024 gap reasons", () => {
   const tile = draw(CFO_GAP);
   const figure = within(tile).getByRole("img");
-  expect(figure).toHaveAccessibleName(/Cash conversion, \$m, FY2024, FY2023 in brackets/);
-  expect(figure).toHaveAccessibleName(/latest EBITDA unavailable \(FY2023 200\)/);
-  expect(figure).toHaveAccessibleName(/latest interest unavailable \(FY2023 100\)/);
-  expect(figure).toHaveAccessibleName(/latest operating cash unavailable \(FY2023 75\)/);
+  expect(figure).toHaveAccessibleName(/Cash conversion, \$m, FY24, FY23 in brackets/);
+  expect(figure).toHaveAccessibleName(/latest EBITDA unavailable \(FY23 200\)/);
+  expect(figure).toHaveAccessibleName(/latest interest unavailable \(FY23 100\)/);
+  expect(figure).toHaveAccessibleName(/latest operating cash unavailable \(FY23 75\)/);
   const bars = [...figure.querySelectorAll("rect[data-prior]")];
   expect(bars.map((bar) => [bar.getAttribute("data-prior"), bar.getAttribute("data-to")])).toEqual([
     ["EBITDA (Adjusted)", "200"],

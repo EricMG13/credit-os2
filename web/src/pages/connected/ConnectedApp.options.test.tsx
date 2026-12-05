@@ -85,6 +85,7 @@ describe("connected run start: Module options and Valuation as fields", () => {
   };
   const peers = () => screen.getByRole("region", { name: "Peers" });
   const precedents = () => screen.getByRole("region", { name: "Precedents" });
+  const issuerMarket = () => screen.getByRole("region", { name: "Issuer market values" });
 
   it("K1 sends the loaded values when nothing is touched", async () => {
     const sent = await sentContext(await advancedStart());
@@ -197,12 +198,13 @@ describe("connected run start: Module options and Valuation as fields", () => {
     const fetchMock = await advancedStart();
     expect(screen.queryByLabelText("Market cap (m)")).toBeNull();
     pick("Valuation basis", "issuer_trading");
-    pick("Market cap (m)", "3100");
-    pick("Net debt (m)", "1900");
-    pick("Enterprise value (m)", "5000");
-    pick("EBITDA basis", "LTM");
-    pick("Market data as-of", "2026-10-30");
-    pick("Market data source", "Exchange close");
+    const market = issuerMarket();
+    typeIn(market, "Market cap (m)", "3100");
+    typeIn(market, "Net debt (m)", "1900");
+    typeIn(market, "Enterprise value (m)", "5000");
+    typeIn(market, "EBITDA basis", "LTM");
+    typeIn(market, "Market data as-of", "2026-10-30");
+    typeIn(market, "Market data source", "Exchange close");
     const sent = await sentContext(fetchMock);
     expect(sent.valuation.issuer_market).toEqual({
       market_cap_m: "3100",

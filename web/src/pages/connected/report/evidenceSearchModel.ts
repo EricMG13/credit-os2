@@ -13,6 +13,7 @@ import { handoffBlockAt, traceDetails } from "../ReportContent";
 import { citationsAt } from "./traceCitations";
 import { readGaps, registerGapRows } from "./gapReader";
 import { drawnSections } from "./evidenceDrawn";
+import { citationsByFile } from "./EvidenceSources";
 import { handoffName } from "./evidenceLabels";
 
 export type SearchHit = {
@@ -70,16 +71,42 @@ function citedSources(
 }
 
 /**
+ * Whether a source is listed under a module filter: the module's own source references name it,
+ * either its handoff's Sources section (`readBy`) or a citation on a line of its designated
+ * handoff. A citation that names no file is not matched to one by its label. No filter, every source.
+ */
+function moduleCites(
+  run: PublishedRun,
+  entries: OutputEntry[],
+  snapshot: Snapshot | undefined,
+  module: string | undefined,
+) {
+  if (!module) return () => true;
+  const { sources, unused, unrecorded } = run.evidence;
+  const cited =
+    snapshot &&
+    citationsByFile(
+      snapshot,
+      entries.filter((entry) => entry.selected && entry.output.module === module),
+      new Set([...sources, ...unused, ...unrecorded].map(({ name }) => name)),
+    ).byFile;
+  return (source: PublishedRun["evidence"]["sources"][number]) =>
+    source.readBy.includes(module) || Boolean(cited?.has(source.name));
+}
+
+/**
  * The run's handoff lines (designated handoffs only), source files and recorded gaps whose text
  * holds every typed word as a case-insensitive substring. Document order, no ranking, no fuzzy
  * matching. A table row matches on its cells together; a word is not looked for across a cell edge.
  * Text is matched as the reader sees it: a module is found by its name, not by its code.
+ * With a module filter, only the source files that module cites are listed.
  */
 export function searchEvidence(
   query: string,
   entries: OutputEntry[],
   run: PublishedRun,
   snapshot?: Snapshot,
+  moduleFilter?: string,
 ) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const none = {
@@ -171,6 +198,7 @@ export function searchEvidence(
       }
     }
   }
+  const listed = moduleCites(run, entries, snapshot, moduleFilter);
   let row = -1;
   const sources: SearchHit[] = [
     { label: "Used by a module", rows: run.evidence.sources },
@@ -179,15 +207,14 @@ export function searchEvidence(
   ].flatMap(({ label, rows }) =>
     rows.flatMap((source) => {
       row += 1;
-      return holds(
-        [
-          source.name,
-          source.type ?? "",
-          source.documentDate ?? "",
-          source.sha256 ?? "",
-          label,
-        ].join(" "),
-      )
+      const text = [
+        source.name,
+        source.type ?? "",
+        source.documentDate ?? "",
+        source.sha256 ?? "",
+        label,
+      ].join(" ");
+      return listed(source) && holds(text)
         ? [
             {
               key: `${label}:${source.name}`,

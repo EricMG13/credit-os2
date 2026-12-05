@@ -82,14 +82,21 @@ function labelBody(
   const annual = kind === "fy" || kind === "fiscal-year";
   const forecast =
     parsed.periodClass === "forecast" || kind === "forecast" || kind === "forecast-year";
-  const count = /\b([369]M)(?![A-Z])/i.exec(name)?.[1]?.toUpperCase();
-  if (count) return `${count}-${yy}`;
-  if (parsed.span === "quarter") return `Q${String(month / 3)}-${yy}`;
-  if (parsed.span === "half") return `H${String(month / 6)}-${yy}`;
-  if (parsed.span === "date") return datedLabel(parsed.end, kind, notation.fiscalYearEnd);
-  if (parsed.span === "month") return monthLabel(parsed.end);
   const suffix = /\d([EFBP])$/i.exec(name)?.[1]?.toUpperCase();
   const estimate = suffix ?? (forecast ? "E" : "");
+  // An interim label keeps the same marker; `NTM` is drawn as its own prefix and needs none.
+  const marker = suffix ?? (/\bNTM\b/i.test(name) ? "" : estimate);
+  const count = /\b([369]M)(?![A-Z])/i.exec(name)?.[1]?.toUpperCase();
+  if (count) return `${count}-${yy}${marker}`;
+  if (parsed.span === "quarter") return `Q${String(month / 3)}-${yy}${marker}`;
+  if (parsed.span === "half") return `H${String(month / 6)}-${yy}${marker}`;
+  if (parsed.span === "date") {
+    const dated = datedLabel(parsed.end, kind, notation.fiscalYearEnd);
+    // An event or as-of date is drawn to the day: a marker glued to its year would misread.
+    const bare = kind === "event" || kind === "as-of" || dated.endsWith("E");
+    return bare ? dated : `${dated}${marker}`;
+  }
+  if (parsed.span === "month") return `${monthLabel(parsed.end)}${marker}`;
   if (/^CY\s*\d/i.test(name)) return `CY${yy}${estimate}`;
   if (FISCAL_YEAR.test(name) || annual || forecast) return `FY${yy}${estimate}`;
   return String(year);
@@ -109,7 +116,9 @@ function singleLabel(written: string, notation: PeriodNotation): string | null {
   const hint = prefix(dated);
   const end = dateOf(notation.end ?? written.trim().split(/\s+\/\s+/)[1]);
   const month = end ? monthLabel(end) : null;
-  const qualifier = notation.showEndMonth && month && month !== body ? ` · ${month}` : "";
+  // A body that already names that month (`Sep-24`, `Sep-24E`) is not qualified with it again.
+  const qualifier =
+    notation.showEndMonth && month && month !== body.replace(/[EFBP]$/, "") ? ` · ${month}` : "";
   return `${hint ? `${hint} ` : ""}${body}${qualifier}`;
 }
 
