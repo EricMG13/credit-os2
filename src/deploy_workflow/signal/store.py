@@ -1043,12 +1043,13 @@ def _propose(
             )
         if _spelled_otherwise(db, url):
             raise Conflict(f"source url {url!r} already exists")
+        source_id = fresh_id(db, "sources")
         try:
-            cur = db.execute(
+            db.execute(
                 "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
                 " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
                 (
-                    fresh_id(db, "sources"),
+                    source_id,
                     name,
                     kind,
                     url,
@@ -1058,8 +1059,7 @@ def _propose(
             )
         except sqlite3.IntegrityError as exc:
             raise Conflict(f"source url {url!r} already exists") from exc
-    assert cur.lastrowid is not None
-    return cur.lastrowid
+    return source_id
 
 
 def insert_source(db: sqlite3.Connection, name: str, kind: str, url: str, proposed_by: str) -> int:
@@ -1070,13 +1070,13 @@ def insert_source(db: sqlite3.Connection, name: str, kind: str, url: str, propos
     url = canonical_url(url)
     if _spelled_otherwise(db, url):
         raise Conflict(f"source url {url!r} already exists")
-    cur = db.execute(
+    source_id = fresh_id(db, "sources")
+    db.execute(
         "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at)"
         " VALUES(?, ?, ?, ?, 'proposed', ?, ?)",
-        (fresh_id(db, "sources"), name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
+        (source_id, name, kind, url, proposed_by, _utc_text(datetime.now(UTC))),
     )
-    assert cur.lastrowid is not None
-    return cur.lastrowid
+    return source_id
 
 
 def _spelled_otherwise(db: sqlite3.Connection, url: str) -> bool:
@@ -1183,6 +1183,7 @@ def remove_source(db: sqlite3.Connection, source_id: int, *, with_stories: bool)
                 ("source_logos", "source_id"),
             ):
                 db.execute(f"DELETE FROM {table} WHERE {column}=?", (source_id,))
+            retire_id(db, "sources", source_id)
             db.execute("DELETE FROM sources WHERE id=?", (source_id,))
             return gone
 
