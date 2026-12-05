@@ -18,6 +18,7 @@ from deploy_workflow.signal import issuer_view, issuers
 from react_frontend import market
 
 PROJECTION_RELATIVE_PATH = Path("_engine") / "coverage_signal_projection.json"
+CALLER_DEADLINE_SECONDS = 0.250
 SIGNAL_STATES = frozenset({"ok", "empty", "stale", "locked", "disconnected", "disabled"})
 type _State = Literal["ok", "empty", "stale", "locked", "disconnected", "disabled"]
 type _Payload = Mapping[str, Any]
@@ -235,12 +236,14 @@ class _ReadOptions(TypedDict):
 def issuer_identities_with_pin(
     publication: _Payload | None, **options: Unpack[_ReadOptions]
 ) -> tuple[MarketIssuer, ...]:
+    t0 = monotonic()
     desk = options["market_desk"]
     reader, path = options.get("signal_reader"), options.get("projection_path")
     pinned: tuple[MarketIssuer, ...] = ()
     if reader and path is not None:
         enabled, load = options.get("signal_enabled", True), options.get("reader_fn")
-        result = reader.read(path, enabled=enabled, reader_fn=load)
+        budget = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0))
+        result = reader.read(path, enabled=enabled, deadline_s=budget, reader_fn=load)
         if result.state in {"ok", "empty"} and (proj := result.projection) is not None:
             pinned = tuple(
                 MarketIssuer(i.library_key, i.name, i.cik, aliases=i.aliases)
@@ -249,6 +252,7 @@ def issuer_identities_with_pin(
             if desk is not None:
                 desk.update_pinned_signal_identities(pinned, generation=proj.generation)
     if desk is not None:
-        pinned = desk.pinned_signal_identities()
+        remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.015)
+        pinned = desk.pinned_signal_identities(deadline_s=remaining)
     ordered = sorted(pinned, key=lambda i: (i.key, i.name, i.cik))
     return market.issuer_identities(publication, None, pinned=ordered)

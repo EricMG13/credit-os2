@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event
+from time import monotonic, sleep
 from unittest.mock import Mock
 from urllib.parse import urlsplit
 
@@ -63,6 +64,58 @@ def test_pins_reject_stale_generation_even_after_empty_publication(tmp_path: Pat
     reopened = market.Desk(tmp_path)
     reopened.update_pinned_signal_identities(old, generation=4)
     assert reopened.pinned_signal_identities() == ()
+
+
+@pytest.mark.parametrize("delay", ["pin write", "warm metadata"])
+def test_outage_pins_fit_the_caller_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay: str
+) -> None:
+    desk, reader = market.Desk(tmp_path), sp.SignalProjectionReader()
+    writing, release = Event(), Event()
+    library, pin = MarketIssuer("k1", "Alpha"), MarketIssuer("k1", "Linked")
+    publication = {
+        "workspace": {"runs": {"a": {"folder": "r1", "issuerKey": "k1"}}},
+        "catalogue": {"real": [{"id": "r1", "name": "Alpha"}]},
+    }
+    clock, stat = desk._clock, Path.stat
+
+    def slow_clock():
+        writing.set()
+        sleep(0.360)
+        return clock()
+
+    def slow_stat(path, **kwargs):
+        if path == desk._store and kwargs.get("follow_symlinks", True):
+            sleep(0.090)
+        return stat(path, **kwargs)
+
+    with ThreadPoolExecutor(1) as worker:
+        try:
+            if delay == "pin write":
+                monkeypatch.setattr(desk, "_clock", slow_clock)
+                writer = worker.submit(desk.update_pinned_signal_identities, (pin,), generation=1)
+                assert writing.wait(1)
+            else:
+                desk.update_pinned_signal_identities((pin,), generation=1)
+                monkeypatch.setattr(Path, "stat", slow_stat)
+            start = monotonic()
+            identities = sp.issuer_identities_with_pin(
+                publication,
+                signal_root=None,
+                market_desk=desk,
+                signal_reader=reader,
+                projection_path=sp.projection_path(tmp_path),
+                reader_fn=lambda _: (release.wait(1), None)[1],
+            )
+            assert monotonic() - start <= 0.250
+            if delay == "pin write":
+                writer.result(timeout=1)
+                assert identities == (library,)
+            else:
+                assert identities == (library, pin)
+        finally:
+            release.set()
+            reader.close()
 
 
 def test_reader_never_submits_a_third_wedged_read(

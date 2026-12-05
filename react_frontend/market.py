@@ -1372,6 +1372,10 @@ def _computed_sections(
     }
 
 
+def _pinned_issuers(rows: Sequence[sqlite3.Row]) -> tuple[MarketIssuer, ...]:
+    return tuple(MarketIssuer(r[0], r[1], r[2], aliases=tuple(json.loads(r[3]))) for r in rows)
+
+
 class Desk:
     """One worker per live application. The stored book is the last good rows of each RV book tab
     (invariants I1 to I12 of the Phase B plan: the lock is held only around sqlite work, a read
@@ -1387,7 +1391,8 @@ class Desk:
         self._clock = clock
         self._lock = threading.Lock()
         self._purge_hooks = [on_purge] if on_purge is not None else []
-        self._pinned_cache: tuple[int, tuple[MarketIssuer, ...]] | None = None
+        self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
+        self._pinned_loaded: bool = False
         self._pin_lock = threading.Lock()
         self._wake = threading.Event()
         self._stopped = threading.Event()
@@ -1537,28 +1542,35 @@ class Desk:
                     return int(market_history.history_status(db)["revision"])
         return 0
 
-    def pinned_signal_identities(self) -> tuple[MarketIssuer, ...]:
-        if (cached := self._pinned_cache) is not None and self._store.exists():
-            _refuse_links(self._store)
-            return cached[1]
-        with self._pin_lock:
-            rows = self.query_history(lambda db: db.execute(_PINNED_IDENTITIES).fetchall())
-            if rows is None:
-                self._pinned_cache = None
-                return ()
-            pins = tuple(
-                MarketIssuer(r[0], r[1], r[2], aliases=tuple(json.loads(r[3]))) for r in rows
-            )
-            columns = rows[0].keys() if rows else ()
-            gen = rows[0]["generation"] if "generation" in columns else 0
-            self._pinned_cache = (gen, pins)
-            return pins
+    def pinned_signal_identities(
+        self, *, deadline_s: float | None = None
+    ) -> tuple[MarketIssuer, ...]:
+        """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
+        if deadline_s is None:
+            if self._pinned_loaded and self._store.exists():
+                _refuse_links(self._store)
+                return self._pinned_snapshot
+            self._pin_lock.acquire()
+        elif (
+            self._pinned_loaded
+            or deadline_s <= 0
+            or not self._pin_lock.acquire(timeout=min(deadline_s, 0.020))
+        ):
+            return self._pinned_snapshot
+        try:
+            if deadline_s is None or not self._pinned_loaded:
+                rows = self.query_history(lambda db: db.execute(_PINNED_IDENTITIES).fetchall())
+                self._pinned_snapshot = _pinned_issuers(rows or ())
+                self._pinned_loaded = rows is not None
+            return self._pinned_snapshot
+        finally:
+            self._pin_lock.release()
 
     def update_pinned_signal_identities(
         self, identities: Sequence[MarketIssuer], *, generation: int | None = None
     ) -> None:
         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
-        with self._lock, self._pin_lock:
+        with self._lock:
             if generation is None and not pins and not self._store.exists():
                 return
             with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
@@ -1567,20 +1579,29 @@ class Desk:
                         (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
                        FROM state WHERE id = 1"""
                 ).fetchone()[0]
-                if generation is not None and generation < stored:
-                    if self._pinned_cache is not None and self._pinned_cache[0] != stored:
-                        self._pinned_cache = None
-                    return
-                gen = generation or stored
-                rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
-                if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINNED_IDENTITIES)}:
-                    # The generation survives a projection with no explicit links.
-                    db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
-                    db.execute("DELETE FROM pinned_signal_identities")
-                    sql = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
-                    at = self._clock().isoformat()
-                    db.executemany(sql, ((*key, aliases, at, gen) for key, aliases in rows.items()))
-            self._pinned_cache = (gen, tuple(pins[key] for key in sorted(pins)))
+                gen = stored if generation is None else generation
+                if gen < stored:
+                    snapshot = _pinned_issuers(db.execute(_PINNED_IDENTITIES).fetchall())
+                else:
+                    rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+                    if gen != stored or rows != {
+                        r[:3]: r[3] for r in db.execute(_PINNED_IDENTITIES)
+                    }:
+                        # The generation survives a projection with no explicit links.
+                        db.execute(
+                            "UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,)
+                        )
+                        db.execute("DELETE FROM pinned_signal_identities")
+                        sql = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
+                        at = self._clock().isoformat()
+                        db.executemany(
+                            sql, ((*key, aliases, at, gen) for key, aliases in rows.items())
+                        )
+                    snapshot = tuple(pins[key] for key in sorted(pins))
+            with self._pin_lock:
+                # Publish after commit while the writer lock still orders updates on this desk.
+                self._pinned_snapshot = snapshot
+                self._pinned_loaded = True
 
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
