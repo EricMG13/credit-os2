@@ -111,6 +111,11 @@ def _add(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         )
 
 
+def _proposed(db: sqlite3.Connection, source_id: int) -> bool:
+    row = db.execute("SELECT state FROM sources WHERE id=?", (source_id,)).fetchone()
+    return row is not None and row["state"] == "proposed"
+
+
 def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     old = issuers.get(db, args.id)
     given = {"aliases": args.aliases, "cik": args.cik, "library_key": args.library_key}
@@ -121,21 +126,22 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         args.cik,
         args.library_key,
     )
-    issuers.edit_issuer(db, args.id, form, "owner (command line)", keep=keep)
+    gone = issuers.edit_issuer(db, args.id, form, "owner (command line)", keep=keep)
     new = issuers.get(db, args.id)
     said = f"issuer {new.id} changed: {new.name}"
-    if old.source_id is not None and old.source_id != new.source_id:
-        said += f"; its filing source {old.source_id} is paused"
-    if new.source_id is not None and new.source_id != old.source_id:
+    if gone:
+        said += f"; its filing source {old.source_id} is {gone}"
+    # By CIK, not source id: a deleted source's id can be given to the new one.
+    if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
         said += f"; its filing source {new.source_id} waits for the owner"
     print(said)
 
 
 def _remove(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     old = issuers.get(db, args.id)
-    issuers.remove_issuer(db, args.id)
-    paused = "" if old.source_id is None else f"; its filing source {old.source_id} is paused"
-    print(f"issuer {args.id} removed{paused}")
+    gone = issuers.remove_issuer(db, args.id)
+    said = f"; its filing source {old.source_id} is {gone}" if gone else ""
+    print(f"issuer {args.id} removed{said}")
 
 
 def _issuers(db: sqlite3.Connection, args: argparse.Namespace) -> None:

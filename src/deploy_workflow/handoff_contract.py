@@ -47,6 +47,10 @@ class HandoffTask:
     failed: Callable[[Exception], None] = _unheard
     # CP-8 reserves room for the assembled longitudinal pack before sending its first turn.
     first_turn_source: str | None = None
+    # The issues an earlier check gave the response under check (empty: it accepted it), None
+    # when it was never judged. A rule for newly written answers is repeated on a recheck only
+    # where it was given then. Read by the checker alone: not in the fingerprint.
+    prior_issues: tuple[str, ...] | None = None
 
 
 def _checked_handoff(

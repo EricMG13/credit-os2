@@ -1134,7 +1134,7 @@ def test_reference_role_rows_survive_own_instruments_named_index_and_peer(tmp_pa
             assert cell_of(opened, block=block, row=reference["Row"], column="Price").value is None
 
 
-def test_market_value_weight_keeps_all_28_digits_and_its_percentage_units(tmp_path):
+def test_market_value_weight_is_15_digit_number_and_sources_keeps_all_28_digits(tmp_path):
     built = cs.build_case(tmp_path, cs.CASES["full"])
     holdings = (
         rp.Position(1, borrower=cs.ISSUER_NAME, market_value=D(1), market_value_currency="GBP"),
@@ -1145,7 +1145,12 @@ def test_market_value_weight_keeps_all_28_digits_and_its_percentage_units(tmp_pa
     # GBP 1 of GBP 3 = 33 and one third percent, to the mandated 28 significant digits.
     expected = "33.33333333333333333333333333"
     matrix = cell_of(book, sheet="Matrix", block="Issuer weight", row=CLO, column="Weight (%)")
-    assert (matrix.data_type, matrix.value) == ("s", expected)
+    # D144: the weight is computed, so the cell is the number half-even to 15 significant digits
+    # (33.3333333333333, written by hand) and Sources keeps the 28 digits as text.
+    assert (matrix.data_type, matrix.value) == ("n", 33.3333333333333)
+    assert matrix.number_format == "General"  # no other number in its row: the ruling's General
+    (row,) = [r for r in sources(book) if (r["Sheet"], r["Cell"]) == ("Matrix", matrix.coordinate)]
+    assert row["Handoff text"] == expected and row["Kind"] == "computed"
     assert text_of(book, "Snapshot", "Recommendation", CLO, "Weight (%)") == f"={absolute(matrix)}"
 
 

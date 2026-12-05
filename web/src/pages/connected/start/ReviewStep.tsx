@@ -6,8 +6,12 @@ import { ErrorNotice, heading } from "../layout";
 import { decided, groupLimits } from "./limits";
 import { moduleNames } from "./limitWords";
 import { ReviewSheet } from "./ReviewSheet";
-import { type FormStep, PREFLIGHT_GUIDANCE, SYNTHETIC_LIMITS, type Review } from "./intake";
+import { type FormStep, SYNTHETIC_LIMITS, type Review } from "./intake";
 import { HEADING_FOCUS, focusStep } from "./fields";
+
+/** Beside the unverified-pair sentence, the review-only line is its action alone (the reason is said once). */
+const PREFLIGHT_ACTION =
+  "Ask the person running Credit OS to start the service with --copilot-preflight.";
 
 function ReviewApproval({
   blocker,
@@ -168,11 +172,16 @@ function ReviewSubmit({
       {error && <ErrorNotice>{error}</ErrorNotice>}
       <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
         <p id="run-submit-cost" className="min-w-48 flex-1 text-small text-text-secondary">
-          <SubmissionCost synthetic={synthetic} capText={capText} />
+          <SubmissionCost
+            synthetic={synthetic}
+            capText={capText}
+            disabled={submitDisabled}
+            modelVerified={modelVerified}
+          />
           {!synthetic && !modelVerified && (
             <span className="mt-2 block">
               {reviewOnly
-                ? PREFLIGHT_GUIDANCE
+                ? PREFLIGHT_ACTION
                 : "Paid Submit needs a verified model and effort. Choose a verified pair in Advanced and review the run again. Refreshing or leaving Start a run discards your browser draft."}
             </span>
           )}
@@ -304,19 +313,37 @@ function submitBlocker(undecided: number, approved: boolean) {
   return approved ? "" : "Approve the summary before submitting.";
 }
 
-function SubmissionCost({ synthetic, capText }: { synthetic: boolean; capText: string | null }) {
+/**
+ * The cost sentence follows Submit: while Submit is disabled it never promises a confirmation, and
+ * for an unverified model and effort it says that is why (E-ST-05).
+ */
+function SubmissionCost({
+  synthetic,
+  capText,
+  disabled,
+  modelVerified,
+}: {
+  synthetic: boolean;
+  capText: string | null;
+  disabled: boolean;
+  modelVerified: boolean;
+}) {
+  const opens = disabled ? "" : "Submit opens a confirmation. ";
   if (synthetic)
+    return <>{opens}The test uses the supplied documents and makes no paid provider calls.</>;
+  const unverified =
+    "Submit is unavailable: this model and effort are not verified for this service.";
+  if (capText === null)
     return (
       <>
-        Submit opens a confirmation. The test uses the supplied documents and makes no paid provider
-        calls.
+        The spending cap is unavailable. Reopen the form to load it before submitting.
+        {!modelVerified && ` ${unverified}`}
       </>
     );
-  if (capText === null)
-    return <>The spending cap is unavailable. Reopen the form to load it before submitting.</>;
+  if (!modelVerified) return <>{unverified}</>;
   return (
     <>
-      Submit opens a confirmation. Once confirmed, this run can spend up to{" "}
+      {opens}Once confirmed, this run can spend up to{" "}
       <strong className="tabular-nums">{capText}</strong>.
     </>
   );

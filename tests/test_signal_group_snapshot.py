@@ -77,11 +77,13 @@ def seed_groups(db: sqlite3.Connection) -> None:
     lev = groups.create_group(db, WRITER, "Leveraged credit", "everyone")
     ship = groups.create_group(db, WRITER, "Shipping desk", "invited")
     prep = groups.create_group(db, WRITER, "Committee prep", "invited")
+    groups.remove_member(db, WRITER, lev, "Mara L")  # the creator leaves, to rejoin in this order
     for name in ("Tobias O", "Ines K", "Mara L", "Jonas W", "Amir S", "Lea P"):
         groups.add_member(db, WRITER, lev, name)
     for name in ("Mara L", "Tobias O", "Amir S"):
         groups.add_member(db, WRITER, ship, name)
     groups.add_member(db, WRITER, prep, "Ines K")
+    groups.remove_member(db, WRITER, prep, "Mara L")  # the creator leaves: only Ines K remains
     one, _ = threads.share(db, INES, lev, threads.Item(1, "Sharing for Thursday."), at(hours=1))
     threads.reply(db, WRITER, 1, "Agreed. Check the test date.", at(minutes=50))
     threads.comment(db, JONAS, one, "Wrong thread", at(minutes=40))
@@ -562,6 +564,7 @@ def test_top_counts_only_threads_in_the_viewers_own_groups_and_live_comments(
     were removed, raise nothing."""
     db = seed_sample(tmp_path)
     open_desk = groups.create_group(db, WRITER, "Open desk", "everyone")
+    groups.remove_member(db, WRITER, open_desk, "Mara L")  # its creator, a member from the start
     thread, _ = threads.share(db, INES, open_desk, threads.Item(1), at(minutes=30))
     for n in range(8):
         threads.comment(db, INES, thread, f"point {n}", at(minutes=20))
@@ -624,6 +627,7 @@ def test_comment_opens_the_thread_in_her_own_group_before_a_livelier_open_one(
     groups.add_member(db, WRITER, mine, "Mara L")
     groups.add_member(db, WRITER, mine, "Ines K")
     lively = groups.create_group(db, WRITER, "Lively", "everyone")
+    groups.remove_member(db, WRITER, lively, "Mara L")  # its creator, a member from the start
     threads.share(db, INES, mine, threads.Item(1), at(hours=1))
     other, _ = threads.share(db, INES, lively, threads.Item(1), at(minutes=30))
     threads.comment(db, INES, other, "Busy here", at(minutes=5))

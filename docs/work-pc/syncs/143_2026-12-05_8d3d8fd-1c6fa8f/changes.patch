@@ -1,0 +1,1870 @@
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 79d8831f5..03db2567e 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -89,7 +89,9 @@ def _visible_publication(layout: Layout) -> tuple[bytes, dict[str, Any] | None]:
+     return _visible_scope(layout, None)
+ 
+ 
+-def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str, Any] | None]:
++def _visible_scope(
++    layout: Layout, folder: str | None, desk: market.Desk | None = None
++) -> tuple[bytes, dict[str, Any] | None]:
+     admitted = _admitted_scope(layout, folder)
+     if admitted is None:
+         return b"null", None
+@@ -104,6 +106,7 @@ def _visible_scope(layout: Layout, folder: str | None) -> tuple[bytes, dict[str,
+         if not record["publicationVerified"]:
+             record.pop("actionTreatment", None)
+     visible["catalogue"] = _without_workspace(visible["catalogue"])
++    visible.update(coverage.credit_bands(desk))
+     return json.dumps(visible, ensure_ascii=False).encode("utf-8"), visible
+ 
+ 
+@@ -383,7 +386,7 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
+         return _library_index(layout, market_desk=market_desk, signal_root=signal_root)
+     if path == "/connected/snapshot":
+         folder = _scope_query(url.query)
+-        payload, _ = _visible_scope(layout, folder)
++        payload, _ = _visible_scope(layout, folder, market_desk)
+         return http_base.Reply(
+             200, payload, {"Content-Type": http_base.JSON, "Cache-Control": "no-store"}
+         )
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 2f9df2234..5a14c321f 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -598,6 +598,24 @@ def _streak(desk: object, name: str) -> FailureStreak:
+     return streak
+ 
+ 
++def credit_bands(desk: market_desk.Desk | None) -> dict[str, Any]:
++    """The report reply's `creditBands`: the temperature bands an admin changed, so report pages
++    mark figures as Coverage does; no key while they are the defaults the pages hold, or without a
++    desk. Documented fail-open: a market store that cannot be read is logged (one traceback per
++    failure streak) and the key is left out, so the report is still served and its pages mark by
++    the default bands, each mark naming its band."""
++    if desk is None:
++        return {}
++    streak = _streak(desk, "report_band_failures")
++    try:
++        bands = desk.bands()
++    except (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt) as error:
++        streak.failed(error, "Report: the temperature bands could not be read")
++        return {}
++    streak.succeeded("Report: the temperature bands are readable again")
++    return {} if bands == market_desk.DEFAULT_BANDS else {"creditBands": bands}
++
++
+ def _market(
+     desk: market_desk.Desk | None,
+     snapshot: dict[str, Any],
+diff --git a/tests/quality_loop/test_f_wcv_040.py b/tests/quality_loop/test_f_wcv_040.py
+new file mode 100644
+index 000000000..55714f4a6
+--- /dev/null
++++ b/tests/quality_loop/test_f_wcv_040.py
+@@ -0,0 +1,63 @@
++"""F-WCV-040 (D-WCV-001): the report reply carries the temperature bands the admin saved, so a
++report page can judge its figures by them (redo spec 2026-11-30, section 1.5). The expected pairs
++are the ones typed here."""
++
++from __future__ import annotations
++
++import json
++import logging
++import sqlite3
++from pathlib import Path
++from typing import Any
++from urllib.parse import urlsplit
++
++import pytest
++from test_library_rv_wiring_answer_key import _layout
++
++from react_frontend import _connected_reply
++from react_frontend.market import Desk, Options
++
++BANDS = {
++    "leverage": (3.0, 4.0),
++    "cover": (4.0, 3.0),
++    "fcf_debt": (6.0, 1.0),
++    "liquidity": (2.0, 1.2),
++    "covenant_headroom": (25.0, 10.0),
++}
++
++
++def _snapshot(tmp_path: Path, **wiring: Any) -> dict[str, Any]:
++    layout = _layout(tmp_path)
++    reply = _connected_reply(layout, urlsplit("/connected/snapshot"), {}, {}, **wiring)
++    assert reply is not None and reply.status == 200
++    assert isinstance(reply.body, bytes)
++    return json.loads(reply.body)  # type: ignore[no-any-return]
++
++
++def test_the_report_reply_carries_the_saved_bands(tmp_path: Path) -> None:
++    desk = Desk(tmp_path / "desk")
++    desk.configure(Options(bands=dict(BANDS)))
++    sent = _snapshot(tmp_path, market_desk=desk)["creditBands"]
++    assert sent == {key: list(pair) for key, pair in BANDS.items()}
++
++
++def test_without_a_desk_the_reply_names_no_bands(tmp_path: Path) -> None:
++    assert "creditBands" not in _snapshot(tmp_path)
++
++
++def test_unchanged_bands_leave_the_reply_as_published(tmp_path: Path) -> None:
++    assert "creditBands" not in _snapshot(tmp_path, market_desk=Desk(tmp_path / "desk"))
++
++
++class _BrokenDesk:
++    def bands(self) -> dict[str, tuple[float, float]]:
++        raise sqlite3.OperationalError("database is locked")
++
++
++def test_an_unreadable_market_store_still_serves_the_report_and_is_logged(
++    tmp_path: Path, caplog: pytest.LogCaptureFixture
++) -> None:
++    with caplog.at_level(logging.ERROR):
++        body = _snapshot(tmp_path, market_desk=_BrokenDesk())
++    assert "creditBands" not in body and body["workspace"]["runs"] is not None
++    assert "the temperature bands could not be read" in caplog.text
+diff --git a/web/src/pages/connected/MarketFileSettings.ql-F-WCV-040.test.tsx b/web/src/pages/connected/MarketFileSettings.ql-F-WCV-040.test.tsx
+new file mode 100644
+index 000000000..18d2d676e
+--- /dev/null
++++ b/web/src/pages/connected/MarketFileSettings.ql-F-WCV-040.test.tsx
+@@ -0,0 +1,242 @@
++// D-WCV-001: the temperature bands an admin saves reach the report pages. The report reply carries
++// them as `creditBands`; the expected marks and band words are worked by hand from the pairs here.
++import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
++import { Coverage } from "./Coverage";
++import { build, fact, NET } from "./coverage/replyFixture";
++import { markdownHandoff } from "./report/leads/lead.fixture";
++import { ReportReader } from "./ReportLibrary";
++import { section, table } from "./report/overview/rows.fixture";
++import { ForecastStatement } from "./visuals/ForecastStatement";
++
++const SHA1 = "1".repeat(64);
++const SHA2 = "2".repeat(64);
++
++const YEARS = [
++  { year: 2025, start: "2024-04-01", end: "2025-03-31" },
++  { year: 2026, start: "2025-04-01", end: "2026-03-31" },
++];
++const columns = (group: string) =>
++  YEARS.map(({ year, start, end }) => ({ label: `FY${String(year)}E`, group, start, end }));
++
++/** The forward model's handoff and its calculation: net leverage 3.33x in the base case. */
++function forward() {
++  const input = {
++    years: YEARS,
++    currency: "USD",
++    base_drivers: { revenue_growth: { values: [0.1025, 0.07], rationale: "Written base" } },
++  };
++  const handoff = markdownHandoff(
++    "CP-2G",
++    [
++      "## Findings",
++      "### Bottom line",
++      "Revenue grows.",
++      "### Key findings",
++      "Cash improves.",
++      "### Forecast inputs (machine-readable)",
++      "```json",
++      JSON.stringify(input),
++      "```",
++    ].join("\n"),
++    { id: "acme/cp2g", sha256: SHA2 },
++  );
++  const model = {
++    id: "acme/cp2g",
++    issuerKey: "acme",
++    runId: "acmeKey",
++    runFolder: "acme",
++    href: "",
++    download: "downloads/acme/annual.md",
++    sources: [{ output: "acme/cp2g", sha256: SHA2, role: "forecast" }],
++    cashflow: {
++      limits: [],
++      units: "USD millions",
++      columns: [
++        { label: "FY2024", group: "Actual", start: "2023-04-01", end: "2024-03-31" },
++        ...columns("Base case"),
++        ...columns("Downside case"),
++      ],
++      rows: [
++        {
++          label: "Net leverage (net debt / EBITDA)",
++          band: "Credit metrics",
++          kind: "multiple",
++          total: true,
++          cells: ["4.44", "3.33", "3.12", "7.10", "6.23"].map((exact) => ({
++            status: "value",
++            exact,
++            display: exact,
++          })),
++        },
++      ],
++    },
++  };
++  return { sections: handoff.sections, model };
++}
++
++function snapshot() {
++  const leverage = [
++    section(
++      "Period table",
++      10,
++      table(11, ["Period", "Start", "End"], [["FY2024", "2023-10-01", "2024-09-30"]]),
++    ),
++    section(
++      "Chart data: leverage",
++      20,
++      table(
++        21,
++        ["Period", "Total debt / EBITDA", "Net debt / EBITDA", "Reporting unit", "Basis"],
++        [["FY2024", "3.50", "3.00", "x", "Reported"]],
++      ),
++    ),
++  ];
++  const { sections, model } = forward();
++  return {
++    catalogue: {
++      real: [{ id: "acme", name: "Acme Holdings", issuer: "Acme", metrics: {}, ratings: [] }],
++    },
++    workspace: {
++      runs: {
++        acmeKey: {
++          folder: "acme",
++          issuer: "Acme",
++          issuerKey: "acme",
++          asOf: "2026-03-31",
++          pathway: "credit_snapshot",
++          modules: {
++            "CP-1": { outputs: ["acme/cp1"], default: "acme/cp1" },
++            "CP-2G": { outputs: ["acme/cp2g"], default: "acme/cp2g" },
++          },
++          record: { steps: [{ module: "CP-1" }, { module: "CP-2G" }] },
++          publicationVerified: true,
++          evidence: { sources: [], unused: [], unrecorded: [], handoffs: [], downloads: [] },
++        },
++      },
++      outputs: {
++        "acme/cp1": { id: "acme/cp1", run: "acmeKey", module: "CP-1", sha256: SHA1, label: "CP-1" },
++        "acme/cp2g": {
++          id: "acme/cp2g",
++          run: "acmeKey",
++          module: "CP-2G",
++          sha256: SHA2,
++          label: "CP-2G",
++          href: "",
++        },
++      },
++      handoffs: { [SHA1]: leverage, [SHA2]: sections },
++      models: [model],
++    },
++    chips: {},
++    // Leverage warm 3.0, hot 4.0: 3.50x is warm; the built-in 5.5x would draw no mark.
++    creditBands: { leverage: [3, 4] },
++  };
++}
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/");
++});
++
++describe("ql F-WCV-040", () => {
++  const serve = (address: string, reply: unknown) => {
++    vi.stubGlobal(
++      "fetch",
++      vi.fn((url: string) =>
++        Promise.resolve(
++          url === address ? Response.json(reply) : Response.json({}, { status: 404 }),
++        ),
++      ),
++    );
++  };
++  const open = (hash: string) => {
++    cleanup();
++    serve("/connected/snapshot?run=acme", snapshot());
++    window.history.replaceState(null, "", `/report/acme${hash}`);
++    render(<ReportReader id="acme" mode="synthetic" />);
++  };
++  /** The bands marked beside the gauge figure 3.50x. */
++  const gaugeBands = async () =>
++    (await screen.findAllByText("3.50x")).map((figure) =>
++      figure.parentElement?.querySelector("[data-temperature]")?.getAttribute("data-band"),
++    );
++  const gridMark = async () => {
++    const grid = within(await screen.findByRole("table", { name: "Forecast grid" }));
++    return grid.getByText("3.33x").closest("[data-temperature]");
++  };
++
++  it("Edited bands reach every page that draws a temperature", async () => {
++    // The report overview's gauges, then the Financial foundation module's.
++    for (const hash of ["#overview", "#modules/CP-1"]) {
++      open(hash);
++      expect(await gaugeBands(), hash).toContain("3.0x–4.0x warm band");
++    }
++    // The Forecast tab's grid, then the same grid on the forward model's module page.
++    for (const hash of ["#forecast", "#modules/CP-2G"]) {
++      open(hash);
++      const mark = (await gridMark())?.getAttribute("data-temperature") ?? null;
++      expect([hash, mark]).toEqual([hash, "warm"]);
++    }
++    // Coverage, from its own reply's bands.
++    cleanup();
++    const coverage = build(["a"], [fact("a", NET, "3.50", "x")]);
++    if (!coverage.market) throw new Error("no market");
++    coverage.market.bands = { leverage: [3, 4] };
++    serve("/connected/coverage", coverage);
++    window.history.replaceState(null, "", "/coverage");
++    render(<Coverage />);
++    await waitFor(() => {
++      expect(document.querySelector("[data-band]")).toHaveAttribute(
++        "data-band",
++        "3.0x–4.0x warm band",
++      );
++    });
++  });
++
++  it("marks the forecast grid by the open report's bands", () => {
++    const model = {
++      cashflow: {
++        units: "USD millions",
++        columns: [{ label: "FY2026E", group: "Base case" }],
++        rows: [
++          {
++            label: "Net leverage (net debt / EBITDA)",
++            band: "Credit metrics",
++            kind: "multiple",
++            total: false,
++            cells: [{ status: "value", exact: "3.50", display: "3.50x" }],
++          },
++        ],
++      },
++    };
++    render(
++      <ReportBands value={deskBands({ leverage: [3, 4] })}>
++        <ForecastStatement model={model} caseMode="one" selectedRawGroup="Base case" />
++      </ReportBands>,
++    );
++    expect(screen.getByText("Warm").parentElement).toHaveAttribute("data-temperature", "warm");
++  });
++
++  it("words the server's default pairs exactly as the built-in defaults", () => {
++    // react_frontend/market.py DEFAULT_BANDS, as JSON delivers them.
++    const sent = deskBands({
++      leverage: [5.5, 7],
++      cover: [2.5, 2],
++      fcf_debt: [5, 0],
++      liquidity: [1.5, 1],
++      covenant_headroom: [15, 5],
++    });
++    for (const [metric, value] of [
++      ["grossLeverage", "7.1"],
++      ["netLeverage", "5.6"],
++      ["interestCover", "1.9"],
++      ["fcfDebt", "3"],
++      ["liquidityCoverage", "0.9"],
++      ["covenantHeadroom", "4"],
++    ] as const)
++      expect(temperatureMark(metric, value, sent)).toEqual(temperatureMark(metric, value));
++  });
++});
+diff --git a/web/src/pages/connected/export/purposeReport.fixture.tsx b/web/src/pages/connected/export/purposeReport.fixture.tsx
+new file mode 100644
+index 000000000..daa0de249
+--- /dev/null
++++ b/web/src/pages/connected/export/purposeReport.fixture.tsx
+@@ -0,0 +1,79 @@
++// SYNTHETIC publication builders for the purpose report tests.
++import { render } from "@testing-library/react";
++import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
++import { reportExports, type ExportId } from "./reportExport";
++
++export const folder = "verified-fixture";
++export const date = "2025-11-30";
++
++export function text(heading: string, value: string, line = 10): Section {
++  return {
++    heading,
++    level: 3,
++    line: line - 1,
++    blocks: [{ type: "text", line, end: line, text: value }],
++  };
++}
++
++export function context(heading: string, line = 3): Section {
++  return { level: 2, heading, line, blocks: [] };
++}
++
++export function table(heading: string, headers: string[], cells: string[][], line = 20): Section {
++  const block: Table = {
++    type: "table",
++    line,
++    headers,
++    rows: cells.map((values, index) => ({ line: line + index + 2, cells: values })),
++  };
++  return { heading, level: 3, line: line - 1, blocks: [block] };
++}
++
++export function publication(pathway: string) {
++  const run: PublishedRun = {
++    issuer: "Example Issuer",
++    pathway,
++    folder,
++    asOf: date,
++    period: "",
++    title: "",
++    publicationVerified: true,
++    assessmentScope: "partial",
++    modules: {},
++    evidence: {
++      sources: [],
++      unused: [],
++      unrecorded: [],
++      noSourcesModules: [],
++      handoffs: [],
++      zip: null,
++      downloads: [],
++      record: { hashes: [], instructions: [], calls: [], cap: null },
++    },
++  };
++  const snapshot: Snapshot = {
++    reportFolder: folder,
++    catalogue: { real: [] },
++    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
++    chips: {},
++  };
++  function add(module: string, sections: Section[], key = "selected") {
++    const id = `${folder}/${module}-${key}.md`;
++    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
++      .toString(16)
++      .padStart(64, "a");
++    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
++    snapshot.workspace.handoffs[sha256] = sections;
++    const slot = run.modules[module] ?? { outputs: [], default: id };
++    slot.outputs.push(id);
++    run.modules[module] = slot;
++    return { id, sha256 };
++  }
++  return { snapshot, run, add };
++}
++
++export function open(snapshot: Snapshot, id: ExportId) {
++  const report = reportExports(snapshot, folder, "live").resolve(id);
++  if (report.state !== "ready") throw new Error(report.reason);
++  return render(report.document.content);
++}
+diff --git a/web/src/pages/connected/export/purposeReport.ql-F-WRP3-046.test.tsx b/web/src/pages/connected/export/purposeReport.ql-F-WRP3-046.test.tsx
+new file mode 100644
+index 000000000..ffe8378ea
+--- /dev/null
++++ b/web/src/pages/connected/export/purposeReport.ql-F-WRP3-046.test.tsx
+@@ -0,0 +1,76 @@
++// D-WRP3-010 (T-WRP3-046-E02). The publication has the shape of purposeReport.test.tsx's builder
++// (a verified covenant refinancing run with one designated CP-3C output). Rows are synthetic.
++import { cleanup, render, screen } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
++import { reportExports } from "./reportExport";
++
++afterEach(cleanup);
++
++const folder = "verified-fixture";
++const sha256 = "a".repeat(64);
++const id = `${folder}/CP-3C-selected.md`;
++
++function publication(sections: Section[]): Snapshot {
++  const run: PublishedRun = {
++    issuer: "Example Issuer",
++    pathway: "covenant_refinancing",
++    folder,
++    asOf: "2025-11-30",
++    period: "",
++    title: "",
++    publicationVerified: true,
++    assessmentScope: "partial",
++    modules: { "CP-3C": { outputs: [id], default: id } },
++    evidence: {
++      sources: [],
++      unused: [],
++      unrecorded: [],
++      noSourcesModules: [],
++      handoffs: [],
++      zip: null,
++      downloads: [],
++      record: { hashes: [], instructions: [], calls: [], cap: null },
++    },
++  };
++  return {
++    reportFolder: folder,
++    catalogue: { real: [] },
++    workspace: {
++      runs: { [folder]: run },
++      outputs: { [id]: { id, run: folder, module: "CP-3C", sha256, label: "", href: "" } },
++      handoffs: { [sha256]: sections },
++      models: [],
++    },
++    chips: {},
++  };
++}
++
++const need: Table = {
++  type: "table",
++  line: 20,
++  headers: ["Local facility label", "September principal, GBP m", "Inside 18-month horizon"],
++  rows: [{ line: 22, cells: ["Revolver", "120", "Yes"] }],
++};
++
++describe("F-WRP3-046 purposeReport", () => {
++  it("does not silently drop a refinancing table for its column wording", () => {
++    const snapshot = publication([
++      { level: 2, heading: "Findings", line: 3, blocks: [] },
++      {
++        level: 3,
++        heading: "Funding gap view",
++        line: 9,
++        blocks: [{ type: "text", line: 10, end: 10, text: "Funding need is near." }],
++      },
++      { level: 3, heading: "Refinancing need by maturity", line: 19, blocks: [need] },
++    ]);
++    const report = reportExports(snapshot, folder, "live").resolve("covenant-refinancing");
++    if (report.state !== "ready") throw new Error(report.reason);
++    const { container } = render(report.document.content);
++    expect(screen.getByText("Funding need is near.")).toBeInTheDocument();
++    const printed = screen.queryByRole("cell", { name: "120" }) !== null;
++    const stated = /refinancing[^.]*not shown/i.test(container.textContent);
++    expect({ printed, stated }).not.toEqual({ printed: false, stated: false });
++  });
++});
+diff --git a/web/src/pages/connected/export/purposeReport.rowIds.test.tsx b/web/src/pages/connected/export/purposeReport.rowIds.test.tsx
+new file mode 100644
+index 000000000..e621c3b42
+--- /dev/null
++++ b/web/src/pages/connected/export/purposeReport.rowIds.test.tsx
+@@ -0,0 +1,105 @@
++// D165: a written table in a purpose report draws no register row id. A bracket that only cites is
++// left out and the figure stays; text that still cites is withheld and the report says so.
++// SYNTHETIC publications; the downside cells are the reviewer's probe q6.
++import { cleanup, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { context, open, publication, table, text } from "./purposeReport.fixture";
++
++afterEach(cleanup);
++
++const ROW_ID = /T[0-9][A-Z]*\.\d/;
++const CELLS_WITHHELD = /in the cells of this table that read .Withheld/;
++// The runway table withholds under the basis sentence when its notes cannot be printed.
++const NOT_SHOWN = /observation basis for this table is not shown|cells of this table that read/;
++type Written = ReturnType<typeof table>;
++
++function report(pathway: string, modules: Record<string, Written[]>) {
++  const { snapshot, run, add } = publication(pathway);
++  run.issuer = "Synthetic Borrower";
++  for (const [module, sections] of Object.entries(modules))
++    add(module, [context("Findings"), text("Bottom line", "The case is described."), ...sections]);
++  return snapshot;
++}
++
++function noted(section: Written, note: string) {
++  section.blocks.push({ type: "text", line: section.line + 8, end: section.line + 8, text: note });
++  return section;
++}
++
++for (const heading of ["Downside stress", "Break points"])
++  it(`prints no register row id from a written ${heading} table`, () => {
++    const written = table(
++      heading,
++      ["Case", "FCF (EUR m) (T2DS.3.r09)"],
++      [
++        ["Severe", "-120 (T2DS.3.r01)"],
++        ["Mild", "Sum of T2DS.3.r02 and T2DS.3.r03"],
++      ],
++    );
++    const snapshot = report("distressed_restructuring", { "CP-2A": [written] });
++    const { container } = open(snapshot, "distressed-restructuring");
++    expect(container.textContent).not.toMatch(ROW_ID);
++    expect(screen.getByRole("columnheader", { name: "FCF (EUR m)" })).toBeInTheDocument();
++    expect(screen.getByRole("cell", { name: "-120" })).toBeInTheDocument();
++    expect(screen.getByRole("cell", { name: "Withheld" })).toBeInTheDocument();
++    expect(screen.getByText(CELLS_WITHHELD)).toBeVisible();
++  });
++
++const UNIT = "Amounts are USD millions unless stated otherwise.";
++const PATHS = [
++  ["CP-3C", "Refinancing need by maturity"],
++  ["CP-3C", "Funding gap"],
++  ["CP-2D", "Liquidity and cash runway"],
++  ["CP-2D", "Funding gap"],
++] as const;
++
++for (const [module, heading] of PATHS) {
++  const written = () =>
++    table(
++      heading,
++      ["Line", "Amount"],
++      [
++        ["Cash", "400 (T2E.5.r01)"],
++        ["Gap", "T2E.5.r07 less cash"],
++      ],
++    );
++
++  it(`prints no register row id from the cells of the written ${module} ${heading} table`, () => {
++    const section = written();
++    section.blocks.unshift({ type: "text", line: 19, end: 19, text: UNIT });
++    const snapshot = report("covenant_refinancing", { [module]: [section] });
++    const { container } = open(snapshot, "covenant-refinancing");
++    expect(container.textContent).not.toMatch(ROW_ID);
++    expect(screen.getByRole("cell", { name: "400" })).toBeInTheDocument();
++    expect(screen.getByText(CELLS_WITHHELD)).toBeVisible();
++  });
++
++  it(`prints no register row id from a note of the written ${module} ${heading} table`, () => {
++    const section = noted(written(), "Opening cash ties to T2E.2.r01.");
++    section.blocks.unshift({ type: "text", line: 19, end: 19, text: UNIT });
++    const snapshot = report("covenant_refinancing", { [module]: [section] });
++    const { container } = open(snapshot, "covenant-refinancing");
++    expect(container.textContent).not.toMatch(ROW_ID);
++    expect(screen.queryByRole("cell", { name: "400" })).toBeNull();
++    expect(screen.getByText(NOT_SHOWN)).toBeVisible();
++  });
++}
++
++it("keeps a heading, cell and note that only name a module", () => {
++  const written = noted(
++    table(
++      "Refinancing need by maturity",
++      ["Facility", "Inside CP-2D horizon"],
++      [["Term loan", "Not calculable: CP-2D horizon is missing"]],
++    ),
++    "The dates follow CP-2D.",
++  );
++  const snapshot = report("covenant_refinancing", { "CP-3C": [written] });
++  const { container } = open(snapshot, "covenant-refinancing");
++  expect(screen.getByRole("heading", { name: "Refinancing need by maturity" })).toBeVisible();
++  expect(
++    screen.getByRole("cell", { name: /^Not calculable: .+ horizon is missing$/ }),
++  ).toBeVisible();
++  expect(screen.getByText(/^The dates follow /)).toBeVisible();
++  expect(container.textContent).not.toMatch(/Withheld|CP-2D/);
++});
+diff --git a/web/src/pages/connected/export/purposeReport.test.tsx b/web/src/pages/connected/export/purposeReport.test.tsx
+index e82534c7f..7abb89c23 100644
+--- a/web/src/pages/connected/export/purposeReport.test.tsx
++++ b/web/src/pages/connected/export/purposeReport.test.tsx
+@@ -1,81 +1,13 @@
+ import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+ import { afterEach, expect, it, vi } from "vitest";
+-import type { PublishedRun, Section, Snapshot, Table } from "../publishedReport";
++import type { Section, Snapshot, Table } from "../publishedReport";
+ import { IssuerFrontPage } from "../report/IssuerFrontPage";
+ import { buildIssuerFrontPage } from "../report/frontPage";
+ import { buildReportView } from "../reportView";
+ import { specialistOverview } from "./purposeReport";
++import { context, date, folder, publication, table, text } from "./purposeReport.fixture";
+ import { exportRoute, reportExports, type ExportId } from "./reportExport";
+ 
+-const folder = "verified-fixture";
+-const date = "2025-11-30";
+-
+-function text(heading: string, value: string, line = 10): Section {
+-  return {
+-    heading,
+-    level: 3,
+-    line: line - 1,
+-    blocks: [{ type: "text", line, end: line, text: value }],
+-  };
+-}
+-
+-function context(heading: string, line = 3): Section {
+-  return { level: 2, heading, line, blocks: [] };
+-}
+-
+-function table(heading: string, headers: string[], cells: string[][], line = 20): Section {
+-  const block: Table = {
+-    type: "table",
+-    line,
+-    headers,
+-    rows: cells.map((values, index) => ({ line: line + index + 2, cells: values })),
+-  };
+-  return { heading, level: 3, line: line - 1, blocks: [block] };
+-}
+-
+-function publication(pathway: string) {
+-  const run: PublishedRun = {
+-    issuer: "Example Issuer",
+-    pathway,
+-    folder,
+-    asOf: date,
+-    period: "",
+-    title: "",
+-    publicationVerified: true,
+-    assessmentScope: "partial",
+-    modules: {},
+-    evidence: {
+-      sources: [],
+-      unused: [],
+-      unrecorded: [],
+-      noSourcesModules: [],
+-      handoffs: [],
+-      zip: null,
+-      downloads: [],
+-      record: { hashes: [], instructions: [], calls: [], cap: null },
+-    },
+-  };
+-  const snapshot: Snapshot = {
+-    reportFolder: folder,
+-    catalogue: { real: [] },
+-    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
+-    chips: {},
+-  };
+-  function add(module: string, sections: Section[], key = "selected") {
+-    const id = `${folder}/${module}-${key}.md`;
+-    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
+-      .toString(16)
+-      .padStart(64, "a");
+-    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
+-    snapshot.workspace.handoffs[sha256] = sections;
+-    const slot = run.modules[module] ?? { outputs: [], default: id };
+-    slot.outputs.push(id);
+-    run.modules[module] = slot;
+-    return { id, sha256 };
+-  }
+-  return { snapshot, run, add };
+-}
+-
+ function open(snapshot: Snapshot, id: ExportId) {
+   const available = reportExports(snapshot, folder, "live");
+   expect(exportRoute(`#export/${id}`)).toBe(id);
+diff --git a/web/src/pages/connected/export/purposeReport.tsx b/web/src/pages/connected/export/purposeReport.tsx
+index ae3aa925e..b185b1985 100644
+--- a/web/src/pages/connected/export/purposeReport.tsx
++++ b/web/src/pages/connected/export/purposeReport.tsx
+@@ -4,6 +4,7 @@ import { ScatterPlot } from "@/components/chart/ScatterPlot";
+ import { reportDate, scopeLabel } from "../issuerEntry";
+ import {
+   classifySections,
++  displayColumns,
+   methodNote,
+   readParagraph,
+   readerText,
+@@ -32,7 +33,7 @@ import {
+ import { namedTable, type ReportView } from "../reportView";
+ import { plainText, richParts } from "../richText";
+ import { LegacyVisuals } from "../visuals";
+-import { qualificationBlocks } from "../visuals/drawnQualifications";
++import { citesSource, drawnAmount, qualificationBlocks } from "../visuals/drawnQualifications";
+ import { portfolioLimits } from "../visuals/PortfolioLimits";
+ import { amount, distinct, rangeTicks } from "../visuals/visualData";
+ import { printableTable } from "./printTable";
+@@ -50,6 +51,8 @@ type Purpose = {
+   restrictions?: string[];
+   charts?: ReactElement[];
+   gap?: string;
++  /** A sentence for each table the report does not show. */
++  missing?: string[];
+   exhibits?: Exhibit[];
+   passages?: PurposeSection[];
+   overview?: SpecialistOverview;
+@@ -111,7 +114,8 @@ function ProseLines({ items }: { items: readonly string[] }) {
+ }
+ 
+ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: string | null }) {
+-  const { title, decision, withheld = 0, restrictions, charts, gap, passages, exhibits } = purpose;
++  const { title, decision, withheld = 0, restrictions, charts, passages, exhibits } = purpose;
++  const notShown = [...(purpose.gap ? [purpose.gap] : []), ...(purpose.missing ?? [])];
+   return (
+     <div className="issuer-front-page grid min-w-0 gap-5">
+       <section className="issuer-front-page-decision grid gap-2 border-b border-border-hairline pb-4">
+@@ -127,7 +131,9 @@ function PurposeReport({ purpose, pathway }: { purpose: Purpose; pathway?: strin
+         {withheld > 0 && <p>{withheldLine(withheld)}</p>}
+       </section>
+       {charts}
+-      {gap && <p>{gap}</p>}
++      {notShown.map((sentence) => (
++        <p key={sentence}>{sentence}</p>
++      ))}
+       {exhibits?.map(({ title, table, notes }) => (
+         <section key={title} className="grid min-w-0 gap-2">
+           <h3 className="font-display text-h4">{title}</h3>
+@@ -298,6 +304,9 @@ function findingTable(
+   return addresses.length === 1 ? table : undefined;
+ }
+ 
++const CELLS_NOT_SHOWN =
++  'This report does not show what the module wrote in the cells of this table that read "Withheld".';
++
+ function exhibit(
+   table: Table | undefined,
+   title: string,
+@@ -310,15 +319,17 @@ function exhibit(
+     return [];
+   const released = qualifications.filter((body) => Boolean(safe(body)));
+   const unresolved = withhold || released.length !== qualifications.length;
+-  const data = printableTable(table, unresolved).table;
+-  const rows = data.rows.map((row) =>
+-    row.cells.every((cell) => !cell.trim() || safe(cell))
+-      ? row
+-      : {
+-          ...row,
+-          cells: row.cells.map((cell, at) => (at === 0 && safe(cell) ? cell : "Withheld")),
+-        },
+-  );
++  const printed = printableTable(table, unresolved);
++  const data = printed.table;
++  // A column the page does not draw, such as Source, withholds nothing in the columns it does draw.
++  const columns = displayColumns(data.headers, false, table.rows);
++  const rows = data.rows.map((row) => {
++    if (columns.every((at) => !row.cells[at]?.trim() || safe(row.cells[at]))) return row;
++    const cells = row.cells.map((cell, at) =>
++      !columns.includes(at) || (at === columns[0] && safe(cell)) ? cell : "Withheld",
++    );
++    return { ...row, cells };
++  });
+   const notes = [...(note ? [note] : []), ...released];
+   // Each sentence speaks only of what the page lacks. With no note printed over the table, that is
+   // its basis; under a printed note it is the cells, which read "Withheld", and nothing is said of
+@@ -326,11 +337,14 @@ function exhibit(
+   if (withhold)
+     notes.push(
+       notes.length
+-        ? 'This report does not show what the module wrote in the cells of this table that read "Withheld".'
++        ? CELLS_NOT_SHOWN
+         : "The observation basis for this table is not shown in this report.",
+     );
+-  else if (unresolved)
+-    notes.push("Some observation qualifications are only available in Evidence.");
++  else {
++    if (unresolved) notes.push("Some observation qualifications are only available in Evidence.");
++    const gated = rows.some((row, at) => row !== data.rows[at]);
++    if (gated || printed.withheld) notes.push(CELLS_NOT_SHOWN);
++  }
+   return [{ title, table: { ...data, rows }, notes }];
+ }
+ 
+@@ -906,6 +920,39 @@ function publishedCharts(
+   );
+ }
+ 
++/**
++ * The reference check for what a module wrote in or beside a table. A register row id passes the
++ * publication check, so text that still cites a source as `drawnAs` shows it is refused too (D165).
++ */
++function uncited(safe: SafeText, drawnAs: (text: string) => string): SafeText {
++  return (text) => (citesSource(drawnAs(text)) ? "" : safe(text));
++}
++
++/** The table with each bracket that only cites left out of its headings and cells (`drawnAmount`). */
++function withoutIds(table: Table): Table {
++  const drawn = (text: string) => drawnAmount(text) ?? text;
++  return {
++    ...table,
++    headers: table.headers.map(drawn),
++    rows: table.rows.map((row) => ({ ...row, cells: row.cells.map(drawn) })),
++  };
++}
++
++/**
++ * A table a module wrote under a looked-for heading, without register ids: what still cites after
++ * the module codes are drawn as names reads "Withheld" or is left out, and the exhibit says so.
++ */
++function writtenExhibit(
++  table: Table,
++  title: string,
++  safe: SafeText,
++  qualifications: readonly string[],
++  withhold: boolean,
++) {
++  const check = uncited(safe, readerText);
++  return exhibit(withoutIds(table), title, check, undefined, qualifications, withhold);
++}
++
+ // The sentence a table note opens with when it states the reporting unit of the table's amounts.
+ const UNIT_NOTE = /^Amounts are .+? unless stated otherwise\./;
+ 
+@@ -922,10 +969,61 @@ function tableNotes(entry: OutputEntry | undefined, table: Table | undefined, sa
+   if (!section || section.blocks.filter(({ type }) => type === "table").length !== 1)
+     return { notes: [], released: false };
+   const notes = sectionParagraphs(section).map(({ body }) => body);
+-  if (!notes.every((body) => Boolean(safe(body)))) return { notes: [], released: false };
++  const check = uncited(safe, readerText);
++  if (!notes.every((body) => Boolean(check(body)))) return { notes: [], released: false };
+   return { notes, released: UNIT_NOTE.test(plainText(notes[0] ?? "")) };
+ }
+ 
++/** Every table the module wrote under the heading among its findings; none when one is ragged. */
++function headedTables(entry: OutputEntry, heading: string) {
++  const tables = classifySections(entry.sections)
++    .filter(
++      ({ role, section }) =>
++        (role === "finding" || role === "drawing") && section.heading === heading,
++    )
++    .flatMap(({ section }) => section.blocks)
++    .filter((block): block is Table => block.type === "table");
++  const whole = tables.every((table) =>
++    table.rows.every((row) => row.cells.length === table.headers.length),
++  );
++  return whole ? tables : [];
++}
++
++type BuildExhibit = (entry: OutputEntry, table: Table, title: string) => Exhibit[];
++
++/** The module's tables under the heading as exhibits; a second one is numbered. */
++function writtenExhibits(
++  entry: OutputEntry | undefined,
++  heading: string,
++  title: string,
++  build: BuildExhibit,
++) {
++  if (!entry) return [];
++  return headedTables(entry, heading).flatMap((table, at) =>
++    build(entry, table, at ? `${title}, table ${String(at + 1)}` : title),
++  );
++}
++
++/**
++ * A table printed with the text of its own section. When the section holds a second table, nothing
++ * says which one a paragraph qualifies: none is printed over either and their amounts are withheld.
++ */
++function qualified(safe: SafeText): BuildExhibit {
++  return (entry, table, title) => {
++    const section = entry.sections.find(({ blocks }) => blocks.includes(table));
++    const notes = section ? sectionParagraphs(section).map(({ body }) => body) : [];
++    const shared =
++      notes.length > 0 && section?.blocks.filter((b) => b.type === "table").length !== 1;
++    return writtenExhibit(table, title, safe, shared ? [] : notes, shared);
++  };
++}
++
++function missingTables(slots: readonly (readonly [string, readonly Exhibit[]])[]) {
++  return slots
++    .filter(([, found]) => !found.length)
++    .map(([name]) => `No ${name} table is shown in this report.`);
++}
++
+ export function covenantRefinancing(
+   view: ReportView,
+   run: PublishedRun,
+@@ -939,23 +1037,37 @@ export function covenantRefinancing(
+   const covenant = chosenPassage(view, run, legal, ["Bottom line"], safe);
+   const lead = opening.body ?? refinancing.body ?? covenant.body;
+   if (!lead) return null;
+-  const maturities = findingTable(funding, "Refinancing need by maturity", [
+-    "Local facility label",
+-    "June principal, USD m",
+-    "Inside 18-month horizon",
+-  ]);
+-  const runway = findingTable(cash, "Liquidity and cash runway", [
+-    "Decision driver",
+-    "Evidence-supported base",
+-  ]);
+-  // The runway table prints its notes only with its amounts. The funding-gap table prints notes
+-  // that pass the check even while its amounts are withheld for want of the unit sentence.
+-  const runwayNotes = tableNotes(cash, runway, safe);
+-  const scenarios = findingTable(cash, "Funding gap", [
+-    "Case / horizon",
+-    "Floor-preserving revolver requirement",
+-  ]);
+-  const scenarioNotes = tableNotes(cash, scenarios, safe);
++  const maturities = writtenExhibits(
++    funding,
++    "Refinancing need by maturity",
++    "Refinancing need by maturity",
++    qualified(safe),
++  );
++  // The runway table prints its notes only with its amounts. The liquidity module's funding-gap
++  // table prints notes that pass the check even while its amounts are withheld for want of the unit
++  // sentence. The refinancing module's funding-gap register carries its currency and scale.
++  const runway = writtenExhibits(
++    cash,
++    "Liquidity and cash runway",
++    "Liquidity and cash runway",
++    (entry, table, title) => {
++      const { notes, released } = tableNotes(entry, table, safe);
++      return writtenExhibit(table, title, safe, released ? notes : [], !released);
++    },
++  );
++  const illustrations = writtenExhibits(
++    cash,
++    "Funding gap",
++    "Funding gap illustrations",
++    (entry, table, title) => {
++      const { notes, released } = tableNotes(entry, table, safe);
++      return writtenExhibit(table, title, safe, notes, !released);
++    },
++  );
++  const gaps = [
++    ...writtenExhibits(funding, "Funding gap", "Funding gap", qualified(safe)),
++    ...illustrations,
++  ];
+   // The not-shown sentence is decided by the same lookups that draw the headroom chart and table.
+   const headroomHeading = "Chart data: covenant headroom";
+   const headroomChart = ownerChart(legal, headroomHeading, safe);
+@@ -982,26 +1094,12 @@ export function covenantRefinancing(
+     gap: charts.length
+       ? undefined
+       : "No maturity, covenant headroom or liquidity chart is shown in this report.",
+-    exhibits: [
+-      ...exhibit(maturities, "Refinancing need by maturity", safe),
+-      ...exhibit(
+-        runway,
+-        "Liquidity and cash runway",
+-        safe,
+-        undefined,
+-        runwayNotes.released ? runwayNotes.notes : [],
+-        !runwayNotes.released,
+-      ),
+-      ...exhibit(
+-        scenarios,
+-        "Funding gap illustrations",
+-        safe,
+-        undefined,
+-        scenarioNotes.notes,
+-        !scenarioNotes.released,
+-      ),
+-      ...headroomTable,
+-    ],
++    missing: missingTables([
++      ["refinancing need by maturity", maturities],
++      ["liquidity and cash runway", runway],
++      ["funding gap", gaps],
++    ]),
++    exhibits: [...maturities, ...runway, ...gaps, ...headroomTable],
+     passages: [
+       chosenSection("Liquidity view", opening, lead),
+       chosenSection("Refinancing need", refinancing, lead),
+@@ -1031,14 +1129,8 @@ export function distressedRestructuring(
+   const path = chosenPassage(view, run, workout, ["Bottom line"], safe);
+   const lead = opening.body ?? path.body;
+   if (!lead) return null;
+-  const stress = findingTable(downside, "Downside stress", [
+-    "Scenario and assumption",
+-    "FCF, USD thousand",
+-  ]);
+-  const breaks = findingTable(downside, "Break points", [
+-    "Rank / break",
+-    "EBITDA decline required",
+-  ]);
++  const stress = writtenExhibits(downside, "Downside stress", "Downside stress", qualified(safe));
++  const breaks = writtenExhibits(downside, "Break points", "Break points", qualified(safe));
+   // The not-shown sentence is decided by the same lookups that draw the recovery chart and table.
+   const recoveryHeading = "Chart data: recovery by class";
+   const recoveryChart = ownerChart(workout, recoveryHeading, safe);
+@@ -1075,11 +1167,11 @@ export function distressedRestructuring(
+         : ["No class recovery table is shown in this report."],
+     charts,
+     gap: charts.length ? undefined : "A runway or recovery chart is not shown in this report.",
+-    exhibits: [
+-      ...exhibit(stress, "Historical downside stress", safe),
+-      ...exhibit(breaks, "Break points", safe),
+-      ...recoveryTable,
+-    ],
++    missing: missingTables([
++      ["downside stress", stress],
++      ["break points", breaks],
++    ]),
++    exhibits: [...stress, ...breaks, ...recoveryTable],
+     passages: [
+       chosenSection("Distress gate", opening, lead),
+       chosenSection("Restructuring path", path, lead),
+diff --git a/web/src/pages/connected/export/purposeReport.withheld.test.tsx b/web/src/pages/connected/export/purposeReport.withheld.test.tsx
+index 9ec24b107..64901a509 100644
+--- a/web/src/pages/connected/export/purposeReport.withheld.test.tsx
++++ b/web/src/pages/connected/export/purposeReport.withheld.test.tsx
+@@ -1,25 +1,10 @@
+-import { cleanup, render, screen } from "@testing-library/react";
++import { cleanup, screen } from "@testing-library/react";
+ import { afterEach, expect, it } from "vitest";
+-import type { PublishedRun, Section, Snapshot } from "../publishedReport";
+-import { reportExports, type ExportId } from "./reportExport";
++import type { Section } from "../publishedReport";
++import { context, date, open, publication, text } from "./purposeReport.fixture";
+ 
+-const folder = "verified-fixture";
+-const date = "2025-11-30";
+ const NOT_SHOWN = "1 passage in this section is not shown in this report.";
+ 
+-function text(heading: string, value: string, line: number): Section {
+-  return {
+-    heading,
+-    level: 3,
+-    line: line - 1,
+-    blocks: [{ type: "text", line, end: line, text: value }],
+-  };
+-}
+-
+-function context(heading: string): Section {
+-  return { level: 2, heading, line: 3, blocks: [] };
+-}
+-
+ function memo(rows: string[][]): Section {
+   return {
+     heading: "CIO Final Memo",
+@@ -36,51 +21,11 @@ function memo(rows: string[][]): Section {
+   };
+ }
+ 
+-function publication(pathway: string) {
+-  const run: PublishedRun = {
+-    issuer: "Example Issuer",
+-    pathway,
+-    folder,
+-    asOf: date,
+-    period: "",
+-    title: "",
+-    publicationVerified: true,
+-    assessmentScope: "unverified",
+-    methodChanges: ["Earlier methods"],
+-    modules: {},
+-    evidence: {
+-      sources: [],
+-      unused: [],
+-      unrecorded: [],
+-      noSourcesModules: [],
+-      handoffs: [],
+-      zip: null,
+-      downloads: [],
+-      record: { hashes: [], instructions: [], calls: [], cap: null },
+-    },
+-  };
+-  const snapshot: Snapshot = {
+-    reportFolder: folder,
+-    catalogue: { real: [] },
+-    workspace: { runs: { [folder]: run }, outputs: {}, handoffs: {}, models: [] },
+-    chips: {},
+-  };
+-  function add(module: string, sections: Section[]) {
+-    const id = `${folder}/${module}-selected.md`;
+-    const sha256 = (Object.keys(snapshot.workspace.outputs).length + 1)
+-      .toString(16)
+-      .padStart(64, "a");
+-    snapshot.workspace.outputs[id] = { id, run: folder, module, sha256, label: "", href: "" };
+-    snapshot.workspace.handoffs[sha256] = sections;
+-    run.modules[module] = { outputs: [id], default: id };
+-  }
+-  return { snapshot, add };
+-}
+-
+-function open(snapshot: Snapshot, id: ExportId) {
+-  const report = reportExports(snapshot, folder, "live").resolve(id);
+-  if (report.state !== "ready") throw new Error(report.reason);
+-  return render(report.document.content);
++function earlier(pathway: string) {
++  const built = publication(pathway);
++  built.run.assessmentScope = "unverified";
++  built.run.methodChanges = ["Earlier methods"];
++  return built;
+ }
+ 
+ afterEach(cleanup);
+@@ -93,7 +38,7 @@ const DIRTY =
+   "If both equivalents are dirty, July's extra yield is18.522010bp and simple residual difference16.472695bp; rounding alone leaves that yield ordering positive. That is the strongest compensation countercase for July, but neither price basis nor executable depth is established.";
+ 
+ function relativeValue(clean: string, dirty: string, more: Section[] = []) {
+-  const { snapshot, add } = publication("relative_value");
++  const { snapshot, add } = earlier("relative_value");
+   add("CP-3", [
+     context("Findings"),
+     text("Security-selection view", clean, 10),
+@@ -199,7 +144,7 @@ function portfolio(parts: {
+   rows?: string[][];
+   position?: Section[];
+ }) {
+-  const { snapshot, add } = publication("portfolio_decision");
++  const { snapshot, add } = earlier("portfolio_decision");
+   add("CP-6", [
+     context("Findings"),
+     text("Final Sizing Posture", parts.posture ?? POSTURE, 10),
+diff --git a/web/src/pages/connected/export/purposeReport.written.test.tsx b/web/src/pages/connected/export/purposeReport.written.test.tsx
+new file mode 100644
+index 000000000..0faaf5f59
+--- /dev/null
++++ b/web/src/pages/connected/export/purposeReport.written.test.tsx
+@@ -0,0 +1,119 @@
++// D155: a purpose report prints from the modules' own tables and passages as written, and names any
++// exhibit it does not show. SYNTHETIC publications; headings and columns follow the producers
++// (cp3c.py T3D.1, the CP-3C `### Funding gap` register).
++import { cleanup, screen } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { context, date, open, publication, table, text } from "./purposeReport.fixture";
++
++afterEach(cleanup);
++
++/** A publication whose module handoffs open with `## Findings`. */
++function findings(pathway: string) {
++  const built = publication(pathway);
++  built.run.issuer = "Synthetic Borrower";
++  return {
++    ...built,
++    add: (module: string, sections: Parameters<typeof built.add>[1]) => {
++      const { id } = built.add(module, [context("Findings"), ...sections]);
++      return built.snapshot.workspace.outputs[id];
++    },
++  };
++}
++
++const MATURITY = [
++  "Facility",
++  "Principal (US$ m)",
++  "Maturity date",
++  `Months from ${date}`,
++  "Inside CP-2D horizon",
++  "Refinancing need (US$ m)",
++];
++
++it("prints the current producer's maturity table and funding-gap register as written", () => {
++  const { snapshot, add } = findings("covenant_refinancing");
++  const maturities = table("Refinancing need by maturity", MATURITY, [
++    ["Term loan (F1)", "100.00", "2027-03-31", "16", "Yes", "40.00"],
++  ]);
++  const note = "The need excludes an uncommitted facility of 25.00.";
++  maturities.blocks.push({ type: "text", line: 24, end: 24, text: note });
++  add("CP-3C", [
++    text("Bottom line", "Funding need is near."),
++    maturities,
++    table(
++      "Funding gap",
++      ["Line", "Amount", "Drawn", "Years", "Committed", "Currency", "Scale"],
++      [["Funding gap", "40.00", "—", "—", "—", "USD", "millions"]],
++      40,
++    ),
++  ]);
++  const { container } = open(snapshot, "covenant-refinancing");
++  expect(screen.getByRole("cell", { name: "100.00" })).toBeInTheDocument();
++  expect(screen.getByRole("heading", { name: "Funding gap" })).toBeInTheDocument();
++  expect(screen.getAllByRole("cell", { name: "40.00" })).toHaveLength(2);
++  expect(screen.getByText(note)).toBeVisible();
++  expect(container.textContent).not.toMatch(
++    /No (?:refinancing need by maturity|funding gap) table/,
++  );
++  expect(
++    screen.getByText("No liquidity and cash runway table is shown in this report."),
++  ).toBeVisible();
++});
++
++it("names each covenant and distressed table it does not show", () => {
++  const covenant = findings("covenant_refinancing");
++  covenant.add("CP-3C", [text("Bottom line", "Funding need is near.")]);
++  open(covenant.snapshot, "covenant-refinancing");
++  for (const name of ["refinancing need by maturity", "liquidity and cash runway", "funding gap"])
++    expect(screen.getByText(`No ${name} table is shown in this report.`)).toBeVisible();
++  cleanup();
++
++  const distressed = findings("distressed_restructuring");
++  distressed.add("CP-2A", [text("Bottom line", "The downside case is described.")]);
++  open(distressed.snapshot, "distressed-restructuring");
++  for (const name of ["downside stress", "break points"])
++    expect(screen.getByText(`No ${name} table is shown in this report.`)).toBeVisible();
++});
++
++it("prints downside and break-point tables whatever their columns, with no delivery-written period", () => {
++  const { snapshot, add } = findings("distressed_restructuring");
++  add("CP-2A", [
++    text("Bottom line", "The downside case is described."),
++    table("Downside stress", ["Case", "FCF (EUR m)"], [["Severe", "-120"]]),
++    table("Break points", ["Condition", "EBITDA decline, %"], [["FCF reaches zero", "14.5"]], 40),
++  ]);
++  const { container } = open(snapshot, "distressed-restructuring");
++  expect(screen.getByRole("cell", { name: "-120" })).toBeInTheDocument();
++  expect(screen.getByRole("cell", { name: "14.5" })).toBeInTheDocument();
++  expect(screen.getByRole("heading", { name: "Downside stress" })).toBeInTheDocument();
++  expect(container.textContent).not.toMatch(/Historical|No (?:downside stress|break points) table/);
++});
++
++const CELLS_NOT_SHOWN =
++  'This report does not show what the module wrote in the cells of this table that read "Withheld".';
++
++function maturityWithSource(resources: string) {
++  const { snapshot, add } = findings("covenant_refinancing");
++  add("CP-3C", [
++    text("Bottom line", "Funding need is near."),
++    table(
++      "Refinancing need by maturity",
++      ["Window", "Debt maturing", "Committed resources", "Reporting unit", "Source"],
++      [["Within 24 months", "646", resources, "USD million", "annual-report.pdf, pages 43–45"]],
++    ),
++  ]);
++  return snapshot;
++}
++
++it("keeps a row's figures and unit when only its undrawn Source column holds a reference", () => {
++  const { container } = open(maturityWithSource("310"), "covenant-refinancing");
++  expect(screen.getByRole("cell", { name: "646" })).toBeInTheDocument();
++  expect(screen.getByRole("cell", { name: "310" })).toBeInTheDocument();
++  expect(container.textContent).not.toMatch(/Withheld|annual-report|pages 43/);
++});
++
++it("says in words that cells are withheld when a drawn cell cannot be printed", () => {
++  open(maturityWithSource("310, see facility.pdf"), "covenant-refinancing");
++  expect(screen.getAllByRole("cell", { name: "Withheld" }).length).toBeGreaterThan(0);
++  expect(screen.queryByRole("cell", { name: "646" })).toBeNull();
++  expect(screen.getByText(CELLS_NOT_SHOWN)).toBeVisible();
++});
+diff --git a/web/src/pages/connected/publishedReport.ts b/web/src/pages/connected/publishedReport.ts
+index d2714ae2e..afb098850 100644
+--- a/web/src/pages/connected/publishedReport.ts
++++ b/web/src/pages/connected/publishedReport.ts
+@@ -1,3 +1,4 @@
++import type { DeskBands } from "@/utils/creditColour";
+ import type { NumberContext } from "@/utils/displayNumber";
+ import { periodLabel } from "@/utils/periodLabel";
+ import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
+@@ -336,6 +337,8 @@ export type Snapshot = {
+   };
+   chips: Record<string, Chip[]>;
+   preview?: { reason: string };
++  /** The temperature bands an admin changed; absent where the defaults stand. */
++  creditBands?: DeskBands;
+ };
+ 
+ export type LibraryIndex = {
+diff --git a/web/src/pages/connected/report/Downside.ql-F-WRP2-063.test.tsx b/web/src/pages/connected/report/Downside.ql-F-WRP2-063.test.tsx
+new file mode 100644
+index 000000000..46d052e50
+--- /dev/null
++++ b/web/src/pages/connected/report/Downside.ql-F-WRP2-063.test.tsx
+@@ -0,0 +1,33 @@
++import { render, screen, within } from "@testing-library/react";
++import { Downside, downsideView } from "./Downside";
++import { standardDownside } from "./ForecastBreaks.fixture";
++
++describe("F-WRP2-063", () => {
++  it("two cover bases are not shown as missing without a reason", () => {
++    const source = standardDownside("3.00", "2.10", "1.25");
++    const cases = source.sections.at(-2)?.blocks[0];
++    const results = source.sections.at(-1)?.blocks[0];
++    if (cases?.type !== "table" || results?.type !== "table") throw new Error("tables missing");
++    // The comparison reads the register in the T2DS.1 column order.
++    cases.headers.splice(3, 0, "Cash-interest increase k");
++    cases.headers.push("What the assumption leaves out", "Category", "Confidence");
++    for (const row of cases.rows) {
++      row.cells.splice(3, 0, "0");
++      row.cells.push("", "", "");
++    }
++    results.rows.push({
++      line: 111,
++      cells: ["EBITDA / cash interest (x)", "1.70", "1.00", "Filing p.2"],
++    });
++    const data = downsideView(source);
++    expect(data?.cases).toHaveLength(2);
++    if (data) render(<Downside data={data} href={String} />);
++
++    const tile = screen.getByRole("region", { name: "Downside scenarios" });
++    const row = within(tile).getByRole("row", { name: /^Cover/ });
++    // The recorded figures with their basis, or a statement that two are recorded and none chosen.
++    expect(row).toHaveTextContent("EBITDA / cash interest");
++    expect(row).toHaveTextContent("All-in cover");
++    expect(row.textContent).toMatch(/2\.10x.*1\.70x|1\.70x.*2\.10x|2 measures.*not chosen/u);
++  });
++});
+diff --git a/web/src/pages/connected/report/Downside.tsx b/web/src/pages/connected/report/Downside.tsx
+index c1720c2b4..9cf52e5ce 100644
+--- a/web/src/pages/connected/report/Downside.tsx
++++ b/web/src/pages/connected/report/Downside.tsx
+@@ -588,9 +588,16 @@ function ScenarioTable({ data, href }: { data: View; href: (line: number) => str
+       const matching = matrix.rows.filter(({ cells }) => pattern.test(cells[0] ?? ""));
+       const row = matching.length === 1 ? matching[0] : undefined;
+       const measure = row?.cells[0] ?? "";
++      const basisOf = (name: string) => readerCell(name.replace(/ \(x\)$/u, ""));
++      // Several matching measures are recorded figures, not missing ones: the row says why it is empty.
++      const unchosen =
++        matching.length > 1 &&
++        `${String(matching.length)} measures recorded, not chosen between: ${matching
++          .map(({ cells }) => basisOf(cells[0] ?? ""))
++          .join("; ")}`;
+       return {
+         label,
+-        basis: label === "Cover" ? readerCell(measure.replace(/ \(x\)$/u, "")) : undefined,
++        basis: unchosen || (label === "Cover" ? basisOf(measure) : undefined),
+         line: row?.line ?? matrix.line,
+         cells: columns.map((at) => {
+           const cell = row?.cells[at] ?? "";
+diff --git a/web/src/pages/connected/report/PublishedTrace.tsx b/web/src/pages/connected/report/PublishedTrace.tsx
+index b2fa9e433..104e7098a 100644
+--- a/web/src/pages/connected/report/PublishedTrace.tsx
++++ b/web/src/pages/connected/report/PublishedTrace.tsx
+@@ -5,9 +5,11 @@ import {
+   useContext,
+   useEffect,
+   useRef,
++  useMemo,
+   useState,
+   type ReactNode,
+ } from "react";
++import { deskBands, ReportBands } from "@/utils/creditColour";
+ import { TraceButton } from "@/pages/library/parts/TraceControl";
+ import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
+ import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
+@@ -190,6 +192,8 @@ export function PublishedTraceProvider({
+   if (selection.route !== route) setSelection({ route, trace: null });
+   const active = selection.route === route ? selection.trace : null;
+   const { hostRef, inCleanSheet } = useCleanSheetDrawer(Boolean(active));
++  // Every report page is drawn inside this provider, so the report's temperature bands start here.
++  const bands = useMemo(() => deskBands(snapshot.creditBands), [snapshot.creditBands]);
+   const locate = useCallback(
+     (item: string) => {
+       const prefix = evidenceHref(folder, "");
+@@ -256,7 +260,7 @@ export function PublishedTraceProvider({
+       <TraceCitations.Provider value={citationsFor}>
+         <TraceMetadata.Provider value={metadataFor}>
+           <span ref={hostRef} className="hidden" aria-hidden="true" />
+-          {children}
++          <ReportBands value={bands}>{children}</ReportBands>
+           {active && (
+             <TraceDrawer
+               trace={active}
+diff --git a/web/src/pages/connected/report/leads/foundation/Gauges.test.tsx b/web/src/pages/connected/report/leads/foundation/Gauges.test.tsx
+index 3eafdb353..a7436bae1 100644
+--- a/web/src/pages/connected/report/leads/foundation/Gauges.test.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Gauges.test.tsx
+@@ -38,3 +38,13 @@ it("draws no retired wording and no tint", () => {
+   const { container } = strip();
+   expect(container.textContent).not.toMatch(/up, better|down, worse|Warm|Hot/);
+ });
++
++it("marks by the desk's bands where the report carries them", () => {
++  const props = leadProps(proofHandoff("CP-1"));
++  const creditBands = { leverage: [2, 2.5], cover: [5, 4.5] };
++  render(foundationGauges({ ...props, snapshot: { ...props.snapshot, creditBands } }).content);
++  const band = (label: string) =>
++    tileOf(label).querySelector("[data-temperature]")?.getAttribute("data-band");
++  expect(band("Total leverage")).toBe("2.5x and above: hot band");
++  expect(band("Interest cover")).toBe("below 4.5x: hot band");
++});
+diff --git a/web/src/pages/connected/report/leads/foundation/Gauges.tsx b/web/src/pages/connected/report/leads/foundation/Gauges.tsx
+index 6f4af75e8..d1f3c8a24 100644
+--- a/web/src/pages/connected/report/leads/foundation/Gauges.tsx
++++ b/web/src/pages/connected/report/leads/foundation/Gauges.tsx
+@@ -1,7 +1,7 @@
+ import { MetricTile } from "@/components/kit/MetricTile";
+ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+ import { basisTag } from "@/utils/basisTag";
+-import { temperatureMark } from "@/utils/creditColour";
++import { deskBands, temperatureMark } from "@/utils/creditColour";
+ import { displayNumber } from "@/utils/displayNumber";
+ import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
+ import { moneyCode } from "@/utils/moneyNotation";
+@@ -250,7 +250,11 @@ export function foundationGauges(lead: LeadProps) {
+                   ? badgeOf(gaugeChange(latest, prior, field.change, ratio))
+                   : null
+               }
+-              temperature={temperature && ratio ? temperatureMark(temperature, place) : null}
++              temperature={
++                temperature && ratio
++                  ? temperatureMark(temperature, place, deskBands(lead.snapshot.creditBands))
++                  : null
++              }
+               source={
+                 latest && (
+                   <PublishedSource
+diff --git a/web/src/pages/connected/report/overview/OverviewCreditGauges.test.tsx b/web/src/pages/connected/report/overview/OverviewCreditGauges.test.tsx
+index f48e99468..4c23753ad 100644
+--- a/web/src/pages/connected/report/overview/OverviewCreditGauges.test.tsx
++++ b/web/src/pages/connected/report/overview/OverviewCreditGauges.test.tsx
+@@ -349,3 +349,15 @@ it.each([
+ ])("reads a value labelled net pro forma: %s", (basis, expected) => {
+   expect(statedNetProForma(netPoint(basis))).toBe(expected);
+ });
++
++it("marks covenant headroom by the desk's band: 6% is hot where hot is below 10%", () => {
++  const props = rowProps([
++    legal([["Net leverage", "5.00", "4.70", "0.30x", "Passes at or below", "x", ""]]),
++  ]);
++  const snapshot = { ...props.snapshot, creditBands: { covenant_headroom: [25, 10] } };
++  const { container } = render(<OverviewCreditGauges {...props} snapshot={snapshot} />);
++  expect(container.querySelector("[data-covenant] [data-temperature]")).toHaveAttribute(
++    "data-band",
++    "below 10%: hot band",
++  );
++});
+diff --git a/web/src/pages/connected/report/overview/OverviewCreditGauges.tsx b/web/src/pages/connected/report/overview/OverviewCreditGauges.tsx
+index 88197d911..a7f48758e 100644
+--- a/web/src/pages/connected/report/overview/OverviewCreditGauges.tsx
++++ b/web/src/pages/connected/report/overview/OverviewCreditGauges.tsx
+@@ -4,7 +4,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
+ import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
+ import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
+ import { basisTag } from "@/utils/basisTag";
+-import { temperatureMark } from "@/utils/creditColour";
++import { deskBands, temperatureMark, type CreditBands } from "@/utils/creditColour";
+ import { periodLabel } from "@/utils/periodLabel";
+ import { evidencePath, type OutputEntry } from "../../publishedReport";
+ import { PublishedSource } from "../PublishedTrace";
+@@ -71,7 +71,8 @@ function CovenantTest({
+   run,
+   view,
+   values,
+-}: Pick<RowProps, "run" | "view"> & { values: Gauges["values"] }) {
++  bands,
++}: Pick<RowProps, "run" | "view"> & { values: Gauges["values"]; bands: CreditBands }) {
+   const { entry, line, test, drawable, gap, headroom, qualifiers } = overviewCovenant(view);
+   // §1.9.6: with no covenant table, or no drawable test in it, there is nothing to draw; its gap is on the module's source icon.
+   if (line === undefined || !drawable) return null;
+@@ -81,7 +82,7 @@ function CovenantTest({
+   const base = Math.min(0, limit ?? 0, current ?? 0);
+   const extent = Math.max(limit ?? 0, current ?? 0, 1) - base;
+   const at = (value: number) => 3 + ((value - base) / (extent * 1.15)) * 94;
+-  const mark = temperatureMark("covenantHeadroom", headroom);
++  const mark = temperatureMark("covenantHeadroom", headroom, bands);
+   return (
+     <div
+       data-covenant
+@@ -163,7 +164,8 @@ function CovenantTest({
+   );
+ }
+ 
+-export function OverviewCreditGauges({ run, view }: RowProps) {
++export function OverviewCreditGauges({ snapshot, run, view }: RowProps) {
++  const bands = deskBands(snapshot.creditBands);
+   const { readings, values, changes, pf } = overviewGauges(view);
+   const { gross, net, cover, cash, undrawn } = readings;
+   const source = (label: string, reading: Reading, notes = remarks(reading)) => (
+@@ -186,7 +188,7 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
+           period={period(gross)}
+           basis={basis(gross)}
+           delta={badge(changes.gross)}
+-          temperature={temperatureMark("grossLeverage", gross.latest?.figure)}
++          temperature={temperatureMark("grossLeverage", gross.latest?.figure, bands)}
+           source={source("Gross leverage", gross)}
+         />
+         <MetricTile
+@@ -210,10 +212,10 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
+           period={period(cover)}
+           basis={basis(cover)}
+           delta={badge(changes.cover)}
+-          temperature={temperatureMark("interestCover", cover.latest?.figure)}
++          temperature={temperatureMark("interestCover", cover.latest?.figure, bands)}
+           source={source("Interest cover", cover)}
+         />
+-        <CovenantTest run={run} view={view} values={values} />
++        <CovenantTest run={run} view={view} values={values} bands={bands} />
+         <MetricTile
+           label="Liquidity"
+           value={values.cash}
+diff --git a/web/src/pages/connected/visuals/ForecastStatement.tsx b/web/src/pages/connected/visuals/ForecastStatement.tsx
+index a1fb01c44..a8853a3b1 100644
+--- a/web/src/pages/connected/visuals/ForecastStatement.tsx
++++ b/web/src/pages/connected/visuals/ForecastStatement.tsx
+@@ -1,7 +1,8 @@
+ import { displayNumber } from "@/utils/displayNumber";
+ import { periodLabel } from "@/utils/periodLabel";
+ import { parsePeriod } from "@/utils/periodOrder";
+-import { useState } from "react";
++import { useContext, useState } from "react";
++import { ReportBands, type CreditBands } from "@/utils/creditColour";
+ import { Segmented } from "@/components/kit/Segmented";
+ import { readerText } from "../publishedReport";
+ import type { ForecastSelection, ForecastSource } from "../report/ForecastRecord";
+@@ -344,7 +345,7 @@ function gridRows(
+   shown: ShownColumn[],
+   period: string | undefined,
+   units: string,
+-  layout: { lender: boolean; analysis: boolean },
++  layout: { lender: boolean; analysis: boolean; bands: CreditBands | undefined },
+ ): GridRow[] {
+   const unpublished = {
+     status: "absent",
+@@ -380,7 +381,7 @@ function gridRows(
+         if (exact === null) return cell;
+         return {
+           ...cell,
+-          temperature: lenderTemperature(row.label, row.kind, exact, source.forecast),
++          temperature: lenderTemperature(row.label, row.kind, exact, source.forecast, layout.bands),
+           signed: row.kind === "percent" && /(?:growth|change)$/iu.test(row.label) ? exact : "",
+         };
+       }),
+@@ -572,6 +573,7 @@ function StatementView({
+ }) {
+   const [requestedView, setView] = useState<View>(caseMode === "all" ? "all" : "selected");
+   const [requestedPeriod, setPeriod] = useState("");
++  const bands = useContext(ReportBands);
+   const facts = displayedColumns(
+     grid,
+     selectedCase,
+@@ -620,7 +622,7 @@ function StatementView({
+       <ForecastGrid
+         name={name}
+         columns={columns}
+-        rows={gridRows(grid, facts.shown, facts.period, units, { lender, analysis })}
++        rows={gridRows(grid, facts.shown, facts.period, units, { lender, analysis, bands })}
+         lender={lender}
+         analysis={analysis}
+         keepEmptyRows={written}
+diff --git a/web/src/pages/connected/visuals/drawnQualifications.ts b/web/src/pages/connected/visuals/drawnQualifications.ts
+index 10bb71553..c3a8411bd 100644
+--- a/web/src/pages/connected/visuals/drawnQualifications.ts
++++ b/web/src/pages/connected/visuals/drawnQualifications.ts
+@@ -40,7 +40,7 @@ const CITES_CASED =
+ const CITES_WORDED = /\bsee\b|\bcf\.|\bsources?\s*:|\bbasis\s*:|\bnote\s+\d{1,3}\b/iu;
+ 
+ /** Whether text cites a source, a file, a page, a register id, a marker or a module code. */
+-const citesSource = (text: string) =>
++export const citesSource = (text: string) =>
+   CITES_CASED.test(text) ||
+   CITES_WORDED.test(text) ||
+   containsReference(text) ||
+diff --git a/web/src/pages/connected/visuals/forecastLenderRows.ts b/web/src/pages/connected/visuals/forecastLenderRows.ts
+index 57700fe23..3b234b596 100644
+--- a/web/src/pages/connected/visuals/forecastLenderRows.ts
++++ b/web/src/pages/connected/visuals/forecastLenderRows.ts
+@@ -1,4 +1,4 @@
+-import { creditTemperature } from "@/utils/creditColour";
++import { creditTemperature, type CreditBands } from "@/utils/creditColour";
+ import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
+ import { displayNumber } from "@/utils/displayNumber";
+ import { moneyCode } from "@/utils/moneyNotation";
+@@ -32,21 +32,22 @@ export function lenderTemperature(
+   kind: string | undefined,
+   exact: string,
+   forecast: boolean,
++  bands?: CreditBands,
+ ) {
+   if (kind === "multiple") {
+     if (/^(?:Gross|Total) leverage \(debt \/ (?:Adj )?EBITDA\)$/u.test(label))
+-      return creditTemperature("grossLeverage", exact);
++      return creditTemperature("grossLeverage", exact, bands);
+     if (/^Net leverage \(net debt \/ (?:Adj )?EBITDA\)$/u.test(label))
+-      return creditTemperature("netLeverage", exact);
++      return creditTemperature("netLeverage", exact, bands);
+     if (
+       /^Interest coverage \((?:Adj )?EBITDA \/ cash interest\)$/u.test(label) ||
+       (forecast && /^Interest coverage \((?:Adj )?EBITDA \/ interest\)$/u.test(label))
+     )
+-      return creditTemperature("interestCover", exact);
++      return creditTemperature("interestCover", exact, bands);
+   }
+   if (kind === "percent" && /^FCF \/ (?:closing )?debt$/iu.test(label)) {
+     const value = readDecimal(exact);
+-    if (value) return creditTemperature("fcfDebt", decimalText(value.n, value.places - 2));
++    if (value) return creditTemperature("fcfDebt", decimalText(value.n, value.places - 2), bands);
+   }
+   return "none";
+ }
+diff --git a/web/src/pages/signal/issuers-slice.test.ts b/web/src/pages/signal/issuers-slice.test.ts
+index 424a0218e..d70476413 100644
+--- a/web/src/pages/signal/issuers-slice.test.ts
++++ b/web/src/pages/signal/issuers-slice.test.ts
+@@ -375,6 +375,13 @@ describe("the new kinds' rules", () => {
+       },
+       `${AT}.feed.stories[0].market: expected the table of a market post`,
+     ],
++    [
++      "a market table without its list of attribution notices",
++      (s) => {
++        drop(story(s, "10").market as object, "notices");
++      },
++      `${AT}.feed.stories[0].market.notices: expected a list`,
++    ],
+     [
+       "an AI line on a filing",
+       (s) => {
+diff --git a/web/src/pages/signal/issuers.test.tsx b/web/src/pages/signal/issuers.test.tsx
+index 584936da0..bc92a0ee0 100644
+--- a/web/src/pages/signal/issuers.test.tsx
++++ b/web/src/pages/signal/issuers.test.tsx
+@@ -392,6 +392,12 @@ describe("the market post", () => {
+     ).toBeInTheDocument();
+   });
+ 
++  it("ends at the date footnote where the post owes no attribution notice", () => {
++    show("/signal/issuers/feed/latest");
++    const footnote = card(MARKET).getByText(/^The date under a value is that series' own/);
++    expect(footnote.nextElementSibling).toBeNull();
++  });
++
+   it("shows a dash, named, where a change has no earlier observation", () => {
+     show("/signal/issuers/feed/latest");
+     expect(cells(/^Sample rate:/)).toEqual([
+diff --git a/web/src/pages/signal/live/snapshot.format2.sample.json b/web/src/pages/signal/live/snapshot.format2.sample.json
+index 36b8a13ff..1fcaf7b8b 100644
+--- a/web/src/pages/signal/live/snapshot.format2.sample.json
++++ b/web/src/pages/signal/live/snapshot.format2.sample.json
+@@ -225,6 +225,9 @@
+                     "source": "Federal Reserve Bank of New York, via FRED",
+                     "note": null
+                   }
++                ],
++                "notices": [
++                  "Copyright, 2023, ICE Data Indices. Reproduction of this data in any form is prohibited except with the prior written permission of ICE Data Indices."
+                 ]
+               }
+             },
+diff --git a/web/src/pages/signal/parts/MarketTable.ql-f-sig-087.test.tsx b/web/src/pages/signal/parts/MarketTable.ql-f-sig-087.test.tsx
+new file mode 100644
+index 000000000..b58f2d60b
+--- /dev/null
++++ b/web/src/pages/signal/parts/MarketTable.ql-f-sig-087.test.tsx
+@@ -0,0 +1,52 @@
++// F-SIG-087 / T-SIG-087-H03 (D-SIG-063): a market post's attribution notices are drawn once under
++// its table (docs/rulings/2026-12-02-free-market-sources.md D-03). The table is the design
++// fixture's "issuers" scene (hand-written sample figures) with three series ids and the `notices`
++// list put in, in the shape `signal/market.py` `delivered()` writes. The notice texts are copied
++// from that ruling's "Attribution constants".
++import { screen, within } from "@testing-library/react";
++import fixture from "../../../../test-fixtures/signal-scenes.json";
++import { change, page, show, type Json, type Members } from "../test-helpers";
++
++const SCENE = 11;
++const MARKET = "Market backdrop: 25 November 2026";
++const NOTICES = [
++  "SONIA and/or SONIA Compounded Index data licensed under the Open Government Licence v3.0 and copyright the Governor and Company of the Bank of England. The trade marks “Bank of England” and “SONIA” are registered trade marks of the Bank of England.",
++  "Source: European Central Bank (ECB Data Portal, data-api.ecb.europa.eu). The changes shown are computed by Signal from the ECB's published values and are not ECB figures.",
++  "Copyright, 2023, ICE Data Indices. Reproduction of this data in any form is prohibited except with the prior written permission of ICE Data Indices.",
++];
++const IDS = ["BOE:IUDSOIA", "ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y", "BAMLH0A0HYM2"];
++
++function withNotices(): unknown {
++  const scene = fixture.slice.scenes[SCENE]?.snapshot as unknown as {
++    feed: { stories: { market: { rows: Members[] } }[] };
++  };
++  const market = structuredClone(scene.feed.stories[0]?.market);
++  if (market === undefined) throw new Error("the issuers scene starts with the market post");
++  IDS.forEach((id, index) => {
++    const row = market.rows[index];
++    if (row === undefined) throw new Error("the fixture's table holds at least three series");
++    row.id = id;
++  });
++  const delivered = { ...market, notices: NOTICES } as unknown as Json;
++  return change(SCENE, ["snapshot", "feed", "stories", 0, "market"], delivered);
++}
++
++describe("market notices", () => {
++  it("once each", () => {
++    show("/signal/issuers/feed/latest", withNotices());
++    const heading = page().getByRole("heading", { level: 2, name: MARKET });
++    const post = within(heading.closest("article") as HTMLElement);
++    const table = post.getByRole("table");
++    const drawn = NOTICES.map((notice) =>
++      screen
++        .queryAllByText(notice)
++        .filter(
++          (found) =>
++            (table.compareDocumentPosition(found) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
++            !table.contains(found),
++        ),
++    );
++    expect(drawn.map((found) => found.length)).toEqual([1, 1, 1]);
++    for (const notice of NOTICES) expect(screen.queryAllByText(notice)).toHaveLength(1);
++  });
++});
+diff --git a/web/src/pages/signal/parts/MarketTable.tsx b/web/src/pages/signal/parts/MarketTable.tsx
+index fdde324d0..1fee26b6e 100644
+--- a/web/src/pages/signal/parts/MarketTable.tsx
++++ b/web/src/pages/signal/parts/MarketTable.tsx
+@@ -3,7 +3,8 @@
+ // the unit to a value and nothing else. A series that could not be read shows its note in place of
+ // figures; a series with a value and a note shows both, the note beneath; and a change with no
+ // earlier observation shows a dash. A move is a sign and a number:
+-// no colour or arrow says whether it is good or bad, which this page does not know.
++// no colour or arrow says whether it is good or bad, which this page does not know. The delivered
++// attribution notices follow the table.
+ //
+ // The series' short name is a control: it shows the full name and where the series comes from on
+ // a row beneath, and names both for a screen reader. In a card narrower than the table (a phone)
+@@ -207,6 +208,12 @@ export function MarketTable({ market, headline }: { market: SignalMarket; headli
+         The date under a value is that series&apos; own; the date under a change is the earlier
+         observation it is measured from.
+       </p>
++      {/* The publishers' attribution texts, a licence duty: drawn as delivered. */}
++      {market.notices.map((notice) => (
++        <p key={notice} className="mt-2 text-caption text-text-tertiary">
++          {notice}
++        </p>
++      ))}
+     </div>
+   );
+ }
+diff --git a/web/src/pages/signal/slice.ts b/web/src/pages/signal/slice.ts
+index 38c51c6b0..bd147d430 100644
+--- a/web/src/pages/signal/slice.ts
++++ b/web/src/pages/signal/slice.ts
+@@ -52,7 +52,8 @@ export type SignalMarketRow = {
+   source: string;
+   note: string | null;
+ };
+-export type SignalMarket = { asOf: string; rows: SignalMarketRow[] };
++/** `notices`: the attribution texts the rows' publishers require, as delivered; empty where none is owed. */
++export type SignalMarket = { asOf: string; rows: SignalMarketRow[]; notices: string[] };
+ export type SignalStory = {
+   id: string;
+   kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market";
+@@ -563,7 +564,11 @@ const marketRow: Reader<SignalMarketRow> = (v, path) => {
+ };
+ /** A series is listed once, and every series names its three changes as the first that has any does: the table has one heading row. */
+ const marketTable: Reader<SignalMarket> = (v, path) => {
+-  const got = shape<SignalMarket>({ asOf: str, rows: list(marketRow) })(v, path);
++  // `notices` is required: a licence duty, so a table that arrives without the list is refused.
++  const got = shape<SignalMarket>({ asOf: str, rows: list(marketRow), notices: list(str) })(
++    v,
++    path,
++  );
+   if (!got.ok) return got;
+   const { rows } = got.value;
+   const again = repeatAt(rows.map((row) => row.id));
+diff --git a/web/src/utils/creditColour.ts b/web/src/utils/creditColour.ts
+index 55bacc72b..5da4b540c 100644
+--- a/web/src/utils/creditColour.ts
++++ b/web/src/utils/creditColour.ts
+@@ -1,3 +1,4 @@
++import { createContext } from "react";
+ import { compareDecimal, readDecimal } from "./decimalText";
+ 
+ export function signColour(value: string | null | undefined) {
+@@ -53,6 +54,37 @@ const BAND_UNIT: Readonly<Record<keyof typeof DEFAULT_BANDS, "x" | "%">> = {
+   covenantHeadroom: "%",
+ };
+ 
++/** The admin's warm and hot bounds as the report reply sends them (react_frontend/market.py). */
++export type DeskBands = Readonly<Record<string, readonly number[]>>;
++
++const DESK_KEY: Readonly<Record<keyof typeof DEFAULT_BANDS, string>> = {
++  grossLeverage: "leverage",
++  netLeverage: "leverage",
++  interestCover: "cover",
++  fcfDebt: "fcf_debt",
++  liquidityCoverage: "liquidity",
++  covenantHeadroom: "covenant_headroom",
++};
++
++/** The desk's bands as `creditTemperature` reads them: a metric's default stands where no pair is sent. */
++export function deskBands(sent: DeskBands | undefined): CreditBands {
++  const metrics = Object.keys(DEFAULT_BANDS) as (keyof typeof DEFAULT_BANDS)[];
++  return Object.fromEntries(
++    metrics.flatMap((metric) => {
++      const [warm, hot] = sent?.[DESK_KEY[metric]] ?? [];
++      if (warm === undefined || hot === undefined) return [];
++      // A multiple's bound is written with at least one decimal, as the defaults are ("7.0x").
++      const written = (bound: number) =>
++        BAND_UNIT[metric] === "x" && Number.isInteger(bound) ? `${String(bound)}.0` : String(bound);
++      const { risk } = DEFAULT_BANDS[metric];
++      return [[metric, { risk, warm: written(warm), hot: written(hot) }]];
++    }),
++  );
++}
++
++/** The open report's bands, for a drawing that is not handed its snapshot. */
++export const ReportBands = createContext<CreditBands | undefined>(undefined);
++
+ /** The warm or hot mark for a metric, with the band text shown as its tooltip; `null` when no band is crossed or no value is read. */
+ export function temperatureMark(
+   metric: keyof typeof DEFAULT_BANDS,
+diff --git a/web/test-fixtures/signal-scenes.json b/web/test-fixtures/signal-scenes.json
+index 069578bc3..7686484f3 100644
+--- a/web/test-fixtures/signal-scenes.json
++++ b/web/test-fixtures/signal-scenes.json
+@@ -3471,7 +3471,8 @@
+                       "source": "Sample figures, not market data",
+                       "note": null
+                     }
+-                  ]
++                  ],
++                  "notices": []
+                 }
+               },
+               {

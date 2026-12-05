@@ -77,7 +77,7 @@ export function CustomPicker({ view }: { view: IntakeView }) {
           {`${ESTIMATE_LABEL}: the cap for a custom selection is unavailable. Reload the form. ${CAPTION}`}
         </p>
       )}
-      <ul className="grid gap-2 lg:grid-cols-2">
+      <ul className="grid items-start gap-2 lg:grid-cols-2">
         {OFFERED.map((module, at) => {
           const reason = done.reasons[module.id];
           const row = figureOf(module.id);
