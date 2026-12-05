@@ -6,6 +6,7 @@ statuses are literals from the plan.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -1168,3 +1169,310 @@ def test_browser_helper_passes_no_sandbox_under_ci_or_ql_offline_sandbox(
     monkeypatch.setenv("CI", "true")
     browser_helper.visit(page)
     assert "--no-sandbox" in seen[-1]
+
+
+# --- round-3 causal tests: strict prefix-executable parser, env allowlist, inline/manifest ---
+
+DISALLOWED_ENV_OVERRIDES = [
+    "PYTHONPATH=/tmp/evil_pp",
+    "PYTHONHOME=/tmp/ph",
+    "PYTHONNOUSERSITE=1",
+    "PYTHONSTARTUP=/tmp/startup.py",
+    "PYTHONUSERBASE=/tmp/ub",
+    "PYTHONSAFEPATH=1",
+    "PYTEST_PLUGINS=evil_plugin",
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
+    "NODE_OPTIONS=--require=/tmp/evil.js",
+    "NODE_PATH=/tmp/evil_np",
+    "UV_ENV_FILE=.env",
+    "PATH=/tmp/evil_bin",
+    "VIRTUAL_ENV=/tmp/evil_venv",
+    "QL_EVIDENCE=/tmp/evil_ev",
+    "QL_OFFLINE_SANDBOX=0",
+]
+
+N3_POP_ADDOPTS = (
+    "import os, subprocess, sys; "
+    "os.environ.pop('PYTEST_ADDOPTS', None); "
+    "sys.exit(subprocess.call(sys.argv[1:]))"
+)
+N4_INJECT_PYTEST = (
+    "import subprocess, sys; "
+    "sys.exit(subprocess.call([sys.executable, '-m', 'pytest', "
+    "'-p', 'no:ql_pytest', *sys.argv[2:]]))"
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "needle"),
+    [
+        *(
+            (("env", assign, sys.executable, "-m", "pytest", "tests"), "not allowed in command")
+            for assign in DISALLOWED_ENV_OVERRIDES
+        ),
+        *(
+            ((assign, sys.executable, "-m", "pytest", "tests"), "not allowed in command")
+            for assign in DISALLOWED_ENV_OVERRIDES
+        ),
+        (("env", "CI=false", "pytest", "tests"), "CI='false' is not allowed"),
+        (("env", "CI=0", "pytest", "tests"), "CI='0' is not allowed"),
+        (("env", "CI=true"), "missing command after env"),
+        (
+            (sys.executable, "-c", N3_POP_ADDOPTS, sys.executable, "-m", "pytest", "tests"),
+            "python -c cannot",
+        ),
+        ((sys.executable, "-c", N4_INJECT_PYTEST, "pytest", "tests"), "python -c cannot"),
+        (
+            (sys.executable, "-c", "print(1)", "--junitxml=ev/pytest.xml"),
+            "python -c cannot pass '--junitxml=ev/pytest.xml'",
+        ),
+        (("node", "-e", "console.log(1)"), "node option '-e' is not allowed"),
+        (("node", "--eval=console.log(1)"), "node option '--eval=console.log(1)' is not allowed"),
+        (("node", "-p", "1"), "node option '-p' is not allowed"),
+        (("node", "--print", "1"), "node option '--print' is not allowed"),
+        (("node", "--require", "./evil.js", "web/a.js"), "node option '--require' is not allowed"),
+        (("node", "-r", "./evil.js", "web/a.js"), "node option '-r' is not allowed"),
+        (("node", "--import", "./evil.mjs", "web/a.js"), "node option '--import' is not allowed"),
+        (
+            ("node", "--env-file=.env", "web/a.js"),
+            "node option '--env-file=.env' is not allowed",
+        ),
+        (("node", "-"), "node stdin '-' is not allowed"),
+        (("node", "inspect", "web/a.js"), "node inspect is not allowed"),
+        (("node",), "bare node command is not allowed"),
+        (("perl", "-e", "exec 'pytest'"), "inline option '-e' is not allowed"),
+        (("ruby", "-e", "system('pytest')"), "inline option '-e' is not allowed"),
+        (("xargs", "pytest"), "command wrapper 'xargs' is not allowed"),
+        (("nohup", "pytest", "tests"), "command wrapper 'nohup' is not allowed"),
+        ((sys.executable, "-E", "-m", "pytest", "tests"), "python option -E is not allowed"),
+        ((sys.executable, "-I", "-m", "pytest", "tests"), "python option -I is not allowed"),
+        ((sys.executable, "-S", "-m", "pytest", "tests"), "python option -S is not allowed"),
+        (
+            (sys.executable, "-m", "runpy", "pytest", "tests"),
+            "python module 'runpy' is not allowed",
+        ),
+        ((sys.executable, "-m", "pdb", "tests"), "python module 'pdb' is not allowed"),
+        (
+            (sys.executable, "-m", "pytest.collect", "tests"),
+            "python module 'pytest.collect' is not allowed",
+        ),
+        (
+            ("uv", "run", "--env-file=.env", "pytest", "tests"),
+            "uv run option '--env-file=.env' is not allowed",
+        ),
+        (("uv", "run", "--env-file", ".env", "pytest", "tests"), "uv run option '--env-file'"),
+        (("uv", "run", "--with", "evil", "pytest", "tests"), "uv run option '--with'"),
+        (("uv", "run", "--directory", "/tmp", "pytest", "tests"), "uv run option '--directory'"),
+        (("uv", "run", "--python", "3.12", "pytest", "tests"), "uv run option '--python'"),
+        (("uv", "run", "--isolated", "pytest", "tests"), "uv run option '--isolated'"),
+        (("uv", "run", "env", "PYTEST_ADDOPTS=-k a", "pytest"), "env is not allowed after uv run"),
+        (("pytest", "--noconftest", "tests"), "--noconftest narrows a pytest run"),
+        (("pytest", "--confcutdir=tests", "tests"), "--confcutdir=tests narrows a pytest run"),
+        (("pytest", "--rootdir=.", "tests"), "--rootdir=. narrows a pytest run"),
+        (("pytest", "--collect-only", "tests"), "--collect-only narrows a pytest run"),
+        (("pytest", "--co", "tests"), "--co narrows a pytest run"),
+        (("pytest", "--setup-only", "tests"), "--setup-only narrows a pytest run"),
+        (("pytest", "--setup-plan", "tests"), "--setup-plan narrows a pytest run"),
+        (
+            ("pytest", "--disable-plugin-autoload", "tests"),
+            "--disable-plugin-autoload narrows a pytest run",
+        ),
+        (("pytest", "--lfnf=none", "tests"), "--lfnf=none narrows a pytest run"),
+        (("pytest", "--sw-reset", "tests"), "--sw-reset narrows a pytest run"),
+        (("pytest", "-qp=no:ql_pytest", "tests"), "-qp=no:ql_pytest disables ql_pytest"),
+    ],
+)
+def test_run_refuses_round3_bypasses(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], command: tuple[str, ...], needle: str
+) -> None:
+    assert run(repo, *command) == 1
+    assert needle in capsys.readouterr().out
+    assert not folder(repo).exists()
+
+
+def test_pythonwarnings_flag_is_allowed_for_pytest() -> None:
+    for args in (
+        ["pytest", "--pythonwarnings=ignore::DeprecationWarning", "tests"],
+        ["pytest", "--pythonwarnings", "ignore::DeprecationWarning", "tests"],
+    ):
+        info = ql._inspect_command(args)
+        assert info.is_pytest is True
+        assert info.problems == []
+
+
+@pytest.mark.parametrize("bad_shard", [[0, 0], [-1, 2], [2, 2]])
+def test_manifest_invalid_shard_fails_closed(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], bad_shard: list[int]
+) -> None:
+    cases_are(repo, REF)
+    evidence(repo, "pytest.xml", pytest_xml(("test_ok", "pass")), shard=bad_shard)
+    assert results(repo) == 1
+    assert "invalid shard" in capsys.readouterr().out
+    assert not (repo.root / AUDIT / "results/1.jsonl").exists()
+
+
+@sandboxed
+def test_child_env_strips_pythonpath_decoy_node_options_and_uv_env_file(
+    repo: Fixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    decoy = tmp_path / "decoy_pp"
+    decoy.mkdir()
+    (decoy / "ql_pytest.py").write_text("raise RuntimeError('decoy ql_pytest loaded')\n")
+    monkeypatch.setenv("PYTHONPATH", str(decoy))
+    monkeypatch.setenv("NODE_OPTIONS", "--require=/tmp/evil.js")
+    monkeypatch.setenv("UV_ENV_FILE", "/tmp/evil.env")
+    monkeypatch.setenv("QL_EVIDENCE", "/tmp/wrong_ev")
+
+    env_probe = (
+        "import os, sys\n"
+        "for bad in ('PYTHONPATH', 'NODE_OPTIONS', 'UV_ENV_FILE'):\n"
+        "    if bad in os.environ:\n"
+        "        sys.exit(f'{bad} leaked')\n"
+        "sys.exit(0)\n"
+    )
+    assert run(repo, sys.executable, "-c", env_probe, name="probe") == 0
+
+    repo.put(
+        "tests/test_a.py",
+        "import pytest\ndef test_ok(): pass\n"
+        "@pytest.mark.xfail(strict=False)\ndef test_xp(): pass\n",
+    )
+    cases_are(repo, REF, "tests/test_a.py::test_xp")
+    commit(repo)
+    xml = f"--junitxml={folder(repo) / 'pytest.xml'}"
+    cmd = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", xml, "tests")
+    assert run(repo, *cmd, name="pytest") == 0
+    (folder(repo) / "manifest-probe.json").unlink()
+    assert results(repo) == 0
+    assert statuses(repo) == ["Pass", "Not run"]
+
+
+@sandboxed
+def test_true_pytest_sets_xpass_plugin_false(repo: Fixture) -> None:
+    assert run(repo, "/usr/bin/true", "pytest", name="decoy") == 0
+    manifest = json.loads((folder(repo) / "manifest-decoy.json").read_text())
+    assert manifest["xpass_plugin"] is False
+
+
+@sandboxed
+@pytest.mark.parametrize(
+    ("group", "filename", "payload"),
+    [
+        (
+            "pytest",
+            "('py' + 'test.xml')",
+            (
+                '<testsuites name="pytest tests"><testsuite name="pytest">'
+                '<testcase classname="tests.test_a" name="test_ok"/></testsuite></testsuites>'
+            ),
+        ),
+        (
+            "vitest",
+            "('vit' + 'est.xml')",
+            (
+                '<testsuites name="vitest tests"><testsuite name="src/a.test.ts">'
+                '<testcase classname="src/a.test.ts" name="ok"/></testsuite></testsuites>'
+            ),
+        ),
+    ],
+)
+def test_obfuscated_inline_python_cannot_supply_results(
+    repo: Fixture,
+    capsys: pytest.CaptureFixture[str],
+    group: str,
+    filename: str,
+    payload: str,
+) -> None:
+    cases_are(repo, REF)
+    commit(repo)
+    encoded = base64.b64encode(payload.encode()).decode()
+    code = (
+        f"import base64, os, pathlib; "
+        f"(pathlib.Path(os.environ['QL_EVIDENCE']) / {filename}).write_bytes("
+        f"base64.b64decode({encoded!r}))"
+    )
+    assert run(repo, sys.executable, "-c", code, name=group) == 0
+    assert results(repo) == 1
+    assert "inline code cannot supply test results" in capsys.readouterr().out
+    assert not (repo.root / AUDIT / "results/1.jsonl").exists()
+
+
+def test_run_help_n1_uses_no_shell_and_all_examples_pass_inspector() -> None:
+    assert "sh -c" not in ql.RUN_HELP
+    assert "bash tools/gitleaks_tracked.sh (shell) run" in ql.RUN_HELP.replace("\n", " ")
+    examples: list[tuple[list[str], bool]] = [
+        (
+            [
+                "env",
+                "CI=true",
+                "PYTEST_SHARD_TOTAL=6",
+                "PYTEST_SHARD_INDEX=0",
+                "uv",
+                "run",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-m",
+                "not live and not browser",
+                "--basetemp=/tmp/ql-pt0",
+                "--junitxml=ev/pytest-0.xml",
+                "tests",
+                "proof/test_launcher.py",
+            ],
+            True,
+        ),
+        (
+            [
+                "env",
+                "CI=true",
+                "uv",
+                "run",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "-m",
+                "browser and not live",
+                "--basetemp=/tmp/ql-ptb",
+                "--junitxml=ev/pytest-browser.xml",
+                "tests",
+            ],
+            True,
+        ),
+        (
+            [
+                "npm",
+                "--prefix",
+                "web",
+                "test",
+                "--",
+                "--maxWorkers=6",
+                "--coverage.thresholds.lines=0",
+                "--reporter=default",
+                "--reporter=junit",
+                "--outputFile.junit=ev/vitest.xml",
+            ],
+            False,
+        ),
+        (
+            [
+                "node",
+                "--test",
+                "--test-reporter=junit",
+                "--test-reporter-destination=ev/web-scripts.xml",
+                "web/scripts/*.test.mjs",
+                "docs/design/preview/*.test.cjs",
+            ],
+            False,
+        ),
+        (["node", "web/scripts/ql-journey-j1.mjs"], False),
+        (["npm", "--prefix", "web", "run", "test:file:gates"], False),
+        (["npm", "--prefix", "web", "run", "proof:connected"], False),
+        (["uv", "run", "python", "tools/quality_gate.py", "--checks", "code"], False),
+        (["npm", "--prefix", "web", "run", "lint"], False),
+    ]
+    for cmd, expected_pytest in examples:
+        info = ql._inspect_command(cmd)
+        assert info.problems == [], f"{cmd}: {info.problems}"
+        assert info.is_pytest is expected_pytest

@@ -1014,11 +1014,23 @@ PYTEST_FORBIDDEN_LONG = frozenset(
         "--stepwise",
         "--sw-skip",
         "--stepwise-skip",
+        "--sw-reset",
+        "--stepwise-reset",
+        "--lfnf",
+        "--last-failed-no-failures",
         "--override-ini",
         "--config-file",
         "--ignore",
         "--ignore-glob",
         "--runxfail",
+        "--collect-only",
+        "--co",
+        "--setup-only",
+        "--setup-plan",
+        "--noconftest",
+        "--confcutdir",
+        "--rootdir",
+        "--disable-plugin-autoload",
     }
 )
 SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"})
@@ -1036,16 +1048,143 @@ SAFE_ENV_KEYS = frozenset(
         "TZ",
         "LANG",
         "CI",
-        "PYTHONPATH",
         "VIRTUAL_ENV",
         "PYTHONIOENCODING",
         "PYTHONUTF8",
         "NO_COLOR",
         "FORCE_COLOR",
         "COLORTERM",
+        "PYTEST_SHARD_INDEX",
+        "PYTEST_SHARD_TOTAL",
+        "UV_CACHE_DIR",
+        "UV_PYTHON_INSTALL_DIR",
+        "UV_OFFLINE",
+        "UV_NO_SYNC",
+        "UV_FROZEN",
     }
 )
-SAFE_ENV_PREFIXES = ("LC_", "UV_", "NODE_", "PLAYWRIGHT_", "QL_", "PYTEST_SHARD_")
+SAFE_ENV_PREFIXES = ("LC_", "PLAYWRIGHT_")
+ALLOWED_CMD_ENV_KEYS = frozenset(
+    {
+        "CI",
+        "PYTEST_SHARD_INDEX",
+        "PYTEST_SHARD_TOTAL",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "COLORTERM",
+        "TERM",
+        "TZ",
+        "LANG",
+        "PYTHONIOENCODING",
+        "PYTHONUTF8",
+        "CREDIT_OS_OUT_DIR",
+        "CREDIT_OS_BROWSER_TIMEOUT_MS",
+        "CREDIT_OS2_DASHBOARD_PROOF",
+    }
+)
+ALLOWED_CMD_ENV_PREFIXES = ("LC_",)
+COMMAND_WRAPPERS = frozenset(
+    {
+        "xargs",
+        "nohup",
+        "nice",
+        "renice",
+        "ionice",
+        "time",
+        "timeout",
+        "gtimeout",
+        "caffeinate",
+        "arch",
+        "script",
+        "stdbuf",
+        "setsid",
+        "sudo",
+        "doas",
+        "su",
+        "watch",
+        "parallel",
+        "exec",
+        "eval",
+        "command",
+        "uvx",
+    }
+)
+SAFE_UV_FLAGS = frozenset({"-q", "--quiet", "--no-progress", "--offline", "--frozen", "--locked"})
+SAFE_UV_RUN_FLAGS = frozenset(
+    {
+        "--no-sync",
+        "--locked",
+        "--frozen",
+        "--offline",
+        "--quiet",
+        "-q",
+        "--no-progress",
+        "--no-env-file",
+    }
+)
+SAFE_PYTHON_FLAGS = frozenset("bBOquvP")
+WRAPPER_PY_MODULES = frozenset(
+    {
+        "runpy",
+        "pdb",
+        "cProfile",
+        "profile",
+        "trace",
+        "timeit",
+        "code",
+        "idlelib",
+        "doctest",
+        "subprocess",
+        "webbrowser",
+        "venv",
+        "pip",
+        "ensurepip",
+    }
+)
+NODE_FORBIDDEN_INLINE = frozenset({"-e", "--eval", "-p", "--print"})
+NODE_FORBIDDEN_LONG = frozenset(
+    {
+        "--eval",
+        "--print",
+        "--require",
+        "--import",
+        "--loader",
+        "--experimental-loader",
+        "--env-file",
+        "--env-file-if-exists",
+        "--experimental-config-file",
+        "--experimental-default-config-file",
+        "--input-type",
+        "--interactive",
+        "--check",
+    }
+)
+NODE_FORBIDDEN_SHORT = frozenset("epric")
+SCRIPT_INTERPRETERS = frozenset(
+    {
+        "perl",
+        "ruby",
+        "php",
+        "lua",
+        "osascript",
+        "tclsh",
+        "expect",
+        "pwsh",
+        "powershell",
+        "deno",
+        "bun",
+    }
+)
+INTERP_FORBIDDEN_SHORT = frozenset("eErci")
+INTERP_FORBIDDEN_LONG = frozenset({"--eval", "-eval", "-command", "-encodedcommand"})
+ASSIGN_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)=(.*)", re.DOTALL)
+PYTEST_EXE_RE = re.compile(r"py\.?test(?:-?\d+(?:\.\d+)*)?")
+PYTHON_EXE_RE = re.compile(r"(?:python|pypy)(?:\d+(?:\.\d+)*)?")
+NODE_EXE_RE = re.compile(r"node(?:js)?(?:\d+(?:\.\d+)*)?")
+INLINE_PY_FORBIDDEN_RE = re.compile(
+    r"\b(?:pytest|ql_pytest|PYTEST_ADDOPTS|junitxml|subprocess"
+    r"|os\.system|os\.popen|os\.exec\w*)\b"
+)
 SECRET_SUFFIXES = ("_API_KEY", "_TOKEN", "_SECRET", "_WEBHOOK", "_PASSWORD", "_PASSCODE")
 OUTPUTS = (".xml", ".json", ".tap")
 MANIFEST = {"iteration": int, "exit_code": int, "clean": bool, "clean_after": bool}
@@ -1070,17 +1209,17 @@ vitest:
   npm --prefix web test -- --maxWorkers=6 --coverage.thresholds.lines=0
   --reporter=default --reporter=junit --outputFile.junit=$E/vitest.xml
 web-scripts:
-  sh -c 'cd web && node --test --test-reporter=junit
-  --test-reporter-destination="$QL_EVIDENCE/web-scripts.xml"
-  "scripts/*.test.mjs" "../docs/design/preview/*.test.cjs"'
+  node --test --test-reporter=junit --test-reporter-destination=$E/web-scripts.xml
+  web/scripts/*.test.mjs docs/design/preview/*.test.cjs
 journey-<id>: node web/scripts/ql-journey-<id>.mjs, which writes $QL_EVIDENCE/journey-<id>.json:
   {"script": "web/scripts/ql-journey-<id>.mjs",
    "tests": [{"name": "...", "status": "passed|failed|skipped"}], "complete": true}
   "complete": true goes in only after the last step; without it nothing in the file passes.
 No result rows: from-disk (npm --prefix web run test:file:gates), proof (npm --prefix web run
 proof:connected), uv run python tools/quality_gate.py --checks code|imports, npm --prefix web run
-lint|format:check|typecheck|unused|duplication, bash tools/gitleaks_tracked.sh.
-quality_gate.py --checks security needs the network, so it cannot run under `run`.
+lint|format:check|typecheck|unused|duplication.
+quality_gate.py --checks security (network) and bash tools/gitleaks_tracked.sh (shell) run
+outside `run`.
 
 When a run's passes count: exit 0; for pytest and a journey also exit 1 with a failing test in
 that file. A vitest or node run must exit 0: their files do not show an unhandled error beside
@@ -1110,51 +1249,126 @@ def _is_secret_var(name: str) -> bool:
     return up in KEY_VARIABLE_NAMES or up.endswith(SECRET_SUFFIXES)
 
 
-def _find_pytest_args(command: list[str]) -> tuple[bool, list[str]]:
-    for idx, word in enumerate(command):
-        name = PurePosixPath(word).name
-        if re.fullmatch(r"py\.?test(?:-?\d+(?:\.\d+)*)?", name):
-            return True, command[idx + 1 :]
-        if re.fullmatch(r"-[A-Za-z]*m", word) and idx + 1 < len(command):
-            mod = command[idx + 1]
-            if mod == "pytest" or mod.startswith("pytest."):
-                return True, command[idx + 2 :]
-        if match := re.fullmatch(r"-[A-Za-z]*m(.+)", word):
-            mod = match.group(1)
-            if mod == "pytest" or mod.startswith("pytest."):
-                return True, command[idx + 1 :]
-    return False, []
+class CommandInfo(NamedTuple):
+    is_pytest: bool
+    is_inline: bool
+    shards: dict[str, str]
+    problems: list[str]
 
 
-def _env_flag_problems(command: list[str]) -> list[str]:
+def _is_pytest_exe(word: str) -> bool:
+    return bool(PYTEST_EXE_RE.fullmatch(PurePosixPath(word).name))
+
+
+def _is_python_exe(word: str) -> bool:
+    return bool(PYTHON_EXE_RE.fullmatch(PurePosixPath(word).name))
+
+
+def _is_node_exe(word: str) -> bool:
+    return bool(NODE_EXE_RE.fullmatch(PurePosixPath(word).name))
+
+
+def _is_pytest_module(mod: str) -> bool:
+    return mod == "pytest" or mod.startswith("pytest.")
+
+
+def _assignment_problems(word: str, *, allowlist: bool) -> list[str]:
+    match = ASSIGN_RE.fullmatch(word)
+    if not match:
+        return []
+    var, val = match.group(1), match.group(2)
+    if _is_secret_var(var):
+        problem = f"{var} must not be passed in command"
+    elif _is_proxy_var(var):
+        problem = f"{var} proxy variable is not allowed in command"
+    elif var.upper() == "PYTEST_ADDOPTS":
+        problem = f"{var} is not allowed in command"
+    elif allowlist and var == "CI" and val not in ("true", "1"):
+        problem = f"CI={val!r} is not allowed in command"
+    elif (
+        allowlist
+        and var not in ALLOWED_CMD_ENV_KEYS
+        and not var.startswith(ALLOWED_CMD_ENV_PREFIXES)
+    ):
+        problem = f"env variable {var!r} is not allowed in command"
+    else:
+        return []
+    return [problem]
+
+
+def _trailing_problems(args: list[str]) -> list[str]:
     problems: list[str] = []
-    for idx, word in enumerate(command):
-        if PurePosixPath(word).name != "env":
-            continue
-        for token in command[idx + 1 :]:
-            if token.startswith("-"):
-                problems.append(f"env option {token!r} is not allowed")
-            elif not re.match(r"[A-Za-z_][A-Za-z0-9_-]*=", token):
-                break
+    for word in args:
+        if PurePosixPath(word).name in SHELLS:
+            problems.append(f"shell wrapper {word!r} is not allowed")
+        problems.extend(_assignment_problems(word, allowlist=False))
     return problems
 
 
-def _inline_assignment_problems(command: list[str]) -> list[str]:
+def _consume_env_prefix(command: list[str]) -> tuple[int, dict[str, str], list[str]]:
+    idx = 0
+    saw_env = False
+    shards: dict[str, str] = {}
     problems: list[str] = []
-    for idx, word in enumerate(command):
-        if idx > 0 and command[idx - 1] == "-c":
-            continue
-        match = re.match(r"([A-Za-z_][A-Za-z0-9_-]*)=", word)
-        if not match:
-            continue
-        var = match.group(1)
-        if _is_secret_var(var):
-            problems.append(f"{var} must not be passed in command")
-        elif _is_proxy_var(var):
-            problems.append(f"{var} proxy variable is not allowed in command")
-        elif var.upper() == "PYTEST_ADDOPTS":
-            problems.append(f"{var} is not allowed in command")
-    return problems
+    while idx < len(command):
+        word = command[idx]
+        if PurePosixPath(word).name == "env":
+            saw_env = True
+        elif match := ASSIGN_RE.fullmatch(word):
+            problems.extend(_assignment_problems(word, allowlist=True))
+            if match.group(1) in ("PYTEST_SHARD_INDEX", "PYTEST_SHARD_TOTAL"):
+                shards[match.group(1)] = match.group(2)
+        elif saw_env and word.startswith("-"):
+            problems.append(f"env option {word!r} is not allowed")
+        else:
+            break
+        idx += 1
+    if idx >= len(command):
+        problems.append("missing command after env")
+    return idx, shards, problems
+
+
+def _check_uv_inner(command: list[str], idx: int) -> tuple[int, list[str]]:
+    if idx >= len(command):
+        return len(command), ["missing executable after uv run"]
+    inner = command[idx]
+    name = PurePosixPath(inner).name
+    problem: list[str] = []
+    if ASSIGN_RE.fullmatch(inner):
+        problem = _assignment_problems(inner, allowlist=True) or [
+            f"env assignment {inner!r} is not allowed after uv run"
+        ]
+    elif name == "env":
+        problem = ["env is not allowed after uv run"]
+    elif name == "uv":
+        problem = ["nested uv is not allowed"]
+    elif name in SHELLS:
+        problem = [f"shell wrapper {inner!r} is not allowed"]
+    elif name in COMMAND_WRAPPERS:
+        problem = [f"command wrapper {inner!r} is not allowed"]
+    return (len(command), problem) if problem else (idx, [])
+
+
+def _consume_uv_prefix(command: list[str], start: int) -> tuple[int, list[str]]:
+    idx = start + 1
+    while idx < len(command) and command[idx] != "run":
+        if command[idx] not in SAFE_UV_FLAGS:
+            return len(command), [f"uv option or subcommand {command[idx]!r} is not allowed"]
+        idx += 1
+    if idx >= len(command):
+        return len(command), ["uv command must use 'uv run'"]
+    idx += 1
+    while idx < len(command):
+        word = command[idx]
+        if word == "--":
+            idx += 1
+            break
+        if not word.startswith("-"):
+            break
+        if word not in SAFE_UV_RUN_FLAGS:
+            return len(command), [f"uv run option {word!r} is not allowed"]
+        idx += 1
+    return _check_uv_inner(command, idx)
 
 
 def _short_flag_problems(args: list[str], index: int, word: str) -> list[str]:
@@ -1168,8 +1382,8 @@ def _short_flag_problems(args: list[str], index: int, word: str) -> list[str]:
     flags = word[1:].split("=", 1)[0]
     if "p" in flags and not word.startswith(("-W", "-m")):
         idx_p = flags.index("p")
-        rest = flags[idx_p + 1 :]
-        plugin_arg = rest if rest else (args[index + 1] if index + 1 < len(args) else "")
+        after_p = word[1:][idx_p + 1 :].lstrip("=")
+        plugin_arg = after_p or (args[index + 1] if index + 1 < len(args) else "")
         if plugin_arg.replace("-", "_") == "no:ql_pytest":
             problems.append(f"{word} disables ql_pytest")
         flags = flags[: idx_p + 1]
@@ -1182,7 +1396,11 @@ def _pytest_args_problems(args: list[str]) -> list[str]:
     problems: list[str] = []
     for i, word in enumerate(args):
         prev = args[i - 1] if i > 0 else ""
-        if "::" in word and not word.startswith("-W") and prev != "-W":
+        if (
+            "::" in word
+            and not word.startswith(("-W", "--pythonwarnings="))
+            and prev not in ("-W", "--pythonwarnings")
+        ):
             problems.append(f"{word} narrows a pytest run")
         elif word.startswith("--"):
             if word.split("=", 1)[0] in PYTEST_FORBIDDEN_LONG:
@@ -1192,28 +1410,204 @@ def _pytest_args_problems(args: list[str]) -> list[str]:
     return problems
 
 
-def _command_problems(command: list[str]) -> tuple[bool, list[str]]:
-    problems = [
-        f"shell wrapper {word!r} is not allowed"
-        for idx, word in enumerate(command)
-        if not (idx > 0 and command[idx - 1] == "-c") and PurePosixPath(word).name in SHELLS
-    ]
-    problems.extend(_env_flag_problems(command))
-    problems.extend(_inline_assignment_problems(command))
-    is_pytest, args = _find_pytest_args(command)
-    if is_pytest:
-        problems.extend(_pytest_args_problems(args))
-    return is_pytest, problems
+def _inspect_python_module(
+    mod: str, args: list[str], problems: list[str]
+) -> tuple[bool, bool, list[str]]:
+    if mod in ("pytest", "pytest.__main__"):
+        return True, False, [*problems, *_trailing_problems(args), *_pytest_args_problems(args)]
+    base = mod.split(".", 1)[0]
+    if mod.startswith("pytest.") or mod in WRAPPER_PY_MODULES or base in WRAPPER_PY_MODULES:
+        return False, False, [*problems, f"python module {mod!r} is not allowed"]
+    return False, False, [*problems, *_trailing_problems(args)]
 
 
-def _shard_values(command: list[str], env: Mapping[str, str]) -> tuple[list[int], list[str]]:
-    given: dict[str, str] = {k: v for k, v in env.items() if k.startswith("PYTEST_SHARD_")}
-    for idx, word in enumerate(command):
-        if idx > 0 and command[idx - 1] == "-c":
+def _inspect_python_inline(
+    code: str, args: list[str], problems: list[str]
+) -> tuple[bool, bool, list[str]]:
+    found = [*problems, *_trailing_problems(args)]
+    if INLINE_PY_FORBIDDEN_RE.search(code):
+        found.append("python -c cannot invoke pytest, subprocess, or shell execution")
+    for i, arg in enumerate(args):
+        if _is_pytest_exe(arg) or arg.startswith("--junitxml"):
+            found.append(f"python -c cannot pass {arg!r}")
+        elif re.fullmatch(r"-[A-Za-z]*m", arg) and i + 1 < len(args):
+            if _is_pytest_module(args[i + 1]):
+                found.append(f"python -c cannot wrap -m {args[i + 1]}")
+        elif (match := re.fullmatch(r"-[A-Za-z]*m(.+)", arg)) and _is_pytest_module(match.group(1)):
+            found.append(f"python -c cannot wrap {arg!r}")
+    return False, True, found
+
+
+def _consume_py_flags(
+    command: list[str], j: int
+) -> tuple[int, tuple[bool, bool, list[str]] | None]:
+    flags = command[j][1:]
+    for k, ch in enumerate(flags):
+        if ch in SAFE_PYTHON_FLAGS:
             continue
-        if re.match(r"PYTEST_SHARD_\w+=", word):
-            key, val = word.split("=", 1)
-            given[key] = val
+        tail = flags[k + 1 :]
+        if ch == "W":
+            step = 1 if tail else 2
+            if not tail and j + 1 >= len(command):
+                return j, (False, False, ["python -W requires an argument"])
+            return j + step, None
+        if ch == "m":
+            mod = tail or (command[j + 1] if j + 1 < len(command) else "")
+            args = command[j + 1 :] if tail else command[j + 2 :]
+            res = (
+                _inspect_python_module(mod, args, [])
+                if mod
+                else (False, False, ["python -m requires a module name"])
+            )
+            return j, res
+        if ch == "c":
+            code = tail or (command[j + 1] if j + 1 < len(command) else None)
+            args = command[j + 1 :] if tail else command[j + 2 :]
+            res = (
+                _inspect_python_inline(code, args, [])
+                if code is not None
+                else (False, True, ["python -c requires code"])
+            )
+            return j, res
+        return j, (False, False, [f"python option -{ch} is not allowed"])
+    return j + 1, None
+
+
+def _inspect_python(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
+    j = start + 1
+    while j < len(command):
+        word = command[j]
+        if word == "--":
+            j += 1
+            break
+        if word == "-" or not word.startswith("-"):
+            break
+        if word.startswith("--"):
+            return False, False, [f"python option {word!r} is not allowed"]
+        j, done = _consume_py_flags(command, j)
+        if done is not None:
+            return done
+    if j >= len(command):
+        return False, False, ["python command is missing a target script"]
+    if command[j] == "-":
+        return False, True, ["python stdin '-' is not allowed"]
+    if _is_pytest_exe(command[j]):
+        return False, False, [f"python cannot execute pytest script {command[j]!r} directly"]
+    return False, False, _trailing_problems(command[j:])
+
+
+def _node_option_problem(word: str) -> tuple[bool, str | None]:
+    if word == "-":
+        return True, "node stdin '-' is not allowed"
+    if word.startswith("--"):
+        opt = word.split("=", 1)[0]
+        if opt in NODE_FORBIDDEN_LONG:
+            return opt in NODE_FORBIDDEN_INLINE, f"node option {word!r} is not allowed"
+        return False, None
+    if word.startswith("-") and len(word) > 1:
+        flags = word[1:].split("=", 1)[0]
+        if any(ch in NODE_FORBIDDEN_SHORT for ch in flags):
+            return any(ch in "ep" for ch in flags), f"node option {word!r} is not allowed"
+    return False, None
+
+
+def _inspect_node(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
+    args = command[start + 1 :]
+    problems = _trailing_problems(args)
+    is_inline = False
+    has_test = False
+    has_target = False
+    for i, word in enumerate(args):
+        if word == "--":
+            has_target = has_target or i + 1 < len(args)
+            break
+        if word == "inspect" and not has_target and not has_test:
+            problems.append("node inspect is not allowed")
+        elif word == "--test":
+            has_test = True
+        elif not word.startswith("-"):
+            has_target = True
+            if not has_test:
+                break
+        else:
+            inline, problem = _node_option_problem(word)
+            is_inline = is_inline or inline
+            if problem:
+                problems.append(problem)
+    if not has_target and not has_test:
+        problems.append("bare node command is not allowed")
+    return False, is_inline, problems
+
+
+def _inspect_script_interpreter(command: list[str], start: int) -> tuple[bool, bool, list[str]]:
+    exe = command[start]
+    args = command[start + 1 :]
+    problems = _trailing_problems(args)
+    is_inline = False
+    if not args:
+        problems.append(f"bare interpreter {exe!r} is not allowed")
+    for word in args:
+        low = word.lower()
+        if word == "-" or low in INTERP_FORBIDDEN_LONG or word == "eval":
+            is_inline = True
+            problems.append(f"{exe!r} inline or eval option {word!r} is not allowed")
+        elif word.startswith("-") and not word.startswith("--"):
+            flags = word[1:].split("=", 1)[0]
+            if any(ch in INTERP_FORBIDDEN_SHORT for ch in flags):
+                is_inline = True
+                problems.append(f"{exe!r} inline option {word!r} is not allowed")
+        elif (
+            _is_pytest_exe(word)
+            or PurePosixPath(word).name in SHELLS | COMMAND_WRAPPERS
+            or INLINE_PY_FORBIDDEN_RE.search(word)
+        ):
+            problems.append(f"{exe!r} cannot wrap {word!r}")
+    return False, is_inline, problems
+
+
+def _inspect_executable(command: list[str], idx: int) -> tuple[bool, bool, list[str]]:
+    exe = command[idx]
+    name = PurePosixPath(exe).name
+    args = command[idx + 1 :]
+    if exe.startswith("-"):
+        result = (False, False, [f"unexpected option {exe!r}"])
+    elif name in SHELLS:
+        result = (False, False, [f"shell wrapper {exe!r} is not allowed"])
+    elif name in COMMAND_WRAPPERS:
+        result = (False, False, [f"command wrapper {exe!r} is not allowed"])
+    elif _is_pytest_exe(exe):
+        result = (True, False, [*_trailing_problems(args), *_pytest_args_problems(args)])
+    elif _is_python_exe(exe):
+        result = _inspect_python(command, idx)
+    elif _is_node_exe(exe):
+        result = _inspect_node(command, idx)
+    elif name in SCRIPT_INTERPRETERS:
+        result = _inspect_script_interpreter(command, idx)
+    else:
+        result = (False, False, _trailing_problems(args))
+    return result
+
+
+def _inspect_command(command: list[str]) -> CommandInfo:
+    if not command:
+        return CommandInfo(False, False, {}, ["empty command"])
+    idx, shards, problems = _consume_env_prefix(command)
+    if idx < len(command) and PurePosixPath(command[idx]).name == "uv":
+        idx, uv_problems = _consume_uv_prefix(command, idx)
+        problems.extend(uv_problems)
+    if idx >= len(command):
+        return CommandInfo(False, False, shards, problems)
+    is_pytest, is_inline, more = _inspect_executable(command, idx)
+    return CommandInfo(is_pytest, is_inline, shards, [*problems, *more])
+
+
+def _shard_values(
+    cmd_shards: Mapping[str, str], env: Mapping[str, str]
+) -> tuple[list[int], list[str]]:
+    given: dict[str, str] = {
+        k: v for k, v in env.items() if k in ("PYTEST_SHARD_INDEX", "PYTEST_SHARD_TOTAL")
+    }
+    given.update(cmd_shards)
     problems: list[str] = []
     parsed: dict[str, int] = {}
     for key, default in (("PYTEST_SHARD_INDEX", "0"), ("PYTEST_SHARD_TOTAL", "1")):
@@ -1242,7 +1636,7 @@ def _child_env(tools: Path, folder: Path, plugin: bool) -> dict[str, str]:
     env["QL_OFFLINE_SANDBOX"] = "1"
     if plugin:
         env["PYTEST_ADDOPTS"] = "-p ql_pytest"
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tools), env.get("PYTHONPATH")]))
+        env["PYTHONPATH"] = str(tools)
     return env
 
 
@@ -1260,11 +1654,11 @@ def _refusals(
         problems.append("working tree is not clean")
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", name) or name.startswith("manifest"):
         problems.append(f"bad group name {name!r}")
-    is_pytest, cmd_problems = _command_problems(command)
-    problems.extend(cmd_problems)
-    shard, shard_problems = _shard_values(command, os.environ)
+    info = _inspect_command(command)
+    problems.extend(info.problems)
+    shard, shard_problems = _shard_values(info.shards, os.environ)
     problems.extend(shard_problems)
-    return is_pytest, shard, problems
+    return info.is_pytest, shard, problems
 
 
 def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
@@ -1441,11 +1835,17 @@ class Evidence:
             self.problems.append(f"{path.name}: not a clean tree at one HEAD")
         if row["iteration"] != self.iteration:
             self.problems.append(f"{path.name}: iteration {row['iteration']}")
+        idx, total = row["shard"]
+        if total < 1 or idx < 0 or idx >= total:
+            self.problems.append(f"{path.name}: invalid shard {idx}/{total}")
         cmd = row["command"]
         if not cmd or not all(isinstance(word, str) for word in cmd):
             self.problems.append(f"{path.name}: malformed command")
-        else:
-            self.problems.extend(f"{path.name}: {p}" for p in _command_problems(cmd)[1])
+            return
+        info = _inspect_command(cmd)
+        self.problems.extend(f"{path.name}: {p}" for p in info.problems)
+        if info.is_inline and (row["results"] or row.get("xpass_plugin")):
+            self.problems.append(f"{path.name}: inline code cannot supply test results")
 
     def _read(self, path: Path) -> None:
         if not path.is_file():
