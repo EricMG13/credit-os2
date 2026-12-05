@@ -1,6 +1,6 @@
 """Query an already authorized Coverage universe and retain complete cohort traces."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -29,10 +29,19 @@ _FIELDS = {
     "issuer.name": "name",
     "run.state": "runState",
     "run.sector": "runSector",
+    "run.pathway": "pathway",
     "rating.rank": "ratingRank",
     "rating.bucket": "ratingBucket",
+    "rating.moodys": "ratingMoodys",
+    "rating.sp": "ratingSp",
+    "rating.fitch": "ratingFitch",
+    "trend.direction": "trendDirection",
+    "currency": "currency",
+    "asset_class": "assetClass",
     "qualitative.text": "qualitativeText",
     "rec.final": "finalRecommendation",
+    "rec.credit_score": "creditScore",
+    "rec.valuation_score": "valuationScore",
     "clearance.status": "clearanceStatus",
     "posture.status": "postureStatus",
     "maturity": "maturity",
@@ -52,7 +61,10 @@ _RV_NUMERIC = (
     "Δ1M",
     "ΔYTD",
 )
-_NUMERIC = {"rating.rank", *(f"rv.{name}" for name in _RV_NUMERIC)}
+_RV_SIZE_FIELDS = ("rv.Size", "rv.size")
+_NUMERIC = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
+    f"rv.{name}" for name in _RV_NUMERIC
+}
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
@@ -62,6 +74,9 @@ _ALIASES = {
     "subGroup": "sub_group",
     "quote_date": "quoteDate",
     "zSpread": "z_spread",
+    "net_lev": "net_leverage",
+    "bloomberg": "Bloomberg",
+    "figi": "FIGI",
 }
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 
@@ -113,6 +128,8 @@ def _check_leaf(node: Mapping[str, Any], op: str) -> None:
         raise QueryError("invalid_field")
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator")
+    if op == "between" and "unit" in node and not isinstance(node["unit"], str):
+        raise QueryError("invalid_predicate")
     equality = op in _EQUALITY_OPS
     flags = equality and field.startswith("completeness.")
     numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
@@ -192,7 +209,7 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     return dict(spec)
 
 
-def _field(row: Row, field: str, period: object) -> Any:
+def _field_record(row: Row, field: str, period: object) -> Any:
     if not _allowed(field):
         return None
     if prefix := _prefix(field):
@@ -201,9 +218,54 @@ def _field(row: Row, field: str, period: object) -> Any:
         group, _, key = field.rpartition(".")
     data = row.get("factors" if group == "cp2.factor" else group)
     if group == "cp1.ratio":
-        data = (row.get("ratios") or {}).get(period)
-    nested = data.get(key, data.get(_ALIASES.get(key, key))) if isinstance(data, Mapping) else None
-    value = row.get(_FIELDS.get(field, field), nested)
+        cp1 = row.get("cp1")
+        ratios = row.get("ratios") or {}
+        if period in ratios:
+            data = ratios[period]
+        elif not isinstance(cp1, Mapping):
+            data = None
+        elif period in (None, ""):
+            data = cp1.get("ratio")
+        else:
+            periods = cp1.get("ratios")
+            data = periods.get(period) if isinstance(periods, Mapping) else None
+    alias = _ALIASES.get(key, key)
+    if field in _RV_SIZE_FIELDS:
+        key, alias = "Size", "size"
+    nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
+    if group == "cp1.ratio" and period not in (None, ""):
+        return nested
+    return row.get(_FIELDS.get(field, field), nested)
+
+
+def _field_unit(row: Row, field: str, period: object) -> str | None:
+    if field in _RV_SIZE_FIELDS:
+        rv = row.get("rv") or {}
+        currency = (
+            rv.get("size_currency")
+            or rv.get("sizeCurrency")
+            or row.get("size_currency")
+            or row.get("currency")
+        )
+        return currency if isinstance(currency, str) and currency else None
+    record = _field_record(row, field, period)
+    if record is None and field.startswith("cp1.ratio.") and period not in (None, ""):
+        return None
+    prefix, _, suffix = field.rpartition(".")
+    canonical = f"{prefix}.{_ALIASES.get(suffix, suffix)}" if prefix else field
+    units = row.get("units") or {}
+    fallback = units.get(field, units.get(canonical, row.get(f"{field}.unit", row.get("unit"))))
+    unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
+    return unit if isinstance(unit, str) and unit else None
+
+
+def field_unit(row: Row, field: str, period: object = None) -> str | None:
+    """Return the unit for a Coverage query field, if available."""
+    return _field_unit(row, field, period)
+
+
+def _field(row: Row, field: str, period: object) -> Any:
+    value = _field_record(row, field, period)
     value = value.get("value") if isinstance(value, Mapping) else value
     return value.isoformat() if isinstance(value, date) else value
 
@@ -226,14 +288,26 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
     if op == "not":
         return not _matches(row, node["child"], period)
     field = node["field"]
-    return _eval_leaf(node, op, _field(row, field, period), field=field)
-
-
-def _eval_leaf(node: Row, op: str, value: Any, *, field: str) -> bool:
     numeric = _is_numeric_field(field) and op != "contains_literal"
+    value = _field(row, field, period)
     if numeric:
         value = _number(value)
-    elif isinstance(value, Decimal) and not an.finite(value):
+    if (
+        op == "between"
+        and "unit" in node
+        and not _is_missing(value)
+        and node["unit"] != _field_unit(row, field, period)
+    ):
+        return False
+    return _eval_leaf(node, op, value, numeric=numeric)
+
+
+def _is_missing(value: object) -> bool:
+    return value in _MISSING or (isinstance(value, Decimal) and not an.finite(value))
+
+
+def _eval_leaf(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
+    if not numeric and isinstance(value, Decimal) and not an.finite(value):
         return op == "is_missing" or node.get("includeMissing") is True
     if op in _EQUALITY_OPS:
         return _eval_equality(node, op, value, numeric=numeric)
@@ -322,7 +396,7 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
     return result
 
 
-def evaluate_query(universe: Sequence[Row], spec: Mapping[str, Any]) -> QueryResult:
+def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False) -> QueryResult:
     spec = validate_query_spec(spec)
     node, period = spec.get("filter"), spec.get("periodKey")
     terms = spec.get("search", "").casefold().split()
@@ -348,7 +422,7 @@ def evaluate_query(universe: Sequence[Row], spec: Mapping[str, Any]) -> QueryRes
         )
     page = spec.get("page", {})
     offset, limit = page.get("offset", 0), page.get("limit", DEFAULT_PAGE_LIMIT)
-    selected = tuple(map(dict, rows[offset : offset + limit]))
+    selected = tuple(map(dict, rows if unpaged else rows[offset : offset + limit]))
     return QueryResult(selected, len(rows), counts, stats, trace_id, traces, n, excluded)
 
 
@@ -364,11 +438,22 @@ def get_trace_page(
 
 
 def build_meta(universe: Sequence[Row], *, rv_loaded: bool = True) -> dict[str, Any]:
-    facets = {
-        f"{key}s": sorted({row[key] for row in universe if row.get(key)})
-        for key in ("runState", "runSector")
+    facets = ("runState", "runSector", "ratingBucket", "pathway")
+    groups = ("l1", "l2", "l3", "subGroup", "deskGroup")
+    return {
+        "totalCount": len(universe),
+        "rvLoaded": rv_loaded,
+        **{f"{key}s": _strings(row.get(key) for row in universe) for key in facets},
+        "currencies": _strings(row.get("currency") for row in universe),
+        "taxonomy": {
+            key: _strings(_field(row, f"taxonomy.{key}", None) for row in universe)
+            for key in groups
+        },
     }
-    return {"totalCount": len(universe), "rvLoaded": rv_loaded, **facets}
+
+
+def _strings(values: Iterable[object]) -> list[str]:
+    return sorted({v for v in values if isinstance(v, str) and v.strip()})
 
 
 def build_issuer_detail(universe: Sequence[Row], issuer_key: str) -> dict[str, Any] | None:
