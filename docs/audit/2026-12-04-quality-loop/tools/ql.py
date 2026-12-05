@@ -23,7 +23,6 @@ import itertools
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess  # nosec B404
 import sys
@@ -782,7 +781,10 @@ def _result_problems(row: Row, number: str) -> list[str]:
         problems.append("sha must be 40 hex digits")
     ran = row["status"] in ("Pass", "Fail")
     path, digest = (str(row["source"].get(key, "")) for key in ("path", "sha256"))
-    if path and not re.fullmatch(rf"{re.escape(number)}/[^/]+", path):
+    if path and (
+        not re.fullmatch(rf"{re.escape(number)}/[^/]+", path)
+        or PurePosixPath(path).name in (".", "..")
+    ):
         problems.append(f"source path must be {number}/<result file>, in the evidence folder")
     if ran and not (path and re.fullmatch(r"[0-9a-f]{64}", digest)):
         problems.append(f"{row['status']} needs a result file and its sha256")
@@ -1016,10 +1018,10 @@ PYTEST_FORBIDDEN_LONG = frozenset(
         "--config-file",
         "--ignore",
         "--ignore-glob",
+        "--runxfail",
     }
 )
-SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
-CONTROL_OPS = frozenset({";", "&&", "||", "|", "&"})
+SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"})
 SAFE_ENV_KEYS = frozenset(
     {
         "PATH",
@@ -1108,69 +1110,50 @@ def _is_secret_var(name: str) -> bool:
     return up in KEY_VARIABLE_NAMES or up.endswith(SECRET_SUFFIXES)
 
 
-def _is_pytest_token(word: str) -> bool:
-    name = PurePosixPath(word).name
-    return word == "-mpytest" or bool(re.fullmatch(r"py\.?test(?:-?\d+(?:\.\d+)*)?", name))
+def _find_pytest_args(command: list[str]) -> tuple[bool, list[str]]:
+    for idx, word in enumerate(command):
+        name = PurePosixPath(word).name
+        if re.fullmatch(r"py\.?test(?:-?\d+(?:\.\d+)*)?", name):
+            return True, command[idx + 1 :]
+        if re.fullmatch(r"-[A-Za-z]*m", word) and idx + 1 < len(command):
+            mod = command[idx + 1]
+            if mod == "pytest" or mod.startswith("pytest."):
+                return True, command[idx + 2 :]
+        if match := re.fullmatch(r"-[A-Za-z]*m(.+)", word):
+            mod = match.group(1)
+            if mod == "pytest" or mod.startswith("pytest."):
+                return True, command[idx + 1 :]
+    return False, []
 
 
-def _expand_shell_script(
-    prefix: list[str], script: str, depth: int
-) -> tuple[list[list[str]], list[str]]:
-    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError as error:
-        return [], [f"unparseable shell command: {error}"]
-    segments: list[list[str]] = [prefix] if prefix else []
-    errors: list[str] = []
-    current: list[str] = []
-    for token in tokens:
-        if token in CONTROL_OPS:
-            if current:
-                sub_segs, sub_errs = _expand_command(current, depth)
-                segments.extend(sub_segs)
-                errors.extend(sub_errs)
-                current = []
-        else:
-            current.append(token)
-    if current:
-        sub_segs, sub_errs = _expand_command(current, depth)
-        segments.extend(sub_segs)
-        errors.extend(sub_errs)
-    return segments, errors
-
-
-def _expand_command(argv: list[str], depth: int = 0) -> tuple[list[list[str]], list[str]]:
-    if depth > 5:
-        return [], ["shell command nesting exceeds limit"]
-    for idx, word in enumerate(argv):
-        if PurePosixPath(word).name not in SHELLS:
-            continue
-        for flag_idx in range(idx + 1, len(argv)):
-            token = argv[flag_idx]
-            if token == "--":
-                break
-            if re.fullmatch(r"-[A-Za-z]*c", token) and flag_idx + 1 < len(argv):
-                return _expand_shell_script(argv[:idx], argv[flag_idx + 1], depth + 1)
-    return [argv], []
-
-
-def _inline_assignment_problems(segments: list[list[str]]) -> list[str]:
+def _env_flag_problems(command: list[str]) -> list[str]:
     problems: list[str] = []
-    for seg in segments:
-        for word in seg:
-            match = re.match(r"([A-Za-z_][A-Za-z0-9_-]*)=", word)
-            if not match:
-                continue
-            var = match.group(1)
-            up = var.upper()
-            if _is_secret_var(var):
-                problems.append(f"{var} must not be passed in command")
-            elif _is_proxy_var(var):
-                problems.append(f"{var} proxy variable is not allowed in command")
-            elif up == "PYTEST_ADDOPTS":
-                problems.append(f"{var} is not allowed in command")
+    for idx, word in enumerate(command):
+        if PurePosixPath(word).name != "env":
+            continue
+        for token in command[idx + 1 :]:
+            if token.startswith("-"):
+                problems.append(f"env option {token!r} is not allowed")
+            elif not re.match(r"[A-Za-z_][A-Za-z0-9_-]*=", token):
+                break
+    return problems
+
+
+def _inline_assignment_problems(command: list[str]) -> list[str]:
+    problems: list[str] = []
+    for idx, word in enumerate(command):
+        if idx > 0 and command[idx - 1] == "-c":
+            continue
+        match = re.match(r"([A-Za-z_][A-Za-z0-9_-]*)=", word)
+        if not match:
+            continue
+        var = match.group(1)
+        if _is_secret_var(var):
+            problems.append(f"{var} must not be passed in command")
+        elif _is_proxy_var(var):
+            problems.append(f"{var} proxy variable is not allowed in command")
+        elif var.upper() == "PYTEST_ADDOPTS":
+            problems.append(f"{var} is not allowed in command")
     return problems
 
 
@@ -1195,11 +1178,7 @@ def _short_flag_problems(args: list[str], index: int, word: str) -> list[str]:
     return problems
 
 
-def _pytest_segment_problems(segment: list[str]) -> list[str]:
-    idx = next((i for i, word in enumerate(segment) if _is_pytest_token(word)), None)
-    if idx is None:
-        return []
-    args = segment[idx + 1 :]
+def _pytest_args_problems(args: list[str]) -> list[str]:
     problems: list[str] = []
     for i, word in enumerate(args):
         prev = args[i - 1] if i > 0 else ""
@@ -1213,21 +1192,28 @@ def _pytest_segment_problems(segment: list[str]) -> list[str]:
     return problems
 
 
-def _command_problems(command: list[str]) -> tuple[list[list[str]], list[str]]:
-    segments, problems = _expand_command(command)
-    problems.extend(_inline_assignment_problems(segments))
-    for seg in segments:
-        problems.extend(_pytest_segment_problems(seg))
-    return segments, problems
+def _command_problems(command: list[str]) -> tuple[bool, list[str]]:
+    problems = [
+        f"shell wrapper {word!r} is not allowed"
+        for idx, word in enumerate(command)
+        if not (idx > 0 and command[idx - 1] == "-c") and PurePosixPath(word).name in SHELLS
+    ]
+    problems.extend(_env_flag_problems(command))
+    problems.extend(_inline_assignment_problems(command))
+    is_pytest, args = _find_pytest_args(command)
+    if is_pytest:
+        problems.extend(_pytest_args_problems(args))
+    return is_pytest, problems
 
 
-def _shard_values(segments: list[list[str]], env: Mapping[str, str]) -> tuple[list[int], list[str]]:
+def _shard_values(command: list[str], env: Mapping[str, str]) -> tuple[list[int], list[str]]:
     given: dict[str, str] = {k: v for k, v in env.items() if k.startswith("PYTEST_SHARD_")}
-    for seg in segments:
-        for word in seg:
-            if re.match(r"PYTEST_SHARD_\w+=", word):
-                key, val = word.split("=", 1)
-                given[key] = val
+    for idx, word in enumerate(command):
+        if idx > 0 and command[idx - 1] == "-c":
+            continue
+        if re.match(r"PYTEST_SHARD_\w+=", word):
+            key, val = word.split("=", 1)
+            given[key] = val
     problems: list[str] = []
     parsed: dict[str, int] = {}
     for key, default in (("PYTEST_SHARD_INDEX", "0"), ("PYTEST_SHARD_TOTAL", "1")):
@@ -1261,29 +1247,31 @@ def _child_env(tools: Path, folder: Path, plugin: bool) -> dict[str, str]:
 
 
 def _refusals(
-    root: Path, name: str, command: list[str]
-) -> tuple[list[list[str]], list[int], list[str]]:
+    root: Path, iteration: int, name: str, command: list[str]
+) -> tuple[bool, list[int], list[str]]:
     problems = [
         f"{key} is set; strip the key variables"
         for key in sorted(os.environ)
         if key.upper() in KEY_VARIABLE_NAMES
     ]
+    if iteration < 1:
+        problems.append(f"iteration must be >= 1, got {iteration}")
     if _git(root, "status", "--porcelain"):
         problems.append("working tree is not clean")
     if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", name) or name.startswith("manifest"):
         problems.append(f"bad group name {name!r}")
-    segments, cmd_problems = _command_problems(command)
+    is_pytest, cmd_problems = _command_problems(command)
     problems.extend(cmd_problems)
-    shard, shard_problems = _shard_values(segments, os.environ)
+    shard, shard_problems = _shard_values(command, os.environ)
     problems.extend(shard_problems)
-    return segments, shard, problems
+    return is_pytest, shard, problems
 
 
 def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
     """Runs one suite offline from a clean tree and records what ran in `manifest-<name>.json`."""
     found = shutil.which("sandbox-exec")
     sandbox = SANDBOX_EXEC if (found and os.path.isfile(SANDBOX_EXEC)) else found
-    segments, shard, problems = _refusals(root, name, command)
+    plugin, shard, problems = _refusals(root, iteration, name, command)
     if sandbox is None:
         problems.append("sandbox-exec not found: nothing runs without the offline sandbox")
     if sandbox is None or problems:
@@ -1296,7 +1284,6 @@ def run(root: Path, iteration: int, name: str, command: list[str]) -> int:
     for path in (manifest, *outputs):  # an earlier run's file must not pass as this run's
         path.unlink(missing_ok=True)
     tools = Path(__file__).resolve().parent
-    plugin = any(_is_pytest_token(word) for seg in segments for word in seg)
     env = _child_env(tools, folder, plugin)
     head = _git(root, "rev-parse", "HEAD").strip()
     started = _now()
@@ -1581,6 +1568,8 @@ class Evidence:
 
 def write_results(repo: Repo, iteration: int, folder: Path) -> list[str]:
     problems: list[str] = []
+    if iteration < 1:
+        problems.append(f"iteration must be >= 1, got {iteration}")
     cases = records(repo, problems)[1]
     if folder.name != str(iteration) or not folder.is_dir():
         return [*problems, f"{folder} is not the evidence folder of iteration {iteration}"]

@@ -608,14 +608,25 @@ def test_run_aborts_before_running_with_a_key_set(
         (("pytest", "--deselect=tests/test_a.py"), "narrows a pytest run"),
         (("pytest", "--sw-skip"), "--sw-skip narrows a pytest run"),
         (("pytest", "--stepwise-skip"), "--stepwise-skip narrows a pytest run"),
+        (("pytest", "--runxfail", "tests"), "--runxfail narrows a pytest run"),
+        ((sys.executable, "-m", "pytest.__main__", "--runxfail", "tests"), "--runxfail narrows"),
+        ((sys.executable, "-m", "pytest.__main__", "-lx", "tests"), "-lx narrows a pytest run"),
+        ((sys.executable, "-mpytest.__main__", "-k", "a", "tests"), "-k narrows a pytest run"),
         (("pytest", "tests/test_a.py::test_ok[1]"), "test_ok[1] narrows a pytest run"),
         (("env", "PYTEST_ADDOPTS=-k a", "pytest", "tests"), "PYTEST_ADDOPTS is not allowed"),
+        (("env", "-u", "PYTEST_ADDOPTS", sys.executable, "-m", "pytest"), "env option '-u'"),
+        (("env", "--unset=PYTEST_ADDOPTS", "true"), "env option '--unset=PYTEST_ADDOPTS'"),
+        (("env", "-i", "true"), "env option '-i'"),
+        (("env", "-S", "FOO=1 PYTEST_ADDOPTS=-k", "true"), "env option '-S'"),
+        (("env", "-", "true"), "env option '-'"),
         (("env", "OPENAI_API_KEY=sk-dummy", "true"), "OPENAI_API_KEY must not be passed"),
         (("env", "HTTP_PROXY=http://127.0.0.1:9", "true"), "HTTP_PROXY proxy variable"),
         (("npm_config_proxy=http://127.0.0.1:9", "true"), "npm_config_proxy proxy variable"),
-        (("sh", "-c", "export HTTP_PROXY=http://127.0.0.1:9; true"), "HTTP_PROXY proxy variable"),
-        (("sh", "-c", "export GEMINI_API_KEY=dummy; true"), "GEMINI_API_KEY must not be passed"),
-        (("sh", "-c", "python -m pytest -p no:ql_pytest -k a tests"), "-p disables ql_pytest"),
+        (("sh", "-c", "true"), "shell wrapper 'sh' is not allowed"),
+        (("sh", "-ce", "export OPENAI_API_KEY=x; true"), "shell wrapper 'sh' is not allowed"),
+        (("sh", "-c", ': pytest; exec "$@"', "sh", "true"), "shell wrapper 'sh' is not allowed"),
+        (("bash", "-c", "true"), "shell wrapper 'bash' is not allowed"),
+        (("zsh", "-c", "true"), "shell wrapper 'zsh' is not allowed"),
         (("env", "PYTEST_SHARD_INDEX=abc", "true"), "PYTEST_SHARD_INDEX='abc' must be an integer"),
         (("true",), "working tree is not clean"),
     ],
@@ -715,9 +726,13 @@ def test_run_is_offline_and_records_what_it_ran(
 
 
 @sandboxed
-def test_run_allows_shell_node_test_and_pytest_warning_filter(repo: Fixture) -> None:
-    assert run(repo, "sh", "-c", "cd . && /usr/bin/true") == 0
-    repo.put("tests/test_a.py", "def test_ok(): pass\n")
+def test_run_allows_pytest_warning_filter_and_catches_pytest_main_xpass(repo: Fixture) -> None:
+    repo.put(
+        "tests/test_a.py",
+        "import pytest\ndef test_ok(): pass\n"
+        "@pytest.mark.xfail(strict=False)\ndef test_xp(): pass\n",
+    )
+    cases_are(repo, REF, "tests/test_a.py::test_xp")
     commit(repo)
     xml = f"--junitxml={folder(repo) / 'pytest.xml'}"
     assert (
@@ -725,7 +740,7 @@ def test_run_allows_shell_node_test_and_pytest_warning_filter(repo: Fixture) -> 
             repo,
             sys.executable,
             "-m",
-            "pytest",
+            "pytest.__main__",
             "-q",
             "-W",
             "ignore::DeprecationWarning",
@@ -737,6 +752,8 @@ def test_run_allows_shell_node_test_and_pytest_warning_filter(repo: Fixture) -> 
         )
         == 0
     )
+    assert results(repo) == 0
+    assert statuses(repo) == ["Pass", "Not run"]
 
 
 @sandboxed
@@ -1072,7 +1089,11 @@ def test_exit_check_blocks_git_option_injection(
     [
         [],
         ["env", "PYTEST_ADDOPTS=-k a", "pytest", "tests"],
+        ["env", "-u", "PYTEST_ADDOPTS", "pytest", "tests"],
+        ["sh", "-c", "true"],
         ["pytest", "-p", "no:ql_pytest", "tests"],
+        ["pytest", "--runxfail", "tests"],
+        [sys.executable, "-m", "pytest.__main__", "-lx", "tests"],
         ["pytest", "-lx", "tests"],
         ["env", "OPENAI_API_KEY=sk-dummy", "true"],
     ],
@@ -1085,6 +1106,29 @@ def test_manifest_command_revalidation_fails_closed(
     assert results(repo) == 1
     assert "manifest-pytest.json:" in capsys.readouterr().out
     assert not (repo.root / AUDIT / "results/1.jsonl").exists()
+
+
+@pytest.mark.parametrize("bad_iter", [0, -1])
+def test_iteration_must_be_positive_in_run_and_results(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], bad_iter: int
+) -> None:
+    run_args = ["--root", str(repo.root), "run", "--iteration", str(bad_iter)]
+    assert ql.main([*run_args, "--name", "g", "--", "true"]) == 1
+    assert "iteration must be >= 1" in capsys.readouterr().out
+    ev = folder(repo, bad_iter)
+    ev.mkdir(parents=True)
+    res_args = ["--root", str(repo.root), "results", "--iteration", str(bad_iter), str(ev)]
+    assert ql.main(res_args) == 1
+    assert "iteration must be >= 1" in capsys.readouterr().out
+
+
+def test_result_row_dot_dot_source_path_is_refused(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cases_are(repo, REF)
+    repo.results([result("H01", "Pass") | {"source": {"path": "1/..", "sha256": "a" * 64}}])
+    assert repo.run() == 1
+    assert "source path must be 1/<result file>" in capsys.readouterr().out
 
 
 def test_evidence_directory_named_xml_fails_without_crash(
