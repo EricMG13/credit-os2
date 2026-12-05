@@ -79,20 +79,20 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     expect(Number(link?.getAttribute("x2"))).toBeCloseTo(dotCx ?? 0, 6);
     expect(parts(tile, "value")).toEqual(["2.71x", "3.29x"]);
     expect(legend(tile)).toEqual([
-      ["ring", "FY2023"],
-      ["dot", "FY2024"],
+      ["ring", "FY23"],
+      ["dot", "FY24"],
     ]);
   });
 
   it("prints the one change by the kit rule, a year apart, better from signal.ts", () => {
     const { tile, svg } = draw(cp1Entry());
     // Hand: 3.29 − 2.71 = 0.58; coverage up is better.
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7: a DeltaBadge, no direction words
+    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7: a DeltaBadge, no direction words
     expect(tile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
       "rose 0.58x, better",
     );
     expect(svg?.getAttribute("aria-label")).toBe(
-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x. FY2023 to FY2024: rose 0.58x, better. Axis from 0.", // G-7
+      "EBITDA / cash interest, x, by period: FY23 2.71x, FY24 3.29x. FY23 to FY24: rose 0.58x, better. Axis from 0.", // G-7
     );
   });
 
@@ -100,9 +100,9 @@ describe("interest cover: the accepted CP-1, two periods", () => {
     const { tile } = draw(cp1Entry());
     expect(openTable(tile)).toEqual([
       ["Period", "EBITDA / cash interest, x", "Basis and limitation"],
-      ["FY2023", "2.71", "Reported EBITDA / net cash interest paid."],
+      ["FY23", "2.71", "Reported EBITDA / net cash interest paid."],
       [
-        "FY2024",
+        "FY24",
         "3.29",
         "Same identity and annual duration; cash paid is not accrued interest expense.",
       ],
@@ -190,7 +190,7 @@ describe("interest cover: other handoffs and mutations", () => {
     expect(parts(tile, "change")).toEqual([]);
     expect(legend(tile)).toEqual([]);
     expect(svg?.getAttribute("aria-label")).toBe(
-      "EBITDA / cash interest, x, by period: FY2024 3.29x. Axis from 0.",
+      "EBITDA / cash interest, x, by period: FY24 3.29x. Axis from 0.",
     );
   });
 
@@ -210,7 +210,7 @@ describe("interest cover: other handoffs and mutations", () => {
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(0);
     expect(parts(tile, "change")).toEqual([]);
     expect(svg?.getAttribute("aria-label")).toContain(
-      "FY2023 not stated: Not supplied: cash interest not split",
+      "FY23 not stated: Not supplied: cash interest not split",
     );
     expect(legend(tile).map(([kind]) => kind)).toEqual(["ring", "dot", "hatch"]);
   });
@@ -224,7 +224,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current"],
     ]);
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(2);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
+    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
   });
 
   it("two years apart: both figures, no change and no better/worse word", () => {
@@ -241,7 +241,7 @@ describe("interest cover: other handoffs and mutations", () => {
   it("a fall is worse; a stated zero is a value at zero; words are written in place", () => {
     const fall = setCell(cp1Entry(), COVER, 1, RATIO, "2.40");
     const { tile: fallTile } = draw(fall);
-    expect(parts(fallTile, "change")).toEqual(["FY2023 to FY2024: −0.31x"]); // G-7
+    expect(parts(fallTile, "change")).toEqual(["FY23 to FY24: −0.31x"]); // G-7
     expect(fallTile.querySelector('[data-part="change"] [role=img]')).toHaveAccessibleName(
       "fell 0.31x, worse",
     );
@@ -288,14 +288,14 @@ describe("interest cover: other handoffs and mutations", () => {
     ]);
     // One line, FY2023 to FY2024: none runs to the period that is not placed.
     expect(tile.querySelectorAll('[data-part="link"]')).toHaveLength(1);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
+    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
     // G-8: the note is read once from the source control, not under the figure.
     expect(sourcesText(tile).split("Not placed in time order, shown last: Current.")).toHaveLength(
       2,
     );
     expect(svg?.getAttribute("aria-label")).toBe(
       "EBITDA / cash interest, x, by period, those not placed in time order last: " +
-        "FY2023 2.71x, FY2024 3.29x, Current 3.10x. FY2023 to FY2024: rose 0.58x, better. " + // G-7
+        "FY23 2.71x, FY24 3.29x, Current 3.10x. FY23 to FY24: rose 0.58x, better. " + // G-7
         "Axis from 0.",
     );
   });
@@ -311,26 +311,26 @@ describe("interest cover: other handoffs and mutations", () => {
     ]);
     expect(parts(tile, "value")).toEqual(["2.71x", "3.29x", "3.40x", "3.05x", "3.90x"]);
     expect(legend(tile)).toEqual([
-      ["ring", "FY2023, FY2024, PF FY2024, FY2025E"],
-      ["dot", "LTM Jun-2025"],
+      ["ring", "FY23, FY24, PF FY24, FY25E"],
+      ["dot", "LTM Jun-25"],
     ]);
     // FY2024 → LTM Jun-2025 is not one kind a year apart: no change is printed, none to FY2025E.
     expect(parts(tile, "change")).toEqual([]);
     expect(svg?.getAttribute("aria-label")).toBe(
-      "EBITDA / cash interest, x, by period: FY2023 2.71x, FY2024 3.29x, LTM Jun-2025 3.40x, " +
-        "PF FY2024 3.05x, FY2025E 3.90x. Axis from 0.",
+      "EBITDA / cash interest, x, by period: FY23 2.71x, FY24 3.29x, LTM Jun-25 3.40x, " +
+        "PF FY24 3.05x, FY25E 3.90x. Axis from 0.",
     );
     expect(openTable(tile).map((row) => row.slice(0, 2))).toEqual([
       ["Period", "EBITDA / cash interest, x"],
-      ["FY2023", "2.71"],
-      ["FY2024", "3.29"],
-      ["LTM Jun-2025", "3.40"],
-      ["PF FY2024", "3.05"],
-      ["FY2025E", "3.90"],
+      ["FY23", "2.71"],
+      ["FY24", "3.29"],
+      ["LTM Jun-25", "3.40"],
+      ["PF FY24", "3.05"],
+      ["FY25E", "3.90"],
     ]);
   });
 
-  it("a forecast year after two fiscal years: the change stays FY2023 to FY2024, the dot FY2024", () => {
+  it("a forecast year after two fiscal years: the change stays FY23 to FY24, the dot FY24", () => {
     const entry = withRows(cp1Entry(), COVER, [
       ["FY2025E", "3.90", "x", "-"],
       ["FY2024", "3.29", "x", "-"],
@@ -342,7 +342,7 @@ describe("interest cover: other handoffs and mutations", () => {
       ["FY2024", "current", 3.29],
       ["FY2025E", "prior", 3.9],
     ]);
-    expect(parts(tile, "change")).toEqual(["FY2023 to FY2024: +0.58x"]); // G-7
+    expect(parts(tile, "change")).toEqual(["FY23 to FY24: +0.58x"]); // G-7
   });
 
   it("without the table, or all gaps: the one gap tile, the module's own reason when it states one", () => {

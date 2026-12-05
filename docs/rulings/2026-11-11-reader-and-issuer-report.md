@@ -414,3 +414,40 @@ operational/capacity units), the Fidelity check (scale-equivalent shorthand and 
 rounding in reader passages only, with strict exact copy preserved in `CP-L10` Key figures), and
 the addition of Check 11 (banning legacy textbook headings under `## Findings`).
 
+
+## Amendment, 2026-12-04: forecast inputs, and Bloomberg codes in names (owner decisions D203, D216, D228, D230)
+
+Owner decisions taken in the quality loop. Each quoted line is the option the owner chose. They
+concern display only.
+
+- **D203 and D230, the forecast inputs are an exception.** Owner (D203): "Record it as an
+  Evidence-only exception in a ruling and waive the defect". Owner (D230): "Record all three as
+  they work today: raw block on Evidence and the trace drawer, parsed assumptions on Forecast".
+  The Forecast module (CP-2G) writes a section headed "Forecast inputs (machine-readable)" for
+  the calculation. The rule is that text written for another module is drawn nowhere. The
+  exception, as `main` works when this was written:
+  - the Evidence page searches and draws the raw section (drawn when the address targets it; the
+    view of the whole handoff leaves it out);
+  - the trace drawer can open its lines, including from other pages that link them;
+  - the Forecast views draw the recorded assumptions parsed from it.
+
+  Every other section written for another module is still drawn nowhere. No code is changed for
+  these two decisions. The quality loop's defect D-WRP2-002 (case T-WRP2-020-S02) is waived.
+- **D216, a closing Bloomberg code in a name.** Owner: "Yes: strip the closing Bloomberg code from
+  names everywhere outside Evidence and the trace drawer, and re-key that test". Branch
+  `ql/fix-medium-report-ids` (commit `957764f9e`), not merged to `main` when this was written: in
+  the tables of a handoff as the issuer library's pages draw them, a Bloomberg code that closes a
+  name, in one of the written forms the code lists (`web/src/pages/connected/drawnNames.ts`), is
+  left off; a name that is only a code, opens with one or lists several stays as written. Evidence
+  and the trace drawer read the cell as written. Each written pair of a name and a code has one
+  drawn form, decided once over every header and cell of the handoff's tables and used in every
+  one of them. The spellings of one name and code with " / " or ", " before the code, and with or
+  without a trailing "Corp" or "Index", draw alike. Where more than one form would share a base
+  name, they are numbered after the name (" · 2" onwards) in the order the handoff's tables first
+  write the codes, the first keeping the unnumbered name if it is free; a numbered form stays
+  numbered in every table, including one where nothing else would be alike. A drawn form never
+  takes text that a header or cell of those tables writes without a closing code, or the form
+  given to another pair.
+- **D228, the project instructions.** Owner: "Yes: add one sentence for each to the
+  ruling-amendment pull request". `AGENTS.md` names the forecast inputs exception and D216 in its
+  list of delivery exceptions.

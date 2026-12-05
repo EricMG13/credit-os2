@@ -266,7 +266,9 @@ it("keeps an authorized writer's draft mounted but inaccessible during run-acces
 it("lets an Analyst without a canonical name prepare files but refuses review before summary", async () => {
   const calls = page({ can_prepare: true, analyst_name: null }, "analyst");
 
-  expect(await screen.findByText("an Admin must set your analyst name")).toBeVisible();
+  expect(
+    await screen.findByText("An Admin must set your analyst name before you can review a run."),
+  ).toBeVisible();
   expect(screen.queryByLabelText("Your name")).toBeNull();
   fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
   fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
@@ -280,7 +282,9 @@ it("lets an Analyst without a canonical name prepare files but refuses review be
   await screen.findByRole("heading", { name: "More context" });
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("an Admin must set your analyst name");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "An Admin must set your analyst name before you can review a run.",
+  );
   expect(calls.some((path) => path.endsWith("/summary"))).toBe(false);
   expect(calls.some((path) => path.endsWith("/submit"))).toBe(false);
 });

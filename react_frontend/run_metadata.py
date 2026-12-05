@@ -15,8 +15,14 @@ from deploy_vii.registry import dependencies, plan
 from deploy_workflow.credit_os.source import regular_chunks
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.library_index import Refused, json_object, run_identity, same_identity
-from deploy_workflow.model.record import CallRecord
+from deploy_workflow.library_index import (
+    Refused,
+    has_synthetic_mark,
+    json_object,
+    run_identity,
+    same_identity,
+    synthetic_run,
+)
 from deploy_workflow.owners.cpos import request_fingerprint
 from deploy_workflow.run_events import EVENTS, progress
 
@@ -109,30 +115,15 @@ def _workflow(reader: _Reads, record: runs.Record) -> dict[str, Any]:
 
 def _adapter_execution(reader: _Reads, record: runs.Record) -> str:
     try:
-        lines = reader.raw("live/calls.jsonl").splitlines()
+        raw = reader.raw("live/calls.jsonl")
     except FileNotFoundError:
         return "live-provider"  # A legacy or not-yet-started run retains its prepared route.
-    if len(lines) > 1000:
-        raise Refused("too many execution call records")
-    calls = [CallRecord.model_validate_json(line) for line in lines if line.strip()]
-    if not any(
-        call.reported_model == "synthetic" or call.request_id == "synthetic" for call in calls
-    ):
+    if not has_synthetic_mark(raw):
         return "live-provider"
     workflow = _workflow(reader, record)
-    identity = workflow["run"]
-    for call in calls:
-        if (
-            call.reported_model != "synthetic"
-            or call.request_id != "synthetic"
-            or call.run_id != identity["run_id"]
-            or call.case_id != record.issuer_id
-            or call.pathway != record.pathway
-            or call.config_id != runs.config_for(record.model, record.effort)
-            or call.module_id not in workflow["instructions"]
-        ):
-            raise Refused("synthetic adapter call provenance is inconsistent")
-    return "synthetic"
+    if synthetic_run(raw, workflow["run"], workflow["instructions"]):
+        return "synthetic"
+    return "live-provider"
 
 
 def execution(directory: Path, record: runs.Record, manifest: dict[str, Any]) -> str | None:

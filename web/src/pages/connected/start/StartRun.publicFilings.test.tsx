@@ -8,6 +8,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
+import {
+  CIK,
+  ONE_FILING_LISTING as LISTING,
+  PUBLIC_TEMPLATE as template,
+  QUARTER,
+  STORED,
+} from "./publicFilingsTesting";
 
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -18,35 +25,6 @@ afterEach(() => {
 });
 
 const caps = { credit_snapshot: "30", credit_screening: "10" };
-const template = {
-  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
-  identity: { issuer_name: "", issuer_id: "" },
-};
-const CIK = "0001590895";
-const QUARTER = "0001590895-26-000033";
-const STORED = "SEC 10-Q 2026-10-27 czr-20260930.htm";
-const LISTING = {
-  cik: CIK,
-  name: "Caesars Entertainment, Inc.",
-  tickers: ["CZR"],
-  as_of: "2026-11-30",
-  later: 0,
-  more: 0,
-  rows: [
-    {
-      accession: QUARTER,
-      form: "10-Q",
-      filed: "2026-10-27",
-      period: "2026-09-30",
-      items: [],
-      document: "czr-20260930.htm",
-      description: "10-Q",
-      release: false,
-      agreements: true,
-      preselected: true,
-    },
-  ],
-};
 const ORIGIN = {
   sha256: "c".repeat(64),
   provider: "SEC EDGAR",

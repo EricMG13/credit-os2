@@ -25,11 +25,11 @@ describe("the feed's kind tabs have a panel", () => {
     expect(panel.getAllByRole("article").length).toBeGreaterThan(0);
   });
 
-  it("follows the selection: the Regulators panel holds only regulator stories, and is the one named", () => {
+  it("follows the selection: the Regulatory cases panel holds only regulator stories, and is the one named", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(screen.getByRole("tab", { name: "Regulators" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Regulatory cases" }));
     const tab = selected();
-    expect(tab).toHaveTextContent("Regulators");
+    expect(tab).toHaveTextContent("Regulatory cases");
     const panel = within(panelOf(tab));
     expect(panel.getByRole("heading", { level: 2, name: /Tessaly Telecom/ })).toBeInTheDocument();
     expect(panel.queryByRole("heading", { level: 2, name: /Corvane/ })).toBeNull();

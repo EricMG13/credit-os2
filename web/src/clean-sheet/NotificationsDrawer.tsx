@@ -24,6 +24,8 @@ const READ_AT_STORAGE_KEY = "credit-os:notifications-read-at";
 
 /** How often the closed bell reads the unread count again (R17-32), besides on mount and focus. */
 const UNREAD_POLL_MS = 60_000;
+const READ_FAILED = "Could not load screen notifications.";
+const MARK_FAILED = "Could not mark screen notifications read.";
 
 const ENDED_LABELS: Record<EndedRun["status"], "Failed" | "Capped" | "Rejected" | "Interrupted"> = {
   failed: "Failed",
@@ -188,6 +190,8 @@ export function NotificationsBell({
   // null: none to show (signed out, or no saved screens here); read from the server, not storage.
   const [screens, setScreens] = useState<readonly ScreenNotification[] | null>(null);
   const [screensError, setScreensError] = useState<string | null>(null);
+  // The drawer's own screen read: "All caught up" needs it done and not failed (E-SH-05).
+  const [screensRead, setScreensRead] = useState<"pending" | "done" | "failed">("pending");
   const [readAt, setReadAt] = useState<string | null>(() => readStoredReadAt());
   const abortRef = useRef<AbortController | null>(null);
   const quietRef = useRef<AbortController | null>(null);
@@ -203,15 +207,24 @@ export function NotificationsBell({
       setLoading(true);
       setError(false);
       setScreensError(null);
+      setScreensRead("pending");
     }
     void getScreenNotifications(controller.signal).then(
       (found) => {
-        if (!controller.signal.aborted) setScreens(found);
+        if (controller.signal.aborted) return;
+        setScreens(found);
+        // A drawer read is done on success; a quiet poll only clears an earlier failure.
+        setScreensRead((was) => (quiet && was === "pending" ? was : "done"));
+        // A good read ends a read failure only; a failed mark-read stays until one succeeds.
+        setScreensError((was) => (was === READ_FAILED ? null : was));
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
         console.warn("Notifications could not read /connected/notifications", failure);
-        if (!quiet) setScreensError("Could not load screen notifications.");
+        if (!quiet) {
+          setScreensError(READ_FAILED);
+          setScreensRead("failed");
+        }
       },
     );
     try {
@@ -282,6 +295,7 @@ export function NotificationsBell({
     // unread. The server marks them; the list shows them read only once it did.
     markScreenNotificationsRead(loaded).then(
       () => {
+        setScreensError((was) => (was === MARK_FAILED ? null : was));
         const marked = new Set(loaded);
         setScreens((held) =>
           (held ?? []).map((item) => (marked.has(item.id) ? { ...item, read: true } : item)),
@@ -289,7 +303,7 @@ export function NotificationsBell({
       },
       (failure: unknown) => {
         console.warn("Notifications drawer could not mark screen notifications read", failure);
-        setScreensError("Could not mark screen notifications read.");
+        setScreensError(MARK_FAILED);
       },
     );
   };
@@ -412,7 +426,7 @@ export function NotificationsBell({
               )}
 
               {screensError !== null && (
-                <p role="alert" className="text-small text-[var(--cs-danger,var(--cs-ink))]">
+                <p role="alert" className="text-small text-[var(--color-error-text)]">
                   {screensError}
                 </p>
               )}
@@ -420,6 +434,8 @@ export function NotificationsBell({
               <ScreenNotificationSection items={screenItems} onFollow={follow} />
 
               {!error &&
+                screensError === null &&
+                screensRead === "done" &&
                 activity &&
                 liveRuns.length === 0 &&
                 endedRuns.length === 0 &&

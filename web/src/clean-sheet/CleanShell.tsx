@@ -78,6 +78,8 @@ export function CleanShell(props: Props) {
       label: navItem.label,
       href: navItem.href,
       group: "Destinations" as const,
+      // The run list is also called Run activity on its page and in the drawer (E-SH-04).
+      ...(navItem.area === "run" ? { keywords: "run activity" } : {}),
     })),
     ...(props.action
       ? [
