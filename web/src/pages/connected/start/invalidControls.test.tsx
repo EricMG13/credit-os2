@@ -141,7 +141,9 @@ describe("a control the browser finds invalid", () => {
     });
     expect(cutoff.closest("details")).toHaveAttribute("open");
     expect(turns.closest("details")).not.toHaveAttribute("open");
-    expect(cutoff).toHaveAccessibleDescription(/Enter a date on or before 2026-10-31\./);
+    expect(cutoff).toHaveAccessibleDescription(
+      /Research cutoff must be on or before the as-of date \(2026-10-31\)\./,
+    );
     expect(turns).toHaveAttribute("aria-invalid", "true");
     expect(turns).toHaveAccessibleDescription("Enter a whole number from 1 to 64.");
     // A double click's second click, landing on the opened section's heading, leaves it open.

@@ -1,4 +1,4 @@
-import { creditTemperature } from "@/utils/creditColour";
+import { creditTemperature, type CreditBands } from "@/utils/creditColour";
 import { decimalText, exactDifference, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { moneyCode } from "@/utils/moneyNotation";
@@ -32,21 +32,22 @@ export function lenderTemperature(
   kind: string | undefined,
   exact: string,
   forecast: boolean,
+  bands?: CreditBands,
 ) {
   if (kind === "multiple") {
     if (/^(?:Gross|Total) leverage \(debt \/ (?:Adj )?EBITDA\)$/u.test(label))
-      return creditTemperature("grossLeverage", exact);
+      return creditTemperature("grossLeverage", exact, bands);
     if (/^Net leverage \(net debt \/ (?:Adj )?EBITDA\)$/u.test(label))
-      return creditTemperature("netLeverage", exact);
+      return creditTemperature("netLeverage", exact, bands);
     if (
       /^Interest coverage \((?:Adj )?EBITDA \/ cash interest\)$/u.test(label) ||
       (forecast && /^Interest coverage \((?:Adj )?EBITDA \/ interest\)$/u.test(label))
     )
-      return creditTemperature("interestCover", exact);
+      return creditTemperature("interestCover", exact, bands);
   }
   if (kind === "percent" && /^FCF \/ (?:closing )?debt$/iu.test(label)) {
     const value = readDecimal(exact);
-    if (value) return creditTemperature("fcfDebt", decimalText(value.n, value.places - 2));
+    if (value) return creditTemperature("fcfDebt", decimalText(value.n, value.places - 2), bands);
   }
   return "none";
 }

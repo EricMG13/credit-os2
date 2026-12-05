@@ -39,6 +39,7 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
     groups.add_member(database, MARA, desk, "Tobias O")
     closed = groups.create_group(database, MARA, "Closed", "invited")
     groups.add_member(database, MARA, closed, "Ines K")
+    groups.remove_member(database, MARA, closed, "Mara L")  # the creator leaves: Ines K's only
     yield database
     database.close()
 

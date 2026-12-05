@@ -215,6 +215,7 @@ def test_covers_resolve_topics_and_the_groups_the_owner_can_see(db):
     shipping = topics.add_topic(db, "Shipping", ["tanker"], [], "Mara L")
     open_group = groups.create_group(db, WRITER, "Desk", "everyone")
     hidden = groups.create_group(db, WRITER, "Closed", "invited")
+    groups.remove_member(db, WRITER, hidden, "Mara L")  # the creator leaves: not hers to see
     make(db, covers=["Group: Desk", "Topic: Shipping", "Topic: Shipping"])
     digest = digests.list_digests(db, "Mara L")[0]
     assert (digest.spec.topic_ids, digest.spec.group_ids) == ((shipping,), (open_group,))

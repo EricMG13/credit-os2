@@ -1139,7 +1139,7 @@ class ModuleTools:
                 or result.reason.startswith("search_api_unconfigured:")
             )
         ):
-            self.depth_tracker.record_search(query)
+            self.depth_tracker.record_search(query, executed=not isinstance(result, Refused))
         if isinstance(result, Refused):
             self._web_search_event(refused=result.reason[:300])
             return f"ERROR: {result.reason}"

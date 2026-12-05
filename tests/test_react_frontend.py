@@ -25,6 +25,7 @@ from deploy_vii.contracts import PATHWAY_CAP_USD
 from deploy_workflow import (
     credit_snapshot,
     credit_snapshot_workbook,
+    http_base,
     library_index,
 )
 from deploy_workflow import reference_portfolios as portfolios
@@ -858,8 +859,9 @@ def test_activity_of_a_run_whose_own_record_is_unreadable_is_still_an_error(root
     layout = ensure_layout(root)
     (layout.state / "broken.json").write_text("{not json", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="broken.json"):
+    with pytest.raises(http_base.Reply) as refused:
         run_activity.reply(layout, "broken")
+    assert refused.value.status == 500
 
 
 @pytest.mark.parametrize("bad_id", [None, 7, ["x"]])

@@ -3118,6 +3118,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
+        if not 1 <= args.max_turns <= 64:
+            raise LaunchRefused("--max-turns must be a whole number from 1 to 64")
         _check_cli_route(args.config, args.live, args.ruling)
         adaptations = _test_adaptations(args, allow_live=allow_live)
         width = module_width(args.parallel_modules, os.environ)

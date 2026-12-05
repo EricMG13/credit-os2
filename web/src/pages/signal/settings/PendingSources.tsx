@@ -8,15 +8,25 @@ import { Section } from "./Section";
 
 type Moderate = (write: ReturnType<typeof writes.approveSource>, note: string) => Promise<void>;
 
-export function ModerationActions({
-  source,
-  onModerate,
-  revision,
-}: {
-  revision?: string;
-  source: Pick<SignalSource, "id" | "state">;
-  onModerate: Moderate;
-}) {
+export function ModerationActions(
+  props: {
+    revision?: string;
+    onModerate: Moderate;
+  } & (
+    | {
+        /** Name each button for its source (a table row's buttons). */
+        named: true;
+        source: Pick<SignalSource, "id" | "state" | "name">;
+      }
+    | {
+        /** The proposals list sits under the source's name, so its buttons need none. */
+        named?: false;
+        source: Pick<SignalSource, "id" | "state">;
+      }
+  ),
+) {
+  const { source, revision, onModerate } = props;
+  const named = props.named === true ? props.source.name : undefined;
   const approve =
     revision === undefined
       ? writes.approveSource(source.id)
@@ -30,6 +40,7 @@ export function ModerationActions({
       <Button
         color="secondary"
         size="sm"
+        aria-label={named === undefined ? undefined : `Approve: ${named}`}
         isDisabled={source.state === "Approved"}
         onPress={() => void onModerate(approve, "Source approved.")}
       >
@@ -38,6 +49,7 @@ export function ModerationActions({
       <Button
         color="secondary"
         size="sm"
+        aria-label={named === undefined ? undefined : `Pause: ${named}`}
         isDisabled={source.state === "Paused"}
         onPress={() => void onModerate(pause, "Source paused.")}
       >

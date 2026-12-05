@@ -57,7 +57,15 @@ function useActivity(beforeUpdate: (next: Activity) => void) {
 }
 
 /** Nothing in flight: one sentence and the one action that changes that. */
-function Empty({ title, children }: { title: string; children: string }) {
+function Empty({
+  title,
+  canPrepare,
+  children,
+}: {
+  title: string;
+  canPrepare: boolean;
+  children: string;
+}) {
   return (
     <EmptyState>
       <EmptyState.Header>
@@ -69,9 +77,11 @@ function Empty({ title, children }: { title: string; children: string }) {
       </EmptyState.Content>
       <EmptyState.Footer className="flex-wrap items-center justify-center">
         {/* Secondary, and in the top bar's own words: that bar holds the page's one primary action. */}
-        <Button href="/start" color="secondary" className="max-md:min-h-11">
-          Start run
-        </Button>
+        {canPrepare && (
+          <Button href="/start" color="secondary" className="max-md:min-h-11">
+            Start run
+          </Button>
+        )}
         <TextLink href="/" className="min-h-8 items-center">
           Open the library
         </TextLink>
@@ -268,7 +278,10 @@ export function RunActivity({ mode }: { mode?: Mode }) {
         ) : null}
         {read && none && (
           <div className="cs-ops-card">
-            <Empty title={read.unreadable ? "No active runs listed" : "No run in progress"}>
+            <Empty
+              title={read.unreadable ? "No active runs listed" : "No run in progress"}
+              canPrepare={canPrepare}
+            >
               {read.unreadable
                 ? "Other runs may be in progress if their records could not be read."
                 : "No run is running or waiting. Finished runs are in the library."}
