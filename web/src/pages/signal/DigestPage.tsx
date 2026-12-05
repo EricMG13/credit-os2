@@ -238,7 +238,7 @@ function useDigestRead(scene: SignalScene, digestId: string, issueId: string | u
   useEffect(() => {
     // A refusal does not change what the reader sees.
     if (actions !== null && issueId !== undefined && unread) {
-      void actions.write(writes.readDigestIssue(digestId, issueId));
+      void (actions.automatic ?? actions.write)(writes.readDigestIssue(digestId, issueId));
     }
   }, [actions, digestId, issueId, unread]);
 }
