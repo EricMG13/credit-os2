@@ -278,68 +278,71 @@ function Dashboard({ data: served }: { data: Reply }) {
     <BentoCard key="strip" size="table" span={12} title="Screens and filters" rows={cardRows.strip}>
       <div ref={measure("strip")} className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          <div className="cs-cov-screens" role="group" aria-label="Saved screens">
-            {listed.length > 0 ? (
-              listed.map((screen) => (
-                <Chip
-                  key={screen.id}
-                  pressed={
-                    applied?.id === screen.id &&
-                    applied.seen === shownState(pick, columnIds, sort, filters)
-                  }
-                  onPress={() => {
-                    apply(screen);
-                  }}
+          {/* D-WCV-013 hides the strip & save form when no screen service exists (404) or while loading (!screens.value && !screens.error); E-CV-04 keeps the error message, Try again button, and blocked Save state when screens.error is set. */}
+          {(screens.value || screens.error) && (
+            <div className="cs-cov-screens" role="group" aria-label="Saved screens">
+              {listed.length > 0 ? (
+                listed.map((screen) => (
+                  <Chip
+                    key={screen.id}
+                    pressed={
+                      applied?.id === screen.id &&
+                      applied.seen === shownState(pick, columnIds, sort, filters)
+                    }
+                    onPress={() => {
+                      apply(screen);
+                    }}
+                  >
+                    {screen.name}
+                  </Chip>
+                ))
+              ) : (
+                <span
+                  className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
                 >
-                  {screen.name}
-                </Chip>
-              ))
-            ) : (
-              <span
-                className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
-              >
-                {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
-              </span>
-            )}
-            {screens.error && (
-              <Button color="link-gray" onPress={screens.retry}>
-                Try again
-              </Button>
-            )}
-            <form
-              className="cs-cov-save"
-              onSubmit={(event) => {
-                event.preventDefault();
-                save();
-              }}
-            >
-              <input
-                aria-label="Name for this screen"
-                placeholder="Name this screen"
-                value={name}
-                onChange={(event) => {
-                  setName(event.target.value);
-                }}
-              />
-              <button
-                type="submit"
-                disabled={saving || !name.trim() || Boolean(screens.error)}
-                aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
-              >
-                Save screen
-              </button>
-              {screens.error && (
-                <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
-                  {SAVE_BLOCKED}
+                  {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
                 </span>
               )}
-            </form>
-            {saveError && (
-              <span role="alert" className="text-small text-error-text">
-                {saveError}
-              </span>
-            )}
-          </div>
+              {screens.error && (
+                <Button color="link-gray" onPress={screens.retry}>
+                  Try again
+                </Button>
+              )}
+              <form
+                className="cs-cov-save"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  save();
+                }}
+              >
+                <input
+                  aria-label="Name for this screen"
+                  placeholder="Name this screen"
+                  value={name}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                  }}
+                />
+                <button
+                  type="submit"
+                  disabled={saving || !name.trim() || Boolean(screens.error)}
+                  aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
+                >
+                  Save screen
+                </button>
+                {screens.error && (
+                  <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
+                    {SAVE_BLOCKED}
+                  </span>
+                )}
+              </form>
+              {saveError && (
+                <span role="alert" className="text-small text-error-text">
+                  {saveError}
+                </span>
+              )}
+            </div>
+          )}
           <ReadLine state={desk} stale={fileStale} />
           {data.newsError && (
             // R16-33: styled as the stale pill; the reply's own words stay on the News cells and the filter.
