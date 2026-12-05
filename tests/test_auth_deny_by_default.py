@@ -136,6 +136,11 @@ FIXED_ODD = (
     "/connected/watchlists/a-b",
     "/connected/watchlists/a?x=1",
     "/connected/watchlists/a#fragment",
+    "/connected/coverage/",
+    "/connected/coverage/unknown",
+    "/connected/coverage/issuer/x/y",
+    "/connected/coverage/issuer/%C3%A9",
+    "/connected/coverage/trace/x%2Fy",
     "/sign-in/",
 )
 
@@ -258,7 +263,9 @@ def build_paths() -> list[str]:
     for pattern in _patterns():
         paths |= _drawn(pattern)
     paths |= _generated() | set(FIXED_ODD)
-    paths |= OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
+    paths |= (
+        OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401) | COVERAGE_METHODS.keys()
+    )
     return sorted(paths)
 
 
@@ -268,6 +275,16 @@ def _shards(paths: list[str]) -> list[list[str]]:
     return [paths[i::count] for i in range(count)]
 
 
+COVERAGE_PREFIX = "/connected/coverage/"
+COVERAGE_METHODS = {
+    "/connected/coverage/meta": "GET",
+    "/connected/coverage/query": "POST",
+    "/connected/coverage/series": "POST",
+    "/connected/coverage/compare": "POST",
+    "/connected/coverage/export": "POST",
+    "/connected/coverage/issuer/x": "GET",
+    "/connected/coverage/trace/x": "GET",
+}
 ALL_PATHS = build_paths()
 SHARDS = _shards(ALL_PATHS)
 CONFIGURED_PATHS = sorted(set(ALL_PATHS) | {path for _, path in CONFIGURED_OPEN_ANSWER})
@@ -359,6 +376,15 @@ class Spies:
 
         monkeypatch.setattr(react_frontend, "_watchlists_request", watchlists_spy)
 
+        original_coverage = react_frontend._coverage_v2_request
+
+        def coverage_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
+            if _coverage_own_answer(handler.path):
+                calls.append("coverage_v2")
+            return original_coverage(handler, *args, **kwargs)
+
+        monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
+
     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
         calls = self.calls
 
@@ -376,7 +402,9 @@ class Client:
         self.token = token
         self.sent = 0
 
-    def send(self, path: str, method: str) -> tuple[int, bytes, dict[str, str]]:
+    def send(
+        self, path: str, method: str, *, payload: bytes = b""
+    ) -> tuple[int, bytes, dict[str, str]]:
         self.sent += 1
         assert self.sent <= CAP, "more than 1,000 connections in one test function"
         connection = HTTPConnection("127.0.0.1", self.port, timeout=10)
@@ -385,10 +413,10 @@ class Client:
             connection.putheader("Host", self.host)
             connection.putheader("Origin", f"http://{self.host}")
             if method != "GET":
-                connection.putheader("Content-Length", "0")
+                connection.putheader("Content-Length", str(len(payload)))
             if self.token is not None:
                 connection.putheader("Cookie", f"credit_os_session={self.token}")
-            connection.endheaders()
+            connection.endheaders(payload or None)
             reply = connection.getresponse()
             return reply.status, reply.read(), dict(reply.getheaders())
         finally:
@@ -447,6 +475,30 @@ def _watchlist_closed_status(path: str, method: str) -> int:
     return 400  # Client sends an empty body for PUT.
 
 
+def _coverage_own_answer(path: str) -> bool:
+    return _own_path(path).startswith(COVERAGE_PREFIX)
+
+
+def _coverage_allowed(path: str) -> str | None:
+    own = _own_path(path)
+    if re.fullmatch(r"/connected/coverage/(issuer|trace)/[A-Za-z0-9._-]{1,128}", own):
+        return "GET"
+    return COVERAGE_METHODS.get(own)
+
+
+def _assert_coverage_reader(
+    path: str, method: str, status: int, calls: list[str], headers: dict[str, str]
+) -> None:
+    allowed = _coverage_allowed(path)
+    suffix = _own_path(path).removeprefix(COVERAGE_PREFIX)
+    on_verb = {"meta": 200, "issuer": 404}.get(suffix.split("/", 1)[0], 400)
+    expected = 404 if allowed is None else 405 if method != allowed else on_verb
+    entry = {"GET": "_get", "POST": "_post", "DELETE": "_delete"}.get(method)
+    assert calls == ([entry, "coverage_v2"] if entry else ["coverage_v2"])
+    assert status == expected, (method, path, status)
+    assert headers.get("Allow") == (allowed if expected == 405 else None)
+
+
 def _closed_row(path: str, method: str) -> tuple[list[str], int]:
     """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
     row outside Signal's table."""
@@ -457,7 +509,7 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
 
 def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
     """The status the key fixes for a named row, else None (the row is checked against the set)."""
-    if _watchlist_own_answer(path, method):
+    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
         return 401
     if method == "GET":
         if path in PAGES_303:
@@ -708,7 +760,7 @@ def _assert_configured_closed_row(
     assert calls == [], f"a configured route ran for a closed pair: {row} {calls}"
     assert status not in (400, 403), f"request did not reach the auth gate: {row}"
     assert status in {401, 303, 501}, row
-    if _watchlist_own_answer(path, method):
+    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
         assert status == 401, row
     if status == 303:
         assert method == "GET" and headers["Location"] == "/sign-in", row
@@ -737,7 +789,9 @@ def _assert_configured_session_row(
     row = f"{method} {path} -> {status} {calls}"
     assert not (status == 303 and headers.get("Location") == "/sign-in"), row
     assert not (status == 401 and body == GATE_BODY), row
-    if method == "GET":
+    if _coverage_own_answer(path):
+        _assert_coverage_reader(path, method, status, calls, headers)
+    elif method == "GET":
         assert calls[:1] == ["_get"], row
     elif method == "POST":
         assert calls[:1] == ["_post"], row
@@ -847,7 +901,9 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         # 401 with the gate's own body is the gate; Signal's own 401 (a route that needs a name)
         # has another body
         assert not (status == 401 and body == GATE_BODY), row
-        if method == "GET":
+        if _coverage_own_answer(path):
+            _assert_coverage_reader(path, method, status, calls, headers)
+        elif method == "GET":
             assert calls[:1] == ["_get"], row
         elif method == "POST":
             assert calls[:1] == ["_post"], row
@@ -861,6 +917,38 @@ def test_the_same_rows_reach_their_routes_with_a_session(
         refused += status == 501
     assert fired == client.sent - refused
     assert refused > 0
+
+
+def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:
+    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
+        reader = Client(server, _mint(places.accounts))
+        status, body, _ = reader.send(COVERAGE_PREFIX + "meta", "GET")
+        assert status == 200
+        revision = json.loads(body)["snapshotRevision"]
+        for endpoint, data in (
+            ("query", {}),
+            ("series", {}),
+            ("compare", {"ids": ["x"]}),
+        ):
+            payload = json.dumps(dict(data, snapshotRevision=revision)).encode()
+            status, body, _ = reader.send(COVERAGE_PREFIX + endpoint, "POST", payload=payload)
+            assert status == 200 and json.loads(body)["snapshotRevision"] == revision
+        status, body, headers = reader.send(COVERAGE_PREFIX + "export", "POST", payload=b"{}")
+        assert (status, body, headers["Content-Type"]) == (
+            200,
+            b"issuer.name\n",
+            "text/csv; charset=utf-8",
+        )
+        for endpoint in ("issuer/x", "trace/x"):
+            target = f"{COVERAGE_PREFIX}{endpoint}?snapshotRevision={revision}"
+            status, body, _ = reader.send(target, "GET")
+            assert status == 404 and json.loads(body)["message"] == "Coverage item not found."
+        for selector in (
+            "scopeKind=watchlist&watchlistId=x",
+            "recRefKind=watchlist&recRefWatchlistId=x",
+        ):
+            status, body, _ = reader.send(f"{COVERAGE_PREFIX}issuer/x?{selector}", "GET")
+            assert status == 404 and json.loads(body)["message"] == "Watchlist not found."
 
 
 def test_every_response_without_a_session_for_a_named_get_is_json_or_a_redirect(

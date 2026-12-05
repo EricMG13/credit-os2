@@ -56,7 +56,9 @@ from . import (
     signal_host,
     sources,
 )
-from .coverage_engine import watchlist_routes
+from .coverage_engine import http_routes, live_builder, watchlist_routes
+from .coverage_engine.authz import Principal
+from .coverage_engine.service import CoverageService
 from .library_cards import (
     calendar_payload,
     lead_summary,
@@ -460,6 +462,7 @@ class _SignalReplies(service.Handler):
     auth_config: EntraRuntimeConfig | None = None
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
+    coverage_preview: bool = False
 
     def check_origin(self) -> None:
         super().check_origin()
@@ -585,6 +588,8 @@ class _AppRoutes(NamedTuple):
     market_desk: market.Desk | None
     screens: screen_store.Store | None = None
     watchlists: WatchlistStore | None = None
+    coverage_v2: CoverageService | None = None
+    preview: bool = False
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -641,6 +646,26 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
         raise reply
 
 
+def _coverage_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
+    if preview:
+        return Principal(handler.account, "preview")
+    if handler.accounts is None:
+        return Principal(handler.account, "local_user")
+    return Principal(handler.account, "account")
+
+
+def _coverage_v2_request(
+    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes, *, preview: bool
+) -> None:
+    if not http_routes.is_coverage_v2_path(url.path):
+        return
+    reply = http_routes.reply(
+        handler, url, routes.coverage_v2, _coverage_principal(handler, preview=preview)
+    )
+    if reply is not None:
+        raise reply
+
+
 _PAGE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -663,10 +688,14 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """Run the gate for watchlist and market requests before their method checks."""
+    """Run the gate before method checks for connected routes that own the path."""
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif http_routes.is_coverage_v2_path(path):
+        handler.serve_request(
+            lambda url: _coverage_v2_request(handler, url, routes, preview=handler.coverage_preview)
+        )
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
         handler.serve_request(lambda url: _market_request(handler, url, routes))
     else:
@@ -675,9 +704,7 @@ def _other_method(
 
 def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
     path = urlsplit(handler.path).path
-    if watchlist_routes.is_watchlist_path(path):
-        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
-    elif path.startswith(screens.PREFIX + "/"):
+    if path.startswith(screens.PREFIX + "/"):
         handler.serve_request(lambda url: _screens_request(handler, url, routes))
     else:
         _other_method(handler, routes.signal, routes)
@@ -687,6 +714,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
+    _coverage_v2_request(handler, url, routes, preview=handler.coverage_preview)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
@@ -726,11 +754,15 @@ def _handler(
     routes: _AppRoutes,
     *,
     read_only: bool = False,
+    accounts: Path | None = None,
+    local_account: account_store.Account | None = None,
+    auth_config: EntraRuntimeConfig | None = None,
 ) -> type[_SignalReplies]:
     signal = routes.signal
 
     class Handler(_SignalReplies):
         hosted = signal
+        coverage_preview = read_only or routes.preview
 
         def run_actor(self) -> RunActor | None:
             return _run_actor(self.accounts, self.account)
@@ -763,6 +795,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _watchlists_request(self, url, routes)
+            _coverage_v2_request(self, url, routes, preview=self.coverage_preview)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -773,6 +806,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
+            _coverage_v2_request(self, url, routes, preview=self.coverage_preview)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -795,6 +829,12 @@ def _handler(
         def _publication(self, folder: str | None = None) -> tuple[bytes, dict[str, Any] | None]:
             return _visible_scope(self._layout, folder)
 
+    Handler.accounts = accounts
+    Handler.local_user_id = local_account.id if local_account is not None else None
+    Handler.auth_config = auth_config
+    Handler.auth_routes = (
+        auth_routes.AuthRoutes(auth_config, routes.dist) if auth_config is not None else None
+    )
     return Handler
 
 
@@ -804,6 +844,7 @@ class Server(service._Server):
 
     signal: signal_host.SignalHost | None = None
     market_desk: market.Desk | None = None
+    coverage_v2: CoverageService | None = None
     auth_config: EntraRuntimeConfig | None = None
     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
 
@@ -1075,38 +1116,49 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
     screen_db = screen_store.Store(accounts) if accounts is not None else None
+    watchlist_store = WatchlistStore(accounts) if accounts is not None else None
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
-        handler = _handler(
-            _AppRoutes(
-                dist,
-                page,
-                context,
-                caps,
-                hosted,
-                rv_configured,
-                market_desk,
-                screen_db,
-                WatchlistStore(accounts) if accounts is not None else None,
-            ),
-            read_only=read_only,
-        )
-        handler.accounts = accounts
-        handler.local_user_id = local_account.id if local_account is not None else None
-        handler.auth_config = auth_config
-        handler.auth_routes = (
-            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
-        )
-        with Server(("127.0.0.1", port), handler) as server:
-            _apply_https_origin(server, https_origin)
-            server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
-            server.standing = standing_portfolios.Desk(
-                reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
+        cov_service, cov_signal_reader = live_builder.make_coverage_service(
+            live_builder.LiveDeps(
+                layout=scheduler.layout,
+                market_desk=market_desk,
+                signal_root=hosted.loop.root if hosted is not None else None,
+                watchlist_store=watchlist_store,
+                preview=preview,
             )
-            # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
-            server.public = None if hosted is None else public_sources.Desk(root)
-            server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
-            with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
-                yield server
+        )
+        with closing(cov_signal_reader):
+            handler = _handler(
+                _AppRoutes(
+                    dist,
+                    page,
+                    context,
+                    caps,
+                    hosted,
+                    rv_configured,
+                    market_desk,
+                    screen_db,
+                    watchlist_store,
+                    cov_service,
+                    preview,
+                ),
+                read_only=read_only,
+                accounts=accounts,
+                local_account=local_account,
+                auth_config=auth_config,
+            )
+            with Server(("127.0.0.1", port), handler) as server:
+                _apply_https_origin(server, https_origin)
+                server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
+                server.standing = standing_portfolios.Desk(
+                    reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
+                )
+                # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+                server.public = None if hosted is None else public_sources.Desk(root)
+                server.coverage_v2 = cov_service
+                server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
+                with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+                    yield server
 
 
 def serve(  # noqa: PLR0913 - match the server options
