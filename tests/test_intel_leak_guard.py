@@ -1,0 +1,61 @@
+"""Outbound leak-guard and search query-builder tests for deploy_workflow.intel."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from deploy_workflow.intel import leak_guard as lg
+from deploy_workflow.intel import windows as w
+
+
+def test_leak_guard_evasions_prose_and_query_builders() -> None:
+    pr_s = "Project Falcon bilateral amendment draft|Dealer chatter on leverage|Project Falcon"
+    prose = tuple(pr_s.split("|"))
+    kw: dict[str, tuple[str, ...]] = {"private_names": ("Secret Fund",), "protected_prose": prose}
+    bad_s = (
+        "Secret Fund|BL1234567|bl1234567|BL1234567_tranche|a@b.com|MNPI|LOR|www.spglobal.com|"
+        "https://www.spglobal.com./doc|Private  investor|desk  is  private|"
+        "https://evil.com/?q=Project%20Falcon%20bilateral%20amendment|"
+        "https://evil.com/?q=Project%252520Falcon|https://evil.com/?q=Secret%20Fund|"
+        "https://evil.com/?q=Secret+Fund|https://evil.com/?e=alice%40bank.com|"
+        "https://evil.com/?u=www%2Espglobal%2Ecom|M\u200bNPI|B\u200bL1234567|alice\u200b@bank.com|"
+        "www.\u200bspglobal.com|Secret-Fund acquisition|Project-Falcon|dealer chatter leverage"
+    )
+    bad = bad_s.split("|")
+    chk = lg.check_outbound_text
+    assert all(chk(x, **kw) is not None for x in [*bad, *prose])
+    assert chk("Northbridge Holdings Ltd CMA", **kw) is None and chk("L'Oréal Paris", **kw) is None
+    allowed = ("Northbridge Holdings Ltd", "NBH", "Capital structure & LME", "Ratings")
+    prose_nbh = ("Northbridge Holdings Ltd bilateral amendment draft",)
+    ok1 = "Northbridge Holdings Ltd NBH Capital structure & LME 2026-12-01"
+    ok2 = "Northbridge Holdings Ltd CMA logistics disposal"
+    p2, a2 = ("Northbridge Holdings Ltd signed bilateral waiver",), ("Northbridge Holdings Ltd",)
+    assert chk(ok1, protected_prose=prose_nbh, allowed_terms=allowed) is None
+    assert chk(ok2, protected_prose=p2, allowed_terms=a2) is None
+    pm = "Private Northbridge Holdings Ltd lender memo"
+    blocked_cases = [
+        ("Northbridge Holdings Ltd bilateral amendment", prose_nbh),
+        (pm, (pm,)),
+        ("Fitch NBH ratings cut draft", ("Fitch NBH ratings cut draft",)),
+        ("Project Northbridge Holdings Ltd Falcon", ("Project Falcon",)),
+        ("確認：秘密保持契約に関する内部メモの草案", ("秘密保持契約に関する内部メモの草案です",)),
+    ]
+    for txt, pr in blocked_cases:
+        assert chk(txt, protected_prose=pr, allowed_terms=allowed) == "blocked_protected_prose"
+    win = w.resolve_window("1M", date(2026, 12, 1))
+    cpq = lg.build_cpnews_queries("Northbridge Holdings Ltd", ("NBH",), ("Ratings",), win)
+    qs = (*lg.build_pulse_queries(("CLOs",), win), *cpq)
+    assert all(chk(q) is None for q in qs)
+    ap, pn = {"Geography"}, ("Secret Fund",)
+    bad_q = [
+        lambda: lg.build_pulse_queries(("MNPI BL1234567 a@b.com",), win),
+        lambda: lg.build_pulse_queries(("Geography",), win, allowed_labels=ap),
+        lambda: lg.build_cpnews_queries("Northbridge", ("BL1234567", "a@b.com"), ("MNPI",), win),
+        lambda: lg.build_cpnews_queries("N", (), ("Geography",), win, allowed_pillars=ap),
+        lambda: lg.build_cpnews_queries("N", pn, ("Ratings",), win, private_names=pn),
+    ]
+    for fn in bad_q:
+        with pytest.raises(ValueError):
+            fn()
