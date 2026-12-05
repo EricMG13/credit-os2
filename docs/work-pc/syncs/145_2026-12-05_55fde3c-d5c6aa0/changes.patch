@@ -1,0 +1,1639 @@
+diff --git a/react_frontend/coverage_peers.py b/react_frontend/coverage_peers.py
+index 66357feb7..3e24ddbf4 100644
+--- a/react_frontend/coverage_peers.py
++++ b/react_frontend/coverage_peers.py
+@@ -8,10 +8,11 @@ smallest absolute difference of net leverage, then name. Fewer than three says s
+ from __future__ import annotations
+ 
+ from collections.abc import Mapping, Sequence
+-from decimal import Decimal, InvalidOperation
++from decimal import Decimal
+ from typing import Any
+ 
+ from react_frontend import coverage_typed
++from react_frontend.screens import _number as written_figure
+ 
+ COUNT = 3
+ NET_LEVERAGE = coverage_typed.field_id("CP-1", "net leverage")
+@@ -69,25 +70,22 @@ def named_peers(sections: Sequence[Mapping[str, Any]]) -> list[str]:
+     return []
+ 
+ 
+-def _leverage(text: str) -> Decimal | None:
+-    try:
+-        value = Decimal(text.replace(",", ""))
+-    except InvalidOperation:
+-        return None
+-    return value if value.is_finite() else None
+-
+-
+ def _stated(facts: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], tuple[Decimal, str]]:
+-    """(group, issuer) -> the stated net leverage as a number and as written."""
+-    found: dict[tuple[str, str], tuple[Decimal, str]] = {}
++    """(group, issuer) -> the one stated net leverage as a number and as written. Text that is no
++    number is left out first; two different figures, or none, is no figure (the rule and the number
++    reader of `react_frontend.screens`)."""
++    written: dict[tuple[str, str], dict[str, Decimal]] = {}
+     for fact in facts:
+         if fact.get("field") != NET_LEVERAGE or fact.get("gap") or fact.get("row") is not None:
+             continue
+-        group = fact.get("group")
+-        value = _leverage(str(fact.get("text", "")))
++        group, value = fact.get("group"), written_figure(fact.get("text"))
+         if group and value is not None:
+-            found.setdefault((group, fact["issuer"]), (value, fact["text"]))
+-    return found
++            written.setdefault((group, fact["issuer"]), {})[fact["text"]] = value
++    return {
++        key: (next(iter(texts.values())), min(texts))
++        for key, texts in written.items()
++        if len(set(texts.values())) == 1
++    }
+ 
+ 
+ def _fill(
+diff --git a/react_frontend/run_activity.py b/react_frontend/run_activity.py
+index 7f4522661..5bd3888fc 100644
+--- a/react_frontend/run_activity.py
++++ b/react_frontend/run_activity.py
+@@ -272,19 +272,25 @@ def _texts_are_strings(record: runs.Record) -> bool:
+ 
+ 
+ def _active_resumes(records: Sequence[runs.Record]) -> dict[str, str]:
+-    """Map stopped run ID -> active (queued/running) resumed run ID."""
+-    return {
+-        item.resumed_from: item.id
++    """Map stopped run ID -> the active (queued/running) resumed run of its resume chain."""
++    chains = runs.resume_chains(records)
++    active = {
++        chains[item.id]: item.id
+         for item in records
+         if item.resumed_from and item.status in ("queued", "running")
+     }
++    return {
++        item.id: active[chains[item.id]]
++        for item in records
++        if item.status in runs.RESUMABLE_STATUSES and chains[item.id] in active
++    }
+ 
+ 
+ def _finished_resumes(records: Sequence[runs.Record]) -> frozenset[str]:
+-    """Return stopped run IDs that already have a finished resumed child run."""
+-    return frozenset(
+-        item.resumed_from for item in records if item.resumed_from and item.status == "finished"
+-    )
++    """Return the run IDs whose resume chain holds a finished resumed run."""
++    chains = runs.resume_chains(records)
++    done = {chains[item.id] for item in records if item.resumed_from and item.status == "finished"}
++    return frozenset(item.id for item in records if chains[item.id] in done)
+ 
+ 
+ def _resume_fields_for_live(record: runs.Record) -> dict[str, Any]:
+diff --git a/src/deploy_workflow/credit_snapshot_workbook.py b/src/deploy_workflow/credit_snapshot_workbook.py
+index acb185eb6..aae6be0ac 100644
+--- a/src/deploy_workflow/credit_snapshot_workbook.py
++++ b/src/deploy_workflow/credit_snapshot_workbook.py
+@@ -643,6 +643,13 @@ def _block_of(part: _Part) -> str:
+     return next(c.block for _, cells in part.table.rows for c in cells if c is not None)
+ 
+ 
++def _with_row_unit(page: _Page, spec: _Put) -> _Put:
++    """An EBITDA measures row name with its unit; every other row name as it is."""
++    if spec.block != fx.MEASURES:
++        return spec
++    return replace(spec, text=page.book.measure_captions.get(spec.row, spec.text))
++
++
+ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
+     if spans is None:
+         spans = _spans(_part_weights(part), frame.width)
+@@ -660,7 +667,7 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
+                 else fx.RULE_CAPTIONS.get((block, label), label)
+             )
+             spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
+-            page.put(row, col, spans[0], spec)
++            page.put(row, col, spans[0], _with_row_unit(page, spec))
+             col, offset = col + spans[0], 1
+         for i, span in zip(part.indexes, spans[offset:], strict=True):
+             cell = cells[i]
+@@ -832,6 +839,22 @@ def _rubric(sheet: str) -> snap.Block:
+     return snap.Block(sheet, RUBRIC, tuple(cells))
+ 
+ 
++def _measure_captions(snapshot: snap.Snapshot) -> dict[str, str]:
++    """The EBITDA measures row captions that carry a unit, `<row> (<unit>)`: the Unit cell of the
++    row's own T4.4 line, as Financials holds it. A line that writes none keeps its plain name."""
++    cells = {b.name: b.cells for b in snapshot.blocks if b.sheet == SNAPSHOT}
++    units = {
++        (c.section, c.line): c.text
++        for c in cells.get(FINANCIALS, ())
++        if c.column == "Unit" and c.kind != snap.GAP
++    }
++    return {
++        c.row: f"{c.row} ({units[c.section, c.line]})"
++        for c in cells.get(fx.MEASURES, ())
++        if (c.section, c.line) in units
++    }
++
++
+ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
+     """Every block by (sheet, name): the gathered ones, the analyst columns and rows the writer
+     adds to some, and the writer's own blocks."""
+@@ -1118,9 +1141,13 @@ def _model_source_financials(snapshot: snap.Snapshot) -> list[snap.SnapshotCell]
+         if existing is None or existing.text == cell.text:
+             unique.setdefault(identity, cell)
+             continue
+-        unique[(f"{cell.row} ({cell.text})", cell.column)] = replace(
+-            cell, row=f"{cell.row} ({cell.text})"
+-        )
++        renamed = f"{cell.row} ({cell.text})"
++        unique[(renamed, cell.column)] = replace(cell, row=renamed)
++        # the row set apart keeps the unit and currency its own source row writes
++        source = (cell.row, cell.section, cell.line)
++        for own in cells:
++            if own.column in fx.TAIL_COLUMNS and (own.row, own.section, own.line) == source:
++                unique.setdefault((renamed, own.column), replace(own, row=renamed))
+     return list(unique.values())
+ 
+ 
+@@ -2966,6 +2993,7 @@ def _bands(
+ class _Book:
+     def __init__(self, snapshot: snap.Snapshot) -> None:
+         self.snapshot = snapshot
++        self.measure_captions = _measure_captions(snapshot)
+         self.sources: list[tuple[str, str, _Put]] = []
+         self.bases: list[snap.SnapshotCell] = []
+         self.writtens: list[snap.SnapshotCell] = []
+diff --git a/src/deploy_workflow/inbox/runs.py b/src/deploy_workflow/inbox/runs.py
+index 465f44ac6..cb935636c 100644
+--- a/src/deploy_workflow/inbox/runs.py
++++ b/src/deploy_workflow/inbox/runs.py
+@@ -9,7 +9,7 @@ import re
+ import subprocess
+ import sys
+ import unicodedata
+-from collections.abc import Mapping, Sequence
++from collections.abc import Iterable, Mapping, Sequence
+ from dataclasses import asdict, dataclass, fields
+ from decimal import Decimal, InvalidOperation
+ from pathlib import Path
+@@ -327,6 +327,24 @@ def config_for(model: str, effort: str) -> str:
+     return launch_options(model, effort)[0]
+ 
+ 
++def resume_chains(records: Iterable[Record]) -> dict[str, str]:
++    """Each run ID mapped to the ID its resume chain began from, found by following
++    ``resumed_from`` back: runs with the same value are resumes of the same stopped work, however
++    many steps apart. A chain still groups when its first record is absent; a loop in
++    hand-edited records is named by its least ID."""
++    parents = {record.id: record.resumed_from for record in records}
++    chains: dict[str, str] = {}
++    for run_id in parents:
++        path = [run_id]
++        while parent := parents.get(path[-1]):
++            if parent in path:
++                path.append(min(path[path.index(parent) :]))
++                break
++            path.append(parent)
++        chains[run_id] = path[-1]
++    return chains
++
++
+ def known_module(name: object, pathway: str = "") -> bool:
+     """Whether ``name`` may stand in the launcher's ``--modules``: a method, or the forecast code.
+ 
+diff --git a/src/deploy_workflow/inbox/scheduler.py b/src/deploy_workflow/inbox/scheduler.py
+index a37190865..b04b59da5 100644
+--- a/src/deploy_workflow/inbox/scheduler.py
++++ b/src/deploy_workflow/inbox/scheduler.py
+@@ -370,15 +370,14 @@ class Scheduler:
+         pid = record.pid or self._pid_from_file(record)
+         return pid > 0 and runs.alive(pid)
+ 
+-    def _finished_resume_for(self, run_id: str) -> Record | None:
+-        return next(
+-            (
+-                item
+-                for item in self._records.values()
+-                if item.resumed_from == run_id and item.status == "finished"
+-            ),
+-            None,
+-        )
++    def _others_in_chain(self, run_id: str) -> list[Record]:
++        """The other runs of ``run_id``'s resume chain: earlier, later and side branches."""
++        chains = runs.resume_chains(self._records.values())
++        return [
++            item
++            for item in self._records.values()
++            if item.id != run_id and chains[item.id] == chains[run_id]
++        ]
+ 
+     def _accepted_resume(
+         self, run_id: str, approved_digest: str, actor: submissions.RunActor | None
+@@ -417,17 +416,15 @@ class Scheduler:
+             raise submissions.Refused("This run's process is still running.")
+         if record.status not in runs.RESUMABLE_STATUSES:
+             raise submissions.Refused("Only a stopped, capped, or interrupted run can be resumed.")
+-        if any(
+-            r.resumed_from == run_id and r.status in ("queued", "running")
+-            for r in self._records.values()
+-        ):
++        others = self._others_in_chain(run_id)
++        if any(r.status in ("queued", "running") for r in others):
+             message = (
+                 f"Run {run_id} is already being resumed."
+                 if for_preview
+                 else "A resumed run for this stopped run is already queued or running."
+             )
+             raise submissions.Refused(message)
+-        if self._finished_resume_for(run_id) is not None:
++        if any(r.status == "finished" for r in others):
+             raise submissions.Refused(
+                 "This stopped run has already been resumed to a finished report."
+             )
+diff --git a/src/deploy_workflow/model/handoff.py b/src/deploy_workflow/model/handoff.py
+index c1232f017..ee61ea491 100644
+--- a/src/deploy_workflow/model/handoff.py
++++ b/src/deploy_workflow/model/handoff.py
+@@ -1139,7 +1139,7 @@ class ModuleTools:
+                 or result.reason.startswith("search_api_unconfigured:")
+             )
+         ):
+-            self.depth_tracker.record_search(query)
++            self.depth_tracker.record_search(query, executed=not isinstance(result, Refused))
+         if isinstance(result, Refused):
+             self._web_search_event(refused=result.reason[:300])
+             return f"ERROR: {result.reason}"
+diff --git a/src/deploy_workflow/research/plan.py b/src/deploy_workflow/research/plan.py
+index 1301df28e..90d5ac0e0 100644
+--- a/src/deploy_workflow/research/plan.py
++++ b/src/deploy_workflow/research/plan.py
+@@ -364,6 +364,7 @@ def _any_read_id_in_handoff(read_ids: Iterable[str], markdown: str) -> bool:
+ @dataclass(frozen=True)
+ class _DepthState:
+     search_queries: tuple[str, ...] = ()
++    executed_queries: tuple[str, ...] = ()
+     bear_case_searched: bool = False
+     read_source_ids: frozenset[str] = frozenset()
+     depth_pushback_used: bool = False
+@@ -379,12 +380,16 @@ def _parse_depth_state(path: Path) -> _DepthState:
+         if doc.get("schema_version") != DEPTH_SCHEMA_VERSION:
+             raise TypeError("depth_state.json has unsupported schema_version")
+         queries = doc.get("search_queries", [])
++        # A state written before the two lists were kept apart cannot say which queries ran.
++        executed = doc.get("executed_queries", queries)
+         bear = doc.get("bear_case_searched", False)
+         reads = doc.get("read_source_ids", [])
+         pushback = doc.get("depth_pushback_used", False)
+         if (
+             not isinstance(queries, list)
+             or not all(isinstance(q, str) for q in queries)
++            or not isinstance(executed, list)
++            or not all(isinstance(q, str) for q in executed)
+             or type(bear) is not bool
+             or not isinstance(reads, list)
+             or not all(isinstance(sid, str) for sid in reads)
+@@ -393,6 +398,7 @@ def _parse_depth_state(path: Path) -> _DepthState:
+             raise TypeError("depth_state.json has invalid field types")
+         return _DepthState(
+             search_queries=tuple(queries),
++            executed_queries=tuple(executed),
+             bear_case_searched=bear,
+             read_source_ids=frozenset(reads),
+             depth_pushback_used=pushback,
+@@ -418,8 +424,9 @@ class DepthTracker:
+         self.require_peers = require_peers
+         self.plan = plan
+         self.search_queries: list[str] = list(loaded.search_queries)
++        self.executed_queries: list[str] = list(loaded.executed_queries)
+         self.bear_case_searched = loaded.bear_case_searched or any(
+-            _is_bear_query(q, plan) for q in self.search_queries
++            _is_bear_query(q, plan) for q in self.executed_queries
+         )
+         self.read_source_ids: set[str] = set(loaded.read_source_ids)
+         self.depth_pushback_used = loaded.depth_pushback_used
+@@ -447,6 +454,7 @@ class DepthTracker:
+         """Return an immutable snapshot of the tracked search/read/pushback state."""
+         return _DepthState(
+             search_queries=tuple(self.search_queries),
++            executed_queries=tuple(self.executed_queries),
+             bear_case_searched=self.bear_case_searched,
+             read_source_ids=frozenset(self.read_source_ids),
+             depth_pushback_used=self.depth_pushback_used,
+@@ -455,6 +463,7 @@ class DepthTracker:
+     def restore(self, state: _DepthState) -> None:
+         """Restore tracked fields from ``state`` and persist ``depth_state.json``."""
+         self.search_queries = list(state.search_queries)
++        self.executed_queries = list(state.executed_queries)
+         self.bear_case_searched = state.bear_case_searched
+         self.read_source_ids = set(state.read_source_ids)
+         self.depth_pushback_used = state.depth_pushback_used
+@@ -466,6 +475,7 @@ class DepthTracker:
+             {
+                 "schema_version": DEPTH_SCHEMA_VERSION,
+                 "search_queries": list(self.search_queries),
++                "executed_queries": list(self.executed_queries),
+                 "bear_case_searched": self.bear_case_searched,
+                 "read_source_ids": sorted(self.read_source_ids),
+                 "depth_pushback_used": self.depth_pushback_used,
+@@ -477,19 +487,22 @@ class DepthTracker:
+         save_research_plan(self.folder / PLAN_FILENAME, plan)
+         self.plan = plan
+         if not self.bear_case_searched and any(
+-            _is_bear_query(q, plan) for q in self.search_queries
++            _is_bear_query(q, plan) for q in self.executed_queries
+         ):
+             self.bear_case_searched = True
+         self._save_state()
+ 
+-    def record_search(self, query: str) -> None:
+-        """Record a non-blocked executed search query and update bear-case coverage."""
++    def record_search(self, query: str, *, executed: bool = True) -> None:
++        """Record a non-blocked search query. Only an executed one counts toward the depth gate
++        and bear-case coverage; one no provider ran is only kept as asked."""
+         cleaned = query.strip()
+         if not cleaned:
+             return
+         self.search_queries.append(cleaned)
+-        if not self.bear_case_searched and _is_bear_query(cleaned, self.plan):
+-            self.bear_case_searched = True
++        if executed:
++            self.executed_queries.append(cleaned)
++            if not self.bear_case_searched and _is_bear_query(cleaned, self.plan):
++                self.bear_case_searched = True
+         self._save_state()
+ 
+     def record_read(self, source_id: str) -> None:
+@@ -516,7 +529,7 @@ class DepthTracker:
+                 )
+             ]
+         issues: list[str] = []
+-        if not self.search_queries and not self.read_source_ids:
++        if not self.executed_queries and not self.read_source_ids:
+             issues.append(
+                 "Run Pass 2 external searches (web_search, sec_efts_search, or signal_search) "
+                 "and read fetched web-* sources before submitting."
+@@ -534,7 +547,7 @@ class DepthTracker:
+             self.read_source_ids, f"{findings_text}\n{table_text}"
+         )
+         evidence_texts = (findings_text, table_text) if has_read_id else ()
+-        gaps_target = gaps_text if self.search_queries else ""
++        gaps_target = gaps_text if self.executed_queries else ""
+         uncovered = [
+             q.id
+             for q in self.plan.questions
+diff --git a/src/deploy_workflow/run_start/public_sources.py b/src/deploy_workflow/run_start/public_sources.py
+index 8476c086d..8b8537a8a 100644
+--- a/src/deploy_workflow/run_start/public_sources.py
++++ b/src/deploy_workflow/run_start/public_sources.py
+@@ -509,6 +509,14 @@ def _may_hold_agreements(row: Filing) -> bool:
+     return base == "8-K" and bool(AGREEMENT_ITEMS.intersection(row.items))
+ 
+ 
++def _within_rows(rows: list[Filing], chosen: set[str]) -> list[Filing]:
++    """The rows listed, newest first: every preselected one, however old, then the newest others
++    while there are fewer than ``MAX_ROWS``."""
++    others = [row.accession for row in rows if row.accession not in chosen]
++    kept = chosen.union(others[: max(0, MAX_ROWS - len(chosen))])
++    return [row for row in rows if row.accession in kept]
++
++
+ def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
+     doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
+     return doc, [row for row in _all_filings(doc) if row.form in LISTED]
+@@ -516,19 +524,24 @@ def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
+ 
+ def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
+     """A registrant's periodic and current reports filed by ``as_of``, newest first, each marked
+-    as preselected, an earnings release, or a filing that may carry debt documents."""
++    as preselected, an earnings release, or a filing that may carry debt documents. ``more``
++    counts those not listed; ``kept_older``, sent only when there are any, the preselected ones
++    listed from beyond the newest ``MAX_ROWS``."""
+     ten = _ten(cik if isinstance(cik, str) else "")
+     doc, rows = _listing(desk, ten)
+     name, tickers = _registrant(doc)
+     shown = [row for row in rows if row.filed <= as_of.isoformat()]
+     chosen = _preselected(shown)
++    listed = _within_rows(shown, chosen)
++    kept_older = len(chosen.difference(row.accession for row in shown[:MAX_ROWS]))
+     return {
+         "cik": ten,
+         "name": name,
+         "tickers": tickers,
+         "as_of": as_of.isoformat(),
+         "later": len(rows) - len(shown),
+-        "more": max(0, len(shown) - MAX_ROWS),
++        "more": len(shown) - len(listed),
++        **({"kept_older": kept_older} if kept_older else {}),
+         "rows": [
+             {
+                 "accession": row.accession,
+@@ -542,7 +555,7 @@ def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
+                 "agreements": _may_hold_agreements(row),
+                 "preselected": row.accession in chosen,
+             }
+-            for row in shown[:MAX_ROWS]
++            for row in listed
+         ],
+     }
+ 
+diff --git a/tests/quality_loop/test_f_mrs_021.py b/tests/quality_loop/test_f_mrs_021.py
+new file mode 100644
+index 000000000..95ad7fc93
+--- /dev/null
++++ b/tests/quality_loop/test_f_mrs_021.py
+@@ -0,0 +1,39 @@
++"""D-MRS-004 / T-MRS-021-E05: a refused, unconfigured web search is not a bear-case search."""
++
++from pathlib import Path
++
++from test_cpdr_two_pass import _cpdr_base_task, _handoff_doc, _plan_payload
++from test_cpdr_websearch import _runtime
++from test_weblookup import CUTOFF, UA_ENV, UA_VALUE, FakeNet
++
++from deploy_workflow.model.handoff import ModuleTools
++from deploy_workflow.research.plan import DepthTracker
++from deploy_workflow.research.weblookup import RunScope, WebLookup
++from deploy_workflow.research.websearch import WebSearchClient
++
++
++def test_unconfigured_search_is_not_a_bear_search(tmp_path: Path) -> None:
++    # SYNTHETIC run of tests/test_cpdr_two_pass.py with no search key in the environment.
++    net = FakeNet()
++    rt = _runtime(net, env={UA_ENV: UA_VALUE})
++    attempt = tmp_path / "attempt"
++    attempt.mkdir()
++    tracker = DepthTracker.load(attempt, require_peers=False)
++    tools = ModuleTools(
++        _cpdr_base_task(),
++        attempt,
++        lambda _t, _r: (),
++        tmp_path / "events",
++        lookup=WebLookup(RunScope(tmp_path / "run", CUTOFF, "CP-DR"), rt),
++        lookup_dir=tmp_path / "run",
++        search_client=WebSearchClient(rt, CUTOFF),
++        depth_tracker=tracker,
++    )
++    assert "locked" in tools.call("write_research_plan", _plan_payload())
++    reply = tools.call("web_search", {"query": "Northbridge covenant breach"})
++    assert "search_api_unconfigured" in reply
++    issues = tracker.check_handoff(
++        _handoff_doc(source_rows="", findings="ok", gaps="Q1, Q2, Q3, Q4: searched, none found.")
++    )
++    bear = [issue for issue in issues if "bear-case search" in issue]
++    assert (tracker.bear_case_searched, len(bear)) == (False, 1), (tracker.search_queries, issues)
+diff --git a/tests/quality_loop/test_f_run_012.py b/tests/quality_loop/test_f_run_012.py
+new file mode 100644
+index 000000000..40c5b2ab1
+--- /dev/null
++++ b/tests/quality_loop/test_f_run_012.py
+@@ -0,0 +1,66 @@
++"""D-RUN-006 / T-RUN-012-E10: a stopped run whose resume chain finished is not resumed again."""
++
++import json
++import sys
++from pathlib import Path
++
++import pytest
++from inbox_fixtures import layout, pump, settings, status
++from test_run_fault_resume import _upload_and_submit, _write_test_launcher
++
++from deploy_workflow.inbox.runs import Record, load_all
++from deploy_workflow.inbox.scheduler import Scheduler
++from deploy_workflow.owners import cpos_launch
++from deploy_workflow.owners.cpos_launch import update_library_at
++from deploy_workflow.run_start import submissions
++
++pytest_plugins = ["inbox_fixtures"]
++
++
++def _ended(scheduler: Scheduler, root: Path, run: Record) -> Record:
++    pump(
++        scheduler,
++        lambda: all(r.status not in ("queued", "running") for r in load_all(layout(root))),
++        limit=120,
++    )
++    return next(r for r in load_all(layout(root)) if r.id == run.id)
++
++
++def test_chain_finished_refused(
++    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    # SYNTHETIC runs through the canned test launcher of tests/test_run_fault_resume.py.
++    monkeypatch.setattr(cpos_launch, "update_library_at", update_library_at)
++    scheduler = Scheduler(settings(root, launcher=(sys.executable, _write_test_launcher(root))))
++    plan = {"calls_log": str(root / "calls.log")}
++    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps(plan | {"fail_on": "CP-1"}))
++    a = _upload_and_submit(scheduler, root, tmp_path, pathway="lite_credit_assessment")
++    pump(scheduler, lambda: status(root) == ["failed"], limit=120)
++    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps(plan | {"fail_on": "CP-1A"}))
++    b = _ended(
++        scheduler,
++        root,
++        scheduler.resume(a.id, scheduler.issue_resume_preview(a.id)["digest"], submitted_by="Al M"),
++    )
++    monkeypatch.setenv("RESUME_TEST_PLAN", json.dumps(plan))
++    c = _ended(
++        scheduler,
++        root,
++        scheduler.resume(b.id, scheduler.issue_resume_preview(b.id)["digest"], submitted_by="Al M"),
++    )
++    assert (b.resumed_from, b.status, c.resumed_from, c.status) == (
++        a.id,
++        "failed",
++        b.id,
++        "finished",
++    )
++    try:
++        preview = scheduler.issue_resume_preview(a.id)
++    except submissions.Refused as refused:
++        assert "finished" in str(refused), str(refused)
++    else:
++        approved = submissions.issued_resume_approval(layout(root), a.id, None).digest
++        pytest.fail(
++            f"run A previews again as a new paid run: cap {preview['cap']}, remaining "
++            f"{preview['remaining_modules']}, approval issued: {approved == preview['digest']}"
++        )
+diff --git a/tests/quality_loop/test_f_run_019.py b/tests/quality_loop/test_f_run_019.py
+new file mode 100644
+index 000000000..52976425a
+--- /dev/null
++++ b/tests/quality_loop/test_f_run_019.py
+@@ -0,0 +1,36 @@
++"""D-RUN-004 / T-RUN-019-E08: the preselected annual report stays among the listed SEC rows."""
++
++import json
++from datetime import date, timedelta
++
++from public_filings_fixtures import CIK, SUBMISSIONS_PATH, Box, get, ok
++
++pytest_plugins = ["inbox_fixtures", "public_filings_fixtures"]
++
++ANNUAL = "0000000001-26-000001"
++
++
++def _filing_list() -> bytes:
++    # SYNTHETIC, in the columns of tests/fixtures/sec-edgar/czr-submissions.json: one 20-F, then
++    # 120 reports on Form 6-K, each filed on a later day.
++    first = date(2026, 3, 2)
++    days = [first, *(first + timedelta(days=n) for n in range(1, 121))]
++    recent = {
++        "accessionNumber": [ANNUAL, *(f"0000000001-26-{n:06d}" for n in range(2, 122))],
++        "form": ["20-F", *["6-K"] * 120],
++        "filingDate": [day.isoformat() for day in days],
++        "reportDate": ["2025-12-31", *[""] * 120],
++        "items": [""] * 121,
++        "primaryDocument": ["annual.htm", *["six.htm"] * 120],
++        "primaryDocDescription": ["20-F", *["6-K"] * 120],
++    }
++    doc = {"name": "Synthetic Foreign plc", "tickers": ["SYN"], "filings": {"recent": recent}}
++    return json.dumps(doc).encode()
++
++
++def test_annual_survives_truncation(box: Box, offline: None) -> None:
++    box.sec.table[("data.sec.gov", SUBMISSIONS_PATH)] = ok(_filing_list(), "application/json")
++    got = get(box, "filings", cik=CIK, as_of="2026-11-30").json()
++    listed = {row["accession"]: row["preselected"] for row in got["rows"]}
++    seen = (len(listed), got["more"], sum(listed.values()), listed.get(ANNUAL))
++    assert listed.get(ANNUAL) is True, seen
+diff --git a/tests/quality_loop/test_f_svc_042.py b/tests/quality_loop/test_f_svc_042.py
+new file mode 100644
+index 000000000..c297d512b
+--- /dev/null
++++ b/tests/quality_loop/test_f_svc_042.py
+@@ -0,0 +1,23 @@
++"""D-SVC-002 / T-SVC-042-E02: two differing net leverage figures for one issuer are no figure."""
++
++from react_frontend import coverage_peers as cp
++
++GID = "FY/2024-Q3"
++
++
++def test_two_differing_figures_are_no_figure() -> None:
++    # SYNTHETIC, the reply's shape as tests/test_coverage_peers.py writes it. B states two
++    # different net leverage figures in one period group; A names B as its CP-1C peer.
++    names = ("A", "B", "C")
++    issuers = [{"key": n, "name": n, "sector": "S"} for n in names]
++    facts = [
++        {"field": cp.NET_LEVERAGE, "issuer": n, "group": GID, "text": t, "gap": False, "row": None}
++        for n, t in (("A", "4.0"), ("B", "3.0"), ("B", "6.0"), ("C", "5.0"))
++    ]
++    groups = {"groups": [{"id": GID, "members": [{"issuer": n} for n in names]}]}
++    out = cp.peers_reply(issuers, facts, groups, dict.fromkeys(names, "B"), {"A": ["B"]})[GID]
++    named = [(p["issuer"], p["netLeverage"]) for p in out["A"]["peers"] if p["named"]]
++    filled = {key: [p["issuer"] for p in out[key]["peers"] if not p["named"]] for key in names}
++    in_pool = [key for key, pool in filled.items() if "B" in pool]
++    seen = (named, out["B"]["netLeverage"], in_pool)
++    assert seen == ([("B", None)], None, []), (seen, filled)
+diff --git a/tests/test_coverage_peers.py b/tests/test_coverage_peers.py
+index a31ef14f3..b77f2ad18 100644
+--- a/tests/test_coverage_peers.py
++++ b/tests/test_coverage_peers.py
+@@ -101,3 +101,24 @@ def test_unclassified_sector_is_not_stated_and_never_matches() -> None:
+     issuers[2]["sector"] = ""
+     assert not cp.sector_stated("Unclassified") and not cp.sector_stated(" ")
+     assert cp.sector_stated("Airlines")
++
++
++def test_one_figure_written_twice_still_stands_and_words_beside_it_are_dropped() -> None:
++    # P1 writes the same number twice, in two spellings: one figure. P2 writes a number and words
++    # for the field: the words are no figure, so its number stands, as the saved screens read it.
++    # P6 writes words only: no figure.
++    issuers, facts, groups, buckets = _inputs(["X", "P1", "P2", "P6"])
++    facts += [
++        {**facts[1], "text": "4.50"},
++        {**facts[2], "text": "not meaningful"},
++        {**facts[2], "text": "(n.m.)"},
++        {**facts[1], "issuer": "P6", "text": "n.m."},
++    ]
++    out = cp.peers_reply(issuers, facts, groups, buckets, {})[GID]
++    # X is 4.0, sector A, bucket B: P1 shares both; P2 (4.1) is bucket BB, so it comes second.
++    assert [(p["issuer"], p["netLeverage"]) for p in out["X"]["peers"]] == [
++        ("P1", "4.5"),
++        ("P2", "4.1"),
++    ]
++    assert out["P1"]["netLeverage"] == "4.5" and out["P2"]["netLeverage"] == "4.1"
++    assert out["P6"]["netLeverage"] is None
+diff --git a/tests/test_cpdr_two_pass.py b/tests/test_cpdr_two_pass.py
+index c7ff2c881..7324cb307 100644
+--- a/tests/test_cpdr_two_pass.py
++++ b/tests/test_cpdr_two_pass.py
+@@ -2122,6 +2122,41 @@ def test_bear_query_token_boundaries_and_whitespace_ignored(tmp_path: Path) -> N
+     assert tracker.bear_case_searched is True
+ 
+ 
++def test_a_query_no_provider_ran_is_kept_but_never_counts_after_a_reload(tmp_path: Path) -> None:
++    plan = validate_research_plan(_plan_payload(num_questions=4))
++    assert isinstance(plan, ResearchPlan)
++    attempt = tmp_path / "attempt"
++    attempt.mkdir()
++    tracker = DepthTracker.load(attempt)
++    tracker.record_search("Northbridge Holdings covenant breach", executed=False)
++    tracker.set_plan(plan)
++    gaps = _handoff_doc(source_rows="", findings="ok", gaps="Q1, Q2, Q3, Q4: searched, none found.")
++    reloaded = DepthTracker.load(attempt)
++    for held in (tracker, reloaded):
++        assert held.search_queries == ["Northbridge Holdings covenant breach"]
++        assert held.bear_case_searched is False
++        missing, bear, uncovered = held.check_handoff(gaps)
++        assert "Run Pass 2 external searches" in missing and "bear-case" in bear
++        assert "Q1, Q2, Q3, Q4" in uncovered
++    # The same words sent to a source that does run them count.
++    reloaded.record_search("Northbridge Holdings covenant breach")
++    assert DepthTracker.load(attempt).check_handoff(gaps) == []
++
++
++def test_a_depth_state_written_before_the_lists_were_kept_apart_still_loads(
++    tmp_path: Path,
++) -> None:
++    attempt = tmp_path / "attempt"
++    attempt.mkdir()
++    tracker = DepthTracker.load(attempt)
++    tracker.record_search("Northbridge Holdings covenant breach")
++    state_file = attempt / DEPTH_STATE_FILENAME
++    doc = json.loads(state_file.read_text(encoding="utf-8"))
++    del doc["executed_queries"]
++    state_file.write_text(json.dumps(doc), encoding="utf-8")
++    assert DepthTracker.load(attempt).executed_queries == tracker.search_queries
++
++
+ def test_step_visible_line_table_token_and_check_handoff_boundaries(tmp_path: Path) -> None:
+     plan = validate_research_plan(_plan_payload(num_questions=4))
+     assert isinstance(plan, ResearchPlan)
+diff --git a/tests/test_credit_snapshot_statement_units.py b/tests/test_credit_snapshot_statement_units.py
+new file mode 100644
+index 000000000..27c9008ca
+--- /dev/null
++++ b/tests/test_credit_snapshot_statement_units.py
+@@ -0,0 +1,114 @@
++"""A figure the Credit Snapshot takes from a CP-1 statement row keeps that row's written unit.
++
++SYNTHETIC: the invented "Northbridge" case (`tests/credit_snapshot_case.py`) with its unit text
++replaced, and the retained TransDigm CP-1 (as of 2024-09-30) for the repeated line item. Scope: the
++saved workbook, re-opened with openpyxl. Expected values are read by hand from the handoff lines:
++CP-1.md line 15 `EBITDA (Reported)` (FY2025 312.4), line 16 `EBITDA (Adjusted)` (FY2025 351.2);
++the TransDigm file lines 140 (cash flow) and 190 (balance sheet) `Accounts payable`.
++"""
++
++from __future__ import annotations
++
++from dataclasses import replace
++from io import BytesIO
++
++import credit_snapshot_case as cs
++import pytest
++from openpyxl import load_workbook
++
++from deploy_workflow import credit_snapshot as snap
++from deploy_workflow import credit_snapshot_workbook as writer
++
++
++def saved(tmp_path, case_name, edit):
++    case = cs.CASES[case_name]
++    files = dict(case.handoffs)
++    text = files["CP-1"].read_text(encoding="utf-8")
++    files["CP-1"] = tmp_path / "CP-1.md"
++    files["CP-1"].write_text(edit(text), encoding="utf-8")
++    built = cs.build_case(tmp_path / "case", replace(case, handoffs=files))
++    gathered = snap.gather(snap.load_run(built.folder, built.stores.both()))
++    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
++    values = iter(book["Sources"].values)
++    headings = next(values)
++    return book, [dict(zip(headings, row, strict=True)) for row in values]
++
++
++def source(rows, sheet, block, row, column):
++    (found,) = [
++        r
++        for r in rows
++        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == (sheet, block, row, column)
++    ]
++    return found
++
++
++def drawn(book, rows, *where):
++    """What the cell at (sheet, block, row, column) shows, following a mirror formula."""
++    value = book[where[0]][source(rows, *where)["Cell"]].value
++    while isinstance(value, str) and value.startswith("="):
++        there, _, address = value[1:].partition("!")
++        value = book[there.strip("'")][address.replace("$", "")].value
++    return value
++
++
++def measure_caption(book, rows, row):
++    """The row name drawn on the same sheet row as the measure's FY2025 figure."""
++    figure = source(rows, "Snapshot", "EBITDA measures", row, "FY2025")["Cell"]
++    label = source(rows, "Snapshot", "EBITDA measures", row, "Row label")["Cell"]
++    assert book["Snapshot"][label].row == book["Snapshot"][figure].row
++    return book["Snapshot"][label].value
++
++
++@pytest.mark.parametrize("unit", ["USD thousands", "USD billions", "GBP millions"])
++def test_each_ebitda_measure_shows_the_unit_its_statement_row_writes(tmp_path, unit):
++    book, rows = saved(tmp_path, "full", lambda t: t.replace("GBP millions", unit))
++    for row, figure in (("EBITDA (Reported)", 312.4), ("EBITDA (Adjusted)", 351.2)):
++        assert drawn(book, rows, "Snapshot", "EBITDA measures", row, "FY2025") == figure
++        assert measure_caption(book, rows, row) == f"{row} ({unit})"
++
++
++def test_a_measure_whose_row_writes_no_unit_shows_none_and_is_not_labelled_millions(tmp_path):
++    def blanked(text):
++        lines = text.split("\n")
++        assert lines[15].startswith("| EBITDA (Adjusted) |")
++        lines[15] = lines[15].replace("| GBP millions |", "|  |")
++        return "\n".join(lines)
++
++    book, rows = saved(tmp_path, "full", blanked)
++    assert measure_caption(book, rows, "EBITDA (Adjusted)") == "EBITDA (Adjusted)"
++    assert measure_caption(book, rows, "EBITDA (Reported)") == "EBITDA (Reported) (GBP millions)"
++
++
++def test_two_lines_of_one_measure_in_different_units_each_show_their_own(tmp_path):
++    def repeated(text):
++        lines = text.split("\n")
++        assert lines[14].startswith("| EBITDA (Reported) |")
++        lines.insert(15, lines[14].replace("| GBP millions |", "| GBP thousands |"))
++        return "\n".join(lines)
++
++    book, rows = saved(tmp_path, "full", repeated)
++    assert measure_caption(book, rows, "EBITDA (Reported)") == "EBITDA (Reported) (GBP millions)"
++    second = "EBITDA (Reported) (2)"
++    assert measure_caption(book, rows, second) == f"{second} (GBP thousands)"
++
++
++def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
++    def mixed(text):
++        lines = text.split("\n")
++        assert lines[189].startswith("| Accounts payable | 323 | 305 |")
++        lines[189] = lines[189].replace("USD millions", "USD thousands")
++        return "\n".join(lines)
++
++    for edit, unit in ((lambda t: t, "USD millions"), (mixed, "USD thousands")):
++        folder = tmp_path / unit.replace(" ", "-")
++        folder.mkdir()
++        book, rows = saved(folder, "tdg_cp1", edit)
++        for row, period in (
++            ("Accounts payable (323)", "FY2024"),
++            ("Accounts payable (305)", "FY2023"),
++        ):
++            where = ("Model", "Source financials", row)
++            assert str(drawn(book, rows, *where, period)) == row.split("(")[1].rstrip(")")
++            assert drawn(book, rows, *where, "Unit") == unit
++            assert source(rows, *where, "Unit")["Line"] == 190
+diff --git a/tests/test_run_fault_resume.py b/tests/test_run_fault_resume.py
+index 74c18357d..05610c0ba 100644
+--- a/tests/test_run_fault_resume.py
++++ b/tests/test_run_fault_resume.py
+@@ -2248,3 +2248,64 @@ def test_a_resume_says_when_the_earlier_runs_record_file_cannot_be_read(
+     assert str(refused.value) == (
+         "The earlier run's origin records cannot be read, so it cannot be resumed."
+     )
++
++
++def test_resume_chains_follow_every_step_and_survive_a_gap_or_a_loop() -> None:
++    def run(rid: str, parent: str = "") -> Record:
++        return Record(rid, "lite_credit_assessment", rid, "failed", "t", resumed_from=parent)
++
++    chains = runs.resume_chains(
++        [run("c", "b"), run("b", "a"), run("a"), run("side", "a"), run("other")]
++        + [run("orphan-1", "gone"), run("orphan-2", "gone")]
++        + [run("y", "x"), run("x", "y"), run("z", "y")]
++    )
++    assert [chains[r] for r in ("a", "b", "c", "side", "other")] == ["a", "a", "a", "a", "other"]
++    assert chains["orphan-1"] == chains["orphan-2"] == "gone"
++    assert chains["x"] == chains["y"] == chains["z"] == "x"
++
++
++@pytest.mark.parametrize(
++    ("leaf", "refusal", "shown"),
++    [
++        ("finished", "resumed to a finished report", {}),
++        ("running", "already being resumed", {"active_resume": "run-c"}),
++        ("failed", "", {"resumable": True}),
++    ],
++)
++def test_a_resume_two_steps_on_decides_the_whole_chain(
++    root: Path,
++    monkeypatch: pytest.MonkeyPatch,
++    leaf: runs.Status,
++    refusal: str,
++    shown: dict[str, object],
++) -> None:
++    # SYNTHETIC records: run-a stopped; run-b and the side branch run-s resumed it and failed;
++    # run-c resumed run-b and stands as `leaf`.
++    # These records hold no run folder worth resuming, so that separate check is answered yes here:
++    # what is under test is what the chain alone allows.
++    monkeypatch.setattr(submissions, "can_resume_fast", lambda *_, **__: True)
++    lay = ensure_layout(root)
++    rows: tuple[tuple[str, str, runs.Status], ...] = (
++        ("run-a", "", "failed"),
++        ("run-b", "run-a", "failed"),
++        ("run-s", "run-a", "failed"),
++        ("run-c", "run-b", leaf),
++    )
++    for rid, parent, state in rows:
++        _seed_provenance_run(lay, rid, resumed_from=parent)
++        [seeded] = [r for r in load_all(lay) if r.id == rid]
++        save(lay, Record(**{**asdict(seeded), "status": state, "pid": 0}))
++    ended = {item["id"]: item for item in run_activity.listing(lay).body["ended"]}
++    scheduler = Scheduler.__new__(Scheduler)
++    scheduler._records = {r.id: r for r in load_all(lay)}
++    scheduler._children = {}
++    scheduler.layout = lay
++    for rid in ("run-a", "run-s"):
++        detail = run_activity.reply(lay, rid).body
++        for answer in (ended[rid], detail):
++            assert {k: answer[k] for k in ("active_resume", "resumable") if k in answer} == shown
++        if refusal:
++            with pytest.raises(submissions.Refused, match=refusal):
++                scheduler._check_resume_preconditions(rid, for_preview=True)
++        else:
++            assert scheduler._check_resume_preconditions(rid, for_preview=True).id == rid
+diff --git a/tests/test_run_start_public_sources.py b/tests/test_run_start_public_sources.py
+index 544ec2b5a..12d0451be 100644
+--- a/tests/test_run_start_public_sources.py
++++ b/tests/test_run_start_public_sources.py
+@@ -9,7 +9,9 @@ of 2026-02-17, 26-000010, is filed the day of the 10-K, not after it).
+ 
+ from __future__ import annotations
+ 
++import json
+ import sqlite3
++from datetime import date, timedelta
+ 
+ import pytest
+ from public_filings_fixtures import (
+@@ -280,3 +282,26 @@ def test_the_cache_holds_a_bounded_number_of_bytes(box, monkeypatch):
+     assert desk.cached("a") is None and desk.cached("b") == b"123456"
+     desk.keep("c", b"x" * 11)
+     assert desk.cached("c") is None and desk.cached("b") == b"123456"
++
++
++def test_a_kept_older_annual_report_takes_a_row_and_the_count_says_so(box, offline):
++    # SYNTHETIC: one 20-F, then 120 reports on Form 6-K, each filed on a later day of 2026.
++    first = date(2026, 3, 2)
++    numbers = [f"0000000001-26-{n:06d}" for n in range(1, 122)]
++    recent = {
++        "accessionNumber": numbers,
++        "form": ["20-F", *["6-K"] * 120],
++        "filingDate": [(first + timedelta(days=n)).isoformat() for n in range(121)],
++        "reportDate": [""] * 121,
++        "items": [""] * 121,
++        "primaryDocument": ["a.htm"] * 121,
++        "primaryDocDescription": [""] * 121,
++    }
++    doc = {"name": "Synthetic plc", "tickers": [], "filings": {"recent": recent}}
++    box.sec.table[("data.sec.gov", SUBMISSIONS_PATH)] = ok(
++        json.dumps(doc).encode(), "application/json"
++    )
++    got = get(box, "filings", cik=CIK, as_of="2026-11-30").json()
++    # Newest first: the newest 119 reports on Form 6-K, then the 20-F; the oldest 6-K is left out.
++    assert [row["accession"] for row in got["rows"]] == [*numbers[:1:-1], numbers[0]]
++    assert (got["more"], got["kept_older"]) == (1, 1)
+diff --git a/web/src/pages/connected/api.ts b/web/src/pages/connected/api.ts
+index d4d49914d..5f45c6756 100644
+--- a/web/src/pages/connected/api.ts
++++ b/web/src/pages/connected/api.ts
+@@ -503,6 +503,8 @@ export type PublicFilings = {
+   later: number;
+   /** Filings by the as-of date beyond the rows listed. */
+   more: number;
++  /** Suggested filings listed although older than the newest rows; absent when there are none. */
++  kept_older?: number;
+   rows: PublicFiling[];
+ };
+ export type PublicDocument = {
+diff --git a/web/src/pages/connected/coverage/SidePanel.test.tsx b/web/src/pages/connected/coverage/SidePanel.test.tsx
+index bd36104fc..f8007804b 100644
+--- a/web/src/pages/connected/coverage/SidePanel.test.tsx
++++ b/web/src/pages/connected/coverage/SidePanel.test.tsx
+@@ -120,6 +120,61 @@ describe("SidePanel", () => {
+     expect(screen.queryByText("news unavailable")).toBeNull();
+   });
+ 
++  describe("peers: the unit of a figure written beside words (D-SVC-002)", () => {
++    const words = (unit = ""): Coverage["facts"][number] => ({
++      ...fact("b", NET, "n.m.", unit),
++      at: null,
++    });
++    const peersPanel = (facts: Coverage["facts"], netLeverage: string | null) => {
++      const data = build(["a", "b"], [fact("a", NET, "2.25", "x"), ...facts], {
++        peers: {
++          "FY/2024-Q3": {
++            a: {
++              computed: true,
++              fewer: true,
++              netLeverage: "2.25",
++              peers: [{ issuer: "b", name: "Issuer B", named: true, netLeverage }],
++            },
++          },
++        },
++      });
++      panel(data, "compact");
++      const region = screen.getByRole("region", { name: "Nearest peers" });
++      return within(region).getByRole("listitem").lastElementChild?.textContent;
++    };
++
++    it("draws the figure's written unit, wherever the words sit", () => {
++      expect(peersPanel([words(), fact("b", NET, "4.5", "x")], "4.5")).toBe("net leverage 4.50x");
++      cleanup();
++      expect(peersPanel([fact("b", NET, "4.5", "x"), words("%")], "4.5")).toBe(
++        "net leverage 4.50x",
++      );
++    });
++
++    it("draws no unit where the figure is written with none", () => {
++      expect(peersPanel([words("x"), fact("b", NET, "4.5", "")], "4.5")).toBe("net leverage 4.5");
++    });
++
++    it("gives no unit to two figures differing in value or in unit", () => {
++      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "6.00", "x")], "4.5")).toBe(
++        "net leverage 4.5",
++      );
++      cleanup();
++      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "4.5", "%")], "4.5")).toBe(
++        "net leverage 4.5",
++      );
++    });
++
++    it("takes no unit from a gap, and keeps the unit of one figure written twice", () => {
++      const gap = { ...fact("b", NET, "9.00", "%"), gap: true };
++      expect(peersPanel([gap, fact("b", NET, "4.5", "x")], "4.5")).toBe("net leverage 4.50x");
++      cleanup();
++      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "4.50", "x")], "4.5")).toBe(
++        "net leverage 4.50x",
++      );
++    });
++  });
++
+   describe("the stale mark (C3-Q6): one per card", () => {
+     const MARK = '[title="Last good read of the RV book"]';
+     const withDm = (rv: Options) =>
+diff --git a/web/src/pages/connected/coverage/model.ts b/web/src/pages/connected/coverage/model.ts
+index 391da3b61..d15a95006 100644
+--- a/web/src/pages/connected/coverage/model.ts
++++ b/web/src/pages/connected/coverage/model.ts
+@@ -17,6 +17,7 @@ import {
+ import { DIRECTION_RULES } from "../directionRule";
+ import { changeText, tone } from "../signal";
+ import {
++  compare,
+   dec,
+   sum,
+   marketGroup,
+@@ -1144,10 +1145,23 @@ export function peerWhy(
+   return statesNet ? "closest net leverage" : "same period group";
+ }
+ 
+-/** The unit an issuer's net leverage is written in for the group; "" where it has no stated figure. */
++/**
++ * The unit an issuer's net leverage is written in for the group. Only facts that state a figure (as
++ * `cellOf` reads one) count, so words beside a figure do not hide its unit; "" where none states one,
++ * or the figures differ in value or in unit.
++ */
+ export const netLeverageUnit = (rows: readonly Row[], issuer: string): string => {
+   const row = rows.find((item) => item.issuer.key === issuer);
+-  return (row && cellOf(row, F_NET, "net leverage")?.unit) || "";
++  const stated = (row?.facts.get(F_NET) ?? []).flatMap((fact) => {
++    const value = fact.gap || fact.at === null ? null : dec(fact.text);
++    return value === null ? [] : [{ value, unit: fact.unit ?? "" }];
++  });
++  const [first] = stated;
++  if (!first) return "";
++  const one = stated.every(
++    (item) => item.unit === first.unit && compare(item.value, first.value) === 0,
++  );
++  return one ? first.unit : "";
+ };
+ 
+ /** Why an issuer's module has no typed table, as the reply states it (`not in this run`, `not in pathway`). */
+diff --git a/web/src/pages/connected/report/BreakPoints.ql-F-WRP2-064.test.tsx b/web/src/pages/connected/report/BreakPoints.ql-F-WRP2-064.test.tsx
+new file mode 100644
+index 000000000..95b925cb0
+--- /dev/null
++++ b/web/src/pages/connected/report/BreakPoints.ql-F-WRP2-064.test.tsx
+@@ -0,0 +1,38 @@
++// T-WRP2-064-B03 (D-WRP2-103). Synthetic CP-2A `Break points` table in the shape of the one read in
++// leads/cp2aReal.test.tsx (a module-written table whose decline column is headed in percent), drawn
++// through the Downside lead. Here the cells are bare numbers: the header states the unit.
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { DownsideLead } from "./leads/cp2a";
++import { bottomLine, leadProps, tableSection } from "./leads/lead.fixture";
++import { entry, table } from "./overview/rows.fixture";
++
++afterEach(cleanup);
++
++describe("F-WRP2-064", () => {
++  it("a percent headed column reads bare values as percent", () => {
++    const breaks = table(
++      70,
++      ["Condition", "EBITDA decline, %"],
++      [
++        ["A", "0.8"],
++        ["B", "1"],
++      ],
++    );
++    const module = entry(
++      "CP-2A",
++      [],
++      [...bottomLine("Stress breaks leverage first."), tableSection("Break points", breaks)],
++    );
++
++    render(<DownsideLead {...leadProps(module)} />);
++
++    const ladder = screen.getByRole("region", { name: "EBITDA break points" });
++    const chart = within(ladder).getByRole("img");
++    // As written, 0.8 and 1 under a percent header are 0.8% and 1%: 0.008 and 0.01 of EBITDA.
++    expect(chart).toHaveAccessibleName(/: A 0\.8%, B 1%\.?$/);
++    expect(
++      [...chart.querySelectorAll("[data-decline]")].map((bar) => bar.getAttribute("data-decline")),
++    ).toEqual(["0.008", "0.01"]);
++  });
++});
+diff --git a/web/src/pages/connected/report/BreakPoints.test.tsx b/web/src/pages/connected/report/BreakPoints.test.tsx
+index 8e7aa2ad2..4d7e33ae2 100644
+--- a/web/src/pages/connected/report/BreakPoints.test.tsx
++++ b/web/src/pages/connected/report/BreakPoints.test.tsx
+@@ -27,6 +27,21 @@ function entry(heading: string, headers: string[], rows: string[][]): OutputEntr
+ const tile = () => screen.getByRole("region", { name: "EBITDA break points" });
+ const items = (node: HTMLElement) => [...node.querySelectorAll("li")];
+ 
++it.each([
++  // [decline header, cell as written, what the ladder reads, its share of EBITDA]
++  ["EBITDA decline, %", "12.5", "12.5%", "0.125"],
++  ["EBITDA decline, %", "0", "0%", "0"],
++  ["EBITDA decline, %", "18.44%", "18.44%", "0.1844"],
++  ["EBITDA decline", "0.8", "80%", "0.8"],
++])("reads a cell under %s written %s as %s", (header, cell, shown, decline) => {
++  const data = breakPointView(entry("Break points", ["Condition", header], [["Cover", cell]]));
++  if (!data) throw new Error("break points were rejected");
++  render(<BreakPoints data={data} href={() => "#evidence"} />);
++  const chart = within(tile()).getByRole("img");
++  expect(chart.getAttribute("aria-label")).toContain(`Cover ${shown}.`);
++  expect(chart.querySelector("[data-decline]")?.getAttribute("data-decline")).toBe(decline);
++});
++
+ it("J3-016 gives the break-point decline one percentage form", () => {
+   const data = breakPointView(
+     entry(
+diff --git a/web/src/pages/connected/report/BreakPoints.tsx b/web/src/pages/connected/report/BreakPoints.tsx
+index 6063017bd..d9f28494b 100644
+--- a/web/src/pages/connected/report/BreakPoints.tsx
++++ b/web/src/pages/connected/report/BreakPoints.tsx
+@@ -35,7 +35,8 @@ const TYPED_BREAK_HEADERS = [
+   "Category / confidence and anchor",
+ ];
+ 
+-type Basis = { name: string; column: number };
++/** `percent`: the column's header states percent, so a bare number there is a percent, not a share. */
++type Basis = { name: string; column: number; percent?: boolean };
+ 
+ export function breakPointView(entry: OutputEntry) {
+   if (!canReadDownside(entry)) return null;
+@@ -119,7 +120,7 @@ function writtenBreaks(entry: OutputEntry) {
+       : -1;
+   return {
+     table: summary,
+-    bases: [{ name: REQUIRED_DECLINE, column }],
++    bases: [{ name: REQUIRED_DECLINE, column, percent: declineHeader === PERCENT_COLUMN }],
+     test: summary.headers.indexOf("Condition"),
+     status: status < 0 ? undefined : status,
+     ranked: false,
+@@ -138,7 +139,8 @@ const publicText = (text: string) => readerCell(text);
+ /** The table's rows as written; only a module-written first-break ranking is ordered by decline. */
+ function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, status?: number) {
+   const rows = table.rows.map(({ line, cells }) => {
+-    const text = cells[basis.column] ?? "";
++    const written = cells[basis.column] ?? "";
++    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(written) ? `${written}%` : written;
+     return {
+       line,
+       label: publicText(cells[test] ?? ""),
+diff --git a/web/src/pages/connected/report/leads/earningsDelta.moneyUnit.test.tsx b/web/src/pages/connected/report/leads/earningsDelta.moneyUnit.test.tsx
+new file mode 100644
+index 000000000..3cca05b7b
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/earningsDelta.moneyUnit.test.tsx
+@@ -0,0 +1,55 @@
++// D-WRP1-003, at the reader surface (ruling D156, fail closed): a non-margin row of the earnings
++// table takes the heading's money unit only where its label is a money line item. Synthetic CP-1B
++// handoff; the rows are ratios and a count written as bare numbers, and the key is written by hand.
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import { entry, table } from "../overview/rows.fixture";
++import { modulePage } from "./lead.page";
++
++afterEach(cleanup);
++
++it.each([
++  "FFO/Debt",
++  "FCF/Debt",
++  "FCF conversion",
++  "Gearing",
++  "Capex % of revenue",
++  "Book-to-bill",
++  "Subscribers (000s)",
++  // A money word in a label that is no money amount.
++  "Weighted average cost of debt",
++  "Cost of debt",
++  "Liquidity runway (months)",
++  "Cash runway",
++  "Debt maturity (years)",
++  "Average debt maturity",
++  "Debt tenor (years)",
++  "Sales volume (kt)",
++  "Sales volumes",
++  "Revenue CAGR",
++])("draws %s as written, with no money unit", (label) => {
++  const section = {
++    heading: "T4.4 Financial performance",
++    level: 3,
++    line: 1,
++    blocks: [
++      { type: "text" as const, line: 2, end: 2, text: "All money amounts are USD millions." },
++      table(
++        4,
++        ["Line Item", "FY2023", "FY2024"],
++        [
++          ["Revenue", "100", "120"],
++          [label, "0.18", "0.21"],
++        ],
++      ),
++    ],
++  };
++  render(modulePage(entry("CP-1B", [], [section]), "CP-1B", "Earnings"));
++  const rows = within(screen.getByRole("region", { name: "Results table" })).getAllByRole("row");
++  const cellsOf = (measure: string) =>
++    [...(rows.find((row) => row.textContent.startsWith(measure))?.querySelectorAll("th, td") ?? [])]
++      .slice(1, 3)
++      .map((cell) => cell.textContent.trim());
++  expect(cellsOf(label)).toEqual(["0.18", "0.21"]);
++  expect(cellsOf("Revenue")).toEqual(["$100m", "$120m"]);
++});
+diff --git a/web/src/pages/connected/report/leads/earningsDelta.ql-F-WRP1-017.test.tsx b/web/src/pages/connected/report/leads/earningsDelta.ql-F-WRP1-017.test.tsx
+new file mode 100644
+index 000000000..82510b9dd
+--- /dev/null
++++ b/web/src/pages/connected/report/leads/earningsDelta.ql-F-WRP1-017.test.tsx
+@@ -0,0 +1,63 @@
++// T-WRP1-017-I02 (D-WRP1-003). Synthetic CP-1B handoff in the shape of the retained T4.4 table
++// (fixtures/cp1b_tdg_fy2024.json: the unit sentence, then `Line Item | FY…` columns), with no
++// Headline results and no chart table, and one ratio row written as a bare number.
++import { cleanup, render, screen, within } from "@testing-library/react";
++import { afterEach, describe, expect, it } from "vitest";
++import { entry, table } from "../overview/rows.fixture";
++import { modulePage } from "./lead.page";
++
++afterEach(cleanup);
++
++const statement = (sentence: string) => ({
++  heading: "T4.4 Financial performance",
++  level: 3,
++  line: 1,
++  blocks: [
++    { type: "text" as const, line: 2, end: 2, text: sentence },
++    table(
++      4,
++      ["Line Item", "FY2023", "FY2024"],
++      [
++        ["Revenue", "100", "120"],
++        ["Net leverage", "5.2", "4.8"],
++      ],
++    ),
++  ],
++});
++
++const draw = (sentence: string) =>
++  render(modulePage(entry("CP-1B", [], [statement(sentence)]), "CP-1B", "Earnings"));
++
++/** The Results table's row for a measure, as the cells it reads (the measure first). */
++function resultRow(measure: string) {
++  const results = screen.getByRole("region", { name: "Results table" });
++  const row = within(results)
++    .getAllByRole("row")
++    .find((one) => one.textContent.startsWith(measure));
++  if (!row) throw new Error(`no ${measure} row`);
++  return [...row.querySelectorAll("th, td")].map((cell) => cell.textContent.trim());
++}
++
++function expectBareRatio() {
++  const ratio = resultRow("Net leverage");
++  expect(ratio.join(" | ")).not.toMatch(/[$£€]|USD|million|\d\s?m\b/);
++  expect(ratio.slice(1, 3)).toEqual(["5.2", "4.8"]);
++}
++
++const moneyRow = () => resultRow("Revenue").slice(1, 3);
++
++describe("F-WRP1-017 defect", () => {
++  // The case's own sentence.
++  it("bare ratio row gets no currency", () => {
++    draw("All money amounts are in USD millions.");
++    expectBareRatio();
++    expect(moneyRow()).toEqual(["$100m", "$120m"]);
++  });
++
++  // The retained handoff's wording, which the page reads as the money unit.
++  it("bare ratio row gets no currency under the retained unit sentence", () => {
++    draw("All money amounts are USD millions.");
++    expect(moneyRow()).toEqual(["$100m", "$120m"]);
++    expectBareRatio();
++  });
++});
+diff --git a/web/src/pages/connected/report/leads/earningsDelta.test.tsx b/web/src/pages/connected/report/leads/earningsDelta.test.tsx
+index 1e3e0ef4c..024224ead 100644
+--- a/web/src/pages/connected/report/leads/earningsDelta.test.tsx
++++ b/web/src/pages/connected/report/leads/earningsDelta.test.tsx
+@@ -1575,6 +1575,118 @@ describe("EarningsDeltaLead gaps", () => {
+   });
+ });
+ 
++describe("rows that are no money amount under the unit sentence", () => {
++  // Synthetic rows. The expected unit is written by hand: the sentence states money amounts only.
++  const unitOf = (label: string) => {
++    const rows = [[label, "100", "120"]];
++    const { movers } = earningsDelta(delta(earningsTable(["Line Item", "FY2023", "FY2024"], rows)));
++    if (movers.kind !== "ready") throw new Error("expected movers");
++    return movers.groups[0]?.unit;
++  };
++
++  it.each([
++    "Net leverage",
++    "Total debt / EBITDA",
++    "Net debt / adjusted EBITDA",
++    "Debt-to-equity",
++    "EBITDA / cash interest",
++    "Interest cover",
++    "Fixed charge coverage",
++    "Effective tax rate",
++    "Revenue growth",
++    "Cash conversion",
++    "Receivable days",
++    "Store count",
++    "Employees",
++    "Dividend per share",
++    "FCF to debt",
++    "Cash flow to total debt",
++    // Fail closed (ruling D156): a slash before debt, or a label that is no listed line item.
++    "Short-term / long-term debt",
++    "Employee costs",
++    "Corporate costs",
++    "Occupancy",
++    "Revenues per user",
++    "Revenues growth",
++    "Total revenues CAGR",
++    "Capital expenditures intensity",
++    "Cash flows / debt",
++    "Operating cash flows to debt",
++    "Interest expenses cover",
++    "Net earnings per share",
++    "Net earnings yield",
++    "Sales (kt)",
++    "Revenue (units)",
++    "Capex (days)",
++    "Revenue (x)",
++    "EBITDA (bps)",
++    "Revenue (000s)",
++    "FCF (% of EBITDA)",
++    "Revenue (m units)",
++    "EBITDA (pre-IFRS 16, months)",
++    "Capex (incl. sites)",
++    "Net income (to debt)",
++    "Revenues (tonnes)",
++  ])("gives %s no money unit", (label) => {
++    expect(unitOf(label)).toBe("");
++  });
++
++  // The 19 lines of CP-1B's T4.4 (REF_CP-1B_05) but its two margins, and money rows near a denial.
++  it.each([
++    "Revenue",
++    "COGS",
++    "Gross Profit",
++    "SG&A",
++    "EBITDA",
++    "D&A",
++    "EBIT",
++    "Cash Interest Paid",
++    "Cash Taxes Paid",
++    "Total Capex",
++    "Maint Capex",
++    "Growth Capex",
++    "WC Change",
++    "OCF",
++    "FCF",
++    "DCF",
++    "Net Income",
++    "Intangible amortization",
++    "Levered FCF",
++    "Run-rate EBITDA",
++    "Adjustments to EBITDA",
++    "Total capex, signed outflow",
++    "Free cash flow (FCF)",
++    "Operating cash flow (OCF)",
++    "Discretionary cash flow (DCF)",
++    "EBITDA (pre-IFRS 16)",
++    "Capex (incl. leases)",
++    "Revenue (constant currency)",
++    "Net income (attributable to parent)",
++    "Revenues",
++    "Total revenues",
++    "Capital expenditures",
++    "Operating cash flows",
++    "Interest expenses",
++    "Net earnings",
++  ])("keeps the money unit on %s", (label) => {
++    expect(unitOf(label)).toBe("$m");
++  });
++
++  it("gives a row whose cell carries its own mark no money unit, whatever its label", () => {
++    const { movers } = earningsDelta(
++      delta(
++        earningsTable(
++          ["Line Item", "FY2023", "FY2024", "YoY Change (Abs)"],
++          [["Gearing", "5.2x", "4.8", "-0.4"]],
++        ),
++      ),
++    );
++    if (movers.kind !== "ready") throw new Error("expected movers");
++    const [pair] = movers.groups.flatMap(({ drawn }) => drawn);
++    expect(pair).toMatchObject({ sourceUnit: "", change: { text: "−0.4", basis: "stated" } });
++  });
++});
++
+ describe("a stated change written in basis points", () => {
+   // Synthetic handoff (the S9a probe's shape): the module states +50 bps and 100 basis points.
+   const bps = earningsTable(
+diff --git a/web/src/pages/connected/report/leads/earningsDeltaData.ts b/web/src/pages/connected/report/leads/earningsDeltaData.ts
+index 9eb0c0ebb..a78276538 100644
+--- a/web/src/pages/connected/report/leads/earningsDeltaData.ts
++++ b/web/src/pages/connected/report/leads/earningsDeltaData.ts
+@@ -463,7 +463,7 @@ type Statement =
+     }
+   | { kind: "gap"; reason: string; line?: number };
+ 
+-const UNIT_SENTENCE = /All money amounts are ([^.;]+?)\s*(?:[.;]|$)/i;
++const UNIT_SENTENCE = /All money amounts are (?:in\s+)?([^.;]+?)\s*(?:[.;]|$)/i;
+ const ANNUAL = /^(FY|CY)?\s?(\d{4})$/i;
+ 
+ /** The periods a statement table's headers state, annual ones apart from any other (`LTM Dec-2024`). */
+@@ -516,6 +516,32 @@ function statement(entry: OutputEntry): Statement {
+ const PERCENT_CELL = /^(-?\d+(?:\.\d+)?)\s*%$/;
+ const isMargin = (label: string) => /margin/i.test(label);
+ 
++// The heading's sentence states the unit of money amounts only, and the table has no unit per row.
++// Fail closed: a row takes that unit only where its label is a money line item (CP-1B T4.4,
++// REF_CP-1B_05) that names no ratio, rate, count or per-unit figure, and no cell carries its own
++// x, % or bps mark. Any other row states no unit.
++const MONEY_LABEL =
++  /\b(?:revenues?|sales|cogs|cost of (?:sales|goods(?: sold)?|revenue)|gross profit|sg&a|opex|operating (?:expenses?|profit|income)|ebitda|ebit|d&a|depreciation|amorti[sz]ation|interest (?:paid|expenses?|income)|cash interest|tax(?:es)? paid|cash taxes|capex|capital expenditures?|working[- ]capital|wc change|cash flows?|ocf|fcf|dcf|net income|net earnings)\b/i;
++// Takes precedence over the money label.
++const NOT_MONEY_LABELS = [
++  /\b(?:leverage|coverage|cover|ratio|multiple|dscr|fccr|icr|ltv|dso|dpo|dio|eps|arpu)\b/i,
++  /\b(?:headcount|count|number of|days|yield|conversion|gearing|intensity)\b|\bto[- ]bill\b/i,
++  /%|\((?:x|bps)\)|\bper (?:share|unit|user|subscriber|customer|employee|store)\b/i,
++  /(?<!run[- ])\brate\b|\bgrowth(?: rate)?\s*(?:$|[(,])/i,
++  /\bdebt[\s-]*(?:\/|to[\s-])\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|equity|capital|assets)\b/i,
++  /\/\s*(?:[\w-]+\s+){0,2}(?:ebitda\w*|interest|debt|fixed charges)\b/i,
++  /\bto[\s-]+(?:(?:total|net|gross|adjusted)\s+)?debt\b/i,
++  // A bracket with any word outside this list states the row's own measure (`(months)`, `(kt)`).
++  /\((?!(?:[\s.,\/&+'-]*(?:usd|eur|gbp|chf|jpy|m|mn|bn|millions?|billions?|thousands?|reported|adjusted|signed|net|gross|fcf|ocf|dcf|ebitda|ebit|capex|pre|post|incl|excl|including|excluding|ifrs|gaap|leases?|constant|currency|attributable|to|parent|\d+)\b)*[\s.,\/&+'-]*\))[^)]*\)/i,
++  /\b(?:volumes?|cagr|runway|maturity|tenor|duration|wacc|cost of debt|price)\b/i,
++];
++const MARKED_CELL = /^[(+\-−\s]*\d[\d,]*(?:\.\d+)?\s*\)?\s*(?:%|×|x\b|bps\b)/i;
++
++const isMoney = (label: string, cells: readonly (string | undefined)[]) =>
++  MONEY_LABEL.test(label) &&
++  !NOT_MONEY_LABELS.some((pattern) => pattern.test(label)) &&
++  !cells.some((cell) => MARKED_CELL.test((cell ?? "").trim()));
++
+ function percentSide(cell: string | undefined): Side {
+   const text = (cell ?? "").trim().replaceAll("−", "-");
+   const found = PERCENT_CELL.exec(text);
+@@ -525,7 +551,7 @@ function percentSide(cell: string | undefined): Side {
+   return side(cell);
+ }
+ 
+-/** Money rows (both periods plain numbers) or margin rows (a percent sign in every stated cell). */
++/** Non-margin rows (money, or with no unit) or margin rows (a percent sign in every stated cell). */
+ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
+   const read = statement(entry);
+   if (read.kind === "gap")
+@@ -551,8 +577,11 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
+   const pairs = rows.map((row, at) => {
+     const [priorCell, currentCell] = cells[at] ?? [];
+     const stateds = change < 0 || !read.statedAgrees ? undefined : row.cells[change];
++    // A row that is no money amount has no stated unit: it takes neither the symbol nor the scale.
++    const money = !margins && isMoney(row.cells[0] ?? "", [priorCell, currentCell]);
++    const rowUnit = margins || money ? unitName : "";
+     return {
+-      unit: unitName,
++      unit: rowUnit,
+       pair: pairOf({
+         label: readable(row.cells[0] ?? ""),
+         line: row.line,
+@@ -560,8 +589,8 @@ function statementPairs(entry: OutputEntry, margins: boolean): PairFigure {
+         currentPeriod: current.label,
+         prior: margins ? percentSide(priorCell) : side(priorCell),
+         current: margins ? percentSide(currentCell) : side(currentCell),
+-        unit: unitName,
+-        sourceUnit: margins ? "%" : (unit ?? ""),
++        unit: rowUnit,
++        sourceUnit: margins ? "%" : money ? (unit ?? "") : "",
+         statedCell: stateds,
+         others: others.map((column) => ({
+           period: column.label,
+diff --git a/web/src/pages/connected/start/PublicFilings.test.tsx b/web/src/pages/connected/start/PublicFilings.test.tsx
+index ec63db608..2bfc11309 100644
+--- a/web/src/pages/connected/start/PublicFilings.test.tsx
++++ b/web/src/pages/connected/start/PublicFilings.test.tsx
+@@ -194,3 +194,15 @@ describe("the SEC filings panel", () => {
+     });
+   });
+ });
++
++describe("a listing that keeps an older suggested filing", () => {
++  it("does not call the filings left out the oldest", async () => {
++    const route = `GET ${BASE}/filings?cik=${CIK}&as_of=2026-11-30`;
++    service({ ...ROUTES, [route]: { ...(ROUTES[route] as object), more: 1, kept_older: 1 } });
++    render(<Panel fetchAll={vi.fn(() => Promise.resolve(true))} />);
++    await chooseCaesars();
++    expect(screen.getByText(/Filings by the as-of date 2026-11-30\./)).toHaveTextContent(
++      "Filings by the as-of date 2026-11-30. 1 filing is not listed; every suggested filing is, however old.",
++    );
++  });
++});
+diff --git a/web/src/pages/connected/start/PublicFilings.tsx b/web/src/pages/connected/start/PublicFilings.tsx
+index 776b86cc9..023f44764 100644
+--- a/web/src/pages/connected/start/PublicFilings.tsx
++++ b/web/src/pages/connected/start/PublicFilings.tsx
+@@ -287,6 +287,13 @@ function Registrant({ view }: { view: PublicFilingsView }) {
+   );
+ }
+ 
++/** Which filings are left out: the oldest, unless older suggested ones are listed all the same. */
++function notListed(more: number, keptOlder: number) {
++  if (keptOlder === 0) return `The ${String(more)} oldest are not listed.`;
++  const left = more === 1 ? "filing is" : "filings are";
++  return `${String(more)} ${left} not listed; every suggested filing is, however old.`;
++}
++
+ function Listing({ view }: { view: PublicFilingsView }) {
+   const listing = view.listing;
+   // A listing made for another as-of date is not offered: the next one is being made.
+@@ -299,7 +306,7 @@ function Listing({ view }: { view: PublicFilingsView }) {
+         {`Filings by the as-of date ${listing.as_of}.`}
+         {listing.later > 0 &&
+           ` ${String(listing.later)} filed after it ${listing.later === 1 ? "is" : "are"} not offered.`}
+-        {listing.more > 0 && ` The ${String(listing.more)} oldest are not listed.`}
++        {listing.more > 0 && ` ${notListed(listing.more, listing.kept_older ?? 0)}`}
+       </p>
+       <Segmented
+         label="Filings shown"
+diff --git a/web/src/utils/periodLabel.ql-F-WSH-031.test.tsx b/web/src/utils/periodLabel.ql-F-WSH-031.test.tsx
+new file mode 100644
+index 000000000..db88835db
+--- /dev/null
++++ b/web/src/utils/periodLabel.ql-F-WSH-031.test.tsx
+@@ -0,0 +1,28 @@
++// F-WSH-031 / T-WSH-031-B04 (D-WSH-011): a quarter or half forecast stays distinguishable from the
++// actual period of the same date (docs/rulings/2026-11-30-redo-review.md D-1 writes forecasts
++// FY25E; tests/fixtures/period-order-cases.json classes "Q1 2026E" and "1H26E" as forecast). No
++// quarterly forecast form is ruled, so no exact string is asserted: only an E marker, and a label
++// that differs from the actual's. "1Q26E" is the shape of the CP-2G rows in
++// tests/test_method_scripts_cp2_triggers.py.
++import { periodLabel } from "./periodLabel";
++
++const PAIRS = [
++  ["Q1 2026E", "Q1 2026"],
++  ["1Q26E", "Q1 2026"],
++  ["1H26E", "H1 2026"],
++] as const;
++
++describe("interim forecast periods", () => {
++  it("keep a forecast marker", () => {
++    const drawn = PAIRS.map(([forecast, actual]) => {
++      const shown = periodLabel(forecast);
++      return {
++        forecast,
++        shown,
++        marked: /E\b/.test(shown),
++        differs: shown !== periodLabel(actual),
++      };
++    });
++    expect(drawn).toEqual(drawn.map((row) => ({ ...row, marked: true, differs: true })));
++  });
++});
+diff --git a/web/src/utils/periodLabel.test.ts b/web/src/utils/periodLabel.test.ts
+index c68e72841..464f75610 100644
+--- a/web/src/utils/periodLabel.test.ts
++++ b/web/src/utils/periodLabel.test.ts
+@@ -10,6 +10,26 @@ it.each(answerKey)("draws %s (%j) as %s", (written, notation, expected) => {
+   expect(periodLabel(written, notation ?? undefined)).toBe(expected);
+ });
+ 
++it.each<[string, PeriodNotation, string]>([
++  ["Q1 2026E", {}, "Q1-26E"],
++  ["1H26F", {}, "H1-26F"],
++  ["9M26E", {}, "9M-26E"],
++  ["9M26A", {}, "9M-26"],
++  ["Q1 2026 (E)", {}, "Q1-26E"],
++  ["Q1 2026 forecast", {}, "Q1-26E"],
++  ["Jun 2026E", {}, "Jun-26E"],
++  ["PF Q1 2026E", {}, "PF Q1-26E"],
++  ["LTM Jun 2026E", {}, "LTM Jun-26E"],
++  ["NTM Jun 2026", {}, "NTM Jun-26"],
++  ["Jun 2026E", { end: "2026-06-30", showEndMonth: true }, "Jun-26E"],
++  // A day-precision event or as-of date takes no marker glued to its year.
++  ["Guidance 2026-03-31", { kind: "event" }, "31 Mar 2026"],
++  ["2026-03-31 forecast", { kind: "as-of" }, "31 Mar 2026"],
++  ["Budget 2026-12-31", {}, "Dec-26E"],
++])("draws the interim or dated label %s (%j) as %s", (written, notation, expected) => {
++  expect(periodLabel(written, notation)).toBe(expected);
++});
++
+ it("orders the untouched written labels even when a compact label loses an exact date", () => {
+   const labels = fc.oneof(
+     fc.integer({ min: 1900, max: 2099 }).map((year) => `FY${String(year)}`),
+diff --git a/web/src/utils/periodLabel.ts b/web/src/utils/periodLabel.ts
+index a1571e9d8..68052e013 100644
+--- a/web/src/utils/periodLabel.ts
++++ b/web/src/utils/periodLabel.ts
+@@ -82,14 +82,21 @@ function labelBody(
+   const annual = kind === "fy" || kind === "fiscal-year";
+   const forecast =
+     parsed.periodClass === "forecast" || kind === "forecast" || kind === "forecast-year";
+-  const count = /\b([369]M)(?![A-Z])/i.exec(name)?.[1]?.toUpperCase();
+-  if (count) return `${count}-${yy}`;
+-  if (parsed.span === "quarter") return `Q${String(month / 3)}-${yy}`;
+-  if (parsed.span === "half") return `H${String(month / 6)}-${yy}`;
+-  if (parsed.span === "date") return datedLabel(parsed.end, kind, notation.fiscalYearEnd);
+-  if (parsed.span === "month") return monthLabel(parsed.end);
+   const suffix = /\d([EFBP])$/i.exec(name)?.[1]?.toUpperCase();
+   const estimate = suffix ?? (forecast ? "E" : "");
++  // An interim label keeps the same marker; `NTM` is drawn as its own prefix and needs none.
++  const marker = suffix ?? (/\bNTM\b/i.test(name) ? "" : estimate);
++  const count = /\b([369]M)(?![A-Z])/i.exec(name)?.[1]?.toUpperCase();
++  if (count) return `${count}-${yy}${marker}`;
++  if (parsed.span === "quarter") return `Q${String(month / 3)}-${yy}${marker}`;
++  if (parsed.span === "half") return `H${String(month / 6)}-${yy}${marker}`;
++  if (parsed.span === "date") {
++    const dated = datedLabel(parsed.end, kind, notation.fiscalYearEnd);
++    // An event or as-of date is drawn to the day: a marker glued to its year would misread.
++    const bare = kind === "event" || kind === "as-of" || dated.endsWith("E");
++    return bare ? dated : `${dated}${marker}`;
++  }
++  if (parsed.span === "month") return `${monthLabel(parsed.end)}${marker}`;
+   if (/^CY\s*\d/i.test(name)) return `CY${yy}${estimate}`;
+   if (FISCAL_YEAR.test(name) || annual || forecast) return `FY${yy}${estimate}`;
+   return String(year);
+@@ -109,7 +116,9 @@ function singleLabel(written: string, notation: PeriodNotation): string | null {
+   const hint = prefix(dated);
+   const end = dateOf(notation.end ?? written.trim().split(/\s+\/\s+/)[1]);
+   const month = end ? monthLabel(end) : null;
+-  const qualifier = notation.showEndMonth && month && month !== body ? ` · ${month}` : "";
++  // A body that already names that month (`Sep-24`, `Sep-24E`) is not qualified with it again.
++  const qualifier =
++    notation.showEndMonth && month && month !== body.replace(/[EFBP]$/, "") ? ` · ${month}` : "";
+   return `${hint ? `${hint} ` : ""}${body}${qualifier}`;
+ }
+ 

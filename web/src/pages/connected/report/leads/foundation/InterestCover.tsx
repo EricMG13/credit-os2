@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { DeltaBadge } from "@/components/kit/DeltaBadge";
 import { cx } from "@/utils/cx";
 import { CardFigureTile, CardGapTile } from "../parts";
@@ -36,7 +37,7 @@ function Column({ col, layout }: { col: CoverLayout["columns"][number]; layout: 
       )}
     >
       {col.labelLines.length <= 1
-        ? col.label
+        ? periodLabel(col.label)
         : col.labelLines.map((line, at) => (
             <tspan key={`${String(at)}-${line}`} x={col.x} y={layout.labelTop + at * LINE}>
               {line}
@@ -191,8 +192,11 @@ export function InterestCoverTile({ lead }: { lead: LeadProps }) {
   const details: string[] = [];
   table.rows = table.rows.map(([label = "", value = "", basis = ""], at) => {
     const detail = cover.periodDetails[at];
-    if (!separated.has(label) && !detail?.qualified) return [label, value, basis];
-    const period = detail?.text ?? label;
+    if (!separated.has(cover.values[at]?.label ?? label) && !detail?.qualified)
+      return [label, value, basis];
+    // A qualified period keeps the module's own words; a plain one is drawn compactly.
+    const written = cover.values[at]?.label;
+    const period = detail && detail.text !== written ? detail.text : label;
     details.push([period, basis].filter(Boolean).join(" · "));
     return [period, value, basis];
   });

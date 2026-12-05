@@ -1,8 +1,7 @@
 /**
  * The Documents step's standing portfolios, drawn by their own hook against a synthetic service:
- * the line each portfolio is given, the fetch of an index fund's latest holdings, the first fetch
- * asked for once and only when a fund was never fetched, and a replacement from the analyst's own
- * file. Every name, date and count is SYNTHETIC; the expected words are written by hand.
+ * the line each portfolio is given, the fetch of an index fund's latest holdings, no fetch asked
+ * for by loading the page, and a replacement from the analyst's own file. Every name, date and count is SYNTHETIC; the expected words are written by hand.
  */
 import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -125,7 +124,7 @@ describe("the standing portfolios' lines", () => {
     render(<Standing />);
     const section = screen.getByRole("region", { name: "Standing portfolios" });
     expect(section).toHaveTextContent(
-      "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask, or the first time they are needed; you can also supply a file yourself.",
+      "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask; you can also supply a file yourself.",
     );
     expect(await lineOf("CLO portfolio")).toHaveTextContent("CLO portfolioNot yet available");
     expect(await lineOf(LVLN)).toHaveTextContent(`${LVLN}As of 2026-11-24 · 5 positions`);
@@ -141,7 +140,7 @@ describe("the standing portfolios' lines", () => {
       `Replace with a file: ${LVLN}`,
       `Replace with a file: ${JNK}`,
     ]);
-    expect(calls(log)).toEqual([`GET ${BASE}`]); // every fund is stored: no first fetch
+    expect(calls(log)).toEqual([`GET ${BASE}`]); // every fund is stored: nothing to fetch
     // No module id, key, hash, file address or stored time in what a reader sees.
     expect(section.textContent).not.toMatch(/CP-|lvln|jnk|clo\b|https?:|ssga|sha|T\d\d:\d\d/);
   });
@@ -183,41 +182,23 @@ describe("the standing portfolios' lines", () => {
   });
 });
 
-describe("the first fetch", () => {
-  it("is asked for once, even when the page's effects run twice, when a fund was never fetched", async () => {
-    let finish: (value: Response) => void = () => undefined;
-    const log = service({
-      [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_SET, JNK_NONE)],
-      [`POST ${BASE}/ensure`]: [
-        () =>
-          new Promise<Response>((resolve) => {
-            finish = resolve;
-          }),
-      ],
-    });
+describe("loading the page", () => {
+  it("asks for no fetch, even when a fund was never fetched and effects run twice", async () => {
+    const log = service({ [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_SET, JNK_NONE)] });
     render(
       <StrictMode>
         <Standing />
       </StrictMode>,
     );
     const jnk = await lineOf(JNK);
-    await waitFor(() => {
-      expect(within(jnk).getByRole("status")).toHaveTextContent("Fetching the latest holdings…");
-    });
+    expect(jnk).toHaveTextContent(`${JNK}Not yet available`);
     expect(
       within(jnk).getByRole("button", { name: `Fetch latest holdings: ${JNK}` }),
-    ).toBeDisabled();
-    // The fund already stored stays usable while the other is fetched.
-    expect(screen.getByRole("button", { name: `Fetch latest holdings: ${LVLN}` })).toBeEnabled();
-    finish(Response.json({ portfolios: [CLO_NONE, LVLN_SET, JNK_SET] }));
-    await waitFor(() => {
-      expect(jnk).toHaveTextContent(`${JNK}As of 2026-11-23 · 2 positions`);
-    });
-    expect(within(jnk).getByRole("status")).toBeEmptyDOMElement();
-    expect(calls(log).filter((call) => call.startsWith("POST"))).toEqual([`POST ${BASE}/ensure`]);
+    ).toBeEnabled();
+    expect(calls(log).filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  it("is not asked for when every fund is stored or its last fetch failed", async () => {
+  it("asks for no fetch when every fund is stored or its last fetch failed", async () => {
     const log = service({ [`GET ${BASE}`]: [listing(CLO_NONE, LVLN_FAILED, JNK_FAILED)] });
     render(<Standing />);
     await lineOf(JNK);
@@ -310,15 +291,10 @@ describe("fetching the latest holdings", () => {
           },
         },
       ],
-      [`POST ${BASE}/ensure`]: [listing(CLO_SET, LVLN_NONE, JNK_SET)],
     });
     render(<Standing />);
     const line = await lineOf(LVLN);
-    const button = within(line).getByRole("button", { name: `Fetch latest holdings: ${LVLN}` });
-    await waitFor(() => {
-      expect(button).toBeEnabled(); // the first fetch, asked for on loading, has answered
-    });
-    fireEvent.click(button);
+    fireEvent.click(screen.getByLabelText(`Fetch latest holdings: ${LVLN}`));
     await waitFor(() => {
       expect(within(line).getByRole("status")).toHaveTextContent(
         `Fetched: the holdings as of 2026-10-01 are stored. ${stale}`,
@@ -405,7 +381,7 @@ describe("replacing a portfolio with a file", () => {
     fireEvent.change(picker, { target: { files: [HOLDINGS, MANDATE] } });
     await waitFor(() => {
       expect(within(line).getByRole("status")).toHaveTextContent(
-        "Stored. As of 2026-10-31. 7 positions. 1 position has no price. No limits were read. Not found in the file: CUSIP, Coupon.",
+        "Stored. As of 2026-10-31. 7 positions. 1 position has no price. No limits were read. Optional columns not in the file: CUSIP, Coupon.",
       );
     });
     expect(line).toHaveTextContent("CLO portfolioAs of 2026-10-31 · 7 positions");
