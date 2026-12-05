@@ -194,7 +194,13 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
  * sign-in page, so the service's 401 says so (`mode: "local"`) and the card offers Reload.
  */
 function SessionEnded() {
-  return <SessionExpiredRecovery local={sessionEndedStore.local()} />;
+  // Subscribed, so learning `mode: "local"` from the 401 body redraws a card already drawn.
+  const local = useSyncExternalStore(
+    sessionEndedStore.subscribe,
+    sessionEndedStore.local,
+    sessionEndedStore.local,
+  );
+  return <SessionExpiredRecovery local={local} />;
 }
 
 function areaOf(route: Route): Area | null {
@@ -266,8 +272,7 @@ function CurrentPage({
     );
   if (route.kind === "help") return <HelpPage signal={route.signal} readOnly={readOnly} />;
   if (route.kind === "workspace") return <Workspace signal={route.signal} admin={admin} />;
-  if (route.kind === "landing")
-    return <LandingPage readOnly={readOnly} signIn={signedIn} signal={signal} />;
+  if (route.kind === "landing") return <LandingPage readOnly={readOnly} signal={signal} />;
   if (route.kind === "admin")
     return <AdminConsole mode={mode} readOnly={readOnly} signIn={signedIn} signal={signal} />;
   if (route.kind === "library") return <ReportLibrary readOnly={readOnly} />;
@@ -322,7 +327,10 @@ function useAdminAccess(signedIn: boolean, revision: string): AdminAccess {
     };
   }, [signedIn, revision]);
   if (!signedIn) return "off";
-  if (verdict?.revision !== revision) return "loading";
+  // A non-admin verdict stands while a new revision's read settles (no flash, no remount: showing
+  // less is safe). An admin verdict does not: the profile may have been downgraded, so it is
+  // "loading" until the re-read settles. A failed read is "other" (fail closed).
+  if (!verdict || (verdict.admin && verdict.revision !== revision)) return "loading";
   return verdict.admin ? "admin" : "other";
 }
 
@@ -365,7 +373,8 @@ export function ConnectedApp({
   const route: Route =
     routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
   const prior = new URLSearchParams(search).get("from");
-  const title = routeTitle(route);
+  // While the profile read is pending /admin shows the loading page, so it takes no console title.
+  const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
   useLayoutEffect(watchSessionEnd, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {

@@ -1,7 +1,7 @@
 // Audit E-SH-07 / E-SH-08: the Workspace "Admin" card and the /admin console are drawn for an
 // Admin profile only (SPEC-targets.md SH-052, SH-060). Loading and a failed profile read draw
 // neither, and the /admin page makes no request for caps, models or posture unless it is Admin.
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 
@@ -108,5 +108,57 @@ describe("/admin by URL (E-SH-08)", () => {
     render(<ConnectedApp path="/admin" mode="live" />);
     expect(await screen.findByRole("heading", { level: 1, name: "Admin console" })).toBeVisible();
     expect(requested).not.toContain("/auth/me");
+  });
+});
+
+describe("a profile revision change keeps the last verdict until the new read settles (T0.4 R3)", () => {
+  const restore = () => {
+    const event = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(event, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+  };
+
+  it("keeps a non-admin view without a loading flash while the re-read is pending", async () => {
+    serve("reader");
+    render(<ConnectedApp path="/workspace" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Workspace" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Workspace" })).toBeVisible();
+  });
+
+  it("keeps a non-admin's /admin not-found view without a loading flash (T0.5)", async () => {
+    serve("reader");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Page not found" });
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("status", { name: "Loading this page" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  });
+
+  it("draws no Admin content for a downgraded admin while the re-read is held", async () => {
+    serve("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Admin console" });
+    serve("loading");
+    restore();
+    expect(screen.queryByRole("heading", { name: "Admin console" })).toBeNull();
+    serve("reader");
+    restore();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
+  });
+
+  it("fails closed when the re-read fails", async () => {
+    serve("admin");
+    render(<ConnectedApp path="/admin" mode="live" signIn />);
+    await screen.findByRole("heading", { level: 1, name: "Admin console" });
+    serve("failed");
+    restore();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   });
 });

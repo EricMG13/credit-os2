@@ -2,7 +2,7 @@
 // page region, rail drawn, no load-error alert. Texts come from SPEC-targets.md (SH-067).
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sessionEndedStore } from "./api";
+import { sessionEndedStore, watchSessionEnd } from "./api";
 import { ConnectedApp } from "./ConnectedApp";
 
 const ENDED = { name: "Your session has ended" };
@@ -109,5 +109,35 @@ describe("what keeps its present handling", () => {
       expect(screen.getByRole("alert")).toBeVisible();
     });
     expect(screen.queryByRole("heading", ENDED)).toBeNull();
+  });
+});
+
+describe("the 401 watch (T0.4 R1, R2)", () => {
+  it("ignores a 401 from another origin", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("{}", { status: 401 }))),
+    );
+    watchSessionEnd();
+    await globalThis.fetch("https://thirdparty.example/api/x");
+    expect(sessionEndedStore.snapshot()).toBe(false);
+  });
+
+  it("keeps local once a concurrent 401 named it, even when a later 401 is not JSON", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          ++n === 1
+            ? Response.json({ mode: "local" }, { status: 401 })
+            : new Response("<html>", { status: 401 }),
+        ),
+      ),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    watchSessionEnd();
+    await Promise.all([globalThis.fetch("/connected/a"), globalThis.fetch("/connected/b")]);
+    expect(sessionEndedStore.local()).toBe(true);
   });
 });
