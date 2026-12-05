@@ -189,3 +189,80 @@ def test_a_very_long_digit_run_is_read_and_does_not_fail_other_calls(joined: str
     assert check_outgoing_query("outlook 4251", files) is None
     blocked = check_outgoing_query(f"{joined}{run}", files)
     assert blocked is not None and blocked[0] == "source_figure"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "cash..37481926",
+        "cash...37481926",
+        f"https://{HOST}/cash..37481926",
+        "1..37481926",
+        "..37481926",
+        "cash..1.37481926",
+        "cash..37481926.1",
+        "1.2.37481926",
+        "1.37481926.2",
+        "37481926.1.2",
+        "1.2.37,481,926",
+    ],
+)
+def test_adjacent_dots_and_numeric_dotted_chains_hide_no_figure(query: str) -> None:
+    blocked = check_outgoing_query(query, FILES)
+    assert blocked == ("source_figure", "matched source figure 37481926"), (query, blocked)
+
+
+@pytest.mark.parametrize(
+    ("declared", "query"),
+    [
+        ("Studio425", "studio425..37481926"),
+        ("Studio425", f"https://{HOST}/studio425..37481926"),
+        ("Studio425", "studio425.1.37481926"),
+        ("Studio425", "studio425.37481926.1"),
+        ("Studio425", "studio425..1.37481926"),
+        ("Studio425", "studio425..37481926.1"),
+        ("nbh-2024", "nbh-2024..37481926"),
+        ("ir.163.com", "ir.163.com..37481926"),
+        ("ir.163.com", "ir.163.com.1.37481926"),
+        ("ir.163.com", "ir.163.com.37481926.1"),
+    ],
+)
+def test_coded_name_adjacent_dots_and_dotted_chains_hide_no_figure(
+    declared: str, query: str
+) -> None:
+    allowed = ("Northbridge", declared)
+    blocked = check_outgoing_query(query, FILES, allowed_terms=allowed)
+    assert blocked == ("source_figure", "matched source figure 37481926"), (query, blocked)
+
+
+def test_dotted_chain_handling_preserves_decimals_groupings_and_declared_terms() -> None:
+    assert (
+        check_outgoing_query(
+            "Peer Co 1.375% notes", {"lender-pack.txt": "Revenue 375."}, allowed_terms=("Peer Co",)
+        )
+        is None
+    )
+    assert (
+        check_outgoing_query(
+            "section 926",
+            {"lender-pack.txt": "Cash EUR 37.481.926."},
+            allowed_terms=("Northbridge",),
+        )
+        is None
+    )
+    assert (
+        check_outgoing_query(
+            "https://ir.163.com/v1.2.3/news",
+            FILES,
+            allowed_terms=("ir.163.com", "Studio425"),
+        )
+        is None
+    )
+    assert check_outgoing_query("studio425.4.75", FILES, allowed_terms=("Studio425",)) == (
+        "source_figure",
+        "matched source figure 4.75",
+    )
+    assert check_outgoing_query("studio425..0.85", FILES, allowed_terms=("Studio425",)) == (
+        "source_figure",
+        "matched source figure 0.85",
+    )

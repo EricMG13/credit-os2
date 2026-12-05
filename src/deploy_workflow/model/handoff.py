@@ -1730,8 +1730,16 @@ _STANDALONE_NUMBER = re.compile(
 )
 _NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?!\.?\d)")
 # Letters never shield a figure ("cash425", "425x2"). Read with the letters removed, twice: a dot
-# after letters is either punctuation ("no.425") or a decimal point ("usd.85").
-_LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.?"))
+# after letters is either punctuation ("no.425") or a decimal point ("usd.85"). Adjacent dots
+# ("..") are never a decimal point.
+_LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.+"))
+_DOTS = re.compile(r"\.+")
+_MULTI_DOT = re.compile(r"\.{2,}")
+_DOTTED_CHAIN = re.compile(
+    r"(?<![0-9.])\.+(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.+(?:\d{1,3}(?:,\d{3})+|\d+))+(?!\d)"
+    r"|(?<![0-9.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.+(?:\d{1,3}(?:,\d{3})+|\d+)){2,}(?!\d)"
+)
+_DOT_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3}){2,6}")
 # Thousands written with one separator: dot, space (NFKC folds the no-break spaces to it) or
 # apostrophe. Looked for at every digit run, so a neighbouring column cannot hide a figure; at
 # most seven groups. Group 3 is a decimal tail after another separator.
@@ -1803,13 +1811,42 @@ def _grouped_numbers(text: str, cleared: set[str]) -> list[str]:
     return found
 
 
+def _dotted_chain_numbers(text: str) -> list[str]:
+    """Segments of multi-dot numeric chains (e.g. ``1.2.37481926`` or ``.1.37481926``) that are
+    not dot-separated thousands groupings."""
+    tokens: list[str] = []
+    for chain in _DOTTED_CHAIN.findall(text):
+        head = chain.split(",", 1)[0]
+        if _DOT_THOUSANDS.fullmatch(head):
+            continue
+        tokens.extend(seg for seg in _DOTS.split(chain) if seg)
+    return tokens
+
+
+def _letter_and_dot_figures(text: str) -> list[str]:
+    """Extract numbers and multi-dot chain segments after stripping letters and adjacent dots."""
+    found: list[str] = []
+    for letters in _LETTERS:
+        stripped = letters.sub(" ", text)
+        for candidate in dict.fromkeys((stripped, _MULTI_DOT.sub(" ", stripped))):
+            found.extend(_NUMBER.findall(candidate))
+            found.extend(_dotted_chain_numbers(candidate))
+    return found
+
+
 def _private_figures(text: str, declared: Sequence[str] = ()) -> set[str]:
     """Extract canonical private numeric tokens, excluding bare years and trivial counts: the
     standalone figures, those read with the letters removed, and thousands groupings read whole.
     The readings split a grouping differently, so none replaces another. ``declared`` names are
     left out of all but the first."""
-    unnamed = _without_coded_names(_normalise_leak_text(text), declared)
-    other = [tok for letters in _LETTERS for tok in _NUMBER.findall(letters.sub(" ", unnamed))]
+    normal = _normalise_leak_text(text)
+    unnamed = _without_coded_names(normal, declared)
+    readings = (
+        (unnamed, _without_coded_names(normal, declared, strip_dots=True))
+        if declared
+        else (unnamed,)
+    )
+    other = [tok for reading in readings for tok in _letter_and_dot_figures(reading)]
     grouped = _grouped_numbers(unnamed, _standalone_figures(" ".join(declared)))
     return _standalone_figures(text) | _canonical_figures([*other, *grouped])
 
@@ -1874,16 +1911,17 @@ def _filename_leak(
     return None
 
 
-def _without_coded_names(variant: str, declared: Sequence[str]) -> str:
+def _without_coded_names(variant: str, declared: Sequence[str], *, strip_dots: bool = False) -> str:
     """``variant`` without the declared names, and words in them, that mix letters and digits
-    ("studio425", "ir.163.com"), so a declared name is not read as a figure. A dot directly after
-    one goes with it, so the digits behind are read whole; they stay readable as a decimal too."""
+    ("studio425", "ir.163.com"), so a declared name is not read as a figure. When ``strip_dots``
+    is true, trailing dots after a declared name are removed so attached figures are read whole."""
+    suffix = r"\.*" if strip_dots else ""
     for term in declared:
         name = _normalise_leak_text(term)
         for word in (name, *_ALLOWED_TOKEN.findall(name)):
             if any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
-                pattern = rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])(?:\.(?=(\d+)))?"
-                variant = re.sub(pattern, lambda m: f"\n.{m[1]}\n" if m[1] else " ", variant)
+                pattern = rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9]){suffix}"
+                variant = re.sub(pattern, "\n", variant)
     return variant
 
 
