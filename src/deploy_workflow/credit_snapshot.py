@@ -350,6 +350,7 @@ class SnapshotCell:
     written: str | None = None
     number_format: str | None = None
     row_key: _RowKey | None = None
+    row_suffix: str = field(default="", compare=False, repr=False)
 
     @property
     def figure(self) -> Figure | None:
@@ -784,7 +785,13 @@ def _numbered(cells: list[SnapshotCell]) -> list[SnapshotCell]:
         taken.update((f"{label} ({count})", column) for column in used)
         numbers[(label, index)] = count
     return [
-        cell if index == 0 else replace(cell, row=f"{cell.row} ({numbers[(cell.row, index)]})")
+        cell
+        if index == 0
+        else replace(
+            cell,
+            row=f"{cell.row} ({numbers[(cell.row, index)]})",
+            row_suffix=f"{cell.row_suffix} ({numbers[(cell.row, index)]})",
+        )
         for cell, index in zip(cells, which, strict=True)
     ]
 

@@ -279,6 +279,9 @@ class _Put:
     text: str
     look: str
     item: snap.SnapshotCell | None = None
+    source: str | None = None
+    written: str | None = None
+    suffix: str = ""
 
 
 @dataclass(frozen=True)
@@ -669,7 +672,45 @@ def _with_row_unit(page: _Page, spec: _Put) -> _Put:
     """An EBITDA measures row name with its unit; every other row name as it is."""
     if spec.block != fx.MEASURES:
         return spec
-    return replace(spec, text=page.book.measure_captions.get(spec.row, spec.text))
+    text = page.book.measure_captions.get(spec.row, spec.text)
+    extra = text[len(spec.row) :] if text.startswith(spec.row) else ""
+    return replace(spec, text=text, suffix=f"{spec.suffix}{extra}")
+
+
+def _row_suffix(label: str, present: Sequence[snap.SnapshotCell]) -> str:
+    for cell in present:
+        if cell.row_suffix and label.endswith(cell.row_suffix):
+            return cell.row_suffix
+    if present:
+        first = present[0]
+        if label.startswith(first.row) and len(label) > len(first.row):
+            extra = label[len(first.row) :]
+            if first.row_suffix and first.row.endswith(first.row_suffix):
+                return f"{first.row_suffix}{extra}"
+            return extra
+    return ""
+
+
+def _row_provenance(
+    page: _Page, label: str, cells: Sequence[snap.SnapshotCell | None]
+) -> tuple[str | None, str | None, str]:
+    present = [cell for cell in cells if cell is not None]
+    handoffs = page.book.snapshot.handoff_names
+    source = next(
+        (cell.module for cell in present if cell.module in handoffs),
+        next((cell.module for cell in present if cell.module is not None), None),
+    )
+    suffix = _row_suffix(label, present)
+    base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
+    written = next(
+        (
+            cell.written
+            for cell in present
+            if cell.kind == snap.COPIED and cell.written is not None and cell.text == base
+        ),
+        None,
+    )
+    return source, written, suffix
 
 
 def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
@@ -688,7 +729,18 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 if block == fx.EQUITY
                 else fx.RULE_CAPTIONS.get((block, label), label)
             )
-            spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
+            source, written, suffix = _row_provenance(page, label, cells)
+            spec = _Put(
+                block,
+                label,
+                "Row label",
+                LABEL,
+                caption,
+                LABEL,
+                source=source,
+                written=written,
+                suffix=suffix,
+            )
             page.put(row, col, spans[0], _with_row_unit(page, spec))
             col, offset = col + spans[0], 1
         for i, span in zip(part.indexes, spans[offset:], strict=True):
@@ -734,7 +786,19 @@ def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> in
             cell = cells[i]
             col = frame.left + position
             page.put(
-                row, col, 1, _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "header")
+                row,
+                col,
+                1,
+                _Put(
+                    cell.block,
+                    cell.row,
+                    "Factor name",
+                    LABEL,
+                    cell.row,
+                    "header",
+                    source=cell.module,
+                    suffix=cell.row_suffix,
+                ),
             )
             page.put(row + 1, col, 1, _as_put(cell))
         page.height_for(row, 40)
@@ -1163,13 +1227,19 @@ def _model_source_financials(snapshot: snap.Snapshot) -> list[snap.SnapshotCell]
         if existing is None or existing.text == cell.text:
             unique.setdefault(identity, cell)
             continue
-        renamed = f"{cell.row} ({cell.text})"
-        unique[(renamed, cell.column)] = replace(cell, row=renamed)
+        suffix = f" ({cell.text})"
+        renamed = f"{cell.row}{suffix}"
+        unique[(renamed, cell.column)] = replace(
+            cell, row=renamed, row_suffix=f"{cell.row_suffix}{suffix}"
+        )
         # the row set apart keeps the unit and currency its own source row writes
         source = (cell.row, cell.section, cell.line)
         for own in cells:
             if own.column in fx.TAIL_COLUMNS and (own.row, own.section, own.line) == source:
-                unique.setdefault((renamed, own.column), replace(own, row=renamed))
+                unique.setdefault(
+                    (renamed, own.column),
+                    replace(own, row=renamed, row_suffix=f"{own.row_suffix}{suffix}"),
+                )
     return list(unique.values())
 
 
@@ -1983,7 +2053,7 @@ def _dated_debt_cells(
     names = _dated_debt_names(table, indexes, name_field)
     cells: list[snap.SnapshotCell] = []
     dates_seen: set[str] = set()
-    for row, name in zip(table.rows, names, strict=True):
+    for row, (name, suffix) in zip(table.rows, names, strict=True):
         if not name:
             continue
         period_id = _period_field(row, indexes, "periodid")
@@ -2001,17 +2071,20 @@ def _dated_debt_cells(
                     table.section,
                     row.line,
                     written=f"T4.14 did not map {period_id}",
+                    row_suffix=suffix,
                 )
             )
             continue
         if period.label not in dates_seen:
             cells.extend(_registered_dates(period, DEBT_FACILITIES))
             dates_seen.add(period.label)
-        cells.extend(_dated_debt_terms(table, row, name, period.label, columns))
+        cells.extend(_dated_debt_terms(table, row, (name, suffix), period.label, columns))
     return cells
 
 
-def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: str) -> list[str]:
+def _dated_debt_names(
+    table: snap._Table, indexes: dict[str, int], name_field: str
+) -> list[tuple[str, str]]:
     labels = snap._instrument_labels(table, indexes[name_field])
     ids = [_period_field(row, indexes, "facilityid") for row in table.rows]
     names: dict[str, str] = {}
@@ -2024,30 +2097,32 @@ def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: s
             names.setdefault(facility_id, label)
     counts = Counter(names.values())
     occupied = set(labels) | set(names.values())
-    resolved = {}
+    resolved: dict[str, tuple[str, str]] = {}
     for facility_id, name in names.items():
+        suffix = ""
         if counts[name] > 1:
             identity = facility_id if not snap.ILLEGAL.search(facility_id) else "facility"
-            candidate = f"{name} ({identity})"
-            suffix = 2
-            while candidate in occupied:
-                candidate = f"{name} ({identity}, {suffix})"
-                suffix += 1
-            name = candidate
-            occupied.add(name)
-        resolved[facility_id] = name
+            suffix = f" ({identity})"
+            extra = 2
+            while f"{name}{suffix}" in occupied:
+                suffix = f" ({identity}, {extra})"
+                extra += 1
+            occupied.add(f"{name}{suffix}")
+        resolved[facility_id] = (f"{name}{suffix}", suffix)
     return [
-        resolved.get(facility_id, label) for facility_id, label in zip(ids, labels, strict=True)
+        resolved.get(facility_id, (label, ""))
+        for facility_id, label in zip(ids, labels, strict=True)
     ]
 
 
 def _dated_debt_terms(
     table: snap._Table,
     row: snap._Row,
-    name: str,
+    facility: tuple[str, str],
     period: str,
     columns: _DatedDebtColumns,
 ) -> list[snap.SnapshotCell]:
+    name, suffix = facility
     cells = []
     source = table.module, table.section, row.line
     for header, index in columns.properties:
@@ -2057,11 +2132,20 @@ def _dated_debt_terms(
         if index == columns.amount:
             column = period
             cells.append(
-                snap.SnapshotCell(MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header)
+                snap.SnapshotCell(
+                    MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header, row_suffix=suffix
+                )
             )
         cells.append(
             snap.SnapshotCell(
-                MODEL, DEBT_FACILITIES, name, column, snap.COPIED, row.cells[index], *source
+                MODEL,
+                DEBT_FACILITIES,
+                name,
+                column,
+                snap.COPIED,
+                row.cells[index],
+                *source,
+                row_suffix=suffix,
             )
         )
     return cells
@@ -2758,14 +2842,15 @@ def _append_facility_reference_rates(
             rates = [rates]
         if not isinstance(rates, list) or len(rates) > 20:
             continue
-        label = f"{facility['name']} reference rate"
+        suffix = " reference rate"
+        label = f"{facility['name']}{suffix}"
         added = False
         for year, rate in zip(years, rates, strict=False):
             if isinstance(rate, str) and _is_fraction(rate):
-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
+                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
                 added = True
         if added:
-            _append_facility_unit(cells, label)
+            _append_facility_unit(cells, label, suffix)
 
 
 def _append_facility_year_rates(
@@ -2777,21 +2862,22 @@ def _append_facility_year_rates(
         years = facility.get(key)
         if not isinstance(years, list) or len(years) > 20:
             continue
-        label = f"{facility['name']} interest rate"
+        suffix = " interest rate"
+        label = f"{facility['name']}{suffix}"
         added = False
         for year in years:
             if not isinstance(year, dict) or not isinstance(year.get("year"), int):
                 continue
             rate = year.get("rate")
             if isinstance(rate, str):
-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
+                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
                 added = True
         if added:
-            _append_facility_unit(cells, label)
+            _append_facility_unit(cells, label, suffix)
 
 
 def _append_facility_rate(
-    cells: list[snap.SnapshotCell], label: str, period: str, rate: str
+    cells: list[snap.SnapshotCell], label: str, period: str, rate: str, row_suffix: str = ""
 ) -> None:
     cells.append(
         snap.SnapshotCell(
@@ -2804,11 +2890,12 @@ def _append_facility_rate(
             "Model output",
             "forecast_exact.json",
             number_format="0.00%",
+            row_suffix=row_suffix,
         )
     )
 
 
-def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
+def _append_facility_unit(cells: list[snap.SnapshotCell], label: str, row_suffix: str = "") -> None:
     cells.append(
         snap.SnapshotCell(
             MODEL,
@@ -2819,6 +2906,7 @@ def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
             "percent",
             "Model output",
             "forecast_exact.json",
+            row_suffix=row_suffix,
         )
     )
 
@@ -3012,6 +3100,12 @@ def _bands(
 # --- The book -------------------------------------------------------------------------------------
 
 
+def _base_row(cell: snap.SnapshotCell) -> str:
+    if cell.row_suffix and cell.row.endswith(cell.row_suffix):
+        return cell.row[: -len(cell.row_suffix)]
+    return cell.row
+
+
 def _drawn_names(snapshot: snap.Snapshot, blocks: Iterable[snap.Block]) -> dn.Names:
     """Each handoff numbers its own names, as its page does. A name no handoff's table writes (a
     deal term entered at run start, a forecast facility) is numbered over all of them and then the
@@ -3020,7 +3114,7 @@ def _drawn_names(snapshot: snap.Snapshot, blocks: Iterable[snap.Block]) -> dn.Na
         text
         for block in blocks
         for cell in block.cells
-        for text in (cell.row, cell.written or cell.text)
+        for text in (_base_row(cell), cell.row, cell.written or cell.text)
     ]
     handoffs = snapshot.handoff_names
     every = [text for texts in handoffs.values() for text in texts]
@@ -3047,7 +3141,9 @@ class _Book:
         if spec.column in AS_WRITTEN_COLUMNS or spec.block in snap._PROSE_BLOCKS:
             return text
         if item is None:
-            return self.names.label(text)
+            if spec.source == snap.RV_MODULE:
+                return text
+            return self.names.label(text, spec.source, spec.written, suffix=spec.suffix)
         if item.module == snap.RV_MODULE:
             return text
         return self.names.draw(text, item.module, item.written)

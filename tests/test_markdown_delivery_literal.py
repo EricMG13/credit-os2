@@ -276,3 +276,37 @@ def test_table_and_mapped_module_citations_keep_verbatim_quote_with_inline_comme
     assert fact2.text == "Assessment —  Stable credit."
     assert [c.quote for c in fact2.citations] == ["**Assessment —** <!-- note --> Stable credit."]
     assert citation_issues(fact2.citations, (source2,)) == ()
+
+
+def test_handoff_names_and_chart_strip_inline_html_comments() -> None:
+    from deploy_workflow.handoff_delivery import MarkdownRoute
+    from deploy_workflow.markdown_delivery import _handoff_names, _numeric_observations
+
+    raw = (
+        b"# CP-3\n\n## Request\nAsk.\n\n## Sources\nSrc.\n\n"
+        b"## Findings\n"
+        b"| Instrument | DM |\n|---|---|\n"
+        b"| Peer loan / BL1111111<!-- verified --> | 2 |\n"
+        b"| Peer loan / BL2222222 | 3 |\n\n"
+        b"## Calculations\nCalc.\n\n## Gaps\nNone.\n\n## Next module\nCP-2\n"
+    )
+    view = literal_module("CP-3", raw)[0]
+    table = next(t for t in view.tables if t.table_id.startswith("raw-"))
+    names = _handoff_names("CP-3", raw)
+    route = MarkdownRoute(
+        module_id="CP-3",
+        heading="Findings",
+        kind="chart",
+        block_id="b",
+        figure_id="S.1",
+        value_columns=("DM",),
+        row_labels=tuple(r.label for r in table.rows),
+        chart_unit="x",
+    )
+    updated, series, points, _ = _numeric_observations(view, table, route, names=names)
+    assert series == ("Peer loan", "Peer loan · 2")
+    assert [p.series for p in points] == ["Peer loan", "Peer loan · 2"]
+    assert [r.label for r in updated.tables[-1].rows] == [
+        "Peer loan · DM",
+        "Peer loan · 2 · DM",
+    ]

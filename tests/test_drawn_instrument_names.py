@@ -299,3 +299,154 @@ def test_a_strip_chart_keyed_by_instrument_draws_names_without_codes():
         "Peer loan · DM",
         "Peer loan · 2 · DM",
     ]
+
+
+def test_label_keeps_authored_parentheticals_and_resolves_source_and_written():
+    from deploy_workflow.drawn_names import Names
+
+    names = Names(
+        {
+            "CP-1": (
+                "Term Loan B / BL1111111 (EUR)",
+                "Term Loan B (EUR)",
+                "Alpha Tranche / BL1111111",
+                "Term Loan B (see p. 4) / BL1111111",
+                "Term Loan B (see p. 4) / BL3333333",
+            ),
+            "CP-3": ("Alpha Tranche / BL2222222", "Alpha Tranche / BL1111111"),
+        }
+    )
+    assert names.label("Term Loan B / BL1111111 (EUR)", "CP-1") == "Term Loan B / BL1111111 (EUR)"
+    assert names.label("Alpha Tranche / BL1111111", "CP-3") == "Alpha Tranche · 2"
+    assert (
+        names.label("Term Loan B / BL3333333", "CP-1", "Term Loan B (see p. 4) / BL3333333")
+        == "Term Loan B · 2"
+    )
+    assert names.label("Term Loan B / BL1111111 (2)", "CP-1", suffix=" (2)") == "Term Loan B (2)"
+    assert (
+        names.label("Term Loan B / BL1111111 (2025-12-31)", "CP-1", suffix=" (2025-12-31)")
+        == "Term Loan B (2025-12-31)"
+    )
+    assert names.label("Term Loan B / BL1111111 reference rate") == "Term Loan B reference rate"
+    assert (
+        names.label("Term Loan B / BL1111111 (EUR) interest rate")
+        == "Term Loan B / BL1111111 (EUR) interest rate"
+    )
+
+
+def test_workbook_keeps_authored_parenthetical_names_and_draws_synthesized_suffixes(tmp_path):
+    import hashlib
+    import json
+
+    base_cp1 = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    before_t418, _, after_t418 = base_cp1.partition("### T4.18 Debt instruments")
+    _, _, rest = after_t418.partition("### ")
+    cp1_text = (
+        f"{before_t418}"
+        "### T4.14 Period dictionary\n\n"
+        "| Period ID | Period Label | Period End |\n|---|---|---|\n"
+        "| P1 | FY2025 | 2025-12-31 |\n\n"
+        "### T4.18 Debt instruments\n\n"
+        "| Facility ID | Period ID | Instrument | Type | Asset type | Carrying Value | Principal | "
+        "Drawn | Commitment | Security | Ranking | Currency | Reporting Currency Amount | "
+        "FX Rate | Coupon or Margin | Rate Type | Reference Rate | Spread (bps) | Floor (bps) | "
+        "Maturity | Annual Amortisation | Source |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        "| f1 | P1 | Term Loan B / BL1111111 (EUR) | Term loan | loan | 500 | 500 | 500 | 0 | "
+        "First lien | Senior secured | EUR | 500 | 1.0 | EURIBOR+350 | floating | EURIBOR | "
+        "350 | 0 | 2031-03-31 | 0 | doc, p1 |\n"
+        "| f2 | P1 | Term Loan B (EUR) | Term loan | loan | 100 | 100 | 100 | 0 | "
+        "First lien | Senior secured | EUR | 100 | 1.0 | EURIBOR+400 | floating | EURIBOR | "
+        "400 | 0 | 2033-06-30 | 0 | doc, p2 |\n"
+        "| f3 | P1 | Term Loan B / BL1111111 | Term loan | loan | 300 | 300 | 300 | 0 | "
+        "First lien | Senior secured | USD | 300 | 1.0 | SOFR+300 | floating | SOFR | 300 | 0 | "
+        "2031-06-30 | 0 | doc, p3 |\n"
+        "| f4 | P1 | Term Loan B / BL1111111 | Term loan | loan | 200 | 200 | 200 | 0 | "
+        "First lien | Senior secured | USD | 200 | 1.0 | SOFR+325 | floating | SOFR | 325 | 0 | "
+        "2032-06-30 | 0 | doc, p4 |\n"
+        "| f5 | P1 | Alpha Tranche / BL1111111 | Term loan | loan | 150 | 150 | 150 | 0 | "
+        "First lien | Senior secured | USD | 150 | 1.0 | SOFR+350 | floating | SOFR | 350 | 0 | "
+        "2034-06-30 | 0 | doc, p5 |\n\n"
+        f"### {rest}"
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
+    made = cs.build_case(tmp_path / "run", case)
+    snapshot = snap.gather(snap.load_run(made.folder, made.stores.both()))
+    consumed = {
+        f"{module}.md": snapshot.handoff_sha256[module]
+        for module in ("CP-1", "CP-2G")
+        if module in snapshot.handoff_sha256
+    }
+    forecast = {
+        "schema_version": "cpos-forecast-exact/1",
+        "consumed": consumed,
+        "reference_drivers": {},
+        "outputs": {
+            "REFERENCE": {"years": [{"year": 2026, "revenue": {"amount": "1300", "reason": None}}]}
+        },
+        "facilities": [
+            {
+                "name": "Term Loan B / BL1111111",
+                "reference_rate": ["0.03"],
+            },
+            {
+                "name": "Term Loan B / BL1111111 (EUR)",
+                "years": [{"year": 2026, "rate": "0.05"}],
+            },
+        ],
+    }
+    forecast_bytes = json.dumps(forecast).encode()
+    calculation_bytes = json.dumps(
+        {
+            "schema_version": "cpos-model/1",
+            "forecast_exact_file": "forecast_exact.json",
+            "forecast_exact_sha256": hashlib.sha256(forecast_bytes).hexdigest(),
+        }
+    ).encode()
+    peer_block = snap.Block(
+        "Model",
+        "Peer comparison",
+        (
+            snap.SnapshotCell(
+                "Model",
+                "Peer comparison",
+                "Alpha Tranche / BL1111111",
+                "Spread",
+                snap.COPIED,
+                "250",
+                "CP-3",
+                "Peers",
+                10,
+            ),
+        ),
+    )
+    snapshot = replace(
+        snapshot,
+        blocks=(*snapshot.blocks, peer_block),
+        model_files={"calculation.json": calculation_bytes, "forecast_exact.json": forecast_bytes},
+        source_sha256={
+            **snapshot.source_sha256,
+            "model:calculation.json": cs.sha256(calculation_bytes),
+            "model:forecast_exact.json": cs.sha256(forecast_bytes),
+        },
+        handoff_names={
+            **snapshot.handoff_names,
+            "CP-3": ("Alpha Tranche / BL2222222", "Alpha Tranche / BL1111111"),
+        },
+    )
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    snap_texts = strings(book["Snapshot"])
+    model_texts = strings(book["Model"])
+    assert "Term Loan B" in snap_texts
+    assert "Term Loan B (2)" in snap_texts
+    assert "Term Loan B / BL1111111 (EUR)" in snap_texts
+    assert "Term Loan B (EUR)" in snap_texts
+    assert "Term Loan B / BL1111111 (EUR)" in model_texts
+    assert "Term Loan B (EUR)" in model_texts
+    assert "Term Loan B (f3)" in model_texts
+    assert "Term Loan B (f4)" in model_texts
+    assert "Alpha Tranche · 2" in model_texts
+    assert "Term Loan B reference rate" in model_texts
+    assert "Term Loan B / BL1111111 (EUR) interest rate" in model_texts

@@ -469,7 +469,7 @@ def _handoff_names(module_id: str, raw: bytes | None) -> Names:
     """The names a module's handoff writes in its tables; none for a module without one."""
     if raw is None:
         return Names({})
-    lines = hide_comments(physical_lines(raw.decode()), module_id, strip_inline=False)
+    lines = hide_comments(physical_lines(raw.decode()), module_id)
     return Names({module_id: table_texts(hide_fenced(lines))})
 
 

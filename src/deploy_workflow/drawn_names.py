@@ -32,8 +32,8 @@ _CLOSING = (
 )
 # A code standing in a name: what is left of such a name is no name without it.
 _HOLDS_CODE = re.compile(r"\b(?:BL[0-9]{4,}|I[0-9]{4,}US)\b", re.ASCII)
-# A row label made from a name: the name, then a repeat number, an id or a rate's caption.
-_LABEL = re.compile(r"(.*?)((?: \([^()]*\)| reference rate| interest rate)*)", re.DOTALL)
+# A forecast facility rate row label: the facility's name, then its rate caption.
+_RATE_LABEL = re.compile(r"(.*?)( (?:reference|interest) rate)", re.DOTALL)
 
 
 def _closing(text: str) -> tuple[str, str, str] | None:
@@ -103,9 +103,20 @@ class Names:
         place = next((places[key] for places in ordered if key in places), "")
         return f"{found[0]}{place}{found[2]}"
 
-    def label(self, label: str) -> str:
-        """A row label as drawn: the name in it drawn, what follows the name kept."""
-        found = _LABEL.fullmatch(label)
-        if found is None:
-            return label
-        return self.draw(found[1]) + found[2]
+    def label(
+        self,
+        label: str,
+        source: str | None = None,
+        written: str | None = None,
+        *,
+        suffix: str = "",
+    ) -> str:
+        """A row label as drawn: the name in it drawn in `source`, any synthesized `suffix`
+        (or a facility rate caption) kept. Arbitrary parentheticals in the name itself stay."""
+        if suffix and label.endswith(suffix):
+            base = label[: -len(suffix)]
+            return self.draw(base, source, written) + suffix
+        found = _RATE_LABEL.fullmatch(label)
+        if found is not None:
+            return self.draw(found[1], source, written) + found[2]
+        return self.draw(label, source, written)
