@@ -8,10 +8,11 @@ smallest absolute difference of net leverage, then name. Fewer than three says s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 
 from react_frontend import coverage_typed
+from react_frontend.screens import _number as written_figure
 
 COUNT = 3
 NET_LEVERAGE = coverage_typed.field_id("CP-1", "net leverage")
@@ -69,30 +70,22 @@ def named_peers(sections: Sequence[Mapping[str, Any]]) -> list[str]:
     return []
 
 
-def _leverage(text: str) -> Decimal | None:
-    try:
-        value = Decimal(text.replace(",", ""))
-    except InvalidOperation:
-        return None
-    return value if value.is_finite() else None
-
-
 def _stated(facts: Sequence[Mapping[str, Any]]) -> dict[tuple[str, str], tuple[Decimal, str]]:
-    """(group, issuer) -> the one stated net leverage as a number and as written; two different
-    figures, or none, is no figure (the rule of `react_frontend.screens`)."""
-    written: dict[tuple[str, str], set[str]] = {}
+    """(group, issuer) -> the one stated net leverage as a number and as written. Text that is no
+    number is left out first; two different figures, or none, is no figure (the rule and the number
+    reader of `react_frontend.screens`)."""
+    written: dict[tuple[str, str], dict[str, Decimal]] = {}
     for fact in facts:
         if fact.get("field") != NET_LEVERAGE or fact.get("gap") or fact.get("row") is not None:
             continue
-        if group := fact.get("group"):
-            written.setdefault((group, fact["issuer"]), set()).add(str(fact.get("text", "")))
-    found: dict[tuple[str, str], tuple[Decimal, str]] = {}
-    for key, texts in written.items():
-        figures = {_leverage(text) for text in texts}
-        value = figures.pop() if len(figures) == 1 else None
-        if value is not None:
-            found[key] = (value, min(texts))
-    return found
+        group, value = fact.get("group"), written_figure(fact.get("text"))
+        if group and value is not None:
+            written.setdefault((group, fact["issuer"]), {})[fact["text"]] = value
+    return {
+        key: (next(iter(texts.values())), min(texts))
+        for key, texts in written.items()
+        if len(set(texts.values())) == 1
+    }
 
 
 def _fill(
