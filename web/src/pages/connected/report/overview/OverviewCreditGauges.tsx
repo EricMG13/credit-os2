@@ -4,7 +4,7 @@ import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { LocalTrace } from "@/pages/library/parts/TraceDrawer";
 import { localTrace, type TraceNotes } from "@/pages/library/parts/TraceParts";
 import { basisTag } from "@/utils/basisTag";
-import { temperatureMark } from "@/utils/creditColour";
+import { deskBands, temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { periodLabel } from "@/utils/periodLabel";
 import { evidencePath, type OutputEntry } from "../../publishedReport";
 import { PublishedSource } from "../PublishedTrace";
@@ -71,7 +71,8 @@ function CovenantTest({
   run,
   view,
   values,
-}: Pick<RowProps, "run" | "view"> & { values: Gauges["values"] }) {
+  bands,
+}: Pick<RowProps, "run" | "view"> & { values: Gauges["values"]; bands: CreditBands }) {
   const { entry, line, test, drawable, gap, headroom, qualifiers } = overviewCovenant(view);
   // §1.9.6: with no covenant table, or no drawable test in it, there is nothing to draw; its gap is on the module's source icon.
   if (line === undefined || !drawable) return null;
@@ -81,7 +82,7 @@ function CovenantTest({
   const base = Math.min(0, limit ?? 0, current ?? 0);
   const extent = Math.max(limit ?? 0, current ?? 0, 1) - base;
   const at = (value: number) => 3 + ((value - base) / (extent * 1.15)) * 94;
-  const mark = temperatureMark("covenantHeadroom", headroom);
+  const mark = temperatureMark("covenantHeadroom", headroom, bands);
   return (
     <div
       data-covenant
@@ -163,7 +164,8 @@ function CovenantTest({
   );
 }
 
-export function OverviewCreditGauges({ run, view }: RowProps) {
+export function OverviewCreditGauges({ snapshot, run, view }: RowProps) {
+  const bands = deskBands(snapshot.creditBands);
   const { readings, values, changes, pf } = overviewGauges(view);
   const { gross, net, cover, cash, undrawn } = readings;
   const source = (label: string, reading: Reading, notes = remarks(reading)) => (
@@ -186,7 +188,7 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
           period={period(gross)}
           basis={basis(gross)}
           delta={badge(changes.gross)}
-          temperature={temperatureMark("grossLeverage", gross.latest?.figure)}
+          temperature={temperatureMark("grossLeverage", gross.latest?.figure, bands)}
           source={source("Gross leverage", gross)}
         />
         <MetricTile
@@ -210,10 +212,10 @@ export function OverviewCreditGauges({ run, view }: RowProps) {
           period={period(cover)}
           basis={basis(cover)}
           delta={badge(changes.cover)}
-          temperature={temperatureMark("interestCover", cover.latest?.figure)}
+          temperature={temperatureMark("interestCover", cover.latest?.figure, bands)}
           source={source("Interest cover", cover)}
         />
-        <CovenantTest run={run} view={view} values={values} />
+        <CovenantTest run={run} view={view} values={values} bands={bands} />
         <MetricTile
           label="Liquidity"
           value={values.cash}

@@ -895,6 +895,8 @@ def reading(layout: Layout, sid: str) -> dict[str, Any]:
         return {"documents": [], "ignored": [], "error": _without_path(str(refusal), root)}
     return {
         "documents": list(got.documents),
+        # The sources (as in ``documents``) from which the launcher's extraction read no text.
+        "unread": list(got.unread),
         "ignored": list(got.ignored),
         "error": "",
         "sector_rv": _rv_readiness(got.sector_rv),
@@ -2098,6 +2100,7 @@ def _collect_accepted_prefix(
             1,
             (),
             accepted=MappingProxyType(dict(accepted_bytes)),
+            prior_issues=(),  # `_read_accepted_fp` returns only a response with no issues
         )
         if cpos._checked_handoff(task, resp_bytes, check_fn):
             break

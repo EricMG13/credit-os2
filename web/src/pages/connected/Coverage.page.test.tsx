@@ -513,10 +513,10 @@ it("sums cash and undrawn facilities as computed liquidity; a missing figure or 
   // G-24: Liquidity leaves the defaults and stays in the chooser; the test adds it and finds it by heading.
   await rowOf("Issuer A");
   fireEvent.click(screen.getByText("Columns"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Liquidity (cash + undrawn)" }));
   const at = screen
     .getAllByRole("columnheader")
-    .indexOf(screen.getByRole("columnheader", { name: "Liquidity" }));
+    .indexOf(screen.getByRole("columnheader", { name: "Liquidity (cash + undrawn)" }));
   const liquidity = async (name: string) => cellsOf(await rowOf(name))[at];
   expect((await liquidity("Issuer A"))?.textContent).toContain("$750m");
   expect((await liquidity("Issuer A"))?.textContent).toContain("computed");
