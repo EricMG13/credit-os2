@@ -874,10 +874,17 @@ _DEBT_MONEY = {
     *("carryingvalue", "principal", "drawn", "drawnamount", "outstanding", "commitment"),
     *("reportingcurrencyamount", "annualamortisation", "annualamortization"),
 }
-_NOT_MONEY = re.compile(r"\s*[(+-]?[\d.,]+\)?\s*(?:%|bps?\b|per ?cent)", re.IGNORECASE)
+_NOT_MONEY = re.compile(
+    r"\s*[(+-]?[\d.,]+\)?\s*(?:%|bps?\b|basis\s+points?\b|pct\b|per ?cent\b)",
+    re.IGNORECASE,
+)
 
 
-def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
+def _debt_captions(
+    snapshot: snap.Snapshot,
+    found_blocks: Mapping[tuple[str, str], snap.Block],
+    axis: _ModelAxis,
+) -> dict[tuple[str, str], str]:
     """The debt money headings that carry a written unit, `<column> (<unit>)`, by (block, column).
     Capital structure takes it only from the handoff the run pinned."""
     raw = snapshot.model_handoffs.get("CP-1")
@@ -890,18 +897,14 @@ def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
     declared = fx.debt_heading_unit(doc)
     units: dict[tuple[str, str], str] = {}
     if declared is not None and doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
-        cells = [
-            c
-            for b in snapshot.blocks
-            if (b.sheet, b.name) == (SNAPSHOT, fx.CAPITAL)
-            for c in b.cells
-        ]
+        capital = found_blocks.get((SNAPSHOT, fx.CAPITAL))
+        cells = capital.cells if capital is not None else ()
         # Capital structure holds one balance date: its columns are never headed by period.
         found = _debt_column_units(cells, replace(rows, periods=None), declared)
         units = {(fx.CAPITAL, c): found[c] for c in ("Principal", "Drawn") if c in found}
-    block = _model_handoff_blocks(snapshot).get((MODEL, DEBT_FACILITIES))
+    block = found_blocks.get((MODEL, DEBT_FACILITIES))
     if block is not None:
-        found = _debt_column_units(block.cells, rows, declared)
+        found = _debt_column_units(block.cells, rows, declared, axis)
         units.update({(DEBT_FACILITIES, column): unit for column, unit in found.items()})
     return {key: f"{key[1]} ({unit})" for key, unit in units.items()}
 
@@ -910,8 +913,9 @@ def _debt_captions(snapshot: snap.Snapshot) -> dict[tuple[str, str], str]:
 class _DebtRows:
     """What T4.18 and its handoff write about the currency and unit of each debt row."""
 
+    section: str  # T4.18 section name, distinguishing its cells from T4.14 date cells
     currency: dict[int | None, str]  # the `Currency` cell by T4.18 line
-    periods: dict[tuple[int | None, str], str | None] | None  # T4.14 unit by (line, period label)
+    periods: dict[int | None, tuple[str, str | None]] | None  # (label, T4.14 unit) by T4.18 line
     reporting: str  # the statements' currency code, empty when CP-1 states no single one
     noted: bool  # T4.18 carries prose of its own
 
@@ -923,15 +927,16 @@ def _debt_rows(doc: snap._Doc) -> _DebtRows | None:
     except (snap._Absent, ValueError):
         return None
     indexes = {_clean_label(header): index for index, header in enumerate(table.headers)}
-    periods: dict[tuple[int | None, str], str | None] | None = None
+    periods: dict[int | None, tuple[str, str | None]] | None = None
     if "periodid" in indexes:
         registered = _period_register(doc)
         periods = {
-            (row.line, period.label): period.unit
+            row.line: (period.label, period.unit)
             for row in table.rows
             if (period := registered.get(_period_field(row, indexes, "periodid"))) is not None
         }
     return _DebtRows(
+        table.section,
         {row.line: _period_field(row, indexes, "currency") for row in table.rows},
         periods,
         cp1_currency("\n".join(doc.lines)),
@@ -939,23 +944,41 @@ def _debt_rows(doc: snap._Doc) -> _DebtRows | None:
     )
 
 
+def _debt_cell_money(
+    cell: snap.SnapshotCell, rows: _DebtRows, declared: str | None
+) -> tuple[bool, str, str | None]:
+    """Whether `cell` is a debt money figure, its cleaned column term, and its candidate unit."""
+    if rows.periods is None:
+        term = _clean_label(cell.column)
+        return term in _DEBT_MONEY, term, declared
+    entry = rows.periods.get(cell.line) if cell.section == rows.section else None
+    if entry is None:
+        return False, "", None
+    label, registered = entry
+    if cell.column == label:
+        term, money = "", True
+    elif cell.column.startswith(f"{label} / "):
+        term = _clean_label(cell.column[len(label) + 3 :])
+        money = term in _DEBT_MONEY
+    else:
+        return False, "", None
+    return money, term, _period_debt_unit(declared, registered, rows.noted)
+
+
 def _debt_column_units(
-    cells: Sequence[snap.SnapshotCell], rows: _DebtRows, declared: str | None
+    cells: Sequence[snap.SnapshotCell],
+    rows: _DebtRows,
+    declared: str | None,
+    axis: _ModelAxis | None = None,
 ) -> dict[str, str]:
     """The unit of each debt money column among `cells`: a column gets one only when every figure
-    in it is written in that unit. A dated table's columns take each row's own period."""
+    in it is written in that unit. A dated table's columns take each row's own period, and Model
+    columns are checked after `_dated_model_aliases` maps them to their rendered heading."""
     found: dict[str, set[str | None]] = {}
     for cell in cells:
         if cell.kind != snap.COPIED:
             continue
-        if rows.periods is None:
-            term = _clean_label(cell.column)
-            money, unit = term in _DEBT_MONEY, declared
-        else:
-            period, _, rest = cell.column.partition(" / ")
-            term, key = _clean_label(rest), (cell.line, period)
-            money = key in rows.periods and (not term or term in _DEBT_MONEY)
-            unit = _period_debt_unit(declared, rows.periods.get(key), rows.noted)
+        money, term, unit = _debt_cell_money(cell, rows, declared)
         if not money:
             continue
         if unit is not None and (
@@ -963,7 +986,8 @@ def _debt_column_units(
             or not _in_row_currency(unit, rows, cell.line, term, declared is not None)
         ):
             unit = None
-        found.setdefault(cell.column, set()).add(unit)
+        display = axis.label(cell.column) if axis is not None else cell.column
+        found.setdefault(display, set()).add(unit)
     return {
         column: unit
         for column, units in found.items()
@@ -980,31 +1004,56 @@ def _period_debt_unit(declared: str | None, registered: str | None, noted: bool)
     return None if noted or period is None else registered
 
 
+_GAP_CURRENCY_PREFIXES = (
+    "not supplied",
+    "not stated",
+    "not in handoff",
+    "not applicable",
+    "not provided",
+    "not available",
+    "not disclosed",
+    "unavailable",
+    "unknown",
+    "unclear",
+    "unconfirmed",
+    "[insufficient",
+    "insufficient",
+)
+_CURRENCY_PROSE_DENIAL = re.compile(
+    r"\b(?:not|non|no|neither|nor|cannot|can't|except|excluding|excl|other\s+than|"
+    r"unknown|unclear|unconfirmed|unspecified|multiple|various|mixed)\b",
+    re.IGNORECASE,
+)
+
+
 def _in_row_currency(
     unit: str, rows: _DebtRows, line: int | None, term: str, declared: bool
 ) -> bool:
     """Whether the figure of T4.18 row `line` in column `term` is in `unit`'s currency. The
     reporting-currency amount is in the statements' currency; any other amount is in its row's own,
-    which a declaration (`declared`) covers when the row names none, and a period unit does not."""
+    which a declaration (`declared`) covers when the row leaves Currency blank, and a period unit
+    does not."""
     parts = snap._money_unit_parts(unit)
     if parts is None:
         return False
     if term == "reportingcurrencyamount":
         return rows.reporting == parts[0]
-    cell = rows.currency.get(line, "")
-    own = {code for word in re.split(r"[\s,;/&+|()-]+", cell) if (code := currency_of(word))}
-    return own == {parts[0]} or (declared and not own)
+    cell = rows.currency.get(line, "").strip()
+    if not cell:
+        return declared
+    folded = re.sub(r"\s+", " ", cell.casefold())
+    if (
+        folded.startswith(_GAP_CURRENCY_PREFIXES)
+        or "?" in cell
+        or _CURRENCY_PROSE_DENIAL.search(cell)
+    ):
+        return False
+    return currency_of(cell) == parts[0]
 
 
 def _debt_caption(page: _Page, block: str, column: str) -> str:
-    """The heading for `column`: a debt money column with its unit, also where the Model axis
-    draws the column under its dated label."""
-    aliases = page.model_axis.aliases if page.model_axis is not None else {}
-    for name in (column, *(short for short, full in aliases.items() if full == column)):
-        caption = page.book.debt_captions.get((block, name))
-        if caption is not None:
-            return caption.replace(name, column, 1)
-    return column
+    """The heading for `column`: a debt money column with its unit."""
+    return page.book.debt_captions.get((block, column), column)
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
@@ -3195,7 +3244,7 @@ class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
         self.measure_captions = _measure_captions(snapshot)
-        self.debt_captions = _debt_captions(snapshot)
+        self.debt_captions: dict[tuple[str, str], str] = {}
         self.sources: list[tuple[str, str, _Put]] = []
         self.bases: list[snap.SnapshotCell] = []
         self.writtens: list[snap.SnapshotCell] = []
@@ -3217,6 +3266,7 @@ class _Book:
         self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
         self._link_financials_to_model()
         axis = _model_periods(self.plan.found)
+        self.debt_captions = _debt_captions(self.snapshot, self.plan.found, axis)
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()

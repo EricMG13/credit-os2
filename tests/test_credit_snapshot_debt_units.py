@@ -385,3 +385,133 @@ def test_model_outputs_in_different_units_never_share_a_model_row(tmp_path):
         ("Opening debt (USD millions)", "FY2024", "5"),
         ("Opening debt (USD millions)", "Unit", "USD millions"),
     }
+
+
+def test_disambiguated_dated_debt_period_labels_keep_their_written_units():
+    raw = """# Northbridge Holdings plc
+## Findings
+### T4.14 Model Period Register
+
+| period_id | fiscal_year | period_type | start_date | end_date | currency | unit |
+| --- | --- | --- | --- | --- | --- | --- |
+| fy24_full | 2024 | FY | 2024-01-01 | 2024-12-31 | USD | millions |
+| fy24_stub | 2024 | FY | 2024-01-01 | 2024-06-30 | USD | millions |
+
+### T4.18 Debt Facility Register
+
+| facility_id | facility_name | period_id | principal | commitment | currency | margin_or_coupon |
+| --- | --- | --- | --- | --- | --- | --- |
+| fac_a | Revolver | fy24_full | 120 | 150 | USD | 200 bps |
+| fac_a | Revolver | fy24_stub | 100 | 150 | USD | 200 bps |
+"""
+    book, rows = direct(raw.encode())
+    columns = (
+        "FY2024 / 2024-01-01 to 2024-12-31",
+        "FY2024 / 2024-01-01 to 2024-12-31 / commitment",
+        "FY2024 / 2024-01-01 to 2024-06-30",
+        "FY2024 / 2024-01-01 to 2024-06-30 / commitment",
+        "FY2024 / 2024-01-01 to 2024-12-31 / currency",
+    )
+    assert headings(book, rows, MODEL_DEBT, columns) == {
+        "FY2024 / 2024-01-01 to 2024-12-31": "FY2024 / 2024-01-01 to 2024-12-31 (USD millions)",
+        "FY2024 / 2024-01-01 to 2024-12-31 / commitment": (
+            "FY2024 / 2024-01-01 to 2024-12-31 / commitment (USD millions)"
+        ),
+        "FY2024 / 2024-01-01 to 2024-06-30": "FY2024 / 2024-01-01 to 2024-06-30 (USD millions)",
+        "FY2024 / 2024-01-01 to 2024-06-30 / commitment": (
+            "FY2024 / 2024-01-01 to 2024-06-30 / commitment (USD millions)"
+        ),
+        "FY2024 / 2024-01-01 to 2024-12-31 / currency": (
+            "FY2024 / 2024-01-01 to 2024-12-31 / currency"
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("second_currency", "second_unit", "second_row_currency", "expected"),
+    [
+        ("EUR", "millions", "EUR", "FY2024 / 2024-09-30"),
+        ("USD", "thousands", "USD", "FY2024 / 2024-09-30 (USD thousands)"),
+        ("USD", "thousands", "", "FY2024 / 2024-09-30"),
+    ],
+)
+def test_aliased_dated_debt_column_only_keeps_unit_when_merged_rows_agree(
+    second_currency, second_unit, second_row_currency, expected
+):
+    raw = f"""# Northbridge Holdings plc
+## Findings
+### T4.14 Model Period Register
+
+| period_id | fiscal_year | period_type | start_date | end_date | currency | unit |
+| --- | --- | --- | --- | --- | --- | --- |
+| p_short | 2024 | FY |  |  | USD | thousands |
+| FY2024 / 2024-09-30 |  |  |  |  | {second_currency} | {second_unit} |
+
+### T4.18 Debt Facility Register
+
+| facility_id | facility_name | period_id | principal | currency |
+| --- | --- | --- | --- | --- |
+| fac_a | Term Loan A | p_short | 1200 | USD |
+| fac_b | Notes | FY2024 / 2024-09-30 | 50 | {second_row_currency} |
+"""
+    book, rows = direct(raw.encode())
+    assert headings(book, rows, MODEL_DEBT, ("FY2024 / 2024-09-30",)) == {
+        "FY2024 / 2024-09-30": expected
+    }
+
+
+@pytest.mark.parametrize(
+    "bad_currency",
+    [
+        "Not supplied: currency not stated",
+        "Multiple",
+        "$",
+        "Not supplied: not GBP",
+        "Not stated: GBP",
+        "Not GBP",
+        "GBP?",
+    ],
+)
+def test_non_blank_gap_ambiguous_or_negated_currency_withholds_heading_unit(tmp_path, bad_currency):
+    def edit(text):
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
+        row = "| First lien | Senior secured | GBP |"
+        assert row in text
+        return text.replace(row, f"| First lien | Senior secured | {bad_currency} |", 1)
+
+    book, rows = full_case(tmp_path, edit)
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
+        "Principal": "Principal",
+        "Drawn": "Drawn",
+    }
+    assert headings(book, rows, MODEL_DEBT, ("Principal", "Drawn")) == {
+        "Principal": "Principal",
+        "Drawn": "Drawn",
+    }
+
+
+def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
+    def edit(text):
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
+        row = "| First lien | Senior secured | GBP |"
+        assert row in text
+        return text.replace(row, "| First lien | Senior secured |  |", 1)
+
+    book, rows = full_case(tmp_path, edit)
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == {
+        "Principal": "Principal (GBP thousands)"
+    }
+
+
+@pytest.mark.parametrize("rate_text", ["100 basis points", "1.0 pct", "1 basis point", "2.5 PCT"])
+def test_money_column_with_basis_points_or_pct_text_is_not_headed_with_money(tmp_path, rate_text):
+    def edit(text):
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
+        assert "| 2031-03-31 | 6.0 |" in text
+        return text.replace("| 2031-03-31 | 6.0 |", f"| 2031-03-31 | {rate_text} |")
+
+    book, rows = full_case(tmp_path, edit)
+    assert headings(book, rows, MODEL_DEBT, ("Annual Amortisation", "Commitment")) == {
+        "Annual Amortisation": "Annual Amortisation",
+        "Commitment": "Commitment (GBP thousands)",
+    }
