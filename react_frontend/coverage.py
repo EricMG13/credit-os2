@@ -408,7 +408,7 @@ def _run_cells(
 _ASSESSMENT_PATHWAYS = ("credit_snapshot", "deep_credit_assessment", "lite_credit_assessment")
 _NOT_A_LEAD = ("CP-3", "CP-6", "CP-8")
 _SHA256 = re.compile(r"[a-f0-9]{64}")
-DELIVERED, PARTIAL, TEST_PREVIEW = "Delivered", "Partial", "Test preview"
+DELIVERED, PARTIAL, UNVERIFIED, TEST_PREVIEW = "Delivered", "Partial", "Unverified", "Test preview"
 
 
 def _published_lead(
@@ -433,12 +433,15 @@ def _published_lead(
 
 def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, preview: bool) -> str:
     """The Library's run state word for a published run (R17-18; `libraryRows/group.ts`
-    `runStateOf`): Test preview in a preview; Partial where the run's scope is partial or it is a
-    verified report that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
+    `runStateOf`, D194): Test preview in a preview; Unverified where the publication is not verified
+    or its scope is unverified; Partial where the run's scope is partial or it is a verified report
+    that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
     if preview:
         return TEST_PREVIEW
     verified = record.get("publicationVerified") is True
     scope = (record.get("assessmentScope") or "unverified") if verified else "unverified"
+    if scope == "unverified":
+        return UNVERIFIED
     lead = _published_lead(workspace, record, key)
     standard = scope == "standard" and lead is not None
     pathway = record.get("pathway")

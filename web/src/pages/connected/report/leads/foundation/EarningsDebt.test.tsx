@@ -83,7 +83,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
   it("titles the tile plainly and names the unit and periods in the kicker", () => {
     const tile = draw();
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Earnings and debt");
-    expect(tile.textContent).toContain("Earnings against debt and leverage · $m, FY2023 → FY2024");
+    expect(tile.textContent).toContain("Earnings against debt and leverage · $m, FY23 → FY24");
   });
 
   it("draws each measure as a ring and a dot on one scale from zero, positions proportional", () => {
@@ -114,9 +114,9 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(current("EBITDA (Reported)")).toContain("fill-category-3");
     expect(current("Adjusted EBITDA")).toContain("fill-category-3");
     expect(current("Gross debt")).toContain("fill-category-4");
-    expect(tile.textContent).toContain("FY2023");
-    expect(tile.textContent).toContain("FY2024 earnings");
-    expect(tile.textContent).toContain("FY2024 gross debt");
+    expect(tile.textContent).toContain("FY23");
+    expect(tile.textContent).toContain("FY24 earnings");
+    expect(tile.textContent).toContain("FY24 gross debt");
   });
 
   // G-7: a change is the kit badge (percent for money, from changeText), the tone on the badge not in words.
@@ -145,7 +145,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(slope.textContent).toContain("6.53x");
     // The two-period reading, exactly: the pair is not named, only the figures and the change.
     expect(slope.getAttribute("aria-label")).toBe(
-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, rose 0.26x year on year, worse.",
+      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, rose 0.26x year on year, worse.",
     );
     expect(slope.querySelector(".stroke-worse-mark")).toBeNull();
     expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY");
@@ -173,7 +173,7 @@ describe("Earnings and debt: the accepted handoff, FY2023 and FY2024", () => {
       .getAllByRole("row")
       .map((row) => [...row.querySelectorAll("th, td")].map((cell) => cell.textContent));
     expect(rows).toEqual([
-      ["Measure", "FY2023", "FY2024", "Change, FY2023 → FY2024"],
+      ["Measure", "FY23", "FY24", "Change, FY23 → FY24"],
       // G-7: the change column is the badge's text; the tone words are the badge's.
       ["Revenue", "6,585", "7,940", "+20.6%"],
       ["EBITDA (Reported)", "3,148", "3,813", "+21.1%"],
@@ -200,7 +200,7 @@ describe("the analysis check keeps its reach (G-7)", () => {
 describe("Earnings and debt: other real handoffs", () => {
   it("draws the relative value handoff's one period as one bar per measure, no comparison", () => {
     const tile = draw(relativeValueCp1Entry());
-    expect(tile.textContent).toContain("$m, FY2024");
+    expect(tile.textContent).toContain("$m, FY24");
     expect(tile.querySelectorAll("[data-prior], [data-current]")).toHaveLength(0);
     const bars = [...tile.querySelectorAll("rect[data-bar]")].map((bar) => ({
       label: bar.getAttribute("data-bar"),
@@ -221,7 +221,7 @@ describe("Earnings and debt: other real handoffs", () => {
     const lev = tile.querySelector("[data-leverage]") as HTMLElement;
     // One stated ratio is written, not drawn as a slope; no change, no better or worse.
     expect(within(lev).queryByRole("img")).toBeNull();
-    expect(lev.textContent).toContain("FY2024");
+    expect(lev.textContent).toContain("FY24");
     expect(lev.textContent).toContain("6.53x");
     expect(lev.querySelector("[data-change]")).toBeNull();
     expect(lev.textContent).not.toMatch(/worse|better/);
@@ -245,7 +245,7 @@ describe("Earnings and debt: other real handoffs", () => {
 describe("Earnings and debt: three or more periods, gaps and absences", () => {
   it("draws a line per measure across all three periods, the FY2022 gap hatched in place with its reason", () => {
     const tile = draw(threePeriodCp1());
-    expect(tile.textContent).toContain("$m, FY2022 → FY2024");
+    expect(tile.textContent).toContain("$m, FY22 → FY24");
     const panels = [...tile.querySelectorAll("[data-panel]")].map((p) =>
       p.getAttribute("data-panel"),
     );
@@ -282,7 +282,7 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
       "FY2022: Not supplied: outside the comparison scope",
     );
     // G-7: the badge, then the pair it compares.
-    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
+    expect(lev.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
     noAnalysis(tile);
   });
 
@@ -338,7 +338,7 @@ describe("Earnings and debt: three or more periods, gaps and absences", () => {
     expect(tile.querySelector("[data-absent]")?.textContent).toBe(
       "This page could not read gross debt.",
     );
-    expect(tile.textContent).not.toContain("FY2024 gross debt");
+    expect(tile.textContent).not.toContain("FY24 gross debt");
   });
 
   it("is the gap tile with the true reason when no measure table is readable", () => {
@@ -471,14 +471,14 @@ describe("a change prints only a year apart (L2)", () => {
     expect(tile.querySelector("[data-change]")).toBeNull();
     // Hand: revenue FY2022 6,585 and FY2024 7,940 are both drawn, each in its period.
     const text = everything(tile);
-    expect(text).toContain("Revenue FY2022 6,585, FY2024 7,940");
-    expect(text).toContain("Total debt / EBITDA on its own scale: FY2022 6.27x, FY2024 6.53x.");
+    expect(text).toContain("Revenue FY22 6,585, FY24 7,940");
+    expect(text).toContain("Total debt / EBITDA on its own scale: FY22 6.27x, FY24 6.53x.");
     expect(text).not.toMatch(/better|worse|\+1,355|\+0\.26/);
     fireEvent.click(within(tile).getByRole("button", { name: /Table view/ }));
     const headers = [...within(tile).getByRole("table").querySelectorAll("thead th")].map(
       (cell) => cell.textContent,
     );
-    expect(headers).toEqual(["Measure", "FY2022", "FY2024"]);
+    expect(headers).toEqual(["Measure", "FY22", "FY24"]);
   });
 });
 
@@ -536,16 +536,16 @@ describe("the head: caption and legend (N4, N8)", () => {
   it("says which period each figure is in, in the head under the kicker", () => {
     const tile = draw();
     expect(tile.querySelector("[data-part=caption]")?.textContent).toBe(
-      "Each figure in its stated period: FY2023, FY2024",
+      "Each figure in its stated period: FY23, FY24",
     );
     cleanup();
     expect(draw(threePeriodCp1()).querySelector("[data-part=caption]")).toBeNull();
   });
   it("draws a ring for the earlier period, dots for the current ones and a line for leverage", () => {
     expect(kinds(draw())).toEqual([
-      ["ring", "FY2023"],
-      ["dot", "FY2024 earnings"],
-      ["dot", "FY2024 gross debt"],
+      ["ring", "FY23"],
+      ["dot", "FY24 earnings"],
+      ["dot", "FY24 gross debt"],
       // G-7: no "Leverage, worse" entry; the tone is on the badge.
     ]);
   });
@@ -592,7 +592,7 @@ describe("a third period: the compared pair is named and carries the tone (round
         const tile = draw(withLtm(where));
         const slope = within(tile).getByRole("img", { name: /^Total debt \/ EBITDA/ });
         expect(slope.getAttribute("aria-label")).toBe(
-          "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Dec-2024 6.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
+          "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, LTM Dec-24 6.90x, rose 0.26x year on year, worse (FY23 → FY24).",
         );
         expect(
           [...slope.querySelectorAll("[data-dot]")].map((dot) => [
@@ -605,7 +605,7 @@ describe("a third period: the compared pair is named and carries the tone (round
           ["LTM Dec-2024", 6.9],
         ]);
         // G-7: the badge, then the pair it compares.
-        expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
+        expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
       });
       // G-7: the segments carry no tone; the badge does.
       it("leaves every segment neutral, the tone on the badge", () => {
@@ -628,19 +628,19 @@ describe("a third period: the compared pair is named and carries the tone (round
         const tile = draw(withLtm(where));
         const reading = tile.querySelector("svg[aria-label*='on one scale from zero']");
         const text = reading?.getAttribute("aria-label") ?? "";
-        expect(text).toContain("Gross debt FY2023 19,750, FY2024 24,880");
+        expect(text).toContain("Gross debt FY23 19,750, FY24 24,880");
         // G-7: the reading carries the badge's sentence (growth of the money figure), not "+5,130 up, worse".
-        expect(text).toContain("rose 26.0% year on year, worse (FY2023 → FY2024)");
-        expect(text).toContain("Revenue FY2023 6,585, FY2024 7,940");
+        expect(text).toContain("rose 26.0% year on year, worse (FY23 → FY24)");
+        expect(text).toContain("Revenue FY23 6,585, FY24 7,940");
         // G-7: as above.
-        expect(text).toContain("rose 20.6% year on year, better (FY2023 → FY2024)");
+        expect(text).toContain("rose 20.6% year on year, better (FY23 → FY24)");
       });
     });
   }
   it("keeps two periods unchanged: the chip names no pair", () => {
     const tile = draw();
     expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoY"); // G-7
-    expect(everything(tile)).not.toContain("(FY2023 → FY2024)");
+    expect(everything(tile)).not.toContain("(FY23 → FY24)");
   });
 });
 
@@ -649,6 +649,7 @@ describe("a third period: the compared pair is named and carries the tone (round
 // figures are written by hand from the fixture's cells.
 describe("Earnings and debt: five scrambled periods on X in the one period order", () => {
   const ORDER = ["FY2023", "FY2024", "LTM Jun-2025", "PF FY2024", "FY2025E"];
+  const DRAWN = ["FY23", "FY24", "LTM Jun-25", "PF FY24", "FY25E"];
   const points = (tile: HTMLElement, panel: string) =>
     [...tile.querySelectorAll(`[data-panel="${panel}"] [data-point]`)].map((point) => ({
       at: point.getAttribute("data-point"),
@@ -658,7 +659,7 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
 
   it("draws LTM and PF after the fiscal years and before the forecast year, each value its own", () => {
     const tile = draw(mixedPeriodsCp1());
-    expect(tile.textContent).toContain("$m, FY2023 → FY2025E");
+    expect(tile.textContent).toContain("$m, FY23 → FY25E");
     const revenue = points(tile, "Revenue");
     expect(revenue.map((point) => point.at)).toEqual(ORDER.map((label) => `Revenue ${label}`));
     expect(revenue.map((point) => point.value)).toEqual([6585, 7940, 8500, 8100, 8800]);
@@ -676,7 +677,7 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
     const axis = [...tile.querySelectorAll('[data-panel="Revenue"] [data-part=period]')].map(
       (label) => lines(label),
     );
-    expect(axis).toEqual(["FY2023", "FY2024", "LTM Jun-2025", "PF FY2024", "FY2025E"]);
+    expect(axis).toEqual(DRAWN);
     expect(tile.textContent).not.toMatch(/time order/);
   });
 
@@ -684,11 +685,11 @@ describe("Earnings and debt: five scrambled periods on X in the one period order
     const tile = draw(mixedPeriodsCp1());
     const lev = tile.querySelector("[data-leverage]") as HTMLElement;
     expect([...lev.querySelectorAll("[data-part=period]")].map((node) => node.textContent)).toEqual(
-      ORDER,
+      DRAWN,
     );
     expect(lev.querySelector("svg")?.getAttribute("aria-label")).toBe(
-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, LTM Jun-2025 6.40x, " +
-        "PF FY2024 7.10x, FY2025E 5.90x, rose 0.26x year on year, worse (FY2023 → FY2024).",
+      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, LTM Jun-25 6.40x, " +
+        "PF FY24 7.10x, FY25E 5.90x, rose 0.26x year on year, worse (FY23 → FY24).",
     );
     // The basis words are the latest reported row's (LTM Jun-2025), never the forecast row's.
     expect(lev.querySelector("[data-basis]")?.textContent).toBe("Twelve-month row.");

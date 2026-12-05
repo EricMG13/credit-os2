@@ -12,7 +12,6 @@ import threading
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from functools import partialmethod
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
@@ -441,6 +440,9 @@ def _form_template(*, synthetic: bool) -> dict[str, Any]:
     template["identity"].update(issuer_name="", issuer_id="")
     if synthetic:
         template["run"]["case_kind"] = "synthetic"
+        # The canned handoffs carry April 2025 periods; the form must open on a date a Full
+        # walkthrough admits (proof.admission.FULL_DATES), not the example case's own date.
+        template["run"]["as_of"] = "2025-04-30"
     return template
 
 
@@ -623,6 +625,36 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
         raise reply
 
 
+_PAGE_HEADERS = {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store",
+}
+_NOT_ADDRESSES = ("/connected/", "/api/", "/signal/api/", "/auth/", "/library/", *STATIC_DIRS)
+_NOT_ADDRESS_PATHS = frozenset({"/signal/api", "/activity.js", "/sign-in", *STATIC_FILES})
+
+
+def _is_browser_address(path: str, accept: str) -> bool:
+    """Whether an unanswered GET is a page address a browser asked for (not an API or file path)."""
+    return (
+        "text/html" in accept.lower()
+        and path not in _NOT_ADDRESS_PATHS
+        and not path.startswith(_NOT_ADDRESSES)
+    )
+
+
+def _other_method(
+    handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
+) -> None:
+    """PATCH, PUT, HEAD, OPTIONS: the market route answers its own 405 (JSON, with Allow); every
+    other path is Signal's (or the 501)."""
+    if urlsplit(handler.path).path == market.ADMIN_PATH:
+        handler.serve_request(lambda url: _market_request(handler, url, routes))
+    else:
+        signal_host.other_method(handler, signal)
+
+
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
@@ -635,16 +667,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     if path in auth_gate.LIBRARY_PATHS:
         raise http_base.Reply(308, b"", {"Location": "/"})
     if _app_page(path, signal=routes.signal is not None, sign_in=handler.accounts is not None):
-        raise http_base.Reply(
-            200,
-            routes.page,
-            {
-                "Content-Type": "text/html; charset=utf-8",
-                "Content-Security-Policy": "frame-ancestors 'none'",
-                "X-Frame-Options": "DENY",
-                "Cache-Control": "no-store",
-            },
-        )
+        raise http_base.Reply(200, routes.page, _PAGE_HEADERS)
     signal_host.divert(routes.signal, handler, url)
     _auth_me(handler.accounts, path, handler.account, local=handler.local_user_id is not None)
     run_access = _run_access(handler.accounts, handler.account)
@@ -665,6 +688,9 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
         raise handler._file(base, relative, direct=direct, cache_control=cache)
     _require_run_preparer(handler, "GET", path)
     service.Handler._get(handler, url)
+    if _is_browser_address(path, handler.headers.get("Accept", "")):
+        # An unknown address typed in a browser: the app's own "Page not found" screen, still 404.
+        raise http_base.Reply(404, routes.page, _PAGE_HEADERS)
 
 
 def _handler(
@@ -724,14 +750,17 @@ def _handler(
             _require_writable(read_only)
             super()._delete(url)
 
-        do_PATCH = do_HEAD = do_OPTIONS = partialmethod(signal_host.other_method, signal)
+        def _other_method(self) -> None:
+            _other_method(self, signal, routes)
+
+        do_PATCH = do_HEAD = do_OPTIONS = _other_method
 
         def do_PUT(self) -> None:
             # A saved screen is updated by PUT; every other PUT is Signal's (or the 501).
             if urlsplit(self.path).path.startswith(screens.PREFIX + "/"):
                 self.serve_request(self._put_screen)
             else:
-                signal_host.other_method(self, signal)
+                self._other_method()
 
         def _put_screen(self, url: SplitResult) -> None:
             _screens_request(self, url, routes)
@@ -752,6 +781,7 @@ class Server(service._Server):
     signal: signal_host.SignalHost | None = None
     market_desk: market.Desk | None = None
     auth_config: EntraRuntimeConfig | None = None
+    unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
 
 
 def _is_inside(folder: Path, root: Path) -> bool:
@@ -871,10 +901,17 @@ def _check_local_user(
     account_store.validate_local_name(local_user)
 
 
-def _ensure_local_account(accounts: Path, local_user: str) -> int:
+def _unnamed(account: account_store.Account | None) -> str | None:
+    """The account's display name when it yields no analyst name, else None."""
+    if account is None or account_store.effective_analyst_name(account) is not None:
+        return None
+    return account.display_name
+
+
+def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
     db = account_store.open_db(accounts)
     try:
-        return account_store.ensure_local_admin(db, local_user, now=datetime.now(UTC)).id
+        return account_store.ensure_local_admin(db, local_user, now=datetime.now(UTC))
     finally:
         db.close()
 
@@ -986,7 +1023,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         accounts_dir=selected_accounts_dir,
         preview=preview,
     )
-    local_user_id = (
+    local_account = (
         _ensure_local_account(accounts, local_user)
         if local_user is not None and accounts is not None
         else None
@@ -1014,7 +1051,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             read_only=read_only,
         )
         handler.accounts = accounts
-        handler.local_user_id = local_user_id
+        handler.local_user_id = local_account.id if local_account is not None else None
         handler.auth_config = auth_config
         handler.auth_routes = (
             auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
@@ -1027,7 +1064,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             )
             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
             server.public = None if hosted is None else public_sources.Desk(root)
-            server.market_desk = market_desk
+            server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
             with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
                 yield server
 
@@ -1071,6 +1108,13 @@ def serve(  # noqa: PLR0913 - match the server options
         with signal_host.running(server.signal):
             if not synthetic and not sign_in and local_user is None and server.auth_config is None:
                 print("sign-in is off", file=sys.stderr, flush=True)
+            if server.unnamed_local_user is not None:
+                print(
+                    f"Local user {server.unnamed_local_user} has no analyst name: runs cannot "
+                    "be prepared. Use a first and last name.",
+                    file=sys.stderr,
+                    flush=True,
+                )
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:

@@ -258,14 +258,14 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     const leverage = tile.querySelector("[data-leverage]") as HTMLElement;
     expect(
       [...leverage.querySelectorAll("[data-part=period]")].map((node) => node.textContent),
-    ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
+    ).toEqual(["FY23", "FY24", "PF FY24"]);
     expect(leverage.querySelector("svg")?.getAttribute("aria-label")).toBe(
-      "Total debt / EBITDA on its own scale: FY2023 6.27x, FY2024 6.53x, " +
+      "Total debt / EBITDA on its own scale: FY23 6.27x, FY24 6.53x, " +
         // G-7: the badge's sentence replaces "+0.26x, worse".
-        "FY2024 pro forma 7.10x, rose 0.26x year on year, worse (FY2023 → FY2024).",
+        "PF FY24 7.10x, rose 0.26x year on year, worse (FY23 → FY24).",
     );
     // G-7: the badge, then the pair it compares.
-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
     expect(said(tile)).not.toMatch(/time order|This page could not read total debt/);
   });
 
@@ -273,9 +273,7 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     render(<FoundationLead {...leadProps(proFormaLeverage())} />);
     const tile = screen.getByRole("region", { name: "Net debt" });
     const strip = tile.querySelector("svg[data-strip]");
-    expect(strip?.getAttribute("aria-label")).toContain(
-      "FY2023 5.17x, FY2024 4.88x, FY2024 pro forma 6.02x",
-    );
+    expect(strip?.getAttribute("aria-label")).toContain("FY23 5.17x, FY24 4.88x, PF FY24 6.02x");
     expect(tile.querySelectorAll("[data-join]")).toHaveLength(2);
     expect(said(tile)).not.toMatch(/not stated|better|worse|time order/);
   });
@@ -290,19 +288,19 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
       ),
     ).toEqual(["FY2023", "FY2024", "FY2024 pro forma"]);
     const bars = tile.querySelector("svg[role='img']")?.getAttribute("aria-label") ?? "";
-    expect(bars).toMatch(/FY2023[^;]*16,278/);
-    expect(bars).toMatch(/FY2024[^;]*18,619/);
-    expect(bars).toMatch(/FY2024 pro forma[^;]*22,967/);
+    expect(bars).toMatch(/FY23[^;]*16,278/);
+    expect(bars).toMatch(/FY24[^;]*18,619/);
+    expect(bars).toMatch(/PF FY24[^;]*22,967/);
     // The legend names the latest reported period as the primary bar, not the pro forma one.
-    expect(tile.textContent).toContain("FY2023, FY2024 pro forma net debtFY2024 net debt");
+    expect(tile.textContent).toContain("FY23, PF FY24 net debtFY24 net debt");
     expect(said(tile)).not.toMatch(/better|worse|time order/);
     // The earnings tile draws its gross debt in all three periods as written; the change is the
     // reported pair's: 24,880 − 19,750 = 5,130.
     const earnings = screen.getByRole("region", { name: "Earnings and debt" });
-    expect(said(earnings)).toMatch(/Gross debt[^;]*FY2024 pro forma 24,880/);
+    expect(said(earnings)).toMatch(/Gross debt[^;]*PF FY24 24,880/);
     // G-7: the badge sentence (growth of 19,750 → 24,880) replaces "+5,130 up, worse".
     expect(said(earnings)).toMatch(
-      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY2023 → FY2024\)/,
+      /Gross debt[^;]*rose 26\.0% year on year, worse \(FY23 → FY24\)/,
     );
   });
 
@@ -314,10 +312,10 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
       within(within(leverage).getByRole("list"))
         .getAllByRole("listitem")
         .map((item) => item.textContent),
-    ).toEqual(["FY20236.27x", "FY20246.53x", "Current7.10x"]);
+    ).toEqual(["FY236.27x", "FY246.53x", "Current7.10x"]);
     // The change is the reported pair's (6.53 − 6.27), printed beside the written figures.
     // G-7: the badge, then the pair it compares.
-    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY2023 → FY2024");
+    expect(tile.querySelector("[data-change]")?.textContent).toBe("+0.26x YoYFY23 → FY24");
     // Each measure's line joins FY2023 and FY2024 only: nothing runs to "Current".
     expect(
       [...tile.querySelectorAll("[data-panel] [data-segment]")].map((line) =>
@@ -328,7 +326,7 @@ describe("a pro forma period beside the reported ones, and a period that cannot 
     expect(count(sourcesText(tile), UNPLACED)).toBe(1);
     const net = screen.getByRole("region", { name: "Net debt" });
     expect(net.querySelector("svg[data-strip]")?.getAttribute("aria-label")).toContain(
-      "FY2023 5.17x, FY2024 4.88x, Current 6.02x",
+      "FY23 5.17x, FY24 4.88x, Current 6.02x",
     );
     // FY2023 and FY2024 are joined; "Current" is not joined to them.
     expect(net.querySelectorAll("[data-join]")).toHaveLength(1);

@@ -119,7 +119,7 @@ function open(variant: Variant = {}, custom?: (entry: OutputEntry) => unknown) {
   const entry = handoff();
   const view: ReportView = {
     entries: [entry],
-    models: [(custom ? custom(entry) : model(entry, variant)) as ReturnType<typeof model>],
+    models: [custom ? custom(entry) : model(entry, variant)].flat() as ReturnType<typeof model>[],
     catalogue: undefined,
     lead: undefined,
     modules: [{ id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [entry] }],
@@ -275,4 +275,31 @@ it("S3-T9c: a case written in both kinds stays offered under both", () => {
   expect(caseRadios().length).toBeGreaterThan(0);
   fireEvent.click(chip("Quarter"));
   expect(caseRadios().length).toBeGreaterThan(0);
+});
+
+it("E-RP-05: a chosen case the next published model lacks falls back; one enabled chip is checked, no gap state", () => {
+  open({}, (entry) => [withUpside(["FY", "Q1"])(entry), { ...model(entry), id: "run/b.md" }]);
+  const upside = screen.getByRole("radio", { name: /^Upside/ });
+  fireEvent.click(upside);
+  expect(screen.getByRole("radio", { name: /^Upside/ })).toHaveAttribute("aria-checked", "true");
+  fireEvent.change(screen.getByLabelText("Published model"), { target: { value: "1" } });
+  const cases = screen
+    .getAllByRole("radio")
+    .filter((c) => /^(Base|Upside|Downside|All)/.test(c.textContent));
+  const checked = cases.filter((c) => c.getAttribute("aria-checked") === "true");
+  expect(checked.map((c) => c.textContent)).toEqual(["Base case"]);
+  expect(checked[0]).not.toHaveAttribute("aria-disabled", "true");
+  // The chip label may say "not in this run"; the panel kicker must not.
+  expect(screen.queryByText(/ · not in this run/)).toBeNull();
+});
+
+it("E-RP-05: a chosen case that the period kind drops falls back to Base, one chip checked", () => {
+  open({}, withUpside(["FY"]));
+  fireEvent.click(screen.getByRole("radio", { name: /^Upside/ }));
+  fireEvent.click(chip("Quarter"));
+  const checked = screen
+    .getAllByRole("radio", { name: /case$|^All$/ })
+    .filter((c) => c.getAttribute("aria-checked") === "true");
+  expect(checked.map((c) => c.textContent)).toEqual(["Base case"]);
+  expect(screen.queryByText(/ · not in this run/)).toBeNull();
 });

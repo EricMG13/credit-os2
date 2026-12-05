@@ -1,0 +1,1893 @@
+diff --git a/react_frontend/artifacts.py b/react_frontend/artifacts.py
+index 2f89e0d91..a1d49d8d4 100644
+--- a/react_frontend/artifacts.py
++++ b/react_frontend/artifacts.py
+@@ -2,6 +2,9 @@
+ 
+ from __future__ import annotations
+ 
++import hashlib
++import json
++import logging
+ import re
+ from pathlib import Path
+ from typing import Any
+@@ -19,6 +22,8 @@ NAMES = {
+     "calculation.json": "Calculation JSON",
+     "forecast_exact.json": "Exact forecast JSON",
+ }
++_LOG = logging.getLogger(__name__)
++RECEIPT_LIMIT = 1 << 20
+ LINK = re.compile(r"\.\./runs/([^/]+)/deliveries/([0-9a-f]{64})/([^/]+)")
+ 
+ 
+@@ -42,14 +47,39 @@ def artifacts(record: dict[str, Any], root: Path, folder: str) -> dict[tuple[str
+     return result
+ 
+ 
++def published_hash(file: Path, name: str) -> str | None:
++    """The SHA-256 the delivery's own `delivery.json` publishes for `name`, only when it is the
++    SHA-256 of the bytes this file serves; None for a file with no published hash (or a record
++    that is missing, unreadable or states a different hash, which the page shows as no hash)."""
++    raw = http_base.read_regular(file.parent / "delivery.json", limit=RECEIPT_LIMIT)
++    data = http_base.read_regular(file)
++    if raw is None or data is None:
++        return None
++    try:
++        files = json.loads(raw).get("files")
++    except (ValueError, AttributeError):
++        _LOG.warning("delivery.json beside %s is not a JSON object; no hash published", file)
++        return None
++    stated = files.get(name) if isinstance(files, dict) else None
++    if stated is not None and stated != hashlib.sha256(data).hexdigest():
++        _LOG.warning(
++            "delivery.json hash for %s differs from the served bytes; none published", file
++        )
++        return None
++    return stated
++
++
+ def entries(available: dict[tuple[str, str], Path], folder: str) -> list[dict[str, str]]:
+-    return [
+-        {
++    rows = []
++    for (digest, name), file in available.items():
++        row = {
+             "label": NAMES[name],
+             "href": f"/connected/artifacts/{quote(folder, safe='')}/{digest}/{name}",
+         }
+-        for digest, name in available
+-    ]
++        if (sha := published_hash(file, name)) is not None:
++            row["sha256"] = sha
++        rows.append(row)
++    return rows
+ 
+ 
+ def admitted(
+diff --git a/tests/test_audit_s7_artifacts.py b/tests/test_audit_s7_artifacts.py
+new file mode 100644
+index 000000000..76a9feda4
+--- /dev/null
++++ b/tests/test_audit_s7_artifacts.py
+@@ -0,0 +1,48 @@
++"""E-DL-01: the artifacts listing publishes each file's SHA-256 from the delivery record."""
++
++from __future__ import annotations
++
++import hashlib
++import json
++from pathlib import Path
++
++from react_frontend import artifacts
++
++DIGEST = "c" * 64
++
++
++def _delivery(root: Path, listed: dict[str, str | None], files: dict[str, bytes]) -> dict:
++    folder = root / "one" / "deliveries" / DIGEST
++    folder.mkdir(parents=True)
++    for name, data in files.items():
++        (folder / name).write_bytes(data)
++    receipt = {"files": {k: v for k, v in listed.items() if v is not None}}
++    (folder / "delivery.json").write_text(json.dumps(receipt))
++    return {
++        "evidence": {
++            "downloads": [{"href": f"../runs/one/deliveries/{DIGEST}/{name}"} for name in files]
++        }
++    }
++
++
++def _sha(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def test_listing_carries_the_hash_the_delivery_record_publishes(tmp_path: Path) -> None:
++    html, calc = b"<html>model</html>", b'{"a":1}\r\n'
++    record = _delivery(
++        tmp_path,
++        {"model.html": _sha(html), "calculation.json": None},
++        {"model.html": html, "calculation.json": calc},
++    )
++    available = artifacts.artifacts(record, tmp_path, "one")
++    rows = {row["label"]: row for row in artifacts.entries(available, "one")}
++    assert rows["HTML Model"]["sha256"] == _sha(html)
++    assert "sha256" not in rows["Calculation JSON"]
++
++
++def test_a_recorded_hash_that_is_not_the_served_bytes_is_not_published(tmp_path: Path) -> None:
++    record = _delivery(tmp_path, {"model.html": "0" * 64}, {"model.html": b"served"})
++    rows = artifacts.entries(artifacts.artifacts(record, tmp_path, "one"), "one")
++    assert "sha256" not in rows[0]
+diff --git a/web/scripts/connected-proof.mjs b/web/scripts/connected-proof.mjs
+index 4c2a15f6f..b1910dd28 100644
+--- a/web/scripts/connected-proof.mjs
++++ b/web/scripts/connected-proof.mjs
+@@ -831,13 +831,32 @@ async function checkCalendar(report, artifacts, channel, page) {
+   assert.equal(await marker.getAttribute("data-event-category"), "Scenario");
+   const list = report.getByRole("region", { name: "Event list", exact: true });
+   const table = list.getByRole("table", { name: "Published events", exact: true });
+-  // dc033f20 added the CP-1B handoff, one more four-event table: 10 handoffs x 4 events plus the
+-  // header row is 41 rows, and each handoff has one "Synthetic note" row.
+-  assert.equal(await table.getByRole("row").count(), 41);
++  // E-RP-02: the 10 handoffs record the same 4 events, and an event with the same label, date and
++  // precision is drawn once. The table is the header plus 4 folded rows, and the one "Synthetic
++  // note" row states its recording modules.
++  assert.equal(await table.getByRole("row").count(), 5);
++  const folded = table.getByRole("row").filter({
++    has: page.getByRole("rowheader", { name: "Synthetic note", exact: true }),
++  });
+   assert.equal(
+     await table.getByRole("rowheader", { name: "Synthetic note", exact: true }).count(),
+-    10,
++    1,
++  );
++  assert.match(
++    (await folded
++      .getByRole("cell")
++      .filter({ hasText: /^Recorded by/u })
++      .textContent()) ?? "",
++    /^Recorded by 10 modules/u,
+   );
++  // The folded row's sources control still reaches the evidence of each of the 10 modules.
++  const sources = folded.getByRole("button", { name: /^Show sources for Synthetic note ·/u });
++  assert.equal(await sources.count(), 10);
++  const reached = new Set();
++  for (let index = 0; index < 10; index += 1) {
++    reached.add(await checkTraceFocus(page, sources.nth(index), /Filing p\.1/u));
++  }
++  assert.equal(reached.size, 10);
+   await events.screenshot({ path: path.join(artifacts, `${channel}-calendar.png`) });
+   const source = table.getByRole("button", { name: /^Show sources for Synthetic note ·/u }).first();
+   const href = await checkTraceFocus(page, source, /Filing p\.1/u);
+diff --git a/web/src/clean-sheet/Limitations.tsx b/web/src/clean-sheet/Limitations.tsx
+index cbe57d019..613b93bc7 100644
+--- a/web/src/clean-sheet/Limitations.tsx
++++ b/web/src/clean-sheet/Limitations.tsx
+@@ -69,7 +69,8 @@ export function CleanEmptyState(props: {
+ /** Error alert with sibling `aria-live="polite"` outside `role="alert"`, retry lock, and focus return. */
+ export function CleanErrorState(props: {
+   title: string;
+-  description: string;
++  /** Left out when the title already says it. */
++  description?: string;
+   onRetry?: () => void | Promise<void>;
+   retryLabel?: string;
+   pendingLabel?: string;
+@@ -136,7 +137,9 @@ export function CleanErrorState(props: {
+         />
+         <div className="flex min-w-0 flex-1 flex-col gap-1">
+           <strong className="text-[14.5px] font-semibold">{props.title}</strong>
+-          <p className="m-0 text-[13.5px] leading-normal">{props.description}</p>
++          {props.description && (
++            <p className="m-0 text-[13.5px] leading-normal">{props.description}</p>
++          )}
+           {(props.onRetry || props.actions) && (
+             <div className="mt-2 flex flex-wrap items-center gap-2">
+               {props.onRetry && (
+diff --git a/web/src/components/kit/ToggleChips.tsx b/web/src/components/kit/ToggleChips.tsx
+index 8259b428b..e18a82ec3 100644
+--- a/web/src/components/kit/ToggleChips.tsx
++++ b/web/src/components/kit/ToggleChips.tsx
+@@ -6,11 +6,12 @@ const CHIP =
+   "inline-flex min-h-8 cursor-pointer items-center rounded-ds-xs border px-3 text-small font-medium whitespace-nowrap outline-focus-ring transition duration-100 ease-linear focus-visible:outline-2 focus-visible:outline-offset-2";
+ const ON = "border-border-container bg-surface-selected text-text-primary";
+ const OFF = "border-border-hairline bg-surface-card text-text-secondary";
++const DISABLED = "gap-hatch cursor-not-allowed border-border-hairline text-text-disabled";
+ 
+ export interface ToggleChipsProps<T extends string> {
+   /** The group's accessible name, e.g. "Case". */
+   label: string;
+-  options: readonly { value: T; label: string }[];
++  options: readonly { value: T; label: string; disabled?: boolean }[];
+   value: T;
+   onChange: (value: T) => void;
+ }
+@@ -24,8 +25,11 @@ export function ToggleChips<T extends string>({
+ }: ToggleChipsProps<T>): ReactElement | null {
+   const group = useRef<HTMLDivElement>(null);
+   if (options.length === 0) return null;
+-  // The tab stop is the selected chip, or the first when the value is not among the options.
+-  const stop = options.some((option) => option.value === value) ? value : options[0]?.value;
++  // The tab stop is the selected chip, or the first enabled chip when the value is not an enabled option.
++  // A disabled chip is never the tab stop.
++  const stop = options.some((option) => option.value === value && !option.disabled)
++    ? value
++    : options.find((option) => !option.disabled)?.value;
+ 
+   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+     const step =
+@@ -36,12 +40,17 @@ export function ToggleChips<T extends string>({
+           : 0;
+     if (step === 0) return;
+     event.preventDefault();
+-    const next = options[(index + step + options.length) % options.length];
+-    if (next === undefined) return;
++    let at = index;
++    let next = options[at];
++    // Step past disabled chips; stop after one lap when every other chip is disabled.
++    for (let lap = 0; lap < options.length; lap += 1) {
++      at = (at + step + options.length) % options.length;
++      next = options[at];
++      if (!next?.disabled) break;
++    }
++    if (next === undefined || next.disabled || at === index) return;
+     onChange(next.value);
+-    group.current
+-      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+-      [options.indexOf(next)]?.focus();
++    group.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[at]?.focus();
+   };
+ 
+   return (
+@@ -53,10 +62,12 @@ export function ToggleChips<T extends string>({
+             key={option.value}
+             type="button"
+             role="radio"
+-            aria-checked={on}
++            aria-checked={on && !option.disabled}
++            aria-disabled={option.disabled ? true : undefined}
+             tabIndex={option.value === stop ? 0 : -1}
+-            className={cx(CHIP, on ? ON : OFF)}
++            className={cx(CHIP, option.disabled ? DISABLED : on ? ON : OFF)}
+             onClick={() => {
++              if (option.disabled) return;
+               onChange(option.value);
+             }}
+             onKeyDown={(event) => {
+diff --git a/web/src/pages/connected/Coverage.critique.test.tsx b/web/src/pages/connected/Coverage.critique.test.tsx
+index 7c5044cbc..5fd64ce33 100644
+--- a/web/src/pages/connected/Coverage.critique.test.tsx
++++ b/web/src/pages/connected/Coverage.critique.test.tsx
+@@ -1074,10 +1074,10 @@ describe("R16-45: the PR 308 review fixes", () => {
+   });
+ });
+ 
+-// C-S6-B7: the grid's scroll box fills the Issuers card (the card stretches to the side stack's height),
+-// capped by its own max-height. jsdom draws no layout; the browser proof is the K4-B item.
+-describe("C-S6-B7: the grid box fills the Issuers card", () => {
+-  it("the card content is a full-height flex column and the box takes the rest", async () => {
++// C-S6-B7, re-keyed for E-CV-15 (coordinator ruling D186): the Issuers card follows its own rows, so its
++// content column is no longer stretched (h-full) to the side stack's height. jsdom draws no layout.
++describe("C-S6-B7: the grid box sits in the Issuers card's own-height column", () => {
++  it("the card content is a flex column without an h-full stretch and the box takes the rest", async () => {
+     serve(build(["amc", "aap"], [fact("amc", NET, "4.00", "x"), fact("aap", NET, "5.00", "x")]));
+     render(<Coverage />);
+     const box = await screen.findByRole("region", { name: "Coverage grid" });
+@@ -1085,7 +1085,7 @@ describe("C-S6-B7: the grid box fills the Issuers card", () => {
+     expect(box.className).toContain("min-h-0");
+     const column = box.parentElement;
+     expect(column?.className).toContain("flex-col");
+-    expect(column?.className).toContain("h-full");
++    expect(column?.className).not.toContain("h-full");
+     expect(column?.className).toContain("min-h-0");
+   });
+ });
+diff --git a/web/src/pages/connected/Coverage.impeccable.audit.test.tsx b/web/src/pages/connected/Coverage.impeccable.audit.test.tsx
+new file mode 100644
+index 000000000..602616821
+--- /dev/null
++++ b/web/src/pages/connected/Coverage.impeccable.audit.test.tsx
+@@ -0,0 +1,89 @@
++import { afterEach, expect, it, vi } from "vitest";
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { Coverage } from "./Coverage";
++
++const BODY = {
++  columns: [],
++  issuers: [{ key: "k", name: "Issuer K", sector: "Chemicals", runs: [] }],
++  fields: [],
++  facts: [],
++};
++
++function serve(screens: () => Response, save?: () => Response) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((address: string, init?: RequestInit) => {
++      if (!address.includes("/connected/screens"))
++        return Promise.resolve(new Response(JSON.stringify(BODY), { status: 200 }));
++      return Promise.resolve(init?.method === "POST" && save ? save() : screens());
++    }),
++  );
++}
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/coverage");
++});
++
++/** The kit Button in a link colour wraps its label in a data-text span; a bare button does not. */
++function expectLinkButton(button: HTMLElement) {
++  expect(button.querySelector("[data-text]")).not.toBeNull();
++  expect(button.className).toContain("underline");
++}
++
++it("E-CV-04: Try again on a failed saved-screens read is a link-styled Button, and the failure is in the error colour", async () => {
++  serve(() => new Response("{}", { status: 500 }));
++  render(<Coverage />);
++  const failure = await screen.findByText("Saved screens could not be loaded.");
++  expect(failure.className).toContain("text-error-text");
++  expectLinkButton(screen.getByRole("button", { name: "Try again" }));
++});
++
++it("E-CV-04: No saved screens keeps the quiet colour", async () => {
++  serve(() => new Response("{}", { status: 404 }));
++  render(<Coverage />);
++  const empty = await screen.findByText("No saved screens");
++  expect(empty.className).not.toContain("text-error-text");
++});
++
++it("E-CV-04: the save-failed alert is in the error colour", async () => {
++  serve(
++    () => new Response("{}", { status: 404 }),
++    () => new Response("{}", { status: 500 }),
++  );
++  render(<Coverage />);
++  await screen.findByText("No saved screens");
++  fireEvent.change(screen.getByLabelText("Name for this screen"), { target: { value: "X" } });
++  fireEvent.click(screen.getByRole("button", { name: "Save screen" }));
++  const alert = await screen.findByRole("alert");
++  expect(alert.className).toContain("text-error-text");
++  expect(alert.className).not.toContain("text-gap-text");
++});
++
++it("E-CV-14: Dismiss on the unknown-issuer notice is a link-styled Button apart from the sentence", async () => {
++  serve(() => new Response("{}", { status: 404 }));
++  window.history.replaceState(null, "", "/coverage?issuer=nobody");
++  render(<Coverage />);
++  const dismiss = await screen.findByRole("button", { name: "Dismiss" });
++  expectLinkButton(dismiss);
++  expect(dismiss.className).toMatch(/\bml-\d|\bmx-\d/);
++  fireEvent.click(dismiss);
++  await waitFor(() => {
++    expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
++  });
++});
++
++it("E-CV-05: a service sentence equal to the title is not shown again as the description", async () => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() =>
++      Promise.resolve(
++        new Response(JSON.stringify({ error: "coverage could not be loaded" }), { status: 500 }),
++      ),
++    ),
++  );
++  render(<Coverage />);
++  const alert = await screen.findByRole("alert");
++  expect(alert.textContent.match(/could not be loaded/gi)).toHaveLength(1);
++});
+diff --git a/web/src/pages/connected/Coverage.s11.audit.test.tsx b/web/src/pages/connected/Coverage.s11.audit.test.tsx
+new file mode 100644
+index 000000000..554947593
+--- /dev/null
++++ b/web/src/pages/connected/Coverage.s11.audit.test.tsx
+@@ -0,0 +1,84 @@
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { Coverage } from "./Coverage";
++
++const BODY = {
++  columns: [],
++  issuers: [{ key: "a", name: "Issuer A", sector: "Aerospace", runs: [] }],
++  fields: [],
++  facts: [],
++};
++
++type Reply = () => Response;
++function serve(coverage: Reply, screens: Reply = () => new Response("{}", { status: 404 })) {
++  const fetcher = vi.fn((address: string) =>
++    Promise.resolve(address.includes("/connected/screens") ? screens() : coverage()),
++  );
++  vi.stubGlobal("fetch", fetcher);
++  return fetcher;
++}
++const ok = () => new Response(JSON.stringify(BODY), { status: 200 });
++const json = (status: number, body: unknown) => () =>
++  new Response(JSON.stringify(body), { status });
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++  window.history.replaceState(null, "", "/coverage");
++});
++
++it("E-CV-05: a failed load gives the service's sentence, never the title again, and retry re-requests", async () => {
++  let fail = true;
++  const fetcher = serve(() => (fail ? json(500, { error: "boom from test" })() : ok()));
++  render(<Coverage />);
++  const alert = await screen.findByRole("alert");
++  expect(alert.textContent).toContain("Coverage could not be loaded");
++  expect(alert.textContent).toContain("Boom from test.");
++  expect(alert.textContent.match(/could not be loaded/g)).toHaveLength(1);
++  fail = false;
++  const before = fetcher.mock.calls.length;
++  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++  await waitFor(() => {
++    expect(fetcher.mock.calls.length).toBeGreaterThan(before);
++  });
++  expect(await screen.findByRole("region", { name: "Screens and filters" })).toBeTruthy();
++});
++
++it("E-CV-05: a reply with no error sentence names the status", async () => {
++  serve(() => new Response("not json", { status: 503 }));
++  render(<Coverage />);
++  const alert = await screen.findByRole("alert");
++  expect(alert.textContent).toContain("The service could not complete this request (503).");
++});
++
++it("E-CV-04: a failed saved-screens read says so, offers Try again and blocks Save with the reason", async () => {
++  let fail = true;
++  serve(ok, () => (fail ? new Response("{}", { status: 500 }) : json(200, { screens: [] })()));
++  render(<Coverage />);
++  expect(await screen.findByText("Saved screens could not be loaded.")).toBeTruthy();
++  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save screen" });
++  fireEvent.change(screen.getByLabelText("Name for this screen"), { target: { value: "X" } });
++  expect(save.disabled).toBe(true);
++  expect(screen.getByText("Saved screens must load before a screen can be saved.")).toBeTruthy();
++  fail = false;
++  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++  expect(await screen.findByText("No saved screens")).toBeTruthy();
++  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save screen" }).disabled).toBe(
++    false,
++  );
++});
++
++it("E-CV-14: an issuer key not in the reply opens with a dismissible notice; a known key has none", async () => {
++  serve(ok);
++  window.history.replaceState(null, "", "/coverage?issuer=bogus");
++  render(<Coverage />);
++  const notice = await screen.findByText("The issuer in this link is not in Coverage.");
++  expect(notice).toBeTruthy();
++  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
++  expect(screen.queryByText("The issuer in this link is not in Coverage.")).toBeNull();
++  cleanup();
++  window.history.replaceState(null, "", "/coverage?issuer=a");
++  render(<Coverage />);
++  await screen.findByRole("region", { name: "Screens and filters" });
++  expect(screen.queryByText("The issuer in this link is not in Coverage.")).toBeNull();
++});
+diff --git a/web/src/pages/connected/Coverage.s11b.audit.test.tsx b/web/src/pages/connected/Coverage.s11b.audit.test.tsx
+new file mode 100644
+index 000000000..921ce5c4e
+--- /dev/null
++++ b/web/src/pages/connected/Coverage.s11b.audit.test.tsx
+@@ -0,0 +1,106 @@
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { Coverage } from "./Coverage";
++import { build } from "./coverage/replyFixture";
++
++function serve(screens: () => Response) {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn((address: string) =>
++      Promise.resolve(
++        address.includes("/connected/screens")
++          ? screens()
++          : new Response(JSON.stringify(build(["a", "b"], [])), { status: 200 }),
++      ),
++    ),
++  );
++}
++
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++});
++
++it("S11.1 ride-along: the blocked-Save reason is visible text, read once, linked by aria-describedby", async () => {
++  serve(() => new Response("{}", { status: 500 }));
++  render(<Coverage />);
++  const save = await screen.findByRole<HTMLButtonElement>("button", { name: "Save screen" });
++  const reason = await screen.findByText("Saved screens must load before a screen can be saved.");
++  expect(save.hasAttribute("title")).toBe(false);
++  expect(reason.className).not.toContain("sr-only");
++  expect(save.getAttribute("aria-describedby")).toBe(reason.id);
++  expect(reason.id).not.toBe("");
++});
++
++/** Lay the Quartiles card's heading 1300px down a 900px viewport; everything else is on screen. */
++function cardBelowTheFold() {
++  vi.spyOn(window, "innerHeight", "get").mockReturnValue(900);
++  const scroll = vi.fn();
++  Element.prototype.scrollIntoView = scroll;
++  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
++    const below = this.tagName === "H2" && this.textContent === "Quartiles and peers";
++    const top = below ? 1300 : 100;
++    return { top, bottom: top + 30, left: 0, right: 0, width: 0, height: 30 } as DOMRect;
++  });
++  return scroll;
++}
++
++it("E-CV-13: opening a panel brings the Quartiles and peers heading into view and focuses the panel heading", async () => {
++  serve(() => new Response('{"screens":[]}', { status: 200 }));
++  render(<Coverage />);
++  const open = await screen.findByRole("button", { name: "Open Issuer A panel" });
++  const scroll = cardBelowTheFold();
++  fireEvent.click(open);
++  const heading = await screen.findByRole("heading", { level: 2, name: "Quartiles and peers" });
++  await waitFor(() => {
++    expect(scroll.mock.contexts).toContain(heading);
++  });
++  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Issuer A" }));
++});
++
++it("E-CV-13: a panel already on screen does not move the page", async () => {
++  serve(() => new Response('{"screens":[]}', { status: 200 }));
++  render(<Coverage />);
++  const open = await screen.findByRole("button", { name: "Open Issuer A panel" });
++  const scroll = cardBelowTheFold();
++  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
++    top: 100,
++    bottom: 130,
++  } as DOMRect);
++  fireEvent.click(open);
++  await screen.findByRole("heading", { level: 2, name: "Quartiles and peers" });
++  expect(scroll).not.toHaveBeenCalled();
++});
++
++it("E-CV-15: the Issuers card spans its own rows; the side stack's extra rows are an empty spacer", async () => {
++  serve(() => new Response('{"screens":[]}', { status: 200 }));
++  // Content 100px in the Issuers card, 400px in each side card (and 400px of card around it).
++  const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
++  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
++    configurable: true,
++    get(this: HTMLElement) {
++      return this.closest("section[aria-label='Issuers']") ? 100 : 400;
++    },
++  });
++  try {
++    render(<Coverage />);
++    const card = (await screen.findByRole("region", { name: "Issuers" })).closest("section");
++    await waitFor(() => {
++      expect(card?.style.gridRow).toBe("span 3"); // 100px needs three 32px rows with their gaps
++    });
++    const spacer = document.querySelector<HTMLElement>("[aria-hidden='true'].col-span-8");
++    expect(Number(spacer?.style.gridRow.replace("span ", ""))).toBeGreaterThan(3);
++  } finally {
++    if (real) Object.defineProperty(HTMLElement.prototype, "offsetHeight", real);
++  }
++});
++
++it("E-CV-15: the Issuers card is drawn at its natural height inside its row span (self-start)", async () => {
++  serve(() => new Response('{"screens":[]}', { status: 200 }));
++  render(<Coverage />);
++  const card = (await screen.findByRole("region", { name: "Issuers" })).closest("section");
++  const rule = "[&>section>section[aria-label='Issuers']]:self-start";
++  expect(card?.parentElement?.parentElement?.className).toContain(rule);
++  expect(card?.parentElement?.getAttribute("aria-label")).toBe("Coverage");
++});
+diff --git a/web/src/pages/connected/Coverage.tsx b/web/src/pages/connected/Coverage.tsx
+index 848a41125..ff05c851a 100644
+--- a/web/src/pages/connected/Coverage.tsx
++++ b/web/src/pages/connected/Coverage.tsx
+@@ -1,5 +1,6 @@
+-import { useEffect, useMemo, useReducer, useState } from "react";
++import { Fragment, useEffect, useMemo, useReducer, useState } from "react";
+ import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
++import { Button } from "@/components/base/buttons/button";
+ import { Callout } from "@/components/alert/Alert";
+ import { Skeleton } from "@/components/gap/Skeleton";
+ import { StaleMark } from "@/components/gap/StaleMark";
+@@ -94,18 +95,24 @@ function ReadLine({ state, stale }: { state: DeskState; stale: boolean }) {
+   );
+ }
+ 
++const SAVE_BLOCKED = "Saved screens must load before a screen can be saved.";
++
+ /** R18-2: `/coverage?issuer=<key>` opens with that issuer selected, in a period group that holds it. */
+-function arrival(data: Reply): { issuer: string | null; group: string | null } {
++function arrival(data: Reply): {
++  issuer: string | null;
++  group: string | null;
++  unknown: boolean;
++} {
+   const issuer = new URLSearchParams(window.location.search).get("issuer");
+   const groups = data.periodGroups?.groups ?? [];
+   if (!issuer || !data.issuers.some((item) => item.key === issuer))
+-    return { issuer: null, group: null };
++    return { issuer: null, group: null, unknown: Boolean(issuer) };
+   const holds = (id: string | undefined) =>
+     groups.find((item) => item.id === id)?.members.some((member) => member.issuer === issuer) ??
+     false;
+   const opens = data.periodGroups?.opens ?? undefined;
+   const found = holds(opens) ? opens : groups.find((item) => holds(item.id))?.id;
+-  return { issuer, group: found ?? null };
++  return { issuer, group: found ?? null, unknown: false };
+ }
+ 
+ /** The screen-defining part of the page's state (the search box is not stored with a screen). */
+@@ -121,7 +128,7 @@ function Dashboard({ data: served }: { data: Reply }) {
+   const [start] = useState(() => arrival(served));
+   const catalogue = useMemo(() => allColumns(data), [data]);
+   const [layout, dispatch] = useReducer(layoutReducer, undefined, initialLayout);
+-  const { rows: cardRows, measure } = useRowUnits(layout.expanded);
++  const { rows: cardRows, reserve, measure } = useRowUnits(layout.expanded);
+   const [pick, setPick] = useState<string | null>(start.group);
+   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+   const [columnIds, setColumnIds] = useState<readonly string[]>(DEFAULT_COLUMNS);
+@@ -132,6 +139,7 @@ function Dashboard({ data: served }: { data: Reply }) {
+   const [name, setName] = useState("");
+   const [saveError, setSaveError] = useState("");
+   const [notice, setNotice] = useState("");
++  const [linkUnknown, setLinkUnknown] = useState(start.unknown);
+   const [added, setAdded] = useState<ScreenRecord[]>([]);
+   // The screen last applied and the page state it produced: its chip stays pressed while the page shows it.
+   const [applied, setApplied] = useState<{ id: string; seen: string } | null>(null);
+@@ -279,10 +287,17 @@ function Dashboard({ data: served }: { data: Reply }) {
+                 </Chip>
+               ))
+             ) : (
+-              <span className="text-small text-text-small-strong">
++              <span
++                className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
++              >
+                 {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
+               </span>
+             )}
++            {screens.error && (
++              <Button color="link-gray" onPress={screens.retry}>
++                Try again
++              </Button>
++            )}
+             <form
+               className="cs-cov-save"
+               onSubmit={(event) => {
+@@ -298,12 +313,21 @@ function Dashboard({ data: served }: { data: Reply }) {
+                   setName(event.target.value);
+                 }}
+               />
+-              <button type="submit" disabled={!name.trim()}>
++              <button
++                type="submit"
++                disabled={!name.trim() || Boolean(screens.error)}
++                aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
++              >
+                 Save screen
+               </button>
++              {screens.error && (
++                <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
++                  {SAVE_BLOCKED}
++                </span>
++              )}
+             </form>
+             {saveError && (
+-              <span role="alert" className="text-small text-gap-text">
++              <span role="alert" className="text-small text-error-text">
+                 {saveError}
+               </span>
+             )}
+@@ -367,6 +391,20 @@ function Dashboard({ data: served }: { data: Reply }) {
+             {`Sector, DM and YTM are not known: ${desk.why}.`}
+           </p>
+         )}
++        {linkUnknown && (
++          <p role="status" className="text-small text-text-small-strong">
++            The issuer in this link is not in Coverage.{" "}
++            <Button
++              color="link-gray"
++              className="ml-2"
++              onPress={() => {
++                setLinkUnknown(false);
++              }}
++            >
++              Dismiss
++            </Button>
++          </p>
++        )}
+         {notice && (
+           <p role="status" className="text-small text-text-small-strong">
+             {notice}
+@@ -383,7 +421,7 @@ function Dashboard({ data: served }: { data: Reply }) {
+ 
+   const issuers = !sentence && (
+     <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
+-      <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
++      <div ref={measure("grid")} className="flex min-h-0 flex-col gap-3">
+         <div className="flex flex-wrap items-center gap-4">
+           <h2 className="flex items-center gap-2 font-display text-h3">
+             Issuers
+@@ -483,16 +521,45 @@ function Dashboard({ data: served }: { data: Reply }) {
+   };
+ 
+   return (
+-    <BentoGrid density="terminal" label="Coverage">
+-      {layoutOrder(layout).map((id) => {
+-        if (id === "strip") return strip;
+-        if (id === "grid") return issuers;
+-        return panel(id);
+-      })}
+-    </BentoGrid>
++    // E-CV-15: the Issuers card is drawn at its natural height inside its row span, so the rounding up to
++    // whole rows is empty grid, not empty card (BentoCard takes no class, so the grid's wrapper reaches it).
++    <div className="[&>section>section[aria-label='Issuers']]:self-start">
++      <BentoGrid density="terminal" label="Coverage">
++        {layoutOrder(layout).map((id) => {
++          if (id === "strip") return strip;
++          if (id === "grid") {
++            // E-CV-15: the card keeps its own rows; the rows the side stack needs beyond them are an empty
++            // spacer, so the 4-span cards stay in their column and no card draws empty space.
++            return (
++              <Fragment key="grid">
++                {issuers}
++                {issuers && reserve > 0 && (
++                  <div
++                    aria-hidden="true"
++                    className="col-span-8"
++                    style={{ gridRow: `span ${String(reserve)}` }}
++                  />
++                )}
++              </Fragment>
++            );
++          }
++          return panel(id);
++        })}
++      </BentoGrid>
++    </div>
+   );
+ }
+ 
++/** The service's sentence can be the title again; the card then shows it once. */
++function sameAsTitle(sentence: string, title: string) {
++  const bare = (text: string) =>
++    text
++      .trim()
++      .replace(/[.!?]$/, "")
++      .toLowerCase();
++  return bare(sentence) === bare(title);
++}
++
+ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+   const { value, error, retry } = useResource(getCoverage);
+   const empty = value === null || value?.issuers.length === 0;
+@@ -505,7 +572,7 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+         {error && (
+           <CleanErrorState
+             title="Coverage could not be loaded"
+-            description={error}
++            description={sameAsTitle(error, "Coverage could not be loaded") ? undefined : error}
+             onRetry={retry}
+           />
+         )}
+diff --git a/web/src/pages/connected/ReportLibrary.calendarFilter.audit.test.tsx b/web/src/pages/connected/ReportLibrary.calendarFilter.audit.test.tsx
+new file mode 100644
+index 000000000..990ec516d
+--- /dev/null
++++ b/web/src/pages/connected/ReportLibrary.calendarFilter.audit.test.tsx
+@@ -0,0 +1,133 @@
++import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ReportReader } from "./ReportLibrary";
++import type { PublishedRun, Snapshot } from "./publishedReport";
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++const HEADERS = [
++  "Event date",
++  "Date precision",
++  "Published",
++  "Event",
++  "Status",
++  "Source",
++  "Credit relevance",
++];
++const SIGNATURE = [
++  "2027-03-15",
++  "day",
++  "2026-09-30",
++  "10-K filing signature",
++  "Historical",
++  "f.pdf",
++  "Administrative filing",
++];
++
++function runFor(folder: string) {
++  const id = `${folder}/outputs/CP-1.md`;
++  const run = {
++    folder,
++    issuer: folder,
++    asOf: "2026-11-16",
++    period: "FY2026",
++    pathway: "credit_snapshot",
++    modules: { "CP-1": { outputs: [id], default: id } },
++    changes: { first_run: true },
++    evidence: { sources: [], unused: [], unrecorded: [], handoffs: [], downloads: [], zip: null },
++  } as unknown as PublishedRun;
++  const output = {
++    id,
++    run: `${folder}Key`,
++    module: "CP-1",
++    label: "Financial foundation",
++    href: id,
++    sha256: `digest-${folder}`,
++    events: [{ lane: "Dated events", table: 42 }],
++    state: { established: true, declared: null },
++  };
++  const handoff = [
++    {
++      heading: "Events",
++      level: 2,
++      line: 40,
++      blocks: [
++        { type: "table", line: 42, headers: HEADERS, rows: [{ line: 44, cells: SIGNATURE }] },
++      ],
++    },
++  ];
++  return { run, id, output, handoff };
++}
++
++function snapshotOf(folders: string[]) {
++  const parts = folders.map(runFor);
++  return {
++    catalogue: {
++      real: folders.map((f) => ({
++        id: f,
++        name: f,
++        issuer: f,
++        title: "",
++        date: "",
++        period: "FY2026",
++        sector: "",
++        metrics: {},
++      })),
++    },
++    workspace: {
++      runs: Object.fromEntries(parts.map((p) => [`${p.run.folder}Key`, p.run])),
++      outputs: Object.fromEntries(parts.map((p) => [p.id, p.output])),
++      handoffs: Object.fromEntries(parts.map((p) => [p.output.sha256, p.handoff])),
++      models: [],
++    },
++    chips: {},
++  } as unknown as Snapshot;
++}
++
++const filter = () => screen.getByRole("checkbox", { name: "Hide routine filing signatures" });
++
++async function open(id: string) {
++  window.history.replaceState(null, "", "/#calendar");
++  const view = render(<ReportReader id={id} mode="synthetic" />);
++  await screen.findByRole("checkbox", { name: "Hide routine filing signatures" });
++  return view;
++}
++
++it("holds the Calendar filter across tabs while one report is open, and clears it when the report closes (E-RP-03)", async () => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(() => Promise.resolve(Response.json(snapshotOf(["acme", "beta"])))),
++  );
++  const view = await open("acme");
++  fireEvent.click(filter());
++  expect(filter()).toBeChecked();
++  act(() => {
++    window.location.hash = "#overview";
++  });
++  await vi.waitFor(() => {
++    expect(screen.queryByRole("checkbox", { name: "Hide routine filing signatures" })).toBeNull();
++  });
++  act(() => {
++    window.location.hash = "#calendar";
++  });
++  expect(
++    await screen.findByRole("checkbox", { name: "Hide routine filing signatures" }),
++  ).toBeChecked();
++  view.unmount();
++  const reopened = await open("acme");
++  expect(filter()).not.toBeChecked();
++  reopened.unmount();
++  const second = await open("acme");
++  fireEvent.click(filter());
++  second.rerender(<ReportReader id="beta" mode="synthetic" />);
++  await vi.waitFor(() => {
++    expect(filter()).not.toBeChecked();
++  });
++  second.rerender(<ReportReader id="acme" mode="synthetic" />);
++  await vi.waitFor(() => {
++    expect(filter()).not.toBeChecked();
++  });
++});
+diff --git a/web/src/pages/connected/ReportLibrary.tsx b/web/src/pages/connected/ReportLibrary.tsx
+index e83d64af5..1ffa47d8f 100644
+--- a/web/src/pages/connected/ReportLibrary.tsx
++++ b/web/src/pages/connected/ReportLibrary.tsx
+@@ -343,6 +343,9 @@ const ReportPage = memo(function ReportPage({
+       ?.focus();
+   }, [tab]);
+   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
++  // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
++  // this report stays open (E-RP-03).
++  const [hideSignatures, setHideSignatures] = useState(false);
+   const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
+   const change = comparisonForRun(run, snapshot.workspace.runs);
+   return (
+@@ -372,7 +375,14 @@ const ReportPage = memo(function ReportPage({
+           />
+           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
+           {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
+-          {tab === "calendar" && calendar && <Calendar calendar={calendar} asOf={run.asOf} />}
++          {tab === "calendar" && calendar && (
++            <Calendar
++              calendar={calendar}
++              asOf={run.asOf}
++              initialHidden={hideSignatures}
++              onHiddenChange={setHideSignatures}
++            />
++          )}
+           {tab === "changes" && (
+             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
+           )}
+@@ -1039,6 +1049,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry:
+       />
+       {value && found && (
+         <ReportPage
++          key={found[0]}
+           snapshot={value}
+           run={found[1]}
+           routeKey={found[0]}
+diff --git a/web/src/pages/connected/coverage/PanelCard.tsx b/web/src/pages/connected/coverage/PanelCard.tsx
+index 2fd879f53..86d7d073c 100644
+--- a/web/src/pages/connected/coverage/PanelCard.tsx
++++ b/web/src/pages/connected/coverage/PanelCard.tsx
+@@ -62,7 +62,11 @@ export function PanelCard({
+       {empty ? null : (
+         <div className="flex h-full min-h-0 flex-col gap-3">
+           <div className="flex items-center justify-between gap-2">
+-            <h2 ref={heading} tabIndex={-1} className="font-display text-h3 focus:outline-none">
++            <h2
++              ref={heading}
++              tabIndex={-1}
++              className="scroll-mt-16 font-display text-h3 focus:outline-none"
++            >
+               {title}
+             </h2>
+             <button
+diff --git a/web/src/pages/connected/coverage/SidePanel.tsx b/web/src/pages/connected/coverage/SidePanel.tsx
+index e5fd5cf52..8262b8b21 100644
+--- a/web/src/pages/connected/coverage/SidePanel.tsx
++++ b/web/src/pages/connected/coverage/SidePanel.tsx
+@@ -158,7 +158,17 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
+   // to the row's button once the body has unmounted.
+   useLayoutEffect(() => {
+     const node = body.current;
+-    if (node && !node.contains(document.activeElement)) heading.current?.focus();
++    if (node && !node.contains(document.activeElement)) {
++      // Focus without the browser's own scroll: the card sits at the foot of the side stack, so bring
++      // its heading to the top when it, or the panel heading under it, is off screen (E-CV-13).
++      heading.current?.focus({ preventScroll: true });
++      const title = node.closest("section")?.querySelector("h2");
++      const off = (el: Element | null | undefined) => {
++        const box = el?.getBoundingClientRect();
++        return box !== undefined && (box.top < 0 || box.bottom > window.innerHeight);
++      };
++      if (off(title) || off(heading.current)) title?.scrollIntoView({ block: "start" });
++    }
+     const exit = closing;
+     return () => {
+       if (exit.current) openerOf(issuer.key)?.focus();
+diff --git a/web/src/pages/connected/coverage/useRowUnits.ts b/web/src/pages/connected/coverage/useRowUnits.ts
+index 757b9cecc..03845321e 100644
+--- a/web/src/pages/connected/coverage/useRowUnits.ts
++++ b/web/src/pages/connected/coverage/useRowUnits.ts
+@@ -6,7 +6,7 @@ import {
+   useSyncExternalStore,
+   type RefCallback,
+ } from "react";
+-import { layoutRows, type CardId } from "../coverageBento/layoutRows";
++import { gridReserve, layoutRows, type CardId } from "../coverageBento/layoutRows";
+ import type { PanelId } from "../coverageBento/layoutModel";
+ 
+ type Heights = Partial<Record<CardId, number>>;
+@@ -71,6 +71,8 @@ function heightStore() {
+  */
+ export function useRowUnits(expanded: PanelId | null): {
+   rows: Partial<Record<CardId, number>>;
++  /** Rows to keep empty under the grid card (see `gridReserve`). */
++  reserve: number;
+   measure: (id: CardId) => RefCallback<HTMLElement>;
+ } {
+   const wrappers = useRef(new Map<CardId, HTMLElement>());
+@@ -119,5 +121,6 @@ export function useRowUnits(expanded: PanelId | null): {
+   // Cards come and go with the page's state: read again after every render (a no-op when nothing moved).
+   useLayoutEffect(read);
+ 
+-  return { rows: layoutRows(heights, expanded), measure };
++  const rows = layoutRows(heights);
++  return { rows, reserve: gridReserve(rows, expanded), measure };
+ }
+diff --git a/web/src/pages/connected/coverageBento/layoutRows.answerKey.test.ts b/web/src/pages/connected/coverageBento/layoutRows.answerKey.test.ts
+index afd5d1a36..a9c3f8f8a 100644
+--- a/web/src/pages/connected/coverageBento/layoutRows.answerKey.test.ts
++++ b/web/src/pages/connected/coverageBento/layoutRows.answerKey.test.ts
+@@ -1,6 +1,6 @@
+ // S6-B0 K4a: row units and rows per card (plan §3.8, §6 K4a). Row unit 32 px, gap 16 px: theme.css:367-369,
+ // pinned by theme.contract.test.ts:289-290; a card of n rows is 48n - 16 px. Expected values are worked by hand.
+-import { layoutRows, rowUnits } from "./layoutRows";
++import { gridReserve, layoutRows, rowUnits } from "./layoutRows";
+ import type { CardId } from "./layoutRows";
+ 
+ describe("layoutRows answer key", () => {
+@@ -17,28 +17,30 @@ describe("layoutRows answer key", () => {
+     for (const [height, rows] of cases) expect(rowUnits(height), String(height)).toBe(rows);
+   });
+ 
+-  it("2. with nothing expanded the grid is at least the sum of the panels", () => {
+-    expect(
+-      layoutRows({ strip: 100, grid: 400, scatter: 300, issuer: 280, trend: 200 }, null),
+-    ).toEqual({ strip: 3, grid: 19, scatter: 7, issuer: 7, trend: 5 }); // 7 + 7 + 5 = 19 > 9
++  // E-CV-15 re-key (coordinator ruling D186): the grid keeps its own rows; the rows the side stack needs
++  // beyond it come back from gridReserve, drawn as an empty spacer, never as card height.
++  it("2. the grid keeps its own rows; the reserve is the panels' rows beyond them", () => {
++    const rows = layoutRows({ strip: 100, grid: 400, scatter: 300, issuer: 280, trend: 200 });
++    expect(rows).toEqual({ strip: 3, grid: 9, scatter: 7, issuer: 7, trend: 5 });
++    expect(gridReserve(rows, null)).toBe(10); // 7 + 7 + 5 = 19 panel rows, less the grid's 9
+   });
+ 
+-  it("3. an expanded panel is left out of the sum", () => {
+-    expect(
+-      layoutRows({ strip: 100, grid: 400, scatter: 300, issuer: 280, trend: 200 }, "scatter"),
+-    ).toEqual({ strip: 3, grid: 12, scatter: 7, issuer: 7, trend: 5 }); // 7 + 5 = 12 > 9
++  it("3. an expanded panel is left out of the reserve", () => {
++    const rows = layoutRows({ strip: 100, grid: 400, scatter: 300, issuer: 280, trend: 200 });
++    expect(gridReserve(rows, "scatter")).toBe(3); // 7 + 5 = 12, less 9
+   });
+ 
+   it("4. a tall grid keeps its own rows; an undrawn card gets no key", () => {
+-    const rows = layoutRows({ strip: 100, grid: 1200, scatter: 300, trend: 200 }, null);
++    const rows = layoutRows({ strip: 100, grid: 1200, scatter: 300, trend: 200 });
+     expect(rows).toEqual({ strip: 3, grid: 26, scatter: 7, trend: 5 });
++    expect(gridReserve(rows, null)).toBe(0);
+     for (const absent of ["issuer", "sectorAverages", "indexStatistics"]) {
+       expect(Object.hasOwn(rows, absent), absent).toBe(false);
+     }
+   });
+ 
+   it("5. with no grid drawn, panels keep their own rows", () => {
+-    const rows = layoutRows({ strip: 100, scatter: 300 }, null);
++    const rows = layoutRows({ strip: 100, scatter: 300 });
+     expect(rows).toEqual({ strip: 3, scatter: 7 });
+     expect(Object.hasOwn(rows, "grid")).toBe(false);
+   });
+@@ -49,7 +51,7 @@ describe("layoutRows answer key", () => {
+       grid: 400,
+       scatter: 300,
+     });
+-    expect(() => layoutRows(heights, null)).not.toThrow();
++    expect(() => layoutRows(heights)).not.toThrow();
+     expect(heights).toEqual({ strip: 100, grid: 400, scatter: 300 });
+   });
+ });
+diff --git a/web/src/pages/connected/coverageBento/layoutRows.test.ts b/web/src/pages/connected/coverageBento/layoutRows.test.ts
+index d954f7e96..482bdfc9f 100644
+--- a/web/src/pages/connected/coverageBento/layoutRows.test.ts
++++ b/web/src/pages/connected/coverageBento/layoutRows.test.ts
+@@ -6,7 +6,7 @@ describe("layoutRows", () => {
+     expect(rowUnits(-5)).toBe(1);
+   });
+   it("leaves a grid taller than the panel sum alone, and excludes strip from the sum", () => {
+-    expect(layoutRows({ strip: 900, grid: 400, scatter: 100 }, null)).toEqual({
++    expect(layoutRows({ strip: 900, grid: 400, scatter: 100 })).toEqual({
+       strip: 20,
+       grid: 9,
+       scatter: 3,
+diff --git a/web/src/pages/connected/coverageBento/layoutRows.ts b/web/src/pages/connected/coverageBento/layoutRows.ts
+index 8b0f42605..5aad2fb72 100644
+--- a/web/src/pages/connected/coverageBento/layoutRows.ts
++++ b/web/src/pages/connected/coverageBento/layoutRows.ts
+@@ -13,17 +13,27 @@ export function rowUnits(height: number): number {
+ /** Rows per drawn card. A card absent from `heights` is not drawn and gets no entry. */
+ export function layoutRows(
+   heights: Readonly<Partial<Record<CardId, number>>>,
+-  expanded: PanelId | null,
+ ): Partial<Record<CardId, number>> {
+   const rows: Partial<Record<CardId, number>> = {};
+-  let panelSum = 0;
+   for (const id of Object.keys(heights) as CardId[]) {
+     const height = heights[id];
+-    if (height === undefined) continue;
+-    const n = rowUnits(height);
+-    rows[id] = n;
+-    if (id !== "strip" && id !== "grid" && id !== expanded) panelSum += n;
++    if (height !== undefined) rows[id] = rowUnits(height);
+   }
+-  if (rows.grid !== undefined) rows.grid = Math.max(rows.grid, panelSum);
+   return rows;
+ }
++
++/**
++ * Rows the left column keeps empty under the grid so the 4-span side cards stay in their own column
++ * (E-CV-15): the side stack's rows (an expanded card is full width, so left out) less the grid's own.
++ */
++export function gridReserve(
++  rows: Readonly<Partial<Record<CardId, number>>>,
++  expanded: PanelId | null,
++): number {
++  if (rows.grid === undefined) return 0;
++  let stack = 0;
++  for (const id of Object.keys(rows) as CardId[]) {
++    if (id !== "strip" && id !== "grid" && id !== expanded) stack += rows[id] ?? 0;
++  }
++  return Math.max(0, stack - rows.grid);
++}
+diff --git a/web/src/pages/connected/coverageData.ts b/web/src/pages/connected/coverageData.ts
+index a9fd6b0f1..d304dfa15 100644
+--- a/web/src/pages/connected/coverageData.ts
++++ b/web/src/pages/connected/coverageData.ts
+@@ -1,4 +1,5 @@
+ import { requestAhead } from "./ahead";
++import { asSentence } from "./useResource";
+ import { comparePeriodKeys, periodKey } from "@/utils/periodOrder";
+ 
+ /**
+@@ -241,7 +242,16 @@ export const COVERAGE_ADDRESS = "/connected/coverage";
+ 
+ export async function getCoverage(signal: AbortSignal): Promise<Coverage | null> {
+   const response = await requestAhead(COVERAGE_ADDRESS, signal);
+-  if (!response.ok) throw new Error("Coverage could not be loaded.");
++  if (!response.ok) {
++    // The service's own sentence when the reply carries one; the title already says what failed.
++    const body: unknown = await response.json().catch(() => null);
++    const said = (body as { error?: unknown } | null)?.error;
++    throw new Error(
++      typeof said === "string" && said.trim()
++        ? asSentence(said)
++        : `The service could not complete this request (${String(response.status)}).`,
++    );
++  }
+   return (await response.json()) as Coverage | null;
+ }
+ 
+diff --git a/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx b/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx
+new file mode 100644
+index 000000000..79162ee1f
+--- /dev/null
++++ b/web/src/pages/connected/report/ArtifactDownloads.audit.test.tsx
+@@ -0,0 +1,47 @@
++import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ArtifactDownloads } from "./ArtifactDownloads";
++
++afterEach(() => vi.unstubAllGlobals());
++
++const HASH = `${"ab12".repeat(15)}cdef`;
++
++it("shows the first 12 hex characters of a published hash, the full 64 by title, and states absence only without one", async () => {
++  vi.stubGlobal("fetch", () =>
++    Promise.resolve(
++      new Response(
++        JSON.stringify({
++          files: [
++            { label: "HTML Model", href: "/model.html", sha256: HASH },
++            { label: "Calculation JSON", href: "/calculation.json" },
++          ],
++        }),
++      ),
++    ),
++  );
++  render(<ArtifactDownloads folder="case" />);
++  const model = (await screen.findByRole("link", { name: "HTML Model" })).closest("li");
++  const shown = within(model as HTMLElement).getByText(HASH.slice(0, 12));
++  expect(shown).toHaveAttribute("title", HASH);
++  expect(within(model as HTMLElement).queryByText("No hash published")).toBeNull();
++  const calc = screen.getByRole("link", { name: "Calculation JSON" }).closest("li");
++  expect(within(calc as HTMLElement).getByText("No hash published")).toBeVisible();
++});
++
++it("copies the full 64-character hash from a named control", async () => {
++  const writeText = vi.fn(() => Promise.resolve());
++  vi.stubGlobal("navigator", { clipboard: { writeText } });
++  vi.stubGlobal("fetch", () =>
++    Promise.resolve(
++      new Response(
++        JSON.stringify({ files: [{ label: "HTML Model", href: "/model.html", sha256: HASH }] }),
++      ),
++    ),
++  );
++  render(<ArtifactDownloads folder="case" />);
++  fireEvent.click(await screen.findByRole("button", { name: "Copy SHA-256 for HTML Model" }));
++  await waitFor(() => {
++    expect(writeText).toHaveBeenCalledWith(HASH);
++  });
++  expect(HASH).toHaveLength(64);
++});
+diff --git a/web/src/pages/connected/report/ArtifactDownloads.tsx b/web/src/pages/connected/report/ArtifactDownloads.tsx
+index 8d8e5d619..63f1f2a19 100644
+--- a/web/src/pages/connected/report/ArtifactDownloads.tsx
++++ b/web/src/pages/connected/report/ArtifactDownloads.tsx
+@@ -1,13 +1,44 @@
+-import { useCallback } from "react";
++import { useCallback, useState } from "react";
+ import { Button } from "@/components/base/buttons/button";
+ import { GapText } from "@/pages/library/parts/GapText";
+ import { useResource } from "../useResource";
+ import { Tile } from "./overview/Tile";
+ 
+-type FileLink = { label: string; href: string };
++type FileLink = { label: string; href: string; sha256?: string };
+ 
+ const NOT_LISTED = "The original model and calculation files could not be listed.";
+ 
++/** The 12-character prefix, the full hash by title, and a named control that copies all 64. */
++function FileHash({ value, name }: { value: string; name: string }) {
++  const [failed, setFailed] = useState(false);
++  const copy = async () => {
++    try {
++      await navigator.clipboard.writeText(value);
++      setFailed(false);
++    } catch (error) {
++      console.warn("Clipboard unavailable for SHA-256 copy.", error);
++      setFailed(true);
++    }
++  };
++  return (
++    <span className="flex items-center gap-2">
++      <span title={value} className="font-mono text-small text-text-secondary">
++        {value.slice(0, 12)}
++      </span>
++      <button
++        type="button"
++        onClick={() => {
++          void copy();
++        }}
++        aria-label={`Copy SHA-256 for ${name}`}
++        className="min-h-8 cursor-pointer rounded-ds-xs border border-border-subtle px-2 text-caption text-text-secondary max-[480px]:min-h-11"
++      >
++        {failed ? "Copy failed" : "Copy"}
++      </button>
++    </span>
++  );
++}
++
+ export function ArtifactDownloads({ folder }: { folder: string }) {
+   const load = useCallback(
+     async (signal: AbortSignal) => {
+@@ -40,7 +71,7 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
+           aria-label="Model and calculation file list"
+           className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline"
+         >
+-          {value.map(({ label, href }) => (
++          {value.map(({ label, href, sha256 }) => (
+             <li key={href} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
+               <Button
+                 href={href}
+@@ -50,7 +81,11 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
+               >
+                 {label}
+               </Button>
+-              <GapText>No hash published</GapText>
++              {sha256 ? (
++                <FileHash value={sha256} name={label} />
++              ) : (
++                <GapText>No hash published</GapText>
++              )}
+             </li>
+           ))}
+         </ul>
+diff --git a/web/src/pages/connected/report/Calendar.audit.test.tsx b/web/src/pages/connected/report/Calendar.audit.test.tsx
+new file mode 100644
+index 000000000..e650d2fd9
+--- /dev/null
++++ b/web/src/pages/connected/report/Calendar.audit.test.tsx
+@@ -0,0 +1,111 @@
++import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { afterEach, expect, it } from "vitest";
++import type { OutputEntry } from "../publishedReport";
++import { EVENT_HEADERS } from "../visuals/EventLane";
++import { buildCalendar, Calendar } from "./Calendar";
++
++afterEach(cleanup);
++
++let sequence = 0;
++function entry(module: string, cells: string[]): OutputEntry {
++  sequence += 1;
++  const table = {
++    type: "table" as const,
++    line: 20,
++    headers: EVENT_HEADERS,
++    rows: [{ line: 22, cells }],
++  };
++  const output = { module, id: `${module}-${String(sequence)}`, label: module, href: "" };
++  return {
++    selected: true,
++    output: {
++      ...output,
++      sha256: module.slice(-1).repeat(64),
++      events: [{ lane: "Dated events", table: 20 }],
++    },
++    sections: [{ heading: "Events", line: 19, level: 3, blocks: [table] }],
++  };
++}
++
++const NOTES = [
++  "2027-04-15",
++  "day",
++  "2026-09-30",
++  "Notes due",
++  "Scheduled — Contract",
++  "agreement.pdf",
++  "Refinancing",
++];
++
++// E-RP-02 (RP-027)
++it("draws an event several modules record once, names the recorders and keeps every trace", () => {
++  sequence = 0;
++  const calendar = buildCalendar(
++    [entry("CP-2D", NOTES), entry("CP-3C", NOTES), entry("CP-4", NOTES)],
++    "fold run",
++  );
++  render(<Calendar calendar={calendar} />);
++  const table = within(screen.getByRole("table", { name: "Published events" }));
++  expect(table.getAllByRole("rowheader", { name: "Notes due" })).toHaveLength(1);
++  expect(table.getByText("Recorded by 3 modules")).toBeInTheDocument();
++  expect(screen.getByText(/^1 dated event\b/)).toBeInTheDocument();
++  expect(table.getAllByRole("link", { name: /^Source for Notes due · / })).toHaveLength(3);
++});
++
++it("names the one recording module and never folds events that differ in date or precision", () => {
++  sequence = 0;
++  const month = [...NOTES];
++  month[0] = "2027-04";
++  month[1] = "month";
++  const later = [...NOTES];
++  later[0] = "2027-05-15";
++  const calendar = buildCalendar(
++    [entry("CP-2D", NOTES), entry("CP-3C", month), entry("CP-4", later)],
++    "fold run 2",
++  );
++  render(<Calendar calendar={calendar} />);
++  const table = within(screen.getByRole("table", { name: "Published events" }));
++  expect(table.getAllByRole("rowheader", { name: "Notes due" })).toHaveLength(3);
++  expect(screen.getByText(/^3 dated events\b/)).toBeInTheDocument();
++  expect(table.queryByText(/Recorded by \d+ modules/)).toBeNull();
++});
++
++// E-RP-03 (RP-028)
++const SIGNATURE = [
++  "2027-03-15",
++  "day",
++  "2026-09-30",
++  "10-K filing signature",
++  "Historical",
++  "f.pdf",
++  "Administrative filing",
++];
++
++it("seeds the routine-signature filter from its owner and reports each change", () => {
++  sequence = 0;
++  const calendar = buildCalendar([entry("CP-1", SIGNATURE), entry("CP-2D", NOTES)], "run one");
++  const changes: boolean[] = [];
++  render(<Calendar calendar={calendar} initialHidden onHiddenChange={(h) => changes.push(h)} />);
++  const toggle = screen.getByRole("checkbox", { name: "Hide routine filing signatures" });
++  expect(toggle).toBeChecked();
++  expect(screen.queryByRole("rowheader", { name: "10-K filing signature" })).toBeNull();
++  fireEvent.click(toggle);
++  expect(changes).toEqual([false]);
++  expect(screen.getByRole("rowheader", { name: "10-K filing signature" })).toBeInTheDocument();
++});
++
++// Ride-along (S7.1 review): a folded row draws each distinct written Published date.
++it("draws each distinct published date of a folded event once and never a made-up word", () => {
++  sequence = 0;
++  const later = [...NOTES];
++  later[2] = "2026-10-31";
++  const calendar = buildCalendar(
++    [entry("CP-2D", NOTES), entry("CP-3C", later), entry("CP-4", NOTES)],
++    "published run",
++  );
++  render(<Calendar calendar={calendar} />);
++  const table = within(screen.getByRole("table", { name: "Published events" }));
++  expect(table.getAllByText("30 Sep 2026")).toHaveLength(1);
++  expect(table.getAllByText("31 Oct 2026")).toHaveLength(1);
++  expect(table.queryByText(/various/i)).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/Calendar.test.tsx b/web/src/pages/connected/report/Calendar.test.tsx
+index d56a21913..3b1fb1071 100644
+--- a/web/src/pages/connected/report/Calendar.test.tsx
++++ b/web/src/pages/connected/report/Calendar.test.tsx
+@@ -31,7 +31,7 @@ function entry(module: string, cells: string[], selected = true): OutputEntry {
+   };
+ }
+ 
+-it("keeps same-date contributions distinct with their original row traces and separate date precision", () => {
++it("draws one event several modules record once, keeps every row trace and shows precision as written", () => {
+   entrySequence = 0;
+   const event = [
+     "2027-Q2",
+@@ -65,14 +65,12 @@ it("keeps same-date contributions distinct with their original row traces and se
+   const figure = within(document.body);
+   const markers = within(figure.getByRole("group", { name: /^Events on a time axis/ }));
+   const table = within(figure.getByRole("table", { name: "Published events" }));
+-  expect(table.getAllByText("Q2-27")).toHaveLength(2); // §1.1 labels only; traces keep the row.
+-  expect(table.getAllByText("quarter")).toHaveLength(2);
++  expect(table.getAllByText("Q2-27")).toHaveLength(1); // §1.1 labels only; one event, both traces kept.
++  expect(table.getAllByText("quarter")).toHaveLength(1);
+   expect(table.getByText("15 Apr 2027")).toBeInTheDocument();
+   const notes = markers.getAllByRole("button", { name: /Notes due, Q2-27, quarter/ }); // §1.1.
+-  expect(notes).toHaveLength(2);
+-  notes.forEach((note) => {
+-    expect(note).toHaveAttribute("data-event-category", "Scheduled");
+-  });
++  expect(notes).toHaveLength(1);
++  expect(notes[0]).toHaveAttribute("data-event-category", "Scheduled");
+   expect(
+     markers.getByRole("button", { name: /Consent outcome, 15 Apr 2027, day/ }),
+   ).toHaveAttribute("data-event-category", "Scenario");
+@@ -84,7 +82,7 @@ it("keeps same-date contributions distinct with their original row traces and se
+     table.getByRole("link", { name: "Source for Notes due · Refinancing & LME" }),
+   ).toHaveAttribute("href", `/report/retained%20case#evidence/CP-3C-2~${"3".repeat(64)}-22`);
+   expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
+-  expect(table.getAllByText("30 Sep 2026")).toHaveLength(2); // §1.1 day notation.
++  expect(table.getAllByText("30 Sep 2026")).toHaveLength(1); // §1.1 day notation.
+   expect(table.getByText("Not supplied: publication date was absent")).toBeInTheDocument();
+ });
+ 
+diff --git a/web/src/pages/connected/report/Calendar.tsx b/web/src/pages/connected/report/Calendar.tsx
+index a60901e45..89232f179 100644
+--- a/web/src/pages/connected/report/Calendar.tsx
++++ b/web/src/pages/connected/report/Calendar.tsx
+@@ -24,10 +24,9 @@ import {
+ } from "../visuals/EventLane";
+ import { publishedTables, word } from "../visuals/visualData";
+ import { Bento, GapNote, Tile, Well } from "./overview/Tile";
++import { type CalendarRow, type EventLocation, type FoldedEvent, foldRows } from "./calendarRows";
+ import { PublishedSource } from "./PublishedTrace";
+ 
+-type EventLocation = { owner: string; href: string };
+-type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
+ type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
+ type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
+ 
+@@ -144,7 +143,7 @@ export function buildCalendar(entries: OutputEntry[], folder: string, pathway?:
+   const rows = calendars.flatMap(({ rows }) => rows);
+   const gaps = calendars.flatMap(({ gaps }) => gaps);
+   rows.sort((a, b) => a.from - b.from || a.to - b.to);
+-  return { rows, gaps };
++  return { rows, gaps, folder };
+ }
+ 
+ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | null) {
+@@ -296,8 +295,7 @@ const CELL = cx(
+   "max-[800px]:before:text-caption max-[800px]:before:text-text-tertiary max-[800px]:before:content-[attr(data-label)]",
+ );
+ 
+-function DateCell({ cells }: { cells: string[] }) {
+-  const published = cells[2];
++function DateCell({ cells, published }: { cells: string[]; published: (string | undefined)[] }) {
+   return (
+     <td data-label="Date" className={CELL}>
+       <span className="min-w-0">
+@@ -307,18 +305,38 @@ function DateCell({ cells }: { cells: string[] }) {
+         <span className="text-text-tertiary">{cells[1]}</span>
+         <span className="text-caption text-text-tertiary">
+           {" · Published "}
+-          <span
+-            className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
+-          >
+-            {published ? eventDateLabel(published) : "–"}
+-          </span>
++          {published.map((date, index) => (
++            <span key={date ?? ""}>
++              {index > 0 && ", "}
++              <span className={date && /^\d/.test(date) ? "cs-num whitespace-nowrap" : undefined}>
++                {date ? eventDateLabel(date) : "–"}
++              </span>
++            </span>
++          ))}
+         </span>
+       </span>
+     </td>
+   );
+ }
+ 
+-function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: number) => string }) {
++function RecordedBy({ owners }: { owners: string[] }) {
++  const [only] = owners;
++  if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
++  return (
++    <span className="min-w-0">
++      {`Recorded by ${String(owners.length)} modules`}
++      <span className="sr-only">{`: ${owners.join(", ")}`}</span>
++    </span>
++  );
++}
++
++function EventsTable({
++  events,
++  rowId,
++}: {
++  events: FoldedEvent<CalendarRow>[];
++  rowId: (index: number) => string;
++}) {
+   return (
+     <table className={cx("w-full border-collapse text-small", STACK)}>
+       <caption className="sr-only">Published events</caption>
+@@ -336,7 +354,8 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
+         </tr>
+       </thead>
+       <tbody className={STACK}>
+-        {rows.map(({ cells, owner, href }, index) => {
++        {events.map(({ rows }, index) => {
++          const cells = rows[0]?.cells ?? [];
+           const status = cells[4];
+           const relevance = cells[6];
+           return (
+@@ -353,7 +372,7 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
+               >
+                 {eventName(cells)}
+               </th>
+-              <DateCell cells={cells} />
++              <DateCell cells={cells} published={[...new Set(rows.map((row) => row.cells[2]))]} />
+               <td data-label="Status" className={CELL}>
+                 {status ? (
+                   <span className="cs-cal-status" data-lane={statusLane(status)}>
+@@ -367,10 +386,12 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
+                 {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
+               </td>
+               <td data-label="Module" className={CELL}>
+-                <span className="min-w-0">{owner || <Missing />}</span>
++                <RecordedBy owners={[...new Set(rows.map((row) => row.owner))]} />
+               </td>
+               <td data-label="Evidence trace" className={CELL}>
+-                <EventSource href={href} name={`${eventName(cells)} · ${owner}`} />
++                {rows.map(({ href, owner }) => (
++                  <EventSource key={href} href={href} name={`${eventName(cells)} · ${owner}`} />
++                ))}
+               </td>
+             </tr>
+           );
+@@ -432,14 +453,20 @@ function TableDisclosure({
+   );
+ }
+ 
+-function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | null | undefined }) {
++function CalendarFigure({
++  folded,
++  asOf,
++}: {
++  folded: FoldedEvent<CalendarRow>[];
++  asOf: string | null | undefined;
++}) {
+   const prefix = useId();
+   const table = useRef<HTMLDetailsElement>(null);
+   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
+   const events = eventRecords({
+     line: 0,
+     headers: EVENT_HEADERS,
+-    rows: rows.map(({ cells }) => cells),
++    rows: folded.map(({ rows }) => rows[0]?.cells ?? []),
+   });
+   const time = asOfTimestamp(asOf);
+   const ordered = [...events].sort((a, b) => a.from - b.from || a.to - b.to);
+@@ -462,7 +489,7 @@ function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | nu
+       </Tile>
+       <Tile span={12} label="Event list" title="Every event, in date order">
+         <TableDisclosure detailsRef={table}>
+-          <EventsTable rows={rows} rowId={rowId} />
++          <EventsTable events={folded} rowId={rowId} />
+         </TableDisclosure>
+       </Tile>
+     </>
+@@ -544,7 +571,7 @@ function GapTile({ gap }: { gap: CalendarGap }) {
+   );
+ }
+ 
+-function emptySentence(calendar: ReturnType<typeof buildCalendar>) {
++function emptySentence(calendar: Pick<ReturnType<typeof buildCalendar>, "gaps">) {
+   if (calendar.gaps.some(({ unplaced }) => unplaced?.some((event) => !event.unreadable))) {
+     return "No published events could be plotted. See the events and recorded gaps below.";
+   }
+@@ -556,11 +583,16 @@ function emptySentence(calendar: ReturnType<typeof buildCalendar>) {
+ export function Calendar({
+   calendar,
+   asOf,
++  initialHidden = false,
++  onHiddenChange,
+ }: {
+-  calendar: ReturnType<typeof buildCalendar>;
++  calendar: Omit<ReturnType<typeof buildCalendar>, "folder"> & { folder?: string };
+   asOf?: string | null;
++  /** The filter's state when the tab opens; the open report keeps it while the tab is away. */
++  initialHidden?: boolean;
++  onHiddenChange?: (hidden: boolean) => void;
+ }) {
+-  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(false);
++  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(initialHidden);
+   const visibleRows = hideRoutineSignatures
+     ? calendar.rows.filter((row) => !isRoutineFilingSignature(row))
+     : calendar.rows;
+@@ -575,7 +607,9 @@ export function Calendar({
+                 type="checkbox"
+                 checked={hideRoutineSignatures}
+                 onChange={(event) => {
+-                  setHideRoutineSignatures(event.currentTarget.checked);
++                  const { checked } = event.currentTarget;
++                  onHiddenChange?.(checked);
++                  setHideRoutineSignatures(checked);
+                 }}
+                 className="size-4 rounded-ds-xs border border-border-control accent-[var(--cs-accent)]"
+               />
+@@ -592,7 +626,7 @@ export function Calendar({
+       </div>
+       <Bento>
+         {visibleRows.length ? (
+-          <CalendarFigure rows={visibleRows} asOf={asOf} />
++          <CalendarFigure folded={foldRows(visibleRows)} asOf={asOf} />
+         ) : calendar.rows.length ? (
+           <Tile span={12} label="Dated events" title="Dated events">
+             <p role="status" className="text-small text-text-secondary">
+diff --git a/web/src/pages/connected/report/Forecast.kinds.test.tsx b/web/src/pages/connected/report/Forecast.kinds.test.tsx
+index c4d38ff3a..7f0207834 100644
+--- a/web/src/pages/connected/report/Forecast.kinds.test.tsx
++++ b/web/src/pages/connected/report/Forecast.kinds.test.tsx
+@@ -119,7 +119,7 @@ function open(variant: Variant = {}, custom?: (entry: OutputEntry) => unknown) {
+   const entry = handoff();
+   const view: ReportView = {
+     entries: [entry],
+-    models: [(custom ? custom(entry) : model(entry, variant)) as ReturnType<typeof model>],
++    models: [custom ? custom(entry) : model(entry, variant)].flat() as ReturnType<typeof model>[],
+     catalogue: undefined,
+     lead: undefined,
+     modules: [{ id: "CP-2G", name: "Forward credit model", state: "Delivered", outputs: [entry] }],
+@@ -276,3 +276,30 @@ it("S3-T9c: a case written in both kinds stays offered under both", () => {
+   fireEvent.click(chip("Quarter"));
+   expect(caseRadios().length).toBeGreaterThan(0);
+ });
++
++it("E-RP-05: a chosen case the next published model lacks falls back; one enabled chip is checked, no gap state", () => {
++  open({}, (entry) => [withUpside(["FY", "Q1"])(entry), { ...model(entry), id: "run/b.md" }]);
++  const upside = screen.getByRole("radio", { name: /^Upside/ });
++  fireEvent.click(upside);
++  expect(screen.getByRole("radio", { name: /^Upside/ })).toHaveAttribute("aria-checked", "true");
++  fireEvent.change(screen.getByLabelText("Published model"), { target: { value: "1" } });
++  const cases = screen
++    .getAllByRole("radio")
++    .filter((c) => /^(Base|Upside|Downside|All)/.test(c.textContent));
++  const checked = cases.filter((c) => c.getAttribute("aria-checked") === "true");
++  expect(checked.map((c) => c.textContent)).toEqual(["Base case"]);
++  expect(checked[0]).not.toHaveAttribute("aria-disabled", "true");
++  // The chip label may say "not in this run"; the panel kicker must not.
++  expect(screen.queryByText(/ · not in this run/)).toBeNull();
++});
++
++it("E-RP-05: a chosen case that the period kind drops falls back to Base, one chip checked", () => {
++  open({}, withUpside(["FY"]));
++  fireEvent.click(screen.getByRole("radio", { name: /^Upside/ }));
++  fireEvent.click(chip("Quarter"));
++  const checked = screen
++    .getAllByRole("radio", { name: /case$|^All$/ })
++    .filter((c) => c.getAttribute("aria-checked") === "true");
++  expect(checked.map((c) => c.textContent)).toEqual(["Base case"]);
++  expect(screen.queryByText(/ · not in this run/)).toBeNull();
++});
+diff --git a/web/src/pages/connected/report/Forecast.recovery.test.tsx b/web/src/pages/connected/report/Forecast.recovery.test.tsx
+index bd56312c6..9f1e64c38 100644
+--- a/web/src/pages/connected/report/Forecast.recovery.test.tsx
++++ b/web/src/pages/connected/report/Forecast.recovery.test.tsx
+@@ -982,26 +982,15 @@ it("lists a model-level limit that starts with a word and a colon which is no ro
+   expect(document.body.textContent).not.toContain(ledger);
+ });
+ 
+-it("keeps a missing case empty across the assumptions and model, then restores the published cases", () => {
++it("leaves the selected case and tiles unchanged when a missing case's chip is pressed, then restores all cases", () => {
+   const { view } = fixture();
+   render(<Forecast view={view} run={run} />);
+   expect(screen.queryByRole("group", { name: "Assumption cases" })).toBeNull();
+-  fireEvent.click(caseButton("Upside: not in this run"));
+-  // G-10: the reason is in the chip name (clicked above); no separate "Hatched:" note.
+-  expect(screen.queryByText(/^Hatched/)).toBeNull();
+-  expect(
+-    within(screen.getByRole("region", { name: "Forecast grid" })).getByText(
+-      "Upside · not in this run",
+-    ),
+-  ).toBeVisible();
+-  for (const name of ["Assumptions by case", "Forecast grid"]) {
+-    const tile = within(screen.getByRole("region", { name }));
+-    expect(tile.getByText("Value not available")).toBeInTheDocument();
+-    expect(
+-      tile.queryByRole("table", { name: /^(Forecast assumptions by year|Forecast grid)$/u }),
+-    ).toBeNull();
+-  }
+-  expect(screen.queryByLabelText("Selected case cash proxy")).toBeNull();
++  const before = document.body.innerHTML;
++  const absent = caseButton("Upside: not in this run");
++  expect(absent).toHaveAttribute("aria-disabled", "true"); // E-RP-05
++  fireEvent.click(absent);
++  expect(document.body.innerHTML).toBe(before);
+   fireEvent.click(caseButton("All"));
+   const grid = within(screen.getByRole("table", { name: "Forecast grid" }));
+   for (const name of ["Forecast · Base case", "Forecast · Downside shock"]) {
+diff --git a/web/src/pages/connected/report/ForecastCaseSwitch.audit.test.tsx b/web/src/pages/connected/report/ForecastCaseSwitch.audit.test.tsx
+new file mode 100644
+index 000000000..10136b7ce
+--- /dev/null
++++ b/web/src/pages/connected/report/ForecastCaseSwitch.audit.test.tsx
+@@ -0,0 +1,32 @@
++import { cleanup, fireEvent, render, screen } from "@testing-library/react";
++import { afterEach, expect, it, vi } from "vitest";
++import { ForecastCaseSwitch } from "./ForecastHeader";
++
++afterEach(cleanup);
++
++const CASES = [
++  { name: "Base", rawGroup: "Base", hatched: false },
++  {
++    name: "Upside",
++    rawGroup: "Upside",
++    hatched: true,
++    absent: "not in this run",
++    mode: "missing" as const,
++  },
++  { name: "Downside", rawGroup: "Downside", hatched: false },
++];
++
++// E-RP-05 (RP-052)
++it("disables a chip for an absent case for pointer and keyboard and skips it on arrow keys", () => {
++  const onSelect = vi.fn();
++  render(<ForecastCaseSwitch cases={CASES} current="Base" onSelect={onSelect} />);
++  const absent = screen.getByRole("radio", { name: "Upside: not in this run" });
++  expect(absent).toHaveAttribute("aria-disabled", "true");
++  expect(absent).not.toHaveAttribute("aria-checked", "true");
++  expect(absent.className).toMatch(/gap-hatch/);
++  fireEvent.click(absent);
++  fireEvent.keyDown(absent, { key: "Enter" });
++  expect(onSelect).not.toHaveBeenCalled();
++  fireEvent.keyDown(screen.getByRole("radio", { name: "Base" }), { key: "ArrowRight" });
++  expect(onSelect).toHaveBeenCalledExactlyOnceWith("Downside");
++});
+diff --git a/web/src/pages/connected/report/ForecastHeader.tsx b/web/src/pages/connected/report/ForecastHeader.tsx
+index 9120d2bda..248aafc8b 100644
+--- a/web/src/pages/connected/report/ForecastHeader.tsx
++++ b/web/src/pages/connected/report/ForecastHeader.tsx
+@@ -69,9 +69,11 @@ export function ForecastCaseSwitch({
+         onChange={onSelect}
+         // A chip is text only: it carries the case's unique name, and a hatched case also its
+         // absence reason, so the marker is words, not a glyph.
+-        options={cases.map(({ key, name, hatched, absent }) => ({
++        options={cases.map(({ key, name, hatched, absent, mode }) => ({
+           value: key ?? name,
+           label: hatched ? `${name}: ${absent ?? ""}` : name,
++          // Only a case the model lacks is disabled; a held case with no leverage figure is not.
++          disabled: mode === "missing",
+         }))}
+       />
+     </div>
+diff --git a/web/src/pages/connected/report/calendarRows.ts b/web/src/pages/connected/report/calendarRows.ts
+new file mode 100644
+index 000000000..75e7a362f
+--- /dev/null
++++ b/web/src/pages/connected/report/calendarRows.ts
+@@ -0,0 +1,32 @@
++export type EventLocation = { owner: string; href: string };
++export type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
++
++/** What the Calendar draws for a name that only cites a register; it says nothing about the event. */
++const PLACEHOLDER_NAME = "See Evidence";
++
++/** One event as the reader sees it, with every row (one per recording module) that states it. */
++export type FoldedEvent<R extends CalendarRow> = { key: string; rows: R[] };
++
++/**
++ * Rows from several modules are one event only when they state the same date, precision, name,
++ * status, relevance and timing note; an unnamed row is never merged. The Calendar and "Dates to
++ * watch" both read their events through this fold.
++ */
++export function foldRows<R extends CalendarRow & { timingWithinRecordedPeriod?: boolean }>(
++  rows: readonly R[],
++): FoldedEvent<R>[] {
++  const found = new Map<string, FoldedEvent<R>>();
++  for (const [at, row] of rows.entries()) {
++    const named = row.cells[3] && row.cells[3] !== PLACEHOLDER_NAME;
++    const key = named
++      ? JSON.stringify([
++          ...[0, 1, 3, 4, 6].map((index) => row.cells[index] ?? ""),
++          row.timingWithinRecordedPeriod,
++        ])
++      : `unnamed-${String(at)}`;
++    const known = found.get(key);
++    if (known) known.rows.push(row);
++    else found.set(key, { key, rows: [row] });
++  }
++  return [...found.values()];
++}
+diff --git a/web/src/pages/connected/report/leads/cp2g.test.tsx b/web/src/pages/connected/report/leads/cp2g.test.tsx
+index 819976357..8489a671c 100644
+--- a/web/src/pages/connected/report/leads/cp2g.test.tsx
++++ b/web/src/pages/connected/report/leads/cp2g.test.tsx
+@@ -203,15 +203,15 @@ it("shows a saved output's assumptions and exact source when it has no linked mo
+   );
+ });
+ 
+-it("leaves an unavailable upside as a gap in both the assumptions and statement", () => {
++it("keeps the statement and assumptions unchanged when the unavailable upside chip is pressed", () => {
+   const selected = output("a", undefined, true);
+   open([selected], [model(selected, "100", false)]);
+-  fireEvent.click(caseControl().getByRole("radio", { name: /Upside: not in this run/ }));
+-  expect(screen.queryByRole("table", { name: "Forecast grid" })).toBeNull();
+-  expect(screen.queryByRole("table", { name: "Forecast assumptions by year" })).toBeNull();
+-  expect(screen.getByRole("region", { name: "Forecast grid" })).toHaveTextContent(
+-    "Value not available",
+-  );
++  const chip = caseControl().getByRole("radio", { name: /Upside: not in this run/ });
++  expect(chip).toHaveAttribute("aria-disabled", "true"); // E-RP-05
++  const before = document.body.innerHTML;
++  fireEvent.click(chip);
++  expect(document.body.innerHTML).toBe(before);
++  expect(screen.getByRole("table", { name: "Forecast grid" })).toBeInTheDocument();
+ });
+ 
+ it("uses the exact legacy publication path when no pin was emitted", () => {
+diff --git a/web/src/pages/connected/report/overview/DatesRow.tsx b/web/src/pages/connected/report/overview/DatesRow.tsx
+index 05a99f6a8..c27943d28 100644
+--- a/web/src/pages/connected/report/overview/DatesRow.tsx
++++ b/web/src/pages/connected/report/overview/DatesRow.tsx
+@@ -3,6 +3,7 @@ import { Button } from "@/components/base/buttons/button";
+ import type { PublishedRun, Snapshot } from "../../publishedReport";
+ import type { ReportView } from "../../reportView";
+ import { buildCalendar, upcomingCalendarRows } from "../Calendar";
++import { foldRows } from "../calendarRows";
+ import { asOfDate } from "../../runFigures";
+ import { cx } from "@/utils/cx";
+ import { TextLink, textLinkClass } from "../../../run/TextLink";
+@@ -19,31 +20,16 @@ const NEAR = 18;
+ const LANES = 3;
+ const LANE = 30;
+ 
+-/**
+- * One dated event as the reader sees it. Rows from several modules are one event only when they
+- * state the same date, name, status, relevance and timing note; an unnamed row is never merged.
+- */
++/** One dated event as the reader sees it: the Calendar's fold of the rows that state it. */
+ type Event = { key: string; date: string; name: string; from: number; rows: WatchRow[] };
+ 
+-/** What the Calendar draws for a name that only cites a register; it says nothing about the event. */
+-const PLACEHOLDER_NAME = "See Evidence";
+-
+ function events(rows: readonly WatchRow[]): Event[] {
+-  const found = new Map<string, Event>();
+-  for (const [at, row] of rows.entries()) {
+-    const name = row.cells[3] ? labelText(row.cells[3], "An event") : "Dated event";
+-    const facts = [row.cells[0], row.cells[3], row.cells[4], row.cells[6]].map(
+-      (cell) => cell ?? "",
+-    );
+-    const key =
+-      row.cells[3] && row.cells[3] !== PLACEHOLDER_NAME
+-        ? JSON.stringify([...facts, row.timingWithinRecordedPeriod])
+-        : `unnamed-${String(at)}`;
+-    const known = found.get(key);
+-    if (known) known.rows.push(row);
+-    else found.set(key, { key, date: row.cells[0] ?? "", name, from: row.from, rows: [row] });
+-  }
+-  return [...found.values()];
++  return foldRows(rows).flatMap(({ key, rows: folded }) => {
++    const [first] = folded;
++    if (!first) return [];
++    const name = first.cells[3] ? labelText(first.cells[3], "An event") : "Dated event";
++    return [{ key, date: first.cells[0] ?? "", name, from: first.from, rows: folded }];
++  });
+ }
+ 
+ const shown = (date: string) => asOfDate(date);
