@@ -414,6 +414,7 @@ class _Table:
     whole: bool = False
     far: int = 0
     skipped: tuple[str, ...] = ()  # sheets passed over, each with the reason
+    dated: _AsOf = (None, None)  # the as-of date the table's own workbook states elsewhere
 
     @property
     def priced(self) -> bool:
@@ -515,6 +516,84 @@ def _workbook_table(file: str, raw: bytes) -> _Table:
     if first is not None:
         raise PortfolioFileError(str(first)) from first
     raise PortfolioFileError(_NO_HEADER.format(file))
+
+
+# The portfolio template's sheets (`docs/templates/portfolio.template.xlsx`, owner D145): a workbook
+# with all of them is the template, whatever its holdings sheet's header says. README is not needed.
+_TEMPLATE_SHEETS = frozenset(
+    {
+        *("Mandate", "Exposure_Summary", "Rating_Distribution", "Sector_Exposure"),
+        *("Top_Holdings", "Maturity_Profile", "Compliance_Monitor", "Holdings_Detail"),
+    }
+)
+_TEMPLATE_HOLDINGS = "Holdings_Detail"
+
+
+def _template_as_of(rows: Grid, order: DateOrder | None) -> _AsOf:
+    """The as-of date of the template's Exposure_Summary: its `as_of` column's dates when they all
+    agree; none (with the reason) when one is unreadable or two differ."""
+    if not rows:
+        return None, None
+    column = next((i for i, c in enumerate(rows[0][1]) if pe.folded(c.text) == "as_of"), None)
+    if column is None:
+        return None, None
+    found: set[date] = set()
+    for _, cells in rows[1:]:
+        if column >= len(cells) or pe.folded(cells[column].text) in _BLANK:
+            continue
+        read = _as_of_in(cells[column], order)
+        if read is None:
+            return None, f"The as-of date {cells[column].text[:_ECHO]} is not a date: none is read."
+        if read[0] is None:
+            return read
+        found.add(read[0])
+    if len(found) > 1:
+        return None, "Exposure_Summary states more than one as-of date: no as-of date is read."
+    return (found.pop(), None) if found else (None, None)
+
+
+def _template_table(files: Mapping[str, bytes]) -> _Table | None:
+    """The Holdings_Detail of a workbook whose sheet set is the portfolio template's, else None.
+    The sheets other than Holdings_Detail are read by `pe.read_export` (mandate, limits)."""
+    held = [
+        name
+        for name in sorted(files)
+        if name.lower().endswith(".xlsx")
+        and _TEMPLATE_SHEETS <= set(pe.workbook_sheets(files[name]))
+    ]
+    if len(held) > 1:
+        raise PortfolioFileError(
+            f"These files hold more than one portfolio: {', '.join(held)}. "
+            "Read one portfolio at a time."
+        )
+    for name in held:
+        raw = files[name]
+        rows = pe.sheet_rows(raw, _TEMPLATE_HOLDINGS) or []
+        table = _header_table(name, rows)
+        if table is None:
+            raise PortfolioFileError(_NO_HEADER.format(f"{name}: {_TEMPLATE_HOLDINGS}"))
+        summary = pe.sheet_rows(raw, "Exposure_Summary") or []
+        heads = [_words(text) for text in table.header]
+        taken = set(table.columns.values())
+        # The template's `pct_nav` is the weight, as a plain percentage (2.5 is 2.5 % NAV).
+        weight = next(
+            (i for i, h in enumerate(heads) if h == ("pct", "nav") and i not in taken), None
+        )
+        columns = dict(table.columns)
+        if "weight" not in columns and weight is not None:
+            columns["weight"] = weight
+        # README: cells right of the last header are not read, so a row is blank or a position
+        # by its cells within the header's width only (S6 R1)
+        width = max((i + 1 for i, text in enumerate(table.header) if text), default=0)
+        return replace(
+            table,
+            rows=[(n, cells[:width] if n > table.start else cells) for n, cells in table.rows],
+            columns=columns,
+            whole=True,  # the template's sheet is one table: blank rows between positions skip
+            far=pe.far_cells(raw, _TEMPLATE_HOLDINGS),
+            dated=_template_as_of(summary, None),
+        )
+    return None
 
 
 def _any_table(files: Mapping[str, bytes]) -> _Table:
@@ -1149,6 +1228,8 @@ def _portfolio(
     above = [(number, cells) for number, cells in table.rows if number < table.start]
     as_of = _mandate_date(export, reference.date_order)
     if as_of == (None, None):
+        as_of = table.dated
+    if as_of == (None, None):
         as_of = _stated_date(above, reference.date_order)
     ticker = _stated_text(above, ("ticker",), ("symbol",), extract=ticker_in)
     used = {table.file} | {
@@ -1262,7 +1343,7 @@ def read_portfolio_files(
     _utc(stored_at)
     chosen = reference if reference is not None else custom(name or "")
     with _reading(files):
-        table = _export_table(files) or _any_table(files)
+        table = _export_table(files) or _template_table(files) or _any_table(files)
         return _portfolio(chosen, files, table, stored_at)
 
 
