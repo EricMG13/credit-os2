@@ -52,9 +52,10 @@ from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import cp1_currency, period_order
-from deploy_workflow.method_scripts import _register_start, currency_of
+from deploy_workflow.method_scripts import _register_start
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
 from deploy_workflow.owners.cpos_periods import period_of
+from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.recommendation import RECOMMENDATION_NAMES
 
 _LOG = logging.getLogger(__name__)
@@ -875,7 +876,8 @@ _DEBT_MONEY = {
     *("reportingcurrencyamount", "annualamortisation", "annualamortization"),
 }
 _NOT_MONEY = re.compile(
-    r"\s*[(+-]?[\d.,]+\)?\s*(?:%|bps?\b|basis\s+points?\b|pct\b|per ?cent\b)",
+    r"\s*[(+-]?[\d.,]+(?:\s*[-–]\s*[\d.,]+)?\)?\s*"
+    r"(?:%|bps?\b|basis[\s-]+points?\b|percentage[\s-]+points?\b|pct\b|per ?cent\b)",
     re.IGNORECASE,
 )
 
@@ -982,7 +984,7 @@ def _debt_column_units(
         if not money:
             continue
         if unit is not None and (
-            _NOT_MONEY.match(cell.text)
+            _NOT_MONEY.match(_strip_emphasis(cell.text))
             or not _in_row_currency(unit, rows, cell.line, term, declared is not None)
         ):
             unit = None
@@ -1004,26 +1006,49 @@ def _period_debt_unit(declared: str | None, registered: str | None, noted: bool)
     return None if noted or period is None else registered
 
 
-_GAP_CURRENCY_PREFIXES = (
-    "not supplied",
-    "not stated",
-    "not in handoff",
-    "not applicable",
-    "not provided",
-    "not available",
-    "not disclosed",
-    "unavailable",
-    "unknown",
-    "unclear",
-    "unconfirmed",
-    "[insufficient",
-    "insufficient",
+_CURRENCY_EXACT_NAMES = {
+    "us dollar": "USD",
+    "us dollars": "USD",
+    "u.s. dollar": "USD",
+    "u.s. dollars": "USD",
+    "united states dollar": "USD",
+    "united states dollars": "USD",
+    "british pound": "GBP",
+    "british pounds": "GBP",
+    "pound sterling": "GBP",
+    "pounds sterling": "GBP",
+    "uk pound": "GBP",
+    "uk pounds": "GBP",
+    "euro": "EUR",
+    "euros": "EUR",
+}
+_CURRENCY_EXACT_SYMBOLS = {"us$": "USD", "€": "EUR", "£": "GBP"}
+_CURRENCY_WITH_QUALIFIER = re.compile(
+    r"([A-Z]{3})\s+(?:"
+    r"(?i:reporting\s+(?:currency|equivalent))"
+    r"|(?i:\((?:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)\))"
+    r"|(?i:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)"
+    r")"
 )
-_CURRENCY_PROSE_DENIAL = re.compile(
-    r"\b(?:not|non|no|neither|nor|cannot|can't|except|excluding|excl|other\s+than|"
-    r"unknown|unclear|unconfirmed|unspecified|multiple|various|mixed)\b",
-    re.IGNORECASE,
-)
+
+
+def _strip_emphasis(text: str) -> str:
+    return re.sub(r"[*_`]", "", text).strip()
+
+
+def _exact_row_currency(cell: str) -> str | None:
+    """The single ISO 4217 currency code an explicit Currency cell names, else None."""
+    cleaned = re.sub(r"\s+", " ", _strip_emphasis(cell))
+    if not cleaned:
+        return None
+    if cleaned in ISO_4217:
+        return cleaned
+    if (matched := _CURRENCY_WITH_QUALIFIER.fullmatch(cleaned)) and matched[1] in ISO_4217:
+        return matched[1]
+    normalized = cleaned.casefold()
+    if normalized in _CURRENCY_EXACT_SYMBOLS:
+        return _CURRENCY_EXACT_SYMBOLS[normalized]
+    return _CURRENCY_EXACT_NAMES.get(normalized)
 
 
 def _in_row_currency(
@@ -1038,17 +1063,10 @@ def _in_row_currency(
         return False
     if term == "reportingcurrencyamount":
         return rows.reporting == parts[0]
-    cell = rows.currency.get(line, "").strip()
-    if not cell:
+    raw = rows.currency.get(line, "")
+    if not raw.strip():
         return declared
-    folded = re.sub(r"\s+", " ", cell.casefold())
-    if (
-        folded.startswith(_GAP_CURRENCY_PREFIXES)
-        or "?" in cell
-        or _CURRENCY_PROSE_DENIAL.search(cell)
-    ):
-        return False
-    return currency_of(cell) == parts[0]
+    return _exact_row_currency(raw) == parts[0]
 
 
 def _debt_caption(page: _Page, block: str, column: str) -> str:

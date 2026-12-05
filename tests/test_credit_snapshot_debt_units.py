@@ -470,6 +470,15 @@ def test_aliased_dated_debt_column_only_keeps_unit_when_merged_rows_agree(
         "Not stated: GBP",
         "Not GBP",
         "GBP?",
+        "N/A (GBP)",
+        "N/A: GBP",
+        "n.a. (GBP)",
+        "None (GBP)",
+        "GBP (TBC)",
+        "GBP / $",
+        "Assumed GBP",
+        "GBP (estimated)",
+        "GBP (unverified)",
     ],
 )
 def test_non_blank_gap_ambiguous_or_negated_currency_withholds_heading_unit(tmp_path, bad_currency):
@@ -490,6 +499,50 @@ def test_non_blank_gap_ambiguous_or_negated_currency_withholds_heading_unit(tmp_
     }
 
 
+def test_aus_dollar_is_not_treated_as_usd(tmp_path):
+    def edit(text):
+        text = one_currency("All money columns below are USD millions.", "USD")(text)
+        row = "| First lien | Senior secured | USD |"
+        assert row in text
+        return text.replace(row, "| First lien | Senior secured | AUS$ |", 1)
+
+    book, rows = full_case(tmp_path, edit)
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
+        "Principal": "Principal",
+        "Drawn": "Drawn",
+    }
+    assert headings(book, rows, MODEL_DEBT, ("Principal", "Drawn")) == {
+        "Principal": "Principal",
+        "Drawn": "Drawn",
+    }
+
+
+@pytest.mark.parametrize(
+    "good_currency",
+    [
+        "**GBP**",
+        "`GBP`",
+        "_GBP_",
+        "£",
+        "British pounds",
+        "GBP (millions)",
+        "GBP reporting currency",
+        "GBP reporting equivalent",
+    ],
+)
+def test_explicit_allowlisted_currency_formats_keep_heading_unit(tmp_path, good_currency):
+    def edit(text):
+        text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
+        row = "| First lien | Senior secured | GBP |"
+        assert row in text
+        return text.replace(row, f"| First lien | Senior secured | {good_currency} |", 1)
+
+    book, rows = full_case(tmp_path, edit)
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == {
+        "Principal": "Principal (GBP thousands)"
+    }
+
+
 def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
     def edit(text):
         text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
@@ -503,7 +556,21 @@ def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
     }
 
 
-@pytest.mark.parametrize("rate_text", ["100 basis points", "1.0 pct", "1 basis point", "2.5 PCT"])
+@pytest.mark.parametrize(
+    "rate_text",
+    [
+        "100 basis points",
+        "1.0 pct",
+        "1 basis point",
+        "2.5 PCT",
+        "**1.0%**",
+        "`100 bps`",
+        "100-200 bps",
+        "1.0-2.0%",
+        "100 basis-points",
+        "1.0 percentage points",
+    ],
+)
 def test_money_column_with_basis_points_or_pct_text_is_not_headed_with_money(tmp_path, rate_text):
     def edit(text):
         text = one_currency("All money columns below are GBP thousands.", "GBP")(text)
