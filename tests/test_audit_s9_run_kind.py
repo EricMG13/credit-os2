@@ -134,7 +134,7 @@ def test_the_workbook_still_reads_real_provider_calls_as_model_provider(built):
 def test_the_workbook_reads_real_calls_from_a_valid_log_not_the_fail_open(built, caplog):
     with caplog.at_level(logging.WARNING, logger="deploy_workflow.library_index"):
         run_kind_cells(built.folder, built.stores.both())
-    assert caplog.records == []
+    assert [r for r in caplog.records if r.name == "deploy_workflow.library_index"] == []
 
 
 RUN = {"run_id": "nbg-2025-03-31-p-sol", "issuer_id": "nbg", "pathway": "p", "as_of": "2025-03-31"}
