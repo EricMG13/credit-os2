@@ -89,7 +89,7 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
   it("titles the tile plainly, the unit and periods in the kicker", () => {
     const tile = draw();
     expect(within(tile).getByRole("heading", { level: 3 }).textContent).toBe("Net debt");
-    expect(tile.textContent).toContain("Net debt, $m · FY2023 → FY2024");
+    expect(tile.textContent).toContain("Net debt, $m · FY23 → FY24");
   });
 
   it("draws each period's net debt and its cash to gross debt as stated, proportional from zero", () => {
@@ -154,8 +154,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     for (const mark of marks(tile).slice(2))
       expect(mark.getAttribute("class")).toContain("fill-category-3");
     expect(stripLabels(tile)).toEqual([
-      "FY2023",
-      "FY2024",
+      "FY23",
+      "FY24",
       `Pro forma · ${SECURITISATION}`,
       `Pro forma · ${DIVIDEND_NAME}`,
       `Pro forma · ${REPURCHASES}`,
@@ -202,7 +202,7 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     const tile = draw();
     const strip = within(tile).getByRole("img", { name: /Net debt \/ EBITDA/ });
     expect(strip.getAttribute("aria-label")).toBe(
-      `Net debt / EBITDA on its own scale: FY2023 5.17x, FY2024 4.88x, pro forma ${SECURITISATION} 4.88x, pro forma ${DIVIDEND_NAME} 6.02x, pro forma ${REPURCHASES} 4.97x, pro forma ${RAPTOR} 4.88x, pro forma ${CPI} 4.88x.`,
+      `Net debt / EBITDA on its own scale: FY23 5.17x, FY24 4.88x, pro forma ${SECURITISATION} 4.88x, pro forma ${DIVIDEND_NAME} 6.02x, pro forma ${REPURCHASES} 4.97x, pro forma ${RAPTOR} 4.88x, pro forma ${CPI} 4.88x.`,
     );
   });
 
@@ -233,8 +233,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
     expect(well.textContent).toContain("Liquidity · Cash plus available revolver");
     const rows = [...well.querySelectorAll("[data-liquidity]")].map((row) => row.textContent);
     expect(rows).toEqual([
-      "FY20234,227cash 3,472 · undrawn committed facilities 755",
-      "FY20247,104cash 6,261 · undrawn committed facilities 843",
+      "FY234,227cash 3,472 · undrawn committed facilities 755",
+      "FY247,104cash 6,261 · undrawn committed facilities 843",
     ]);
   });
 
@@ -260,8 +260,8 @@ describe("Net debt: the accepted handoff, FY2023 and FY2024", () => {
         "Net debt",
         "Net debt / EBITDA",
       ],
-      ["FY2023", "Not applicable", "Not applicable", "19,750", "3,472", "16,278", "5.17x"],
-      ["FY2024", "Not applicable", "Not applicable", "24,880", "6,261", "18,619", "4.88x"],
+      ["FY23", "Not applicable", "Not applicable", "19,750", "3,472", "16,278", "5.17x"],
+      ["FY24", "Not applicable", "Not applicable", "24,880", "6,261", "18,619", "4.88x"],
     ]);
     expect(rows[5]).toEqual([
       "Pro forma: Common-stock repurchases",
@@ -322,7 +322,7 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
     const tile = draw(oneAdjustment());
     const strip = within(tile).getByRole("img", { name: /Net debt \/ EBITDA/ });
     expect(strip.getAttribute("aria-label")).toBe(
-      `Net debt / EBITDA on its own scale: FY2023 5.17x, FY2024 4.88x, pro forma ${DIVIDEND_NAME} 6.02x.`,
+      `Net debt / EBITDA on its own scale: FY23 5.17x, FY24 4.88x, pro forma ${DIVIDEND_NAME} 6.02x.`,
     );
     expect(stripLabels(tile)).toContain(`Pro forma · ${DIVIDEND_NAME}`);
     expect(strip.querySelector("circle.fill-category-3")).not.toBeNull();
@@ -375,7 +375,7 @@ describe("Net debt: one or two stated pro formas are drawn as bars", () => {
 describe("Net debt: other real handoffs and gap states", () => {
   it("draws the relative value handoff's one period, its two adjustments, no comparison", () => {
     const tile = draw(relativeValueCp1Entry());
-    expect(tile.textContent).toContain("Net debt, $m · FY2024");
+    expect(tile.textContent).toContain("Net debt, $m · FY24");
     expect(
       [...tile.querySelectorAll("rect[data-bar]")].map((b) => b.getAttribute("data-bar")),
     ).toEqual(["FY2024", "Pro forma", "Pro forma"]);
@@ -402,7 +402,7 @@ describe("Net debt: other real handoffs and gap states", () => {
     const well = within(tile).getByRole("group", { name: "Liquidity" });
     expect(well.textContent).not.toContain("revolver");
     expect([...well.querySelectorAll("[data-liquidity]")].map((r) => r.textContent)).toEqual([
-      "FY2024cash 6,261 · undrawn committed facilities 1,006",
+      "FY24cash 6,261 · undrawn committed facilities 1,006",
     ]);
     noAnalysis(tile);
   });
@@ -428,13 +428,13 @@ describe("Net debt: other real handoffs and gap states", () => {
     );
     expect(within(tile).queryByRole("img", { name: /Net debt \/ EBITDA/ })).toBeNull();
     expect(within(tile).getByRole("list", { name: /Net debt \/ EBITDA/ }).textContent).toBe(
-      "FY20244.88x",
+      "FY244.88x",
     );
   });
 
   it("draws the three-period mutation's FY2022 as the hatched gap with its reason, in place", () => {
     const tile = draw(threePeriodCp1());
-    expect(tile.textContent).toContain("Net debt, $m · FY2022 → FY2023 → FY2024");
+    expect(tile.textContent).toContain("Net debt, $m · FY22 → FY23 → FY24");
     const row = tile.querySelector('[data-row="FY2022"]');
     expect(row?.querySelector("rect[data-bar]")).toBeNull();
     expect(row?.querySelector("[data-gap]")?.getAttribute("data-gap")).toBe(
@@ -535,9 +535,7 @@ describe("Net debt: five scrambled periods in the one period order", () => {
 
   it("draws the bars and the leverage marks in rule order, each figure its own", () => {
     const tile = draw(mixedPeriodsCp1());
-    expect(tile.textContent).toContain(
-      "Net debt, $m · FY2023 → FY2024 → LTM Jun-2025 → PF FY2024 → FY2025E",
-    );
+    expect(tile.textContent).toContain("Net debt, $m · FY23 → FY24 → LTM Jun-25 → PF FY24 → FY25E");
     const bars = [...tile.querySelectorAll("svg:not([data-strip]) rect[data-bar]")];
     expect(bars.map((node) => node.getAttribute("data-bar"))).toEqual(ORDER);
     expect(bars.map((node) => attr(node, "data-value"))).toEqual([
@@ -574,9 +572,7 @@ describe("Net debt: five scrambled periods in the one period order", () => {
       narrowBars.bars.every((b, i) => b.centre > (narrowBars.bars[i - 1]?.centre ?? -Infinity)),
     ).toBe(true);
     const tile = draw(mixedPeriodsCp1());
-    expect(tile.textContent).toContain(
-      "FY2023, FY2024, PF FY2024, FY2025E net debtLTM Jun-2025 net debt",
-    );
+    expect(tile.textContent).toContain("FY23, FY24, PF FY24, FY25E net debtLTM Jun-25 net debt");
   });
 
   it("only pro forma and forecast rows: every row drawn, none marked as the current period", () => {

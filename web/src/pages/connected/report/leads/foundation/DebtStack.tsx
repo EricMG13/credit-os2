@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { ReactNode } from "react";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
 import { MissingValue } from "@/components/gap/MissingValue";
@@ -526,7 +527,9 @@ export function CapitalLadder({ lead }: { lead: LeadProps }) {
     <div className="grid min-w-0 gap-3">
       <div className="flex items-start justify-between gap-3">
         <p className="text-small text-text-secondary">
-          {ladder.period ? `Cash and net debt as of ${ladder.period}` : "First claim at the top"}
+          {ladder.period
+            ? `Cash and net debt as of ${periodLabel(ladder.period)}`
+            : "First claim at the top"}
         </p>
         {line !== undefined && (
           <PublishedSource

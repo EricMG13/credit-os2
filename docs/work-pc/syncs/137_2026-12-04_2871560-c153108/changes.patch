@@ -1,0 +1,215 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 79c0862b0..8afedb79f 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-04 — Audit S16: Coverage report state reads Unverified as the Library does (#381, `fix/audit-s16-coverage-state`)
++
++- Scope: candidate `885838486` (head `88583848649`), stacked on #378 (S11) at `545aa193a`; open, not merged. Coverage "Report state" reads Unverified for a published run whose publication is not verified (D194, carrying owner D146); `run_state` in `react_frontend/coverage.py` follows the Library's order; the filter offers Delivered, Partial, Unverified, Test preview. The parity pin in `tests/test_screens_parity_round.py` is re-keyed from "Delivered" to "Unverified" for a not-verified record, as D194 requires. Merge order: after #377 (S1) and #378 (S11).
++- What changes for existing users: A screen saved with "Delivered" no longer matches unverified runs until "Unverified" is added to it, and such a screen with membership alerts will report those issuers as having left, once, at its next evaluation. Saved screens need no migration.
++- D211 context: this PR alone carries the Coverage "Unverified, not Delivered" fix; it was removed from #384. The quality-loop D-WCV-015 tests pass at `88583848649`: 4 pytest, 52 vitest (run in a scratch copy).
++- Reviews: `mx-precise` spec PASS, quality PASS, red at base confirmed; finish step 2 no High or Medium; browser filter list MATCH on a real server (listing checks route-intercepted); pre-merge `mx-architect` PASS, Lows parked; `/code-review` no High or Medium, one Low; Impeccable FIX on merge order only.
++- Ledger: S16.1 `agent=mx-feature fix-rounds=0 gates-first-pass=n`.
++- Not verified: a real unverified run end to end (no ordinary path produces one); Library and Coverage side by side in one app; `coverage/membership.test.ts` (fails to load at base, fixture path); the full web suite (weekly CI); gate exit codes (the PR body states none).
++
+ ## 2026-12-04 — Unknown addresses show "Page not found"; one Coverage screen per save (#360, `claude/production-scale-local-testing-f999aa`)
+ 
+ - Scope: production-scale local test on stress-harness synthetic data (7 accounts, ~11.7k Signal stories, 24 run folders, 150-run index; real `web/dist`). F4: a signed-in browser GET no route answers (Accept `text/html`, outside API, asset, `/library/` and `/auth/` paths) gets 404 with the app page, so "Page not found" draws; JSON and file 404s and the auth gate unchanged. F8: Coverage "Save screen" sends one request per pending save. Candidate `53e02b27d`, base `2cb67cb4f`.
+@@ -981,17 +990,3 @@ render check: 5 failures per theme, all S2's Overview summary rows (fixed on S2'
+ - S1-T9c class coverage in CI: agent=mx-feature+mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=medium+low/unverified wall=9m cost=subscription.
+ - Not verified: the security job (red on `design/base` since the #313 merge for `rv_book.py` B405; S4 fixes it in L-S4b1); render check by the coordinator; Impeccable (end of run).
+ 
+-## 2026-12-02 — Design grill: `origin/main` merge (#313, #316) into `design/base`
+-
+-`design/base` `a212449db` → `1b9f85120` (+ fix `ac0bdbd4d`), merging `origin/main` `f3512ed08` (#313 security-gates job: bandit,
+-pip-audit, npm audit; #316 redo Low/Info batch: Coverage, Trend and Signal UI). Conflicts: `VERIFICATION.md`
+-(both sides' new entries kept; main's 2026-12-01 Redo entries kept; the 2026-11-26 and 2026-11-27 entries
+-trimmed to stay under the cap) and `web/src/styles/clean-sheet.css` (S1's `--cs-shadow-card: var(--shadow-card)`
+-kept; main's new `--cs-edge-shade` added, used by `clean-sheet-coverage.css`). Gates on `1b9f85120`:
+-`npm --prefix web run gates` 1 then 0: the theme key failed twice (#316's `--cs-edge-shade` depends on a token Dark and Dim set, so S1's export paper must re-declare it; fix `ac0bdbd4d`, mx-scaffold); on the rerun 11,545 of 11,546 passed, the one failure `ReportLibrary.design.test.tsx` (load-sensitive: 23 passed alone), and the steps after `test` (audit, unused, duplication, build, scripts, file gates) 0; `proof:connected` 0 (Chrome and Edge, this Mac); `tsc` 0; quality
+-gate `--base a212449db` 0 (10 Python files, 1,561 lines in scope); targeted Python (coverage_typed, final
+-audit tools, quality gate, r17d, screens membership, repo rules, react coverage) 268 passed; `lint-imports` 0;
+-Fallow 0; gitleaks 0.
+-
+-- Merge fix (export paper token): agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet/unverified effort=low/unverified wall=1m cost=subscription.
+-- Not verified: the CI run until written; #313's new security job on `design/base` (first run).
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 129671e62..2f9df2234 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -408,7 +408,7 @@ def _run_cells(
+ _ASSESSMENT_PATHWAYS = ("credit_snapshot", "deep_credit_assessment", "lite_credit_assessment")
+ _NOT_A_LEAD = ("CP-3", "CP-6", "CP-8")
+ _SHA256 = re.compile(r"[a-f0-9]{64}")
+-DELIVERED, PARTIAL, TEST_PREVIEW = "Delivered", "Partial", "Test preview"
++DELIVERED, PARTIAL, UNVERIFIED, TEST_PREVIEW = "Delivered", "Partial", "Unverified", "Test preview"
+ 
+ 
+ def _published_lead(
+@@ -433,12 +433,15 @@ def _published_lead(
+ 
+ def run_state(workspace: dict[str, Any], record: dict[str, Any], key: str, preview: bool) -> str:
+     """The Library's run state word for a published run (R17-18; `libraryRows/group.ts`
+-    `runStateOf`): Test preview in a preview; Partial where the run's scope is partial or it is a
+-    verified report that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
++    `runStateOf`, D194): Test preview in a preview; Unverified where the publication is not verified
++    or its scope is unverified; Partial where the run's scope is partial or it is a verified report
++    that is not an issuer assessment (`isIssuerAssessment`); else Delivered."""
+     if preview:
+         return TEST_PREVIEW
+     verified = record.get("publicationVerified") is True
+     scope = (record.get("assessmentScope") or "unverified") if verified else "unverified"
++    if scope == "unverified":
++        return UNVERIFIED
+     lead = _published_lead(workspace, record, key)
+     standard = scope == "standard" and lead is not None
+     pathway = record.get("pathway")
+diff --git a/tests/test_audit_s16_unverified.py b/tests/test_audit_s16_unverified.py
+new file mode 100644
+index 000000000..e27ba6356
+--- /dev/null
++++ b/tests/test_audit_s16_unverified.py
+@@ -0,0 +1,29 @@
++"""S16 (D194): Coverage's run state reads "Unverified" where the Library does. Expected words are
++written from the ruling, not from `run_state`."""
++
++from __future__ import annotations
++
++from typing import Any
++
++import pytest
++
++from react_frontend import coverage
++
++LEAD = {"module": "CP-2", "output": "o1", "sha256": "a" * 64, "line": 3, "text": "Credit view."}
++
++
++@pytest.mark.parametrize(
++    ("record", "preview", "word"),
++    [
++        ({"pathway": "credit_snapshot"}, False, "Unverified"),
++        ({"publicationVerified": False, "assessmentScope": "standard"}, False, "Unverified"),
++        ({"publicationVerified": True, "assessmentScope": "unverified"}, False, "Unverified"),
++        ({"publicationVerified": False}, True, "Test preview"),
++        ({"publicationVerified": True, "assessmentScope": "partial"}, False, "Partial"),
++    ],
++)
++def test_unverified_publication_reads_unverified(
++    monkeypatch: pytest.MonkeyPatch, record: dict[str, Any], preview: bool, word: str
++) -> None:
++    monkeypatch.setattr(coverage, "lead_summary", lambda *_: LEAD)
++    assert coverage.run_state({}, record, "k", preview=preview) == word
+diff --git a/tests/test_screens_parity_round.py b/tests/test_screens_parity_round.py
+index 7cd26e1d2..01d6ffc92 100644
+--- a/tests/test_screens_parity_round.py
++++ b/tests/test_screens_parity_round.py
+@@ -25,7 +25,7 @@ def test_every_run_of_the_real_reply_carries_a_library_state_word() -> None:
+     reply = coverage.coverage(_snapshot())
+     assert reply is not None
+     states = {run["state"] for issuer in reply["issuers"] for run in issuer["runs"]}
+-    assert states and states <= {"Delivered", "Partial", "Test preview"}
++    assert states and states <= {"Delivered", "Partial", "Unverified", "Test preview"}
+ 
+ 
+ def test_a_preview_snapshot_reads_test_preview() -> None:
+@@ -41,8 +41,8 @@ def test_a_preview_snapshot_reads_test_preview() -> None:
+         (
+             {"pathway": "credit_snapshot"},
+             None,
+-            "Delivered",
+-        ),  # not verified: the Library's Delivered
++            "Unverified",
++        ),  # not verified: the Library's Unverified (D194)
+         ({"publicationVerified": True, "assessmentScope": "partial"}, LEAD, "Partial"),
+         (
+             {
+diff --git a/web/src/pages/connected/coverage/FilterChips.s16.audit.test.tsx b/web/src/pages/connected/coverage/FilterChips.s16.audit.test.tsx
+new file mode 100644
+index 000000000..7cce55844
+--- /dev/null
++++ b/web/src/pages/connected/coverage/FilterChips.s16.audit.test.tsx
+@@ -0,0 +1,53 @@
++import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
++import { useState } from "react";
++import { FilterChips } from "./FilterChips";
++import { filterRows, groupOf, NO_FILTERS, REPORT_STATES, rowsOf, type Filters } from "./model";
++import { build, fact, NET } from "./replyFixture";
++
++afterEach(cleanup);
++
++// S16 (D194): the Report state words are the Library's: Delivered, Partial, Unverified, Test preview.
++const data = build(["a", "b"], [fact("a", NET, "6.53", "x"), fact("b", NET, "4.1", "x")]);
++const first = data.issuers[0];
++const second = data.issuers[1];
++if (!first?.runs[0] || !second?.runs[0]) throw new Error("fixture has no runs");
++first.runs[0].state = "Delivered";
++second.runs[0].state = "Unverified";
++
++it("the Report state chip lists Unverified after Partial, before Test preview", () => {
++  expect(REPORT_STATES).toEqual(["Delivered", "Partial", "Unverified", "Test preview"]);
++  const group = groupOf(data.periodGroups, null);
++  if (!group) throw new Error("no group");
++  const rows = rowsOf(data, group);
++  function Harness() {
++    const [filters, setFilters] = useState<Filters>(NO_FILTERS);
++    return (
++      <FilterChips
++        data={data}
++        rows={rows}
++        filters={filters}
++        onChange={setFilters}
++        options={{ ratings: [], pathways: [] }}
++      />
++    );
++  }
++  render(<Harness />);
++  const chip = screen.getByRole("button", { name: "Report state" });
++  act(() => {
++    chip.focus();
++  });
++  fireEvent.click(chip);
++  expect(
++    within(screen.getByRole("dialog")).getByRole("button", { name: "Unverified" }),
++  ).toBeTruthy();
++});
++
++it("Delivered excludes an unverified issuer and Unverified keeps only it", () => {
++  const group = groupOf(data.periodGroups, null);
++  if (!group) throw new Error("no group");
++  const rows = rowsOf(data, group);
++  const keys = (states: string[]) =>
++    filterRows(data, rows, { ...NO_FILTERS, states }).map(({ issuer }) => issuer.key);
++  expect(keys(["Delivered"])).toEqual(["a"]);
++  expect(keys(["Unverified"])).toEqual(["b"]);
++});
+diff --git a/web/src/pages/connected/coverage/model.ts b/web/src/pages/connected/coverage/model.ts
+index e681b6798..6af0f91e1 100644
+--- a/web/src/pages/connected/coverage/model.ts
++++ b/web/src/pages/connected/coverage/model.ts
+@@ -914,8 +914,8 @@ export const NO_FILTERS: Filters = {
+   news7d: false,
+ };
+ 
+-/** The Library's report-state words a run carries (R17-18), in the order the rail offers them. */
+-export const REPORT_STATES = ["Delivered", "Partial", "Test preview"] as const;
++/** The Library's report-state words a run carries (R17-18, D194), in the Library's `RUN_STATES` order. */
++export const REPORT_STATES = ["Delivered", "Partial", "Unverified", "Test preview"] as const;
+ 
+ /** The pathways the rows' newest runs follow: the id a screen saves (R17-19) and the title drawn. */
+ export function pathwaysOf(rows: readonly Row[]): { id: string; title: string }[] {
+diff --git a/web/src/pages/connected/coverageData.ts b/web/src/pages/connected/coverageData.ts
+index d304dfa15..e7a22eb8f 100644
+--- a/web/src/pages/connected/coverageData.ts
++++ b/web/src/pages/connected/coverageData.ts
+@@ -24,7 +24,7 @@ type TypedState = {
+   unknownFields?: number;
+ };
+ /** The Library's run state word for a published run, computed by the server (R17-18). */
+-type RunState = "Delivered" | "Partial" | "Test preview";
++type RunState = "Delivered" | "Partial" | "Unverified" | "Test preview";
+ export type CoverageRun = {
+   key: string;
+   folder: string;

@@ -609,7 +609,7 @@ function IntakeForm({
   const comparison = useComparisonPortfolio(() => {
     clearProblem("reference_portfolio");
   });
-  const standing = useStandingPortfolios();
+  const standing = useStandingPortfolios(mode === "synthetic");
   const publicFilings = usePublicFilings({
     asOf: context.run.as_of,
     busy: busy !== undefined,
