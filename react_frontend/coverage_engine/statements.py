@@ -50,12 +50,10 @@ fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow 
 debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
 total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
 net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
-ebitda_to_cash_interest|ebitda_reported|cash_interest|x|ebitda / cash interest"""
+ebitda_to_cash_interest|ebitda_reported|cash_interest|x|ebitda / cash interest""".splitlines()
 _RATIOS = {
     metric: (numerator, denominator, unit, names)
-    for metric, numerator, denominator, unit, *names in (
-        row.split("|") for row in _RATIO_ROWS.splitlines()
-    )
+    for metric, numerator, denominator, unit, *names in (row.split("|") for row in _RATIO_ROWS)
 }
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
 _STATEMENTS = {
@@ -84,6 +82,7 @@ _CENT = Decimal("0.01")
 _Cohort = tuple[str, str, str, str, str | None]
 _Fields = Mapping[str, str]
 _Observation = tuple[str, str, str, str]
+_Stated = tuple["PhysicalCell", Decimal, str | None]
 
 
 class ResolvedPeriod(NamedTuple):
@@ -202,8 +201,7 @@ def _unit(raw: str, stated_currency: str) -> tuple[str, str | None, str | None]:
         return "multiple", currency, None
     match = _MONEY.fullmatch(raw)
     token, suffix = match.groups(default="") if match else ("", "")
-    code = _CURRENCY.get(token, token)
-    if code in ISO_4217 and currency not in (None, code):
+    if (code := _CURRENCY.get(token, token)) in ISO_4217 and currency not in (None, code):
         return "incompatible", None, None
     scale_unit = suffix.casefold() if code in ISO_4217 else unit
     scale = _SCALE.get(scale_unit) or _SCALE.get(scale_unit + "s")
@@ -221,7 +219,7 @@ def _amount(raw: str, *, ratio_cell: bool) -> Decimal | None:
     return Decimal(text.replace(",", "")) if _NUMBER.fullmatch(text) else None
 
 
-def _observations(kind: str, fields: _Fields, written: _Fields) -> Iterator[_Observation]:
+def _observations(kind: str, fields: _Fields, row: _Fields) -> Iterator[_Observation]:
     period = fields.get("period", "")
     if columns := _RATIO_COLUMNS.get(kind):
         title, measure = columns
@@ -234,11 +232,9 @@ def _observations(kind: str, fields: _Fields, written: _Fields) -> Iterator[_Obs
     elif kind == "Net debt data":
         skip = {"period", "unit", "reporting unit", "currency", "consolidation basis"}
         skip |= {"basis", "basis and limitation", "source"}
-        yield from (
-            (h, period, v, "") for h, v in written.items() if period and _name(h) not in skip
-        )
+        yield from ((h, period, v, "") for h, v in row.items() if period and _name(h) not in skip)
     elif line_item := fields.get("line item") or fields.get("account"):
-        yield from ((line_item, h, v, "") for h, v in written.items() if _period_kind(h))
+        yield from ((line_item, h, v, "") for h, v in row.items() if _period_kind(h))
 
 
 def _in_scale(value: Decimal | None, source: str | None, target: str | None) -> Decimal | None:
@@ -266,9 +262,6 @@ def _ratio_number(
         return rounded if rounded else rounded.copy_abs()
 
 
-_Stated = tuple[PhysicalCell, Decimal, str | None]
-
-
 @dataclass(frozen=True)
 class StatementExtraction:
     periods: dict[str, ResolvedPeriod]
@@ -290,27 +283,20 @@ class StatementExtraction:
         primary = tuple(cell for cell in candidates if cell.statement_kind in _PRIMARY)
         candidates = primary or candidates
         numeric = [cell for cell in candidates if cell.value_decimal is not None]
-        representative = next(iter(numeric or candidates), None)
-        if representative is None:
-            return CanonicalValue(
-                *key, None, "unknown", None, None, False, (), "Account not supplied"
-            )
-        family, currency, scale = (
-            representative.unit_kind,
-            representative.currency,
-            representative.scale,
-        )
-        value, raw_unit = representative.value_decimal, _name(representative.unit_raw)
+        if (first := next(iter(numeric or candidates), None)) is None:
+            missing = "Account not supplied"
+            return CanonicalValue(*key, None, "unknown", None, None, False, (), missing)
+        family, currency, scale = first.unit_kind, first.currency, first.scale
+        value, raw_unit = first.value_decimal, _name(first.unit_raw)
         ambiguous = any(
             (cell.unit_kind, cell.currency) != (family, currency)
             or (not scale and not cell.scale and _name(cell.unit_raw) != raw_unit)
             or _in_scale(cell.value_decimal, cell.scale, scale) != value
             for cell in numeric[1:]
         )
-        gap = "Conflicting account candidates" if ambiguous else representative.gap_reason
-        unit = family, currency, scale
-        args = (*key, None if ambiguous else value, *unit, ambiguous, candidates, gap)
-        return CanonicalValue(*args)
+        gap = "Conflicting account candidates" if ambiguous else first.gap_reason
+        value = None if ambiguous else value
+        return CanonicalValue(*key, value, family, currency, scale, ambiguous, candidates, gap)
 
     def ratio(self, metric: str, period_label: str) -> RatioValue:
         key = metric, period_label
@@ -394,9 +380,8 @@ def extract_statements(
     """Read CP-1 statements with their written values, dates, units and physical locators."""
     if unknown := source.keys() - _StatementSource.__annotations__.keys():
         raise TypeError(f"unexpected keyword argument(s): {', '.join(sorted(unknown))}")
-    sections = source.get("sections")
-    if (markdown := source.get("markdown")) is not None:
-        sections = sections_of(markdown.lstrip("\ufeff"))
+    text = source.get("markdown")
+    sections = sections_of(text.lstrip("\ufeff")) if text is not None else source.get("sections")
     tables = [
         (_name(section["heading"]), block)
         for section in sections or ()
@@ -423,11 +408,10 @@ def extract_statements(
             ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
             for heading, written_period, raw, declaration in _observations(kind, fields, written):
                 label = match_label(written_period, ends) or written_period
-                period = periods.get(label)
                 account = kind == "Coverage data" and _name(heading) in _ACCOUNT_BY_NAME
                 value = None if rejected else _amount(raw, ratio_cell=ratio_cell and not account)
                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
-                timing = period[1:] if period else (None, None, None, None)
+                timing = period[1:] if (period := periods.get(label)) else (None, None, None, None)
                 data = row["line"], raw, value, gap, unit_raw
                 args = (*provenance, kind, heading, basis, label, *timing, *data, *unit)
                 yield PhysicalCell(*args), note, declaration
@@ -438,10 +422,10 @@ def extract_statements(
         if (kind := _STATEMENTS.get(heading)) is not None
         for pair in read_rows(kind, table)
     ]
-    currencies: dict[str, set[str]] = defaultdict(set)
+    currencies: dict[tuple[str, bool], set[str]] = defaultdict(set)
     for cell, _, _ in observations:
-        if cell.statement_kind in _PRIMARY and cell.currency:
-            currencies[cell.period_label].add(cell.currency)
+        if cell.consolidation_basis == consolidation_basis and cell.currency is not None:
+            currencies[cell.period_label, cell.statement_kind in _PRIMARY].add(cell.currency)
     cells: list[PhysicalCell] = []
     for cell, note, declaration in observations:
         label = cell.period_label
@@ -453,12 +437,31 @@ def extract_statements(
             and (parsed := _stated(cell, f"{declaration}; {note or ''}"))
         ):
             metric, value = parsed
-            if cell.currency is None and len(currencies[label]) == 1:
-                cell = replace(cell, currency=next(iter(currencies[label])))
+            reporting = currencies[label, True] or currencies[label, False]
+            if cell.currency is None and len(reporting) == 1:
+                cell = replace(cell, currency=next(iter(reporting)))
             stated[metric, label].append((cell, value, note))
         cells.append(cell)
     period_gaps = tuple({"period": p, "reason": r} for p, r in gaps.items())
     return StatementExtraction(periods, period_gaps, tuple(cells), consolidation_basis, stated)
+
+
+def _model_source(explicit: object, sources: Sequence[Mapping[str, Any]], recorded: object) -> str:
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    modules: list[str] = []
+    for src in sources:
+        if isinstance(module := src.get("module"), str) and module:
+            modules.append(module)
+        role = src.get("role")
+        paths = " ".join(str(src.get(key) or "") for key in ("output", "path"))
+        if role == "forecast" or "CP-2G" in paths:
+            modules.append("CP-2G")
+        elif role in ("annual", "financials") or "CP-1" in paths:
+            modules.append("CP-1")
+    if not modules and isinstance(recorded, (Mapping, Sequence)):
+        modules = [module for module in recorded if module in ("CP-2G", "CP-1")]
+    return next((m for m in ("CP-2G", "CP-1") if m in modules), next(iter(modules), "CP-2G"))
 
 
 def check_forecast_eligibility(
@@ -475,9 +478,8 @@ def check_forecast_eligibility(
         return ForecastEligibility(False, None, str(withheld), True)
     if cp1_markdown is not None and forecast_markdown is not None:
         try:
-            cpos_forecast.require_stated_scale(
-                cp1_markdown.encode("utf-8"), forecast_markdown.encode("utf-8"), forecast_source
-            )
+            cp1, forecast = cp1_markdown.encode(), forecast_markdown.encode()
+            cpos_forecast.require_stated_scale(cp1, forecast, forecast_source)
         except ValueError as error:
             return ForecastEligibility(False, None, str(error), True)
         return ForecastEligibility(True, forecast_source, None, False)
@@ -486,8 +488,6 @@ def check_forecast_eligibility(
         sources = [src for src in model.get("sources") or () if isinstance(src, Mapping)]
         linked = any(src.get("run") in keys for src in sources)
         if linked or model.get("runFolder") in keys or model.get("runId") in keys:
-            modules = [src.get("module") for src in sources if src.get("module")]
-            fallback = "CP-2G" if "sources" not in model else next(iter(modules), None)
-            inferred = next((m for m in ("CP-2G", "CP-1") if m in modules), fallback)
-            return ForecastEligibility(True, model.get("source") or inferred, None, False)
+            source = _model_source(model.get("source"), sources, record.get("modules"))
+            return ForecastEligibility(True, source, None, False)
     return ForecastEligibility(False, None, "No published forecast model", False)

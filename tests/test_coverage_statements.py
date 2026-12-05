@@ -69,16 +69,15 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
 | EBIT margin | FY2024 | 25 | | Income statement |
 
 ### T4.4 Income statement
-| Line item | FY2024 | Unit |
-| --- | --- | --- |
-| Revenue | 100 | USD millions |
-| SG&A | 5 | all |
+| Line item | FY2024 | Unit | Consolidation basis |
+| --- | --- | --- | --- |
+| Revenue | 100 | USD millions | consolidated |
+| Revenue | 40 | EUR millions | standalone |
+| SG&A | 5 | all | consolidated |
 """
     result = extract_statements(**RUN, markdown=DATES + register)
-    assert [(c.value_decimal, c.gap_reason) for c in result.cells[:2]] == [
-        (None, "Not Calculable"),
-        (None, "Not supplied: earnings"),
-    ]
+    gaps = [(c.value_decimal, c.gap_reason) for c in result.cells[:2]]
+    assert gaps == [(None, "Not Calculable"), (None, "Not supplied: earnings")]
     assert result.cells[0].physical_line == 9
     expected = {"ebitda_margin": 48, "net_margin": 22, "sga_pct": 12, "fcf_conversion": 125}
     for metric, value in expected.items():
@@ -121,5 +120,7 @@ def test_raw_forecast_runs_stated_scale_check() -> None:
     )
     assert not withheld.eligible and withheld.suppress_handoff_tables
     assert withheld.reason and "the forecast inputs state no `scale`" in withheld.reason
-    model = {"runFolder": "r2", "sources": [None, {"run": "r1", "module": "CP-1"}]}
-    assert check_forecast_eligibility(run_record={"folder": "r1"}, models=[model]).source == "CP-1"
+    for source in ({"module": "CP-1"}, {"path": "runs/r1/CP-1.md"}):
+        model = {"runFolder": "r2", "sources": [None, {"run": "r1", **source}]}
+        published = check_forecast_eligibility(run_record={"folder": "r1"}, models=[model])
+        assert published.source == "CP-1"
