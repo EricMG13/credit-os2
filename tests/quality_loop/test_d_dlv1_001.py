@@ -55,15 +55,21 @@ def test_model_labels_are_reader_text_and_rows_stay_apart(tmp_path: Path) -> Non
     model, sources = _sheets(tmp_path, _debt(text) + REGISTERS)
     shown = [c.value for row in model.iter_rows() for c in row if isinstance(c.value, str)]
     assert not [t for t in shown if "CP-1D" in t or ".pdf" in t]
-    assert "Orders shipped (Earnings quality)" in shown
+    assert "Orders shipped (Earnings quality) (units)" in shown
     assert "Held (Earnings quality)" in shown
     assert "Secured." in shown  # a reference-bearing cell keeps its own words
-    assert "Audited count." in shown  # a cell without a reference is as written
+    # a basis cell without a reference keeps its own words in Sources context
+    bases = {
+        r["Handoff text"]
+        for r in sources
+        if r["Sheet"] == "Model" and r["Column"] == "Reported basis"
+    }
+    assert "Audited count." in bases
 
     figures = {
         r["Row"]: model[r["Cell"]]
         for r in sources
-        if r["Sheet"] == "Model" and r["Block"] == "Operating KPIs" and r["Column"] == "FY2025"
+        if r["Sheet"] == "Model" and r["Block"] == "Credit metrics" and r["Column"] == "FY2025"
     }
     churn = figures["Churn per NBG_annual_2025.pdf"]
     returns = figures["Returns per NBG_interim_2025.pdf"]
@@ -99,19 +105,21 @@ def test_a_cited_row_name_keeps_its_own_words_and_stays_distinct(tmp_path: Path)
         for r in sources
         if r["Sheet"] == "Model" and r["Column"] == "Row label"
     }
-    kpis = {raw: shown for (block, raw), shown in names.items() if block == "Operating KPIs"}
+    kpis = {
+        raw: shown
+        for (block, raw), shown in names.items()
+        if block == "Credit metrics" and (raw.startswith(("Backlog", "Headcount", "Churn", "NBG_")))
+    }
     assert kpis == {
-        "Backlog": "Backlog",
-        "Backlog (annual report p. 14)": "Backlog (2)",
-        "Backlog (annual report p. 15)": "Backlog (3)",
-        "Headcount (annual report p. 52)": "Headcount",
-        "Churn per NBG_annual_2025.pdf": "Churn",
-        "NBG_annual_2025.pdf, page 7": "Unnamed row, name on Sources",
-        "NBG_interim_2025.pdf p. 2": "Unnamed row, name on Sources (2)",
+        "Backlog": "Backlog (units)",
+        "Backlog (annual report p. 14)": "Backlog (2) (units)",
+        "Backlog (annual report p. 15)": "Backlog (3) (units)",
+        "Headcount (annual report p. 52)": "Headcount (units)",
+        "Churn per NBG_annual_2025.pdf": "Churn (units)",
+        "NBG_annual_2025.pdf, page 7": "Unnamed row, name on Sources (units)",
+        "NBG_interim_2025.pdf p. 2": "Unnamed row, name on Sources (2) (units)",
     }
-    financials = {
-        raw: shown for (block, raw), shown in names.items() if block == "Source financials"
-    }
+    financials = {raw: shown for (block, raw), shown in names.items() if block == "As reported"}
     assert financials["Order intake"] == "Order intake"
     assert financials["Order intake (Per NBG_annual_2025.pdf, page 3.)"] == "Order intake (2)"
     assert not [t for t in names.values() if snap.contains_reference(t)]
@@ -145,14 +153,14 @@ def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
     basis_rows = [
         r
         for r in sources
-        if r["Block"] == "Debt instruments"
+        if r["Block"] == "Balance sheet"
         and r["Row"] == "Term Loan"
         and r["Column"] == "Amount basis"
     ]
     assert len(basis_rows) == 1
-    assert basis_rows[0]["Kind"] == "label"
+    assert basis_rows[0]["Kind"] == "context"
     assert basis_rows[0]["Line"] is None
-    assert model[basis_rows[0]["Cell"]].value == "carrying value"
+    assert basis_rows[0]["Handoff text"] == "carrying value"
     written = {
         r["Handoff text"]
         for r in sources
@@ -231,16 +239,16 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
         and r["Column"] == "Liquidity"
         and str(r["Row"]).startswith("(header")
     ]
-    assert liquidity_headers == ["Liquidity (cash) (GBP millions)"]
+    assert liquidity_headers == ["Liquidity (GBP millions)"]
 
     # #429 + #365: Debt money unit attaches to the reference-stripped column caption.
     debt_commitment_headers = [
         book["Model"][r["Cell"]].value
         for r in sources
         if r["Sheet"] == "Model"
-        and r["Block"] == "Debt instruments"
+        and r["Block"] == "As reported"
         and r["Column"] == "Commitment (20261204-120000-01)"
-        and str(r["Row"]).startswith("(header")
+        and str(r["Row"]) == "(Debt instruments header)"
     ]
     assert debt_commitment_headers == ["Commitment (GBP millions)"]
 
@@ -248,7 +256,10 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
     debt_rows = {
         r["Row"]: book["Model"][r["Cell"]].value
         for r in sources
-        if r["Sheet"] == "Model" and r["Block"] == "Debt instruments" and r["Column"] == "Row label"
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Column"] == "Row label"
+        and r["Row"].startswith("Term Loan B")
     }
     assert debt_rows["Term Loan B / BL2222222"] == "Term Loan B"
     assert debt_rows["Term Loan B (see p. 4) / BL1111111"] == "Term Loan B (2)"
@@ -268,7 +279,7 @@ def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path
                     assert "BL9999999" not in cell.value
 
     # Sources preserves the written names and never stores drawn `· 2` in Row/Handoff text.
-    written_rows = {r["Row"] for r in sources if r["Block"] == "Debt instruments"}
+    written_rows = {r["Row"] for r in sources if r["Block"] == "As reported"}
     assert {"Term Loan B (see p. 4) / BL1111111", "Term Loan B / BL2222222"} <= written_rows
     assert any(r["Handoff text"] == "First lien / BL9999999" for r in sources)
 
@@ -337,7 +348,7 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
         r["Row"]: book["Model"][r["Cell"]].value
         for r in sources
         if r["Sheet"] == "Model"
-        and r["Block"] == "Source financials"
+        and r["Block"] == "As reported"
         and r["Column"] == "Row label"
         and r["Row"].startswith("Tranche X")
     }
@@ -345,18 +356,26 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
         "Tranche X / BL4444444": "Tranche X",
         "Tranche X / BL4444444 (USD (p. 4))": "Tranche X (USD)",
         "Tranche X / BL4444444 (200)": "Tranche X (200)",
-        "Tranche X / BL4444444 (EUR thousands)": "Tranche X (EUR thousands)",
         "Tranche X (see p. 5) / BL8888888": "Tranche X (2)",
         "Tranche X (see p. 5) / BL8888888 (USD (p. 6))": "Tranche X (2) (USD)",
         "Tranche X (see p. 5) / BL8888888 (400)": "Tranche X (400)",
-        "Tranche X (see p. 5) / BL8888888 (EUR thousands)": "Tranche X (2) (EUR thousands)",
     }
+    src_units = {
+        r["Row"]: r["Handoff text"]
+        for r in sources
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Column"] == "Unit"
+        and r["Row"].startswith("Tranche X")
+    }
+    assert src_units["Tranche X / BL4444444 (200)"] == "EUR thousands"
+    assert src_units["Tranche X (see p. 5) / BL8888888 (400)"] == "EUR thousands"
 
     debt_rows = {
         r["Row"]: book["Model"][r["Cell"]].value
         for r in sources
         if r["Sheet"] == "Model"
-        and r["Block"] == "Debt instruments"
+        and r["Block"] == "As reported"
         and r["Column"] == "Row label"
         and r["Row"].startswith("Term Loan Z")
     }
@@ -373,11 +392,61 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
         r["Column"]: book["Model"][r["Cell"]].value
         for r in sources
         if r["Sheet"] == "Model"
-        and r["Block"] == "Debt instruments"
-        and str(r["Row"]).startswith("(header")
+        and r["Block"] == "As reported"
+        and str(r["Row"]) == "(Debt instruments header)"
     }
     literal_header = "FY2024 / Commitment (GBP millions)"
     assert debt_headers[literal_header] == literal_header
     commit_header = debt_headers["FY2024 / Commitment (20261204-120000-01)"]
     assert commit_header != literal_header
     assert "GBP millions" in commit_header
+
+
+def test_snapshot_matrix_labels_and_model_comments_strip_citations_paths_and_urls(tmp_path):
+    """D-DLV1-001: T4.18 instrument citations never appear on Snapshot or Matrix, and Model cell
+    comments never expose server paths, URLs, or page citations from module gap reasons."""
+    import json
+
+    base = cs.CASES["full"]
+    cp1_text = (
+        base.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("| Term Loan B |", "| Term Loan B (see p. 12) |")
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run", replace(base, handoffs={**base.handoffs, "CP-1": cp1_path})
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+
+    adj = cs.MODEL_CASES["interim_adjusted"]
+    built_adj = cs.build_case(tmp_path / "adj", adj)
+    snap_adj = snap.gather(snap.load_run(built_adj.folder, built_adj.stores.both()))
+    calc = json.loads(snap_adj.model_files["calculation.json"])
+    calc["history"]["columns"][0]["values"]["total_leverage"] = {
+        "amount": None,
+        "reason": "See /Users/secret/run1 p. 12 http://127.0.0.1:8080/x",
+    }
+    snap_adj = replace(
+        snap_adj,
+        model_files={**snap_adj.model_files, "calculation.json": json.dumps(calc).encode()},
+    )
+
+    book_full = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+    for sheet_name in ("Snapshot", "Matrix"):
+        assert not any(
+            "(see p. 12)" in str(c.value)
+            for row in book_full[sheet_name].iter_rows()
+            for c in row
+            if c.value is not None
+        ), sheet_name
+
+    book_adj = load_workbook(BytesIO(writer.workbook_bytes(snap_adj)))
+    for row in book_adj["Model"].iter_rows():
+        for cell in row:
+            if cell.comment is not None:
+                text = cell.comment.text
+                assert "/Users/secret/run1" not in text
+                assert "http://127.0.0.1:8080" not in text
+                assert "p. 12" not in text

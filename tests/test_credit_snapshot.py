@@ -214,8 +214,12 @@ def test_a_register_is_found_by_the_launchers_heading_and_tag_forms(heading):
     lines = text.split("\n")
     first = next(i for i, line in enumerate(lines, 1) if line.startswith("| Northbridge Capital"))
     snapshot = snap.gather(run_of({"CP-1A": text}))
-    cell = one(snapshot, "Shareholders", "Northbridge Capital LP (sponsor)", "Control")
-    assert (cell.kind, cell.text, cell.module, cell.line) == ("copied", "Majority", "CP-1A", first)
+    cell = one(snapshot, "Shareholders", "Shareholders", "Value")
+    # CS-R10: one cell of lines, `Owner / class: Economic interest`, written by hand from the table
+    assert (cell.kind, cell.text, cell.module, cell.line) == (
+        *("copied", "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%"),
+        *("CP-1A", first),
+    )
 
 
 MACHINERY = re.compile(r"CP-|`|register|Expected one|T[0-9]\.[0-9]|UTF-8|fault|_")
@@ -278,14 +282,12 @@ def test_a_missing_column_is_the_blocks_gap_naming_the_column():
 
 
 def test_a_cell_the_table_leaves_blank_is_a_gap_never_a_blank_cell():
-    blank = FIXTURE["CP-1A"].replace("| Majority |", "|   |", 1)
-    cell = one(
-        snap.gather(run_of({"CP-1A": blank})),
-        "Shareholders",
-        "Northbridge Capital LP (sponsor)",
-        "Control",
-    )
-    assert (cell.kind, cell.text, cell.module) == ("gap", "not in handoff", "CP-1A")
+    # CS-R10: Shareholders is one cell of lines and the `Control` column is not drawn, so the blank
+    # cell is the company table's Sector (`Capital Goods` in the key's CP-1A, line 11)
+    blank = FIXTURE["CP-1A"].replace("| Capital Goods |", "|   |", 1)
+    assert blank != FIXTURE["CP-1A"]
+    cell = one(snap.gather(run_of({"CP-1A": blank})), "Header", "Sector", "Value")
+    assert (cell.kind, cell.text) == ("gap", "not in handoff")  # a Header gap names no module
 
 
 def test_a_handoff_that_is_not_utf8_gaps_its_blocks_and_reads_the_rest(caplog):
@@ -301,7 +303,7 @@ def test_a_handoff_that_is_not_utf8_gaps_its_blocks_and_reads_the_rest(caplog):
         "The Historical performance section of Earnings changes could not be read.",
         "UTF-8",
     )
-    assert where(snapshot, "Header", "Issuer")[0].kind == "copied"
+    assert where(snapshot, "Header", "Company")[0].kind == "copied"
 
 
 @pytest.mark.parametrize("marker", ["", "- ", "* ", "1. "])
@@ -335,8 +337,8 @@ def test_a_row_label_that_repeats_in_a_block_gets_a_number_not_a_merge():
 
 def test_the_header_prefers_the_handoff_and_falls_back_to_the_run_and_context_by_kind():
     snapshot = snap.gather(run_of({"CP-1": FIXTURE["CP-1"]}, context=context()))
-    assert one(snapshot, "Header", "Issuer", "Value").kind == "entered at run start"
-    assert one(snapshot, "Header", "Issuer", "Value").text == cs.ISSUER_NAME
+    assert one(snapshot, "Header", "Company", "Value").kind == "entered at run start"
+    assert one(snapshot, "Header", "Company", "Value").text == cs.ISSUER_NAME
     assert one(snapshot, "Header", "Sector", "Value").text == "Industrials"
     assert one(snapshot, "Header", "Country", "Value").text == "United Kingdom"
     bare = snap.gather(run_of({"CP-1": FIXTURE["CP-1"]}))
@@ -357,7 +359,7 @@ def test_a_company_table_without_a_country_column_gaps_that_field_only():
     plain = snap.gather(run_of(full(**{"CP-1A": cut})))
     gap = one(plain, "Header", "Country", "Value")
     assert (gap.kind, gap.text) == ("gap", "not in handoff")
-    assert one(plain, "Header", "Issuer", "Value").kind == "copied"
+    assert one(plain, "Header", "Company", "Value").kind == "copied"
     assert one(plain, "Header", "Sector", "Value").text == "Capital Goods"
     assert one(plain, "Business description", "Description", "Value").kind == "copied"
     entered = snap.gather(run_of(full(**{"CP-1A": cut}), context=context()))
@@ -373,7 +375,10 @@ def test_the_capital_structure_reads_columns_by_name_with_and_without_the_fx_col
         cell = one(snapshot, "Capital structure", "Term Loan B", "Principal")
         assert cell.line == line
         assert (cell.text, cell.module) == ("600.0", "CP-1")
-        assert len(where(snapshot, "Capital structure")) == 45
+        # 5 instrument rows x 13 gathered columns: the 9 handoff columns (Instrument, Type, Ranking,
+        # Currency, Coupon or Margin, Spread, Maturity, Principal, Drawn) and the 4 analyst cells
+        # FIGI, Facility rating, Bid, Ask; the key's 10 `–` multiples are drawn by the writer
+        assert len(where(snapshot, "Capital structure")) == 65
         assert len(where(snapshot, "Instruments", sheet="Inputs")) == 15  # 5 x 3
     assert one(with_fx, "Capital structure", "Revolving Credit Facility", "Principal").text == (
         "Not supplied: no drawn principal printed"
@@ -440,7 +445,7 @@ def test_the_bridge_always_names_what_it_cannot_say():
     snapshot = snap.gather(run_of(full()))
     structuring = one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value")
     assert (structuring.kind, structuring.text) == ("computed", "351.2")
-    for row in ("Less unrealised add-backs", "House EBITDA"):
+    for row in ("Less unrealised add-backs", "Adj. EBITDA"):
         cell = one(snapshot, "EBITDA bridge", row, "Value")
         assert (cell.kind, cell.text) == ("gap", "needs add-back ids in the bridge")
 
@@ -486,7 +491,7 @@ def test_bridge_classification_joins_exact_ids_and_computes_structuring_and_hous
     }
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "145"
     assert one(snapshot, "EBITDA bridge", "Less unrealised add-backs", "Value").text == "-30"
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").text == "115"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").text == "115"
     source = one(snapshot, "EBITDA bridge", "Different description", "Classification")
     assert (source.module, source.section) == ("CP-1D", "T1D.2 Achievability Assessment")
 
@@ -503,7 +508,7 @@ def test_legacy_bridge_without_ids_keeps_linkage_gap_and_does_not_infer_by_descr
         for step in middle
     )
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "351.2"
-    house = one(snapshot, "EBITDA bridge", "House EBITDA", "Value")
+    house = one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value")
     assert (house.kind, house.text) == ("gap", snap.NEEDS_ADD_BACK_IDS)
 
 
@@ -546,7 +551,7 @@ def test_bridge_aggregates_require_valid_boundaries_reconciliation_and_money_uni
 | AB-1 | 20 | 20 | Supported | USD millions |
 """
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
-    for row in ("Structuring EBITDA", "Less unrealised add-backs", "House EBITDA"):
+    for row in ("Structuring EBITDA", "Less unrealised add-backs", "Adj. EBITDA"):
         assert one(snapshot, "EBITDA bridge", row, "Value").kind == "gap"
 
 
@@ -597,7 +602,7 @@ def test_ambiguous_bridge_and_cp1d_columns_cannot_classify_or_hide_structuring()
     snapshot = snap.gather(run_of(full(**{"CP-1": prefix + chart, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "120"
     assert one(snapshot, "EBITDA bridge", "Adjustment", "Classification").text == snap.UNCLASSIFIED
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
 
 
 def test_explicit_cp1d_currency_mismatch_blocks_house_calculation():
@@ -629,7 +634,7 @@ def test_explicit_cp1d_currency_mismatch_blocks_house_calculation():
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Adjustment", "Classification").text == snap.UNCLASSIFIED
     assert one(snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "120"
-    assert one(snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
 
 
 def test_relative_chart_money_unit_blocks_id_classification_when_cp1d_has_no_unit():
@@ -759,7 +764,7 @@ def test_only_closed_assessment_values_can_classify(assessment, expected):
     )
     snapshot = snap.gather(run_of(full(**{"CP-1": cp1, "CP-1D": cp1d})))
     assert one(snapshot, "EBITDA bridge", "Restructuring costs", "Classification").text == expected
-    house = one(snapshot, "EBITDA bridge", "House EBITDA", "Value")
+    house = one(snapshot, "EBITDA bridge", "Adj. EBITDA", "Value")
     assert (house.kind, house.text) == (
         ("computed", "120") if expected == "realised" else ("gap", "unclassified")
     )
@@ -1067,13 +1072,38 @@ def test_a_strengths_row_with_an_unknown_direction_makes_the_block_a_gap():
 
 def test_a_loaded_context_fills_ratings_new_issue_and_quotes_by_kind():
     snapshot = snap.gather(run_of(full(), context=context()))
-    assert one(snapshot, "Corporate ratings", "S&P", "Outlook").kind == "entered at run start"
+    # CS-R15: rating and outlook as entered in one cell; the as-of date stays a separate cell
+    sp = one(snapshot, "Corporate ratings", "S&P", "Rating and outlook")
+    assert (sp.kind, sp.text) == ("entered at run start", "B Negative")
+    assert one(snapshot, "Corporate ratings", "S&P", "As of").text == "2026-03-12"
+    assert not where(snapshot, "Corporate ratings", "S&P", "Outlook")
+    tlb = ("New issue", "Term Loan B 2031")
+    assert one(snapshot, *tlb, "Tranche size, m").text == "USD 600"  # CS-R10: size with its code
+    assert (
+        one(snapshot, *tlb, "Talk OID low").text,
+        one(snapshot, *tlb, "Talk OID high").text,
+    ) == (*("98.5", "99.0"),)
     assert not [
         c for c in where(snapshot, "Corporate ratings") if c.text == "Ba3"
     ]  # facility scope
     assert one(snapshot, "New issue", "Senior Notes 2032", "Talk spread high (bps)").text == "450"
     blank = one(snapshot, "Quotes as entered", "Quote 2", "Bid")
     assert (blank.kind, blank.text, blank.sheet) == ("entered at run start", "", "Inputs")
+
+
+def test_an_entered_tranche_size_without_a_currency_is_kept_and_says_so():
+    """RD8: currency is optional in a context. An entered size with none is drawn as entered with
+    the missing currency stated in the same cell; only a blank size is a gap."""
+    base = context()
+    terms = (
+        base.deal_terms[0].model_copy(update={"currency": "", "size_m": "600"}),
+        base.deal_terms[1].model_copy(update={"currency": "EUR", "size_m": ""}),
+    )
+    snapshot = snap.gather(run_of(full(), context=base.model_copy(update={"deal_terms": terms})))
+    kept = one(snapshot, "New issue", terms[0].instrument, "Tranche size, m")
+    assert (kept.kind, kept.text) == ("entered at run start", "600 (currency not entered)")
+    blank = one(snapshot, "New issue", terms[1].instrument, "Tranche size, m")
+    assert (blank.kind, blank.text) == ("gap", "not entered at run start")
 
 
 def test_an_absent_context_gives_analyst_cells_for_ratings_and_hides_the_deal_blocks():
@@ -1367,7 +1397,11 @@ def test_every_cell_has_a_known_kind_and_sheet_and_copied_cells_carry_provenance
             assert cell.module and cell.section and cell.line and cell.text.strip()
         if cell.kind == "analyst":
             assert cell.text == ""
-    assert set(snapshot.handoff_sha256) == set(FIXTURE) - {"CP-1-without-fx", "CP-DR-none"}
+    # the Model cases' interim handoffs (`MODEL_CASES`) are not part of the every-module run
+    interim = {stem for stem in FIXTURE if "interim" in stem}
+    assert (
+        set(snapshot.handoff_sha256) == set(FIXTURE) - {"CP-1-without-fx", "CP-DR-none"} - interim
+    )
     assert snapshot.handoff_sha256["CP-1"] == cs.sha256(FIXTURE["CP-1"].encode())
 
 
@@ -1380,6 +1414,9 @@ def test_the_analyst_blocks_are_always_present_and_blank():
     ):
         cell = one(snapshot, block, row, "Value")
         assert (cell.kind, cell.text) == ("analyst", "")
+    # CS-R15: the equity inputs, the assessments and the operating model are on `Inputs`
+    for block in ("Equity value", "Assessments", "Operating model"):
+        assert {c.sheet for c in where(snapshot, block)} <= {"Inputs"}, block
 
 
 def test_a_figure_property_applies_the_number_rule_to_a_cells_text():
@@ -2017,13 +2054,21 @@ def test_a_control_character_in_a_row_label_is_a_gap_and_the_workbook_still_writ
     assert all((c.kind, c.text) == ("gap", snap.CONTROL_CHARACTER) for c in bad)
     assert all(c.row != "Instrument 1 (name unavailable)" for c in bad)
     book = load_workbook(BytesIO(wb.workbook_bytes(snapshot)))
-    for sheet, block in (("Snapshot", "Capital structure"), ("Model", "Debt instruments")):
+    # RC6: the Model's facility balances are Balance-sheet facility rows, one figure column
+    # for an undated table; the Principal column is the Snapshot's Capital structure
+    for sheet, block, column in (
+        ("Snapshot", "Capital structure", "Principal"),
+        ("Model", "Balance sheet", None),
+    ):
         rows = set()
         for written, line, amount in (("600.0", loan_line, 600), ("350.0", notes_line, 350)):
             [source] = [
                 raw
                 for raw in book["Sources"].values
-                if (raw[0], raw[3], raw[5], raw[8]) == (sheet, block, "Principal", line)
+                if (raw[0], raw[3], raw[8]) == (sheet, block, line)
+                and (column is None or raw[5] == column)
+                and str(raw[7]).startswith("T4.18")
+                and raw[2] == "copied"
             ]
             assert (source[2], source[9], source[10]) == (
                 "copied",
@@ -2189,7 +2234,7 @@ def test_new_cp1_shape_keeps_amounts_and_gaps_when_the_ids_have_no_matching_asse
     row = "Restructuring costs"
     assert one(new_snapshot, "EBITDA bridge", row, "Classification").text == snap.UNCLASSIFIED
     assert one(new_snapshot, "EBITDA bridge", "Structuring EBITDA", "Value").text == "351.2"
-    assert one(new_snapshot, "EBITDA bridge", "House EBITDA", "Value").kind == "gap"
+    assert one(new_snapshot, "EBITDA bridge", "Adj. EBITDA", "Value").kind == "gap"
     assert [cell for cell in new_snapshot.cells() if cell.block != "EBITDA bridge"] == [
         cell for cell in old_snapshot.cells() if cell.block != "EBITDA bridge"
     ]
@@ -2590,20 +2635,36 @@ def test_saved_pro_forma_figures_keep_their_date_and_exact_sources_basis():
     reported = REPORTED.replace("Reported EBITDA; the press release.", basis)
     snapshot = snap.gather(run_of(with_pro_forma(reported)))
     book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
-    sources = tuple(row for row in book["Sources"].values if row[3] == "Capital structure totals")
-    for label, expected in (("Pro forma interest", 70), ("Pro forma interest cover", 5.02)):
-        [value, as_of] = [
-            book["Snapshot"][row[1]]
-            for row in sources
-            if (row[0], row[4]) == ("Snapshot", label) and row[5] in {"Value", "As of"}
-        ]
-        assert (value.value, as_of.value, value.row) == (expected, "2026-03-31", as_of.row)
-        assert value.comment is None
-        [trace] = [
-            row for row in sources if (row[0], row[4], row[5]) == ("Sources", label, "Row basis")
-        ]
-        assert (trace[6], trace[7], trace[9]) == ("CP-1", "Pro forma interest and cover", basis)
-        assert trace[8] == pro_forma_cells(snapshot, label)["Value"].line
+    # CS-R15 (G2): the Snapshot draws no `Capital structure totals`. The saved pro forma figures
+    # sit in the Model's `PF LTM` column (interest on the Cash flow `Cash interest` row, the cover
+    # under `As reported`, workings 13.x item 21), copied from the saved table's line, with the
+    # basis on Sources.
+    assert not [
+        r
+        for r in book["Sources"].values
+        if (r[0], r[3]) == ("Snapshot", "Capital structure totals")
+    ]
+    model = {
+        (r[3], r[4]): r
+        for r in book["Sources"].values
+        if r[0] == "Model" and r[5] == "PF LTM" and r[2] == "copied"
+    }
+    lines = set()
+    for key, label, expected in (
+        (("Cash flow", "Cash interest"), "Pro forma interest", 70),
+        (("As reported", "Pro forma interest cover"), "Pro forma interest cover", 5.02),
+    ):
+        cell = model[key]
+        line = pro_forma_cells(snapshot, label)["Value"].line
+        assert book["Model"][cell[1]].value == expected
+        assert (cell[6], cell[7], cell[8]) == ("CP-1", "Pro forma interest and cover", line)
+        lines.add(line)
+    # the qualification the table wrote about the figures ("refinancing close only") is a
+    # limitation: it must survive on Sources, exactly as written, on the line it came from (the
+    # Snapshot block that carried it is gone; which Sources block holds it is not ruled)
+    kept = [r for r in book["Sources"].values if r[0] == "Sources" and r[9] == basis]
+    assert kept and {r[8] for r in kept} == lines
+    assert all((r[6], r[7]) == ("CP-1", "Pro forma interest and cover") for r in kept)
 
 
 @pytest.mark.parametrize("reverse", [False, True])

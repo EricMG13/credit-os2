@@ -63,6 +63,9 @@ class Case:
     as_of: str = AS_OF
     # Supplied sources pinned in workflow.json `sources` (file name -> file), bytes at inputs/<sha>.
     sources: tuple[tuple[str, Path], ...] = ()
+    # The delivery also carries the app model's calculation.json and forecast_exact.json
+    # (`model_file_bytes`): history quarters whose part-year ratios are gaps (CS-8, M8).
+    model_history: bool = False
 
     @property
     def run_id(self) -> str:
@@ -121,6 +124,253 @@ CASES = {
         as_of="2024-09-30",
     ),
 }
+
+
+# The two interim cases of PR C (the Model sheet). They are kept out of `CASES` because the
+# Snapshot-sheet tests run every entry of `CASES` against an expected-cells file; these two are
+# keyed by `expected_model_*.json` and used only by the Model tests.
+MODEL_CASES = {
+    # Statement columns Q1 2024 to Q4 2025, 9M 2025, 9M 2024, FY2023 to FY2025; no
+    # `EBITDA (Adjusted)` row (CS-R8 case 1).
+    "interim": Case(
+        "interim",
+        "earnings_update",
+        {"CP-1": _h("CP-1-interim")},
+        False,
+        False,
+        "expected_model_interim.json",
+        model_history=True,
+    ),
+    # The same with an `EBITDA (Adjusted)` row and a one-period bridge classified by CP-1D.
+    "interim_adjusted": Case(
+        "interim_adjusted",
+        "earnings_update",
+        {"CP-1": _h("CP-1-interim-adjusted"), "CP-1D": _h("CP-1D-interim")},
+        False,
+        False,
+        "expected_model_interim_adjusted.json",
+        model_history=True,
+    ),
+}
+
+# RC10: the adjusted case with one add-back (AB-3) whose Assessment is neither Supported, Challenged
+# nor Rejected, so it is classified neither realised nor unrealised.
+MODEL_CASES["interim_unclassified"] = Case(
+    "interim_unclassified",
+    "earnings_update",
+    {"CP-1": _h("CP-1-interim-adjusted"), "CP-1D": _h("CP-1D-interim-unclassified")},
+    False,
+    False,
+    "expected_model_interim_unclassified.json",
+    model_history=True,
+)
+
+PART_YEAR = (
+    "a ratio to part-year earnings is not shown"  # what the app's history writes (cpos_periods)
+)
+
+
+def _history_column(label: str, start: str, end: str, values: dict) -> dict:
+    return {
+        "id": label,
+        "kind": "QUARTER" if label.startswith("Q") else "LTM",
+        "label": label,
+        "prior": None,
+        "reason": None,
+        "start": start,
+        "end": end,
+        "values": values,
+    }
+
+
+def _amount(text: str) -> dict:
+    return {"amount": text, "reason": None}
+
+
+def model_file_bytes(cp1_sha256: str, adjusted: bool) -> dict[str, bytes]:
+    """The synthetic `calculation.json` and `forecast_exact.json` of the interim cases, written by
+    hand to the shapes `credit_snapshot_workbook` reads (`cpos-model/1`, `cpos-history/1`,
+    `cpos-forecast-exact/1`). History: each of the eight quarters has its leverage missing with the
+    app's part-year reason (M8); Q4 2025 holds the undrawn revolver and liquidity; the LTM column
+    `LTM FY2025` holds the app's own LTM figures, including one total leverage (4.71) that differs
+    from the exact ratio so that a test can see a written figure win. Forecast: Base and Downside
+    FY2026, revenue, closing debt and cash, undrawn and liquidity only. Figures are GBP millions
+    (the unit is in the forecast file's `units`)."""
+    quarters = {
+        "Q1 2024": ("2024-01-01", "2024-03-31"),
+        "Q2 2024": ("2024-04-01", "2024-06-30"),
+        "Q3 2024": ("2024-07-01", "2024-09-30"),
+        "Q4 2024": ("2024-10-01", "2024-12-31"),
+        "Q1 2025": ("2025-01-01", "2025-03-31"),
+        "Q2 2025": ("2025-04-01", "2025-06-30"),
+        "Q3 2025": ("2025-07-01", "2025-09-30"),
+        "Q4 2025": ("2025-10-01", "2025-12-31"),
+    }
+    gap = {"amount": None, "reason": PART_YEAR}
+    columns = []
+    for label, (start, end) in quarters.items():
+        values = {"total_leverage": dict(gap)}
+        if label == "Q4 2025":
+            values |= {"undrawn": _amount("150.0"), "liquidity": _amount("324.3")}
+        columns.append(_history_column(label, start, end, values))
+    ebitda = "340.0" if adjusted else "308.0"  # the row the forecast inputs name
+    columns.append(
+        _history_column(
+            "LTM FY2025",
+            "2025-01-01",
+            "2025-12-31",
+            {
+                "revenue": _amount("1260.0"),
+                "ebitda": _amount(ebitda),
+                "interest": _amount("66.0"),
+                "closing_debt": _amount("1450.0"),
+                "closing_cash": _amount("174.3"),
+                "undrawn": _amount("150.0"),
+                "liquidity": _amount("324.3"),
+                "total_leverage": _amount("4.71"),
+            },
+        )
+    )
+    year = {
+        "planning_start": "2026-01-01",
+        "planning_end": "2026-12-31",
+        "year": 2026,
+    }
+    base = {
+        **year,
+        "revenue": _amount("1320.0"),
+        "closing_debt": _amount("1450.0"),
+        "closing_cash": _amount("190.0"),
+        "undrawn": _amount("150.0"),
+        "liquidity": _amount("340.0"),
+        "tax_wc": _amount("132.0"),  # G3: cash taxes and working capital, combined (10% of revenue)
+    }
+    downside = {
+        **year,
+        "revenue": _amount("1240.0"),
+        "closing_debt": _amount("1450.0"),
+        "closing_cash": _amount("160.0"),
+        "undrawn": _amount("150.0"),
+        "liquidity": _amount("310.0"),
+        "tax_wc": _amount("124.0"),  # 10% of 1,240.0
+    }
+    forecast = json.dumps(
+        {
+            "schema_version": "cpos-forecast-exact/1",
+            "consumed": {"CP-1.md": cp1_sha256},
+            "units": "GBP millions",
+            "scale": "1000000",
+            "outputs": {"REFERENCE": {"years": [base]}, "DOWNSIDE": {"years": [downside]}},
+            "reference_drivers": {
+                "revenue_growth": {
+                    "values": ["0.05"],
+                    "category": "Analyst Interpretation",
+                    "rationale": "Synthetic carry-forward.",
+                    "limitation": "Synthetic.",
+                }
+            },
+        }
+    ).encode()
+    calculation = json.dumps(
+        {
+            "schema_version": "cpos-model/1",
+            "forecast_exact_file": "forecast_exact.json",
+            "forecast_exact_sha256": hashlib.sha256(forecast).hexdigest(),
+            "history": {"schema_version": "cpos-history/1", "columns": columns},
+        }
+    ).encode()
+    return {"calculation.json": calculation, "forecast_exact.json": forecast}
+
+
+# --- Model cell names after PR C4 (C0, rulings RC1 to RC7) ---------------------------------------
+# PR C replaces the Model's blocks `Financials`, `Source financials`, `EBITDA bridge`,
+# `Segment data`, `EBITDA adjustments`, `Operating KPIs`, `Debt instruments` by the template's
+# `Income statement`, `Cash flow`, `Balance sheet`, `Credit metrics`, `Assumptions` and
+# `As reported` (`tests/fixtures/credit_snapshot/model_template_rows.json`). An older test reads a
+# Model cell by its old (block, row); `model_cell_name` gives the new pair (expected_workings.md
+# section 13.6). Conventions the rulings imply for C4's Sources rows (the key's choice):
+#   header cells: Block `Header`; row 2 is Row `Period`, Column the period label, `Handoff text`
+#     the period dates as written (RC1); the corner cell is Row `Unit`, Column `Corner`, `Handoff
+#     text` the shared unit (RC2); an `As reported` row always has its own `Unit` Sources row;
+#   context of a row (a unit that differs, a reported basis, a trend direction, an add-back
+#     status, an instrument's type, rank or maturity): a Sources row of the same (block, row)
+#     whose Column is the old column name and whose `Handoff text` is the text; never a cell.
+MODEL_RENAMES = {
+    ("Financials", "Revenue"): ("Income statement", "Revenue"),
+    ("Financials", "Revenue (GBP millions)"): ("As reported", "Revenue (GBP millions)"),
+    ("Financials", "Model cash from operations"): ("Cash flow", "CFO"),
+    ("Financials", "Gross profit"): ("Income statement", "Gross profit"),
+    ("Financials", "EBITDA (Reported)"): ("Income statement", "EBITDA"),
+    ("Financials", "Interest"): ("Cash flow", "Cash interest"),
+    ("Source financials", "Cost of sales"): ("Income statement", "Cost of sales"),
+    ("Financials", "Net Cash from Operating Activities"): ("Cash flow", "CFO"),
+    ("Financials", "Cash Interest Paid"): ("Cash flow", "Cash interest"),
+    ("Financials", "Net Cash Change"): ("Cash flow", "Net cash flow"),
+    ("Financials", "Capital expenditures"): ("Cash flow", "Capex and intangibles"),
+    ("Financials", "FFO"): ("Cash flow", "FFO"),
+    ("Financials", "Cash & Equivalents"): ("Balance sheet", "Cash"),
+    ("Financials", "Total Debt"): ("Balance sheet", "Total debt"),
+    ("Financials", "Senior debt"): ("Balance sheet", "Secured debt"),
+    # RC38: the template row `Net debt` is fixed to the net debt table (expected_workings 13.3
+    # item 20 links the Snapshot to it), so the Financials row is not an As reported row
+    ("Financials", "Net debt"): ("Balance sheet", "Net debt"),
+    # RC39, expected_workings 13.3 item 20: the Net debt table's `Cash` and `Gross debt` measures
+    # repeat Balance sheet `Cash` and `Total debt` and are not drawn again
+    ("Financials", "Gross debt"): ("Balance sheet", "Total debt"),
+    ("Financials", "Cash"): ("Balance sheet", "Cash"),
+    # template row `Structuring EBITDA`, fixed to `EBITDA (Adjusted)` (T4.4)
+    ("Financials", "EBITDA (Adjusted)"): ("Income statement", "Structuring EBITDA"),
+    # CS-R1 / RC6: Downside shock assumption rows sit in As reported as a single-figure column table
+    ("Assumptions", "Downside EBITDA decline"): ("As reported", "Downside EBITDA decline"),
+    ("Assumptions", "Downside interest-rate increase"): (
+        "As reported",
+        "Downside interest-rate increase",
+    ),
+}
+_PERIOD = re.compile(r"^(Q[1-4]|FY|H[12]|9M|LTM|PF|Base|Downside|Prior|P[0-9])")
+# One figure per row stands for these old columns (a bridge step, an undated facility balance)
+SINGLE_FIGURE_COLUMNS = {"Bridge", "Principal"}
+
+
+def is_model_context(column: str | None) -> bool:
+    """An old Model column that is not a period: its text is kept on Sources, not drawn."""
+    return column is not None and (
+        _PERIOD.match(column) is None or column.endswith("linked realization")
+    )
+
+
+_BLOCK_OF = {  # RC3, RC5, RC6: the old block of a row to its template section
+    "EBITDA bridge": "Income statement",
+    "EBITDA adjustments": "Income statement",
+    "Operating KPIs": "Credit metrics",
+    "Debt instruments": "Balance sheet",
+}
+
+
+def model_cell_name(block: str | None, row: str | None) -> tuple[str | None, str | None]:
+    """The new (block, row) of an old Model cell (RC1 to RC6). A statement or module row no fixed
+    row takes is kept as written in `As reported`."""
+    folded = {(b, r.casefold()): new for (b, r), new in MODEL_RENAMES.items()}
+    result: tuple[str | None, str | None] = (block, row)
+    if row is None:
+        pass
+    elif (block, row.casefold()) in folded:  # a ruled label ignores case
+        result = folded[block, row.casefold()]
+    elif block == "Financials" and row == "Period dates":
+        result = ("Header", "Period")
+    elif block in _BLOCK_OF:
+        result = (_BLOCK_OF[block], row)
+    elif block == "Segment data":  # RC4, RC32: only a segment's `Revenue` is a template row
+        segment, _, metric = row.partition(" · ")
+        if not metric:
+            result = ("Income statement", row)
+        elif metric.startswith("Revenue"):
+            result = ("Income statement", segment)
+        else:  # `Net sales` and the other metrics stay as written, under As reported
+            result = ("As reported", row.replace(" · ", " "))
+    elif block in ("Financials", "Source financials"):
+        result = ("As reported", row)
+    return result
 
 
 def expected_cells(case: Case) -> dict:
@@ -426,6 +676,10 @@ def build_case(workspace: Path, case: Case) -> Built:
         lf.put(delivered / f"{module}.md", raw)
         files[f"{module}.md"] = digest
         pins[module] = {"path": path, "sha256": digest}
+    if case.model_history:
+        adjusted = case.name != "interim"  # the cases with an `EBITDA (Adjusted)` row
+        for name, raw in model_file_bytes(pins["CP-1"]["sha256"], adjusted).items():
+            files[name] = lf.put(delivered / name, raw)
     receipt_sha = lf.put(delivered / "delivery.json", json.dumps({"files": files}).encode())
 
     def manifest_change(manifest: dict) -> None:
@@ -480,7 +734,7 @@ def pipe_cells(line: str) -> list[str]:
 
 
 PLAIN_NUMBER = re.compile(r"-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?")
-FORMAT = re.compile(r"^(0|#,##0)((?:\.0+)?)(?:;\(\1\2\))?$")
+FORMAT = re.compile(r'^(0|#,##0)((?:\.0+)?)("x"|)(?:;\(\1\2\3\))?$')
 
 
 def is_plain_decimal(text: str) -> bool:
@@ -495,14 +749,15 @@ def is_plain_decimal(text: str) -> bool:
 def render_number(value: object, number_format: str) -> str:
     """A stored number as its cell format shows it, thousands separators and brackets dropped: the
     digits a reader sees, with a minus sign for a negative. Raises for a format the plan does not
-    allow: `General` is not one; `0`, `0.0...`, `#,##0`, `#,##0.0...` and the bracketed `;(...)`
-    pair of each are."""
+    allow: `General` is not one; `0`, `0.0...`, `#,##0`, `#,##0.0...` (RD48: `#,##0.0` and the
+    bridge's `#,##0.0;(#,##0.0)`), the bracketed `;(...)` pair of each, and the ratio `0.00"x"`
+    (RD43, RD48: 2 dp then `x`) are."""
     found = FORMAT.match(number_format)
     if found is None or isinstance(value, bool) or not isinstance(value, int | float):
         raise AssertionError(f"cannot render {value!r} in format {number_format!r}")
     exact = Decimal(repr(value))
     places = max(len(found[2]) - 1, 0)
-    return f"{exact:.{places}f}"
+    return f"{exact:.{places}f}" + ("x" if found[3] else "")
 
 
 def shown(value: object, number_format: str = "General") -> str:

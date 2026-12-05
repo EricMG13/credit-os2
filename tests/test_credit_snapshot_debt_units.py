@@ -27,7 +27,7 @@ OWN_CURRENCY = (
     "Amount column says otherwise."
 )
 SNAPSHOT_DEBT = ("Snapshot", "Capital structure")
-MODEL_DEBT = ("Model", "Debt instruments")
+MODEL_DEBT = ("Model", "As reported")
 MONEY = (
     *("Carrying Value", "Principal", "Drawn", "Commitment"),
     *("Reporting Currency Amount", "Annual Amortisation"),
@@ -48,7 +48,7 @@ def headings(book, rows, view, columns):
         row["Column"]: book[view[0]][row["Cell"]].value
         for row in rows
         if (row["Sheet"], row["Block"]) == view
-        and str(row["Row"]).startswith("(header")
+        and (str(row["Row"]).startswith("(header") or row["Row"] == "(Debt instruments header)")
         and row["Column"] in columns
     }
 
@@ -100,12 +100,16 @@ def one_currency(note, currency):
 def debt_headings(book, rows):
     return (
         headings(book, rows, MODEL_DEBT, (*MONEY, *OTHER)),
-        headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")),
+        headings(book, rows, SNAPSHOT_DEBT, ("Principal",)),
     )
 
 
 def headed(columns, unit):
     return {c: f"{c} ({unit})" if unit and c in MONEY else c for c in columns}
+
+
+def outstanding(unit):
+    return {"Principal": f"Outstanding ({unit})" if unit else "Outstanding"}
 
 
 def test_every_debt_money_heading_carries_the_declared_unit_of_one_currency_rows(tmp_path):
@@ -114,7 +118,7 @@ def test_every_debt_money_heading_carries_the_declared_unit_of_one_currency_rows
     )
     model, capital = debt_headings(book, rows)
     assert model == headed((*MONEY, *OTHER), "GBP thousands")
-    assert capital == headed(("Principal", "Drawn"), "GBP thousands")
+    assert capital == outstanding("GBP thousands")
 
 
 @pytest.mark.parametrize(
@@ -131,7 +135,7 @@ def test_a_column_holding_another_currency_row_names_no_unit(tmp_path, note):
         **headed((*MONEY, *OTHER), None),
         "Reporting Currency Amount": f"Reporting Currency Amount ({unit})",
     }
-    assert capital == headed(("Principal", "Drawn"), None)
+    assert capital == outstanding(None)
 
 
 def test_the_reporting_currency_amount_is_not_headed_with_another_currency(tmp_path):
@@ -144,7 +148,7 @@ def test_the_reporting_currency_amount_is_not_headed_with_another_currency(tmp_p
         **headed((*MONEY, *OTHER), "USD millions"),
         "Reporting Currency Amount": "Reporting Currency Amount",
     }
-    assert capital == headed(("Principal", "Drawn"), "USD millions")
+    assert capital == outstanding("USD millions")
 
 
 @pytest.mark.parametrize("currency", ["EUR", "USD / EUR"])
@@ -156,9 +160,7 @@ def test_one_other_currency_row_in_the_retained_table_removes_the_heading_unit(c
     book, rows = direct(raw.replace(line, line.replace(row, row.replace("USD", currency))).encode())
     model = ("Carrying Value", "Principal", "Drawn", "Commitment", "Annual Amortisation")
     assert headings(book, rows, MODEL_DEBT, model) == {c: c for c in model}
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
-        c: c for c in ("Principal", "Drawn")
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding(None)
 
 
 def test_a_money_column_that_writes_a_percentage_is_not_headed_with_money(tmp_path):
@@ -202,9 +204,7 @@ def test_the_retained_monetary_entries_declaration_heads_both_views(tmp_path):
     book, rows = direct(raw)  # "All monetary entries in this table are US$m. Fixed-rate ..."
     model = ("Carrying Value", "Principal", "Drawn", "Commitment", "Annual Amortisation")
     assert headings(book, rows, MODEL_DEBT, model) == {c: f"{c} (US$m)" for c in model}
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
-        c: f"{c} (US$m)" for c in ("Principal", "Drawn")
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding("US$m")
     percent = [r for r in rows if r["Column"] == "% EV" and r["Kind"] == "formula"]
     assert percent  # the wider wording heads columns only: % EV still reads no principal scale
     assert {book["Snapshot"][r["Cell"]].value for r in percent} == {'=""'}
@@ -247,7 +247,7 @@ DATED = """# Northbridge Holdings plc
 | fac_a | Revolver | year_b | 100 | 150 | {currency} | 250 bps |
 """
 DATED_COLUMNS = (
-    *("FY2024", "FY2025", "FY2024 / commitment", "FY2025 / commitment"),
+    *("FY2024 / commitment", "FY2025 / commitment"),
     *("FY2024 / currency", "FY2024 / margin or coupon"),
 )
 
@@ -262,8 +262,6 @@ def expected_dated(first, second):
         return column if unit is None else f"{column} ({unit})"
 
     return {
-        "FY2024": headed("FY2024", first),
-        "FY2025": headed("FY2025", second),
         "FY2024 / commitment": headed("FY2024 / commitment", first),
         "FY2025 / commitment": headed("FY2025 / commitment", second),
         "FY2024 / currency": "FY2024 / currency",
@@ -315,7 +313,7 @@ def test_a_dated_table_without_a_currency_column_gets_no_period_currency():
         assert text.count(old) == 1
         text = text.replace(old, new)
     book, rows = direct(text.encode())
-    columns = ("FY2024", "FY2025", "FY2024 / commitment", "FY2025 / commitment")
+    columns = ("FY2024 / commitment", "FY2025 / commitment")
     assert headings(book, rows, MODEL_DEBT, columns) == {c: c for c in columns}
 
 
@@ -335,7 +333,9 @@ def test_a_dated_table_period_start_and_end_columns_carry_no_money_unit():
     book, rows = direct(text.encode())
     columns = ("FY2024 / period start", "FY2024 / period end", "FY2025 / period end")
     assert headings(book, rows, MODEL_DEBT, columns) == {c: c for c in columns}
-    assert headings(book, rows, MODEL_DEBT, ("FY2024",)) == {"FY2024": "FY2024 (USD millions)"}
+    assert headings(book, rows, MODEL_DEBT, ("FY2024 / commitment",)) == {
+        "FY2024 / commitment": "FY2024 / commitment (USD millions)"
+    }
 
 
 def with_retained_model(built, gathered, values):
@@ -406,18 +406,14 @@ def test_disambiguated_dated_debt_period_labels_keep_their_written_units():
 """
     book, rows = direct(raw.encode())
     columns = (
-        "FY2024 / 2024-01-01 to 2024-12-31",
         "FY2024 / 2024-01-01 to 2024-12-31 / commitment",
-        "FY2024 / 2024-01-01 to 2024-06-30",
         "FY2024 / 2024-01-01 to 2024-06-30 / commitment",
         "FY2024 / 2024-01-01 to 2024-12-31 / currency",
     )
     assert headings(book, rows, MODEL_DEBT, columns) == {
-        "FY2024 / 2024-01-01 to 2024-12-31": "FY2024 / 2024-01-01 to 2024-12-31 (USD millions)",
         "FY2024 / 2024-01-01 to 2024-12-31 / commitment": (
             "FY2024 / 2024-01-01 to 2024-12-31 / commitment (USD millions)"
         ),
-        "FY2024 / 2024-01-01 to 2024-06-30": "FY2024 / 2024-01-01 to 2024-06-30 (USD millions)",
         "FY2024 / 2024-01-01 to 2024-06-30 / commitment": (
             "FY2024 / 2024-01-01 to 2024-06-30 / commitment (USD millions)"
         ),
@@ -430,9 +426,9 @@ def test_disambiguated_dated_debt_period_labels_keep_their_written_units():
 @pytest.mark.parametrize(
     ("second_currency", "second_unit", "second_row_currency", "expected"),
     [
-        ("EUR", "millions", "EUR", "FY2024 / 2024-09-30"),
-        ("USD", "thousands", "USD", "FY2024 / 2024-09-30 (USD thousands)"),
-        ("USD", "thousands", "", "FY2024 / 2024-09-30"),
+        ("EUR", "millions", "EUR", None),
+        ("USD", "thousands", "USD", "USD thousands"),
+        ("USD", "thousands", "", None),
     ],
 )
 def test_aliased_dated_debt_column_only_keeps_unit_when_merged_rows_agree(
@@ -454,10 +450,20 @@ def test_aliased_dated_debt_column_only_keeps_unit_when_merged_rows_agree(
 | fac_a | Term Loan A | p_short | 1200 | USD |
 | fac_b | Notes | FY2024 / 2024-09-30 | 50 | {second_row_currency} |
 """
-    book, rows = direct(raw.encode())
-    assert headings(book, rows, MODEL_DEBT, ("FY2024 / 2024-09-30",)) == {
-        "FY2024 / 2024-09-30": expected
-    }
+    run = snap.SnapshotRun(
+        issuer="Northbridge Holdings plc",
+        as_of="2026-03-31",
+        pathway="credit_snapshot",
+        run_id="synthetic-debt-units",
+        handoffs={"CP-1": raw.encode()},
+        context=None,
+        references=(),
+    )
+    gathered = snap.gather(run)
+    blocks = writer._blocks(gathered)
+    axis = writer._model_periods(blocks)
+    units = writer._debt_units(gathered, blocks, axis)
+    assert units.get(("Debt instruments", "FY2024 / 2024-09-30")) == expected
 
 
 @pytest.mark.parametrize(
@@ -489,10 +495,7 @@ def test_non_blank_gap_ambiguous_or_negated_currency_withholds_heading_unit(tmp_
         return text.replace(row, f"| First lien | Senior secured | {bad_currency} |", 1)
 
     book, rows = full_case(tmp_path, edit)
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
-        "Principal": "Principal",
-        "Drawn": "Drawn",
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding(None)
     assert headings(book, rows, MODEL_DEBT, ("Principal", "Drawn")) == {
         "Principal": "Principal",
         "Drawn": "Drawn",
@@ -507,10 +510,7 @@ def test_aus_dollar_is_not_treated_as_usd(tmp_path):
         return text.replace(row, "| First lien | Senior secured | AUS$ |", 1)
 
     book, rows = full_case(tmp_path, edit)
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal", "Drawn")) == {
-        "Principal": "Principal",
-        "Drawn": "Drawn",
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding(None)
     assert headings(book, rows, MODEL_DEBT, ("Principal", "Drawn")) == {
         "Principal": "Principal",
         "Drawn": "Drawn",
@@ -538,9 +538,7 @@ def test_explicit_allowlisted_currency_formats_keep_heading_unit(tmp_path, good_
         return text.replace(row, f"| First lien | Senior secured | {good_currency} |", 1)
 
     book, rows = full_case(tmp_path, edit)
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == {
-        "Principal": "Principal (GBP thousands)"
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding("GBP thousands")
 
 
 def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
@@ -551,9 +549,7 @@ def test_blank_currency_cell_still_uses_declared_heading_unit(tmp_path):
         return text.replace(row, "| First lien | Senior secured |  |", 1)
 
     book, rows = full_case(tmp_path, edit)
-    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == {
-        "Principal": "Principal (GBP thousands)"
-    }
+    assert headings(book, rows, SNAPSHOT_DEBT, ("Principal",)) == outstanding("GBP thousands")
 
 
 @pytest.mark.parametrize(

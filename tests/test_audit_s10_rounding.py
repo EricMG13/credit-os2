@@ -32,10 +32,10 @@ EARLIER = {  # FY2023 and FY2024 values of each row, plain numbers whose formats
     "fcf_to_debt": ("0.24", "0.24"),
 }
 FORMATS = {
-    "total_leverage": "0.00;(0.00)",
-    "net_leverage": "0.0;(0.0)",
-    "coverage": "0.000;(0.000)",
-    "closing_debt": "0.0;(0.0)",  # a number today: its own format, unchanged
+    "total_leverage": '0.00"x"',
+    "net_leverage": '0.00"x"',
+    "coverage": '0.00"x"',
+    "closing_debt": "#,##0.0;(#,##0.0)",  # As reported numeric display adds thousands separator
 }
 NEGATIVE_ZERO = "-0.0000000000000000"  # 16 decimals of zero: text, never a number
 THOUSANDS = ("1,234,567,890,123,456.789", 1234567890123460)  # 19 digits, 15 kept
@@ -159,9 +159,9 @@ def test_a_copied_figure_beyond_15_digits_stays_exact_text(case):
     assert (cell.data_type, cell.value, row["Kind"]) == ("s", "298.12345678901234567", "copied")
 
 
-def test_a_rounded_cell_with_no_other_number_in_its_row_is_general(case):
+def test_a_rounded_cell_with_no_other_number_in_its_row_is_thousands(case):
     _, cell = _at(case, THOUSANDS[0])
-    assert (cell.data_type, cell.value, cell.number_format) == ("n", THOUSANDS[1], "General")
+    assert (cell.data_type, cell.value, cell.number_format) == ("n", THOUSANDS[1], "#,##0")
 
 
 def test_a_rounded_cell_is_a_whole_number_when_its_digits_end_before_the_point(case):
