@@ -1,12 +1,43 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { GapText } from "@/pages/library/parts/GapText";
 import { useResource } from "../useResource";
 import { Tile } from "./overview/Tile";
 
-type FileLink = { label: string; href: string };
+type FileLink = { label: string; href: string; sha256?: string };
 
 const NOT_LISTED = "The original model and calculation files could not be listed.";
+
+/** The 12-character prefix, the full hash by title, and a named control that copies all 64. */
+function FileHash({ value, name }: { value: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFailed(false);
+    } catch (error) {
+      console.warn("Clipboard unavailable for SHA-256 copy.", error);
+      setFailed(true);
+    }
+  };
+  return (
+    <span className="flex items-center gap-2">
+      <span title={value} className="font-mono text-small text-text-secondary">
+        {value.slice(0, 12)}
+      </span>
+      <button
+        type="button"
+        onClick={() => {
+          void copy();
+        }}
+        aria-label={`Copy SHA-256 for ${name}`}
+        className="min-h-8 cursor-pointer rounded-ds-xs border border-border-subtle px-2 text-caption text-text-secondary max-[480px]:min-h-11"
+      >
+        {failed ? "Copy failed" : "Copy"}
+      </button>
+    </span>
+  );
+}
 
 export function ArtifactDownloads({ folder }: { folder: string }) {
   const load = useCallback(
@@ -40,7 +71,7 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
           aria-label="Model and calculation file list"
           className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline"
         >
-          {value.map(({ label, href }) => (
+          {value.map(({ label, href, sha256 }) => (
             <li key={href} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
               <Button
                 href={href}
@@ -50,7 +81,11 @@ export function ArtifactDownloads({ folder }: { folder: string }) {
               >
                 {label}
               </Button>
-              <GapText>No hash published</GapText>
+              {sha256 ? (
+                <FileHash value={sha256} name={label} />
+              ) : (
+                <GapText>No hash published</GapText>
+              )}
             </li>
           ))}
         </ul>

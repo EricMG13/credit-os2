@@ -12,6 +12,7 @@ import {
   rangeUnit,
   sectorLevels,
   REPORT_STATES,
+  rvBookHasSpread,
   savedRangeUnit,
   TENOR_3Y,
   type Filters,
@@ -141,6 +142,8 @@ function rangeSummary(range: Filters["ranges"][string] | undefined, unit: string
   const min = range?.min.trim() ?? "";
   const max = range?.max.trim() ?? "";
   if (!min && !max) return "";
+  // A bound that is not a number is never written into the chip as a bound (E-CV-09).
+  if (boundProblem(min) !== null || boundProblem(max) !== null) return "not a number";
   const bounds = min && max ? `${min} to ${max}` : min ? `from ${min}` : `up to ${max}`;
   if (!unit) return bounds;
   // A symbol unit sits against its figure ("5x", "5%"); a word unit is set apart ("5 bps").
@@ -236,7 +239,7 @@ function rangeKinds({ data, rows, filters, onChange }: Props): Kind[] {
       reset: (current) => ({
         ranges: Object.fromEntries(Object.entries(current.ranges).filter(([id]) => id !== key)),
       }),
-      offered: true,
+      offered: key !== SPREAD_KEY || rvBookHasSpread(data.market),
       editor: (
         <RangeEditor
           name={name}

@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   clearStandingFiles,
-  ensureStandingPortfolios,
   getStandingPortfolios,
   refreshStandingPortfolio,
   storeStandingFiles,
@@ -16,7 +15,7 @@ import { FILE_COUNT_LIMIT, FILE_TYPES, PORTFOLIO_FILE_SIZE_LIMIT } from "./refer
 
 export const STANDING_TITLE = "Standing portfolios";
 export const STANDING_EXPLANATION =
-  "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask, or the first time they are needed; you can also supply a file yourself.";
+  "The report compares the issuer with these portfolios. The two index holdings are fetched from the fund manager's daily files when you ask; you can also supply a file yourself.";
 const NOTHING_REPLACED = "Nothing was replaced.";
 
 /** An action's result on one portfolio's line; `alert` when the action did not succeed. */
@@ -29,9 +28,11 @@ type Work = "fetch" | "replace";
  * is done here is sent on their own routes, never in a run's answers or documents.
  */
 export type StandingView = {
+  /** A no-cost test: the index portfolios say it fetches no holdings. */
+  synthetic: boolean;
   /** The service's listing; undefined until it has answered. */
   listing?: readonly StandingPortfolio[];
-  /** Why the listing or the automatic first fetch failed, in full sentences; "" otherwise. */
+  /** Why the listing failed, in full sentences; "" otherwise. */
   problem: string;
   /** The portfolios being fetched or replaced, by key. */
   working: Readonly<Partial<Record<string, Work>>>;
@@ -41,9 +42,8 @@ export type StandingView = {
   replace: (key: string, selected: Iterable<File> | null) => void;
 };
 
-/** An index fund never fetched: no stored set, no failed fetch, no file the service cannot read. */
-const neverFetched = (entry: StandingPortfolio) =>
-  entry.fetchable && entry.stored_at === null && entry.failure === null && entry.error === null;
+/** The plain note a no-cost test gives an index portfolio, which it never fetches. */
+export const SYNTHETIC_FETCH_NOTE = "A no-cost test fetches no holdings.";
 
 /** What a line says of the stored set: its date and its size, or that there is none yet. */
 export function standingFacts(entry: StandingPortfolio) {
@@ -104,70 +104,49 @@ const refused = (failure: unknown): StandingNote => ({
   alert: true,
 });
 
-function without(working: Partial<Record<string, Work>>, keys: readonly string[]) {
-  return Object.fromEntries(Object.entries(working).filter(([key]) => !keys.includes(key)));
+function without<T>(byKey: Partial<Record<string, T>>, keys: readonly string[]) {
+  return Object.fromEntries(Object.entries(byKey).filter(([key]) => !keys.includes(key)));
 }
 
 /**
- * The standing portfolios: listed once the page has loaded, and the index funds never fetched
- * fetched once, the first time the page finds them missing. After a failed fetch only the
- * analyst's "Fetch latest holdings" fetches again, so loading the page never refetches.
+ * The standing portfolios: listed once the page has loaded. Nothing is fetched by loading the
+ * page: only the analyst's "Fetch latest holdings" fetches, so a failure is shown only after a
+ * fetch that was asked for.
  */
-export function useStandingPortfolios(): StandingView {
+export function useStandingPortfolios(synthetic = false): StandingView {
   const [listing, setListing] = useState<StandingPortfolio[]>();
   const [problem, setProblem] = useState("");
   const [working, setWorking] = useState<Partial<Record<string, Work>>>({});
   const [notes, setNotes] = useState<Partial<Record<string, StandingNote>>>({});
-  // The first fetch, asked for once per page: a second run of the effect (a development build
-  // runs each twice) waits for the same answer instead of asking again.
-  const ensuring = useRef<Promise<StandingListing>>(undefined);
 
   useEffect(() => {
     const control = new AbortController();
     const { signal } = control;
-    // Asked after each wait: the page may have left meanwhile.
-    const left = () => signal.aborted;
-    let absent: string[] = [];
-    // Which step is running, so a failure is worded as that step's.
-    let step: "listing" | "fetch" = "listing";
-    const load = async () => {
-      const first = listed(await getStandingPortfolios(signal));
-      if (left()) return;
-      setListing(first);
-      absent = first.filter(neverFetched).map(({ key }) => key);
-      if (absent.length === 0) return;
-      step = "fetch";
-      ensuring.current ??= ensureStandingPortfolios();
-      setWorking((now) => ({ ...now, ...Object.fromEntries(absent.map((key) => [key, "fetch"])) }));
-      const after = listed(await ensuring.current);
-      if (left()) return;
-      setListing(after);
-    };
-    load()
-      .catch((failure: unknown) => {
-        if (left()) return;
-        const reason = asSentence(errorText(failure));
-        setProblem(
-          step === "listing"
-            ? `The standing portfolios could not be listed. ${reason}`
-            : `The automatic fetch of the standing portfolios failed. ${reason}`,
-        );
+    getStandingPortfolios(signal)
+      .then((answer) => {
+        const first = listed(answer);
+        if (!signal.aborted) setListing(first);
       })
-      .finally(() => {
-        if (!left()) setWorking((now) => without(now, absent));
+      .catch((failure: unknown) => {
+        if (signal.aborted) return;
+        setProblem(
+          `The standing portfolios could not be listed. ${asSentence(errorText(failure))}`,
+        );
       });
     return () => {
       control.abort();
     };
   }, []);
 
-  /** A newer listing; the automatic-fetch notice goes only once no fund is still never fetched. */
+  /** A newer listing, which also ends a notice that the first listing failed. */
   function settled(next: StandingPortfolio[]) {
     setListing(next);
-    if (!next.some(neverFetched)) setProblem("");
+    setProblem("");
   }
 
+  /** A new action on a portfolio removes that portfolio's previous result or failure. */
   function begin(key: string, work: Work) {
+    setNotes((now) => without(now, [key]));
     setWorking((now) => ({ ...now, [key]: work }));
   }
 
@@ -211,6 +190,7 @@ export function useStandingPortfolios(): StandingView {
   }
 
   return {
+    synthetic,
     listing,
     problem,
     working,
