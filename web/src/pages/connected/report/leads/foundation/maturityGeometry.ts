@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import type { Cell } from "../../overview/figureData";
 import { LINE, niceAxis, SIZE, textWidth, wrap } from "../kit/marks";
 import { group } from "../kit/numbers";
@@ -129,7 +130,7 @@ export function wallLayout(dated: WallSlot[], undated: WallSlot[], width: number
     const height = value === 0 ? 0 : Math.max(THINNEST, span);
     return {
       label: slot.label,
-      labelLines: wrap(slot.label, Math.max(1, slotWidth - 6), SIZE.tick),
+      labelLines: wrap(periodLabel(slot.label), Math.max(1, slotWidth - 6), SIZE.tick),
       cell: slot.cell,
       undated: isUndated,
       kind,

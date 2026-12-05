@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AlertTriangle, BarChartSquare02, SearchLg } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
 import { Callout } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { StaleMark } from "@/components/gap/StaleMark";
@@ -94,18 +95,24 @@ function ReadLine({ state, stale }: { state: DeskState; stale: boolean }) {
   );
 }
 
+const SAVE_BLOCKED = "Saved screens must load before a screen can be saved.";
+
 /** R18-2: `/coverage?issuer=<key>` opens with that issuer selected, in a period group that holds it. */
-function arrival(data: Reply): { issuer: string | null; group: string | null } {
+function arrival(data: Reply): {
+  issuer: string | null;
+  group: string | null;
+  unknown: boolean;
+} {
   const issuer = new URLSearchParams(window.location.search).get("issuer");
   const groups = data.periodGroups?.groups ?? [];
   if (!issuer || !data.issuers.some((item) => item.key === issuer))
-    return { issuer: null, group: null };
+    return { issuer: null, group: null, unknown: Boolean(issuer) };
   const holds = (id: string | undefined) =>
     groups.find((item) => item.id === id)?.members.some((member) => member.issuer === issuer) ??
     false;
   const opens = data.periodGroups?.opens ?? undefined;
   const found = holds(opens) ? opens : groups.find((item) => holds(item.id))?.id;
-  return { issuer, group: found ?? null };
+  return { issuer, group: found ?? null, unknown: false };
 }
 
 /** The screen-defining part of the page's state (the search box is not stored with a screen). */
@@ -121,7 +128,7 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [start] = useState(() => arrival(served));
   const catalogue = useMemo(() => allColumns(data), [data]);
   const [layout, dispatch] = useReducer(layoutReducer, undefined, initialLayout);
-  const { rows: cardRows, measure } = useRowUnits(layout.expanded);
+  const { rows: cardRows, reserve, measure } = useRowUnits(layout.expanded);
   const [pick, setPick] = useState<string | null>(start.group);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [columnIds, setColumnIds] = useState<readonly string[]>(DEFAULT_COLUMNS);
@@ -131,7 +138,10 @@ function Dashboard({ data: served }: { data: Reply }) {
   const [blockPick, setBlockPick] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [saveError, setSaveError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
   const [notice, setNotice] = useState("");
+  const [linkUnknown, setLinkUnknown] = useState(start.unknown);
   const [added, setAdded] = useState<ScreenRecord[]>([]);
   // The screen last applied and the page state it produced: its chip stays pressed while the page shows it.
   const [applied, setApplied] = useState<{ id: string; seen: string } | null>(null);
@@ -192,7 +202,9 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
   const save = () => {
     const title = name.trim();
-    if (!title) return;
+    if (!title || savingNow.current) return;
+    savingNow.current = true;
+    setSaving(true);
     setSaveError("");
     saveScreen(
       recordOf(title, {
@@ -205,10 +217,14 @@ function Dashboard({ data: served }: { data: Reply }) {
     ).then(
       (saved) => {
         setAdded((list) => [...list, saved]);
-        setName("");
+        setName((current) => (current.trim() === title ? "" : current));
+        savingNow.current = false;
+        setSaving(false);
       },
       (error: unknown) => {
         setSaveError(error instanceof Error ? error.message : "The screen could not be saved.");
+        savingNow.current = false;
+        setSaving(false);
       },
     );
   };
@@ -279,9 +295,16 @@ function Dashboard({ data: served }: { data: Reply }) {
                 </Chip>
               ))
             ) : (
-              <span className="text-small text-text-small-strong">
+              <span
+                className={`text-small ${screens.error ? "text-error-text" : "text-text-small-strong"}`}
+              >
                 {screens.error ? "Saved screens could not be loaded." : "No saved screens"}
               </span>
+            )}
+            {screens.error && (
+              <Button color="link-gray" onPress={screens.retry}>
+                Try again
+              </Button>
             )}
             <form
               className="cs-cov-save"
@@ -298,12 +321,21 @@ function Dashboard({ data: served }: { data: Reply }) {
                   setName(event.target.value);
                 }}
               />
-              <button type="submit" disabled={!name.trim()}>
+              <button
+                type="submit"
+                disabled={saving || !name.trim() || Boolean(screens.error)}
+                aria-describedby={screens.error ? "cs-cov-save-blocked" : undefined}
+              >
                 Save screen
               </button>
+              {screens.error && (
+                <span id="cs-cov-save-blocked" className="text-small text-text-small-strong">
+                  {SAVE_BLOCKED}
+                </span>
+              )}
             </form>
             {saveError && (
-              <span role="alert" className="text-small text-gap-text">
+              <span role="alert" className="text-small text-error-text">
                 {saveError}
               </span>
             )}
@@ -367,6 +399,20 @@ function Dashboard({ data: served }: { data: Reply }) {
             {`Sector, DM and YTM are not known: ${desk.why}.`}
           </p>
         )}
+        {linkUnknown && (
+          <p role="status" className="text-small text-text-small-strong">
+            The issuer in this link is not in Coverage.{" "}
+            <Button
+              color="link-gray"
+              className="ml-2"
+              onPress={() => {
+                setLinkUnknown(false);
+              }}
+            >
+              Dismiss
+            </Button>
+          </p>
+        )}
         {notice && (
           <p role="status" className="text-small text-text-small-strong">
             {notice}
@@ -383,7 +429,7 @@ function Dashboard({ data: served }: { data: Reply }) {
 
   const issuers = !sentence && (
     <BentoCard key="grid" size="table" span={8} title="Issuers" rows={cardRows.grid}>
-      <div ref={measure("grid")} className="flex h-full min-h-0 flex-col gap-3">
+      <div ref={measure("grid")} className="flex min-h-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-4">
           <h2 className="flex items-center gap-2 font-display text-h3">
             Issuers
@@ -483,14 +529,43 @@ function Dashboard({ data: served }: { data: Reply }) {
   };
 
   return (
-    <BentoGrid density="terminal" label="Coverage">
-      {layoutOrder(layout).map((id) => {
-        if (id === "strip") return strip;
-        if (id === "grid") return issuers;
-        return panel(id);
-      })}
-    </BentoGrid>
+    // E-CV-15: the Issuers card is drawn at its natural height inside its row span, so the rounding up to
+    // whole rows is empty grid, not empty card (BentoCard takes no class, so the grid's wrapper reaches it).
+    <div className="[&>section>section[aria-label='Issuers']]:self-start">
+      <BentoGrid density="terminal" label="Coverage">
+        {layoutOrder(layout).map((id) => {
+          if (id === "strip") return strip;
+          if (id === "grid") {
+            // E-CV-15: the card keeps its own rows; the rows the side stack needs beyond them are an empty
+            // spacer, so the 4-span cards stay in their column and no card draws empty space.
+            return (
+              <Fragment key="grid">
+                {issuers}
+                {issuers && reserve > 0 && (
+                  <div
+                    aria-hidden="true"
+                    className="col-span-8"
+                    style={{ gridRow: `span ${String(reserve)}` }}
+                  />
+                )}
+              </Fragment>
+            );
+          }
+          return panel(id);
+        })}
+      </BentoGrid>
+    </div>
   );
+}
+
+/** The service's sentence can be the title again; the card then shows it once. */
+function sameAsTitle(sentence: string, title: string) {
+  const bare = (text: string) =>
+    text
+      .trim()
+      .replace(/[.!?]$/, "")
+      .toLowerCase();
+  return bare(sentence) === bare(title);
 }
 
 export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
@@ -505,7 +580,7 @@ export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
         {error && (
           <CleanErrorState
             title="Coverage could not be loaded"
-            description={error}
+            description={sameAsTitle(error, "Coverage could not be loaded") ? undefined : error}
             onRetry={retry}
           />
         )}
