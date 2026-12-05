@@ -8,11 +8,11 @@ import { cx } from "@/utils/cx";
 import { field } from "../layout";
 import { StatusBadge } from "@/components/status/StatusBadge";
 import { serviceText } from "../api";
-import { FROM_REFUSAL } from "../StartRun";
 import { ISSUE_CLASSES, ISSUE_CLASSIFICATION, ISSUER_ID, storedName } from "./plain";
 import type { LimitGroup } from "./limits";
 import { OUTCOME_STATE, moduleNames } from "./limitWords";
 import {
+  FROM_REFUSAL,
   SOURCE_TYPE_HINT,
   type DocumentRow,
   type IntakeView,

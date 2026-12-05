@@ -90,6 +90,9 @@ export const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV
 export const SYNTHETIC_LIMITS =
   "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files. Only the listed files are accepted for each walkthrough.";
 
+/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
+export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
+
 export type EditedSections = {
   valuation?: boolean;
   module_options?: boolean;

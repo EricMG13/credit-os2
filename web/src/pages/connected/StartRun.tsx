@@ -88,6 +88,7 @@ import {
   carriedLegal,
   carriedModules,
   noteIndex,
+  FROM_REFUSAL,
 } from "./start/intake";
 import {
   type FieldKey,
@@ -256,9 +257,6 @@ function useIntakeReviewState() {
     setSubmitUncertain,
   };
 }
-
-/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
-export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
 
 export function StartRun({
   mode,

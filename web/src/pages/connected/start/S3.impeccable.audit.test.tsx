@@ -5,9 +5,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
-import { FROM_REFUSAL } from "../StartRun";
 import { setUpConnectedPage, standingApart } from "./connectedTesting";
-import type { IntakeView, Review } from "./intake";
+import { FROM_REFUSAL, type IntakeView, type Review } from "./intake";
 import { PurposeFields } from "./PurposeStep";
 import { ReviewConfirmation } from "./ReviewStep";
 
