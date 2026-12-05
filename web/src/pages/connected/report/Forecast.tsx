@@ -1,3 +1,4 @@
+import { periodLabel } from "@/utils/periodLabel";
 import { MissingValue } from "@/components/gap/MissingValue";
 import { moneyCode } from "@/utils/moneyNotation";
 import { orderPeriods } from "@/utils/periodOrder";
@@ -85,6 +86,7 @@ import {
 import { SourcesAndUses } from "./ForecastCash";
 import { PublishedModelTile, ScopeTile } from "./ForecastScopeTile";
 import { Bento, GapNote, Tile } from "./overview/Tile";
+import { readerReason } from "./overview/reason";
 
 type Model = ReturnType<typeof buildReportView>["models"][number];
 type Replay = NonNullable<ReturnType<typeof buildReportView>["previewForecast"]>;
@@ -419,6 +421,22 @@ function CaseTile({
   );
 }
 
+/** Why the page has no model. A model the run withheld is said to be, with the reason the run
+ * recorded; a reason of many lines (a validation report) or one the reader rule keeps off a
+ * working page is said not to be shown. */
+function NoModel({ withheld }: { withheld: string | undefined }) {
+  if (!withheld)
+    return <InlineLimitation>No forecast model was published for this run.</InlineLimitation>;
+  const reason = withheld.includes("\n") ? null : readerReason(withheld);
+  return (
+    <InlineLimitation tone="warning">
+      {reason === null
+        ? "The forward model was withheld from this run. Its recorded reason cannot be shown here."
+        : `The forward model was withheld from this run: ${reason.replace(/\.$/u, "")}.`}
+    </InlineLimitation>
+  );
+}
+
 function modelUnits(model: ForecastResult, input: ForecastInput, view: View) {
   const published = word(record(model.cashflow).units);
   if (published || !input) return published;
@@ -457,7 +475,7 @@ function basisItems(model: Model, group: string | undefined, units: string, case
             label: "Forecast years",
             value:
               first && last
-                ? `${first.label}${first.start ? ` (from ${first.start})` : ""} to ${last.label}${last.end ? ` (to ${last.end})` : ""}`
+                ? `${periodLabel(first.label)}${first.start ? ` (from ${first.start})` : ""} to ${periodLabel(last.label)}${last.end ? ` (to ${last.end})` : ""}`
                 : "Not recorded",
           },
         ]
@@ -991,9 +1009,7 @@ export function Forecast({
             ) : undefined
           }
         >
-          {!model && !replay && (
-            <InlineLimitation>No forecast model was published for this run.</InlineLimitation>
-          )}
+          {!model && !replay && <NoModel withheld={run.forecastWithheld} />}
           {model && !input && (
             <InlineLimitation tone="warning">
               The model could not be matched to a single readable record of its inputs. Check

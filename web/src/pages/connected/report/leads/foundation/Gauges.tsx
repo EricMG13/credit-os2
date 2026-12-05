@@ -1,7 +1,7 @@
 import { MetricTile } from "@/components/kit/MetricTile";
 import { deltaBadgeProps } from "@/components/metric/deltaBadgeProps";
 import { basisTag } from "@/utils/basisTag";
-import { temperatureMark } from "@/utils/creditColour";
+import { deskBands, temperatureMark } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel, writtenPeriodName } from "@/utils/periodLabel";
 import { moneyCode } from "@/utils/moneyNotation";
@@ -250,7 +250,11 @@ export function foundationGauges(lead: LeadProps) {
                   ? badgeOf(gaugeChange(latest, prior, field.change, ratio))
                   : null
               }
-              temperature={temperature && ratio ? temperatureMark(temperature, place) : null}
+              temperature={
+                temperature && ratio
+                  ? temperatureMark(temperature, place, deskBands(lead.snapshot.creditBands))
+                  : null
+              }
               source={
                 latest && (
                   <PublishedSource

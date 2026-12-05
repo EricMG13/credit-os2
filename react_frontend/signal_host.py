@@ -117,6 +117,8 @@ class SignalHost:
             raise refuse(400, "the query string is not valid")
         is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None
         data = None if is_import else _body(handler)
+        if data and handler.command == "POST":
+            _json_object(data, required=True)  # a body that is sent is an object on every route
         account = cast(_AccountHandler, handler).account
         request = Incoming(
             handler.command,

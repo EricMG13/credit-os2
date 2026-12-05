@@ -58,6 +58,7 @@ def seed(root: Path) -> None:
     groups.add_member(db, mara, desk, "Tobias O")
     closed = groups.create_group(db, mara, "Closed", "invited")
     groups.add_member(db, mara, closed, "Ines K")
+    groups.remove_member(db, mara, closed, "Mara L")  # the creator leaves: Closed is Ines K's
     groups.create_group(db, mara, "Spare", "everyone")
     threads.share(db, mara, desk, threads.Item(1, "Mine."), now)
     threads.share(db, ines, closed, threads.Item(2, "Hers."), now)
@@ -322,7 +323,7 @@ def test_group_management_shows_in_the_next_snapshot(svc, checked):
     ] == [
         ("Closed", "Members only", "1 member"),
         ("Desk", "Members only", "2 members"),
-        ("Rates", "Visible to everyone", "1 member"),
+        ("Rates", "Visible to everyone", "2 members"),  # its creator and Ines K,
     ]
     rules = {g["name"]: [r["on"] for r in g["rules"]] for g in after["settings"]["groups"]}
     assert rules == {

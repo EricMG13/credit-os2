@@ -210,13 +210,13 @@ describe("Top or Latest", () => {
 });
 
 describe("the kind tabs", () => {
-  it("offers All, Regulators, News, Ratings, Research and Filings, All selected", () => {
+  it("offers All, Regulatory cases, News, Rating actions, Research and Filings, All selected", () => {
     show("/signal/main/feed/for-you");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "All",
-      "Regulators",
+      "Regulatory cases",
       "News",
-      "Ratings",
+      "Rating actions",
       "Research",
       "Filings",
     ]);
@@ -224,9 +224,9 @@ describe("the kind tabs", () => {
   });
 
   it.each([
-    ["Regulators", [TESSALY]],
+    ["Regulatory cases", [TESSALY]],
     ["News", [CORVANE, BRIGHTWELL]],
-    ["Ratings", [HALVORSEN]],
+    ["Rating actions", [HALVORSEN]],
     ["All", [CORVANE, TESSALY, HALVORSEN, BRIGHTWELL]],
   ])("%s shows its stories only, in the view's order", (name, expected) => {
     show("/signal/main/feed/for-you");
@@ -259,7 +259,7 @@ describe("the kind tabs", () => {
     const all = tab("All");
     all.focus();
     fireEvent.keyDown(all, { key: "ArrowRight" });
-    const regulators = tab("Regulators");
+    const regulators = tab("Regulatory cases");
     expect(regulators).toHaveFocus();
     fireEvent.keyDown(regulators, { key: "Enter" });
     fireEvent.keyUp(regulators, { key: "Enter" });
@@ -366,7 +366,7 @@ describe("new stories and Show older", () => {
   it("filters the revealed entries too", () => {
     show("/signal/main/feed/for-you");
     fireEvent.click(screen.getByRole("button", { name: "Show 4 new stories" }));
-    fireEvent.click(tab("Ratings"));
+    fireEvent.click(tab("Rating actions"));
     expect(headlines()).toEqual([AFFIRM, HALVORSEN]);
   });
 
@@ -411,7 +411,7 @@ describe("focus after the list grows", () => {
 
   it("moves to the first newly shown story when a kind filter hides the earlier older ones", () => {
     show("/signal/main/feed/for-you");
-    fireEvent.click(tab("Regulators"));
+    fireEvent.click(tab("Regulatory cases"));
     fireEvent.click(screen.getByRole("button", { name: "Show older" }));
     expect(headingOf(KARSTEN)).toHaveFocus();
   });

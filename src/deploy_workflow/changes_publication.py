@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from decimal import InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,10 @@ from deploy_workflow.changes import (
     history_observations,
     number,
 )
+from deploy_workflow.credit_os.source import describe as describe_error
 from deploy_workflow.library_index import read_pinned
 
+_LOG = logging.getLogger(__name__)
 _IDENTITY = frozenset({"run", "as_of", "pathway"})
 _OBSERVATION = (
     "label",
@@ -153,4 +156,7 @@ def evidence_problem(pack: dict[str, Any], delivered: dict[str, Any], folder: Pa
             return "the trajectory figures differ from the immediate comparison"
         return _frozen_problem(pack, series, delivered, folder)
     except (ValueError, OSError, InvalidOperation) as error:
-        return f"the comparison evidence could not be verified ({error})"
+        _LOG.warning("comparison evidence of %s not verified: %s", folder, error)
+        # The problem is published: an OSError's own text holds the server's path.
+        why = describe_error(error) if isinstance(error, OSError) else error
+        return f"the comparison evidence could not be verified ({why})"

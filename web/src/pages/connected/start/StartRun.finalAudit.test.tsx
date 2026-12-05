@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import { StartRun } from "../StartRun";
-import type { Context, PriorInputs, Summary } from "../api";
+import type { Context, PriorInputs } from "../api";
+import { ANNUAL_SUMMARY as summary, fillDocuments } from "./connectedTesting";
 import { chooseControl, controlValue, controlChoices } from "./testControls";
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -25,19 +26,8 @@ const context: Context = {
   identity: { issuer_name: "", issuer_id: "" },
 };
 const filing = new File(["filing"], "annual.txt");
-const summary: Summary = {
-  documents: [{ source: filing.name, kind: "annual_report" }],
-  ignored: [],
-  error: "",
-  digest: "approved",
-  cap: "30",
-  modules: ["CP-0"],
-  items: [],
-  omitted: [],
-  changes: "first run",
-  model: "gpt",
-  effort: "balanced",
-};
+
+const filledDocuments = () => fillDocuments(filing);
 
 function setup(
   overrides: Record<string, unknown> = {},
@@ -66,18 +56,15 @@ function setup(
   return fetchMock;
 }
 
-async function filledDocuments() {
-  fireEvent.change(await screen.findByLabelText("Issuer name"), {
-    target: { value: "Northbridge" },
-  });
-  fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
-  fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
-  fireEvent.change(screen.getByLabelText("Documents"), { target: { files: [filing] } });
-}
-
 async function purpose() {
   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
   await screen.findByRole("heading", { name: "Purpose" });
+}
+
+async function reviewAndApprove() {
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /^Approve:/ }));
 }
 
 afterEach(() => {
@@ -135,7 +122,10 @@ describe("final audit: connected intake", () => {
         expect(submit).toBeEnabled();
       } else {
         expect(submit).toBeDisabled();
-        expect(screen.getByText(/discards your browser draft/)).toBeVisible();
+        // Review only says its action alone beside Submit (the reason and the draft warning are above).
+        expect(
+          screen.getByText(reviewOnly ? /--copilot-preflight/ : /discards your browser draft/),
+        ).toBeVisible();
       }
     },
   );
@@ -432,6 +422,8 @@ describe("final audit: connected intake", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Use inputs from latest run" }));
     await screen.findByText(/Using an earlier run as a starting point/);
+    // D-WST-001: with no SEC filing fetched, the carry reports none as dropped.
+    expect(screen.queryByText(/SEC filings fetched .* were dropped/)).toBeNull();
     fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
     fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
     await purpose();
@@ -471,9 +463,7 @@ describe("final audit: connected intake", () => {
     setup();
     await filledDocuments();
     await purpose();
-    fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
-    fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: /Approve: I have read/ }));
+    await reviewAndApprove();
     fireEvent.click(screen.getByRole("button", { name: "Edit purpose and modules" }));
     chooseControl("Market view", "secondary");
     expect(
@@ -552,10 +542,7 @@ describe("final audit: connected intake", () => {
       "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
     );
     expect(limits).toHaveTextContent(
-      "only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31",
-    );
-    expect(limits).toHaveTextContent(
-      "Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed.",
+      "four documented first runs, each with its own issuer, as-of date and files",
     );
     expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
   });
@@ -676,5 +663,42 @@ describe("final audit: connected intake", () => {
     expect(
       await screen.findByText("Same content as first.txt. Remove one copy before inspection."),
     ).toBeVisible();
+  });
+});
+
+// D-WST-002 edge: a 401 or 403 on a repeat after a lost reply refuses that attempt only. The
+// earlier Submit may have started the paid run, so the page must not say nothing started.
+describe("a refused repeat of a Submit whose reply was lost", () => {
+  it.each([
+    [401, "sign in first"],
+    [403, "only an Analyst or Admin can prepare or submit a run"],
+  ])("a %i leaves the outcome unknown", async (status, error) => {
+    const fetchMock = setup();
+    const served = fetchMock.getMockImplementation();
+    if (!served) throw new Error("Missing synthetic service");
+    let submits = 0;
+    fetchMock.mockImplementation((...request) => {
+      if (request[0] !== "/api/submissions/draft/submit") return served(...request);
+      submits += 1;
+      return submits === 1
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : Promise.resolve(Response.json({ error }, { status }));
+    });
+    await filledDocuments();
+    await purpose();
+    await reviewAndApprove();
+    const send = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Submit run" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Start no-cost test" }));
+    };
+    await send();
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot tell whether the run");
+    await send();
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent.toLowerCase()).toContain(error.toLowerCase());
+    });
+    expect(submits).toBe(2);
+    expect(screen.getByRole("alert")).toHaveTextContent("may or may not have started");
+    expect(screen.getByRole("alert")).not.toHaveTextContent("did not start");
   });
 });

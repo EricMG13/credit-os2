@@ -62,7 +62,11 @@ export function PanelCard({
       {empty ? null : (
         <div className="flex h-full min-h-0 flex-col gap-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 ref={heading} tabIndex={-1} className="font-display text-h3 focus:outline-none">
+            <h2
+              ref={heading}
+              tabIndex={-1}
+              className="scroll-mt-16 font-display text-h3 focus:outline-none"
+            >
               {title}
             </h2>
             <button

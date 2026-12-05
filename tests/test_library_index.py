@@ -98,7 +98,7 @@ def test_a_module_with_no_current_method_is_not_assumed_current(tmp_path):
     ("execution", "reason"),
     [
         ("retained-response-replay", "reused from an earlier run"),
-        ("synthetic", "synthetic"),
+        ("synthetic", "synthetic test"),
         ("unknown", "recorded as 'unknown'"),
     ],
 )

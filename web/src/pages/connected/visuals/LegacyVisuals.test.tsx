@@ -36,7 +36,10 @@ it("draws only classified source tables and switches to the exact published valu
   expect(within(screen.getByRole("dialog")).getByText("$m")).toBeVisible();
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(figure.getByRole("link", { name: "Source table" })).toHaveAttribute("href", "#line-20");
-  expect(screen.queryByText("Wrong line")).toBeNull();
+  // D-WCV-006: a drawing whose table is absent keeps its place and says so, with no source link.
+  expect(screen.getByRole("note")).toHaveTextContent("its table is missing or cannot be read");
+  expect(screen.getByRole("heading", { name: "Wrong line" })).toBeVisible();
+  expect(screen.getAllByRole("link", { name: "Source table" })).toHaveLength(1);
   fireEvent.click(figure.getByRole("button", { name: "Table" }));
   expect(figure.getByRole("table", { name: "Refinancing need" })).toHaveTextContent("250.00");
   expect(figure.getByRole("table")).toHaveTextContent("Not supplied: No estimate");
