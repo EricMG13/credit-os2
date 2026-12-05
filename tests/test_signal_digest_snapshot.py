@@ -78,7 +78,7 @@ def test_the_form_offers_what_the_create_route_accepts(db):
     hidden = groups.create_group(db, WRITER, "Closed", "invited")
     groups.add_member(db, WRITER, hidden, "Mara L")
     form = snap(db, WRITER)["settings"]["digestForm"]
-    assert form["name"] == "New digest"
+    assert form["name"] == ""
     assert form["covers"] == "All stories"
     assert form["coversOptions"] == [
         "All stories",

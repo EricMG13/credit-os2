@@ -370,15 +370,14 @@ class Scheduler:
         pid = record.pid or self._pid_from_file(record)
         return pid > 0 and runs.alive(pid)
 
-    def _finished_resume_for(self, run_id: str) -> Record | None:
-        return next(
-            (
-                item
-                for item in self._records.values()
-                if item.resumed_from == run_id and item.status == "finished"
-            ),
-            None,
-        )
+    def _others_in_chain(self, run_id: str) -> list[Record]:
+        """The other runs of ``run_id``'s resume chain: earlier, later and side branches."""
+        chains = runs.resume_chains(self._records.values())
+        return [
+            item
+            for item in self._records.values()
+            if item.id != run_id and chains[item.id] == chains[run_id]
+        ]
 
     def _accepted_resume(
         self, run_id: str, approved_digest: str, actor: submissions.RunActor | None
@@ -417,17 +416,15 @@ class Scheduler:
             raise submissions.Refused("This run's process is still running.")
         if record.status not in runs.RESUMABLE_STATUSES:
             raise submissions.Refused("Only a stopped, capped, or interrupted run can be resumed.")
-        if any(
-            r.resumed_from == run_id and r.status in ("queued", "running")
-            for r in self._records.values()
-        ):
+        others = self._others_in_chain(run_id)
+        if any(r.status in ("queued", "running") for r in others):
             message = (
                 f"Run {run_id} is already being resumed."
                 if for_preview
                 else "A resumed run for this stopped run is already queued or running."
             )
             raise submissions.Refused(message)
-        if self._finished_resume_for(run_id) is not None:
+        if any(r.status == "finished" for r in others):
             raise submissions.Refused(
                 "This stopped run has already been resumed to a finished report."
             )
