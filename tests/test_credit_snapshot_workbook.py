@@ -2433,3 +2433,67 @@ def test_equity_implied_and_enterprise_value_show_negatives_in_brackets(full):
             and r["Kind"] == "formula"
         ]
         assert ";(" in book["Snapshot"][found["Cell"]].number_format, name
+
+
+def test_interim_json_liquidity_keeps_unit_and_no_as_reported_duplicates(tmp_path):
+    """JSON Model output rows with legacy labels map cleanly to template rows without losing
+    Liquidity's unit on the Snapshot tile or duplicating rows into Model -> As reported."""
+    case = cs.MODEL_CASES["interim"]
+    built = cs.build_case(tmp_path / "run", case)
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    src_rows = sources(book)
+
+    heading_cell = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Snapshot"
+        and r["Block"] == "Key figures"
+        and r["Row"] == "(header)"
+        and r["Column"] == "Liquidity"
+    ]
+    assert heading_cell
+    assert book["Snapshot"][heading_cell[0]["Cell"]].value == "Liquidity (GBP millions)"
+
+    legacy_app_labels = {
+        "Accessible liquidity",
+        "Undrawn facility",
+        "Closing cash",
+        "Closing debt (carrying value)",
+        "Interest",
+        "Total leverage (debt / EBITDA)",
+    }
+    as_reported_dups = {
+        r["Row"]
+        for r in src_rows
+        if r["Sheet"] == "Model" and r["Block"] == "As reported" and r["Row"] in legacy_app_labels
+    }
+    assert as_reported_dups == set()
+
+
+def test_net_debt_data_mixed_unit_cash_stays_in_as_reported(tmp_path):
+    """When CP-1 Net debt data has GBP millions in FY2024 and USD millions in FY2025, `unit differs
+    by period` does not collapse USD Cash onto GBP Balance sheet Cash; it stays As reported."""
+    base_case = cs.CASES["full"]
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("1,275.7 | GBP millions |", "1,275.7 | USD millions |")
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(base_case, handoffs={**base_case.handoffs, "CP-1": cp1_path}),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    as_rep_cash = [
+        r
+        for r in sources(book)
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Row"] == "Cash"
+        and r["Column"].startswith("FY2025")
+    ]
+    assert as_rep_cash and book["Model"][as_rep_cash[0]["Cell"]].value == 174.3

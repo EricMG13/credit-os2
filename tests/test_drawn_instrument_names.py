@@ -481,3 +481,49 @@ def test_model_source_financials_split_units_preserves_d216_code_stripping(tmp_p
     assert "Tranche balance" in model_texts
     assert "Tranche balance (250)" in model_texts
     assert not any("BL1111111" in text for text in model_texts)
+
+
+def test_unrealised_memo_and_segment_metric_strip_closing_bloomberg_codes(tmp_path):
+    """D216: closing Bloomberg codes strip on both unrealised memo add-back rows and Segment data
+    non-Revenue metric rows on Model while Sources retains written names."""
+    base = cs.MODEL_CASES["interim_adjusted"]
+    cp1_text = (
+        base.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("Run-rate synergies", "Synergies X / BL9999999")
+        .replace("| Industrial |", "| Retail / BL1111111 · Gross margin |")
+    )
+    cp1d_text = (
+        base.handoffs["CP-1D"]
+        .read_text(encoding="utf-8")
+        .replace("Run-rate synergies", "Synergies X / BL9999999")
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1d_path = tmp_path / "CP-1D.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    cp1d_path.write_text(cp1d_text, encoding="utf-8")
+    edited = replace(base, name="d216-memo-seg", handoffs={"CP-1": cp1_path, "CP-1D": cp1d_path})
+    built = cs.build_case(tmp_path / "run", edited)
+    book = load_workbook(
+        io.BytesIO(
+            writer.workbook_bytes(snap.gather(snap.load_run(built.folder, built.stores.both())))
+        )
+    )
+    model_texts = strings(book["Model"])
+    assert "Synergies X (unrealised)" in model_texts
+    assert "Retail Gross margin" in model_texts
+    for sheet_name in ("Snapshot", "Model", "Inputs", "Matrix"):
+        drawn = strings(book[sheet_name])
+        assert not any("BL9999999" in text or "BL1111111" in text for text in drawn), sheet_name
+    src_hdr = [c.value for c in book["Sources"][1]]
+    written_rows = {
+        dict(zip(src_hdr, row, strict=True))["Row"]
+        for row in book["Sources"].iter_rows(min_row=2, values_only=True)
+        if dict(zip(src_hdr, row, strict=True))["Sheet"] == "Model"
+        and dict(zip(src_hdr, row, strict=True))["Column"] == "Row label"
+    }
+    assert "Synergies X / BL9999999" in written_rows
+    assert (
+        "Retail / BL1111111 Gross margin" in written_rows
+        or "Retail / BL1111111 · Gross margin" in written_rows
+    )

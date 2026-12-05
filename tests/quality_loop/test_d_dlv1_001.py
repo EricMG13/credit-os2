@@ -400,3 +400,53 @@ def test_model_row_suffix_with_citation_strips_closing_bloomberg_code(tmp_path: 
     commit_header = debt_headers["FY2024 / Commitment (20261204-120000-01)"]
     assert commit_header != literal_header
     assert "GBP millions" in commit_header
+
+
+def test_snapshot_matrix_labels_and_model_comments_strip_citations_paths_and_urls(tmp_path):
+    """D-DLV1-001: T4.18 instrument citations never appear on Snapshot or Matrix, and Model cell
+    comments never expose server paths, URLs, or page citations from module gap reasons."""
+    import json
+
+    base = cs.CASES["full"]
+    cp1_text = (
+        base.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("| Term Loan B |", "| Term Loan B (see p. 12) |")
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run", replace(base, handoffs={**base.handoffs, "CP-1": cp1_path})
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+
+    adj = cs.MODEL_CASES["interim_adjusted"]
+    built_adj = cs.build_case(tmp_path / "adj", adj)
+    snap_adj = snap.gather(snap.load_run(built_adj.folder, built_adj.stores.both()))
+    calc = json.loads(snap_adj.model_files["calculation.json"])
+    calc["history"]["columns"][0]["values"]["total_leverage"] = {
+        "amount": None,
+        "reason": "See /Users/secret/run1 p. 12 http://127.0.0.1:8080/x",
+    }
+    snap_adj = replace(
+        snap_adj,
+        model_files={**snap_adj.model_files, "calculation.json": json.dumps(calc).encode()},
+    )
+
+    book_full = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+    for sheet_name in ("Snapshot", "Matrix"):
+        assert not any(
+            "(see p. 12)" in str(c.value)
+            for row in book_full[sheet_name].iter_rows()
+            for c in row
+            if c.value is not None
+        ), sheet_name
+
+    book_adj = load_workbook(BytesIO(writer.workbook_bytes(snap_adj)))
+    for row in book_adj["Model"].iter_rows():
+        for cell in row:
+            if cell.comment is not None:
+                text = cell.comment.text
+                assert "/Users/secret/run1" not in text
+                assert "http://127.0.0.1:8080" not in text
+                assert "p. 12" not in text

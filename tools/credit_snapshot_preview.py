@@ -28,7 +28,9 @@ import zipfile
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
-from xml.etree import ElementTree
+
+ElementTree = importlib.import_module("defusedxml.ElementTree")
+DefusedXmlException = importlib.import_module("defusedxml.common").DefusedXmlException
 
 # openpyxl ships no type information and the repository allows no stub dependency, so the
 # worksheet, cell and workbook objects are `Any`, as in `credit_snapshot_workbook.py`.
@@ -70,6 +72,10 @@ BORDER_CSS = {
 }
 HORIZONTAL = {"left": "left", "center": "center", "right": "right", "justify": "justify"}
 VERTICAL = {"top": "top", "center": "middle", "bottom": "bottom"}
+MAX_ZIP_MEMBER_BYTES = 5 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 20 * 1024 * 1024
+MAX_GRID_CELLS = 50_000
+SAFE_FONT = re.compile(r"[A-Za-z0-9 _-]+")
 
 
 class PreviewError(ValueError):
@@ -149,14 +155,54 @@ def show_value(value: object, format_code: str, address: str) -> str:
 # --- package parts --------------------------------------------------------------------------
 
 
-def relationships(pkg: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]:
+def _check_zip_budget(pkg: zipfile.ZipFile) -> None:
+    total = 0
+    for info in pkg.infolist():
+        if info.file_size > MAX_ZIP_MEMBER_BYTES:
+            raise PreviewError(
+                f"{info.filename}: archive entry {info.file_size} bytes "
+                f"exceeds {MAX_ZIP_MEMBER_BYTES}"
+            )
+        total += info.file_size
+        if total > MAX_ZIP_TOTAL_BYTES:
+            raise PreviewError(f"workbook archive exceeds {MAX_ZIP_TOTAL_BYTES} uncompressed bytes")
+
+
+def _read_zip_member(pkg: zipfile.ZipFile, part: str, remaining: list[int] | None = None) -> bytes:
+    budget = remaining if remaining is not None else [MAX_ZIP_TOTAL_BYTES]
+    try:
+        info = pkg.getinfo(part)
+    except KeyError as error:
+        raise PreviewError(f"{part}: missing from workbook archive") from error
+    cap = min(MAX_ZIP_MEMBER_BYTES, budget[0])
+    if info.file_size > cap:
+        raise PreviewError(f"{part}: entry size {info.file_size} exceeds archive budget")
+    with pkg.open(info) as stream:
+        data = stream.read(cap + 1)
+    if len(data) > cap:
+        raise PreviewError(f"{part}: expanded entry exceeds archive budget")
+    budget[0] -= len(data)
+    return data
+
+
+def _xml_root(raw: bytes, part: str) -> Any:
+    try:
+        return ElementTree.fromstring(raw)
+    except (ElementTree.ParseError, DefusedXmlException) as error:
+        raise PreviewError(f"{part}: unsafe or unreadable XML ({error})") from error
+
+
+def relationships(
+    pkg: zipfile.ZipFile, part: str, remaining: list[int] | None = None
+) -> dict[str, tuple[str, str]]:
     """Id -> (type suffix, resolved target part) of a part's relationships file."""
     folder, name = posixpath.split(part)
     path = posixpath.join(folder, "_rels", f"{name}.rels")
     if path not in pkg.namelist():
         return {}
     found = {}
-    for rel in ElementTree.fromstring(pkg.read(path)).findall("pkg:Relationship", NS):
+    root = _xml_root(_read_zip_member(pkg, path, remaining), path)
+    for rel in root.findall("pkg:Relationship", NS):
         target = rel.get("Target", "")
         resolved = (
             target.lstrip("/")
@@ -167,13 +213,17 @@ def relationships(pkg: zipfile.ZipFile, part: str) -> dict[str, tuple[str, str]]
     return found
 
 
-def sheet_parts(pkg: zipfile.ZipFile) -> dict[str, str]:
-    rels = relationships(pkg, "xl/workbook.xml")
-    root = ElementTree.fromstring(pkg.read("xl/workbook.xml"))
-    return {
-        s.get("name", ""): rels[s.get(RID, "")][1]
-        for s in root.findall("main:sheets/main:sheet", NS)
-    }
+def sheet_parts(pkg: zipfile.ZipFile, remaining: list[int] | None = None) -> dict[str, str]:
+    rels = relationships(pkg, "xl/workbook.xml", remaining)
+    root = _xml_root(_read_zip_member(pkg, "xl/workbook.xml", remaining), "xl/workbook.xml")
+    found: dict[str, str] = {}
+    for sheet in root.findall("main:sheets/main:sheet", NS):
+        rid = sheet.get(RID, "")
+        target = rels.get(rid)
+        if target is None:
+            raise PreviewError(f"xl/workbook.xml: missing relationship {rid!r}")
+        found[sheet.get("name", "")] = target[1]
+    return found
 
 
 class Picture:
@@ -182,46 +232,78 @@ class Picture:
 
 
 class Chart:
-    def __init__(self, column: int, row: int, part: str, root: ElementTree.Element) -> None:
+    def __init__(self, column: int, row: int, part: str, root: Any) -> None:
         self.column, self.row, self.part, self.root = column, row, part, root
 
 
-def drawing_items(pkg: zipfile.ZipFile, sheet_part: str) -> tuple[list[Picture], list[Chart]]:
+def _read_picture(
+    pkg: zipfile.ZipFile,
+    drawing: str,
+    anchor: Any,
+    targets: dict[str, tuple[str, str]],
+    remaining: list[int] | None,
+) -> Picture | None:
+    blip = anchor.find(".//a:blip", NS)
+    if blip is None:
+        return None
+    start = anchor.find("xdr:from", NS)
+    if start is None:
+        raise PreviewError(f"{drawing}: an anchor with no starting cell")
+    column = int(start.findtext("xdr:col", namespaces=NS) or "0") + 1
+    row = int(start.findtext("xdr:row", namespaces=NS) or "0") + 1
+    embed = blip.get(EMBED, "")
+    target = targets.get(embed)
+    if target is None:
+        raise PreviewError(f"{drawing}: missing image relationship {embed!r}")
+    part = target[1]
+    png = _read_zip_member(pkg, part, remaining)
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        raise PreviewError(f"{part}: the preview draws PNG pictures only")
+    ext = anchor.find("xdr:ext", NS)
+    if ext is None:
+        ext = anchor.find(".//xdr:pic/xdr:spPr/a:xfrm/a:ext", NS)
+    size = None
+    if ext is not None:
+        size = (
+            round(int(ext.get("cx", "0")) / EMU_PER_PX),
+            round(int(ext.get("cy", "0")) / EMU_PER_PX),
+        )
+    return Picture(column, row, png, size)
+
+
+def drawing_items(
+    pkg: zipfile.ZipFile, sheet_part: str, remaining: list[int] | None = None
+) -> tuple[list[Picture], list[Chart]]:
     """The pictures and charts the sheet's drawings anchor, each with its anchor cell."""
     pictures: list[Picture] = []
     charts: list[Chart] = []
-    for kind, drawing in relationships(pkg, sheet_part).values():
+    for kind, drawing in relationships(pkg, sheet_part, remaining).values():
         if kind != "drawing":
             continue
-        targets = relationships(pkg, drawing)
-        root = ElementTree.fromstring(pkg.read(drawing))
+        targets = relationships(pkg, drawing, remaining)
+        root = _xml_root(_read_zip_member(pkg, drawing, remaining), drawing)
         for anchor in root:
             start = anchor.find("xdr:from", NS)
             if start is None:
                 raise PreviewError(f"{drawing}: an anchor with no starting cell")
-            column = int(start.findtext("xdr:col", namespaces=NS) or "0") + 1
-            row = int(start.findtext("xdr:row", namespaces=NS) or "0") + 1
-            blip = anchor.find(".//a:blip", NS)
-            if blip is not None:
-                part = targets[blip.get(EMBED, "")][1]
-                png = pkg.read(part)
-                if png[:8] != b"\x89PNG\r\n\x1a\n":
-                    raise PreviewError(f"{part}: the preview draws PNG pictures only")
-                ext = anchor.find("xdr:ext", NS)
-                if ext is None:
-                    ext = anchor.find(".//xdr:pic/xdr:spPr/a:xfrm/a:ext", NS)
-                size = None
-                if ext is not None:
-                    size = (
-                        round(int(ext.get("cx", "0")) / EMU_PER_PX),
-                        round(int(ext.get("cy", "0")) / EMU_PER_PX),
-                    )
-                pictures.append(Picture(column, row, png, size))
+            pic = _read_picture(pkg, drawing, anchor, targets, remaining)
+            if pic is not None:
+                pictures.append(pic)
                 continue
             chart = anchor.find(".//c:chart", NS)
             if chart is not None:
-                part = targets[chart.get(RID, "")][1]
-                charts.append(Chart(column, row, part, ElementTree.fromstring(pkg.read(part))))
+                rid = chart.get(RID, "")
+                target = targets.get(rid)
+                if target is None:
+                    raise PreviewError(f"{drawing}: missing chart relationship {rid!r}")
+                part = target[1]
+                column = int(start.findtext("xdr:col", namespaces=NS) or "0") + 1
+                row = int(start.findtext("xdr:row", namespaces=NS) or "0") + 1
+                charts.append(
+                    Chart(
+                        column, row, part, _xml_root(_read_zip_member(pkg, part, remaining), part)
+                    )
+                )
     return pictures, charts
 
 
@@ -245,13 +327,22 @@ def edge_css(side: object, name: str) -> str | None:
     return f"border-{name}: {BORDER_CSS[style]} {colour(getattr(side, 'color', None)) or '#000000'}"
 
 
+def _safe_font(name: object) -> str:
+    clean = name.strip() if isinstance(name, str) else ""
+    return clean if clean and SAFE_FONT.fullmatch(clean) else "Arial"
+
+
+def _is_formula(cell: Any) -> bool:
+    return cell.data_type == "f" and isinstance(cell.value, str) and cell.value.startswith("=")
+
+
 def cell_style(
     ws: Worksheet, cell: Any, box: tuple[int, int, int, int], *, holds_picture: bool = False
 ) -> str:
     """Inline CSS for a cell; a merged range takes its edges from the cells on those edges."""
     min_col, min_row, max_col, max_row = box
     font, fill, align = cell.font, cell.fill, cell.alignment
-    parts = [f"font-family: {font.name or 'Arial'}, sans-serif"]
+    parts = [f"font-family: {_safe_font(font.name)}, sans-serif"]
     if font.sz:
         parts.append(f"font-size: {font.sz}pt")
     if font.b:
@@ -288,7 +379,7 @@ def cell_style(
 def text_of(model: Worksheet, ws: Worksheet, cell: Any) -> str:
     value = cell.value
     address = cell.coordinate
-    if isinstance(value, str) and value.startswith("="):
+    if _is_formula(cell) and isinstance(value, str):
         hit = MIRROR.match(value)
         if hit is None:
             return MARKER
@@ -296,7 +387,7 @@ def text_of(model: Worksheet, ws: Worksheet, cell: Any) -> str:
         if target.value is None:
             # Excel shows an empty mirrored cell as 0, in the mirroring cell's own format.
             return show_number(0, cell.number_format)
-        if isinstance(target.value, str) and target.value.startswith("="):
+        if _is_formula(target):
             return MARKER
         return show_value(target.value, target.number_format, target.coordinate)
     return show_value(value, cell.number_format, address)
@@ -354,6 +445,10 @@ def draw_sheet(
 ) -> str:
     last_col = max(ws.max_column, 1)
     last_row = max(ws.max_row, 1)
+    if last_row * last_col > MAX_GRID_CELLS:
+        raise PreviewError(
+            f"{ws.title}: sheet grid {last_row}x{last_col} exceeds {MAX_GRID_CELLS} cell limit"
+        )
     spans: dict[tuple[int, int], tuple[int, int, int, int]] = {}
     covered: set[tuple[int, int]] = set()
     for box in ws.merged_cells.ranges:
@@ -395,23 +490,52 @@ def draw_sheet(
     return "\n".join(out)
 
 
+def _split_union(reference: str) -> list[str]:
+    stripped = reference.strip()
+    if stripped.startswith("(") and stripped.endswith(")"):
+        stripped = stripped[1:-1]
+    parts: list[str] = []
+    current: list[str] = []
+    quoted = False
+    for ch in stripped:
+        if ch == "'":
+            quoted = not quoted
+        if ch == "," and not quoted:
+            parts.append("".join(current).strip())
+            current = []
+        else:
+            current.append(ch)
+    if current:
+        parts.append("".join(current).strip())
+    return [part for part in parts if part]
+
+
 def reference_values(book: Any, reference: str) -> list[str]:
     """The stored values a series reference such as `Model!$C$7:$H$7` resolves to."""
-    sheet, _, cells = reference.rpartition("!")
-    name = sheet.strip("'").replace("''", "'")
-    if name not in book.sheetnames:
-        raise PreviewError(f"a chart reference names a sheet that is not stored: {reference}")
-    target = book[name]
-    block = target[cells.replace("$", "")]
-    rows = block if isinstance(block, tuple) else ((block,),)
-    found = []
-    for row in rows:
-        for cell in row if isinstance(row, tuple) else (row,):
-            value = cell.value
-            if isinstance(value, str) and value.startswith("="):
-                found.append(MARKER)
-            else:
-                found.append(show_value(value, cell.number_format, cell.coordinate) or "(blank)")
+    found: list[str] = []
+    last_sheet: str | None = None
+    for part in _split_union(reference):
+        if "!" in part:
+            sheet, _, cells = part.rpartition("!")
+            name = sheet.strip("'").replace("''", "'")
+            last_sheet = name
+        elif last_sheet is not None:
+            name, cells = last_sheet, part
+        else:
+            raise PreviewError(f"a chart reference names a sheet that is not stored: {reference}")
+        if name not in book.sheetnames:
+            raise PreviewError(f"a chart reference names a sheet that is not stored: {reference}")
+        target = book[name]
+        block = target[cells.replace("$", "")]
+        rows = block if isinstance(block, tuple) else ((block,),)
+        for row in rows:
+            for cell in row if isinstance(row, tuple) else (row,):
+                if _is_formula(cell):
+                    found.append(MARKER)
+                else:
+                    found.append(
+                        show_value(cell.value, cell.number_format, cell.coordinate) or "(blank)"
+                    )
     return found
 
 
@@ -468,14 +592,19 @@ def check_all_formats(book: Any) -> None:
 
 
 def render(workbook: Path) -> dict[str, str]:
+    with zipfile.ZipFile(workbook) as pkg:
+        _check_zip_budget(pkg)
+        remaining = [MAX_ZIP_TOTAL_BYTES]
+        parts = sheet_parts(pkg, remaining)
+        missing_parts = [n for n in PAGES if n not in parts]
+        if missing_parts:
+            raise PreviewError(f"the workbook has no sheet named {', '.join(missing_parts)}")
+        items = {name: drawing_items(pkg, parts[name], remaining) for name in PAGES}
     book = load_workbook(workbook)
     missing = [n for n in PAGES if n not in book.sheetnames]
     if missing:
         raise PreviewError(f"the workbook has no sheet named {', '.join(missing)}")
     check_all_formats(book)
-    with zipfile.ZipFile(workbook) as pkg:
-        parts = sheet_parts(pkg)
-        items = {name: drawing_items(pkg, parts[name]) for name in PAGES}
     return {
         name: page(name, draw_sheet(book[name], book["Model"], *items[name], book))
         for name in PAGES
@@ -488,13 +617,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args(argv)
     try:
+        if args.out_dir.is_symlink():
+            raise PreviewError(f"{args.out_dir}: refusing to write through symlink output dir")
         pages = render(args.workbook)
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        for name, text in pages.items():
+            target = args.out_dir / f"{name}.html"
+            if target.is_symlink():
+                raise PreviewError(f"{target}: refusing to overwrite symlink target")
+        for name, text in pages.items():
+            (args.out_dir / f"{name}.html").write_text(text, encoding="utf-8")
     except PreviewError as error:
         print(f"credit_snapshot_preview: {error}", file=sys.stderr)
         return 2
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    for name, text in pages.items():
-        (args.out_dir / f"{name}.html").write_text(text, encoding="utf-8")
     return 0
 
 

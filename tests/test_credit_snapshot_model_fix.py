@@ -744,3 +744,87 @@ def test_header_row_two_shows_compact_labels_and_sources_keeps_the_written_label
             if row["Block"] == "Header" and row["Row"] == "Period"
         ]
         assert any(label in t and end in t for t in text), (label, end)
+
+
+def test_ltm_leverage_refuses_cross_currency_when_ytd_column_has_no_own_unit(tmp_path):
+    """LTM total leverage refuses when trailing 4Q EBITDA is in USD millions while Total Debt is in
+    GBP millions, even when the 9M column is omitted from T4.4 so T4.4 has no own-period unit."""
+    case = cs.MODEL_CASES["interim"]
+    lines = case.handoffs["CP-1"].read_text(encoding="utf-8").splitlines()
+    edited_lines = []
+    in_t44 = False
+    idx_9m = None
+    for line in lines:
+        if "T4.4" in line or "Income statement" in line:
+            in_t44 = True
+        elif in_t44 and line.startswith("###"):
+            in_t44 = False
+            idx_9m = None
+        if in_t44 and line.startswith("|"):
+            parts = [p.strip() for p in line.strip().strip("|").split("|")]
+            if "9M 2025" in parts:
+                idx_9m = parts.index("9M 2025")
+                parts.pop(idx_9m)
+            elif idx_9m is not None and len(parts) > idx_9m:
+                parts.pop(idx_9m)
+            if parts[0] == "EBITDA (Reported)":
+                parts[-3] = "USD millions"
+            line = "| " + " | ".join(parts) + " |"
+        edited_lines.append(line)
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text("\n".join(edited_lines) + "\n", encoding="utf-8")
+    built = cs.build_case(tmp_path / "run", replace(case, handoffs={"CP-1": cp1_path}))
+    wb = Wb(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    (row,) = wb.sources["Credit metrics", "Total leverage", "9M 2025"]
+    assert row["Kind"] == "gap"
+    cell = wb.ws[row["Cell"]]
+    assert cell.value == "–"
+    assert cell.comment is not None and "different units" in cell.comment.text.casefold()
+
+
+def test_pro_forma_interest_cover_refuses_cross_currency_pro_forma_interest(tmp_path):
+    """PF LTM Interest cover on Structuring EBITDA preserves Pro forma interest's Reporting unit
+    and refuses when it differs from Structuring EBITDA's currency."""
+    base_case = cs.MODEL_CASES["interim_adjusted"]
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace(
+            "| 72.0 | 4.28 | 2025-12-31 | GBP millions |",
+            "| 72.0 | 4.28 | 2025-12-31 | USD millions |",
+        )
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(
+            base_case,
+            handoffs={"CP-1": cp1_path, "CP-1D": base_case.handoffs["CP-1D"]},
+        ),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    calc = json.loads(snapshot.model_files["calculation.json"])
+    calc["history"]["columns"].append(
+        {
+            "id": "PF LTM",
+            "kind": "LTM",
+            "label": "PF LTM",
+            "prior": None,
+            "reason": None,
+            "start": "2025-01-01",
+            "end": "2025-12-31",
+            "values": {"ebitda": {"amount": "340.0", "reason": None}},
+        }
+    )
+    wb = Wb(
+        replace(
+            snapshot,
+            model_files={**snapshot.model_files, "calculation.json": json.dumps(calc).encode()},
+        )
+    )
+    (row,) = wb.sources["Credit metrics", "Interest cover on Structuring EBITDA", "PF LTM"]
+    assert row["Kind"] == "gap"
+    cell = wb.ws[row["Cell"]]
+    assert cell.value == "–"
+    assert cell.comment is not None and "different units" in cell.comment.text.casefold()

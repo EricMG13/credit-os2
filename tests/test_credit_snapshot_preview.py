@@ -39,7 +39,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import MergedCell
 from openpyxl.chart import LineChart, Reference
 from openpyxl.formatting.rule import FormulaRule
-from openpyxl.styles import PatternFill
+from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import column_index_from_string
 
 from deploy_workflow import credit_snapshot as snap
@@ -458,3 +458,107 @@ def test_the_logo_is_left_and_top_aligned_in_its_anchor_cell(pages, name):
     style = pages[name].style(holders[0])
     assert style.get("text-align", "left") == "left", (name, style)
     assert style.get("vertical-align") == "top", (name, style)
+
+
+def test_preview_sanitizes_font_keeps_literal_eq_strings_and_reads_union_chart_refs(tmp_path):
+    """Causal tests for preview CSS injection, literal `=` text cells, and union chart refs."""
+    from tools import credit_snapshot_preview as preview
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Snapshot"
+    ws["A1"] = "styled"
+    ws["A1"].font = Font(name="Arial; background-image: url(https://evil.example/x)")
+    ws["A2"] = "=Model!$C$7"
+    ws["A2"].data_type = "s"
+    ws["A3"] = "=SUM(A1)"
+    ws["A3"].data_type = "s"
+    model = wb.create_sheet("Model")
+    model["C7"] = 999
+    model["B10"] = 10
+    model["D10"] = 20
+    wb.create_sheet("Inputs")["A1"] = "I"
+    path = tmp_path / "safe.xlsx"
+    wb.save(path)
+
+    rendered = preview.render(path)["Snapshot"]
+    assert "background-image" not in rendered
+    assert "font-family: Arial, sans-serif" in rendered
+    page = Page(rendered)
+    assert page.cells["A2"]["text"] == "=Model!$C$7"
+    assert page.cells["A3"]["text"] == "=SUM(A1)"
+    book = load_workbook(path, data_only=True)
+    assert preview.reference_values(book, "(Model!$B$10,Model!$D$10)") == ["10", "20"]
+
+
+def test_preview_rejects_entity_expansion_oversized_zip_sparse_grid_and_symlinks(tmp_path):
+    """Causal tests for XML entity defense, ZIP member/sparse grid caps, and symlink refusal."""
+    from tools import credit_snapshot_preview as preview
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Snapshot"
+    ws["A1"] = "Hello"
+    wb.create_sheet("Model")["A1"] = "M"
+    wb.create_sheet("Inputs")["A1"] = "I"
+
+    sparse = tmp_path / "sparse.xlsx"
+    wb.save(sparse)
+    with zipfile.ZipFile(sparse, "r") as zin:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                    data = data.replace(
+                        b"<worksheet ",
+                        f'<worksheet xmlns:r="{ns}" '.encode(),
+                    ).replace(b"</worksheet>", b'<drawing r:id="rId1"/></worksheet>')
+                zout.writestr(item, data)
+            rels_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+            draw_type = (
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"
+            )
+            zout.writestr(
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                f'<Relationships xmlns="{rels_ns}">'
+                f'<Relationship Id="rId1" Type="{draw_type}" '
+                'Target="../drawings/drawing1.xml"/></Relationships>',
+            )
+            zout.writestr(
+                "xl/drawings/drawing1.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<!DOCTYPE wsDr [<!ENTITY a "A">]>'
+                '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing"/>',
+            )
+    entity_path = tmp_path / "entity.xlsx"
+    entity_path.write_bytes(buf.getvalue())
+    with pytest.raises(preview.PreviewError, match="unsafe or unreadable XML"):
+        preview.render(entity_path)
+
+    bomb = tmp_path / "bomb.xlsx"
+    with (
+        zipfile.ZipFile(sparse, "r") as zin,
+        zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("xl/media/huge.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * (6 * 1024 * 1024))
+    with pytest.raises(preview.PreviewError, match="exceeds"):
+        preview.render(bomb)
+
+    ws.cell(row=400, column=400, value="end")
+    huge_grid = tmp_path / "grid.xlsx"
+    wb.save(huge_grid)
+    with pytest.raises(preview.PreviewError, match="cell limit"):
+        preview.render(huge_grid)
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    real = tmp_path / "real.txt"
+    real.write_text("keep", encoding="utf-8")
+    (out_dir / "Snapshot.html").symlink_to(real)
+    assert preview.main([str(sparse), str(out_dir)]) == 2
+    assert real.read_text(encoding="utf-8") == "keep"

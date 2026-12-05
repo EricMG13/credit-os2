@@ -1135,8 +1135,9 @@ def test_a_partial_weight_is_words_and_both_rows_are_tall_enough_to_show_them(tm
             assert matrix.value == "partial: 2.25 (2 of 3 matched positions have no weight figure)"
         else:
             assert (matrix.data_type, matrix.value) == ("n", 2.25)
-    # 61 characters in one grid column of 10 units at 1.15 characters a unit: six lines of 12 pt.
-    assert heights["partial"] >= 75 > heights["whole"]
+    # CS-1 / CS-R14: 61 characters in 3 grid columns of 4.5 units (13.5 units) at 1.15
+    # characters a unit wrap to five lines of 12 pt + 3 pt padding (63 pt).
+    assert heights["partial"] >= 63 > heights["whole"]
 
 
 def test_held_to_mw_unions_two_binding_rules_and_a_natural_mw_suppresses_them(tmp_path):

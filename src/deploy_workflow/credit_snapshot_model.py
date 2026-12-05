@@ -322,6 +322,7 @@ class _Source:
         self.app: dict[str, _Group] = {}
         self.net_debt: _Group | None = None
         self.pro_forma: dict[str, snap.SnapshotCell] = {}
+        self.pro_forma_units: dict[str, str] = {}
         self.register: dict[str, _Group] = {}  # T4.9 rows, by folded metric name
         self.ends: dict[str, date] = {}
         for name in ("Financials", "Source financials"):
@@ -369,6 +370,8 @@ class _Source:
         for cell in block.cells if block is not None else ():
             if self.axis.label(cell.column) == _PF_COLUMN:
                 self.pro_forma[cell.row] = cell
+            elif cell.column == "Reporting unit":
+                self.pro_forma_units[cell.row] = cell.text
 
     def _read_ends(self) -> None:
         """The period end dates the handoff's Period table prints, by period label."""
@@ -470,7 +473,8 @@ class _Builder:
         self.taken: set[tuple[str, str]] = set()
         self.app_taken: set[str] = set()
         self.reported: dict[str, dict[str, _Fig]] = {}
-        self._segment_metrics: list[tuple[str, _Group]] = []
+        self.reported_suffixes: dict[str, str] = {}
+        self._segment_metrics: list[tuple[str, str, _Group]] = []
         self.placed: set[tuple[str, str]] = set()  # (written ratio's row, period) shown elsewhere
         self.adjusted_stated, self.case1 = self._adjusted_columns()
         self.named_reported = self._named_is("ebitda", "ebitda (reported)")
@@ -922,7 +926,7 @@ class _Builder:
         for label, group in self.src.by_row("Segment data").items():
             name, separator, metric = label.partition(" · ")
             if separator and not metric.casefold().startswith(("revenue", "sales")):
-                self._segment_metrics.append((f"{name} {metric}", group))
+                self._segment_metrics.append((f"{name} {metric}", f" {metric}", group))
                 continue
             shown = self._unique(IS, name, "segment")
             self._put(IS, shown, self._plain(group))
@@ -987,7 +991,8 @@ class _Builder:
         if cell is None or _PF_COLUMN not in figs:
             return figs
         if figs[_PF_COLUMN].kind == snap.GAP:
-            figs = {**figs, _PF_COLUMN: _from_cell(cell, "")}
+            unit = self.src.pro_forma_units.get(label, "")
+            figs = {**figs, _PF_COLUMN: _from_cell(cell, unit)}
         return figs
 
     # Balance sheet
@@ -1082,7 +1087,11 @@ class _Builder:
         figs = {}
         for period in self.periods:
             op = self._trail(base, period)
-            unit = self.rows[base][period].unit
+            own_unit = self.rows[base][period].unit
+            if op.unit and own_unit and _unit_key(op.unit) != _unit_key(own_unit):
+                figs[period] = _gap(tr.UNITS)
+                continue
+            unit = own_unit or op.unit
             figs[period] = (
                 _gap(op.value) if isinstance(op.value, str) else _computed(op.value, op.used, unit)
             )
@@ -1277,7 +1286,8 @@ class _Builder:
         that nothing placed (CS-R4, RC21)."""
         for key, group in self.src.register.items():
             self._as_reported(group.label, group, key)
-        for label, group in self._segment_metrics:
+        for label, suffix, group in self._segment_metrics:
+            self.reported_suffixes[label] = suffix
             self._as_reported(label, group)
         for label, group in self.src.app.items():
             if label not in self.app_taken and group.cells:
@@ -1321,7 +1331,7 @@ class _Builder:
             if cells:
                 blocks.append(snap.Block(MODEL, section.title, tuple(cells)))
         reported = [
-            self._cell(AS_REPORTED, label, period, fig)
+            self._cell(AS_REPORTED, label, period, fig, self.reported_suffixes.get(label, ""))
             for label, figs in self.reported.items()
             for period, fig in figs.items()
         ]
@@ -1344,7 +1354,9 @@ class _Builder:
         return cells
 
     @staticmethod
-    def _cell(section: str, row: str, period: str, fig: _Fig) -> snap.SnapshotCell:
+    def _cell(
+        section: str, row: str, period: str, fig: _Fig, suffix: str = ""
+    ) -> snap.SnapshotCell:
         if fig.kind == snap.GAP:
             source = fig.source
             return snap.SnapshotCell(
@@ -1358,6 +1370,7 @@ class _Builder:
                 section=source.section if source else None,
                 line=source.line if source else None,
                 written=fig.reason,
+                row_suffix=(source.row_suffix if source else "") or suffix,
             )
         if fig.kind == snap.COMPUTED:
             written = "; ".join(fig.used)
@@ -1379,7 +1392,7 @@ class _Builder:
             line=source.line if source else None,
             written=source.written if source else None,
             number_format=source.number_format if source else None,
-            row_suffix=source.row_suffix if source else "",
+            row_suffix=(source.row_suffix if source else "") or suffix,
         )
 
 

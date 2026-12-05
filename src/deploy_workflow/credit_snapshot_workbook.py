@@ -57,6 +57,7 @@ from deploy_workflow import credit_snapshot_formulas as fx
 from deploy_workflow import credit_snapshot_model as pm
 from deploy_workflow import credit_snapshot_template as tpl
 from deploy_workflow import drawn_names as dn
+from deploy_workflow import handoff_delivery as hd
 from deploy_workflow.cp2_scorecard import NOT_SCORED, level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
 from deploy_workflow.credit_os_catalogue import cp1_currency, period_order
@@ -265,11 +266,16 @@ Band = tuple[tuple[Card | tuple[Card, ...], int], ...]
 # What may not appear on Snapshot, Inputs or Matrix (also in a cell comment): a module id, a file
 # name (a token ending in a dot and a 2-7 letter extension) or a hash, in any case. The run id is
 # checked beside.
-_LEAKS = re.compile(r"CP-\w+|\w\.[A-Za-z]{2,7}\b|\b[0-9a-f]{64}\b", re.IGNORECASE)
+_LEAKS = re.compile(
+    r"CP-\w+|\w\.[A-Za-z]{2,7}\b|\b[0-9a-f]{64}\b"
+    r"|https?://\S+|(?:/Users|/home|/private|/tmp|/var/folders)/[^\s'\"]+"
+    r"|[A-Za-z]:\\[^\s'\"]+",
+    re.IGNORECASE,
+)
 
 
 def _leaks(text: str, run_id: str) -> bool:
-    return _LEAKS.search(text) is not None or run_id in text
+    return _LEAKS.search(text) is not None or (bool(run_id) and run_id in text)
 
 
 @dataclass(frozen=True)
@@ -808,10 +814,31 @@ class _Page:
             self.numbers.setdefault((spec.block, spec.row), []).append(first)
         shown = spec.text if spec.shown is None else spec.shown
         shown = shown if face is None else face
-        drawn = "" if spec.kind == FORMULA or (rounded and spec.kind != FORMULA) else shown
+        drawn = (
+            ""
+            if (rounded and spec.kind != FORMULA)
+            else self._height_text(spec)
+            if spec.kind == FORMULA
+            else shown
+        )
         self._height(row, drawn, col, span)
         self._trace(first, spec, reasons)
         return str(first.coordinate)
+
+    def _height_text(self, spec: _Put) -> str:
+        """The text a cell shows for row height: a formula has none unless it mirrors a computed
+        `Recommendation` weight warning whose full text sits on `Matrix`."""
+        if (
+            spec.kind == FORMULA
+            and (spec.block, spec.column) == (fx.RECOMMENDATION, "Weight (%)")
+            and spec.item is not None
+        ):
+            block = self.book.plan.found.get((MATRIX, "Issuer weight"))
+            if block is not None:
+                for cell in block.cells:
+                    if cell.kind == snap.COMPUTED and cell.figure is None and cell.text:
+                        return cell.text
+        return _drawn_text(spec)
 
     def _cell_figure(self, spec: _Put) -> tuple[snap.Figure | None, bool]:
         item = spec.item
@@ -867,7 +894,11 @@ class _Page:
         item = spec.item
         if item is not None and item.written is not None:
             self.book.add_written(item)
-        notes = [r for r in reasons if not _leaks(r, self.book.snapshot.run_id)]
+        notes = [
+            r
+            for r in reasons
+            if not (_leaks(r, self.book.snapshot.run_id) or snap.contains_reference(r))
+        ]
         if item is not None and item.basis:
             self.book.add_basis(item)
             if not (
@@ -901,7 +932,7 @@ class _Page:
             return 1
         need = 1
         for col, span, spec in placed:
-            text = _drawn_text(spec)
+            text = self._height_text(spec)
             width = sum(
                 self.widths.get(c, self.layout.column_width) for c in range(col, col + span)
             )
@@ -1007,7 +1038,10 @@ class _Page:
         copies: drawn without source references, and no two drawn names of a block alike (a later
         one is numbered). The Sources row keeps the name as written."""
         if self.layout.sheet != MODEL:
-            return text
+            if not text:
+                return text
+            clean, _, _ = self._clean_caption(axis, text, provenance[2])
+            return clean
         shown, taken = self._block_captions(block, axis)
         if text not in shown:
             base, raw_base, drawn_suffix = self._clean_caption(axis, text, provenance[2])
@@ -1447,9 +1481,7 @@ def _part_label(
     )
     caption = page.book.labels.get((block, label), caption)  # a mirrored row's RC2b unit
     base, used_suffix = _split_label(label, raw_suffix)
-    drawn_suffix = (
-        _clean_suffix(used_suffix, page.names) if page.layout.sheet == MODEL else used_suffix
-    )
+    drawn_suffix = _clean_suffix(used_suffix, page.names)
     if written is None and caption != label:
         written = base
     own = PEER if _is_instrument_row(block, label) else LABEL
@@ -1824,16 +1856,22 @@ def _grid_label_put(page: _Page, block: str, item: _GridRow) -> _Put:
                 (c.row_suffix for c in cap.cells if c.row == item.name and c.row_suffix),
                 "",
             )
+    raw = item.caption or item.name
+    caption = page.heading(block, "row", raw, (source, written, raw_suffix))
+    base, used_suffix = _split_label(item.name, raw_suffix)
+    drawn_suffix = _clean_suffix(used_suffix, page.names)
+    if written is None and caption != item.name:
+        written = base
     return _Put(
         block,
         item.name,
         "Row label",
         LABEL,
-        item.caption or item.name,
+        caption,
         own,
         source=source,
         written=written,
-        suffix=raw_suffix,
+        suffix=drawn_suffix,
     )
 
 
@@ -4904,15 +4942,52 @@ def _legacy_index(found: Mapping[tuple[str, str], snap.Block], axis: _ModelAxis)
     return index
 
 
+_TEMPLATE_BY_APP_KEY = {
+    "revenue": "Revenue",
+    "ebitda": "EBITDA",
+    "interest": "Cash interest",
+    "capex": "Capex and intangibles",
+    "cfo": "CFO",
+    "debt": "Total debt",
+    "cash": "Cash",
+    "net_debt": "Net debt",
+    "undrawn": "Undrawn revolver",
+    "liquidity": "Liquidity",
+    "tax_wc": "Cash taxes and working capital, combined",
+}
+_APP_ROW_TARGETS: dict[str, str] = {
+    **{
+        label: _TEMPLATE_BY_APP_KEY[key]
+        for label, key in pm._APP_KEYS.items()
+        if key in _TEMPLATE_BY_APP_KEY
+    },
+    **pm._APP_RATIOS,
+}
+_APP_ALIASES: dict[str, tuple[str, ...]] = {
+    target: tuple(
+        label for label, mapped in _APP_ROW_TARGETS.items() if mapped == target and label != target
+    )
+    for target in set(_APP_ROW_TARGETS.values())
+}
+
+
 def _twin(index: _Legacy, cell: snap.SnapshotCell) -> tuple[_Origin, snap.SnapshotCell] | None:
     """The reader's cell a projected copied cell was taken from: the cell of the same handoff
-    line and period, else of the same name and period, and in both the same text."""
+    line and period, else of the same name and period (including legacy Model output row names),
+    and in both the same text."""
     if cell.line is not None:
         found = index.by_line.get((cell.module, cell.section, cell.line, cell.column))
         if found is not None and found[1].text == cell.text:
             return found
     found = index.by_name.get((cell.row, cell.column))
-    return found if found is not None and found[1].text == cell.text else None
+    if found is not None and found[1].text == cell.text:
+        return found
+    if cell.module == "Model output":
+        for alias in _APP_ALIASES.get(cell.row, ()):
+            found = index.by_name.get((alias, cell.column))
+            if found is not None and found[1].text == cell.text:
+                return found
+    return None
 
 
 def _named_operands(snapshot: snap.Snapshot) -> dict[str, tuple[str, str]]:
@@ -5040,6 +5115,7 @@ class _ModelSheet:
     tables: tuple[_ColumnTable, ...]  # figures found in a column that is not a period
     lines: dict[str, list[snap.SnapshotCell]]  # a section -> the one-sentence gap lines it adds
     folded: dict[tuple[str, str], _Origin]  # (folded row name, period) -> a projected cell
+    net_debt_units: Mapping[int, str]  # CP-1 Net debt data line -> its Reporting unit
 
     def mirror(self, cell: snap.SnapshotCell) -> fx.At | None:
         """Where a Snapshot Financials cell is on the Model, or None: the unit and the currency
@@ -5082,7 +5158,7 @@ class _ModelSheet:
             or _decimal(found.text) != value
         ):
             return None
-        return None if _units_clash(self.legacy, twin, found) else target
+        return None if _units_clash(self.legacy, twin, found, self.net_debt_units) else target
 
     @staticmethod
     def _same_text(found: snap.SnapshotCell, twin: snap.SnapshotCell) -> bool:
@@ -5108,7 +5184,13 @@ def _row_origins(index: _Legacy, name: str, cells: Sequence[snap.SnapshotCell]) 
         if twin is not None and twin[0] not in found:
             found.append(twin[0])
     if not found:
-        return list(index.rows.get(_folded_row(name), []))
+        origins = list(index.rows.get(_folded_row(name), []))
+        if not origins:
+            for alias in _APP_ALIASES.get(name, ()):
+                for origin in index.rows.get(_folded_row(alias), ()):
+                    if origin not in origins:
+                        origins.append(origin)
+        return origins
     for origin in index.rows.get(_folded_row(name), ()):
         if origin not in found and any(
             c.line is not None and (c.module, c.section, c.line) in lines
@@ -5119,7 +5201,10 @@ def _row_origins(index: _Legacy, name: str, cells: Sequence[snap.SnapshotCell]) 
 
 
 def _with_unplaced(
-    index: _Legacy, axis: _ModelAxis, blocks: Sequence[snap.Block]
+    index: _Legacy,
+    axis: _ModelAxis,
+    blocks: Sequence[snap.Block],
+    net_debt_units: Mapping[int, str] | None = None,
 ) -> tuple[snap.Block, ...]:
     """The projected blocks, with each reader's figure that no projected cell stands for put in
     `As reported` as the reader gave it, so no figure the Model had is lost. A figure stands for
@@ -5135,7 +5220,7 @@ def _with_unplaced(
             label = axis.label(cell.column)
             if _is_context(cell.column) or id(cell) in taken or (cell.row, label) in held:
                 continue
-            if _is_placed(index, blocks, cell, label):
+            if _is_placed(index, blocks, cell, label, net_debt_units):
                 continue
             extra.append(replace(cell, sheet=MODEL, block=pm.AS_REPORTED, column=label))
             held.add((cell.row, label))
@@ -5164,17 +5249,61 @@ def _row_unit(index: _Legacy, origin: _Origin) -> snap.SnapshotCell | None:
     )
 
 
-def _units_clash(index: _Legacy, cell: snap.SnapshotCell, found: snap.SnapshotCell) -> bool:
+def _net_debt_line_units(snapshot: snap.Snapshot) -> dict[int, str]:
+    """Each CP-1 `Net debt data` row line's `Reporting unit`, so `_units_clash` still detects
+    cross-currency repeats when the reader collapses mixed units into `unit differs by period`."""
+    raw = snapshot.model_handoffs.get("CP-1")
+    if raw is None:
+        return {}
+    lines = raw.decode("utf-8", errors="replace").splitlines()
+    try:
+        headers, body = hd.table(hd.section(lines, "Net debt data"))
+    except ValueError:
+        return {}
+    lowered = [h.casefold() for h in headers]
+    if "reporting unit" not in lowered:
+        return {}
+    unit_col = lowered.index("reporting unit")
+    return {
+        line: cells[unit_col].strip()
+        for line, _, cells in body
+        if len(cells) > unit_col and cells[unit_col].strip()
+    }
+
+
+def _units_clash(
+    index: _Legacy,
+    cell: snap.SnapshotCell,
+    found: snap.SnapshotCell,
+    net_debt_units: Mapping[int, str] | None = None,
+) -> bool:
     """Whether a Net debt table cell and the Balance sheet cell it matches state different units
     (D70: USD millions is not GBP millions with equal digits). A missing unit is not a clash."""
-    mine = _row_unit(index, (FINANCIALS, cell.row))
     twin = _twin(index, found)
     theirs = _row_unit(index, twin[0]) if twin else None
-    return bool(mine and theirs and _unit_key(mine.text) != _unit_key(theirs.text))
+    if theirs is None:
+        return False
+    mine = _row_unit(index, (FINANCIALS, cell.row))
+    if mine is not None:
+        return _unit_key(mine.text) != _unit_key(theirs.text)
+    unit_gap = any(
+        c.column == "Unit" and snap.UNIT_DIFFERS in (c.text, c.written)
+        for c in index.cells.get((FINANCIALS, cell.row), ())
+    )
+    if not unit_gap:
+        return False
+    per_line = net_debt_units.get(cell.line) if net_debt_units and cell.line is not None else None
+    if per_line:
+        return _unit_key(per_line) != _unit_key(theirs.text)
+    return True
 
 
 def _balance_sheet_repeat(
-    index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
+    index: _Legacy,
+    blocks: Sequence[snap.Block],
+    cell: snap.SnapshotCell,
+    label: str,
+    net_debt_units: Mapping[int, str] | None = None,
 ) -> snap.SnapshotCell | None:
     """The Balance sheet cell a Net debt table's Gross debt or Cash repeats (13.3 item 20, RC39):
     the same period, a copied figure equal as a Decimal, and no clash of units (a missing unit is
@@ -5196,20 +5325,36 @@ def _balance_sheet_repeat(
                 or _decimal(found.text) != value
             ):
                 continue
-            if _units_clash(index, cell, found):
+            if _units_clash(index, cell, found, net_debt_units):
                 return None
             return found
     return None
 
 
+def _app_placed(found: snap.SnapshotCell, cell: snap.SnapshotCell, target: str) -> bool:
+    """Whether a projected template cell `found` already represents a legacy Model output cell."""
+    if found.row != target:
+        return False
+    folded = cell.text.strip().casefold()
+    if folded in ("", pm.DASH) or found.text == cell.text:
+        return True
+    says_nothing = folded in ("-", "—", "n.a.", "n/a", "na") or folded.startswith(_STATES_NOTHING)
+    return says_nothing and (found.kind == snap.GAP or cell.row in pm._APP_RATIOS)
+
+
 def _is_placed(
-    index: _Legacy, blocks: Sequence[snap.Block], cell: snap.SnapshotCell, label: str
+    index: _Legacy,
+    blocks: Sequence[snap.Block],
+    cell: snap.SnapshotCell,
+    label: str,
+    net_debt_units: Mapping[int, str] | None = None,
 ) -> bool:
     """Whether a projected cell of the same period reads this reader's cell: from the same handoff
     line, or (for a cell stating no figure) any projected cell of its row name, or the Balance
     sheet cell a Net debt table repeats."""
-    if _balance_sheet_repeat(index, blocks, cell, label) is not None:
+    if _balance_sheet_repeat(index, blocks, cell, label, net_debt_units) is not None:
         return True
+    target = _APP_ROW_TARGETS.get(cell.row) if cell.module == "Model output" else None
     for block in blocks:
         for found in block.cells:
             if found.column != label:
@@ -5220,13 +5365,15 @@ def _is_placed(
                 return True
             if found.row == cell.row and cell.text.strip() in ("", pm.DASH):
                 return True
+            if target is not None and _app_placed(found, cell, target):
+                return True
             same_name = _fold_name(_folded_row(found.row)) == _fold_name(_folded_row(cell.row))
             if (
                 same_name
                 and cell.section == "Net debt data"
                 and _fold_name(cell.row) in _NET_DEBT_REPEATS
                 and found.kind == snap.COPIED
-                and _units_clash(index, cell, found)
+                and _units_clash(index, cell, found, net_debt_units)
             ):
                 continue  # D70: another currency's figure is not the one shown
             says_nothing = found.kind == snap.GAP and cell.text.casefold().startswith(
@@ -5496,9 +5643,10 @@ def _model_sheet(
     projected = pm.project(
         legacy_blocks, axis, _named_operands(snapshot), snapshot.bridge_classifications
     )
+    net_debt_units = _net_debt_line_units(snapshot)
     index = _legacy_index(legacy_blocks, axis)
     blocks = _with_formats(
-        index, _latest_balances(index, axis, _with_unplaced(index, axis, projected))
+        index, _latest_balances(index, axis, _with_unplaced(index, axis, projected, net_debt_units))
     )
     units: dict[_Origin, snap.SnapshotCell] = {}
     context: dict[_Origin, list[snap.SnapshotCell]] = {}
@@ -5573,6 +5721,7 @@ def _model_sheet(
         tables,
         lines,
         folded,
+        net_debt_units,
     )
 
 
@@ -6125,15 +6274,18 @@ class _Book:
         fallback = [c for origin in origins for c in model.legacy.cells.get(origin, ())]
         provenance = _row_provenance(page, name, cells, fallback)
         source, written, raw_suffix = provenance
+        unrealised = style == "memo" and caption == f"{name} (unrealised)"
         base_caption = caption
         if caption == name:
             base_caption = page.heading(title, "row", name, provenance)
-        elif style == "memo" and caption == f"{name} (unrealised)":
+        elif unrealised:
             base_caption = f"{page.heading(title, 'row', name, provenance)} (unrealised)"
         clean_unit_suffix = _clean_suffix(suffix, page.names) if suffix else ""
         shown = f"{base_caption} ({clean_unit_suffix})" if clean_unit_suffix else base_caption
         base, used_suffix = _split_label(name, raw_suffix)
         drawn_suffix = _clean_suffix(used_suffix, page.names)
+        if unrealised:
+            drawn_suffix = f"{drawn_suffix} (unrealised)"
         if clean_unit_suffix:
             drawn_suffix = f"{drawn_suffix} ({clean_unit_suffix})"
         if written is None and base_caption != name:

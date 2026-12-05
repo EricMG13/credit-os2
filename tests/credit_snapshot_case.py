@@ -320,6 +320,9 @@ MODEL_RENAMES = {
     ("Financials", "Cash"): ("Balance sheet", "Cash"),
     # template row `Structuring EBITDA`, fixed to `EBITDA (Adjusted)` (T4.4)
     ("Financials", "EBITDA (Adjusted)"): ("Income statement", "Structuring EBITDA"),
+    # CS-R1 / RC6: Downside shock assumption rows sit in As reported as a single-figure column table
+    ("Assumptions", "Downside EBITDA decline"): ("As reported", "Downside EBITDA decline"),
+    ("Assumptions", "Downside rate increase"): ("As reported", "Downside rate increase"),
 }
 _PERIOD = re.compile(r"^(Q[1-4]|FY|H[12]|9M|LTM|PF|Base|Downside|Prior|P[0-9])")
 # One figure per row stands for these old columns (a bridge step, an undated facility balance)
