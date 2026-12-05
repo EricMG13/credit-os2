@@ -450,3 +450,34 @@ def test_workbook_keeps_authored_parenthetical_names_and_draws_synthesized_suffi
     assert "Alpha Tranche · 2" in model_texts
     assert "Term Loan B reference rate" in model_texts
     assert "Term Loan B / BL1111111 (EUR) interest rate" in model_texts
+
+
+def test_model_source_financials_split_units_preserves_d216_code_stripping(tmp_path):
+    base_cp1 = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    anchor = (
+        "| Closing Cash | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 55 |"
+    )
+    assert anchor in base_cp1
+    addition = (
+        f"{anchor}\n"
+        "| Tranche balance / BL1111111 | 100 | 90 | USD millions | Reported | doc, p1 |\n"
+        "| Tranche balance / BL1111111 | 250 | 200 | EUR thousands | Reported | doc, p2 |"
+    )
+    cp1_text = base_cp1.replace(anchor, addition, 1)
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
+    made = cs.build_case(tmp_path / "run", case)
+    snapshot = snap.gather(snap.load_run(made.folder, made.stores.both()))
+
+    merged = writer._model_source_financials(snapshot)
+    split_rows = [cell for cell in merged if cell.row == "Tranche balance / BL1111111 (250)"]
+    assert {cell.column for cell in split_rows} >= {"FY2025", "Unit"}
+    assert any(cell.column == "Unit" and cell.text == "EUR thousands" for cell in split_rows)
+    assert {cell.row_suffix for cell in split_rows} == {" (250)"}
+
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    model_texts = strings(book["Model"])
+    assert "Tranche balance" in model_texts
+    assert "Tranche balance (250)" in model_texts
+    assert not any("BL1111111" in text for text in model_texts)

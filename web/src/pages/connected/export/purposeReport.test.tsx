@@ -1345,6 +1345,48 @@ it("prints no not-shown label or reason beside a printed archived disposition wi
   });
 });
 
+it("keeps CP-6 hold suppression on archived CP-3 passages when the hold reason fails safe", () => {
+  const held = archivedPortfolio("Committee action withheld pending check of filing p. 4.");
+  const id = "verified-fixture/CP-3-selected.md";
+  const sha256 = "b".repeat(64);
+  held.run.modules["CP-3"] = { outputs: [id], default: id };
+  held.snapshot.workspace.outputs[id] = {
+    id,
+    run: folder,
+    module: "CP-3",
+    sha256,
+    label: "",
+    href: "",
+  };
+  held.snapshot.workspace.handoffs[sha256] = [
+    context("Findings"),
+    text("Portfolio view", datedExposure, 19),
+    text(
+      "Portfolio view",
+      "A purely conditional40%-of-par recovery assumption implies a20,253,033.40 USD loss against the held market value, 6.570576451 fund-NAV basis points. No fund loss budget is supplied, so this is loss transmission, not risk-budget utilization or an actual recovery forecast.",
+      21,
+    ),
+  ];
+  const { snapshot, run } = held;
+  const { container } = open(snapshot, "portfolio-decision");
+  expect(container.textContent).not.toContain("33,773,000 USD");
+  expect(container.textContent).not.toContain("20,253,033.40 USD");
+  expect(container.textContent).not.toContain("filing p. 4");
+  expect(screen.getByText("Portfolio action and size unavailable")).toBeVisible();
+  expect(screen.getByText(UNAVAILABLE_DECISION)).toBeVisible();
+  expect(
+    screen.getByText("No portfolio passage of the security selection module is shown."),
+  ).toBeVisible();
+  const overview = specialistOverview(buildReportView(snapshot, folder, run), run, (t) =>
+    t.includes("filing p. 4") ? "" : t,
+  );
+  expect(overview?.findings.map(({ owner }) => owner.module)).toEqual(["CP-6"]);
+  expect(overview?.restriction).toEqual({
+    label: "Portfolio action and size unavailable",
+    reason: `${UNAVAILABLE_DECISION} No portfolio passage of the security selection module is shown.`,
+  });
+});
+
 const NOT_SUPPLIED_ROW = [
   "US04010LBB80",
   "2028-06-15",

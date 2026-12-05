@@ -6,6 +6,7 @@ import { cx } from "@/utils/cx";
 import type { OutputEntry, Table } from "../../publishedReport";
 import { namedRow, namedTable } from "../../reportView";
 import { rangeTicks, ticks } from "../../visuals/visualData";
+import { withoutInstrumentCode } from "../../drawnNames";
 import { SecurityBasis } from "../Securities";
 import { difference, readCell } from "./kit/numbers";
 import { CompactGap, GapCell, LeadTile, Trace, statedGap } from "./parts";
@@ -173,7 +174,7 @@ function legacyRow(line: number, cells: string[]): Comparable {
   return {
     line,
     fields: {
-      Comparator: name.replace(/ \/ (?:BL\d+|I\d+US)$/, ""),
+      Comparator: withoutInstrumentCode(name),
       Kind: basis.includes("aggregate, not a peer loan") ? "Benchmark" : "",
       Reference: "",
       Rank: rank === "Distinct 1L facility" ? "1L" : rank,

@@ -36,6 +36,78 @@ it("does not take T2F.50 for T2F.5", () => {
   expect(registerTable(made, "T2F.5", ["A"])).toBeUndefined();
 });
 
+it("excludes hidden inter-module sections when resolving registerTable", () => {
+  const hiddenOnly = entry(
+    "CP-2A",
+    [],
+    sectionsOf(`## Request
+
+#### T2DS.1 Scenarios
+
+| Scenario ID | Name |
+| --- | --- |
+| s01 | Prompt decoy |
+
+## Next module
+
+### T2DS.4 Flows
+
+| Metric | s01 |
+| --- | --- |
+| Cash | 10 |
+
+## Front matter
+
+### T2DS.6 Breaks
+
+| Break | Threshold |
+| --- | --- |
+| B1 | 0.1 |
+
+## Findings
+
+### Cross-Module Handoff
+
+#### T2E.5 Bridge
+
+| Bridge Item | Amount |
+| --- | --- |
+| Cash | 5 |
+`),
+  );
+  expect(registerTable(hiddenOnly, "T2DS.1", ["Scenario ID", "Name"])).toBeUndefined();
+  expect(registerTable(hiddenOnly, "T2DS.4", ["Metric", "s01"])).toBeUndefined();
+  expect(registerTable(hiddenOnly, "T2DS.6", ["Break", "Threshold"])).toBeUndefined();
+  expect(registerTable(hiddenOnly, "T2E.5", ["Bridge Item", "Amount"])).toBeUndefined();
+
+  const withReal = entry(
+    "CP-2A",
+    [],
+    sectionsOf(`## Request
+
+#### T2DS.1 Scenarios
+
+| Scenario ID | Name |
+| --- | --- |
+| s01 | Prompt decoy |
+
+## Findings
+
+### Analytical appendix
+
+#### T2DS.1 Scenarios
+
+| Scenario ID | Name |
+| --- | --- |
+| s01 | Finding scenario |
+`),
+  );
+  expect(registerTable(withReal, "T2DS.1", ["Scenario ID", "Name"])?.rows[0]?.cells).toEqual([
+    "s01",
+    "Finding scenario",
+  ]);
+});
+
 it("reads a chart table, its stated gap, or neither", () => {
   const made = entry(
     "CP-4",

@@ -469,3 +469,7 @@ A screen is checked in a real browser before it is reported done:
 `docs/design/preview/check-render.cjs` renders it with `--widths 1440,1280,1024` and fails on
 sideways scroll, unnamed scroll boxes, cut text, small targets, text under 12 px and overlapping
 chart labels (`docs/design/preview/README.md`). It does not replace looking at the screenshots.
+
+## Coverage Workbench Redesign (owner, 2026-12-05)
+
+Coverage replaces the `G-24` 8+4 side-rail layout with a 5-lens horizontal 12-column Bento workbench (`docs/superpowers/specs/2026-12-05-coverage-workbench.md`, `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md`). Analytical charts enforce a `>= 460 px` inner plot-rectangle minimum (auto-stacking below floor; KPI microvisuals typed separately), `Expand ↗` renders only on analytical chart cards `< 12 cols` (`D253`), all-unsupplied cards suppress cleanly (`G-5`), `G-3` warm/hot dots and cohort median marks remain defaults beside an opt-in off-by-default `Pastel Shading` toggle in `Screener`, and every lens must verify in real Chrome across 1024, 1280 and 1440 px in Light, Dim and Dark themes.

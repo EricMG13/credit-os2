@@ -3,6 +3,7 @@ import type { NumberContext } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
 import { moduleCodeName, pathwayName, RequestError, type SourceOrigin } from "./api";
+import { drawnEntry } from "./drawnNames";
 import { asOfDate } from "./runFigures";
 import { changeSign, changeText } from "./signal";
 import { withUnit } from "./moneyUnits";
@@ -393,14 +394,14 @@ export function outputEntries(
       const output = snapshot.workspace.outputs[id];
       return output && output.module === moduleId && (!output.run || output.run === routeKey)
         ? [
-            {
+            drawnEntry({
               output,
               sections: screeningSections(
                 snapshot.workspace.handoffs[output.sha256] ?? [],
                 run.pathway === "credit_screening" && moduleId === "CP-L10",
               ),
               selected: module.default === id,
-            },
+            }),
           ]
         : [];
     }),
