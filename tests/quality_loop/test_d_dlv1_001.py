@@ -149,6 +149,8 @@ def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
         and r["Column"] == "Amount basis"
     ]
     assert len(basis_rows) == 1
+    assert basis_rows[0]["Kind"] == "label"
+    assert basis_rows[0]["Line"] is None
     assert model[basis_rows[0]["Cell"]].value == "carrying value"
     written = {
         r["Handoff text"]

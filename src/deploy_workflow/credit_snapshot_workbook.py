@@ -970,14 +970,13 @@ def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
 def _reader_cell(item: snap.SnapshotCell, names: Mapping[str, str]) -> snap.SnapshotCell:
     """A copied cell the writer built from a handoff or model output, drawn as `_Maker.copied`
     draws a gathered one: without source references or module codes, the exact text on Sources.
-    `Amount basis` is a column heading drawn as a cell, so it follows `label_text`."""
+    `Amount basis` is a column heading drawn as a LABEL cell, so it follows `label_text`."""
+    if item.kind == LABEL and item.column == "Amount basis":
+        shown = snap.label_text(item.text, names) or snap.SOURCE_REFERENCE
+        return item if shown == item.text else replace(item, text=shown, written=item.text)
     if item.kind != snap.COPIED:
         return item
-    shown = (
-        snap.label_text(item.text, names) or snap.SOURCE_REFERENCE
-        if item.column == "Amount basis"
-        else snap.drawn_text(item.text, names)
-    )
+    shown = snap.drawn_text(item.text, names)
     if shown == item.text:
         return item
     return replace(item, kind=snap.COMPUTED, text=shown, written=item.text)
@@ -2094,9 +2093,7 @@ def _dated_debt_terms(
         if index == columns.amount:
             column = period
             cells.append(
-                snap.SnapshotCell(
-                    MODEL, DEBT_FACILITIES, name, "Amount basis", snap.COPIED, header, *source
-                )
+                snap.SnapshotCell(MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header)
             )
         cells.append(
             snap.SnapshotCell(
