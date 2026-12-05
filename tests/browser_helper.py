@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess  # nosec B404
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -26,21 +28,27 @@ def chrome() -> str:
 
 def visit(page: Path, route: str = "", width: int = 1280) -> tuple[str, list[str]]:
     """Open a local HTML file in headless Chrome and return its settled DOM and console lines."""
-    done = subprocess.run(  # nosec B603
-        [
+    with tempfile.TemporaryDirectory(prefix="credit-os-profile-") as profile:
+        cmd = [
             chrome(),
             "--headless=new",
             "--disable-gpu",
+            "--no-first-run",
+            f"--user-data-dir={profile}",
             f"--window-size={width},900",
             "--enable-logging=stderr",
             "--v=0",
             "--virtual-time-budget=10000",
             "--dump-dom",
-            page.as_uri() + route,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=True,
-    )
+        ]
+        if os.environ.get("CI") == "true" or os.environ.get("QL_OFFLINE_SANDBOX") == "1":
+            cmd.append("--no-sandbox")
+        cmd.append(page.as_uri() + route)
+        done = subprocess.run(  # nosec B603
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
     return done.stdout, re.findall(r"CONSOLE[^\n]*", done.stderr)

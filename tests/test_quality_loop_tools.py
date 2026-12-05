@@ -1,14 +1,17 @@
-"""`ql.py anchors` (quality loop plan, sections 1, 3, 4 and 5).
+"""`ql.py anchors` and `ql.py merge` (quality loop plan, sections 1, 3, 4 and 5).
 
 Expected values are literals taken from the plan, never from the tool.
 """
 
 from __future__ import annotations
 
+import csv
 import importlib.util
+import io
 import json
 import subprocess  # nosec B404
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +22,11 @@ assert _SPEC is not None and _SPEC.loader is not None
 ql = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ql)
 
+HEADER = (
+    "Feature ID,Feature Name,User Story,Expected Behaviour,Edge Cases,Test Cases,"
+    "Current Status,Defect Count,Severity,Notes,Last Tested Date"
+)
+SHA, OLD, DIGEST = "a" * 40, "b" * 40, "c" * 64
 COVERAGE = "http:GET /connected/coverage"
 SERVER = "react_frontend/__init__.py"
 AREAS = {
@@ -40,6 +48,60 @@ def _app_get(path):
 """
 
 
+def feature(number: int = 1, **over: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": f"F-SVC-{number:03}",
+        "name": "Coverage",
+        "user_story": "As a reader, I read coverage",
+        "expected": 'answers, "as written" (react_frontend/__init__.py:2)',
+        "edge_cases": ["no desk", "no run"],
+        "dependencies": ["desk"],
+        "assumptions": [],
+        "anchors": [COVERAGE],
+        "files": [SERVER],
+        "scope": "shipped",
+        "notes": "",
+    }
+    return {**row, **over}
+
+
+def case(key: str = "H01", **over: Any) -> dict[str, Any]:
+    category = {"H": "happy", "E": "error", "R": "width"}[key[0]]
+    row: dict[str, Any] = {
+        "id": f"T-SVC-001-{key}",
+        "feature_id": "F-SVC-001",
+        "category": category,
+        "title": f"title {key}",
+        "steps": "",
+        "expected": "",
+        "method": "pytest",
+        "server": "none",
+        "ref": "",
+        "assertion": "",
+        "disposition": "run",
+        "origin": "new",
+    }
+    return {**row, **over}
+
+
+def defect(number: int, severity: str, status: str) -> dict[str, Any]:
+    text = ("title", "reproduction", "expected", "actual", "root_cause_hypothesis")
+    row: dict[str, Any] = dict.fromkeys((*text, "root_cause", "origin", "fix", "case_id"), "")
+    row.update(id=f"D-SVC-{number:03}", feature_id="F-SVC-001", severity=severity)
+    return {**row, "kind": "ordinary", "status": status, "history": []}
+
+
+def result(key: str, status: str, iteration: int = 1, sha: str = SHA) -> dict[str, Any]:
+    return {
+        "case_id": f"T-SVC-001-{key}",
+        "iteration": iteration,
+        "sha": sha,
+        "status": status,
+        "source": {"path": f"{iteration}/pytest.xml", "sha256": DIGEST},
+        "executed_at": f"2026-12-0{iteration}T10:00:00+00:00",
+    }
+
+
 class Fixture:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -47,6 +109,8 @@ class Fixture:
         self.config("areas", AREAS)
         self.config("anchor-sources", [{"kind": "http", "file": SERVER}])
         self.config("anchor-exclusions", [])
+        self.config("dependency-only", [])
+        self.rows("SVC", "features", [feature()])
         subprocess.run(["git", "init", "-q", str(root)], check=True)  # nosec B603 B607
 
     def put(self, name: str, text: str) -> None:
@@ -57,9 +121,23 @@ class Fixture:
     def config(self, name: str, value: object) -> None:
         self.put(f"{AUDIT}/tools/{name}.json", json.dumps(value))
 
+    def rows(self, area: str, kind: str, rows: list[dict[str, Any]]) -> None:
+        self.put(f"{AUDIT}/fragments/{area}/{kind}.jsonl", lines(rows))
+
+    def results(self, rows: list[dict[str, Any]], iteration: int = 1) -> None:
+        self.put(f"{AUDIT}/results/{iteration}.jsonl", lines(rows))
+
     def run(self, *args: str) -> int:
         subprocess.run(["git", "-C", str(self.root), "add", "-A"], check=True)  # nosec B603 B607
-        return int(ql.main(["--root", str(self.root), *args]))
+        return int(ql.main(["--root", str(self.root), *(args or ("merge",))]))
+
+    def table(self) -> list[dict[str, str]]:
+        text = (self.root / AUDIT / "quality-loop.csv").read_bytes().decode("utf-8")
+        return list(csv.DictReader(io.StringIO(text, newline="")))
+
+
+def lines(rows: list[dict[str, Any]]) -> str:
+    return "".join(json.dumps(row) + "\n" for row in rows)
 
 
 @pytest.fixture
@@ -214,3 +292,327 @@ def test_real_repository_anchors(tmp_path: Path) -> None:
         served = [pair.split(":") for pair in pairs.split()]
         names = {f"http:{m} {path}{tail}" for m in ql.METHODS for _, tail in served}
         assert anchors & names == {f"http:{m} {path}{tail}" for m, tail in served}, path
+
+
+def test_real_repository_areas_claim_each_product_file_once() -> None:
+    areas = ql.Repo(REPO)
+    assert areas.product
+    assert areas.area_problems() == []
+    assert areas.area_of("react_frontend/signal_host.py") == "SIG"
+    assert areas.area_of("web/src/pages/Kit.tsx") == "INV"
+    assert areas.area_of("react_frontend/coverage.py") == "SVC"
+
+
+# --- merge ---
+
+
+def fails(repo: Fixture, capsys: pytest.CaptureFixture[str], *needles: str) -> None:
+    assert repo.run() == 1
+    printed = capsys.readouterr().out
+    for needle in needles:
+        assert needle in printed
+
+
+def test_merge_writes_the_csv_and_check_compares_it(repo: Fixture) -> None:
+    assert repo.run() == 0
+    path = repo.root / AUDIT / "quality-loop.csv"
+    assert path.read_bytes().split(b"\r\n")[0] == HEADER.encode()
+    row = repo.table()[0]
+    assert row["Expected Behaviour"] == 'answers, "as written" (react_frontend/__init__.py:2)'
+    assert row["Edge Cases"] == "no desk\nno run"
+    assert row["Current Status"] == "Untested"
+    assert row["Notes"] == f"Dependencies: desk\nScope: shipped\nAnchors: {COVERAGE}"
+    assert repo.run("merge", "--check") == 0
+    path.write_bytes(path.read_bytes() + b"x")
+    assert repo.run("merge", "--check") == 1
+
+
+def test_removing_the_covering_feature_names_the_anchor(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [feature(anchors=[])])
+    fails(repo, capsys, "uncovered anchor", COVERAGE)
+
+
+def test_a_second_feature_with_one_id_names_the_id(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [feature(), feature()])
+    fails(repo, capsys, "duplicate id F-SVC-001")
+
+
+def test_a_row_missing_a_field_names_file_and_line(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = feature(2)
+    del broken["user_story"]
+    repo.rows("SVC", "features", [feature(), broken])
+    fails(repo, capsys, "fragments/SVC/features.jsonl:2: missing field user_story")
+
+
+def test_a_file_without_a_citation_is_named_unless_dependency_only(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put("react_frontend/helper.py", "X = 1\n")
+    fails(repo, capsys, "no feature cites react_frontend/helper.py")
+    repo.config("dependency-only", [{"file": "react_frontend/helper.py", "reason": ""}])
+    fails(repo, capsys, "needs a reason")
+    repo.config("dependency-only", [{"file": "react_frontend/helper.py", "reason": "constants"}])
+    assert repo.run() == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "row", "needle"),
+    [
+        ("features", feature(2, extra=1), "unknown field extra"),
+        ("features", feature(2, files="x"), "files must be a list of strings"),
+        ("features", feature(2, scope="other"), "scope 'other'"),
+        ("features", feature(2, id="F-SVC-2"), "bad id F-SVC-2"),
+        ("features", feature(2, id="F-WSH-002"), "bad id F-WSH-002"),
+        ("features", feature(2, scope="inventory"), "needs inventory_reason"),
+        ("features", feature(2, files=["gone.py"]), "untracked file gone.py"),
+        ("cases", case(feature_id="F-SVC-009"), "unknown feature F-SVC-009"),
+        ("cases", case(id="T-SVC-002-H01"), "bad id T-SVC-002-H01"),
+        ("cases", case(category="error"), "bad id T-SVC-001-H01"),
+        ("cases", case(disposition="Waived:too-hard"), "disposition 'Waived:too-hard'"),
+        ("cases", case(disposition="N/A:later"), "disposition 'N/A:later'"),
+        ("cases", case(method="read"), "method 'read'"),
+        ("cases", case(title="two\nlines"), "title must be one line"),
+        ("defects", defect(1, "Severe", "Open"), "severity 'Severe'"),
+        ("defects", defect(1, "Low", "Waived"), "Waived needs a waiver code"),
+        ("defects", {**defect(1, "Low", "Open"), "case_id": "T-SVC-001-H01"}, "unknown case"),
+        ("controls", {"screen": "s", "state": "", "role": "button", "name": "Go"}, "control:s|"),
+    ],
+)
+def test_schema_enum_id_and_link_problems(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], kind: str, row: dict[str, Any], needle: str
+) -> None:
+    repo.rows("SVC", kind, [feature(), row] if kind == "features" else [row])
+    fails(repo, capsys, needle)
+
+
+def test_inventory_rows_carry_no_cases(repo: Fixture, capsys: pytest.CaptureFixture[str]) -> None:
+    tool = feature(id="F-INV-001", scope="inventory", anchors=[], files=[])
+    repo.rows("INV", "features", [tool])
+    assert repo.run() == 0
+    assert [r["Current Status"] for r in repo.table()] == ["Inventory only", "Untested"]
+    repo.rows("INV", "cases", [case(id="T-INV-001-H01", feature_id="F-INV-001")])
+    fails(repo, capsys, "inventory feature F-INV-001 carries cases")
+
+
+def test_an_inventory_row_covers_no_shipped_anchor_file_or_control(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    control = {"screen": "s", "state": "", "role": "button", "name": "Go"}
+    tool = feature(id="F-INV-001", scope="inventory", anchors=[COVERAGE, "control:s|button|Go"])
+    repo.rows("SVC", "features", [])
+    repo.rows("INV", "features", [tool])
+    repo.rows("SVC", "controls", [control])
+    fails(repo, capsys, "uncovered anchor", f"no feature cites {SERVER}", "no feature anchors")
+
+
+# --- inventory only outside INV: a feature no product path reaches (owner decision D152) -------
+
+REASON = "D152: no product path reaches it (react_frontend/__init__.py:1)"
+
+
+def unreached(number: int = 1, **over: Any) -> dict[str, Any]:
+    return feature(number, scope="inventory", inventory_reason=REASON, **over)
+
+
+def test_an_unreached_feature_covers_its_anchors_files_and_controls(repo: Fixture) -> None:
+    control = "control:s|button|Go"
+    repo.rows("SVC", "features", [unreached(anchors=[COVERAGE, control])])
+    repo.rows("SVC", "controls", [{"screen": "s", "state": "", "role": "button", "name": "Go"}])
+    assert repo.run() == 0
+    row = repo.table()[0]
+    assert row["Current Status"] == "Inventory only"
+    assert f"Scope: inventory\nInventory reason: {REASON}\n" in row["Notes"]
+
+
+def test_an_unreached_feature_covers_no_inventory_area_file(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put("web/scripts/tool.mjs", "export {};\n")
+    repo.rows("SVC", "features", [unreached(files=[SERVER, "web/scripts/tool.mjs"])])
+    fails(repo, capsys, "no inventory row cites web/scripts/tool.mjs")
+
+
+@pytest.mark.parametrize("over", [{}, {"inventory_reason": ""}, {"inventory_reason": " \n "}])
+def test_inventory_scope_outside_inv_needs_a_reason(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], over: dict[str, str]
+) -> None:
+    repo.rows("SVC", "features", [feature(scope="inventory", **over)])
+    fails(repo, capsys, "fragments/SVC/features.jsonl:1: inventory scope outside INV needs")
+
+
+def test_a_shipped_feature_carries_no_inventory_reason(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [feature(inventory_reason=REASON)])
+    fails(repo, capsys, "inventory_reason on a shipped feature")
+
+
+def test_area_inv_holds_inventory_scope_only(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("INV", "features", [feature(id="F-INV-001", anchors=[], files=[])])
+    fails(repo, capsys, "area INV holds inventory scope only")
+
+
+def test_an_unreached_feature_keeps_existing_cases_and_no_new_run_case(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    kept = [case("H01", origin="existing"), case("R01", disposition="N/A:desktop-only")]
+    repo.rows("SVC", "cases", kept)
+    assert repo.run() == 0
+    assert "T-SVC-001-H01 [happy] title H01 — Not run" in repo.table()[0]["Test Cases"]
+    repo.rows("SVC", "cases", [*kept, case("E01")])
+    fails(repo, capsys, "cases.jsonl:3: inventory feature F-SVC-001 carries a new run case")
+
+
+@pytest.mark.parametrize(
+    ("ran", "status"),
+    [
+        ([("H01", "Pass"), ("E01", "Fail")], "Fail"),
+        ([("E01", "Fail")], "Fail"),
+        ([("H01", "Pass"), ("E01", "Blocked")], "Partial"),
+        ([("H01", "Pass")], "Partial"),
+        ([], "Partial"),
+        ([("H01", "Pass"), ("E01", "Pass")], "Inventory only"),
+    ],
+)
+def test_an_unreached_feature_shows_fail_or_partial_before_inventory_only(
+    repo: Fixture, ran: list[tuple[str, str]], status: str
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    repo.rows("SVC", "cases", [case(key, origin="existing") for key in ("H01", "E01")])
+    repo.results([result(key, state) for key, state in ran])
+    assert repo.run() == 0
+    assert repo.table()[0]["Current Status"] == status
+
+
+@pytest.mark.parametrize("reason", [{}, {"inventory_reason": REASON}])
+def test_a_journey_is_never_inventory(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], reason: dict[str, str]
+) -> None:
+    walk = feature(id="F-JNY-01", anchors=[], files=[], scope="inventory", **reason)
+    repo.rows("JNY", "features", [walk])
+    fails(repo, capsys, "fragments/JNY/features.jsonl:1: a journey is a product path")
+
+
+@pytest.mark.parametrize("severity", ["Critical", "High", "Medium", "UX"])
+def test_a_defect_of_an_unreached_feature_is_low(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], severity: str
+) -> None:
+    repo.rows("SVC", "features", [unreached()])
+    repo.rows("SVC", "defects", [defect(1, "Low", "Open")])
+    assert repo.run() == 0
+    repo.rows("SVC", "defects", [defect(1, severity, "Open")])
+    fails(repo, capsys, f"defects.jsonl:1: inventory feature F-SVC-001 has a {severity} defect")
+
+
+def test_every_inventory_file_has_an_inventory_row(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.put("web/scripts/tool.mjs", "export {};\n")
+    fails(repo, capsys, "no inventory row cites web/scripts/tool.mjs")
+    tool = feature(id="F-INV-001", scope="inventory", anchors=["control:s|button|Go"])
+    repo.rows("INV", "features", [{**tool, "files": ["web/scripts/tool.mjs"]}])
+    repo.rows("INV", "controls", [{"screen": "s", "state": "", "role": "button", "name": "Go"}])
+    assert repo.run() == 0
+
+
+def test_stray_fragment_files_and_unowned_files_fail(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo.rows("SVC", "feature", [])
+    repo.rows("XXX", "features", [])
+    repo.config("areas", {**AREAS, "product": ["**/*.py"]})
+    repo.put("other/lost.py", "X = 1\n")
+    fails(repo, capsys, "unexpected file", "unknown area XXX", "other/lost.py matches no area")
+
+
+def test_a_file_claimed_by_two_areas_fails(
+    repo: Fixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    twice = {"id": "RUN", "globs": ["react_frontend/*.py"]}
+    repo.config("areas", {**AREAS, "areas": [*AREAS["areas"], twice]})
+    fails(repo, capsys, f"{SERVER} is claimed by SVC and RUN")
+
+
+@pytest.mark.parametrize(
+    ("cases", "results", "status"),
+    [
+        (["H01", "E01"], [("H01", "Pass"), ("E01", "Fail")], "Fail"),
+        (["H01", "E01"], [("H01", "Pass")], "Partial"),
+        (["H01", "E01"], [("H01", "Pass"), ("E01", "Blocked")], "Partial"),
+        (["H01", "E01"], [("H01", "Pass"), ("E01", "Pass")], "Pass"),
+        (["E01"], [("E01", "Pass")], "Partial"),
+    ],
+)
+def test_feature_status_is_derived(
+    repo: Fixture, cases: list[str], results: list[tuple[str, str]], status: str
+) -> None:
+    repo.rows("SVC", "cases", [case(key) for key in cases])
+    repo.results([result(key, state) for key, state in results])
+    assert repo.run() == 0
+    assert repo.table()[0]["Current Status"] == status
+
+
+def test_a_pass_on_an_earlier_candidate_is_not_run(repo: Fixture) -> None:
+    repo.rows("SVC", "cases", [case("H01"), case("E01")])
+    repo.results([result("H01", "Pass", sha=OLD), result("E01", "Pass", sha=OLD)])
+    repo.results([result("E01", "Pass", 2)], 2)
+    assert repo.run() == 0
+    row = repo.table()[0]
+    assert row["Current Status"] == "Partial"
+    assert "T-SVC-001-H01 [happy] title H01 — Not run" in row["Test Cases"]
+
+
+def test_cells_for_waived_na_defects_and_removed(repo: Fixture) -> None:
+    repo.rows(
+        "SVC",
+        "cases",
+        [
+            case("H01", disposition="Waived:needs-paid-run"),
+            case("R01", disposition="N/A:desktop-only"),
+        ],
+    )
+    gone = feature(2, anchors=[], files=[], notes="Removed: route deleted")
+    repo.rows("SVC", "features", [gone, feature()])
+    defects = [("Low", "Open"), ("High", "Owner"), ("Critical", "Verified")]
+    rows = [defect(n, *pair) for n, pair in enumerate([*defects, ("High", "Not reproduced")], 1)]
+    repo.rows("SVC", "defects", rows)
+    assert repo.run() == 0
+    first, second = repo.table()
+    assert first["Test Cases"] == (
+        "T-SVC-001-H01 [happy] title H01 — Waived: needs-paid-run\n"
+        "T-SVC-001-R01 [width] title R01 — N/A: desktop only (DESIGN.md, owner 2026-11-25)"
+    )
+    assert (first["Current Status"], first["Defect Count"], first["Severity"]) == (
+        "Waived",
+        "3",
+        "High",
+    )
+    assert (second["Feature ID"], second["Current Status"]) == ("F-SVC-002", "Removed")
+    assert first["Last Tested Date"] == ""
+
+
+@pytest.mark.parametrize(
+    ("over", "needle"),
+    [
+        ({"sha": "abc"}, "sha must be 40 hex"),
+        ({"source": {"path": "", "sha256": ""}}, "Pass needs a result file and its sha256"),
+        ({"executed_at": "yesterday"}, "executed_at"),
+        ({"case_id": "T-SVC-001-H09"}, "unknown case T-SVC-001-H09"),
+        ({"iteration": 2}, "iteration 2 in file 1"),
+    ],
+)
+def test_result_rows_are_checked(
+    repo: Fixture, capsys: pytest.CaptureFixture[str], over: dict[str, Any], needle: str
+) -> None:
+    repo.rows("SVC", "cases", [case()])
+    repo.results([{**result("H01", "Pass"), **over}])
+    fails(repo, capsys, needle)
