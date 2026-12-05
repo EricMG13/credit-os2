@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Context, Decimal
 from hashlib import sha256
@@ -286,6 +286,28 @@ def stored_delta(
         value = Context(prec=high - low + 2).subtract(a, b)
     note = same_day if inferred else None
     return DeltaResult(value, latest_date, prior_day, a, b, ccy, badge, gap or None, note)
+
+
+def instrument_series(
+    db: sqlite3.Connection, *, measure: str, tranche_keys: Sequence[str] | None = None
+) -> dict[str, tuple[IndexPoint, ...]]:
+    keys = None if tranche_keys is None else set(tranche_keys)
+    durable = {rv_book.IDENTITY_FIGI, rv_book.IDENTITY_BLOOMBERG_ID}
+    series: dict[str, list[IndexPoint]] = defaultdict(list)
+    sigs: dict[str, set[str]] = defaultdict(set)
+    sql = """SELECT i.workbook_as_of_date, i.tranche_key, i.identity_kind, i.currency,
+        i.metrics_json, i.tranche_sig, i.quote_date, s.date_source
+        FROM rv_history_instruments i JOIN rv_snapshots s USING (workbook_as_of_date)
+        ORDER BY i.workbook_as_of_date, i.tranche_key"""
+    for day, key, kind, ccy, metrics, sig, quote, source in db.execute(sql):
+        if kind not in durable or (keys is not None and key not in keys):
+            continue
+        if key.startswith("bbg:"):
+            sigs[key].add(sig)
+        value = _measure(metrics, measure) if quote and quote <= day else None
+        if value is not None and value.is_finite():
+            series[key].append(IndexPoint(date.fromisoformat(day), value, source, ccy))
+    return {k: tuple(v) for k, v in series.items() if len(sigs.get(k, ())) <= 1}
 
 
 def index_series(db: sqlite3.Connection, *, measure: str) -> IndexHistoryResult:
