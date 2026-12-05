@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from typing import Any
 
@@ -19,6 +21,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
 from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
 from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
 from react_frontend.coverage_engine.snapshot_store import SnapshotExpired, SnapshotKey
@@ -33,23 +36,15 @@ def _record(folder: str, **values: Any) -> runs.Record:
 
 
 def _publish(layout: Layout) -> bytes:
-    handoff = """## Findings
-### Bottom line
-Cash conversion held up.
-Basis: internal-evidence
-
-### Key findings
-Liquidity improved.
-
-## Next module
-Do not index this handoff instruction.
-"""
+    handoff = (
+        "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
+        "### Key findings\nLiquidity improved.\n\n"
+        "## Next module\nDo not index this handoff instruction.\n"
+    )
     digest = hashlib.sha256(handoff.encode()).hexdigest()
     output = {"id": "out", "module": "CP-2", "run": "latest", "sha256": digest}
     record = {"issuerKey": "acme", "publicationVerified": True, "assessmentScope": "standard"}
     modules = {"CP-2": {"default": "out", "outputs": ["out"]}}
-    latest = dict(record, folder="latest", modules=modules, pathway="credit_snapshot")
-    latest["issuerTerms"] = ["Amber Field Lux Sarl"]
     snapshot = {
         "catalogue": {
             "real": [
@@ -61,7 +56,7 @@ Do not index this handoff instruction.
         "workspace": {
             "runs": {
                 "old": dict(record, folder="old"),
-                "latest": latest,
+                "latest": dict(record, folder="latest", modules=modules, pathway="credit_snapshot"),
                 "queued": {"folder": "queued", "issuerKey": "hidden"},
             },
             "outputs": {"out": output},
@@ -91,9 +86,14 @@ def test_run_owner_lookup(tmp_path: Path) -> None:
     runs.save(layout, _record("legacy"))
     (layout.state / "broken.json").write_text("{", encoding="utf-8")
     lookup = live.run_owner_lookup(layout)
-    assert lookup("owned") == 7
+    assert lookup("OWNED") == 7
     for folder in ("legacy", "missing", "broken", "", "..", "../owned", "owned\\child"):
         assert lookup(folder) is None
+    link = layout.state / "owned.json"
+    link.symlink_to(link.rename(tmp_path / "record"))
+    assert lookup("OWNED") is None
+    layout.state.symlink_to(layout.state.rename(tmp_path / "state"))
+    assert lookup("owned") is None
 
 
 def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
@@ -117,10 +117,12 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
     desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx")), enabled=True))
     desk.refresh_due()
     desk.set_aliases([])
-    assert SignalProjectionPublisher(tmp_path).publish_candidate(3, {})
+    assert SignalProjectionPublisher(tmp_path).publish_candidate(
+        3, {"identities": [{"library_key": "acme", "name": "Amber Field Lux Sarl"}]}
+    )
     deps = live.LiveDeps(layout, desk, tmp_path, watchlists, clock=lambda: NOW)
     svc, reader = live.make_coverage_service(deps)
-    try:
+    with closing(desk), closing(reader):
         key = live.build_snapshot_key(deps, principal, reader)
         assert key == SnapshotKey(
             library,
@@ -139,7 +141,12 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
         row = detail["data"]
         assert row["ratingBucket"] == "B" and row["rv"]["Size"] == "1055"
         trace = row["traceId"]
+        assert trace == "issuer-acme"
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
+        assert desk.pinned_signal_identities()
+        signal.projection_path(tmp_path).unlink()
+        outage = svc.issuer(principal, "acme")["data"]
+        assert outage["tranches"] == row["tranches"]
         assert desk.purge_history() == 1
         assert not svc._traces
         with pytest.raises(SnapshotExpired):
@@ -149,17 +156,98 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
         assert {key: value for key, value in members.items() if key[0] == "run"} == {
             ("run", "latest", "custom"): ["acme"]
         }
-    finally:
-        reader.close()
+        runs_root = run_file.parent.parent
+        runs_root.symlink_to(runs_root.rename(tmp_path / "relocated"))
+        assert not live.build_snapshot_key(deps, LOCAL, reader).run_portfolio_revisions
+        assert all(p["portfolioScope"] == "standing" for p in svc.meta(LOCAL)["data"]["portfolios"])
+
+
+def test_stalled_signal_is_read_once_per_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = Event()
+    calls = []
+
+    def stall(path: Path) -> None:
+        calls.append(path)
+        release.wait(1)
+
+    monkeypatch.setattr(signal, "_load_projection", stall)
+    svc, reader = live.make_coverage_service(live.LiveDeps(Layout(tmp_path), signal_root=tmp_path))
+    with closing(reader):
+        for count in (1, 2):  # cold build and resident cache hit
+            start = monotonic()
+            assert svc.meta(LOCAL)["data"]["signalState"] == "locked"
+            assert monotonic() - start <= 0.250
+            assert calls == [signal.projection_path(tmp_path)] * count
+        release.set()
+
+
+def test_preview_omits_private_store_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    layout = Layout(tmp_path)
+    _publish(layout)
+
+    def unexpected(*args: Any) -> None:
+        pytest.fail("preview read a private store")
+
+    monkeypatch.setattr(standing_portfolios, "listing", unexpected)
+    monkeypatch.setattr(reference_portfolio, "run_store", unexpected)
+    monkeypatch.setattr(WatchlistStore, "list_for", unexpected)
+    deps = live.LiveDeps(layout, watchlist_store=WatchlistStore(tmp_path), preview=True)
+    svc, reader = live.make_coverage_service(deps)
+    with closing(reader):
+        assert svc.authorizer._watchlists is svc.authorizer._run_owner_lookup is None
+        meta = svc.meta(LOCAL)["data"]
+        assert meta["watchlists"] == meta["portfolios"] == meta["recReferences"] == []
+        assert not live.build_live_universe(deps, LOCAL, reader).get("portfolioMembers")
+
+
+@pytest.mark.parametrize("as_of", ["2026-06-30T00:00:00Z", "20260630", "2026-02-31"])
+def test_malformed_maturity_date_is_withheld(as_of: str) -> None:
+    result = live._risks({"CP-1": []}, as_of)
+    assert result["maturities"]["coverage_24m_gap"] == "as_of date not supplied"
+
+
+def test_issuer_collision_and_malformed_scorecard(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    raw = _publish(layout).removeprefix(b"window.CREDIT_OS_DATA=").removesuffix(b";\n")
+    pub = json.loads(raw)
+    pub["catalogue"]["real"][0]["name"] = "Acme (ACME LN)"
+    workspace = pub["workspace"]
+    workspace["models"] = None
+    workspace["runs"]["old"].update(
+        issuerKey="another",
+        sector="Unclassified",
+        modules={"CP-2": {"default": "broken", "outputs": ["broken"]}},
+    )
+    workspace["runs"]["old"]["modules"]["CP-1"] = {"default": "missing", "outputs": ["missing"]}
+    workspace["outputs"]["missing"] = {"module": "CP-1"}
+    workspace["outputs"]["broken"] = {"id": "broken", "module": "CP-2", "sha256": "bad-card"}
+    workspace["handoffs"]["bad-card"] = sections_of("### T2.13 - Credit scorecard\nMalformed.\n")
+    (layout.engine / "library" / "data.js").write_text(f"window.CREDIT_OS_DATA={json.dumps(pub)};")
+    store = portfolios.Store(reference_portfolio.standing_root(layout))
+    holdings = (portfolios.Position(2, borrower="Acme"),)
+    store.save(
+        portfolios.Portfolio("clo", "CLO", "clo", NOW.date(), NOW.astimezone(UTC), (), holdings)
+    )
+    with closing(signal.SignalProjectionReader()) as reader:
+        result = live.build_live_universe(live.LiveDeps(layout), LOCAL, reader)
+        bad, good = result["universe"]
+        assert {bad["name"], good["name"]} == {"Acme", "Acme · 2"}
+        clo = next(item for item in result["portfolios"] if item["key"] == "clo")
+        assert clo["ambiguousPositions"] == 1
+        assert result["portfolioMembers"]["standing", "", "clo"] == []
+        assert good["qualitativeText"].startswith("Cash conversion")
+        assert bad["factors"] == bad["assessments"] == {} and bad["runSector"] is None
+        assert bad["scorecardGap"] == "Malformed CP-2 scorecard."
+        assert "maturities" not in bad
 
 
 def test_empty_and_populated_universe(tmp_path: Path) -> None:
     deps = live.LiveDeps(Layout(tmp_path), signal_root=tmp_path)
     svc, reader = live.make_coverage_service(deps)
-    try:
-        start = monotonic()
+    with closing(reader):
         empty = live.build_live_universe(deps, LOCAL, reader)
-        assert monotonic() - start <= 0.25
         assert empty["universe"] == [] and empty["signalState"] == "disconnected"
         disabled = live.build_live_universe(replace(deps, signal_root=None), LOCAL, reader)
         assert disabled["signalState"] == "disabled"
@@ -175,5 +263,3 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert row["qualitativeText"] == "Cash conversion held up.\nLiquidity improved."
         assert data["signalState"] == "ok" and data["signalGeneration"] == 7
         assert data["signalStories"] == news and row["completeness"]["signal"]
-    finally:
-        reader.close()
