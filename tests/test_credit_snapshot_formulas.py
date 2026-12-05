@@ -1556,3 +1556,37 @@ def test_the_liquidity_tile_heading_never_says_cash_and_its_second_line_names_th
     assert book["Snapshot"][head["Cell"]].value == heading
     second = cell_of(book, block="Key figures", row="Reading", column="Liquidity")
     assert second.value == line
+
+
+def test_partial_weight_height_sizes_each_portfolio_row_to_its_own_warning(tmp_path):
+    """_height_text matches each Recommendation row to its own Matrix Issuer weight warning."""
+    built = cs.build_case(tmp_path, cs.CASES["full"])
+    p_clo = replace(
+        cs.clo_portfolio(),
+        positions=(
+            rp.Position(1, borrower=cs.ISSUER_NAME, weight=D(2)),
+            rp.Position(2, borrower=cs.ISSUER_NAME, weight=None),
+            rp.Position(3, borrower="Another plc", weight=D(98)),
+        ),
+    )
+    p_lvln = replace(
+        cs.lvln_portfolio(),
+        positions=tuple(
+            rp.Position(i, borrower=cs.ISSUER_NAME, weight=D("2.25") if i == 1 else None)
+            for i in range(1, 15)
+        )
+        + (rp.Position(15, borrower="Another plc", weight=D("97.75")),),
+    )
+    built.stores.standing.save(p_clo)
+    built.stores.standing.save(p_lvln)
+    book = opened_from(snap.gather(snap.load_run(built.folder, built.stores.both())))
+    lvln_rec = cell_of(
+        book, sheet="Snapshot", block="Recommendation", row=p_lvln.name, column="Weight (%)"
+    )
+    lvln_mat = cell_of(
+        book, sheet="Matrix", block="Issuer weight", row=p_lvln.name, column="Weight (%)"
+    )
+    need_lines = writer._lines(str(lvln_mat.value), 13.5 * writer.CHARS_PER_UNIT)
+    assert (
+        lvln_rec.parent.row_dimensions[lvln_rec.row].height >= writer.LINE_POINTS * need_lines + 3
+    )

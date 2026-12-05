@@ -2497,3 +2497,53 @@ def test_net_debt_data_mixed_unit_cash_stays_in_as_reported(tmp_path):
         and r["Column"].startswith("FY2025")
     ]
     assert as_rep_cash and book["Model"][as_rep_cash[0]["Cell"]].value == 174.3
+
+
+def test_net_debt_data_usd_cash_kept_in_as_reported_even_when_t46_has_gbp_cash(tmp_path):
+    """When T4.6 has a row literally named `Cash` (GBP millions) and Net debt data `Cash` is in
+    USD millions, `_units_clash` reads `Net debt data` line units first so USD Cash stays in As
+    reported with `USD millions` Unit provenance."""
+    base_case = cs.CASES["full"]
+    t46_anchor = (
+        "| Cash & Equivalents | 174.3 | 150.0 | GBP millions | "
+        "Reported | NBG_annual_2025.pdf, page 38 |"
+    )
+    cp1_text = (
+        base_case.handoffs["CP-1"]
+        .read_text(encoding="utf-8")
+        .replace("1,275.7 | GBP millions |", "1,275.7 | USD millions |")
+        .replace("1,230.0 | GBP millions |", "1,230.0 | USD millions |")
+        .replace(
+            t46_anchor,
+            f"{t46_anchor}\n"
+            "| Cash | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 38 |",
+        )
+    )
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(cp1_text, encoding="utf-8")
+    built = cs.build_case(
+        tmp_path / "run",
+        replace(base_case, handoffs={**base_case.handoffs, "CP-1": cp1_path}),
+    )
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(io.BytesIO(writer.workbook_bytes(snapshot)))
+    src_rows = sources(book)
+    kept = [
+        r
+        for r in src_rows
+        if r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Kind"] == "copied"
+        and "Cash" in str(r["Row"])
+        and r["Section"] == "Net debt data"
+    ]
+    assert len(kept) == 2
+    assert any(
+        r["Sheet"] == "Model"
+        and r["Block"] == "As reported"
+        and r["Row"] == kept[0]["Row"]
+        and r["Column"] == "Unit"
+        and r["Handoff text"] == "USD millions"
+        and r["Section"] == "Net debt data"
+        for r in src_rows
+    )
