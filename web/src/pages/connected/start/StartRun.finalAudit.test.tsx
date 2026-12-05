@@ -135,7 +135,10 @@ describe("final audit: connected intake", () => {
         expect(submit).toBeEnabled();
       } else {
         expect(submit).toBeDisabled();
-        expect(screen.getByText(/discards your browser draft/)).toBeVisible();
+        // Review only says its action alone beside Submit (the reason and the draft warning are above).
+        expect(
+          screen.getByText(reviewOnly ? /--copilot-preflight/ : /discards your browser draft/),
+        ).toBeVisible();
       }
     },
   );
@@ -552,7 +555,7 @@ describe("final audit: connected intake", () => {
       "optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt",
     );
     expect(limits).toHaveTextContent(
-      "four documented first runs: Structural priority, Ratings & triggers, Market-implied risk, and Recovery & fulcrum",
+      "four documented first runs, each with its own issuer, as-of date and files",
     );
     expect(limits).toHaveTextContent("Only the listed files are accepted for each walkthrough.");
   });

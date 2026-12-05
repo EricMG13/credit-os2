@@ -88,6 +88,7 @@ import {
   carriedLegal,
   carriedModules,
   noteIndex,
+  FROM_REFUSAL,
 } from "./start/intake";
 import {
   type FieldKey,
@@ -288,9 +289,7 @@ export function StartRun({
         const unknown = failure instanceof RequestError && failure.status === 404;
         return {
           ...runOptions,
-          warning: unknown
-            ? "No earlier run was found with that ID. The form is empty."
-            : errorText(failure),
+          warning: unknown ? FROM_REFUSAL : errorText(failure),
           profileRevision,
         };
       }
@@ -1556,6 +1555,7 @@ function IntakeForm({
     ignored,
     shownDocs,
     sectorRv: reading?.sector_rv,
+    unread: reading?.unread,
     read: reading !== undefined,
     inspections,
     attachments,

@@ -67,6 +67,8 @@ export type Reading = {
   documents: DocumentRecord[];
   ignored: Ignored[];
   sector_rv?: SectorRvReadiness;
+  /** Sources from which no printable text was read; absent on an older service (none). */
+  unread?: string[];
 };
 export type Answers = {
   context: Context;
