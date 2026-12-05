@@ -2791,8 +2791,8 @@
   "src/deploy_vii/inputs/__main__.py": "ff3072cbb34976ea1c5f438064714f9a24e9f8c1",
   "src/deploy_vii/inputs/csv_text.py": "b2afd58a9cad35cda363a812be1e61e3c7a4643d",
   "src/deploy_vii/inputs/portfolio.py": "91a437055c831e600e543e17b7a58c10ec33f599",
-  "src/deploy_vii/inputs/portfolio_export.py": "a53af3b47132b07df671bc029641468cf9afbb1b",
-  "src/deploy_vii/inputs/rv_quotes.py": "ce42bec25a12f8104481f8b79001e3085aff765a",
+  "src/deploy_vii/inputs/portfolio_export.py": "e01520791f2f1b022fa7f32bfff4e4c12aa24c52",
+  "src/deploy_vii/inputs/rv_quotes.py": "4343d1cf57afaea90a9319cd227631e7eb6a92f2",
   "src/deploy_vii/interface_view.py": "a912afb51b9b8bf3c4267a7eb0b4053d23c23330",
   "src/deploy_vii/liquidity_series.py": "1ee47460f8e1b310fd96376e72dd47b4e70a873c",
   "src/deploy_vii/live/__init__.py": "c20f1204c92f8b34fcf5d41fcaf467180214ce9f",
@@ -3928,6 +3928,7 @@
   "tests/test_work_pc_delta.py": "c1c0b373ba10f2a68fef01181594137d11d19202",
   "tests/test_workbook_refusals.py": "24dd0fc7485e6f58fe4fc93a28dd5b737d7223fe",
   "tests/test_workbook_refusals_round2.py": "92d46146c528fa6b29c985d0efbb89ddbc074679",
+  "tests/test_xlsx_boolean_cells.py": "50efb9cb8929a34c802b9aead3b70b1d9d96c105",
   "tools/bandit-baseline.json": "ddb318978869514d46914caa4e0167c689b592f5",
   "tools/cp1_check_proof.py": "3adbac6b969c07b06c1b2863d90cc399799fa5c1",
   "tools/dev_claude_activity.py": "476b0288289bca59a9ddce65bd70a7a8adf4ca5c",
@@ -4293,7 +4294,7 @@
   "web/src/pages/connected/Coverage.panel.test.tsx": "0c61a670a26b87caf399b6daddcca3f0ba78b2fc",
   "web/src/pages/connected/Coverage.ql-F-WCV-004.test.tsx": "d5cd0612e69f635ef7c7a117ab24c4018e349111",
   "web/src/pages/connected/Coverage.s11.audit.test.tsx": "5549475936818eba62b540f9b393a812d8ab0ded",
-  "web/src/pages/connected/Coverage.s11b.audit.test.tsx": "921ce5c4eaf26cbd5c4704139028f0838e96c382",
+  "web/src/pages/connected/Coverage.s11b.audit.test.tsx": "13e426327b268494b17079c5aeb81e5f7599ba02",
   "web/src/pages/connected/Coverage.shell.test.tsx": "b0cb000f7abccde49f57d4a6be9fb1004fd0a17b",
   "web/src/pages/connected/Coverage.tsx": "5a457022d08b34fcea9d65d194f140210e19cc1d",
   "web/src/pages/connected/HeadlineFigures.signal.test.tsx": "97ace6bf482b51cd82e42e50dc13b6ec563d02e4",
@@ -5884,7 +5885,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "125cbed9571456a180307342ab58da0850770bf9",
- "head_date": "2026-12-05T14:40:43Z",
- "last_pack": 158
+ "head": "369d1bbd90e81068e5b74cfba5f478d3e8d5c025",
+ "head_date": "2026-12-05T15:02:45Z",
+ "last_pack": 159
 }
