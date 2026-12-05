@@ -173,6 +173,10 @@ def transform_series(
     anchor_index: int | None = None,
     clip_p5_p95: bool = False,
 ) -> SeriesTransformResult:
+    if mode not in ("raw", "indexed", "pct_change"):
+        raise ValueError(f"unsupported mode: {mode!r}")
+    if anchor_index is True or anchor_index is False:
+        raise ValueError("anchor_index cannot be a boolean")
     series: Series = {}
     excluded: dict[str, str] = {}
     traces: dict[str, list[FractionTrace | None]] = {}
@@ -240,13 +244,24 @@ class DynamicBenchmarkResult:
     unit_conversion_note: str | None
     gap_reason: str | None
     operands: tuple[dict[str, Any], ...]
+    size_weighted_mean_fraction: FractionTrace | None = None
 
 
-_BPS = {"mid_ytm": 100, "ytw": 100, "mid_3y_dm": 1, "oas": 1, "z_spread": 1, "zSpread": 1}
+_BPS = {"mid_ytm": 100, "ytw": 100, "mid_3y_dm": 1, "oas": 1, "z_spread": 1}
+
+
+def _canonical_measure(measure_id: str) -> str:
+    return "z_spread" if measure_id == "zSpread" else measure_id
 
 
 def _grain(p: BenchmarkTranche) -> tuple[str | None, ...] | None:
-    grain = (p.seniority_group, p.tenor_bucket, p.rating_bucket, p.currency, p.measure_id)
+    grain = (
+        p.seniority_group,
+        p.tenor_bucket,
+        p.rating_bucket,
+        p.currency,
+        _canonical_measure(p.measure_id),
+    )
     return grain if all(isinstance(part, str) and part.strip() for part in grain) else None
 
 
@@ -256,6 +271,10 @@ def _tranche_order(peer: BenchmarkTranche) -> tuple[Decimal, int, str]:
     return order, peer.seniority_rank, peer.tranche_id
 
 
+def _fraction_trace(value: Fraction) -> FractionTrace | None:
+    return _fraction_parts(value) if value != _decimal(value) else None
+
+
 def dynamic_benchmark(
     target: BenchmarkTranche,
     peers: Sequence[BenchmarkTranche],
@@ -263,7 +282,8 @@ def dynamic_benchmark(
     index_benchmarks: Sequence[IndexBenchmark] = (),
 ) -> DynamicBenchmarkResult:
     grain = _grain(target)
-    factor = _BPS.get(target.measure_id) if grain is not None else None
+    measure = _canonical_measure(target.measure_id)
+    factor = _BPS.get(measure) if grain is not None else None
     if factor is None or target.currency not in ISO_4217 or not finite(target.value):
         gap = "Missing or invalid benchmark comparability dimensions or target value"
         return DynamicBenchmarkResult(0, None, None, None, {}, None, gap, ())
@@ -276,7 +296,7 @@ def dynamic_benchmark(
             isinstance(part, str) and part.strip()
             for part in (idx.index_name, idx.currency, idx.measure_id)
         )
-        if idx.currency == target.currency and idx.measure_id == target.measure_id
+        if idx.currency == target.currency and _canonical_measure(idx.measure_id) == measure
         if finite(idx.value)
     }
     reps: dict[str, BenchmarkTranche] = {}
@@ -295,11 +315,14 @@ def dynamic_benchmark(
         if finite(peer.size) and peer.size > 0 and finite(peer.value)
         if peer.size_currency in (None, target.currency)
     ]
-    weight = sum((w for w, _ in weighted), Fraction())
-    total = sum((w * v for w, v in weighted), Fraction())
-    mean = _rounded(total / weight) if len(weighted) == count else None
-    mid, diff = _rounded(middle), _rounded((reference - middle) * factor, 1)
-    return DynamicBenchmarkResult(count, mid, mean, diff, indices, note, None, operands)
+    mean, trace = None, None
+    if len(weighted) == count:
+        weight = sum((w for w, _ in weighted), Fraction())
+        total = sum((w * v for w, v in weighted), Fraction())
+        weighted_mean = total / weight
+        mean, trace = _rounded(weighted_mean), _fraction_trace(weighted_mean)
+    mid, diff = _decimal(middle), _rounded((reference - middle) * factor, 1)
+    return DynamicBenchmarkResult(count, mid, mean, diff, indices, note, None, operands, trace)
 
 
 @dataclass(frozen=True)
@@ -334,7 +357,6 @@ def ols_fit(points: Sequence[tuple[str, Decimal, Decimal]], *, enabled: bool = F
     xy = sum((x - x_bar) * (y - y_bar) for x, y in distinct)
     slope = xy / xx
     r2 = xy**2 / (xx * yy)
-    shown = _rounded(r2)
+    shown = "<0.01" if 0 < r2 < Fraction(1, 200) else str(_rounded(r2))
     intercept = _decimal(y_bar - slope * x_bar)
-    r_squared = _decimal(r2) if r2 and not shown else shown
-    return OlsResult(True, n, _decimal(slope), intercept, r_squared, str(shown), None)
+    return OlsResult(True, n, _decimal(slope), intercept, _decimal(r2), shown, None)

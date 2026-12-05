@@ -43,12 +43,42 @@ def test_ols_exact_coefficients_and_order_independent_deduplication() -> None:
     points = [(str(i), Decimal(i), Decimal(f"0.00{i + 1}")) for i in range(5)]
     fit = an.ols_fit([*points, points[0]], enabled=True)
     assert fit.count == 5 and fit.slope == fit.intercept == Decimal(".001")
-    assert str(fit.r_squared) == "1.00"
+    assert fit.r_squared == Decimal(1) and fit.r_squared_display == "1.00"
     for y in (Decimal("NaN"), Decimal(2)):
         conflicting = [*points, ("0", Decimal(0), y)]
         for rows in (conflicting, conflicting[::-1]):
             fit = an.ols_fit(rows, enabled=True)
             assert not fit.eligible and fit.count == 4
+
+
+@pytest.mark.parametrize(
+    ("ys", "expected", "display"),
+    [
+        (("-16", "2", "3", "11", "0"), "0", "0.00"),
+        (("-11", "2", "3", "11", "0"), "0.005", "0.01"),
+    ],
+)
+def test_ols_r_squared_preserves_zero_and_half_up_boundary(
+    ys: tuple[str, ...], expected: str, display: str
+) -> None:
+    points = [(str(i), Decimal(i == 4), Decimal(y)) for i, y in enumerate(ys)]
+    fit = an.ols_fit(points, enabled=True)
+    assert fit.r_squared == Decimal(expected)
+    assert fit.r_squared_display == display
+
+
+def test_ols_r_squared_keeps_calculation_precision_separate_from_display() -> None:
+    above = [(str(i), Decimal(i), Decimal(y)) for i, y in enumerate((-3, 0, 0, 0, 2))]
+    fit = an.ols_fit(above, enabled=True)
+    assert fit.r_squared == Decimal("0.78125") and fit.r_squared_display == "0.78"
+
+
+def test_ols_r_squared_displays_positive_values_that_round_to_zero() -> None:
+    ys = ("100", "200", "100", "200", "100.1")
+    below = [(str(i), Decimal(i), Decimal(y)) for i, y in enumerate(ys)]
+    fit = an.ols_fit(below, enabled=True)
+    assert fit.r_squared is not None and 0 < fit.r_squared < Decimal("0.005")
+    assert fit.r_squared_display == "<0.01"
 
 
 def _fraction(n: str, d: str) -> dict[str, str]:
@@ -97,3 +127,78 @@ def test_d13_withholds_benchmark_when_tenor_is_unstated() -> None:
     target = an.BenchmarkTranche("self", "t", "1L", None, "B", "EUR", "oas", Decimal(350))
     result = an.dynamic_benchmark(target, [])
     assert result.median is None and result.gap_reason
+
+
+@pytest.mark.parametrize(
+    ("measure", "target_value", "peer_values", "median", "diff_bps"),
+    [
+        ("oas", "300.615", ("300.12", "300.13", "301.00", "302.00"), "300.565", "0.1"),
+        ("mid_ytm", "6.13", ("6.12", "6.13", "6.20", "6.30"), "6.165", "-3.5"),
+        ("mid_ytm", "6.13", ("6.12", "6.13", "6.12", "6.30"), "6.125", "0.5"),
+    ],
+)
+def test_d13_median_and_differential_use_the_exact_midpoint(
+    measure: str, target_value: str, peer_values: tuple[str, ...], median: str, diff_bps: str
+) -> None:
+    target = an.BenchmarkTranche(
+        "self", "t", "1L", "3-5Y", "B", "USD", measure, Decimal(target_value)
+    )
+    peers = [
+        replace(target, issuer_key=str(i), value=Decimal(v)) for i, v in enumerate(peer_values)
+    ]
+    result = an.dynamic_benchmark(target, peers)
+    assert result.median == Decimal(median)
+    assert result.differential_bps == Decimal(diff_bps)
+
+
+def test_transform_series_rejects_unknown_mode() -> None:
+    with pytest.raises(ValueError, match="unsupported mode: 'percent'"):
+        an.transform_series({"a": [Decimal(1)]}, mode="percent")
+
+
+@pytest.mark.parametrize("anchor_index", [False, True])
+def test_transform_series_rejects_boolean_anchor(anchor_index: bool) -> None:
+    with pytest.raises(ValueError, match="anchor_index"):
+        an.transform_series(
+            {"a": [Decimal(1), Decimal(2)]}, mode="indexed", anchor_index=anchor_index
+        )
+
+
+@pytest.mark.parametrize(
+    ("target_measure", "alias"), [("z_spread", "zSpread"), ("zSpread", "z_spread")]
+)
+def test_d13_matches_z_spread_alias_but_excludes_oas(target_measure: str, alias: str) -> None:
+    target = an.BenchmarkTranche(
+        "self", "t", "1L", "3-5Y", "B", "USD", target_measure, Decimal(350)
+    )
+    peers = [
+        replace(target, issuer_key=str(i), measure_id=measure, value=Decimal(value))
+        for i, (measure, value) in enumerate(
+            ((target_measure, 300), (alias, 320), (alias, 330), ("oas", 200))
+        )
+    ]
+    indices = [
+        an.IndexBenchmark("Z", "USD", alias, Decimal(300)),
+        an.IndexBenchmark("OAS", "USD", "oas", Decimal(200)),
+    ]
+    result = an.dynamic_benchmark(target, peers, index_benchmarks=indices)
+    assert result.peer_issuer_count == 3 and result.median == Decimal(320)
+    assert result.index_differentials_bps == {"Z": Decimal("50.0")}
+    assert {operand["measure_id"] for operand in result.operands} == {target_measure, alias}
+
+
+def test_d13_size_weighted_mean_retains_a_repeating_fraction() -> None:
+    target = an.BenchmarkTranche("self", "t", "1L", "3-5Y", "B", "USD", "oas", Decimal(350))
+    peers = [
+        replace(target, issuer_key=str(i), value=Decimal(value), size=Decimal(100))
+        for i, value in enumerate((300, 300, 301))
+    ]
+    result = an.dynamic_benchmark(target, peers)
+    assert result.size_weighted_mean == Decimal("300.33")
+    assert result.size_weighted_mean_fraction == _fraction("901", "3")
+
+    terminating = an.dynamic_benchmark(target, [*peers[:2], replace(peers[2], size=Decimal(120))])
+    assert terminating.size_weighted_mean == Decimal("300.38")
+    assert terminating.size_weighted_mean_fraction is None
+    missing = an.dynamic_benchmark(target, [*peers[:2], replace(peers[2], size=None)])
+    assert missing.size_weighted_mean is missing.size_weighted_mean_fraction is None
