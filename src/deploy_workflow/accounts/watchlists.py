@@ -1,0 +1,287 @@
+"""Store personal and shared Coverage watchlists in the private accounts folder."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import closing, contextmanager
+from datetime import datetime
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from deploy_workflow.accounts import store
+from deploy_workflow.accounts.store import Account
+
+FILE = "watchlists.db"
+MAX_NAME = 80
+MAX_ITEMS = 2000
+MAX_ITEM_LEN = 120
+MAX_WATCHLISTS = 100
+KINDS = ("issuers", "instruments")
+_KEYS = {"name", "kind", "items", "shared", "deskDefault", "preset"}
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS watchlists (
+    id TEXT PRIMARY KEY,
+    owner INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('issuers', 'instruments')),
+    items TEXT NOT NULL,
+    shared INTEGER NOT NULL CHECK (shared IN (0, 1)),
+    desk_default INTEGER NOT NULL CHECK (desk_default IN (0, 1)),
+    preset INTEGER NOT NULL CHECK (preset IN (0, 1)),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    CHECK (shared = 1 OR (desk_default = 0 AND preset = 0))
+);
+CREATE INDEX IF NOT EXISTS idx_watchlists_owner ON watchlists(owner);
+"""
+
+
+class WatchlistError(ValueError):
+    """A watchlist field or owner limit is invalid."""
+
+
+class Missing(LookupError):
+    """No watchlist with this ID is visible to the caller."""
+
+
+class Forbidden(PermissionError):
+    """The caller lacks permission for the requested change."""
+
+
+class RevisionConflict(ValueError):
+    """The watchlist changed since the caller read it."""
+
+
+class _Values(NamedTuple):
+    name: str
+    kind: str
+    items_json: str
+    shared: bool
+    desk_default: bool
+    preset: bool
+
+
+def _printable(value: object, limit: int, label: str) -> str:
+    if not isinstance(value, str) or not 1 <= len(value) <= limit or not value.isprintable():
+        raise WatchlistError(f"{label} must be 1 to {limit} printable characters.")
+    if value != value.strip():
+        raise WatchlistError(f"{label} must not start or end with whitespace.")
+    return value
+
+
+def _items(value: object) -> str:
+    if not isinstance(value, list) or len(value) > MAX_ITEMS:
+        raise WatchlistError(f"Items must be a list with at most {MAX_ITEMS} entries.")
+    return json.dumps(list(dict.fromkeys(_printable(item, MAX_ITEM_LEN, "Item") for item in value)))
+
+
+def _flag(payload: Mapping[str, Any], key: str, default: bool = False) -> bool:
+    value = payload.get(key, default)
+    if not isinstance(value, bool):
+        raise WatchlistError(f"{key} must be a boolean.")
+    return value
+
+
+def _validate(payload: Mapping[str, Any], defaults: tuple[bool, bool] = (False, False)) -> _Values:
+    if not isinstance(payload, dict) or payload.keys() - _KEYS:
+        raise WatchlistError("Watchlist must be an object with supported fields only.")
+    name = _printable(payload.get("name"), MAX_NAME, "Name")
+    kind = payload.get("kind")
+    if not isinstance(kind, str) or kind not in KINDS:
+        raise WatchlistError("Kind must be issuers or instruments.")
+    shared = _flag(payload, "shared")
+    desk_default = _flag(payload, "deskDefault", defaults[0])
+    preset = _flag(payload, "preset", defaults[1])
+    return _Values(name, kind, _items(payload.get("items")), shared, desk_default, preset)
+
+
+def _public(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "ownerId": row["owner"],
+        "name": row["name"],
+        "kind": row["kind"],
+        "items": json.loads(row["items"]),
+        "shared": bool(row["shared"]),
+        "deskDefault": bool(row["desk_default"]),
+        "preset": bool(row["preset"]),
+        "revision": row["revision"],
+        "createdAt": row["created_at"],
+        "updatedAt": row["updated_at"],
+    }
+
+
+def _visible(db: sqlite3.Connection, account: Account, watchlist_id: str) -> sqlite3.Row:
+    row: sqlite3.Row | None = db.execute(
+        "SELECT * FROM watchlists WHERE id = ? AND (owner = ? OR shared = 1)",
+        (watchlist_id, account.id),
+    ).fetchone()
+    if row is None:
+        raise Missing("Watchlist not found.")
+    return row
+
+
+def _update_values(account: Account, payload: Mapping[str, Any], row: sqlite3.Row) -> _Values:
+    foreign = row["owner"] != account.id
+    admin = account.profile_type == "admin"
+    if foreign and not admin:
+        raise Forbidden("Only the owner or an Admin can change a shared watchlist.")
+    previous = bool(row["desk_default"]), bool(row["preset"])
+    values = _validate(payload, (False, False) if admin else previous)
+    content = values.name, values.kind, values.items_json, values.shared
+    if foreign and content != (row["name"], row["kind"], row["items"], True):
+        raise Forbidden(
+            "Admin can only change desk default or preset on another user's shared watchlist."
+        )
+    if not values.shared:
+        return values._replace(desk_default=False, preset=False)
+    if not admin and (values.desk_default, values.preset) != previous:
+        raise Forbidden("Only an Admin can set or clear desk default or preset.")
+    return values
+
+
+def _check_active(account: Account) -> None:
+    if account.disabled:
+        raise Forbidden("Account is disabled.")
+
+
+def _check_folder(folder: Path) -> None:
+    if folder.is_symlink():
+        raise store.StoreError("The account store's folder must not be a symlink.")
+    if store._IS_WINDOWS:
+        store._check_windows_folder(folder)
+    else:
+        store._check_private(folder, "the account store's folder")
+
+
+def _revision(rows: Iterable[sqlite3.Row]) -> str:
+    revisions = [(row["id"], row["revision"], bool(row["shared"])) for row in rows]
+    return hashlib.sha256(json.dumps(revisions, separators=(",", ":")).encode()).hexdigest()
+
+
+class WatchlistStore:
+    """Open a separate SQLite connection for each account-scoped operation."""
+
+    def __init__(self, folder: Path) -> None:
+        self._path = folder / FILE
+        _check_folder(folder)
+        if not store._IS_WINDOWS:
+            store._create_file(self._path)
+        with self._db() as db:
+            store._enable_wal(db)
+            db.executescript(_SCHEMA)
+
+    @contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        _check_folder(self._path.parent)
+        if not store._IS_WINDOWS:
+            store._check_private(self._path, "the watchlist store")
+        with closing(sqlite3.connect(self._path, timeout=30)) as db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    @contextmanager
+    def _write(self) -> Iterator[sqlite3.Connection]:
+        with self._db() as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def list_for(self, account: Account) -> list[dict[str, Any]]:
+        return self.snapshot_for(account)[1]
+
+    def snapshot_for(self, account: Account) -> tuple[str, list[dict[str, Any]]]:
+        _check_active(account)
+        with self._db() as db:
+            db.execute("BEGIN")
+            rows = db.execute(
+                "SELECT * FROM watchlists WHERE owner = ? OR shared = 1 ORDER BY id", (account.id,)
+            ).fetchall()
+            ordered = sorted(
+                rows,
+                key=lambda row: (
+                    not row["desk_default"],
+                    not row["preset"],
+                    row["name"].casefold(),
+                    row["id"],
+                ),
+            )
+            return _revision(rows), [_public(row) for row in ordered]
+
+    def get(self, account: Account, watchlist_id: str) -> dict[str, Any]:
+        _check_active(account)
+        with self._db() as db:
+            return _public(_visible(db, account, watchlist_id))
+
+    def create(
+        self, account: Account, payload: Mapping[str, Any], *, now: datetime
+    ) -> dict[str, Any]:
+        _check_active(account)
+        values = _validate(payload)
+        if values.desk_default or values.preset:
+            if account.profile_type != "admin":
+                raise Forbidden("Only an Admin can set desk default or preset.")
+            if not values.shared:
+                raise WatchlistError("Desk defaults and presets must be shared.")
+        watchlist_id = uuid.uuid4().hex
+        stamp = now.isoformat()
+        with self._write() as db:
+            count = db.execute(
+                "SELECT COUNT(*) FROM watchlists WHERE owner = ?", (account.id,)
+            ).fetchone()[0]
+            if count >= MAX_WATCHLISTS:
+                raise WatchlistError(f"An account can keep at most {MAX_WATCHLISTS} watchlists.")
+            db.execute(
+                "INSERT INTO watchlists (id, owner, name, kind, items, shared, desk_default,"
+                " preset, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (watchlist_id, account.id, *values, stamp, stamp),
+            )
+            return _public(_visible(db, account, watchlist_id))
+
+    def update(
+        self,
+        account: Account,
+        watchlist_id: str,
+        payload: Mapping[str, Any],
+        *,
+        expected_revision: int,
+        now: datetime,
+    ) -> dict[str, Any]:
+        _check_active(account)
+        with self._write() as db:
+            row = _visible(db, account, watchlist_id)
+            values = _update_values(account, payload, row)
+            if type(expected_revision) is not int:
+                raise WatchlistError("Expected revision must be an integer.")
+            if not 1 <= expected_revision < 2**63:
+                raise RevisionConflict("Watchlist revision has changed.")
+            result = db.execute(
+                "UPDATE watchlists SET name = ?, kind = ?, items = ?, shared = ?, desk_default = ?,"
+                " preset = ?, revision = revision + 1, updated_at = ?"
+                " WHERE id = ? AND revision = ?",
+                (*values, now.isoformat(), watchlist_id, expected_revision),
+            )
+            if result.rowcount == 0:
+                raise RevisionConflict("Watchlist revision has changed.")
+            return _public(_visible(db, account, watchlist_id))
+
+    def delete(self, account: Account, watchlist_id: str) -> None:
+        _check_active(account)
+        with self._write() as db:
+            if _visible(db, account, watchlist_id)["owner"] != account.id:
+                raise Forbidden("Only the owner can delete this watchlist.")
+            db.execute("DELETE FROM watchlists WHERE id = ?", (watchlist_id,))
+
+    def revision_for(self, account: Account) -> str:
+        _check_active(account)
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id, revision, shared FROM watchlists WHERE owner = ? OR shared = 1"
+                " ORDER BY id",
+                (account.id,),
+            )
+            return _revision(rows)
