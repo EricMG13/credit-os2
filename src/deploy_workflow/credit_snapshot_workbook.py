@@ -381,8 +381,9 @@ class _Page:
             self.rounded.append((first, (spec.block, spec.row)))
         elif isinstance(value, int | float):
             self.numbers.setdefault((spec.block, spec.row), []).append(first)
-        drawn = "" if rounded else spec.text  # a number is drawn on one line, whatever its text
-        self._height(row, "" if spec.kind == FORMULA else drawn, span)
+        # A number is drawn on one line, whatever its text; a formula's height is _height_text's.
+        drawn = "" if rounded and spec.kind != FORMULA else self._height_text(spec)
+        self._height(row, drawn, span)
         if item is not None and item.written is not None:
             self.book.add_written(item)
         if item is not None and item.basis:
@@ -393,6 +394,21 @@ class _Page:
                 self._comment(first, item.basis)
         self.book.add_source(self.layout.sheet, first.coordinate, spec)
         return str(first.coordinate)
+
+    def _height_text(self, spec: _Put) -> str:
+        """The text a cell's row must be tall enough for. A formula has none of its own, except
+        the Recommendation block's weight when the Matrix cell it shows is words (a partial sum):
+        clipped to the first line it would read as the figure alone."""
+        if spec.kind != FORMULA:
+            return spec.text
+        if (spec.block, spec.column) != (fx.RECOMMENDATION, "Weight (%)") or spec.item is None:
+            return ""
+        shown = next(
+            c
+            for c in self.book.plan.found[MATRIX, "Issuer weight"].cells
+            if (c.row, c.column) == (spec.item.row, spec.column)
+        )
+        return shown.text if shown.kind == snap.COMPUTED and shown.figure is None else ""
 
     def held(self, row: int, col: int, span: int, item: snap.SnapshotCell) -> None:
         """An empty cell a formula may name and the analyst leaves empty: no fill, no Sources

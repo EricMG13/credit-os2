@@ -84,6 +84,8 @@ import {
   lostDraftText,
   lostSubmitText,
   REFETCH,
+  FILINGS_LEFT,
+  refusedUnread,
   startingContext,
   carriedLegal,
   carriedModules,
@@ -967,11 +969,21 @@ function IntakeForm({
     setIgnoredCopies([]);
     setNewestOverride(undefined);
     setReading(undefined);
+    leaveDraft();
+  }
+
+  /**
+   * Starting over leaves the draft behind. Chosen files are uploaded again from the page; filings
+   * fetched from the SEC are only in the draft, so the analyst is told they are gone.
+   */
+  function leaveDraft() {
+    const heldFetched = (draftRef.current?.fetched.size ?? 0) > 0;
     draftRef.current = null;
     setDocumentsCopied(false);
     setSameContent({});
     setUploaded(new Map());
     setFetched([]);
+    if (heldFetched) setError(FILINGS_LEFT);
   }
 
   async function copyLatest() {
@@ -1312,6 +1324,9 @@ function IntakeForm({
           setError(
             `${asSentence(lostDraftText(failure, heldFetched))} Review the run again before submitting.`,
           );
+        } else if (refusedUnread(failure, uncertainRef.current)) {
+          // The draft, the review and the approval stand: Submit again once access is restored.
+          setError(`${asSentence(failure.message)} The run did not start.`);
         } else {
           uncertainRef.current = true;
           setSubmitUncertain(true);
@@ -1410,11 +1425,7 @@ function IntakeForm({
     selectionRevisionRef.current += 1;
     setRepeatedContent(new Map());
     setNewestOverride(undefined);
-    draftRef.current = null;
-    setDocumentsCopied(false);
-    setSameContent({});
-    setUploaded(new Map());
-    setFetched([]);
+    leaveDraft();
   }
 
   function toggleModule(code: string, checked: boolean) {
