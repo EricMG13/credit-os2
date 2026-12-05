@@ -59,7 +59,7 @@ it.each(["on Topics", "back on Digests"])(
     await settle(Response.json({ id: 3 }));
     if (when === "on Topics") await go(DIGESTS);
     await screen.findByRole("button", { name: "Edit: Credit overview" });
-    expect(nameBox()).toHaveValue("New digest");
+    expect(nameBox()).toHaveValue("");
     expect(service.writes()).toEqual([CREATE]);
   },
 );
@@ -101,7 +101,7 @@ it("discards the old account's draft when the write reread changes the viewer", 
   await settle(Response.json({ id: 3 }));
 
   expect(await screen.findByText("Tobias O")).toBeVisible();
-  expect(nameBox()).toHaveValue("New digest");
+  expect(nameBox()).toHaveValue("");
 });
 
 it.each(["fresh", "stale"])(
@@ -136,7 +136,7 @@ it("clears an unchanged submitted draft after an accepted write with a stale rea
   await settle(Response.json({ id: 3 }));
 
   expect(await screen.findByText(/Saved, but this page could not be refreshed/)).toBeVisible();
-  expect(nameBox()).toHaveValue("New digest");
+  expect(nameBox()).toHaveValue("");
   expect(service.writes()).toEqual([CREATE]);
 });
 
@@ -170,7 +170,7 @@ it("clears an unchanged edit when deletion of that digest settles on a different
   await go(DIGESTS);
   await screen.findByRole("button", { name: "Save digest" });
   expect(screen.queryByRole("button", { name: `Edit: ${DELETED}` })).toBeNull();
-  expect(nameBox()).toHaveValue("New digest");
+  expect(nameBox()).toHaveValue("");
 });
 
 it.each(["was editing the other row", "switched edits", "canceled and typed"])(

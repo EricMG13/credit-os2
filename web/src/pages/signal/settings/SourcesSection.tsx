@@ -352,12 +352,13 @@ export function SourcesSection({
                       <Table.Cell>
                         <div className="flex flex-wrap gap-2">
                           {canModerate ? (
-                            <ModerationActions source={source} onModerate={moderateSource} />
+                            <ModerationActions named source={source} onModerate={moderateSource} />
                           ) : null}
                           {canImport && canImportSource(source) ? (
                             <Button
                               color="secondary"
                               size="sm"
+                              aria-label={`Import feed: ${source.name}`}
                               isDisabled={importingId !== null}
                               isLoading={importingId === source.id}
                               onPress={() => {

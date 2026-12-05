@@ -376,6 +376,13 @@ describe("the new kinds' rules", () => {
       `${AT}.feed.stories[0].market: expected the table of a market post`,
     ],
     [
+      "a market table without its list of attribution notices",
+      (s) => {
+        drop(story(s, "10").market as object, "notices");
+      },
+      `${AT}.feed.stories[0].market.notices: expected a list`,
+    ],
+    [
       "an AI line on a filing",
       (s) => {
         story(s, "7").ai = { line: "A model wrote this.", kind: false, tags: [] };

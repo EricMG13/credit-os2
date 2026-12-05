@@ -147,7 +147,8 @@ def _visibility(raw: object) -> str:
 
 
 def create_group(db: sqlite3.Connection, actor: User, name: object, visibility: object) -> int:
-    """A new group with no members; the creator is not added (they add members, themselves too)."""
+    """A new group whose first member is its creator (owner D143), added in the same transaction as
+    the group, so a failure to add the member leaves no group. Nobody else is added."""
     require_manager(actor)
     cleaned, seen_by = _group_name(name), _visibility(visibility)
     with _write_transaction(db):
@@ -160,7 +161,11 @@ def create_group(db: sqlite3.Connection, actor: User, name: object, visibility: 
             )
         except sqlite3.IntegrityError:
             raise Conflict(f"a group named {cleaned!r} already exists") from None
-    assert cur.lastrowid is not None
+        assert cur.lastrowid is not None
+        db.execute(
+            "INSERT INTO group_members(group_id, user_name) VALUES(?, ?)",
+            (cur.lastrowid, actor.name),
+        )
     return cur.lastrowid
 
 

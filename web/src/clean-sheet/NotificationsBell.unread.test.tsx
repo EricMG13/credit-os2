@@ -87,6 +87,7 @@ describe("the bell's unread count without opening (R17-32)", () => {
                   pathway: "credit_snapshot",
                   status: "running",
                   started_at: "2026-11-28T09:50:00Z",
+                  modules: [],
                 },
               ],
             }),

@@ -88,7 +88,10 @@ export const SOURCE_TYPES = /\.(?:pdf|htm|html|docx|pptx|txt|md|xlsx|csv|json|js
 export const SOURCE_TYPE_HINT = "PDF, HTML, DOCX, PPTX, TXT, Markdown, XLSX, CSV, JSON and JSONL";
 
 export const SYNTHETIC_LIMITS =
-  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthrough covers only a first run of Structural priority within Legal & covenants for Northbridge Synthetic Group, 2025-03-31. Upload northbridge-filing.txt and northbridge-credit-agreement.txt for that custom run. Mark the agreement as executed. Only the listed files are accepted for each walkthrough.";
+  "A no-cost test can complete a first Full credit assessment with northbridge-filing.txt, optionally with northbridge-portfolio.xlsx and northbridge-credit-agreement.txt. The Custom selection walkthroughs cover four documented first runs, each with its own issuer, as-of date and files. Only the listed files are accepted for each walkthrough.";
+
+/** The refusal of a `?from=` ID the service holds no run for; the Documents step draws it at its top. */
+export const FROM_REFUSAL = "No earlier run was found with that ID. The form is empty.";
 
 export type EditedSections = {
   valuation?: boolean;
@@ -287,6 +290,8 @@ export type IntakeView = {
   ignored: Map<string, string>;
   shownDocs: DocumentRecord[];
   sectorRv?: Reading["sector_rv"];
+  /** Sources the service read no text from; a row for one is not shown as inspected. */
+  unread?: readonly string[];
   read: boolean;
   inspections: number;
   attachments: Partial<Record<Attachment, string>>;
@@ -531,9 +536,11 @@ export function placeOf(state: unknown): Place | undefined {
   return PLACES.find((place) => place === state.startRun);
 }
 
-export function documentsRead(inspected: number, ignored: number) {
-  const noun = inspected === 1 ? "document" : "documents";
-  return `${String(inspected)} ${noun} inspected, ${String(ignored)} ignored.`;
+export function documentsRead(inspected: number, ignored: number, unread = 0) {
+  const read = inspected - unread;
+  const noun = read === 1 ? "document" : "documents";
+  const gap = unread > 0 ? `${String(unread)} could not be read, ` : "";
+  return `${String(read)} ${noun} inspected, ${gap}${String(ignored)} ignored.`;
 }
 
 /** One file's bytes, read on their own so no two reads overlap. */

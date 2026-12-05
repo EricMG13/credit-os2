@@ -214,7 +214,8 @@ function useThreadRead(threadId: string, unread: boolean) {
   const asOf = useSignalAsOf();
   useEffect(() => {
     // A refusal changes nothing the reader did, so nothing is said about it.
-    if (actions !== null && unread) void actions.write(writes.readThread(threadId, asOf));
+    if (actions !== null && unread)
+      void (actions.automatic ?? actions.write)(writes.readThread(threadId, asOf));
   }, [actions, threadId, unread, asOf]);
 }
 
@@ -355,7 +356,11 @@ function Conversation({
     setRefused((last) => ({ ...last, text: "" }));
     const accept = () => {
       setDraft((current) => (current === draft ? { text: "", replyTo: null } : current));
-      say(replyTo === null ? "Comment posted" : `Reply to ${replyTo.author.name} posted`);
+      say(
+        replyTo === null
+          ? "Comment posted"
+          : `Reply to ${replyTo.own ? "your comment" : replyTo.author.name} posted`,
+      );
     };
     if (actions === null) {
       if (viewer.name === null || viewer.initials === null) {
@@ -443,7 +448,12 @@ function Conversation({
         writer={writer}
         viewer={viewer}
         composer={{
-          replyingTo: draft.replyTo?.author.name ?? null,
+          replyingTo:
+            draft.replyTo === null
+              ? null
+              : draft.replyTo.own
+                ? "your comment"
+                : draft.replyTo.author.name,
           draft: {
             text: draft.text,
             sending,

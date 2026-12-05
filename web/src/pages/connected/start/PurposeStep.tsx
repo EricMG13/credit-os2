@@ -1,3 +1,4 @@
+import { Badge } from "@/components/base/badges/badges";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { Well } from "../report/overview/Tile";
@@ -29,8 +30,109 @@ const PATHWAY_CARDS = Object.entries(PATHWAYS).map(([id, pathway]) => ({
 
 const WALKTHROUGHS: Record<string, string> = {
   credit_snapshot: "Full walkthrough · USD 0.00",
-  [CUSTOM]: "Structural priority walkthrough · USD 0.00",
+  [CUSTOM]: "Four documented walkthroughs · USD 0.00",
 };
+
+type Walkthrough = {
+  name: string;
+  issuer: string;
+  asOf: string;
+  files: readonly { name: string; executed?: boolean }[];
+  note?: string;
+};
+
+const FILING = { name: "northbridge-filing.txt" };
+const AGREEMENT = { name: "northbridge-credit-agreement.txt", executed: true };
+
+/** The Custom cases `proof/admission.py` admits: issuer, as-of date and files for each. */
+const CUSTOM_WALKTHROUGHS: readonly Walkthrough[] = [
+  {
+    name: "Structural priority",
+    issuer: "Northbridge Synthetic Group",
+    asOf: "2025-03-31",
+    files: [FILING, AGREEMENT],
+  },
+  {
+    name: "Ratings & triggers",
+    issuer: "Example Synthetic Group",
+    asOf: "2025-04-30",
+    files: [FILING],
+    note: "only, no legal documents",
+  },
+  {
+    name: "Market-implied risk",
+    issuer: "Example Synthetic Group",
+    asOf: "2025-04-30",
+    files: [FILING],
+    note: "only, no legal documents",
+  },
+  {
+    name: "Recovery & fulcrum",
+    issuer: "Northbridge Synthetic Group",
+    asOf: "2025-04-30",
+    files: [FILING, AGREEMENT, { name: "northbridge-restructuring-notice.txt" }],
+  },
+];
+
+const HEAD = "px-2 py-1 text-left text-caption font-medium text-text-tertiary";
+const CELL = "px-2 py-1.5 align-top text-small text-text-secondary";
+
+/** The four admitted Custom cases as a compact grid: file names as mono tags, executed as a badge. */
+function CustomWalkthroughs() {
+  return (
+    <Well className="sm:col-span-2">
+      <table aria-label="Custom selection walkthroughs" className="w-full border-collapse">
+        <thead>
+          <tr>
+            <th scope="col" className={HEAD}>
+              Walkthrough
+            </th>
+            <th scope="col" className={HEAD}>
+              Issuer · as-of
+            </th>
+            <th scope="col" className={HEAD}>
+              Files
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border-hairline">
+          {CUSTOM_WALKTHROUGHS.map((walkthrough) => (
+            <tr key={walkthrough.name}>
+              <th scope="row" className={cx(CELL, "text-left font-medium text-text-primary")}>
+                {walkthrough.name}
+              </th>
+              <td className={CELL}>
+                {walkthrough.issuer}
+                <span className="block font-mono text-caption tabular-nums text-text-tertiary">
+                  {walkthrough.asOf}
+                </span>
+              </td>
+              <td className={CELL}>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  {walkthrough.files.map((file) => (
+                    <span key={file.name} className="inline-flex items-center gap-1">
+                      <code className="rounded-ds-xs bg-surface-card px-1.5 py-0.5 font-mono text-caption text-text-primary">
+                        {file.name}
+                      </code>
+                      {file.executed && (
+                        <Badge size="sm" color="brand">
+                          executed
+                        </Badge>
+                      )}
+                    </span>
+                  ))}
+                  {walkthrough.note && (
+                    <span className="text-caption text-text-tertiary">{walkthrough.note}</span>
+                  )}
+                </span>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Well>
+  );
+}
 
 export function PurposeFields({ view }: { view: IntakeView }) {
   return (
@@ -64,6 +166,9 @@ export function PurposeFields({ view }: { view: IntakeView }) {
           onChange={view.changePathway}
         />
       </div>
+      {view.synthetic && view.level === "advanced" && view.run.pathway === CUSTOM && (
+        <CustomWalkthroughs />
+      )}
       {view.synthetic && (
         <p className="text-small text-text-secondary sm:col-span-2">{SYNTHETIC_LIMITS}</p>
       )}

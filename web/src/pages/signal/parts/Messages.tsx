@@ -258,7 +258,7 @@ function OwnActions({
       {onModerate == null || comment.removed || canSelfRemove ? null : (
         <button
           type="button"
-          aria-label={`Remove comment by ${author}`}
+          aria-label={comment.own ? "Remove your comment" : `Remove comment by ${author}`}
           onClick={() => {
             onModerate(comment);
           }}

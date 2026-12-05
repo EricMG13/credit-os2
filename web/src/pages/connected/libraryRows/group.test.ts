@@ -21,7 +21,7 @@ it("groups an unpublished newest run alone, with no report to open, apart from t
   const groups = groupIssuers(index);
   expect(groups.map((group) => [group.newest.id, group.state, group.linked?.id])).toEqual([
     ["g-2026", "No report published", undefined],
-    ["g-2025", "Delivered", "g-2025"],
+    ["g-2025", "Unverified", "g-2025"],
   ]);
 });
 
@@ -238,4 +238,18 @@ it("marks a verified relative_value run with assessmentScope standard as Partial
   expect(filtered?.state).toBe("Partial");
   expect(filtered?.partial).toBe(true);
   expect(filtered?.assessmentUnavailable).toBe(false);
+});
+
+it("marks a run whose publication is not verified, or whose scope is unverified, Unverified, never Delivered (E-LB-04, D146)", () => {
+  const base = { issuerKey: "g", pathway: "credit_snapshot" };
+  const groupFor = (runFields: object) =>
+    groupIssuers({
+      catalogue: { real: [run("g-1", "2026-03-31")] },
+      workspace: { runs: { g: { folder: "g-1", ...base, ...runFields } } },
+    })[0];
+  expect(groupFor({ publicationVerified: false })?.state).toBe("Unverified");
+  expect(groupFor({ publicationVerified: true, assessmentScope: "unverified" })?.state).toBe(
+    "Unverified",
+  );
+  expect(RUN_STATES).toContain("Unverified");
 });

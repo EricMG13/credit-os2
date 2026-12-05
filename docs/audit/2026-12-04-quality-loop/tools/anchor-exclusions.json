@@ -1,0 +1,19 @@
+[
+ {"anchor": "env:PATH", "reason": "the operating system search path, read to find gh; not a product option"},
+ {"anchor": "http:ANY /", "reason": "leading-slash collapse in signal_host.reply_headers, not a route"},
+ {"anchor": "http:ANY //", "reason": "leading-slash test in signal_host.reply_headers, not a route"},
+ {"anchor": "http:ANY /auth/me", "reason": "OPEN_GETS gate list; the route is http:GET /auth/me"},
+ {"anchor": "http:ANY /sign-in", "reason": "OPEN_GETS gate list; the route is http:GET /sign-in"},
+ {"anchor": "http:ANY /signal", "reason": "prefix stripped before Signal's own route table"},
+ {"anchor": "http:ANY /signal/api/", "reason": "prefix constant; the routes are anchored from Signal's route table"},
+ {"anchor": "http:ANY /coverage-data/", "reason": "fragment of a Coverage field id, not a route"},
+ {"anchor": "http:POST /", "reason": "cookie Path attribute"},
+ {"anchor": "http:PUT /", "reason": "separator appended to the saved screens prefix"},
+ {"anchor": "http:ANY /connected/artifacts/{quote(folder, safe='')}/{digest}/{name}", "reason": "link builder; the route is the GRAPH pattern"},
+ {"anchor": "http:GET /report/{urllib.parse.quote(run_id, safe='')}", "reason": "link builder; the route is the REPORT_PAGE pattern"},
+ {"anchor": "http:DELETE /files", "reason": "suffix of a matched reference-portfolio route"},
+ {"anchor": "http:POST /files", "reason": "suffix of a matched reference-portfolio route"},
+ {"anchor": "http:ANY /files", "reason": "suffix of a matched reference-portfolio route"},
+ {"anchor": "http:POST /refresh", "reason": "suffix of a matched standing-portfolio route"},
+ {"anchor": "http:ANY /api/reference-portfolios", "reason": "the _STANDING pattern without a key: POST and DELETE require one; the listing is http:GET /api/reference-portfolios"}
+]
