@@ -27,7 +27,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
@@ -61,7 +61,7 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import MODULE_NAMES
+from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_delivery import (
     BLANK_SPLITS,
@@ -136,6 +136,7 @@ from deploy_workflow.owners import (
     cpos_launch_methods,
     cpos_periods,
     cpos_reader,
+    pins,
 )
 from deploy_workflow.owners.cpos import (
     MAX_MODULE_WIDTH,
@@ -174,6 +175,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP0_BLOCK,
     CP1_CHECK_BLOCK,
     CP2_PROSE_SCOPE_BLOCK,
+    CP2A_SCENARIOS_PIN,
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
@@ -211,6 +213,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _none_rule,
     _selector,
     cp2_scorecard_block,
+    cp2a_pinned_block,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -1079,7 +1082,8 @@ def _has_register(text: str, ident: str) -> bool:
     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
-    return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
+    body = "\n".join(method_scripts._unfenced(text))
+    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
 
 
 def _register_text(text: str, module: str) -> str:
@@ -1593,6 +1597,40 @@ def _with_test_scope(
 # The screen-test changes `prepare` accepts; each needs its own grant on a ruling (`main`).
 TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
 
+# Each context pin slice, the module it is for and what it pins, in the analyst's words.
+_PIN_SLICES = (
+    ("cp2a", "CP-2A", "downside scenarios"),
+    ("cp2d", "CP-2D", "liquidity horizon and minimum cash"),
+    ("cp2e", "CP-2E", "rate shocks, FX shocks and hedge ratio"),
+    ("cp3c", "CP-3C", "repricing step-up"),
+    ("cp3d", "CP-3D", "recovery rate"),
+    ("cp4c", "CP-4C", "EV multiple"),
+)
+
+
+def _refuse_unenforced_pins(settings: RunContext, ordered: Sequence[str]) -> None:
+    """Refuse a context that pins a value no check will hold a handoff to (owner decision D157):
+    only CP-2A's scenarios are held (`_pinned_scenario_issues`), and only on a run that includes
+    CP-2A. One `<json.path>: <message>` problem per slice, joined as `ContextRefused` joins them,
+    which the run start form reads."""
+    names = module_names(settings.run.pathway)
+    problems = []
+    for key, module, what in _PIN_SLICES:
+        if getattr(settings.assumptions, key) is None or (key == "cp2a" and module in ordered):
+            continue
+        why = (
+            f"this run does not include {names[module]}, so it cannot enforce the pinned {what}."
+            if key == "cp2a"
+            else f"this run cannot enforce the pinned {what}: the {names[module]} report is not "
+            "checked against the pin."
+        )
+        problems.append(
+            f"assumptions.{key}: {why} Untick Pin {names[module]} under Scenario assumptions "
+            "(in a context file, set this entry to null) and try again."
+        )
+    if problems:
+        raise LaunchRefused("; ".join(problems))
+
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
@@ -1842,6 +1880,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     requested = requested or ordered
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+    _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
     effective_lookup = settled_web_lookup(
         web_lookup, ordered, settings.run.case_kind, recorded_lookup
@@ -1897,6 +1936,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", upstream_scope_note(ordered, phase_selection), True),
         ("CP-2A", STRESS_BLOCK, True),
+        ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
         ("CP-DR", CPDR_PRIVATE_PEERS_BLOCK, peer_pack and settings.run.case_kind == "private"),
         (
@@ -2254,6 +2294,7 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += screen_issues(task.module_id, text, task.run.pathway)
         issues += scorecard_issues(task.module_id, text)
         issues += _method_issues(task, text)
+        issues += _pinned_scenario_issues(task, text)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
         forecast = _forecast_issues(
@@ -2520,6 +2561,61 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
         log.warning("CP-2A scenarios not checked against downside_shock: %s", why)
         return ()
     return tuple(pairs)
+
+
+def _written_shocks(text: str) -> list[dict[str, str]] | str:
+    """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
+    `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
+    passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
+    is a mismatch."""
+    table = method_scripts.register_table(text, "T2DS.1")
+    if isinstance(table, str):
+        return table
+    header, rows = table
+    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
+    if columns is None:
+        return "the header lacks exactly one EBITDA decline and one interest increase column"
+    keys = ("ebitda_decline", "interest_increase")
+    return [
+        {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
+    ]
+
+
+def _is_control(row: dict[str, str]) -> bool:
+    return all(_share(cell) == cell and Decimal(cell) == 0 for cell in row.values())
+
+
+def _pinned_scenario_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """CP-2A's T2DS.1 shocks equal the analyst's pinned scenarios (D-ORC-008). Asked only where
+    the instructions state the pins, so a run prepared without them keeps its verdicts. Unlike
+    `_cp2a_scenarios` this fails closed: an unread table would leave the pins unenforced. A module
+    blocked at its gate that writes no T2DS.1 states no scenario."""
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+    if task.module_id != "CP-2A" or f"\n\n{CP2A_SCENARIOS_PIN}.".encode() not in instructions:
+        return ()
+    if _blocked_at_gate(text) and not _has_register(text, "T2DS.1"):
+        return ()
+    context = load_context(task.sources[CONTEXT_SOURCE_ID])
+    rows = _written_shocks(text)
+    if isinstance(rows, str):
+        form = pins.form_from_context("CP-2A", context)
+        pinned = cast("list[dict[str, str]]", form["scenarios"] if form else [])
+        listed = "; ".join(f"{r['ebitda_decline']} / {r['interest_increase']}" for r in pinned)
+        issue = (
+            f"Pinned scenarios: table T2DS.1 cannot be compared with them ({rows}). Write it as "
+            "the pinned scenarios section states. Pinned (EBITDA decline / cash-interest "
+            f"increase): {listed}."
+        )
+        return (issue,)
+    piece = context.assumptions.cp2a
+    if piece is not None and len(rows) == len(piece.scenarios) + 1:
+        control = next((i for i, row in enumerate(rows) if _is_control(row)), None)
+        if control is not None:
+            del rows[control]  # the unstressed control is not one of the analyst's scenarios
+    return tuple(
+        f"Pinned scenarios (CP-2A table T2DS.1): {line}."
+        for line in pins.pin_issues_from_context("CP-2A", context, {"scenarios": rows})
+    )
 
 
 def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
