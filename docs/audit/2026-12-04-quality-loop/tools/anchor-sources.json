@@ -6,6 +6,7 @@
  {"kind": "http", "file": "react_frontend/artifacts.py"},
  {"kind": "http", "file": "react_frontend/deliverables.py"},
  {"kind": "http", "file": "react_frontend/market.py"},
+ {"kind": "http", "file": "react_frontend/market_match.py"},
  {"kind": "http", "file": "react_frontend/portfolio.py"},
  {"kind": "http", "file": "react_frontend/screens.py"},
  {"kind": "http", "file": "react_frontend/sources.py"},
