@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import credit_snapshot_case as cs
+import pytest
 from openpyxl import load_workbook
 
+from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_workbook as writer
 
@@ -112,3 +114,69 @@ def test_a_cited_row_name_keeps_its_own_words_and_stays_distinct(tmp_path: Path)
     assert financials["Order intake"] == "Order intake"
     assert financials["Order intake (Per NBG_annual_2025.pdf, page 3.)"] == "Order intake (2)"
     assert not [t for t in names.values() if snap.contains_reference(t)]
+
+
+def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
+    tmp_path: Path,
+) -> None:
+    raw = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8").replace("T4.18", "T4.98")
+    period_reg = (
+        "\n### T4.14 Period Register\n\n"
+        "| period_id | fiscal_year | fiscal_quarter | period_type | start_date | end_date"
+        " | currency | unit |\n"
+        "| --- | --- | --- | --- | --- | --- | --- | --- |\n"
+        "| fy24 | 2024 | | FY | 2024-01-01 | 2024-12-31 | USD | millions |\n"
+    )
+    debt_table = (
+        "\n### T4.18 Debt Facilities\n\n"
+        "| facility_id | facility_name | period_id | carrying_value (20261204-120000-01) |\n"
+        "| --- | --- | --- | --- |\n"
+        "| f1 | Term Loan | fy24 | 500 |\n"
+    )
+    model, sources = _sheets(tmp_path, raw + period_reg + debt_table)
+    leaked = [
+        (c.coordinate, c.value)
+        for row in model.iter_rows()
+        for c in row
+        if isinstance(c.value, str) and snap.contains_reference(c.value)
+    ]
+    assert leaked == []
+    basis_rows = [
+        r
+        for r in sources
+        if r["Block"] == "Debt instruments"
+        and r["Row"] == "Term Loan"
+        and r["Column"] == "Amount basis"
+    ]
+    assert len(basis_rows) == 1
+    assert model[basis_rows[0]["Cell"]].value == "carrying value"
+    written = {
+        r["Handoff text"]
+        for r in sources
+        if r["Block"] == "Debt instruments" and r["Column"] == "As written"
+    }
+    assert "carrying value (20261204-120000-01)" in written
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Revenue, per NBG_annual_2025.pdf", "Revenue"),
+        ("Revenue; see p. 5", "Revenue"),
+        ("Revenue — from annual.pdf", "Revenue"),
+        ("Revenue: source NBG.pdf", "Revenue"),
+        ("Revenue, see p. 5, from annual.pdf", "Revenue"),
+        ("Revenue (see NBG_annual_2025.pdf [p. 5])", "Revenue"),
+        ("Revenue (USD [see NBG_annual_2025.pdf])", "Revenue (USD)"),
+        ("Revenue (see [p. 5])", "Revenue"),
+        ("Per NBG_annual_2025.pdf: Revenue", "Revenue"),
+        ("Per unit cost (annual.pdf)", "Per unit cost"),
+        ("Revenue by source (NBG_annual_2025.pdf)", "Revenue by source"),
+        ("2025 (annual.pdf)", "2025"),
+        ("100% (p. 5)", "100%"),
+        ("NBG_annual_2025.pdf", ""),
+        ("(p. 5)", ""),
+    ],
+)
+def test_label_text_edge_cases(raw: str, expected: str) -> None:
+    assert snap.label_text(raw, chips.module_names("full")) == expected

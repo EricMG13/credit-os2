@@ -305,18 +305,66 @@ def drawn_text(text: str, names: Mapping[str, str]) -> str:
     return reader_text(words, names) if words else SOURCE_REFERENCE
 
 
-_BRACKET_NOTE = re.compile(r"\s*[(\[【][^()\[\]【】]*[)\]】]")
-_LABEL_TAIL = re.compile(r"(?:(?:^|\s+)(?:per|see|from|source))?[\s,;:|/·–—-]*$", re.IGNORECASE)
+_BRACKET_PAIRS = {"(": ")", "[": "]", "【": "】"}
+_BRACKET_CLOSERS = frozenset(_BRACKET_PAIRS.values())
+_CUE_WORDS = r"(?:per|see|from|source)"
+_CUE_PREFIX = re.compile(
+    rf"(?:^|(?<=[(\[【])|(?<=[,;:|/·–—-])\s*){_CUE_WORDS}[:\s,;:|/·–—-]*$"
+    rf"|\s+{_CUE_WORDS}[:;]+[\s,;:|/·–—-]*$",
+    re.IGNORECASE,
+)
+_BRACKET_EDGE = re.compile(r"([(\[【])[\s,;:|/·–—-]+|[\s,;:|/·–—-]+([)\]】])")
+_EMPTY_BRACKET = re.compile(r"\s*(?:\([\s,;:|/·–—-]*\)|\[[\s,;:|/·–—-]*\]|【[\s,;:|/·–—-]*】)")
+_WORD_CUE = re.compile(rf"^{_CUE_WORDS}$", re.IGNORECASE)
+_EDGE_PUNCT = " ,;:|/·–—-"
+_OWN_WORD = re.compile(rf"(?:{_LETTER}|[0-9])")
+
+
+def _balanced_brackets(text: str) -> list[tuple[int, int]]:
+    """Balanced `()`, `[]`, `【】` spans in `text`, innermost first."""
+    stack: list[tuple[str, int]] = []
+    spans: list[tuple[int, int]] = []
+    for index, char in enumerate(text):
+        if char in _BRACKET_PAIRS:
+            stack.append((_BRACKET_PAIRS[char], index))
+        elif char in _BRACKET_CLOSERS:
+            for pos in range(len(stack) - 1, -1, -1):
+                if stack[pos][0] == char:
+                    _, start = stack[pos]
+                    del stack[pos:]
+                    spans.append((start, index + 1))
+                    break
+    return spans
+
+
+def _strip_bracketed_references(text: str) -> str:
+    """Remove balanced bracketed notes that hold a source reference (innermost first), along with
+    any cue word introducing that note or left alone inside an enclosing bracket."""
+    while True:
+        hit = next(
+            ((s, e) for s, e in _balanced_brackets(text) if contains_reference(text[s:e])),
+            None,
+        )
+        if hit is None:
+            return text
+        start, end = hit
+        prefix, suffix = text[:start], text[end:]
+        while found := _CUE_PREFIX.search(prefix):
+            prefix = prefix[: found.start()]
+        gap = " " if prefix and suffix and prefix[-1].isalnum() and suffix[0].isalnum() else ""
+        text = prefix + gap + suffix
+        text = _BRACKET_EDGE.sub(lambda m: m[1] or m[2], text)
+        text = _EMPTY_BRACKET.sub("", text)
 
 
 def label_text(text: str, names: Mapping[str, str]) -> str:
     """A row name or column heading as the reader sheets draw it. A label is one phrase, so only
     the reference goes: each bracketed note that holds one, then the fewest words that still hold
-    one. Empty when no words of its own remain."""
+    one (with their introducing cues and edge punctuation). Empty when no own word or number
+    remains."""
     if not contains_reference(text):
         return reader_text(text, names)
-    kept = _BRACKET_NOTE.sub(lambda note: "" if contains_reference(note[0]) else note[0], text)
-    words = kept.split()
+    words = _strip_bracketed_references(text).split()
     while contains_reference(" ".join(words)):
         start, end = next(
             (start, start + size)
@@ -324,9 +372,18 @@ def label_text(text: str, names: Mapping[str, str]) -> str:
             for start in range(len(words) - size + 1)
             if contains_reference(" ".join(words[start : start + size]))
         )
+        while start > 0 and (
+            _WORD_CUE.match(words[start - 1].strip(_EDGE_PUNCT))
+            or (
+                not words[start - 1].strip(_EDGE_PUNCT)
+                and start > 1
+                and _WORD_CUE.match(words[start - 2].strip(_EDGE_PUNCT))
+            )
+        ):
+            start -= 1
         del words[start:end]
-    own = _LABEL_TAIL.sub("", " ".join(words)).lstrip(" ,;:|/·–—-")
-    return reader_text(own, names) if re.search(_LETTER, own) else ""
+    own = " ".join(words).strip(_EDGE_PUNCT)
+    return reader_text(own, names) if _OWN_WORD.search(own) else ""
 
 
 # --- The data model -----------------------------------------------------------------------------
