@@ -1,12 +1,8 @@
-"""Unit tests for react_frontend.coverage_engine.risk_extractors."""
-
-from __future__ import annotations
+"""Risk extractor regressions alongside the frozen proof-handoff answer key."""
 
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-
-import pytest
 
 from deploy_workflow.credit_os.source import structured
 from react_frontend.coverage_engine.risk_extractors import (
@@ -17,192 +13,147 @@ from react_frontend.coverage_engine.risk_extractors import (
 )
 
 PROOF = Path(__file__).resolve().parent.parent / "proof/handoffs"
+END = date(2025, 12, 31)
+LIQ = "Chart data: liquidity\nPeriod | Cash | Undrawn committed facilities | Unit"
+MAT = "Chart data: debt maturities\nPeriod | Seniority | Debt maturing | Unit"
+COV = """Chart data: covenant headroom
+Test | Threshold | Current | Headroom | Direction | Unit | Test date | Waiver | Applies"""
 
 
-def _secs(name: str) -> list[dict[str, object]]:
-    return structured((PROOF / name).read_bytes(), strict=False)[0]
+def _table(data: str) -> str:
+    heading, header, *rows = data.splitlines()
+    rule = " | ".join(["---"] * (header.count("|") + 1))
+    return f"### {heading}\n" + "".join(f"| {row} |\n" for row in (header, rule, *rows)) + "\n"
 
 
-def test_data_js_sections_input_for_all_four_extractors() -> None:
-    mat = extract_maturities_and_liquidity(sections=_secs("CP-1.md"), as_of=date(2025, 12, 31))
-    assert mat.stacked_by_seniority is False and mat.coverage_24m_status == "withheld"
+def test_structured_inputs() -> None:
+    def sections(module: str) -> list[dict[str, object]]:
+        return structured((PROOF / f"{module}.md").read_bytes(), strict=False)[0]
 
-    cov = extract_covenants(sections=_secs("CP-4.md"), financial_leverage=Decimal("4.88"))
-    assert {t.name: t for t in cov.tests}["Net leverage"].bullet_eligible is False
-
-    rec = extract_recovery(sections=_secs("CP-4C.md"))
+    mat = extract_maturities_and_liquidity(sections=sections("CP-1"), as_of=END)
+    assert not mat.stacked_by_seniority and mat.coverage_24m_status == "withheld"
+    cov = extract_covenants(sections=sections("CP-4"))
+    assert not next(t for t in cov.tests if t.name == "Net leverage").bullet_eligible
+    rec = extract_recovery(sections=sections("CP-4C"))
     assert rec.scenarios["Base"].fulcrum_class == "Senior unsecured notes"
-
-    ds = extract_downside_stress(sections=_secs("CP-2A.md"))
-    fcf = {d.metric: d for d in ds.dumbbells}["Stressed FCF (USD millions)"]
-    assert fcf.base_value == Decimal("10.00")
-    assert fcf.downside_value == Decimal("-5.1250")
-    assert fcf.gap_reason is None
+    ds = extract_downside_stress(sections=sections("CP-2A"))
+    fcf = next(d for d in ds.dumbbells if d.metric == "Stressed FCF (USD millions)")
+    assert (fcf.base_value, fcf.downside_value, fcf.gap_reason) == (10, Decimal("-5.125"), None)
 
 
-def test_covenant_bullet_eligibility_requires_date_waiver_and_applies() -> None:
-    hdr = (
-        "| Test | Threshold | Current | Headroom | Direction | Unit "
-        "| Test date | Waiver | Applies |"
-    )
-    md = (
-        f"## Findings\n### Chart data: covenant headroom\n{hdr}\n"
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
-        "| Net leverage | 5.0 | 4.2 | 0.8x | Passes at or below | x | 2025-03-31 | None | Yes |\n"
-        "| CapEx cap | 100 | 80 | 20 | Passes at or below | US$m | 2025-03-31 | Waived | No |\n"
-    )
-    lev, capex = extract_covenants(markdown=md, financial_leverage=Decimal("4.50")).tests
-    assert lev.bullet_eligible is True and lev.gap_reason is None
-    assert lev.waiver_status == "None" and lev.applies is True
-    assert lev.financial_marker == Decimal("4.50")
+def test_covenant_eligibility_and_units() -> None:
+    md = _table(f"""{COV}
+Net leverage | 5 | 4.2 | 0.8x | max | x | 2025-03-31 | None | Yes
+CapEx | 100 | 80 | 20 | max | US$m | 2025-03-31 | Waived | No
+Cross-unit | 5 | 4.2 | 20 US$m | max | x | 2025-03-31 | None | Yes
+Equity | 25% | 30% | 5.0 pp | min | % | 2025-03-31 | None | Yes
+Spread | 300bps | 275 bp | 25bps | max | bps | 2025-03-31 | None | Yes
+Lite | 5 | 4.2 | 0.8x | max | x | Covenant-lite | Not tested | Yes
+Threshold | 5 US$m | 4.2x | 0.8x | max | x | 2025-03-31 | None | Yes
+Current | 5x | Not disclosed | 0.8x | max | x | 2025-03-31 | None | Yes""")
+    tests = extract_covenants(markdown=md, financial_leverage=Decimal("4.50")).tests
+    lev, capex, cross, eq, bp, lite, th, cu = tests
+    assert lev.bullet_eligible and lev.gap_reason is None and lev.applies is True
+    assert (lev.waiver_status, lev.financial_marker) == ("None", Decimal("4.50"))
     assert lev.financial_marker_label == "not the tested ratio"
-    assert (
-        capex.bullet_eligible is False and capex.applies is False and capex.financial_marker is None
-    )
+    assert not capex.bullet_eligible and capex.applies is False and capex.financial_marker is None
+    assert cross.headroom is None and not cross.bullet_eligible and cross.gap_reason
+    assert eq.bullet_eligible and eq.headroom == 5
+    assert bp.bullet_eligible and (bp.threshold, bp.current, bp.headroom) == (300, 275, 25)
+    assert (lite.bullet_eligible, lite.test_date, lite.waiver_status) == (False, None, None)
+    assert lite.gap_reason == "Covenant-lite; Not tested"
+    assert th.threshold is None and not th.bullet_eligible and th.gap_reason
+    assert cu.current is None and cu.gap_reason == "Not disclosed"
+    for unit, tested, waiver, headroom, val, gap in (
+        ("Not supplied: unknown", "2025-03-31", "None", "20 US$m", "20", "unit"),
+        ("x", "Unknown", "None", "0.8x", "0.8", "test_date"),
+        ("bps", "2025-03-31", "Not applicable", "25 bps", "25", "waiver_status"),
+        ("%", "TBD", "None", "15%", "15", "test_date"),
+    ):
+        fields = f"5 | 4.2 | {headroom} | max | {unit} | {tested} | {waiver} | Yes"
+        md = _table(f"{COV}\nTest | {fields}")
+        (row,) = extract_covenants(markdown=md).tests
+        assert (row.bullet_eligible, row.headroom, row.gap_reason) == (False, Decimal(val), gap)
+        malformed = md.replace(f" | {headroom} |", " | 20 trailing |")
+        assert extract_covenants(markdown=malformed).tests[0].headroom is None
 
 
-def test_stacked_seniority_maturities_and_unit_normalization() -> None:
-    md = (
-        "## Findings\n### Chart data: liquidity\n"
-        "| Period | Cash | Undrawn committed facilities | Reporting unit |\n"
-        "| --- | --- | --- | --- |\n"
-        "| FY2025 | 200 | 400 | US$m |\n\n"
-        "### Chart data: debt maturities\n"
-        "| Period | Seniority | Debt maturing | Reporting unit |\n"
-        "| --- | --- | --- | --- |\n"
-        "| FY2026 | 1L | 100 | USD millions |\n"
-        "| FY2026 | 2L | 50 | USD millions |\n"
-        "| FY2027 | 1L | 150 | USD millions |\n"
-    )
-    prof = extract_maturities_and_liquidity(markdown=md, as_of=date(2025, 12, 31))
-    assert prof.stacked_by_seniority is True and prof.seniority_note is None
-    assert [b.seniority for b in prof.annual_bars] == ["1L", "2L", "1L"]
-    assert prof.coverage_24m_status == "computed" and prof.coverage_24m_ratio == Decimal("2.00")
-
-    bad = md.replace("| FY2027 | 1L | 150 | USD millions |", "| FY2027 | 1L | 150 | EURm |")
-    withheld = extract_maturities_and_liquidity(markdown=bad, as_of=date(2025, 12, 31))
-    assert withheld.coverage_24m_ratio is None and withheld.coverage_24m_status == "withheld"
+def test_stacked_maturities_sort_and_require_matching_units() -> None:
+    md = _table(f"{LIQ}\nFY2025 | 200 | 400 | US$m") + _table(f"""{MAT}
+Thereafter | 1L | 10 | US$m
+FY2027 | 1L | 150 | USD millions
+FY2026 | 1L | 100 | USD millions
+FY2026 | 2L | 50 | USD millions
+2028+ | Not supplied: no split | Not supplied: missing | US$m""")
+    prof = extract_maturities_and_liquidity(markdown=md, as_of=END)
+    assert prof.stacked_by_seniority and prof.seniority_note is None
+    periods = [b.period for b in prof.annual_bars]
+    assert periods == ["FY2026", "FY2026", "FY2027", "Thereafter", "2028+"]
+    assert [b.seniority for b in prof.annual_bars] == ["1L", "2L", "1L", "1L", None]
+    assert (prof.coverage_24m_status, prof.coverage_24m_ratio) == ("computed", 2)
+    bad = md.replace("150 | USD millions", "150 | EURm")
+    prof = extract_maturities_and_liquidity(markdown=bad, as_of=END)
+    assert (prof.coverage_24m_status, prof.coverage_24m_ratio) == ("withheld", None)
 
 
-def test_recovery_bounds_and_fallback_table() -> None:
-    md = (
-        "## Findings\n### Recovery by class\n"
-        "| Scenario | Class | Recovery | Unit |\n| --- | --- | --- | --- |\n"
-        "| Base | 1L | 105.00 | % |\n| Base | 2L | 25.00 | % |\n"
-    )
-    c1, c2 = extract_recovery(markdown=md).scenarios["Base"].classes
-    assert c1.recovery_pct is None and c1.gap_reason is not None and c1.stacked is False
-    assert c2.recovery_pct == Decimal("25.00") and c2.stacked is False
+def test_24m_withholds_invalid_annual_inputs() -> None:
+    for period, amount, unit, gap in (
+        ("Thereafter (FY2026 onward)", 100, "US$m", "Missing maturity schedule for 2026"),
+        ("Q1 2026", 100, "US$m", "Missing maturity schedule for 2026"),
+        ("FY2026", -100, "US$m", "Negative maturity amount"),
+        ("FY2026", 100, "", "Liquidity (Cash and Undrawn committed facilities) not supplied"),
+    ):
+        md = _table(f"{LIQ}\nFY2025 / 2025-12-31 | 300 | 300 | {unit}\nFY2024 | 200 | 200 | {unit}")
+        md += _table(f"{MAT}\n{period} | | {amount} | {unit}\nFY2027 | | 100 | {unit}")
+        prof = extract_maturities_and_liquidity(markdown=md, as_of=END)
+        assert (prof.coverage_24m_status, prof.coverage_24m_gap) == ("withheld", gap)
+        assert not prof.stacked_by_seniority
+        assert prof.seniority_note == "Seniority split not supplied"
+        assert extract_maturities_and_liquidity(markdown=md).total_liquidity == 600
+        old = extract_maturities_and_liquidity(markdown=md, as_of=date(2024, 12, 31))
+        assert old.total_liquidity == 400
 
 
-@pytest.mark.parametrize(
-    ("scenario_header", "rows", "columns"),
-    [
-        ("Scenario", ("s00 — control", "s01 - mild", "s02 — severe"), ("s00", "s01", "s02")),
-        (
-            "Scenario ID | Name",
-            ("s00 | Control", "s01 | Mild", "s02 | Severe"),
-            ("Control", "Mild", "SEVERE"),
-        ),
-    ],
-)
-def test_downside_uses_written_shocks(
-    scenario_header: str,
-    rows: tuple[str, str, str],
-    columns: tuple[str, str, str],
-) -> None:
-    control, mild, severe = rows
-    base_col, mild_col, severe_col = columns
-    md = (
-        "## Findings\n#### T2DS.1 Scenarios\n"
-        f"| {scenario_header} | EBITDA decline s | Cash-interest rate increase k |\n"
-        f"| {'--- |' * (scenario_header.count('|') + 3)}\n"
-        f"| {control} | 0 | 0 |\n| {mild} | 0.2 (20%) | 0 |\n"
-        f"| {severe} | 0.1 (10%) | 0.2000 fraction; 20% |\n\n"
-        "#### T2DS.4 Stressed flows and metrics\n"
-        f"| Metric | {base_col} | {severe_col} | {mild_col} | Notes | Other |\n"
-        "| --- | --- | --- | --- | --- | --- |\n| Cover | 3.10 | 1.40 | 2.00 | 0 | 0 |\n"
-    )
-    profile = extract_downside_stress(markdown=md)
-    assert [(s.scenario_id, s.name.casefold()) for s in profile.scenarios] == [
-        ("s00", "control"),
-        ("s01", "mild"),
-        ("s02", "severe"),
-    ]
-    (bar,) = profile.dumbbells
-    assert (bar.base_scenario, bar.downside_scenario, bar.downside_value) == (
-        base_col,
-        severe_col,
-        Decimal("1.40"),
-    )
-    filtered = md.replace(f" | {severe_col} | {mild_col}", "").replace(" | 1.40 | 2.00", "")
-    filtered = filtered.replace(
-        "| --- | --- | --- | --- | --- | --- |", "| --- | --- | --- | --- |"
-    )
-    assert extract_downside_stress(markdown=filtered).dumbbells == ()
+def test_recovery_bounds_units_and_fulcrum() -> None:
+    md = _table("""Recovery by class
+Scenario | Class | Recovery | Unit
+Base | 1L | 105 | %
+Base | 2L | 25 | %
+Base | 3L | 75 | US$m
+ | 4L | 80% |""")
+    md += _table("T4E.6 Attachment and detachment\nScenario | Attach | Detach\nBase | 25 | 75")
+    md += _table("T4E.6 Fulcrum class\nScenario | Fulcrum class\nBase | 2L")
+    high, valid, money = extract_recovery(markdown=md).scenarios["Base"].classes
+    assert high.recovery_pct is None and high.gap_reason and not high.stacked
+    assert valid.recovery_pct == 25 and not valid.stacked and valid.is_fulcrum
+    assert money.recovery_pct is None and money.gap_reason
 
 
-@pytest.mark.parametrize(
-    ("period", "amount", "unit", "gap"),
-    [
-        ("Thereafter (FY2026 onward)", "100", "US$m", "Missing maturity schedule for 2026"),
-        ("Q1 2026", "100", "US$m", "Missing maturity schedule for 2026"),
-        ("FY2026", "-100", "US$m", "Negative maturity amount"),
-        (
-            "FY2026",
-            "100",
-            "Not supplied: no unit",
-            "Liquidity (Cash and Undrawn committed facilities) not supplied",
-        ),
-    ],
-)
-def test_maturity_schedule_withholds_invalid_inputs(
-    period: str, amount: str, unit: str, gap: str
-) -> None:
-    md = (
-        "## Findings\n### Chart data: liquidity\n"
-        "| Period | Cash | Undrawn committed facilities | Reporting unit |\n"
-        "| --- | --- | --- | --- |\n"
-        f"| FY2025 / 2025-09-30 | 300 | 300 | {unit} |\n| FY2024 | 200 | 200 | {unit} |\n\n"
-        "### Chart data: debt maturities\n"
-        "| Period | Seniority | Debt maturing | Reporting unit |\n| --- | --- | --- | --- |\n"
-        f"| {period} | Not applicable: unsplit | {amount} | {unit} |\n"
-        f"| FY2027 | Not applicable: unsplit | 100 | {unit} |\n"
-    )
-    profile = extract_maturities_and_liquidity(markdown=md, as_of=date(2025, 12, 31))
-    assert profile.coverage_24m_status == "withheld" and profile.coverage_24m_gap == gap
-    assert (
-        profile.stacked_by_seniority is False
-        and profile.seniority_note == "Seniority split not supplied"
-    )
-    assert extract_maturities_and_liquidity(markdown=md).total_liquidity == Decimal(600)
-    earlier = extract_maturities_and_liquidity(markdown=md, as_of=date(2024, 12, 31))
-    assert earlier.total_liquidity == Decimal(400)
-
-
-@pytest.mark.parametrize(
-    ("unit", "tested", "waiver", "headroom", "expected"),
-    [
-        ("Not supplied: unknown", "2025-03-31", "None", "20 US$m", ("20", "unit")),
-        ("x", "Unknown", "None", "0.8x", ("0.8", "test_date")),
-        ("bps", "2025-03-31", "Not applicable", "25 bps", ("25", "waiver_status")),
-        ("%", "TBD", "None", "15%", ("15", "test_date")),
-    ],
-)
-def test_covenant_gap_fields_preserve_headroom(
-    unit: str, tested: str, waiver: str, headroom: str, expected: tuple[str, str]
-) -> None:
-    value, gap = expected
-    md = (
-        "## Findings\n### Chart data: covenant headroom\n"
-        "| Test | Threshold | Current | Headroom | Direction | Reporting unit | Test date "
-        "| Waiver status | Applies |\n"
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n"
-        f"| Net leverage | 5.0 | 4.2 | {headroom} | Passes at or below "
-        f"| {unit} | {tested} | {waiver} | Yes |\n"
-    )
-    (test,) = extract_covenants(markdown=md).tests
-    assert test.bullet_eligible is False and test.gap_reason == gap
-    assert test.headroom == Decimal(value)
-    malformed = md.replace(f"| {headroom} |", "| 20 trailing |")
-    assert extract_covenants(markdown=malformed).tests[0].headroom is None
+def test_downside_shocks_and_aliases() -> None:
+    combined = "s00 — control/s01 - mild/s02 — severe"
+    for cells, base, stress in (
+        (combined, "s00", "s02"),
+        (combined, "s00 - control", "s02 — severe"),
+        ("s00 | Control/s01 | Mild/s02 | Severe", "Control", "SEVERE"),
+    ):
+        control, mild, severe = cells.split("/")
+        header = "Scenario ID | Name" if "|" in cells else "Scenario"
+        md = _table(f"""T2DS.1 Scenarios
+{header} | EBITDA decline s | Cash-interest rate increase k
+{control} | 0 | 0
+{mild} | 20% | 0%
+{severe} | 0.10 (10%) | 0.2000 fraction; 20%
+Not supplied: no downside case{" | " * (2 + header.count("|"))}""")
+        metrics = _table(f"T2DS.4\nMetric | {base} | {stress} | Mild | Other\nA | 3 | 1.4 | 2 | 0")
+        prof = extract_downside_stress(markdown=md + metrics)
+        assert [s.scenario_id for s in prof.scenarios] == ["s00", "s01", "s02"]
+        assert [s.name.lower() for s in prof.scenarios] == ["control", "mild", "severe"]
+        (bar,) = prof.dumbbells
+        assert (bar.base_scenario, bar.downside_scenario) == (base, stress)
+        assert bar.downside_value == Decimal("1.4")
+        filtered = _table(f"T2DS.4\nMetric | {base} | Notes | Other\nCover | 3 | 0 | 0")
+        assert extract_downside_stress(markdown=md + filtered).dumbbells == ()
+    impostor = _table("T2DS.10 Follow-up\nScenario | EBITDA decline\nOther | 99%")
+    metrics = _table("T2DS.4\nMetric | Base | Downside | Other | Base\nCover | 3 | 1 | 9 | 7")
+    (bar,) = extract_downside_stress(markdown=impostor + metrics).dumbbells
+    assert (bar.base_value, bar.downside_scenario, bar.downside_value) == (3, "Downside", 1)

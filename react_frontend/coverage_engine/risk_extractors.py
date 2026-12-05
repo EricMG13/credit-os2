@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import re
+from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Any, Literal
 
-from deploy_workflow.credit_os.handoff_fields import STATED_GAP
+from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow.credit_os.source import structured
 
 type SectionsArg = Sequence[Mapping[str, Any]] | None
 type TableData = tuple[list[str], dict[str, int], list[list[str]]]
+type _Liquidity = tuple[Decimal | None, str | None, date | None]
 
 _GAP_PREFIX = re.compile(
     r"^(?:not (?:supplied|calculated|stated|available|applicable|calculable|determinable|assessed)"
@@ -21,17 +23,21 @@ _GAP_PREFIX = re.compile(
     re.IGNORECASE,
 )
 _DECIMAL = r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
-_PLAIN_DEC = re.compile(_DECIMAL)
-_LEAD_DEC = re.compile(_DECIMAL + r"(?:\s*\(.*\)|\s*[x%])?")
-_SHOCK_DEC = re.compile(_DECIMAL + r"(?=$|[\s;(x%])")
-_ANNUAL = re.compile(r"(?:[FC]Y\s*)?((?:19|20)\d{2})(?:\s*/\s*(\d{4}-\d{2}-\d{2}))?", re.IGNORECASE)
+_PLAIN_DEC = re.compile(_DECIMAL, re.ASCII)
+_LEAD_DEC = re.compile(_DECIMAL + r"(?:\s*\(.*\)|\s*[x%])?", re.ASCII)
+_SHOCK_DEC = re.compile(_DECIMAL + r"\s*(%)?(?=$|[\s;(x])", re.ASCII)
+_ANNUAL = re.compile(r"(?:[FC]Y\s*)?((?:19|20)\d{2})(?:\s*/\s*\1-12-31)?", re.IGNORECASE | re.ASCII)
 _MONEY_SCALE = r"m|millions?|k|thousands?|bn|b|billions?"
-_MONEY_UNIT = re.compile(
-    rf"(?P<code>US\$|[A-Z]{{3}}|€|£)\s*(?P<scale>{_MONEY_SCALE})", re.IGNORECASE
+_MONEY_CODE = r"US\$|[A-Z]{3}|[$€£]"
+_MONEY_UNIT = re.compile(rf"({_MONEY_CODE})\s*({_MONEY_SCALE})", re.IGNORECASE | re.ASCII)
+_COV_DEC = re.compile(
+    rf"{_DECIMAL}\s*(x|×|%|pp|bps?|(?:{_MONEY_CODE})\s*(?:{_MONEY_SCALE}))?",
+    re.IGNORECASE | re.ASCII,
 )
-_HEADROOM_UNIT = re.compile(
-    rf"\s+(?:bps|(?:US\$|[A-Z]{{3}}|[$€£])\s*(?:{_MONEY_SCALE}))$", re.IGNORECASE
+_COV_DISCLOSURE = re.compile(
+    r"^(?:not tested|untested|covenant-lite|springing|not disclosed)\b", re.IGNORECASE
 )
+_UNIT_ALIASES = {"pp": "%", "bp": "bps", "×": "x"}
 _CCY = {"US$": "USD", "€": "EUR", "£": "GBP"}
 _FULCRUM_RE = re.compile(r"^fulcrum class \((.+)\)$", re.IGNORECASE)
 _SEN_COLS = ("seniority", "class", "debt class", "seniority/class", "seniority / class")
@@ -39,8 +45,10 @@ _T_APP = frozenset({"yes", "true", "y", "1", "applies", "active"})
 _F_APP = frozenset({"no", "false", "n", "0", "does not apply", "inactive"})
 _DIR_MAX = frozenset({"passes at or below", "passes below", "max", "at or below", "below"})
 _DIR_MIN = frozenset({"passes at or above", "passes above", "min", "at or above", "above"})
-_STRESS_META = {"notes", "period", "category", "line item", "metric", "source", "unit", "status"}
-_STRESS_META |= {"reporting unit", "basis", "basis and limitation", "limitation"}
+_STRESS_HEADER = re.compile(r"(?:base|downside|stress|severe|upside|control|s[0-9]+(?:\W.*)?)")
+_SCENARIO_SEP = re.compile(r"\s+[—–-]\s+")
+_FULCRUM_COLS = ("fulcrum class/range", "fulcrum class", "fulcrum")
+_FULCRUM_SCENARIO = ("scenario/ev range", "scenario")
 
 
 @dataclass(frozen=True)
@@ -136,25 +144,43 @@ class DownsideProfile:
 
 
 def _sec(md: str | None, sections: SectionsArg) -> Sequence[Mapping[str, Any]]:
-    if sections is not None:
-        return sections
-    return structured(md.encode("utf-8"), strict=False)[0] if md is not None else ()
+    if sections is None and md is not None:
+        return structured(md.encode("utf-8"), strict=False)[0]
+    return sections or ()
 
 
-def _tbl(sections: Sequence[Mapping[str, Any]], *names: str, prefix: str = "") -> TableData | None:
-    targets, pf = {n.casefold() for n in names}, prefix.casefold()
-    for s in sections:
-        hd = str(s.get("heading", "")).strip().casefold()
-        if hd not in targets and not (pf and hd.startswith(pf)):
+def _items(value: object) -> Sequence[object]:
+    return value if isinstance(value, (list, tuple)) else ()
+
+
+def _text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _tbl(
+    sections: SectionsArg, name: str, *required: Sequence[str], code: bool = False
+) -> TableData | None:
+    heading = re.compile(re.escape(name) + (r"(?![\w.])" if code else "$"), re.IGNORECASE)
+    blocks = (
+        block
+        for section in sections or ()
+        if isinstance(section, Mapping) and heading.match(_text(section.get("heading")))
+        for block in _items(section.get("blocks"))
+        if isinstance(block, Mapping) and block.get("type") == "table"
+    )
+    for block in blocks:
+        headers = [_text(h) for h in _items(block.get("headers"))]
+        idx: dict[str, int] = {}
+        for i, header in enumerate(headers):
+            idx.setdefault(header.casefold(), i)
+        if not any(headers) or any(idx.keys().isdisjoint(aliases) for aliases in required):
             continue
-        for b in s.get("blocks", ()):
-            if isinstance(b, Mapping) and b.get("type") == "table":
-                hdrs = [str(h).strip() for h in b.get("headers", ())]
-                rows = [
-                    [str(c).strip() for c in (r.get("cells", ()) if isinstance(r, Mapping) else r)]
-                    for r in b.get("rows", ())
-                ]
-                return hdrs, {h.casefold(): i for i, h in enumerate(hdrs)}, rows
+        cells_by_row = (
+            _items(row.get("cells") if isinstance(row, Mapping) else row)
+            for row in _items(block.get("rows"))
+        )
+        if rows := [row for cells in cells_by_row if any(row := [_text(c) for c in cells])]:
+            return headers, idx, rows
     return None
 
 
@@ -169,33 +195,26 @@ def _gap(text: str) -> str | None:
     s = text.strip()
     if not s or s in {"—", "–", "-"}:
         return "Not supplied"
-    ok = STATED_GAP.match(s) or _GAP_PREFIX.match(s) or s.casefold() == "na"
-    return s if ok else None
+    return s if _GAP_PREFIX.match(s) or s.casefold() == "na" else None
 
 
-def _dec(text: str, *, suffix: bool = False) -> Decimal | None:
-    s = text.strip()
-    if _gap(s) is not None:
+def _dec(
+    text: str, pattern: re.Pattern[str] = _PLAIN_DEC, unit: str | None = None
+) -> Decimal | None:
+    match = pattern.fullmatch(text.replace("−", "-", 1))
+    if match is None:
         return None
-    s = "-" + s[1:] if s.startswith("\u2212") else s
-    if (m := (_LEAD_DEC if suffix else _PLAIN_DEC).fullmatch(s)) is None:
+    if match.lastindex == 2 and unit and (expected := _unit(unit)) and _unit(match[2]) != expected:
         return None
-    val = Decimal(m.group(1).removeprefix("+").replace(",", ""))
-    return val if val.is_finite() else None
+    return Decimal(match[1].replace(",", ""))
 
 
-def _year(period: str) -> int | None:
-    match = _ANNUAL.fullmatch(period)
-    return int(match[1]) if match else None
-
-
-def _liquidity_date(period: str) -> date | None:
-    if (match := _ANNUAL.fullmatch(period)) and match[2] is None:
-        return date(int(match[1]), 12, 31)
-    try:
-        return date.fromisoformat(match[2] if match else period)
-    except ValueError:
-        return None
+def _period_end(period: str, *, actual_only: bool = False) -> date | None:
+    parsed = parse_period(period)
+    if parsed and parsed.end and (not actual_only or parsed.period_class < PeriodClass.FORECAST):
+        year, month, day = parsed.end
+        return date(year, month, min(day, monthrange(year, month)[1]))
+    return None
 
 
 def _unit(unit: str) -> tuple[str, str] | None:
@@ -203,11 +222,19 @@ def _unit(unit: str) -> tuple[str, str] | None:
     if _gap(cleaned) is not None:
         return None
     if (m := _MONEY_UNIT.fullmatch(cleaned)) is None:
-        return (cleaned.casefold(), "")
-    code = _CCY.get(m.group("code").upper(), m.group("code").upper())
-    s = m.group("scale").casefold()
+        key = cleaned.casefold()
+        return (_UNIT_ALIASES.get(key, key), "")
+    code = _CCY.get(m[1].upper(), m[1].upper())
+    s = m[2].casefold()
     scale = "millions" if s.startswith("m") else ("billions" if s.startswith("b") else "thousands")
     return (code, scale)
+
+
+def _arithmetic(values: Sequence[Decimal]) -> Context:
+    # Put all amounts on a common decimal scale before sizing the working precision.
+    high = max(value.adjusted() for value in values)
+    low = min(int(value.as_tuple().exponent) for value in values)
+    return Context(prec=max(28, 2 * (high - low + len(str(len(values)))) + 8))
 
 
 def _cov_24m(
@@ -215,36 +242,63 @@ def _cov_24m(
     as_of: date | None,
     ep: str | None,
     lp: str | None,
-    liq: tuple[Decimal | None, str | None],
+    liq: _Liquidity,
 ) -> tuple[Decimal | None, str, str | None]:
-    tot, lu = liq
+    tot, lu, end = liq
     if as_of is None:
         return None, "withheld", "as_of date not supplied"
-    if (ep is not None or lp is not None) and (
-        ep is None or lp is None or ep.strip().casefold() != lp.strip().casefold()
-    ):
+    if (ep is None) != (lp is None) or (ep or "").strip().casefold() != (
+        lp or ""
+    ).strip().casefold():
         return None, "withheld", "Entity and liquidity perimeters do not match"
     if tot is None or lu is None:
         return None, "withheld", "Liquidity (Cash and Undrawn committed facilities) not supplied"
+    if end != as_of:
+        return None, "withheld", "Liquidity date does not match as_of"
+    if (as_of.month, as_of.day) != (12, 31):
+        return None, "withheld", "Annual maturities cannot prove 24M coverage from this as_of date"
+    return _annual_coverage(bars, as_of.year, tot, lu)
+
+
+def _annual_coverage(
+    bars: Sequence[MaturityBar], year: int, total: Decimal, unit: str
+) -> tuple[Decimal | None, str, str | None]:
     if any(b.amount is not None and b.amount < 0 for b in bars):
         return None, "withheld", "Negative maturity amount"
-    due, norm_liq, gap = Decimal(0), _unit(lu), None
-    for yr in (as_of.year + 1, as_of.year + 2):
+    amounts, norm_liq = [], _unit(unit)
+    for yr in (year + 1, year + 2):
         yb = [b for b in bars if b.year == yr]
         if not yb:
-            gap = f"Missing maturity schedule for {yr}"
+            return None, "withheld", f"Missing maturity schedule for {yr}"
         for b in yb:
-            if b.amount is None or b.gap_reason is not None:
-                gap = f"Incomplete maturity for {yr}: {b.gap_reason}"
-                break
+            if b.amount is None:
+                return None, "withheld", f"Incomplete maturity for {yr}: {b.gap_reason}"
             if _unit(b.unit) != norm_liq:
-                gap = "Currency/unit mismatch between liquidity and maturities"
-                break
-            due += b.amount
-        if gap is not None:
-            return None, "withheld", gap
-    ratio = (tot / due).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if due else None
-    return ratio, "computed" if due else "No maturities due within 24M", None
+                return None, "withheld", "Currency/unit mismatch between liquidity and maturities"
+            amounts.append(b.amount)
+    with localcontext(_arithmetic([total, *amounts])):
+        due = sum(amounts, Decimal(0))
+        if not due:
+            return None, "No maturities due within 24M", None
+        return (total / due).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "computed", None
+
+
+def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
+    _, idx, rows = _tbl(sections, "Chart data: liquidity") or ([], {}, [])
+    dated = (
+        (end, row)
+        for row in rows
+        if (end := _period_end(_c(row, idx, "period"), actual_only=True))
+        and (as_of is None or end <= as_of)
+    )
+    end, row = max(dated, key=lambda pair: pair[0], default=(None, []))
+    cash = _dec(_c(row, idx, "cash"))
+    undrawn = _dec(_c(row, idx, "undrawn committed facilities"))
+    unit = _c(row, idx, "reporting unit", "unit")
+    total = (
+        None if cash is None or undrawn is None else _arithmetic([cash, undrawn]).add(cash, undrawn)
+    )
+    return total, unit if _unit(unit) is not None else None, end
 
 
 def extract_maturities_and_liquidity(
@@ -264,29 +318,18 @@ def extract_maturities_and_liquidity(
         stacked = bool(sup) and all(_gap(s) is None for s in sup)
         for (r, s, ac), a in zip(rd, amts, strict=True):
             per, u = _c(r, idx, "period"), _c(r, idx, "reporting unit", "unit")
-            gap = None if a is not None else (_gap(ac) or ac or "Unreadable")
-            bars.append(MaturityBar(per, _year(per), a, u, s if stacked else None, gap))
-    lv: Decimal | None = None
-    lu: str | None = None
-    if (lt := _tbl(sec, "Chart data: liquidity")) is not None and lt[2]:
-        _, lidx, lrows = lt
-        _, lr = max(
-            (
-                (end, r)
-                for r in lrows
-                if (end := _liquidity_date(_c(r, lidx, "period")))
-                and (as_of is None or end.year <= as_of.year)
-            ),
-            key=lambda pair: pair[0],
-            default=(date.min, []),
-        )
-        cv, uv = _dec(_c(lr, lidx, "cash")), _dec(_c(lr, lidx, "undrawn committed facilities"))
-        raw_unit = _c(lr, lidx, "reporting unit", "unit")
-        lu = raw_unit if _unit(raw_unit) is not None else None
-        lv = cv + uv if cv is not None and uv is not None else None
-    ratio, status, cgap = _cov_24m(bars, as_of, entity_perimeter, liquidity_perimeter, (lv, lu))
+            gap = None if a is not None else (_gap(ac) or ac)
+            year = int(match[1]) if (match := _ANNUAL.fullmatch(per)) else None
+            bars.append(MaturityBar(per, year, a, u, s if stacked and a is not None else None, gap))
+    bars.sort(key=lambda bar: _period_end(bar.period) or date.max)
+    liquidity = _liquidity(sec, as_of)
+    ratio, status, cgap = _cov_24m(bars, as_of, entity_perimeter, liquidity_perimeter, liquidity)
     note = None if stacked else "Seniority split not supplied"
-    return MaturityLiquidityProfile(tuple(bars), stacked, note, lv, lu, ratio, status, cgap)
+    return MaturityLiquidityProfile(tuple(bars), stacked, note, *liquidity[:2], ratio, status, cgap)
+
+
+def _covenant_gap(raw: str, field: str) -> str:
+    return raw if _COV_DISCLOSURE.match(raw) else field
 
 
 def _cov_row(row: Sequence[str], idx: Mapping[str, int], fin_lev: Decimal | None) -> CovenantTest:
@@ -294,31 +337,31 @@ def _cov_row(row: Sequence[str], idx: Mapping[str, int], fin_lev: Decimal | None
     d: Literal["max", "min"] | None = (
         "max" if dr in _DIR_MAX else ("min" if dr in _DIR_MIN else None)
     )
-    th, cr = _dec(_c(row, idx, "threshold"), suffix=True), _c(row, idx, "current")
-    cu = _dec(cr, suffix=True)
-    hd = _dec(_HEADROOM_UNIT.sub("", _c(row, idx, "headroom")), suffix=True)
     u, td_raw = _c(row, idx, "reporting unit", "unit"), _c(row, idx, "test date")
-    td = None if _gap(td_raw) is not None else td_raw
+    tr, cr, hr = (_c(row, idx, field) for field in ("threshold", "current", "headroom"))
+    th, cu, hd = (_dec(raw, _COV_DEC, u) for raw in (tr, cr, hr))
     wr = _c(row, idx, "waiver status", "waiver")
-    wv = None if _gap(wr) else wr
+    td, wv = (None if _gap(v) or _COV_DISCLOSURE.match(v) else v for v in (td_raw, wr))
     ar = _c(row, idx, "applies").casefold()
     ap = True if ar in _T_APP else (False if ar in _F_APP else None)
     missing = [
         m
         for val, m in (
             (d, "direction"),
-            (th, "threshold"),
-            (cu, _gap(cr) or "current"),
+            (th, _covenant_gap(tr, "threshold")),
+            (cu, _gap(cr) or _covenant_gap(cr, "current")),
             (None if _gap(u) else u, "unit"),
-            (td, "test_date"),
-            (wv, "waiver_status"),
+            (td, _covenant_gap(td_raw, "test_date")),
+            (wv, _covenant_gap(wr, "waiver_status")),
         )
-        if val is None or val == ""
+        if val is None
     ]
+    if hr and hd is None:
+        missing.append(_gap(hr) or f"Unreadable or unit-mismatched headroom: {hr}")
     if ap is not True:
         missing.append("does not apply" if ap is False else "applies")
-    lev = "leverage" in name.casefold() and fin_lev is not None
-    mk, lbl = (fin_lev, "not the tested ratio") if lev else (None, None)
+    mk = fin_lev if "leverage" in name.casefold() else None
+    lbl = "not the tested ratio" if mk is not None else None
     gap = "; ".join(missing) or None
     return CovenantTest(name, d, th, cu, hd, u, td, wv, ap, not missing, gap, mk, lbl)
 
@@ -329,10 +372,8 @@ def extract_covenants(
     sections: SectionsArg = None,
     financial_leverage: Decimal | None = None,
 ) -> CovenantProfile:
-    sec = _sec(markdown, sections)
-    if (t := _tbl(sec, "Chart data: covenant headroom")) is None:
-        return CovenantProfile(())
-    return CovenantProfile(tuple(_cov_row(r, t[1], financial_leverage) for r in t[2]))
+    _, idx, rows = _tbl(_sec(markdown, sections), "Chart data: covenant headroom") or ([], {}, [])
+    return CovenantProfile(tuple(_cov_row(r, idx, financial_leverage) for r in rows))
 
 
 def _match_fulc(scen: str, fulcra: Mapping[str, str]) -> str | None:
@@ -359,25 +400,30 @@ def extract_recovery(
             if (m := _FULCRUM_RE.fullmatch(_c(r, cov[1], "field")))
             and _gap(val := _c(r, cov[1], "value")) is None
         }
-    if (t6 := _tbl(sec, "T4E.6 Fulcrum class", prefix="T4E.6")) is not None:
+    if (t6 := _tbl(sec, "T4E.6", _FULCRUM_COLS, _FULCRUM_SCENARIO, code=True)) is not None:
         for r in t6[2]:
-            sc = _c(r, t6[1], "scenario/ev range", "scenario")
-            fl = _c(r, t6[1], "fulcrum class/range", "fulcrum class", "fulcrum")
+            sc = _c(r, t6[1], *_FULCRUM_SCENARIO)
+            fl = _c(r, t6[1], *_FULCRUM_COLS)
             if sc and _gap(fl) is None:
                 fulcra[sc.casefold()] = fl
     _, idx, rows = t
     is_chart = chart is not None
     grp_t: dict[str, list[RecoveryClass]] = {}
     for r in rows:
-        scen, cls_name = _c(r, idx, "scenario") or "Base", _c(r, idx, "class")
+        scen, cls_name = _c(r, idx, "scenario"), _c(r, idx, "class")
+        if _gap(scen):
+            continue
+        unit = _c(r, idx, "reporting unit", "unit")
         pr = _c(r, idx, "recovery %" if is_chart else "recovery")
-        pct = _dec(pr, suffix=True)
+        pct = _dec(pr, _LEAD_DEC) if is_chart else _dec(pr.removesuffix("%").rstrip())
         gap = None if pct is not None else (_gap(pr) or pr or "Unreadable %")
-        if pct is not None and not (Decimal(0) <= pct <= Decimal(100)):
+        if not is_chart and unit not in {"", "%"}:
+            pct, gap = None, f"Recovery unit is not %: {unit}"
+        elif pct is not None and not (0 <= pct <= 100):
             pct, gap = None, "Recovery % outside [0, 100]"
         clm = _dec(_c(r, idx, "claim")) if is_chart else None
         amt = _dec(_c(r, idx, "recovery")) if is_chart else None
-        unit, fulc = _c(r, idx, "reporting unit", "unit"), _match_fulc(scen, fulcra)
+        fulc = _match_fulc(scen, fulcra)
         is_f = fulc is not None and cls_name.casefold() == fulc.casefold()
         grp_t.setdefault(scen, []).append(
             RecoveryClass(cls_name, pct, clm, amt, unit, is_f, False, gap)
@@ -388,20 +434,27 @@ def extract_recovery(
 
 def _shock(raw: str) -> Decimal:
     match = _SHOCK_DEC.match(raw.replace("−", "-", 1))
-    return Decimal(match[1].replace(",", "")) if match else Decimal(0)
+    if match is None:
+        return Decimal(0)
+    amount = Decimal(match[1].replace(",", ""))
+    return amount * Decimal("0.01") if match[2] else amount
+
+
+def _scenario_key(value: str) -> str:
+    return _SCENARIO_SEP.sub(" — ", value.casefold(), count=1)
 
 
 def _pick_stress(scens: Sequence[str], indexed: Mapping[str, DownsideScenario]) -> tuple[str, str]:
     def is_control(column: str) -> bool:
-        key = column.casefold()
+        key = _scenario_key(column)
         info = indexed.get(key)
-        return key in {"s00", "base", "control"} or (
+        return _SCENARIO_SEP.split(key, maxsplit=1)[0] in {"s00", "base", "control"} or (
             info is not None
             and (info.scenario_id.casefold() == "s00" or "control" in info.name.casefold())
         )
 
     def severity(column: str) -> tuple[Decimal, Decimal, str]:
-        info = indexed.get(column.casefold())
+        info = indexed.get(_scenario_key(column))
         decline = _shock(info.ebitda_decline) if info else Decimal(0)
         increase = _shock(info.interest_increase) if info else Decimal(0)
         return decline + increase, decline, column.casefold()
@@ -415,7 +468,8 @@ def extract_downside_stress(
 ) -> DownsideProfile:
     sec = _sec(markdown, sections)
     scenarios: list[DownsideScenario] = []
-    if (t1 := _tbl(sec, "T2DS.1 Scenarios", prefix="T2DS.1")) is not None:
+    indexed: dict[str, DownsideScenario] = {}
+    if (t1 := _tbl(sec, "T2DS.1", code=True)) is not None:
         hdrs, idx, rows = t1
         eb = next((h for h in hdrs if "ebitda decline" in h.casefold()), "")
         inc = next(
@@ -423,23 +477,26 @@ def extract_downside_stress(
         )
         for r in rows:
             sid, sn = _c(r, idx, "scenario id", "scenario"), _c(r, idx, "name")
+            if _gap(sid):
+                continue
+            full = sid
             if "name" not in idx:
-                sid, *names = re.split(r"\s+[—–-]\s+", sid, maxsplit=1)
-                sn = next(iter(names), "")
-            if sid:
-                scenarios.append(DownsideScenario(sid, sn, _c(r, idx, eb), _c(r, idx, inc)))
-    indexed = {key.casefold(): s for s in scenarios for key in (s.scenario_id, s.name) if key}
-    if (t4 := _tbl(sec, "T2DS.4 Stressed flows and metrics", prefix="T2DS.4")) is None:
-        return DownsideProfile(tuple(scenarios), ())
-    keys = (set(indexed) if t1 is not None else {h.casefold() for h in t4[0]}) - _STRESS_META
-    sc = [h for h in t4[0] if h.casefold() in keys]
+                sid, _, sn = _SCENARIO_SEP.sub(" — ", full, count=1).partition(" — ")
+            scenario = DownsideScenario(sid, sn, _c(r, idx, eb), _c(r, idx, inc))
+            scenarios.append(scenario)
+            for key in (full, sid, sn):
+                indexed.setdefault(_scenario_key(key), scenario)
+    headers, idx, rows = _tbl(sec, "T2DS.4", code=True) or ([], {}, [])
+    keys = {_scenario_key(k) for k in idx if _STRESS_HEADER.fullmatch(k)}
+    allowed = indexed if t1 is not None else keys
+    sc = [headers[pos] for key, pos in idx.items() if key and _scenario_key(key) in allowed]
     dumbbells: list[DownsideDumbbell] = []
     if len(sc) >= 2:
         bc, dc = _pick_stress(sc, indexed)
-        for r in t4[2]:
-            br, dr = _c(r, t4[1], bc), _c(r, t4[1], dc)
-            bv, dv = _dec(br, suffix=True), _dec(dr, suffix=True)
+        for r in rows:
+            br, dr = _c(r, idx, bc), _c(r, idx, dc)
+            bv, dv = _dec(br, _LEAD_DEC), _dec(dr, _LEAD_DEC)
             gaps = "; ".join(_gap(raw) or raw for raw, v in ((br, bv), (dr, dv)) if v is None)
-            met = _c(r, t4[1], "metric") or (r[0] if r else "")
+            met = _c(r, idx, "metric") or r[0]
             dumbbells.append(DownsideDumbbell(met, bc, dc, bv, dv, gaps or None))
     return DownsideProfile(tuple(scenarios), tuple(dumbbells))
