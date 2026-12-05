@@ -30,12 +30,20 @@ def _principal_key(principal: Principal) -> str:
     return f"{mode}:{account.id}:{account.profile_type}" if account is not None else f"{mode}:anon"
 
 
+def _detach(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {k: _detach(v) for k, v in value.items()}
+    if type(value) in (list, tuple):
+        return tuple(_detach(v) for v in value)
+    return value
+
+
 def _resident(owner: str, record: Row) -> Trace:
     scope, ref = record.get("scope"), record.get("recommendationReference")
     if record.keys().isdisjoint(("scope", "recommendationReference")) and not record.get("private"):
-        return owner, {"kind": "all"}, {"kind": "none"}, record
+        return owner, {"kind": "all"}, {"kind": "none"}, _detach(record)
     if isinstance(scope, Mapping) and isinstance(ref, Mapping):
-        return owner, dict(scope), dict(ref), record
+        return owner, _detach(scope), _detach(ref), _detach(record)
     raise AuthzDenied(403, "Trace authorization context required.")
 
 
@@ -87,9 +95,8 @@ class CoverageService:
 
         def build() -> Row:
             payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
-            resident.update(
-                (tid, _resident(owner, record)) for tid, record in payload.pop("traces", {}).items()
-            )
+            traces = payload.pop("traces", None) or {}
+            resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
             return payload
 
         try:
@@ -150,8 +157,9 @@ class CoverageService:
         generation = entry.revision, entry.created_at
         owner = entry.payload["_coveragePrincipal"]
         trace_id = sha256(repr((generation, owner, auth, record)).encode()).hexdigest()
+        bound = (owner, _detach(context[0]), _detach(context[1]), _detach(record))
         with self._lock:
-            self._traces.get(generation, {}).setdefault(trace_id, (owner, *context, record))
+            self._traces.get(generation, {}).setdefault(trace_id, bound)
         return trace_id
 
     def meta(self, principal: Principal, *, requested_revision: str | None = None) -> Envelope:
@@ -265,13 +273,13 @@ class CoverageService:
         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
             raise ValueError("invalid benchmarkId or periodKey")
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        rows = {row["key"]: row for row in self._rows(principal, entry, scope)}
+        projected = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+        rows = {row["key"]: row for row in projected}
         benchmark = rows.get(benchmark_id)
         columns = []
         for row in (rows[key] for key in ids if key in rows):
             deltas = project.delta(row, benchmark, period) if benchmark is not None else {}
-            column = project.recommended(row, ref, instruments)
-            columns.append(dict(column, isBenchmark=row is benchmark, deltaVsBenchmark=deltas))
+            columns.append(dict(row, isBenchmark=row is benchmark, deltaVsBenchmark=deltas))
         data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
         return self._envelope(entry, data)
 
