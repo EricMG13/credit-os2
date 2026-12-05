@@ -53,9 +53,9 @@
   ".impeccable/surfaces/web-src-pages-connected-startrun-tsx.md": "23257c17ab6ac10d5792d44992c19e5fcc78afc6",
   ".importlinter": "6153d3c55727a28075e2c3924e2646b8bb571f7d",
   ".python-version": "4de75f8d77a3e872d8883636a5d65deefb47fbe6",
-  "AGENTS.md": "97bf19cbfd7f197aa18c712841f7ac6d1fd4dbf7",
+  "AGENTS.md": "adfad489b4a659108d65d327a8d5a9d0e051173b",
   "CLAUDE.md": "f1ebba06f5df9a2abc53227ac9c26a6acbc91a8b",
-  "DESIGN.md": "b19d99754826653768f4cc14277bb67efdb45d96",
+  "DESIGN.md": "a3f79a0cd5b906b62396cf034790fe42303cca15",
   "GEMINI.md": "9147da311ebf6f55e08c065a673c36c069628a81",
   "METHODOLOGY-REVIEW.md": "d33bde8219c5e2b2c4a2e5ed2f77da65638ecdef",
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
@@ -2247,6 +2247,7 @@
   "docs/rulings/2026-12-03-credit-snapshot-redesign.md": "c73f2ecf82a09c71d7c3e0763ab605c7ae38712f",
   "docs/rulings/2026-12-04-market-route-other-methods.md": "1c3177867cf3dda98991380945edf26e7dad2599",
   "docs/rulings/2026-12-04-quality-loop-decisions.md": "c1b880fc9476fd6d13934b8eaa4aea8837974ba1",
+  "docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md": "7469318357cc10eddcce341f0f481250ad7e04d6",
   "docs/signal/issuer-match-check.md": "511352478e11f3d62f2fac202a625378133cbc8f",
   "docs/signal/sources.json": "48a8dcc9338eeb96a502835f6ecffe57ebec25aa",
   "docs/superpowers/design-grill/01-ruling-design-grill.md": "89da26fe612436a7d87771a19be439f22c9a42f9",
@@ -2305,6 +2306,9 @@
   "docs/superpowers/specs/2026-11-30-public-filings-at-run-start.md": "5d2ee75c51419b4faefd7462570000c89c018633",
   "docs/superpowers/specs/2026-11-30-redo-redesign.md": "4012a8755843397e7701a285a0ea2e4af1510029",
   "docs/superpowers/specs/2026-12-02-free-market-sources.md": "52c2e99351cf69d736f6f9124b728799de95fb21",
+  "docs/superpowers/specs/2026-12-05-coverage-audit.md": "447c8959d1ac81bdfcf5b9c9aa0b83bdf3557d48",
+  "docs/superpowers/specs/2026-12-05-coverage-companions.md": "3da1666411a435f0aee2be45f9bebb41b3d4a55e",
+  "docs/superpowers/specs/2026-12-05-coverage-workbench.md": "db2e02289dc12952bb202f2eac9fc376b50406d6",
   "docs/sweeps/2026-11-13-optimisation-review/REPORT.md": "5143e4f7d03449b4894f17f2893bae812ce6772e",
   "docs/sweeps/2026-11-13-optimisation-review/analysis-depth-proposal.md": "74d258f16e9d895aeb1eadbdad0ce7ab4a23681b",
   "docs/sweeps/2026-11-13-optimisation-review/appendix-inventory.md": "ec7c31b41dc227356692337afc543de2f2fe1185",
@@ -5880,7 +5884,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "d73da04f664d476a6bdf0de0c6fa4a6a359e8a57",
- "head_date": "2026-12-05T14:36:31Z",
- "last_pack": 157
+ "head": "125cbed9571456a180307342ab58da0850770bf9",
+ "head_date": "2026-12-05T14:40:43Z",
+ "last_pack": 158
 }
