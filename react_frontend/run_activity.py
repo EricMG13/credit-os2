@@ -20,7 +20,7 @@ from deploy_workflow.library_index import Refused, chain_execution, read_inside
 from deploy_workflow.model.budget import BudgetError, exact_sum, read_reservation_snapshot
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.owners.cpos_launch import METHODS
-from deploy_workflow.run_events import EVENTS, progress, read_events
+from deploy_workflow.run_events import EVENTS, CheckerReason, progress, read_events
 from deploy_workflow.run_start import submissions
 
 from .run_metadata import execution, library_admission, module_outputs
@@ -207,6 +207,15 @@ _STOPS = {  # the kinds ``run_events.stop_reason`` writes (budget ends as "cappe
         "service puts it in place."
     ),
 }
+# A checker stop whose refusing check the engine listed (``run_events.CheckerReason``).
+_CHECKER_REASONS: Mapping[str, str] = {
+    CheckerReason.NO_AGREEMENT_CHOSEN: (
+        "The run stopped at the checks: no agreement was chosen under Legal documents, and the "
+        "legal and covenant review did not stop there, as it must without one. Add the executed "
+        "agreement to the documents and choose it under Legal documents, or leave out the legal "
+        f"and covenant review. {_TRY_AGAIN}"
+    ),
+}
 # The scheduler's other failure reasons (``runs.outcome``, ``Scheduler``), each with the
 # reader's sentence. The stored text, with its exit code, log path, file and module codes, stays
 # in the run record.
@@ -262,6 +271,35 @@ def _shown(layout: Layout, reason: str) -> str:
     """A reason in the reader's words, and without absolute paths, from the service's own root
     folder."""
     return _plain_reason(str(layout.root.resolve()), os.sep, _in_readers_words(reason))
+
+
+def _checker_sentence(directory: Path) -> str | None:
+    """The sentence for the listed reason the run's log recorded with its checker stop; None for
+    no log, no code, an unknown code or a later stop without one."""
+    log_file = directory / EVENTS
+    if directory.resolve() != directory or log_file.is_symlink():
+        return None
+    try:
+        state = progress(e for e in read_events(log_file) if isinstance(e, dict))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as error:
+        # Documented fail-open (display only): the generic checker sentence is sent instead, which
+        # claims no cause.
+        _LOG.warning("run %s: stop reason not read from its log: %s", directory.name, error)
+        return None
+    if state.stop != "checker" or state.checker_reason is None:
+        return None
+    return _CHECKER_REASONS.get(state.checker_reason)
+
+
+def _run_reason(layout: Layout, run_id: str, reason: str) -> str:
+    """A run's reason as sent: a checker stop's listed cause where its log recorded one."""
+    if _stopped_by(reason) == "checker" and (
+        sentence := _checker_sentence(layout.runs.resolve() / run_id)
+    ):
+        return sentence
+    return _shown(layout, reason)
 
 
 _TEXT_FIELDS = (
@@ -389,7 +427,7 @@ def listing(layout: Layout) -> http_base.Reply:
                     "issuer_name": item.issuer_name,
                     "pathway": item.pathway,
                     "status": item.status,
-                    "reason": _shown(layout, item.reason),
+                    "reason": _run_reason(layout, item.id, item.reason),
                     "ended_at": item.ended_at,
                     "submitted_by": item.submitted_by,
                     **_resume_fields_for_ended(layout, item, active, finished_resumes=finished),
@@ -447,7 +485,7 @@ def reply(layout: Layout, run_id: str) -> http_base.Reply:
             "as_of": record.as_of,
             "pathway": record.pathway,
             "status": record.status,
-            "reason": _shown(layout, record.reason),
+            "reason": _run_reason(layout, record.id, record.reason),
             "stopped_by": _stopped_by(record.reason),
             "claimed_at": record.claimed_at,
             "started_at": record.started_at,
