@@ -19,14 +19,19 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_workbook as writer
 
 # Balance sheet Cash & Equivalents row of the invented case: FY2025 is the latest period.
-CASH_ROW = "| Cash & Equivalents | 174.3 | 150.0 | GBP millions | Reported | NBG_annual_2025.pdf, page 38 |"
+CASH_ROW = (
+    "| Cash & Equivalents | 174.3 | 150.0 | GBP millions"
+    " | Reported | NBG_annual_2025.pdf, page 38 |"
+)
 CASH_HDR = "| Line item | FY2025 | FY2024 | Unit | Basis | Source |\n|---|---|---|---|---|---|"
 
 
 def _split_cash(fy25_unit: str, fy24_unit: str) -> str:
     return (
-        f"| Cash & Equivalents | 174.3 |  | {fy25_unit} | Reported | NBG_annual_2025.pdf, page 38 |\n"
-        f"| Cash & Equivalents |  | 150.0 | {fy24_unit} | Reported | NBG_annual_2025.pdf, page 38 |"
+        f"| Cash & Equivalents | 174.3 |  | {fy25_unit}"
+        " | Reported | NBG_annual_2025.pdf, page 38 |\n"
+        f"| Cash & Equivalents |  | 150.0 | {fy24_unit}"
+        " | Reported | NBG_annual_2025.pdf, page 38 |"
     )
 
 
@@ -82,14 +87,14 @@ def test_a_row_that_writes_no_money_unit_leaves_the_heading_as_it_is(tmp_path, w
 
 
 def test_a_table_with_no_unit_column_leaves_the_heading_as_it_is(tmp_path):
-    before_t46, sep, t46_and_after = (
+    _, sep, t46_and_after = (
         cs.CASES["full"]
         .handoffs["CP-1"]
         .read_text(encoding="utf-8")
         .partition("### T4.6 Balance sheet")
     )
     assert sep
-    t46, sep2, after = t46_and_after.partition("\n### ")
+    t46, sep2, _ = t46_and_after.partition("\n### ")
     t46_no_unit = t46.replace(
         CASH_HDR, "| Line item | FY2025 | FY2024 | Basis | Source |\n|---|---|---|---|---|"
     ).replace(" GBP millions |", "")
