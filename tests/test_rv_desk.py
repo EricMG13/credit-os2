@@ -831,7 +831,7 @@ def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
     desk.configure(_options(book))
     with sqlite3.connect(_store(root)) as db:
         db.executemany(
-            "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [_tab_values(place, tab) for place, tab in enumerate(big.tabs)],
         )
         db.execute(
@@ -860,8 +860,8 @@ def test_status_and_snapshot_return_quickly_over_a_large_stored_book(
         asker.start()
         asker.join(2)
         assert not asker.is_alive()
-        assert result["status"]["row_count"] == 3_200 + 91
-        assert len(result["snapshot"].book.rows()) == 3_200 + 91
+        assert result["status"]["row_count"] == 3_200 + 187
+        assert len(result["snapshot"].book.rows()) == 3_200 + 187
     finally:
         release.set()
         thread.join(5)

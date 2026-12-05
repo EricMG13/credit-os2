@@ -12,10 +12,13 @@ import lzma
 import re
 import sys
 from bisect import bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
+from hashlib import sha256
+from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from zipfile import BadZipFile
@@ -26,6 +29,31 @@ from deploy_workflow import market_file, sector_rv_refresh
 from deploy_workflow.market_file import MarketFileError
 
 logger = logging.getLogger(__name__)
+
+BLOOMBERG_HEADERS: tuple[str, ...] = sector_rv_refresh.BLOOMBERG_HEADERS
+SCHEMA_LEGACY_V1 = "legacy_multitab_v1"
+SCHEMA_TWO_TAB_V2 = "two_tab_v2"
+SCHEMA_VERSIONS = (SCHEMA_LEGACY_V1, SCHEMA_TWO_TAB_V2)
+TAB_KIND_LEGACY_ISSUER = "legacy_issuer"
+TAB_KIND_LEGACY_PEER = "legacy_peer"
+TAB_KIND_UNIVERSE = "universe"
+TAB_KIND_INDEX = "index"
+TAB_KIND_OTHER = "other"
+_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_UNIVERSE)
+TAB_KINDS = (*_ROW_KINDS, TAB_KIND_INDEX, TAB_KIND_OTHER)
+DATE_SOURCE_HEADER = "header"
+DATE_SOURCE_READ_TIME = "read_time"
+DATE_SOURCES = (DATE_SOURCE_HEADER, DATE_SOURCE_READ_TIME)
+IDENTITY_FIGI = "figi"
+IDENTITY_BLOOMBERG_ID = "bloomberg_id"
+IDENTITY_ID_CONFLICT = "id_conflict"
+IDENTITY_UNRESOLVED_EPHEMERAL = "unresolved_ephemeral"
+_CONFLICT_NOTICE = "Conflicting "
+PEER_REQUIRED_HEADERS = ("Group", "Company", "Bloomberg", "Ranking", "Rating", "Maturity")
+UNIVERSE_REQUIRED_HEADERS = ("Company", "Borrower Name", "Ranking", "Rating", "Maturity")
+PRICING_HEADERS = ("Bid", "Ask", "Mid YTM", "Mid 3Y DM", "YTW", "OAS", "Z-Spread")
+INDEX_METRIC_HEADERS = ("Avg Price", "YTM", "3Y DM", "OAS", "Z-Spread")
+INDEX_EXTRA_COLUMNS = ("Currency", "OAS", "Z-Spread")
 
 ISSUER_HEADERS: tuple[str, ...] = (
     "Company",
@@ -101,23 +129,24 @@ _ALIASES: Mapping[str, str] = {
     "Size ($Mn)": "Size",
     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
 }
+_TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS)
+_DESK_COLUMNS = ("Group", "Industry", "Sector", "Desk Group", "Asset Class")
+_OTHER_COLUMNS = ("Coupon", "Next Call Date", "YTW")
+_ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *INDEX_EXTRA_COLUMNS, *_OTHER_COLUMNS)
 _CANONICAL: Mapping[str, str] = {
     **{
         workbook.folded(name): name
-        for name in (*ISSUER_HEADERS, *BICS_HEADERS, *SECTOR_AVERAGE_COLUMNS, *INDEX_COLUMNS)
+        for name in (*_ROW_COLUMNS, *SECTOR_AVERAGE_COLUMNS, *INDEX_COLUMNS)
     },
     **{workbook.folded(form): name for form, name in _ALIASES.items()},
 }
-_TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS)
 _MIN_TABLE_HEADERS = 6
 _NUMERIC = frozenset(
     {
         "Size",
         "Margin",
-        "Bid",
-        "Ask",
-        "Mid YTM",
-        "Mid 3Y DM",
+        "Coupon",
+        *PRICING_HEADERS,
         "# Issuers",
         "Market Value ($Bn)",
         "Avg Price",
@@ -187,6 +216,13 @@ class RvRow:
 
 
 @dataclass(frozen=True)
+class TrancheIdentity:
+    key: str | None
+    kind: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
 class Block:
     """A sector-average or an index-statistics block."""
 
@@ -209,12 +245,17 @@ class TabRead:
     sector_averages: tuple[Block, ...]
     index_statistics: tuple[Block, ...]
     notes: tuple[str, ...] = ()
+    tab_kind: str = TAB_KIND_LEGACY_ISSUER
 
 
 @dataclass(frozen=True)
 class RvBookRead:
     read_at: datetime
     tabs: tuple[TabRead, ...]  # workbook order
+    schema_version: str = SCHEMA_LEGACY_V1
+    workbook_as_of_date: date | None = None
+    date_source: str = DATE_SOURCE_READ_TIME
+    notices: tuple[str, ...] = ()
 
     def tab(self, name: str) -> TabRead:
         """The tab with this exact title; KeyError when there is none."""
@@ -239,12 +280,11 @@ class RvBookRead:
 
 @dataclass(frozen=True)
 class _Header:
-    kind: str  # "issuer" | "sector" | "index"
+    kind: str
     number: int
     start: int
     stop: int
     columns: tuple[tuple[int, str, str], ...]  # position, canonical name, as written
-    texts: frozenset[str]  # folded text of every cell in the span
     limit: int = _NO_LIMIT  # the row of the next header over these columns
 
 
@@ -257,6 +297,61 @@ def is_error(text: str) -> bool:
     cell that is not a value, here and in the rating reader."""
     spaced = " ".join(text.split())
     return spaced.upper() in _ERROR_CODES or _NOT_AVAILABLE.fullmatch(spaced) is not None
+
+
+def _row_text(row: RvRow, name: str) -> str:
+    cell = row.values.get(name, RvValue(None))
+    if cell.token is None and isinstance(cell.value, str) and not is_error(cell.value):
+        return cell.value.strip()
+    return ""
+
+
+def _signature(row: RvRow) -> tuple[str, str, str]:
+    entity = _row_text(row, "Borrower Name") or _row_text(row, "Company")
+    maturity = row.values.get("Maturity", RvValue(None)).value
+    day = maturity.isoformat() if isinstance(maturity, date) else _row_text(row, "Maturity")
+    return workbook.folded(entity), workbook.folded(_row_text(row, "Ranking")), workbook.folded(day)
+
+
+def assign_tranche_identities(rows: Sequence[RvRow]) -> tuple[TrancheIdentity, ...]:
+    """Assign in input order, checking both identifier columns across the entire book."""
+    signatures: dict[tuple[str, str], set[tuple[str, str, str]]] = defaultdict(set)
+    occurrences: Counter[tuple[str, ...]] = Counter()
+    candidates = []
+    for row in rows:
+        entity, ranking, day = signature = _signature(row)
+        fields = (entity, workbook.folded(_row_text(row, "Loan Type")), ranking, day)
+        occurrence = occurrences[fields]
+        occurrences[fields] += 1
+        ids = [
+            (kind, value.upper())
+            for column, kind in (("FIGI", IDENTITY_FIGI), ("Bloomberg", IDENTITY_BLOOMBERG_ID))
+            if (value := _row_text(row, column))
+        ]
+        for kind, value in ids:
+            signatures[kind, value].add(signature)
+        if ids:
+            candidates.append(ids[0])
+        else:
+            digest = sha256("\x1f".join((*fields, str(occurrence))).encode()).hexdigest()[:16]
+            candidates.append((IDENTITY_UNRESOLVED_EPHEMERAL, f"ephemeral:{digest}"))
+    return tuple(
+        TrancheIdentity(None, IDENTITY_ID_CONFLICT, f"{_CONFLICT_NOTICE}{kind}: {key}")
+        if len(signatures.get((kind, key), ())) > 1
+        else TrancheIdentity(key, kind)
+        for kind, key in candidates
+    )
+
+
+def tranche_identity(row: RvRow, book_rows: Sequence[RvRow] | None = None) -> TrancheIdentity:
+    """Pass book_rows to check conflicts. For an O(N) book pass, use assign_tranche_identities."""
+    rows = book_rows or ()
+    index = next((i for i, candidate in enumerate(rows) if candidate is row), None)
+    if index is None:
+        index = rows.index(row) if row in rows else len(rows)
+        if index == len(rows):
+            rows = (*rows, row)
+    return assign_tranche_identities(rows)[index]
 
 
 def _bounded(text: str) -> bool:
@@ -308,7 +403,7 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
         return _number(cell)
-    if name == "Maturity":
+    if name in {"Maturity", "Next Call Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)
@@ -334,30 +429,36 @@ def _fold(text: str) -> str:
     return workbook.folded(text) if len(text) <= _MAX_HEADER_TEXT else ""
 
 
-def _classify(number: int, cells: Sequence[workbook.Cell], start: int, stop: int) -> _Header | None:
+def _classify(
+    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, universe: bool = False
+) -> _Header | None:
     columns = tuple(
         (position, _CANONICAL[key], cells[position].text)
         for position in range(start, stop)
         if (key := _fold(cells[position].text)) in _CANONICAL
     )
     names = {name for _, name, _ in columns}
+    row_table = len(names.intersection(_ROW_COLUMNS)) >= _MIN_TABLE_HEADERS
     if {"Rating", "# Issuers"} <= names:
         kind = "sector"
-    elif {"Index", "Index ID"} <= names:
-        kind = "index"
-    elif len(names & set(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
-        kind = "issuer"
+    elif "Index" in names and ("Index ID" in names or names.intersection(INDEX_METRIC_HEADERS)):
+        kind = TAB_KIND_INDEX
+    elif universe and (row_table or set(UNIVERSE_REQUIRED_HEADERS) <= names):
+        kind = TAB_KIND_UNIVERSE
+    elif not universe and row_table and "Group" in names and "Borrower Name" not in names:
+        kind = TAB_KIND_LEGACY_PEER
+    elif not universe and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
+        kind = TAB_KIND_LEGACY_ISSUER
     else:
         return None
-    texts = frozenset(_fold(cells[i].text) for i in range(start, stop))
-    return _Header(kind, number, start, stop, columns, texts)
+    return _Header(kind, number, start, stop, columns)
 
 
-def _headers(rows: workbook.Rows) -> list[_Header]:
+def _headers(rows: workbook.Rows, *, universe: bool) -> list[_Header]:
     found: list[_Header] = []
     for number, cells in rows:
         for start, stop in _spans(cells):
-            header = _classify(number, cells, start, stop)
+            header = _classify(number, cells, start, stop, universe=universe)
             if header is not None:
                 found.append(header)
     return found
@@ -435,8 +536,9 @@ def _block(
     rows: workbook.Rows,
     header: _Header,
     names: Sequence[str],
+    extras: Sequence[str] = (),
 ) -> Block:
-    columns = _first_columns(header, names)
+    columns = _first_columns(header, (*names, *extras))
     body = tuple(
         MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns})
         for _, cells in _body(rows, header)
@@ -453,18 +555,29 @@ def _block(
 
 
 def _header_problem(header: _Header) -> str | None:
-    names = [name for _, name, _ in header.columns if name in _TABLE_NAMES]
-    repeated = [name for name in _TABLE_NAMES if names.count(name) > 1]
+    legacy_issuer = header.kind == TAB_KIND_LEGACY_ISSUER
+    names = Counter(
+        name for _, name, _ in header.columns if not legacy_issuer or name in _TABLE_NAMES
+    )
+    repeated = [key for key in (_TABLE_NAMES if legacy_issuer else names) if names[key] > 1]
     if repeated:
         return f"{HEADER_CHANGED}repeated {', '.join(repeated)}"
-    missing = [name for name in ISSUER_HEADERS if name not in names]
+    required = {
+        TAB_KIND_LEGACY_ISSUER: ISSUER_HEADERS,
+        TAB_KIND_LEGACY_PEER: PEER_REQUIRED_HEADERS,
+        TAB_KIND_UNIVERSE: UNIVERSE_REQUIRED_HEADERS,
+    }[header.kind]
+    missing = [name for name in required if name not in names]
     if missing:
         return f"{HEADER_CHANGED}missing {', '.join(missing)}"
+    if not legacy_issuer and not names.keys() & set(PRICING_HEADERS):
+        return f"{HEADER_CHANGED}missing pricing column"
     return None
 
 
 def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
-    columns = _first_columns(header, _TABLE_NAMES)
+    names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
+    columns = _first_columns(header, names)
     return tuple(
         RvRow(
             title,
@@ -475,34 +588,37 @@ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRo
     )
 
 
-def _tab(title: str, rows: workbook.Rows, read_at: datetime) -> TabRead:
-    headers = _limited(_headers(rows))
+def _tab(
+    title: str, rows: workbook.Rows, read_at: datetime, headers: list[_Header] | None = None
+) -> TabRead:
+    headers = _limited(_headers(rows, universe=False)) if headers is None else headers
     averages = tuple(
         _block(title, rows, h, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
     )
-    indexes = tuple(_block(title, rows, h, INDEX_COLUMNS) for h in headers if h.kind == "index")
-    issuers = [h for h in headers if h.kind == "issuer"]
+    indexes = tuple(
+        _block(title, rows, h, INDEX_COLUMNS, INDEX_EXTRA_COLUMNS)
+        for h in headers
+        if h.kind == TAB_KIND_INDEX
+    )
+    issuers = [h for h in headers if h.kind in _ROW_KINDS]
     notes = tuple(f"second issuer table at line {h.number} not read" for h in issuers[1:])
     result = NO_ISSUER_TABLE
     found: tuple[RvRow, ...] = ()
     shown: dict[str, str] = {}
+    kind = TAB_KIND_INDEX if indexes else TAB_KIND_OTHER
     if issuers:
         first = issuers[0]
-        names = {name for _, name, _ in first.columns}
-        problem = _header_problem(first)
-        if "group" in first.texts and "Borrower Name" not in names:
-            result = PEER_LAYOUT
-        elif problem is not None:
-            result = problem
-        else:
-            result = READ
+        kind = first.kind
+        result = _header_problem(first) or READ
+        if result == READ:
+            names = _TABLE_NAMES if kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
             found = _issuer_rows(title, rows, first)
             if (unread := _unread_note(rows, first)) is not None:
                 notes = (unread, *notes)
-            shown = {name: written for _, name, written in _first_columns(first, _TABLE_NAMES)}
+            shown = {name: written for _, name, written in _first_columns(first, names)}
     stamp = read_at if result == READ else None
     return TabRead(
-        title, result, found, MappingProxyType(shown), False, stamp, averages, indexes, notes
+        title, result, found, MappingProxyType(shown), False, stamp, averages, indexes, notes, kind
     )
 
 
@@ -515,10 +631,90 @@ def _workbook_rows(raw: bytes) -> list[tuple[str, workbook.Rows]]:
         raise MarketFileError("RV book could not be parsed.") from None
 
 
+def _banner_date(rows: workbook.Rows, header: int) -> date | None:
+    for number, cells in rows:
+        if number >= header:
+            break
+        for label, cell in pairwise(cell for cell in cells if cell.text.strip()):
+            if (
+                _fold(label.text) in {"date", "as of date", "as-of date"}
+                and (day := _banner_cell_date(cell)) is not None
+            ):
+                return day
+    return None
+
+
+def _banner_cell_date(cell: workbook.Cell) -> date | None:
+    if cell.date_format and _bounded(cell.text):
+        return workbook.read_date(cell)
+    text = cell.text.strip()
+    if len(text) != 10:
+        return None
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        return None
+    return day if day.isoformat() == text else None
+
+
+def _with_conflict_notices(book: RvBookRead) -> RvBookRead:
+    notices = (note for note in book.notices if not note.startswith(_CONFLICT_NOTICE))
+    conflicts = dict.fromkeys(i.reason for i in assign_tranche_identities(book.rows()) if i.reason)
+    return replace(book, notices=(*notices, *conflicts))
+
+
+def _v2_headers(headers: list[_Header], *, explicit_index: bool) -> list[_Header]:
+    indexes = [header for header in headers if header.kind == TAB_KIND_INDEX]
+    if explicit_index and not indexes:
+        raise MarketFileError("RV book Index Statistics: no valid index table.")
+    for header in indexes:
+        counts = Counter(
+            n for _, n, _ in header.columns if n in (*INDEX_COLUMNS, *INDEX_EXTRA_COLUMNS)
+        )
+        if repeated := [name for name, count in counts.items() if count > 1]:
+            problem = f"{HEADER_CHANGED}repeated {', '.join(repeated)}"
+            raise MarketFileError(f"RV book Index Statistics: {problem}.")
+    return indexes if explicit_index else headers
+
+
 def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
-    """Read every tab of the workbook bytes; one tab failing does not fail the file."""
-    tabs = tuple(_tab(title, rows, read_at) for title, rows in _workbook_rows(raw))
-    return RvBookRead(read_at, tabs)
+    """Read saved values and refuse invalid v2 headers before publishing any tabs."""
+    sheets = _workbook_rows(raw)
+    universe = [title for title, _ in sheets if title.strip().casefold() == "universe"]
+    if len(universe) > 1:
+        raise MarketFileError("RV book has more than one Universe tab.")
+    index_tabs = [
+        title for title, _ in sheets if universe and title.strip().casefold() == "index statistics"
+    ]
+    if len(index_tabs) > 1:
+        raise MarketFileError("RV book has more than one Index Statistics tab.")
+    tabs = []
+    day = None
+    notices: list[str] = []
+    for title, rows in sheets:
+        headers = _limited(_headers(rows, universe=title in universe))
+        if universe:
+            headers = _v2_headers(headers, explicit_index=title in index_tabs)
+        tab = _tab(title, rows, read_at, headers)
+        if title in universe:
+            if tab.tab_kind != TAB_KIND_UNIVERSE or tab.result != READ:
+                raise MarketFileError(f"RV book Universe: {tab.result}.")
+            day = _banner_date(rows, next(h.number for h in headers if h.kind == TAB_KIND_UNIVERSE))
+        elif universe and (
+            tab.tab_kind != TAB_KIND_INDEX or (index_tabs and title not in index_tabs)
+        ):
+            notices.append(f"Ignored tab during Universe cutover: {title}")
+            continue
+        tabs.append(tab)
+    book = RvBookRead(
+        read_at,
+        tuple(tabs),
+        SCHEMA_TWO_TAB_V2 if universe else SCHEMA_LEGACY_V1,
+        day,
+        DATE_SOURCE_HEADER if day else DATE_SOURCE_READ_TIME,
+        tuple(notices),
+    )
+    return _with_conflict_notices(book)
 
 
 def read_rv_book(path: str | Path, *, read_at: datetime) -> RvBookRead:
@@ -541,13 +737,18 @@ def _kept(current: TabRead, earlier: TabRead) -> TabRead:
         headers=earlier.headers,
         kept=True,
         rows_read_at=earlier.rows_read_at,
+        tab_kind=earlier.tab_kind,
     )
 
 
 def merge_last_good(previous: RvBookRead | None, current: RvBookRead) -> RvBookRead:
     """Keep a tab's earlier rows when this read could not read them (documented fail-open: each
     kept tab logs one warning with its title and reason, never the path)."""
-    if previous is None:
+    if (
+        previous is None
+        or previous.schema_version != current.schema_version
+        or current.schema_version == SCHEMA_TWO_TAB_V2
+    ):
         return current
     earlier = {found.tab: found for found in previous.tabs if found.rows}
     tabs: list[TabRead] = []
@@ -559,4 +760,4 @@ def merge_last_good(previous: RvBookRead | None, current: RvBookRead) -> RvBookR
         if name not in present:
             gone = TabRead(name, TAB_NOT_FOUND, (), {}, False, None, (), ())
             tabs.append(_kept(gone, old))
-    return RvBookRead(current.read_at, tuple(tabs))
+    return _with_conflict_notices(replace(current, tabs=tuple(tabs)))

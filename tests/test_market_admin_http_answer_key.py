@@ -142,12 +142,15 @@ def test_configure_with_a_built_workbook_is_200_with_the_new_status_and_the_book
         assert reply["options"]["enabled"] is True
         read = _until(admin, lambda found: found["last_read"] is not None)
         assert read["last_error"] is None
-        assert read["row_count"] == 171  # K5 item 1: the four issuer sheets, 80 + 40 + 35 + 16
+        assert read["row_count"] == 267  # O-13 amended (2026-12-05): 171 issuer + 96 peer rows
         by_tab = {tab["tab"]: tab["rows"] for tab in read["tabs"]}
         assert by_tab["software"] == 80
         assert by_tab["telecoms"] == 40
         assert by_tab["it-services"] == 35
         assert by_tab["entertainment"] == 16
+        assert by_tab["chemicals"] == 24
+        assert by_tab["healthcare"] == 45
+        assert by_tab["power"] == 27
 
 
 @pytest.mark.parametrize("name", ["flat.csv", "FLAT.CSV"])

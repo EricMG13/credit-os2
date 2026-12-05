@@ -34,7 +34,7 @@ def test_failed_read_keeps_the_last_good_table_and_marks_it_stale(tmp_path: Path
     assert first.read_at == "2026-12-01T10:00:00+00:00"
     assert not first.stale
     assert first.book is not None
-    assert desk.admin_status()["row_count"] == 171  # K5 item 1: 80 + 40 + 35 + 16
+    assert desk.admin_status()["row_count"] == 267  # 171 issuer rows and 96 peer rows
     assert desk.admin_status([owner])["unmatched"] == [
         {"issuer": "known", "name": "Library name", "reason": "no RV book row"}
     ]
@@ -58,14 +58,14 @@ def test_failed_read_keeps_the_last_good_table_and_marks_it_stale(tmp_path: Path
     now += timedelta(minutes=60)
     desk.refresh_due()
     recovery = desk.admin_status()
-    assert recovery["row_count"] == 171
+    assert recovery["row_count"] == 267
     assert recovery["last_error"] is None
     assert recovery["last_read"] == "2026-12-01T12:00:00+00:00"
     assert not recovery["stale"]
 
 
 def test_path_change_is_due_after_restart_and_off_prevents_reads(tmp_path: Path) -> None:
-    # G-21: built workbooks; the new one has the same four issuer sheets, so 171 rows are read.
+    # Both workbooks have the same issuer and peer sheets, so 267 rows are read.
     now = datetime(2026, 12, 1, 10, tzinfo=UTC)
     desk = Desk(tmp_path, lambda: now)
     old = _book(tmp_path / "old", "old.xlsx")
@@ -76,7 +76,7 @@ def test_path_change_is_due_after_restart_and_off_prevents_reads(tmp_path: Path)
     restarted = Desk(tmp_path, lambda: now)
     assert restarted.snapshot().stale
     restarted.refresh_due()
-    assert restarted.admin_status()["row_count"] == 171
+    assert restarted.admin_status()["row_count"] == 267
     assert not restarted.snapshot().stale
 
     new.unlink()

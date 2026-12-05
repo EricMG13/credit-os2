@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from deploy_vii.inputs.portfolio_export import Cell, read_date
+from deploy_workflow import rv_book
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import Block, RvRow, RvValue, TabRead, is_error
@@ -346,6 +347,15 @@ def _rows_tab(match: IssuerMatch) -> str | None:
     return next(iter(tabs)) if len(tabs) == 1 else None
 
 
+def _coverage_tabs(book: rv_book.RvBookRead) -> tuple[TabRead, ...]:
+    """Exclude peer tabs from v1 Coverage so the v2 workbench can consume them directly."""
+    return tuple(tab for tab in book.tabs if tab.tab_kind != rv_book.TAB_KIND_LEGACY_PEER)
+
+
+def _coverage_rows(book: rv_book.RvBookRead) -> tuple[RvRow, ...]:
+    return tuple(row for tab in _coverage_tabs(book) for row in tab.rows)
+
+
 def _match(snapshot: Snapshot, identities: Sequence[MarketIssuer]) -> MatchResult | None:
     """The RV matching of the stored book to the app issuers; None when no book was read. Uses the
     snapshot's aliases and tab mapping and, FIGI-first (O-14), the stored FIGIs it carries for
@@ -353,7 +363,7 @@ def _match(snapshot: Snapshot, identities: Sequence[MarketIssuer]) -> MatchResul
     if snapshot.book is None:
         return None
     return match_issuers(
-        snapshot.book.rows(),
+        _coverage_rows(snapshot.book),
         rv_issuers(identities),
         snapshot.aliases,
         snapshot.mapping,
@@ -454,7 +464,7 @@ def _block(block: Block) -> dict[str, Any]:
 
 def _tabs(snapshot: Snapshot) -> list[dict[str, Any]]:
     """The tabs holding rows, each with its own stale mark and read time."""
-    held = () if snapshot.book is None else snapshot.book.tabs
+    held = () if snapshot.book is None else _coverage_tabs(snapshot.book)
     return [
         {
             "tab": tab.tab,
@@ -544,9 +554,10 @@ def market_reply(
             if match.matched_by is not None
             for row in match.rows
         }
-        names = figi_borrower_names(snapshot.book.rows())
+        rows = _coverage_rows(snapshot.book)
+        names = figi_borrower_names(rows)
         tabs = {tab.tab: tab for tab in snapshot.book.tabs}
-        for row in snapshot.book.rows():  # book order: tab, then line
+        for row in rows:  # book order: tab, then line
             owner = owners.get((row.tab, row.line))
             if owner is not None:
                 made = _instrument(owner, row, tabs[row.tab], snapshot, names)

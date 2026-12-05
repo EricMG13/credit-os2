@@ -84,6 +84,31 @@ def one_row(**changes: Any) -> bytes:
     return mini({"tab": table({**SAMPLE, **changes})})
 
 
+@pytest.mark.parametrize("side", [True, False])
+def test_universe_reads_sector_and_index_blocks(side: bool):
+    head = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "Bid"]
+    row = ["Acme", "Acme Corp", "1L", "B2", date(2030, 6, 15), 99.5]
+    sector = [list(rv_book.SECTOR_AVERAGE_COLUMNS), ["B2", 4, *([None] * 14)]]
+    index = [list(rv_book.INDEX_COLUMNS), ["US HY", "JNK"]]
+    rows = [head, row]
+    aligned = zip(rows, sector, index, strict=True)
+    rows = [[*a, None, *b, None, *c] for a, b, c in aligned] if side else [*rows, *sector, *index]
+    tab = parse_rv_book(_book(Universe=rows), read_at=ONE).tab("Universe")
+    assert len(tab.rows) == len(tab.sector_averages) == len(tab.index_statistics) == 1
+    with pytest.raises(MarketFileError, match="missing pricing column"):
+        parse_rv_book(_book(Universe=[head[:-1]]), read_at=ONE)
+
+
+@pytest.mark.parametrize(("column", "kind"), [("FIGI", "figi"), ("Bloomberg ID", "bloomberg_id")])
+def test_legacy_merge_deduplicates_case_variant_conflicts(column: str, kind: str):
+    first = table({**SAMPLE, "FIGI": None, column: "syn_dup"})
+    second = table({**SAMPLE, "FIGI": None, column: "SYN_DUP", "Borrower Name": "Other"})
+    current = parse_rv_book(_book(a=first), read_at=TWO)
+    assert rv_book.tranche_identity(current.rows()[0]).key == "SYN_DUP"
+    merged = merge_last_good(parse_rv_book(_book(b=second), read_at=ONE), current)
+    assert merged.notices == (f"Conflicting {kind}: SYN_DUP",)
+
+
 # --- values ------------------------------------------------------------------------------------
 
 
@@ -135,6 +160,29 @@ def test_a_repeated_header_reads_repeated_and_no_rows():
     tab = parse_rv_book(book, read_at=ONE).tab("tab")
     assert tab.result == "header changed: repeated Bid"
     assert tab.rows == ()
+
+
+@pytest.mark.parametrize(
+    ("header", "error"),
+    [
+        (["Index", "Avg Price", "Avg Price"], "header changed: repeated Avg Price"),
+        (["Index", "Currency", "Bid"], "no valid index table"),
+        (["Index", "Index ID", "Δ 1D", "Δ1D"], "header changed: repeated Δ1D"),
+    ],
+)
+def test_v2_rejects_invalid_index_headers(header: list[str], error: str) -> None:
+    raw = mini({"Universe": table(SAMPLE), "Index Statistics": [header]})
+    with pytest.raises(MarketFileError, match=f"RV book Index Statistics: {error}"):
+        parse_rv_book(raw, read_at=ONE)
+
+
+def test_v2_prefers_explicit_index_statistics() -> None:
+    index = [["Index", "Index ID"]]
+    raw = _book(Universe=table(SAMPLE), **{"index-statistics": index, "Index Statistics": index})
+    book = parse_rv_book(raw, read_at=ONE)
+    kinds = [(tab.tab, tab.tab_kind) for tab in book.tabs]
+    assert kinds == [("Universe", "universe"), ("Index Statistics", "index")]
+    assert book.notices == ("Ignored tab during Universe cutover: index-statistics",)
 
 
 def test_a_second_issuer_table_on_a_tab_becomes_a_note():
@@ -273,6 +321,10 @@ def _book(**sheets: list[list[Any]]) -> bytes:
 def test_merge_without_a_previous_read_is_the_current_read():
     current = parse_rv_book(one_row(), read_at=ONE)
     assert merge_last_good(None, current) is current
+    rows = table({**SAMPLE, "Ranking": "1L"})
+    previous = parse_rv_book(_book(Universe=rows), read_at=ONE)
+    current = parse_rv_book(_book(universe=rows), read_at=TWO)
+    assert [tab.tab for tab in merge_last_good(previous, current).tabs] == ["universe"]
 
 
 def test_a_tab_that_lost_its_table_or_the_sheet_keeps_rows_and_reports_why(
@@ -449,8 +501,11 @@ def test_a_block_beside_the_table_does_not_cut_it_short():
 def test_a_kept_tab_that_became_a_peer_layout_is_listed():
     first = parse_rv_book(_book(a=table(SAMPLE)), read_at=ONE)
     peers = [["Group", "Company", "Bloomberg ID", "Loan Type", "Ratings", "Size", "Bid"]]
-    merged = merge_last_good(first, parse_rv_book(_book(a=peers), read_at=TWO))
-    assert merged.header_changes() == ("header changed: a, peer layout: not read",)
+    current = parse_rv_book(_book(a=peers), read_at=TWO)
+    assert (current.tab("a").tab_kind, current.tab("a").rows) == ("legacy_peer", ())
+    merged = merge_last_good(first, current)
+    assert merged.header_changes() == ("header changed: a, missing Ranking, Maturity",)
+    assert merged.tab("a").tab_kind == "legacy_issuer"
 
 
 def test_a_not_available_token_may_carry_dots_but_not_a_slash():

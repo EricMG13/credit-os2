@@ -336,12 +336,15 @@ _STORE_TABLES = (
         read_requested INTEGER NOT NULL, openfigi INTEGER NOT NULL DEFAULT 0,
         book_path TEXT, book_read_at TEXT, catalog_version INTEGER NOT NULL DEFAULT 0,
         book_version INTEGER NOT NULL DEFAULT 0, attempt_seq INTEGER NOT NULL DEFAULT 0,
-        book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT)""",
+        book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT,
+        schema_version TEXT NOT NULL DEFAULT 'legacy_multitab_v1', workbook_as_of_date TEXT,
+        date_source TEXT NOT NULL DEFAULT 'read_time',
+        book_notices_json TEXT NOT NULL DEFAULT '[]')""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
         rows_json TEXT NOT NULL, averages_json TEXT NOT NULL, index_json TEXT NOT NULL,
-        notes_json TEXT NOT NULL)""",
+        notes_json TEXT NOT NULL, tab_kind TEXT NOT NULL DEFAULT 'legacy_issuer')""",
     """CREATE TABLE IF NOT EXISTS mapping (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL, folded TEXT NOT NULL UNIQUE,
         l1 TEXT NOT NULL, l2 TEXT NOT NULL)""",
@@ -505,6 +508,13 @@ def _stored_number(text: str) -> Decimal:
     return number
 
 
+def _stored_date(text: str) -> date:
+    day = date.fromisoformat(text)
+    if day.isoformat() != text:
+        raise ValueError("a stored date is not YYYY-MM-DD")
+    return day
+
+
 def _decode_value(item: list[Any]) -> RvValue:
     """Strict: operands and tokens are text, numbers finite and short, dates `YYYY-MM-DD`."""
     if type(item) is not list or not item or type(item[0]) is not str:
@@ -521,10 +531,7 @@ def _decode_value(item: list[Any]) -> RvValue:
     if kind == "n":
         return RvValue(_stored_number(text), token)
     if kind == "d":
-        day = date.fromisoformat(text)
-        if day.isoformat() != text:
-            raise ValueError("a stored date is not YYYY-MM-DD")
-        return RvValue(day, token)
+        return RvValue(_stored_date(text), token)
     if kind == "s":
         return RvValue(text, token)
     raise ValueError("unknown stored value kind")
@@ -618,7 +625,15 @@ def _tab_values(position: int, tab: TabRead) -> tuple[object, ...]:
         json.dumps([_encode_block(block) for block in tab.sector_averages]),
         json.dumps([_encode_block(block) for block in tab.index_statistics]),
         json.dumps(list(tab.notes)),
+        tab.tab_kind,
     )
+
+
+def _stored_label(value: object, allowed: tuple[str, ...]) -> str:
+    label = _stored_text(value)
+    if label not in allowed:
+        raise ValueError("unknown stored label")
+    return label
 
 
 def _decode_tab(row: Mapping[str, Any]) -> TabRead:
@@ -640,6 +655,7 @@ def _decode_tab(row: Mapping[str, Any]) -> TabRead:
         tuple(_decode_block(title, found) for found in _list_of(json.loads(row["averages_json"]))),
         tuple(_decode_block(title, found) for found in _list_of(json.loads(row["index_json"]))),
         _texts(json.loads(row["notes_json"])),
+        _stored_label(row["tab_kind"], rv_book.TAB_KINDS),
     )
 
 
@@ -648,8 +664,14 @@ def _decode_book(state: Mapping[str, Any], tabs: Sequence[Mapping[str, Any]]) ->
     if state["book_read_at"] is None:
         return None
     with _decoding("The stored RV book"):
+        day = state["workbook_as_of_date"]
         return RvBookRead(
-            datetime.fromisoformat(state["book_read_at"]), tuple(_decode_tab(row) for row in tabs)
+            datetime.fromisoformat(state["book_read_at"]),
+            tuple(_decode_tab(row) for row in tabs),
+            _stored_label(state["schema_version"], rv_book.SCHEMA_VERSIONS),
+            None if day is None else _stored_date(_stored_text(day)),
+            _stored_label(state["date_source"], rv_book.DATE_SOURCES),
+            _texts(json.loads(_stored_text(state["book_notices_json"]))),
         )
 
 
@@ -857,6 +879,12 @@ def _rv_admin_status(
         "last_read": snapshot.read_at,
         "last_error": reads[0]["error"] if reads else None,
         "row_count": sum(len(tab.rows) for tab in held) if snapshot.read_at else None,
+        "schema_version": None if book is None else book.schema_version,
+        "workbook_as_of_date": (
+            book.workbook_as_of_date.isoformat() if book and book.workbook_as_of_date else None
+        ),
+        "date_source": None if book is None else book.date_source,
+        "notices": [] if book is None else list(book.notices),
         "stale": snapshot.stale,
         "history": reads,
         "reader": reader,
@@ -864,6 +892,7 @@ def _rv_admin_status(
         "tabs": [
             {
                 "tab": tab.tab,
+                "tab_kind": tab.tab_kind,
                 "result": tab.result,
                 "rows": len(tab.rows),
                 "kept": tab.kept,
@@ -1808,7 +1837,7 @@ class Desk:
         self,
         started: _Started,
         outcome: RvBookRead | str,
-        prepared: tuple[object, list[tuple[object, ...]]] | None,
+        prepared: tuple[object, list[tuple[object, ...]], RvBookRead] | None,
     ) -> bool:
         """Step 3: one transaction, only for the settings the read started with (I2). False when
         the stored book changed since `prepared` was made (the caller prepares again)."""
@@ -1833,20 +1862,26 @@ class Desk:
                 if newer:
                     _LOGGER.info("An RV book read was older than the stored book; not stored.")
                 else:
-                    self._replace_book(db, started, prepared[1])
+                    self._replace_book(db, started, prepared[1], prepared[2])
             db.execute("UPDATE state SET read_requested = 0 WHERE id = 1")
         return True
 
     @staticmethod
     def _replace_book(
-        db: sqlite3.Connection, started: _Started, values: list[tuple[object, ...]]
+        db: sqlite3.Connection,
+        started: _Started,
+        values: list[tuple[object, ...]],
+        book: RvBookRead,
     ) -> None:
         db.execute("DELETE FROM tabs")
-        db.executemany("INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+        db.executemany("INSERT INTO tabs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+        day = book.workbook_as_of_date.isoformat() if book.workbook_as_of_date else None
+        stamp = (started.path, started.at.isoformat(), started.seq)
         db.execute(
             "UPDATE state SET book_path = ?, book_read_at = ?, book_version = book_version + 1,"
-            " book_seq = ? WHERE id = 1",
-            (started.path, started.at.isoformat(), started.seq),
+            " book_seq = ?, schema_version = ?, workbook_as_of_date = ?, date_source = ?,"
+            " book_notices_json = ? WHERE id = 1",
+            (*stamp, book.schema_version, day, book.date_source, json.dumps(book.notices)),
         )
 
     @staticmethod
@@ -1867,7 +1902,7 @@ class Desk:
             key, previous = self._previous(started.path)
             merged = merge_last_good(previous, outcome)
             values = [_tab_values(place, tab) for place, tab in enumerate(merged.tabs)]
-            if self._commit_read(started, outcome, (key, values)):
+            if self._commit_read(started, outcome, (key, values, merged)):
                 return
         _LOGGER.warning("An RV book read was not stored: the stored book kept changing.")
 

@@ -64,6 +64,15 @@ def _line(reply: dict[str, Any], line: int) -> dict[str, Any]:
     return found
 
 
+def test_legacy_peer_rows_do_not_match_coverage_issuers(tmp_path: Path) -> None:
+    snapshot, _ = _built(tmp_path)
+    reply = cm.market_reply(
+        snapshot, DEFAULT_BANDS, (*IDENTITIES, MarketIssuer("m", "Marlow Ridge")), {}
+    )
+    assert "m" not in reply["matched"]
+    assert {row["tab"] for row in reply["instruments"]} <= {tab["tab"] for tab in reply["tabs"]}
+
+
 def test_only_the_matched_borrowers_rows_are_sent_and_none_is_called_unmatched(
     tmp_path: Path,
 ) -> None:
