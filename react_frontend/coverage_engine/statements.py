@@ -3,71 +3,59 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, NamedTuple, TypedDict, Unpack
 
 from deploy_workflow.credit_os.source import sections_of, valid_date
 from deploy_workflow.owners import cpos_forecast
 from deploy_workflow.prose_checks import ISO_4217
-from react_frontend.coverage_periods import label_kind, match_label
+from react_frontend.coverage_periods import NOT_GROUPED, label_kind, match_label
 
-_ACCOUNTS = {
-    "revenue": ("revenue", "net sales", "total revenue"),
-    "gross_profit": ("gross profit",),
-    "sga": ("selling and administrative expenses", "sg&a"),
-    "rd": ("research and development", "r&d"),
-    "ebit": ("operating income", "ebit", "income from operations"),
-    "ebitda_reported": ("ebitda (reported)", "reported ebitda", "ebitda reported"),
-    "ebitda_adjusted": ("ebitda (adjusted)", "adjusted ebitda", "ebitda as defined"),
-    "net_income": ("net income",),
-    "cfo": ("net cash from operating activities", "operating cash flow", "cfo"),
-    "capex": ("capital expenditures", "capex"),
-    "fcf": ("free cash flow", "levered free cash flow", "fcf"),
-    "cash": ("cash & equivalents", "cash and cash equivalents", "cash"),
-    "total_debt": ("total debt", "gross debt"),
-    "net_debt": ("net debt",),
-    "total_equity": ("total equity",),
-    "total_assets": ("total assets",),
-    "cash_interest": ("cash interest paid",),
-}
-# Numerator, denominator, output unit, and explicitly equivalent register names.
-_RATIOS = {
-    "gross_margin": ("gross_profit", "revenue", "%", ("gross margin", "gross profit / revenue")),
-    "ebit_margin": ("ebit", "revenue", "%", ("ebit margin", "operating margin", "ebit / revenue")),
-    "ebitda_margin": ("ebitda_reported", "revenue", "%", ("ebitda margin", "ebitda / revenue")),
-    "net_margin": (
-        "net_income",
-        "revenue",
-        "%",
-        ("net margin", "net income / revenue", "net income margin"),
-    ),
-    "sga_pct": ("sga", "revenue", "%", ("sg&a %", "sg&a / revenue", "sg&a % of revenue")),
-    "rd_pct": ("rd", "revenue", "%", ("r&d %", "r&d / revenue", "r&d % of revenue")),
-    "capex_pct": ("capex", "revenue", "%", ("capex %", "capex / revenue", "capex % of revenue")),
-    "fcf_margin": ("fcf", "revenue", "%", ("fcf margin", "fcf / revenue")),
-    "fcf_conversion": (
-        "fcf",
-        "ebitda_reported",
-        "%",
-        ("fcf conversion", "fcf / ebitda", "free cash flow conversion"),
-    ),
-    "debt_to_cap": ("total_debt", "total_equity", "%", ("debt / cap", "debt to capital")),
-    "total_debt_to_ebitda": ("total_debt", "ebitda_reported", "x", ("total debt / ebitda",)),
-    "net_debt_to_ebitda": ("net_debt", "ebitda_reported", "x", ("net debt / ebitda",)),
-    "ebitda_to_cash_interest": (
-        "ebitda_reported",
-        "cash_interest",
-        "x",
-        ("ebitda / cash interest",),
-    ),
-}
+# Account ids followed by the alternative headings that can supply them.
+_ACCOUNT_ROWS = (
+    ("revenue", "net sales", "total revenue"),
+    ("sga", "selling and administrative expenses", "sg&a"),
+    ("rd", "research and development", "r&d"),
+    ("ebit", "operating income", "income from operations"),
+    ("ebitda_reported", "ebitda (reported)", "reported ebitda"),
+    ("ebitda_adjusted", "ebitda (adjusted)", "adjusted ebitda", "ebitda as defined"),
+    ("cfo", "net cash from operating activities", "operating cash flow"),
+    ("capex", "capital expenditures"),
+    ("fcf", "free cash flow", "levered free cash flow"),
+    ("cash", "cash & equivalents", "cash and cash equivalents"),
+    ("total_debt", "gross debt"),
+    ("cash_interest", "cash interest paid"),
+)
 _ACCOUNT_BY_NAME = {
-    name: account
-    for account, names in _ACCOUNTS.items()
-    for name in (*names, account.replace("_", " "))
+    heading: account
+    for account, *aliases in _ACCOUNT_ROWS
+    for heading in (account.replace("_", " "), *aliases)
+}
+_UNALIASED = ("gross_profit", "net_income", "net_debt", "total_equity", "total_assets")
+_ACCOUNT_BY_NAME.update({account.replace("_", " "): account for account in _UNALIASED})
+# Metric | numerator | denominator | output unit | explicitly equivalent register names.
+_RATIO_ROWS = """gross_margin|gross_profit|revenue|%|gross margin|gross profit / revenue
+ebit_margin|ebit|revenue|%|ebit margin|operating margin|ebit / revenue
+ebitda_margin|ebitda_reported|revenue|%|ebitda margin|ebitda / revenue
+net_margin|net_income|revenue|%|net margin|net income / revenue|net income margin
+sga_pct|sga|revenue|%|sg&a %|sg&a / revenue|sg&a % of revenue
+rd_pct|rd|revenue|%|r&d %|r&d / revenue|r&d % of revenue
+capex_pct|capex|revenue|%|capex %|capex / revenue|capex % of revenue
+fcf_margin|fcf|revenue|%|fcf margin|fcf / revenue
+fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow conversion
+debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
+total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
+net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
+ebitda_to_cash_interest|ebitda_reported|cash_interest|x|ebitda / cash interest"""
+_RATIOS = {
+    metric: (numerator, denominator, unit, names)
+    for metric, numerator, denominator, unit, *names in (
+        row.split("|") for row in _RATIO_ROWS.splitlines()
+    )
 }
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
 _STATEMENTS = {
@@ -80,21 +68,25 @@ _STATEMENTS = {
 }
 _PERIOD_TABLES = {"period table", "t4.2 entity period key"}
 _PERIOD_COLUMNS = ["period", "start", "end"]
+_RATIO_COLUMNS = {"T4.9": ("metric name", "calculated value"), "Coverage data": ("field", "value")}
+_VALUE_UNIT = re.compile(r"(calculated value|value)\s*\(?(%|percent(?:age)?|fraction|ratio)\)?")
+_PRIMARY = {"T4.4", "T4.5", "T4.6", "Net debt data"}
 _SCALE = {"k": "thousands", "m": "millions", "mm": "millions", "mn": "millions", "bn": "billions"}
 _SCALE.update({name: name for name in ("thousands", "millions", "billions")})
-_MONEY = re.compile(
-    r"(US\$|C\$|A\$|€|£|[A-Za-z]{3})\s*(thousands?|millions?|billions?|mm|mn|bn|m|k)?"
-)
+_POWERS = {"thousands": 3, "millions": 6}
+_MONEY = re.compile(r"([A-Z]{1,3}\$?|[€£])\s*(thousands?|millions?|billions?|mm|mn|bn|m|k)?")
 _CURRENCY = {"US$": "USD", "C$": "CAD", "A$": "AUD", "€": "EUR", "£": "GBP"}
 _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+")
+_FRACTION = r"\b(?:fraction|ratio)\b"
+_PERCENT = r"\bpercent(?:age)?\b|%"
+_NEGATED = re.compile(rf"\bnot\b[^.;,\n]{{0,30}}?(?:{_FRACTION}|{_PERCENT})")
 _CENT = Decimal("0.01")
 _Cohort = tuple[str, str, str, str, str | None]
-_ParsedRatio = tuple[str, Decimal, str]
 _Fields = Mapping[str, str]
+_Observation = tuple[str, str, str, str]
 
 
-@dataclass(frozen=True)
-class ResolvedPeriod:
+class ResolvedPeriod(NamedTuple):
     label: str
     period_kind: str
     period_start: date | None
@@ -172,28 +164,28 @@ def _periods(
 ) -> tuple[dict[str, ResolvedPeriod], dict[str, str]]:
     dates: dict[str, set[tuple[date | None, date | None]]] = {}
     for heading, table in tables:
-        if heading in _PERIOD_TABLES and [_name(h) for h in table["headers"]] == _PERIOD_COLUMNS:
-            for row in table["rows"]:
-                label, start, end = (cell.strip() for cell in row["cells"])
-                start_day, end_day = (
-                    date.fromisoformat(day) if valid_date(day) else None for day in (start, end)
-                )
-                dates.setdefault(label, set()).add((start_day, end_day))
+        if heading not in _PERIOD_TABLES or list(map(_name, table["headers"])) != _PERIOD_COLUMNS:
+            continue
+        for row in table["rows"]:
+            label, start, end = (cell.strip() for cell in row["cells"])
+            start_day = date.fromisoformat(start) if valid_date(start) else None
+            end_day = date.fromisoformat(end) if valid_date(end) else None
+            base = label.removesuffix(f" / {end}") if end_day else label
+            dates.setdefault(base, set()).add((start_day, end_day))
     periods, gaps = {}, {}
     for label, pairs in dates.items():
         starts = {start for start, _ in pairs if start is not None}
         ends = {end for _, end in pairs if end is not None}
+        start, end = next(iter(starts), None), next(iter(ends), None)
         if len(starts) > 1 or len(ends) > 1:
             gaps[label] = "Period table ambiguous"
-        elif not ends or any(end is None for _, end in pairs):
+        elif end is None or any(day is None for _, day in pairs):
             gaps[label] = "Period end date unresolved"
         elif (kind := _period_kind(label)) is None:
             gaps[label] = "Period kind unresolved"
+        elif start and start > end:
+            gaps[label] = "Period start follows period end"
         else:
-            start, end = next(iter(starts), None), next(iter(ends))
-            if start and start > end:
-                gaps[label] = "Period start follows period end"
-                continue
             quarter = f"{end.year}-Q{(end.month + 2) // 3}"
             periods[label] = ResolvedPeriod(label, kind, start, end, quarter)
     return periods, gaps
@@ -201,6 +193,8 @@ def _periods(
 
 def _unit(raw: str, stated_currency: str) -> tuple[str, str | None, str | None]:
     currency = stated_currency if stated_currency in ISO_4217 else None
+    if stated_currency and currency is None:
+        return "incompatible", None, None
     unit = raw.casefold()
     if unit in {"%", "pct", "percent", "percentage"}:
         return "percent", currency, None
@@ -208,9 +202,9 @@ def _unit(raw: str, stated_currency: str) -> tuple[str, str | None, str | None]:
         return "multiple", currency, None
     match = _MONEY.fullmatch(raw)
     token, suffix = match.groups(default="") if match else ("", "")
-    code = _CURRENCY.get(token, token.upper())
+    code = _CURRENCY.get(token, token)
     if code in ISO_4217 and currency not in (None, code):
-        return "unknown", None, None
+        return "incompatible", None, None
     scale_unit = suffix.casefold() if code in ISO_4217 else unit
     scale = _SCALE.get(scale_unit) or _SCALE.get(scale_unit + "s")
     if code in ISO_4217 or (currency and scale):
@@ -227,63 +221,52 @@ def _amount(raw: str, *, ratio_cell: bool) -> Decimal | None:
     return Decimal(text.replace(",", "")) if _NUMBER.fullmatch(text) else None
 
 
-def _observations(kind: str, fields: _Fields, written: _Fields) -> Iterator[tuple[str, str, str]]:
-    if kind == "T4.9":
-        yield fields["metric name"], fields["period"], fields["calculated value"]
-    elif "field" in fields:
-        yield fields["field"], fields["period"], fields["value"]
+def _observations(kind: str, fields: _Fields, written: _Fields) -> Iterator[_Observation]:
+    period = fields.get("period", "")
+    if columns := _RATIO_COLUMNS.get(kind):
+        title, measure = columns
+        if period and (heading := fields.get(title)):
+            for column, value in fields.items():
+                unit = _VALUE_UNIT.fullmatch(column)
+                if column == measure or (unit and unit[1] == measure):
+                    yield heading, period, value, unit[2] if unit else ""
+                    break
     elif kind == "Net debt data":
-        metadata = {"period", "unit", "reporting unit", "currency", "consolidation basis"}
-        metadata.update(("basis", "basis and limitation", "source"))
+        skip = {"period", "unit", "reporting unit", "currency", "consolidation basis"}
+        skip |= {"basis", "basis and limitation", "source"}
         yield from (
-            (h, fields["period"], v) for h, v in written.items() if _name(h) not in metadata
+            (h, period, v, "") for h, v in written.items() if period and _name(h) not in skip
         )
     elif line_item := fields.get("line item") or fields.get("account"):
-        for period, value in written.items():
-            if _period_kind(period.split(" / ")[0]) is not None:
-                yield line_item, period, value
+        yield from ((line_item, h, v, "") for h, v in written.items() if _period_kind(h))
 
 
-def _in_scale(cell: PhysicalCell, target: PhysicalCell) -> Decimal | None:
-    value = cell.value_decimal
-    if value is None or cell.unit_kind != target.unit_kind or cell.currency != target.currency:
-        return None
-    same_unit = cell.scale or _name(cell.unit_raw) == _name(target.unit_raw)
-    if cell.scale == target.scale and same_unit:
+def _in_scale(value: Decimal | None, source: str | None, target: str | None) -> Decimal | None:
+    if source == target:
         return value
-    powers = {"thousands": 3, "millions": 6}
-    if cell.currency and cell.scale in powers and target.scale in powers:
-        sign, digits, exponent = value.as_tuple()
-        assert isinstance(exponent, int)
-        return Decimal((sign, digits, exponent + powers[cell.scale] - powers[target.scale]))
-    return None
+    if value is None or source not in _POWERS or target not in _POWERS:
+        return None
+    sign, digits, exponent = value.as_tuple()
+    if not isinstance(exponent, int):
+        raise TypeError("Cannot rescale a non-finite operand")
+    return Decimal((sign, digits, exponent + _POWERS[source] - _POWERS[target]))
 
 
 def _ratio_number(
     value: Decimal, denominator: Decimal, unit: str, *, debt_to_cap: bool = False
 ) -> Decimal:
     with localcontext() as ctx:
-        lowest = min(value.as_tuple().exponent, denominator.as_tuple().exponent)
-        assert isinstance(lowest, int)
+        low, high = value.as_tuple().exponent, denominator.as_tuple().exponent
+        if not isinstance(low, int) or not isinstance(high, int):
+            raise TypeError("Cannot calculate a ratio with non-finite operands")
+        lowest = min(low, high)
         ctx.prec = max(28, max(value.adjusted(), denominator.adjusted()) - lowest + 10)
         divisor = denominator + value if debt_to_cap else denominator
-        return ((value * (100 if unit == "%" else 1)) / divisor).quantize(_CENT, ROUND_HALF_UP)
+        rounded = ((value * (100 if unit == "%" else 1)) / divisor).quantize(_CENT, ROUND_HALF_UP)
+        return rounded if rounded else rounded.copy_abs()
 
 
-_Stated = tuple[RatioValue, PhysicalCell]
-
-
-def _preferred_stated(stated: list[_Stated]) -> RatioValue | None:
-    best, source = max(
-        stated, key=lambda pair: (pair[1].currency is not None, pair[1].statement_kind == "T4.9")
-    )
-    cohort = best.cohort_key and best.cohort_key[:-1]
-    for ratio, cell in stated:
-        context = ratio.cohort_key and ratio.cohort_key[:-1]
-        currency_matches = cell.currency in (None, source.currency)
-        if (ratio.value, context) != (best.value, cohort) or not currency_matches:
-            return None
-    return best
+_Stated = tuple[PhysicalCell, Decimal, str | None]
 
 
 @dataclass(frozen=True)
@@ -295,6 +278,7 @@ class StatementExtraction:
     _stated: dict[tuple[str, str], list[_Stated]]
 
     def canonical(self, account: str, period_label: str) -> CanonicalValue:
+        key = account, period_label
         candidates = tuple(
             cell
             for cell in self.cells
@@ -303,39 +287,53 @@ class StatementExtraction:
             and cell.statement_kind != "T4.9"
             and _ACCOUNT_BY_NAME.get(_name(cell.written_heading)) == account
         )
+        primary = tuple(cell for cell in candidates if cell.statement_kind in _PRIMARY)
+        candidates = primary or candidates
         numeric = [cell for cell in candidates if cell.value_decimal is not None]
         representative = next(iter(numeric or candidates), None)
-        key = account, period_label
         if representative is None:
             return CanonicalValue(
                 *key, None, "unknown", None, None, False, (), "Account not supplied"
             )
-        ambiguous = any(
-            _in_scale(cell, representative) != representative.value_decimal for cell in numeric[1:]
+        family, currency, scale = (
+            representative.unit_kind,
+            representative.currency,
+            representative.scale,
         )
-        unit = representative.unit_kind, representative.currency, representative.scale
-        value = None if ambiguous else representative.value_decimal
+        value, raw_unit = representative.value_decimal, _name(representative.unit_raw)
+        ambiguous = any(
+            (cell.unit_kind, cell.currency) != (family, currency)
+            or (not scale and not cell.scale and _name(cell.unit_raw) != raw_unit)
+            or _in_scale(cell.value_decimal, cell.scale, scale) != value
+            for cell in numeric[1:]
+        )
         gap = "Conflicting account candidates" if ambiguous else representative.gap_reason
-        return CanonicalValue(account, period_label, value, *unit, ambiguous, candidates, gap)
+        unit = family, currency, scale
+        args = (*key, None if ambiguous else value, *unit, ambiguous, candidates, gap)
+        return CanonicalValue(*args)
 
     def ratio(self, metric: str, period_label: str) -> RatioValue:
         key = metric, period_label
         if metric not in _RATIOS:
             return RatioValue(*key, None, "", "missing", None, "Unknown ratio", None)
         numerator, denominator, unit, _ = _RATIOS[metric]
-        stated = self._stated.get(key)
-        if stated:
-            return _preferred_stated(stated) or RatioValue(
-                *key, None, unit, "missing", None, "Conflicting stated ratios", None
-            )
         period = self.periods.get(period_label)
+        if stated := self._stated.get(key):
+            if len({(value, cell.currency) for cell, value, _ in stated}) != 1:
+                return RatioValue(
+                    *key, None, unit, "missing", None, "Conflicting stated ratios", None
+                )
+            cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
+            cohort = _cohort(period, self._basis, unit, cell.currency)
+            return RatioValue(*key, value, unit, "stated", note, None, cohort)
         left = self.canonical(numerator, period_label)
         right = self.canonical(denominator, period_label)
-        amount = _comparable_amount(left, right)
         currency = left.currency if left.currency == right.currency else None
+        amount = None
+        if currency and left.unit_kind == right.unit_kind == "money" and left.scale and right.scale:
+            amount = _in_scale(left.value, left.scale, right.scale)
         cohort = _cohort(period, self._basis, unit, currency)
-        mismatch = "Operands have incompatible units or currency"
-        reason = left.gap_reason or right.gap_reason or mismatch
+        reason = left.gap_reason or right.gap_reason or "Incompatible operand units or currency"
         if period is None:
             reason = "Unresolved period"
         elif amount is not None and right.value is not None:
@@ -351,88 +349,33 @@ class StatementExtraction:
         return RatioValue(*key, None, unit, "missing", None, reason, cohort)
 
 
-def _comparable_amount(left: CanonicalValue, right: CanonicalValue) -> Decimal | None:
-    required = left.value, right.value, left.currency, left.scale, right.scale
-    if left.unit_kind != "money" or None in required:
-        return None
-    left_cell = next(c for c in left.candidates if c.value_decimal is not None)
-    right_cell = next(c for c in right.candidates if c.value_decimal is not None)
-    return _in_scale(left_cell, right_cell)
-
-
 def _cohort(p: ResolvedPeriod | None, basis: str, unit: str, ccy: str | None) -> _Cohort | None:
-    if p:
-        return (
-            p.period_kind,
-            p.calendar_quarter,
-            basis,
-            "percent" if unit == "%" else "multiple",
-            ccy,
-        )
+    if p and p.period_kind not in NOT_GROUPED:
+        family = "percent" if unit == "%" else "multiple"
+        return p.period_kind, p.calendar_quarter, basis, family, ccy
     return None
 
 
-def _is_fraction(cell: PhysicalCell, note: str | None, statement_kind: str, value: Decimal) -> bool:
-    if statement_kind == "Coverage data":
-        return _name(cell.unit_raw) == "fraction"
-    # Read the first unit stated affirmatively, as in "percentage, not fraction".
-    wording = (note or "").casefold()
-    meaning = re.sub(r"\bnot (?:a |in )?(?:fraction|percent(?:age)?)\b", "", wording)
-    semantics = re.search(r"\b(?:fraction|percent(?:age)?)\b", meaning)
-    if semantics:
-        return semantics[0] == "fraction"
-    inferred = cell.unit_kind == "money" and value.copy_abs() <= 1
-    return inferred or bool(re.search(r"\bfraction\b", cell.written_heading, re.IGNORECASE))
-
-
-def _stated(cell: PhysicalCell, note: str | None, statement_kind: str) -> _ParsedRatio | None:
+def _stated(cell: PhysicalCell, wording: str) -> tuple[str, Decimal] | None:
     name = _name(cell.written_heading)
     alias = re.sub(r"\s+\(?fraction\b\)?", "", name)
     metric = _RATIO_BY_NAME.get(alias) or _RATIO_BY_NAME.get(re.sub(r"\s+(?:%|\(%\))$", "", alias))
     value = cell.value_decimal
-    if metric is None or value is None:
+    if metric is None or value is None or cell.unit_kind == "incompatible":
         return None
     unit = _RATIOS[metric][2]
     raw = cell.raw_text.strip()
-    percent = cell.unit_kind == "percent" or raw.endswith("%")
+    wording = _NEGATED.sub("", wording.casefold())
+    percent = cell.unit_kind == "percent" or raw.endswith("%") or re.search(_PERCENT, wording)
     multiple = cell.unit_kind == "multiple" or raw.endswith(("x", "×"))
     if (unit == "%" and multiple) or (unit == "x" and (percent or name.endswith(("%", "(%)")))):
         return None
-    fraction = unit == "%" and not percent and _is_fraction(cell, note, statement_kind, value)
-    return metric, _ratio_number(value, Decimal(1), "%" if fraction else "x"), unit
-
-
-def _row_cells(
-    kind: str,
-    table: Mapping[str, Any],
-    run: tuple[tuple[str, str, str], str],
-    periods: Mapping[str, ResolvedPeriod],
-    ends: dict[str, str],
-) -> Iterator[tuple[PhysicalCell, str | None]]:
-    provenance, default_basis = run
-    for row in table["rows"]:
-        written: dict[str, str] = dict(zip(table["headers"], row["cells"], strict=True))
-        fields = {_name(key): value for key, value in written.items()}
-        unit_raw = fields.get("unit", fields.get("reporting unit", ""))
-        unit = _unit(unit_raw, fields.get("currency", ""))
-        basis = fields.get("consolidation basis") or default_basis
-        status = fields.get("calculation status", "")
-        rejected = kind == "T4.9" and _name(status) not in {"stated", "calculated", "proxy"}
-        note = fields.get("limitations") or fields.get("basis")
-        for heading, written_period, raw in _observations(kind, fields, written):
-            label = match_label(written_period, ends) or written_period
-            period = periods.get(label)
-            ratio_cell = kind in {"T4.9", "Coverage data"} or unit[0] in {"percent", "multiple"}
-            bad_pct = kind == "Coverage data" and unit[0] == "money" and raw.rstrip().endswith("%")
-            value = None if rejected else _amount(raw, ratio_cell=ratio_cell and not bad_pct)
-            gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
-            start, end = (period.period_start, period.period_end) if period else (None, None)
-            period_kind = period.period_kind if period else None
-            quarter = period.calendar_quarter if period else None
-            locator, timing = (kind, heading, basis, label), (period_kind, start, end, quarter)
-            data = row["line"], raw, value, gap, unit_raw
-            args = (*provenance, *locator, *timing, *data, *unit)
-            yield PhysicalCell(*args), note
+    # A known quotient heading declares a ratio, as in the retained "Capex / revenue" rows.
+    declaration = f"{cell.unit_raw.casefold()} {name} {wording}"
+    fraction = not percent and (re.search(_FRACTION, declaration) or " / " in name)
+    if not (percent or multiple or fraction):
+        return None
+    return metric, _ratio_number(value, Decimal(1), "%" if unit == "%" and fraction else "x")
 
 
 class _StatementSource(TypedDict, total=False):
@@ -462,31 +405,58 @@ def extract_statements(
     ]
     periods, gaps = _periods(tables)
     ends = {label: period.period_end.isoformat() for label, period in periods.items()}
-    stated: dict[tuple[str, str], list[_Stated]] = {}
-    cells: list[PhysicalCell] = []
-    run = (issuer_key, run_folder, run_as_of), consolidation_basis
-    observations = (
+    stated: dict[tuple[str, str], list[_Stated]] = defaultdict(list)
+    provenance = issuer_key, run_folder, run_as_of
+
+    def read_rows(
+        kind: str, table: Mapping[str, Any]
+    ) -> Iterator[tuple[PhysicalCell, str | None, str]]:
+        for row in table["rows"]:
+            written: dict[str, str] = dict(zip(table["headers"], row["cells"], strict=True))
+            fields = {_name(title): value for title, value in written.items()}
+            unit_raw = fields.get("unit", fields.get("reporting unit", ""))
+            unit = _unit(unit_raw, fields.get("currency", ""))
+            basis = fields.get("consolidation basis") or consolidation_basis
+            status = fields.get("calculation status", "")
+            rejected = kind == "T4.9" and _name(status) not in {"stated", "calculated", "proxy"}
+            note = fields.get("limitations") or fields.get("note") or fields.get("basis")
+            ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
+            for heading, written_period, raw, declaration in _observations(kind, fields, written):
+                label = match_label(written_period, ends) or written_period
+                period = periods.get(label)
+                account = kind == "Coverage data" and _name(heading) in _ACCOUNT_BY_NAME
+                value = None if rejected else _amount(raw, ratio_cell=ratio_cell and not account)
+                gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
+                timing = period[1:] if period else (None, None, None, None)
+                data = row["line"], raw, value, gap, unit_raw
+                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit)
+                yield PhysicalCell(*args), note, declaration
+
+    observations = [
         pair
         for heading, table in tables
         if (kind := _STATEMENTS.get(heading)) is not None
-        for pair in _row_cells(kind, table, run, periods, ends)
-    )
-    for cell, note in observations:
-        cells.append(cell)
+        for pair in read_rows(kind, table)
+    ]
+    currencies: dict[str, set[str]] = defaultdict(set)
+    for cell, _, _ in observations:
+        if cell.statement_kind in _PRIMARY and cell.currency:
+            currencies[cell.period_label].add(cell.currency)
+    cells: list[PhysicalCell] = []
+    for cell, note, declaration in observations:
         label = cell.period_label
-        period = periods.get(label)
-        if period is None:
+        if label not in periods:
             gaps.setdefault(label, "Period end date unresolved")
         if (
-            cell.statement_kind in {"T4.9", "Coverage data"}
+            cell.statement_kind in _RATIO_COLUMNS
             and cell.consolidation_basis == consolidation_basis
-            and (parsed := _stated(cell, note, cell.statement_kind))
+            and (parsed := _stated(cell, f"{declaration}; {note or ''}"))
         ):
-            metric, value, unit = parsed
-            key = metric, label
-            cohort = _cohort(period, consolidation_basis, unit, cell.currency)
-            ratio = RatioValue(*key, value, unit, "stated", note, None, cohort)
-            stated.setdefault(key, []).append((ratio, cell))
+            metric, value = parsed
+            if cell.currency is None and len(currencies[label]) == 1:
+                cell = replace(cell, currency=next(iter(currencies[label])))
+            stated[metric, label].append((cell, value, note))
+        cells.append(cell)
     period_gaps = tuple({"period": p, "reason": r} for p, r in gaps.items())
     return StatementExtraction(periods, period_gaps, tuple(cells), consolidation_basis, stated)
 
@@ -513,6 +483,11 @@ def check_forecast_eligibility(
         return ForecastEligibility(True, forecast_source, None, False)
     keys = tuple(record[key] for key in ("folder", "runId") if record.get(key))
     for model in models:
-        if model.get("runFolder") in keys or model.get("runId") in keys:
-            return ForecastEligibility(True, model.get("source") or "CP-2G", None, False)
+        sources = [src for src in model.get("sources") or () if isinstance(src, Mapping)]
+        linked = any(src.get("run") in keys for src in sources)
+        if linked or model.get("runFolder") in keys or model.get("runId") in keys:
+            modules = [src.get("module") for src in sources if src.get("module")]
+            fallback = "CP-2G" if "sources" not in model else next(iter(modules), None)
+            inferred = next((m for m in ("CP-2G", "CP-1") if m in modules), fallback)
+            return ForecastEligibility(True, model.get("source") or inferred, None, False)
     return ForecastEligibility(False, None, "No published forecast model", False)

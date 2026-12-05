@@ -1,5 +1,3 @@
-"""Coverage statement regressions at the handoff boundary."""
-
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,12 +9,12 @@ PERIOD = "FY2024"
 DATES = """### Period table
 | Period | Start | End |
 | --- | --- | --- |
-| FY2024 | 2024-01-01 | 2024-12-31 |
+| FY2024 / 2024-12-31 | 2024-01-01 | 2024-12-31 |
 """
 
 
 def test_sections_preserve_locators_and_compute_all_statement_ratios() -> None:
-    section = sections_of("""### T4.4 Income statement
+    statement = """### T4.4 Income statement
 | Line item | FY2024 | Unit |
 | --- | --- | --- |
 | Revenue | 200 | USD millions |
@@ -30,18 +28,23 @@ def test_sections_preserve_locators_and_compute_all_statement_ratios() -> None:
 | FCF | 32 | USD millions |
 | Total debt | 120 | USD millions |
 | Total equity | 180 | USD millions |
-""")[0]
+"""
+    section = sections_of(statement)[0]
     section["blocks"][0]["rows"][0]["line"] = 40
     result = extract_statements(**RUN, sections=[*sections_of(DATES), section])
     margins = {"gross_margin": 55, "ebit_margin": 25, "ebitda_margin": 40, "net_margin": 21}
-    expenses = {"sga_pct": 12, "rd_pct": 4, "capex_pct": 10}
-    expected = margins | expenses | {"fcf_margin": 16, "fcf_conversion": 40, "debt_to_cap": 40}
-    for metric, value in expected.items():
+    expenses = {"sga_pct": 12, "rd_pct": 4, "capex_pct": 10, "fcf_margin": 16, "fcf_conversion": 40}
+    for metric, value in (margins | expenses | {"debt_to_cap": 40}).items():
         ratio = result.ratio(metric, PERIOD)
         assert (ratio.value, ratio.origin, ratio.unit) == (Decimal(value), "computed", "%")
         assert ratio.cohort_key == ("FY", "2024-Q4", "consolidated", "percent", "USD")
     assert result.cells[0].physical_line == 40
     assert result.canonical("capex", PERIOD).value == Decimal(-20)
+    statement = statement.replace("| 200 |", "| 100000 |").replace("| 42 |", "| -1 |")
+    for label in ("YTD 2024", "PYTD 2024", "PF FY2024"):
+        markdown = (DATES + statement).replace(PERIOD, label)
+        ratio = extract_statements(**RUN, markdown=markdown).ratio("net_margin", label)
+        assert (str(ratio.value), ratio.cohort_key) == ("0.00", None)
 
 
 def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
@@ -51,16 +54,25 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
 | --- | --- | --- | --- | --- | --- | --- |
 | Gross margin | FY2024 | USD | % | 12 | Not Calculable | |
 | Net margin | FY2024 | USD | % | Not supplied: earnings | Stated | |
-| Gross margin | FY2024 | USD | US$m | 59.00 | Stated | Percentage, not fraction |
+| Gross margin | FY2024 | USD | US$m | 0.50 | Stated | Margin in %, not a fraction |
 | EBITDA margin (%) | FY2024 | USD | US$m | 0.48 | Calculated | Fraction, not percentage |
 | Net income margin fraction | FY2024 | USD | US$m | 0.22 | Calculated | Includes minorities |
-| Free cash flow conversion | FY2024 | USD | US$m | 0.40 | Calculated | Fraction |
-| EBIT margin | FY2024 | USD | pct | 25 | Stated | Register basis |
+| Free cash flow conversion | FY2024 | USD | fraction | 1.25 | Calculated | Fraction |
+| EBIT margin | FY2024 | | pct | 25 | Stated | Register basis |
+| SG&A % | FY2024 | USD | ratio | 0.12 | Stated | SG&A / revenue |
+| CapEx % | FY2024 | USD | US$m | 0.05 | Stated | No word here |
+| R&D % | FY2024 | USD | US$m | 0.50 | Stated | Not a decimal fraction; stated as percentage |
 
 ### Coverage data
-| Field | Period | Value | Unit | Basis |
+| Field | Period | Value (%) | Unit | Basis |
 | --- | --- | --- | --- | --- |
-| EBIT margin | FY2024 | 25 | % | Income statement |
+| EBIT margin | FY2024 | 25 | | Income statement |
+
+### T4.4 Income statement
+| Line item | FY2024 | Unit |
+| --- | --- | --- |
+| Revenue | 100 | USD millions |
+| SG&A | 5 | all |
 """
     result = extract_statements(**RUN, markdown=DATES + register)
     assert [(c.value_decimal, c.gap_reason) for c in result.cells[:2]] == [
@@ -68,20 +80,26 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
         (None, "Not supplied: earnings"),
     ]
     assert result.cells[0].physical_line == 9
-    expected = {"gross_margin": 59, "ebitda_margin": 48, "net_margin": 22, "fcf_conversion": 40}
+    expected = {"ebitda_margin": 48, "net_margin": 22, "sga_pct": 12, "fcf_conversion": 125}
     for metric, value in expected.items():
         ratio = result.ratio(metric, PERIOD)
         assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal(value), "%")
     duplicate = result.ratio("ebit_margin", PERIOD)
-    assert (duplicate.origin, duplicate.value, duplicate.note) == (
-        "stated",
-        Decimal(25),
-        "Register basis",
-    )
+    assert (duplicate.origin, duplicate.value, duplicate.note) == ("stated", 25, "Register basis")
     assert duplicate.cohort_key == ("FY", "2024-Q4", "consolidated", "percent", "USD")
+    assert result.ratio("gross_margin", PERIOD).value == Decimal("0.50")
+    assert result.ratio("rd_pct", PERIOD).value == Decimal("0.50")
+    assert result.ratio("capex_pct", PERIOD).value is None
+    assert result.canonical("sga", PERIOD).currency is None
+    mismatch = DATES + register.replace("| FY2024 | | pct", "| FY2024 | EUR | pct")
+    ratio = extract_statements(**RUN, markdown=mismatch).ratio("ebit_margin", PERIOD)
+    assert ratio.gap_reason == "Conflicting stated ratios"
 
 
-def test_conflicting_period_tables_withhold_period() -> None:
+def test_bad_headers_and_conflicting_dates_leave_gaps() -> None:
+    for heading in ("T4.9 Calculation register", "Coverage data", "Net debt data"):
+        table = f"### {heading}\n| Field | Amount |\n| --- | --- |\n| capex | 12 |\n"
+        assert not extract_statements(**RUN, markdown=DATES + table).cells, heading
     other = DATES.replace("Period table", "T4.2 Entity period key").replace("12-31", "12-30")
     result = extract_statements(**RUN, markdown=DATES + other)
     assert PERIOD not in result.periods
@@ -91,6 +109,10 @@ def test_conflicting_period_tables_withhold_period() -> None:
 def test_raw_forecast_runs_stated_scale_check() -> None:
     handoffs = Path(__file__).resolve().parents[1] / "proof/handoffs"
     cp1 = (handoffs / "CP-1.md").read_text(encoding="utf-8")
+    statements = extract_statements(**RUN, markdown=cp1)
+    for year, amount, pct in [("FY2023", -80, "3.81"), ("FY2024", -90, "4.00")]:
+        assert statements.canonical("capex", year).value == amount
+        assert statements.ratio("capex_pct", year).value == Decimal(pct)
     forecast = (handoffs / "CP-2G.md").read_text(encoding="utf-8")
     assert check_forecast_eligibility(cp1_markdown=cp1, forecast_markdown=forecast).eligible
     unscaled = forecast.split(' "forecast_lines":', 1)[0].split(', "currency":', 1)[0] + "}\n```\n"
@@ -99,3 +121,5 @@ def test_raw_forecast_runs_stated_scale_check() -> None:
     )
     assert not withheld.eligible and withheld.suppress_handoff_tables
     assert withheld.reason and "the forecast inputs state no `scale`" in withheld.reason
+    model = {"runFolder": "r2", "sources": [None, {"run": "r1", "module": "CP-1"}]}
+    assert check_forecast_eligibility(run_record={"folder": "r1"}, models=[model]).source == "CP-1"
