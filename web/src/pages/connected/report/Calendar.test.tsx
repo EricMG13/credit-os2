@@ -31,7 +31,7 @@ function entry(module: string, cells: string[], selected = true): OutputEntry {
   };
 }
 
-it("keeps same-date contributions distinct with their original row traces and separate date precision", () => {
+it("draws one event several modules record once, keeps every row trace and shows precision as written", () => {
   entrySequence = 0;
   const event = [
     "2027-Q2",
@@ -65,14 +65,12 @@ it("keeps same-date contributions distinct with their original row traces and se
   const figure = within(document.body);
   const markers = within(figure.getByRole("group", { name: /^Events on a time axis/ }));
   const table = within(figure.getByRole("table", { name: "Published events" }));
-  expect(table.getAllByText("Q2-27")).toHaveLength(2); // §1.1 labels only; traces keep the row.
-  expect(table.getAllByText("quarter")).toHaveLength(2);
+  expect(table.getAllByText("Q2-27")).toHaveLength(1); // §1.1 labels only; one event, both traces kept.
+  expect(table.getAllByText("quarter")).toHaveLength(1);
   expect(table.getByText("15 Apr 2027")).toBeInTheDocument();
   const notes = markers.getAllByRole("button", { name: /Notes due, Q2-27, quarter/ }); // §1.1.
-  expect(notes).toHaveLength(2);
-  notes.forEach((note) => {
-    expect(note).toHaveAttribute("data-event-category", "Scheduled");
-  });
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toHaveAttribute("data-event-category", "Scheduled");
   expect(
     markers.getByRole("button", { name: /Consent outcome, 15 Apr 2027, day/ }),
   ).toHaveAttribute("data-event-category", "Scenario");
@@ -84,7 +82,7 @@ it("keeps same-date contributions distinct with their original row traces and se
     table.getByRole("link", { name: "Source for Notes due · Refinancing & LME" }),
   ).toHaveAttribute("href", `/report/retained%20case#evidence/CP-3C-2~${"3".repeat(64)}-22`);
   expect(figure.queryByText(/approval\.pdf|agreement\.pdf|Earlier revision/)).toBeNull();
-  expect(table.getAllByText("30 Sep 2026")).toHaveLength(2); // §1.1 day notation.
+  expect(table.getAllByText("30 Sep 2026")).toHaveLength(1); // §1.1 day notation.
   expect(table.getByText("Not supplied: publication date was absent")).toBeInTheDocument();
 });
 
