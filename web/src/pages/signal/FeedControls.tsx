@@ -16,9 +16,9 @@ const ORDERS: [FeedOrder, string][] = [
 ];
 const KINDS: [FeedKind, string][] = [
   ["all", "All"],
-  ["regulator", "Regulators"],
+  ["regulator", "Regulatory cases"],
   ["news", "News"],
-  ["ratings", "Ratings"],
+  ["ratings", "Rating actions"],
   ["research", "Research"],
   ["filing", "Filings"],
 ];

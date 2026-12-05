@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -325,6 +325,24 @@ def available_choices(
 def config_for(model: str, effort: str) -> str:
     """The configuration a run of this model and effort launches with."""
     return launch_options(model, effort)[0]
+
+
+def resume_chains(records: Iterable[Record]) -> dict[str, str]:
+    """Each run ID mapped to the ID its resume chain began from, found by following
+    ``resumed_from`` back: runs with the same value are resumes of the same stopped work, however
+    many steps apart. A chain still groups when its first record is absent; a loop in
+    hand-edited records is named by its least ID."""
+    parents = {record.id: record.resumed_from for record in records}
+    chains: dict[str, str] = {}
+    for run_id in parents:
+        path = [run_id]
+        while parent := parents.get(path[-1]):
+            if parent in path:
+                path.append(min(path[path.index(parent) :]))
+                break
+            path.append(parent)
+        chains[run_id] = path[-1]
+    return chains
 
 
 def known_module(name: object, pathway: str = "") -> bool:

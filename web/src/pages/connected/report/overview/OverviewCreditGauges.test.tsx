@@ -349,3 +349,15 @@ it.each([
 ])("reads a value labelled net pro forma: %s", (basis, expected) => {
   expect(statedNetProForma(netPoint(basis))).toBe(expected);
 });
+
+it("marks covenant headroom by the desk's band: 6% is hot where hot is below 10%", () => {
+  const props = rowProps([
+    legal([["Net leverage", "5.00", "4.70", "0.30x", "Passes at or below", "x", ""]]),
+  ]);
+  const snapshot = { ...props.snapshot, creditBands: { covenant_headroom: [25, 10] } };
+  const { container } = render(<OverviewCreditGauges {...props} snapshot={snapshot} />);
+  expect(container.querySelector("[data-covenant] [data-temperature]")).toHaveAttribute(
+    "data-band",
+    "below 10%: hot band",
+  );
+});

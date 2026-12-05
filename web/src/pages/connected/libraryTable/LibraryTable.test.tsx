@@ -77,11 +77,12 @@ const issuerNames = () =>
     .map((cell) => cell.textContent.replace(/^.*?(Issuer \d+)$/, "$1"));
 
 describe("the Library table over 300 issuers", () => {
-  it("draws a window of rows inside a named, focusable scroll box, and the rest as spacers", async () => {
+  it("draws a window of rows inside a named scroll box, and the rest as spacers", async () => {
     serve(reply(300));
     render(<ReportLibrary />);
     const box = await screen.findByRole("region", { name: "Library" });
-    expect(box).toHaveAttribute("tabindex", "0");
+    // The grid is the one tab stop (E-LB-08); the box repeats its name and takes none.
+    expect(box).not.toHaveAttribute("tabindex");
     const drawn = within(box).getAllByRole("row").length;
     expect(drawn).toBeGreaterThan(5);
     expect(drawn).toBeLessThan(60);

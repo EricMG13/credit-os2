@@ -35,7 +35,8 @@ const TYPED_BREAK_HEADERS = [
   "Category / confidence and anchor",
 ];
 
-type Basis = { name: string; column: number };
+/** `percent`: the column's header states percent, so a bare number there is a percent, not a share. */
+type Basis = { name: string; column: number; percent?: boolean };
 
 export function breakPointView(entry: OutputEntry) {
   if (!canReadDownside(entry)) return null;
@@ -119,7 +120,7 @@ function writtenBreaks(entry: OutputEntry) {
       : -1;
   return {
     table: summary,
-    bases: [{ name: REQUIRED_DECLINE, column }],
+    bases: [{ name: REQUIRED_DECLINE, column, percent: declineHeader === PERCENT_COLUMN }],
     test: summary.headers.indexOf("Condition"),
     status: status < 0 ? undefined : status,
     ranked: false,
@@ -138,7 +139,8 @@ const publicText = (text: string) => readerCell(text);
 /** The table's rows as written; only a module-written first-break ranking is ordered by decline. */
 function breakRows(table: Table, basis: Basis, test: number, ranked: boolean, status?: number) {
   const rows = table.rows.map(({ line, cells }) => {
-    const text = cells[basis.column] ?? "";
+    const written = cells[basis.column] ?? "";
+    const text = basis.percent && /^\d+(?:\.\d+)?$/.test(written) ? `${written}%` : written;
     return {
       line,
       label: publicText(cells[test] ?? ""),
