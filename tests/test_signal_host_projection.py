@@ -1,0 +1,204 @@
+"""SignalHost Coverage projection publisher, freshness boundary, and daemon pool tests."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from concurrent.futures import Future
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import pytest
+
+from deploy_workflow.signal import store
+from deploy_workflow.signal.feeds import Entry
+from react_frontend import signal_host
+from react_frontend.signal_host import SignalHost, reconcile_coverage_projection
+
+NOW = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+STAMP = NOW.isoformat()
+
+
+def _seed_store(root: Path) -> tuple[int, str]:
+    with closing(store.open_db(root)) as db:
+        news_id = store.propose_source(db, "Wire", "news", "https://wire.org/rss", "owner")
+        store.set_source_state(db, news_id, "approved")
+        store.add_story(db, news_id, Entry("Public item", "https://wire.org/1", NOW, "Pub"), NOW)
+        vendor_sid, vendor_story = store.fresh_id(db, "sources"), store.fresh_id(db, "stories")
+        with store._write_transaction(db):
+            db.execute(
+                "INSERT INTO sources(id,name,kind,url,state,proposed_by,created_at,"
+                "shared_excerpt_permitted,ai_permitted) VALUES(?,'Vendor','vendor_email',"
+                "'vendor-email://bloomberg.net','approved','owner',?,1,1)",
+                (vendor_sid, STAMP),
+            )
+            db.execute(
+                "INSERT INTO stories(id,source_id,title,link,link_key,title_key,published_at,"
+                "fetched_at,summary,display_only_url,fetch_eligible)"
+                " VALUES(?,?,'Vendor item','','urn:v:1','vendor item',?,?,'Vendor excerpt',"
+                "'https://creditsights.com/d/1',0)",
+                (vendor_story, vendor_sid, STAMP, STAMP),
+            )
+            db.execute(
+                "INSERT INTO story_ai VALUES(?,'written','Why',3,'[\"HY\"]','news',"
+                "NULL,'[]','c',?,'2026-12',0)",
+                (vendor_story, STAMP),
+            )
+        return vendor_sid, str(store.get_meta(db, "store_id"))
+
+
+def _kinds(projection: dict[str, object]) -> list[str]:
+    stories = projection["stories"]
+    assert isinstance(stories, list)
+    return [str(story["kind"]) for story in stories]
+
+
+def test_projection_publish_cutover_spoof_and_epochs(tmp_path: Path) -> None:
+    assert SignalHost(tmp_path, environ={}).publish_coverage_projection() is None
+    vendor_sid, store_id = _seed_store(tmp_path)
+    proj_path = tmp_path / "cov.json"
+    default_host = SignalHost(tmp_path, environ={}, projection_path=proj_path)
+    vendor_host = SignalHost(
+        tmp_path, environ={}, projection_path=proj_path, publish_vendor_to_coverage=True
+    )
+    no_pub_host = SignalHost(tmp_path, environ={}, publish_vendor_to_coverage=True)
+    assert not default_host.publish_vendor_to_coverage and default_host._freshness_executor is None
+
+    pub_default = default_host.publish_coverage_projection()
+    assert pub_default is not None and not pub_default["hasVendorEmail"]
+    assert _kinds(pub_default) == ["news"]
+    with mock.patch("sqlite3.connect", side_effect=AssertionError("must not open SQLite")):
+        assert reconcile_coverage_projection(default_host, pub_default).signal_state == "ok"
+    assert default_host._freshness_executor is None
+
+    # Cutover False -> True -> False without unlinking, then recover()
+    pub_vendor = vendor_host.publish_coverage_projection()
+    assert pub_vendor is not None and pub_vendor["hasVendorEmail"]
+    assert len(pub_vendor["stories"]) == 2
+    pub_back_off = default_host.publish_coverage_projection()
+    assert pub_back_off is not None and pub_back_off["hasVendorEmail"] is False
+    assert _kinds(json.loads(proj_path.read_text(encoding="utf-8"))) == ["news"]
+    vendor_host.recover()
+    pub_vendor = json.loads(proj_path.read_text(encoding="utf-8"))
+    assert reconcile_coverage_projection(vendor_host, pub_vendor).signal_state == "ok"
+    assert reconcile_coverage_projection(None, pub_vendor).signal_state == "stale"
+
+    # Spoofed hasVendorEmail=False & foreign storeId fail closed; publisher resets foreign storeId
+    for host in (None, no_pub_host):
+        res = reconcile_coverage_projection(host, {**pub_vendor, "hasVendorEmail": False})
+        assert res.signal_state == "stale" and _kinds(res.projection) == ["news"]
+    foreign = {**pub_vendor, "storeId": "0123456789abcdef", "signalGeneration": 9, "policyEpoch": 9}
+    assert reconcile_coverage_projection(vendor_host, foreign).signal_state == "stale"
+    proj_path.write_text(json.dumps(foreign), encoding="utf-8")
+    assert (vendor_host.publish_coverage_projection() or {})["storeId"] == store_id
+
+    # CLI revocations fail closed; stale policyEpoch with gen=999 overwritten; bad fails closed
+    with closing(store.open_db(tmp_path)) as db:
+        for flag in ({"ai_permitted": False}, {"shared_excerpt_permitted": False}):
+            store.set_source_policy(db, vendor_sid, **flag)
+            res = reconcile_coverage_projection(no_pub_host, pub_vendor)
+            assert res.signal_state == "stale" and _kinds(res.projection) == ["news"]
+        live_epoch = int(store.get_meta(db, "policy_epoch") or 0)
+    proj_path.write_text(json.dumps({**pub_vendor, "signalGeneration": 999, "policyEpoch": 0}))
+    assert (vendor_host.publish_coverage_projection() or {})["policyEpoch"] == live_epoch
+    bad = {"storeId": store_id, "signalGeneration": [1], "policyEpoch": None}
+    proj_path.write_text(json.dumps(bad), encoding="utf-8")
+    assert (vendor_host.publish_coverage_projection() or {})["storeId"] == store_id
+    for key in ("stories", "issuers"):
+        proj_path.write_text(json.dumps({**pub_vendor, key: None}), encoding="utf-8")
+        repaired = vendor_host.publish_coverage_projection() or {}
+        assert isinstance(repaired.get(key), list)
+    future_proj = json.dumps({**pub_vendor, "policyEpoch": live_epoch + 10})
+    proj_path.write_text(future_proj, encoding="utf-8")
+    assert (vendor_host.publish_coverage_projection() or {})["policyEpoch"] == live_epoch
+    assert (
+        vendor_host.reconcile_projection({**pub_vendor, "policyEpoch": None}).signal_state
+        == "stale"
+    )
+
+    empty_root = tmp_path / "empty"
+    res_missing = reconcile_coverage_projection(SignalHost(empty_root, environ={}), pub_vendor)
+    assert res_missing.signal_state == "stale" and _kinds(res_missing.projection) == ["news"]
+    assert not (empty_root / "signal").exists()
+
+
+def test_freshness_executor_timeout_daemon_and_cancel(tmp_path: Path) -> None:
+    _seed_store(tmp_path)
+    host = SignalHost(tmp_path, environ={}, publish_vendor_to_coverage=True)
+    both_entered, release = threading.Event(), threading.Event()
+    calls_lock, calls = threading.Lock(), 0
+
+    def slow_meta(_db_path: Path) -> tuple[str | None, int | None, int | None]:
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+            if calls >= 2:
+                both_entered.set()
+        release.wait(timeout=1.0)
+        return ("s", 0, 0)
+
+    def run_check() -> None:
+        host.verify_projection_freshness("s", 0, timeout_ms=20.0)
+
+    with mock.patch.object(signal_host, "_read_meta_freshness", side_effect=slow_meta):
+        workers = [threading.Thread(target=run_check) for _ in range(2)]
+        for worker in workers:
+            worker.start()
+        assert both_entered.wait(timeout=1.0)
+        started = time.monotonic()
+        timed = host.verify_projection_freshness("s", 0, timeout_ms=20.0)
+        assert timed.timed_out is True and (time.monotonic() - started) * 1000.0 <= 250.0
+        sig_threads = [t for t in threading.enumerate() if t.name.startswith("sig")]
+        assert sig_threads and all(t.daemon for t in sig_threads)
+        release.set()
+        for worker in workers:
+            worker.join(timeout=2.0)
+    assert host._freshness_executor is not None
+    host._freshness_executor.shutdown(wait=True)
+    assert calls == 2
+
+
+def test_daemon_pool_worker_survives_exceptions_and_linearizes_shutdown(tmp_path: Path) -> None:
+    pool = signal_host._DaemonPool(max_workers=2, prefix="unit")
+    try:
+        for _ in range(3):
+            fut = pool.submit(lambda: (_ for _ in ()).throw(IndexError("boom")))
+            with pytest.raises(IndexError):
+                fut.result(timeout=1.0)
+        assert pool.submit(lambda: "ok").result(timeout=1.0) == "ok"
+    finally:
+        pool.shutdown(wait=True)
+
+    race_pool = signal_host._DaemonPool(max_workers=1, prefix="lin")
+    assert race_pool.submit(lambda: 1).result(timeout=1.0) == 1
+    real_q: Any = race_pool._tasks
+    entered, release = threading.Event(), threading.Event()
+
+    class _InterceptQueue:
+        get = real_q.get
+
+        def put(self, item: Any) -> None:
+            if item is not None and not entered.is_set():
+                entered.set()
+                release.wait(timeout=0.3)
+            real_q.put(item)
+
+    pool_any: Any = race_pool
+    pool_any._tasks = _InterceptQueue()
+    results: list[Future[str]] = []
+    t_sub = threading.Thread(target=lambda: results.append(race_pool.submit(lambda: "done")))
+    t_shut = threading.Thread(target=race_pool.shutdown, kwargs={"wait": True})
+    t_sub.start()
+    assert entered.wait(timeout=1.0)
+    t_shut.start()
+    release.set()
+    t_sub.join(timeout=2.0)
+    t_shut.join(timeout=2.0)
+    assert results[0].result(timeout=1.0) == "done"
+    host = SignalHost(tmp_path, environ={})
+    with mock.patch.object(signal_host, "_read_meta_freshness", side_effect=RuntimeError("boom")):
+        assert host.verify_projection_freshness("s", 0).fresh is False

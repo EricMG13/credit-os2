@@ -35,17 +35,25 @@ it is given an empty one and the gate reports the pass off for want of a key (``
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import queue
 import re
 import sqlite3
 import threading
+import time
 import urllib.parse
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import Future
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypeVar, cast
+from uuid import uuid4
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
@@ -59,12 +67,16 @@ __all__ = [
     "IMPORT_MAX_BODY",
     "PAGE_PATHS",
     "REPLY_HEADERS",
+    "FreshnessCheck",
+    "ProjectionResult",
     "SignalHost",
     "ai_environ",
     "divert",
     "other_method",
+    "reconcile_coverage_projection",
     "reply_headers",
     "running",
+    "strip_vendor_email_rows",
 ]
 
 API_PREFIX = "/signal/api/"
@@ -99,6 +111,228 @@ def ai_environ(environ: Mapping[str, str]) -> Mapping[str, str]:
     return environ if environ.get(AI_SWITCH) == "1" else _NO_ENVIRONMENT
 
 
+@dataclass(frozen=True)
+class FreshnessCheck:
+    """Bounded read-only freshness check outcome against Signal's `meta` table."""
+
+    fresh: bool
+    store_id: str | None
+    policy_epoch: int | None
+    signal_generation: int | None
+    timed_out: bool = False
+
+
+@dataclass(frozen=True)
+class ProjectionResult:
+    """Outcome of reconciling a Coverage Signal projection against live Signal."""
+
+    signal_state: str
+    projection: dict[str, Any]
+    refreshed: bool = False
+
+
+_PUBLISH_ERRORS = (TimeoutError, OSError, sqlite3.Error, store.StoreError, ValueError, TypeError)
+_PROJECTION_SQL = (
+    "SELECT s.id, s.source_id, s.title, s.link, s.summary, s.published_at, s.category,"
+    " s.display_only_url, s.fetch_eligible, src.name AS source_name, src.kind AS source_kind,"
+    " src.shared_excerpt_permitted, src.ai_permitted, a.outcome AS ai_outcome, a.why AS ai_why,"
+    " a.used_vendor_excerpt FROM stories s JOIN sources src ON src.id = s.source_id"
+    " LEFT JOIN story_ai a ON a.story_id = s.id"
+    " WHERE src.state = 'approved' AND src.kind != 'market'"
+)
+_Result = TypeVar("_Result")
+
+
+def strip_vendor_email_rows(projection: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of `projection` with all `vendor_email` stories removed."""
+    cleaned = dict(projection)
+    stories = projection.get("stories")
+    if isinstance(stories, list):
+        cleaned["stories"] = [
+            row
+            for row in stories
+            if not (isinstance(row, Mapping) and row.get("kind") == store.VENDOR_EMAIL)
+        ]
+    cleaned["hasVendorEmail"] = False
+    return cleaned
+
+
+def _strict_int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _open_readonly_db(db_path: Path) -> sqlite3.Connection | None:
+    if not db_path.is_file():
+        return None
+    db = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=0.2)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA query_only = ON")
+    return db
+
+
+def _read_meta_map(db: sqlite3.Connection) -> dict[str, str]:
+    sql = (
+        "SELECT key, value FROM meta WHERE key IN ('store_id', 'signal_generation', 'policy_epoch')"
+    )
+    return {str(row[0]): str(row[1]) for row in db.execute(sql).fetchall()}
+
+
+def _read_meta_freshness(db_path: Path) -> tuple[str | None, int | None, int | None] | None:
+    if (db := _open_readonly_db(db_path)) is None:
+        return None
+    with closing(db):
+        meta_values = _read_meta_map(db)
+    epoch, generation = meta_values.get("policy_epoch"), meta_values.get("signal_generation")
+    return (
+        meta_values.get("store_id"),
+        int(epoch) if epoch is not None else None,
+        int(generation) if generation is not None else None,
+    )
+
+
+def _fresh_keys(projection: Mapping[str, Any]) -> tuple[str, int] | None:
+    store_id = projection.get("storeId")
+    policy_epoch = _strict_int(projection.get("policyEpoch"))
+    if isinstance(store_id, str) and policy_epoch is not None:
+        return store_id, policy_epoch
+    return None
+
+
+def _project_story(row: sqlite3.Row) -> dict[str, Any]:
+    kind = str(row["source_kind"])
+    is_vendor = kind == store.VENDOR_EMAIL
+    excerpt_permitted = bool(row["shared_excerpt_permitted"])
+    disallowed_excerpt = is_vendor and bool(row["used_vendor_excerpt"]) and not excerpt_permitted
+    ai_ok = (
+        row["ai_outcome"] == "written" and row["ai_why"] is not None and bool(row["ai_permitted"])
+    )
+    why = (
+        str(row["ai_why"])
+        if (ai_ok and (kind in store.KINDS or is_vendor) and not disallowed_excerpt)
+        else None
+    )
+    return {
+        "id": str(row["id"]),
+        "sourceId": str(row["source_id"]),
+        "sourceName": str(row["source_name"]),
+        "kind": kind,
+        "title": str(row["title"]),
+        "summary": "" if (is_vendor and not excerpt_permitted) else str(row["summary"]),
+        "why": why,
+        "link": "" if is_vendor else str(row["link"]),
+        "displayOnlyUrl": row["display_only_url"],
+        "fetchEligible": False if is_vendor else bool(row["fetch_eligible"]),
+        "publishedAt": str(row["published_at"]),
+        "category": row["category"],
+    }
+
+
+def _has_vendor_rows(projection: Mapping[str, Any]) -> bool:
+    stories = projection.get("stories")
+    return isinstance(stories, list) and any(
+        isinstance(row, Mapping) and row.get("kind") == store.VENDOR_EMAIL for row in stories
+    )
+
+
+def _existing_projection_current(
+    projection_path: Path,
+    candidate: Mapping[str, Any],
+    policy_epoch: int,
+    signal_generation: int,
+) -> dict[str, Any] | None:
+    if not projection_path.is_file():
+        return None
+    try:
+        existing = json.loads(projection_path.read_text(encoding="utf-8"))
+        if not isinstance(existing, dict):
+            return None
+        existing_gen = _strict_int(existing.get("signalGeneration"))
+        existing_epoch = _strict_int(existing.get("policyEpoch"))
+        if (
+            existing_gen is None
+            or existing_epoch is None
+            or not isinstance(existing.get("stories"), list)
+            or not isinstance(existing.get("issuers"), list)
+        ):
+            return None
+        if (
+            existing.get("storeId") == candidate["storeId"]
+            and existing.get("hasVendorEmail") is candidate["hasVendorEmail"]
+            and _has_vendor_rows(existing) == candidate["hasVendorEmail"]
+            and existing_epoch == policy_epoch
+            and existing_gen >= signal_generation
+        ):
+            return existing
+    except (OSError, ValueError, TypeError) as exc:
+        log.warning("ignoring unreadable Coverage Signal projection: %s", exc)
+    return None
+
+
+def _write_projection_atomic(projection_path: Path, candidate: Mapping[str, Any]) -> None:
+    projection_path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = projection_path.with_name(f".{projection_path.name}.{uuid4().hex}.tmp")
+    try:
+        temp_path.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp_path, projection_path)
+    finally:
+        temp_path.unlink(missing_ok=True)
+
+
+class _DaemonPool:
+    """Bounded daemon worker pool that skips cancelled queued futures."""
+
+    def __init__(self, max_workers: int = 2, prefix: str = "sig") -> None:
+        self._max_workers = max_workers
+        self._prefix = prefix
+        self._tasks: queue.SimpleQueue[
+            tuple[Future[Any], Callable[..., Any], tuple[Any, ...]] | None
+        ] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._closed = False
+
+    def submit(self, fn: Callable[..., _Result], *args: Any) -> Future[_Result]:
+        future: Future[_Result] = Future()
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("cannot schedule new futures after shutdown")
+            if len(self._threads) < self._max_workers:
+                name = f"{self._prefix}-{len(self._threads)}"
+                worker = threading.Thread(target=self._worker, name=name, daemon=True)
+                self._threads.append(worker)
+                worker.start()
+            self._tasks.put((future, fn, args))
+        return future
+
+    def _worker(self) -> None:
+        while (item := self._tasks.get()) is not None:
+            future, fn, args = item
+            if not future.set_running_or_notify_cancel():
+                continue
+            try:
+                result = fn(*args)
+            except Exception as exc:
+                log.debug("Signal worker task failed", exc_info=True)
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+            finally:
+                if not future.done():
+                    future.set_exception(RuntimeError("worker task aborted"))
+
+    def shutdown(self, wait: bool = True) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            threads = list(self._threads)
+            for _ in threads:
+                self._tasks.put(None)
+        if wait:
+            for thread in threads:
+                thread.join()
+
+
 class SignalHost:
     """Signal as the application hosts it: the one background loop, over the store under `root`
     (``loop.root``).
@@ -107,8 +341,155 @@ class SignalHost:
     here, once (``ai_environ``): a process started without the switch stays off until it is
     started again. Building a host opens nothing and starts nothing."""
 
-    def __init__(self, root: Path, *, environ: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        environ: Mapping[str, str],
+        projection_path: Path | None = None,
+        publish_vendor_to_coverage: bool = False,
+    ) -> None:
         self.loop = service.Loop(root, ai=ai_run.Setup(environ=ai_environ(environ)))
+        self.projection_path = projection_path
+        self.publish_vendor_to_coverage = publish_vendor_to_coverage
+        self._publish_lock = threading.Lock()
+        self._executor_lock = threading.Lock()
+        self._freshness_executor: _DaemonPool | None = None
+
+    def _executor(self) -> _DaemonPool:
+        with self._executor_lock:
+            if self._freshness_executor is None:
+                self._freshness_executor = _DaemonPool(max_workers=2, prefix="sig")
+            return self._freshness_executor
+
+    def publish_coverage_projection(self) -> dict[str, Any] | None:
+        """Atomically publish Signal's Coverage projection JSON under `_publish_lock`."""
+        projection_path = self.projection_path
+        if projection_path is None:
+            return None
+        with self._publish_lock:
+            db = _open_readonly_db(self.loop.root / "signal" / "signal.db")
+            if db is None:
+                return None
+            with closing(db):
+                db.execute("BEGIN")
+                try:
+                    meta_values = _read_meta_map(db)
+                    vendor_filter = (
+                        "" if self.publish_vendor_to_coverage else " AND src.kind != 'vendor_email'"
+                    )
+                    query = (
+                        f"{_PROJECTION_SQL}{vendor_filter} ORDER BY s.published_at DESC, s.id DESC"
+                    )
+                    story_rows = db.execute(query).fetchall()
+                    issuer_rows = db.execute(
+                        "SELECT id, name, aliases FROM issuers ORDER BY id"
+                    ).fetchall()
+                finally:
+                    db.execute("ROLLBACK")
+            stories = [_project_story(row) for row in story_rows]
+            signal_generation = int(meta_values.get("signal_generation", "0"))
+            policy_epoch = int(meta_values.get("policy_epoch", "0"))
+            candidate: dict[str, Any] = {
+                "storeId": meta_values.get("store_id"),
+                "signalGeneration": signal_generation,
+                "policyEpoch": policy_epoch,
+                "hasVendorEmail": any(story["kind"] == store.VENDOR_EMAIL for story in stories),
+                "publishedAt": datetime.now(UTC).isoformat(),
+                "stories": stories,
+                "issuers": [
+                    {"id": str(issuer_id), "name": name, "aliases": json.loads(aliases_json)}
+                    for issuer_id, name, aliases_json in issuer_rows
+                ],
+            }
+            current = _existing_projection_current(
+                projection_path, candidate, policy_epoch, signal_generation
+            )
+            if current is not None:
+                return current
+            _write_projection_atomic(projection_path, candidate)
+            return candidate
+
+    def verify_projection_freshness(
+        self, store_id: str, policy_epoch: int, *, timeout_ms: float = 200.0
+    ) -> FreshnessCheck:
+        """Verify `(store_id, policy_epoch)` against live Signal `meta` inside `timeout_ms`."""
+        db_path = self.loop.root / "signal" / "signal.db"
+        future = self._executor().submit(_read_meta_freshness, db_path)
+        result: tuple[str | None, int | None, int | None] | None = None
+        timed_out = False
+        try:
+            result = future.result(timeout=max(timeout_ms, 1.0) / 1000.0)
+        except TimeoutError:
+            future.cancel()
+            log.warning("Signal freshness check timed out after %.1f ms", timeout_ms)
+            timed_out = True
+        except (*_PUBLISH_ERRORS, RuntimeError) as exc:
+            log.warning("Signal freshness check failed closed: %s", exc)
+        if result is None:
+            return FreshnessCheck(False, None, None, None, timed_out=timed_out)
+        return FreshnessCheck(result[0] == store_id and result[1] == policy_epoch, *result)
+
+    def _republish_bounded(self, deadline: float) -> dict[str, Any] | None:
+        remaining_seconds = deadline - time.monotonic()
+        if remaining_seconds <= 0:
+            return None
+        future = self._executor().submit(self.publish_coverage_projection)
+        try:
+            # Documented fail-closed bounded republish path: timeout/error -> stale.
+            return future.result(timeout=remaining_seconds)
+        except TimeoutError:
+            future.cancel()
+            log.warning("Signal projection republish failed closed: timed out")
+            return None
+        except _PUBLISH_ERRORS as exc:
+            log.warning("Signal projection republish failed closed: %s", exc)
+            return None
+
+    def _projection_disallowed(self, projection: Mapping[str, Any]) -> bool:
+        has_vendor_rows = _has_vendor_rows(projection)
+        if has_vendor_rows and projection.get("hasVendorEmail") is not True:
+            return True
+        has_vendor = bool(projection.get("hasVendorEmail", False)) or has_vendor_rows
+        return has_vendor and not self.publish_vendor_to_coverage
+
+    def reconcile_projection(
+        self, projection: Mapping[str, Any], *, timeout_ms: float = 200.0
+    ) -> ProjectionResult:
+        """Reconcile a Coverage projection; zero SQLite opens when `hasVendorEmail` is False."""
+        has_vendor = bool(projection.get("hasVendorEmail", False)) or _has_vendor_rows(projection)
+        if not has_vendor:
+            return ProjectionResult("ok", dict(projection))
+        deadline = time.monotonic() + max(timeout_ms, 1.0) / 1000.0
+        keys = _fresh_keys(projection)
+        if keys is None:
+            return ProjectionResult("stale", strip_vendor_email_rows(projection))
+        store_id, policy_epoch = keys
+        disallowed = self._projection_disallowed(projection)
+        check = self.verify_projection_freshness(store_id, policy_epoch, timeout_ms=timeout_ms)
+        if not disallowed and check.fresh:
+            return ProjectionResult("ok", dict(projection))
+        if (
+            not check.timed_out
+            and check.store_id == store_id
+            and check.policy_epoch is not None
+            and self.projection_path is not None
+        ):
+            published = self._republish_bounded(deadline)
+            if (
+                isinstance(published, dict)
+                and not self._projection_disallowed(published)
+                and (published_keys := _fresh_keys(published)) is not None
+            ):
+                remaining_ms = (deadline - time.monotonic()) * 1000.0
+                if (
+                    remaining_ms > 0
+                    and self.verify_projection_freshness(
+                        *published_keys, timeout_ms=remaining_ms
+                    ).fresh
+                ):
+                    return ProjectionResult("ok", published, refreshed=True)
+        return ProjectionResult("stale", strip_vendor_email_rows(projection))
 
     def answer(self, handler: http_base.Handler, url: urllib.parse.SplitResult) -> Reply:
         """The reply to one request under ``/signal/api/``; a refusal is raised as ``Reply``."""
@@ -145,6 +526,23 @@ class SignalHost:
                 db.close()
         except (OSError, sqlite3.Error, store.StoreError) as error:
             raise OSError(f"cannot open the store under {self.loop.root}: {error}") from error
+        if self.projection_path is not None:
+            self.publish_coverage_projection()
+
+
+def reconcile_coverage_projection(
+    host: SignalHost | None,
+    projection: Mapping[str, Any],
+    *,
+    timeout_ms: float = 200.0,
+) -> ProjectionResult:
+    """Reconcile a Coverage projection; fails closed when `host is None` and vendor rows exist."""
+    has_vendor = bool(projection.get("hasVendorEmail", False)) or _has_vendor_rows(projection)
+    if not has_vendor:
+        return ProjectionResult("ok", dict(projection), refreshed=False)
+    if host is None:
+        return ProjectionResult("stale", strip_vendor_email_rows(projection), refreshed=False)
+    return host.reconcile_projection(projection, timeout_ms=timeout_ms)
 
 
 def _unused_raw_body() -> bytes:
