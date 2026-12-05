@@ -52,6 +52,7 @@ from deploy_vii.context import ContextRefused, RunContext, load_context
 from deploy_vii.inputs import portfolio_export as pe
 from deploy_vii.inputs.csv_text import decode_csv_text
 from deploy_workflow import credit_os_chips as chips
+from deploy_workflow import drawn_names as dn
 from deploy_workflow import handoff_delivery as hd
 from deploy_workflow import library_index as li
 from deploy_workflow import recommendation as rec
@@ -430,6 +431,7 @@ class SnapshotCell:
     written: str | None = None
     number_format: str | None = None
     row_key: _RowKey | None = None
+    row_suffix: str = field(default="", compare=False, repr=False)
 
     @property
     def figure(self) -> Figure | None:
@@ -589,6 +591,8 @@ class Snapshot:
     model_files: Mapping[str, bytes] = field(default_factory=dict)
     model_handoffs: Mapping[str, bytes] = field(default_factory=dict)
     bridge_classifications: Mapping[str, _BridgeClassification] = field(default_factory=dict)
+    # Each handoff's table cells, CP-1 first: what the writer numbers drawn names from (D216).
+    handoff_names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def cells(self) -> Sequence[SnapshotCell]:
         return tuple(cell for block in self.blocks for cell in block.cells)
@@ -862,7 +866,13 @@ def _numbered(cells: list[SnapshotCell]) -> list[SnapshotCell]:
         taken.update((f"{label} ({count})", column) for column in used)
         numbers[(label, index)] = count
     return [
-        cell if index == 0 else replace(cell, row=f"{cell.row} ({numbers[(cell.row, index)]})")
+        cell
+        if index == 0
+        else replace(
+            cell,
+            row=f"{cell.row} ({numbers[(cell.row, index)]})",
+            row_suffix=f"{cell.row_suffix} ({numbers[(cell.row, index)]})",
+        )
         for cell, index in zip(cells, which, strict=True)
     ]
 
@@ -2590,6 +2600,10 @@ def gather(run: SnapshotRun) -> Snapshot:
         model_files=run.model_files,
         model_handoffs={"CP-1": run.handoffs["CP-1"]} if "CP-1" in run.handoffs else {},
         bridge_classifications=state.bridge_classifications,
+        handoff_names={
+            module: dn.table_texts(state.docs[module].lines)
+            for module in sorted(state.docs, key=lambda module: module != "CP-1")
+        },
     )
 
 

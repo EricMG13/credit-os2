@@ -5,6 +5,7 @@ untouched. SYNTHETIC: the invented "Northbridge" case with registers appended to
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -182,3 +183,91 @@ def test_dated_debt_amount_basis_strips_references_and_keeps_written_on_sources(
 )
 def test_label_text_edge_cases(raw: str, expected: str) -> None:
     assert snap.label_text(raw, chips.module_names("full")) == expected
+
+
+def test_model_composition_with_units_and_closing_bloomberg_codes(tmp_path: Path) -> None:
+    """#365 + #412 + #429 composition: Liquidity cash unit, debt money unit on a cited column
+    header, and Model rows carrying both a citation and a closing Bloomberg code stay clean and
+    distinct while Sources preserves the written names."""
+    text = cs.CASES["full"].handoffs["CP-1"].read_text(encoding="utf-8")
+    old_note = (
+        "All money columns below are in the instrument's own currency unless the Reporting "
+        "Currency Amount column says otherwise."
+    )
+    assert old_note in text
+    text = text.replace(old_note, "All monetary entries in this table are GBP millions.", 1)
+    text, count = re.subn(
+        r"(\| (?:Senior secured|Senior unsecured|Secured) \| )(?:USD|EUR|GBP)( \|)",
+        r"\g<1>GBP\g<2>",
+        text,
+    )
+    assert count == 5
+    for old, new in (
+        ("Commitment |", "Commitment (20261204-120000-01) |"),
+        ("| Term Loan B | Term loan |", "| Term Loan B (see p. 4) / BL1111111 | Term loan |"),
+        ("| Revolving Credit Facility |", "| Term Loan B / BL2222222 |"),
+        ("| First lien | Senior secured |", "| First lien / BL9999999 | Senior secured |"),
+    ):
+        assert old in text
+        text = text.replace(old, new, 1)
+
+    cp1_path = tmp_path / "CP-1.md"
+    cp1_path.write_text(text, encoding="utf-8")
+    case = replace(cs.CASES["full"], handoffs={**cs.CASES["full"].handoffs, "CP-1": cp1_path})
+    built = cs.build_case(tmp_path / "workspace", case)
+    snapshot = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    book = load_workbook(BytesIO(writer.workbook_bytes(snapshot)))
+
+    rows = iter(book["Sources"].values)
+    header = next(rows)
+    sources = [dict(zip(header, row, strict=True)) for row in rows]
+
+    # #429 Liquidity cash unit header is preserved on Snapshot.
+    liquidity_headers = [
+        book["Snapshot"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Snapshot"
+        and r["Block"] == "Key figures"
+        and r["Column"] == "Liquidity"
+        and str(r["Row"]).startswith("(header")
+    ]
+    assert liquidity_headers == ["Liquidity (cash) (GBP millions)"]
+
+    # #429 + #365: Debt money unit attaches to the reference-stripped column caption.
+    debt_commitment_headers = [
+        book["Model"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Model"
+        and r["Block"] == "Debt instruments"
+        and r["Column"] == "Commitment (20261204-120000-01)"
+        and str(r["Row"]).startswith("(header")
+    ]
+    assert debt_commitment_headers == ["Commitment (GBP millions)"]
+
+    # #365 + #412: Cited + Bloomberg-coded row labels stay distinct without refs or BL codes.
+    debt_rows = {
+        r["Row"]: book["Model"][r["Cell"]].value
+        for r in sources
+        if r["Sheet"] == "Model" and r["Block"] == "Debt instruments" and r["Column"] == "Row label"
+    }
+    assert debt_rows["Term Loan B / BL2222222"] == "Term Loan B"
+    assert debt_rows["Term Loan B (see p. 4) / BL1111111"] == "Term Loan B (2)"
+    assert len(set(debt_rows.values())) == len(debt_rows)
+
+    # Zero citations leak onto Model, and zero Bloomberg codes or run-code headers leak onto any
+    # reader sheet.
+    for sheet_name in ("Snapshot", "Model", "Inputs", "Matrix"):
+        for row in book[sheet_name].iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str) and not cell.value.startswith("="):
+                    if sheet_name == "Model":
+                        assert "see p. 4" not in cell.value
+                    assert "20261204-120000-01" not in cell.value
+                    assert "BL1111111" not in cell.value
+                    assert "BL2222222" not in cell.value
+                    assert "BL9999999" not in cell.value
+
+    # Sources preserves the written names and never stores drawn `· 2` in Row/Handoff text.
+    written_rows = {r["Row"] for r in sources if r["Block"] == "Debt instruments"}
+    assert {"Term Loan B (see p. 4) / BL1111111", "Term Loan B / BL2222222"} <= written_rows
+    assert any(r["Handoff text"] == "First lien / BL9999999" for r in sources)
