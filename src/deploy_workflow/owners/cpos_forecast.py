@@ -581,6 +581,20 @@ def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
     )
 
 
+def require_stated_scale(cp1: bytes, handoff: bytes, source: str = "CP-2G") -> None:
+    """Refuses `source`'s forecast block (CP-2G's, or CP-1's own layer-1 one) when it states no
+    `scale` over a CP-1 in another unit than millions (D256): accepted unasked, its amounts would
+    read as millions. New publications ask it of CP-2G's block, the library of either. Not part of
+    `parse` or `model_files`: a delivery already made from such a block still re-derives, so it can
+    be read and its model left unpublished. ValueError, as for any unreadable block."""
+    inputs, _ = _stated_block(handoff.decode("utf-8"), source, False)
+    if unscaled_other_unit(inputs, cp1.decode("utf-8")):
+        raise ValueError(
+            "the forecast inputs state no `scale`, and the financial statements are in a unit "
+            "other than millions, so it is unknown whether their amounts are millions or thousands"
+        )
+
+
 def _declined(document: dict[str, object], source: str) -> None:
     """A block whose every driver has all-null values is the method declining to forecast."""
     drivers = document.get("base_drivers")

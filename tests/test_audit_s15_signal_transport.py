@@ -54,7 +54,7 @@ def test_an_edit_that_changes_the_cik_says_its_filing_source_waits(tmp_path: Pat
         0,
         (
             "issuer 1 changed: Alpha Corp; its filing source 1 is deleted;"
-            " its filing source 1 waits for the owner\n"
+            " its filing source 2 waits for the owner\n"
         ),
     )
 

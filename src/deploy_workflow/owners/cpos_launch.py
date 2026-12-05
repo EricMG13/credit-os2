@@ -27,7 +27,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
@@ -61,7 +61,7 @@ from deploy_workflow.changes_check import cp8_issues
 from deploy_workflow.context import CONTEXT_SOURCE_ID, RunContext, load_context
 from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
-from deploy_workflow.credit_os_chips import MODULE_NAMES
+from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
 from deploy_workflow.handoff_delivery import (
     BLANK_SPLITS,
@@ -136,6 +136,7 @@ from deploy_workflow.owners import (
     cpos_launch_methods,
     cpos_periods,
     cpos_reader,
+    pins,
 )
 from deploy_workflow.owners.cpos import (
     MAX_MODULE_WIDTH,
@@ -174,6 +175,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP0_BLOCK,
     CP1_CHECK_BLOCK,
     CP2_PROSE_SCOPE_BLOCK,
+    CP2A_SCENARIOS_PIN,
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
@@ -211,6 +213,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     _none_rule,
     _selector,
     cp2_scorecard_block,
+    cp2a_pinned_block,
     voice_rules,
 )
 from deploy_workflow.owners.cpos_launch_review import _charge_notes, _print_review, _review_lines
@@ -730,7 +733,7 @@ def _resume_sector_rv(
     receipt_path = directory / srv.RECEIPT_FILENAME
     if not (receipt_path.exists() or receipt_path.is_symlink()):
         if not inspection.workbooks:
-            return srv.NOT_APPLICABLE
+            return inspection.as_check()
         if refresh_rv and any(book.has_bloomberg_formulas for book in inspection.workbooks):
             raise LaunchRefused(
                 f"--out {directory}: run folder was prepared offline without a "
@@ -768,8 +771,9 @@ def _resume_sector_rv(
             "source folder"
         )
     if not receipts:
-        return srv.NOT_APPLICABLE
+        return inspection.as_check()
     return srv.SectorRvCheck(
+        refused=inspection.refused,
         workbooks=receipts,
         snapshots=MappingProxyType(snapshots),
         case_kind=case_kind,
@@ -1080,7 +1084,8 @@ def _has_register(text: str, ident: str) -> bool:
     lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
-    return any(re.search(p, text, re.MULTILINE) for p in (tag, heading))
+    body = "\n".join(method_scripts._unfenced(text))
+    return any(re.search(p, body, re.MULTILINE) for p in (tag, heading))
 
 
 def _register_text(text: str, module: str) -> str:
@@ -1594,6 +1599,40 @@ def _with_test_scope(
 # The screen-test changes `prepare` accepts; each needs its own grant on a ruling (`main`).
 TEST_ADAPTATIONS = (TEST_DISTRESS_GRANT,)
 
+# Each context pin slice, the module it is for and what it pins, in the analyst's words.
+_PIN_SLICES = (
+    ("cp2a", "CP-2A", "downside scenarios"),
+    ("cp2d", "CP-2D", "liquidity horizon and minimum cash"),
+    ("cp2e", "CP-2E", "rate shocks, FX shocks and hedge ratio"),
+    ("cp3c", "CP-3C", "repricing step-up"),
+    ("cp3d", "CP-3D", "recovery rate"),
+    ("cp4c", "CP-4C", "EV multiple"),
+)
+
+
+def _refuse_unenforced_pins(settings: RunContext, ordered: Sequence[str]) -> None:
+    """Refuse a context that pins a value no check will hold a handoff to (owner decision D157):
+    only CP-2A's scenarios are held (`_pinned_scenario_issues`), and only on a run that includes
+    CP-2A. One `<json.path>: <message>` problem per slice, joined as `ContextRefused` joins them,
+    which the run start form reads."""
+    names = module_names(settings.run.pathway)
+    problems = []
+    for key, module, what in _PIN_SLICES:
+        if getattr(settings.assumptions, key) is None or (key == "cp2a" and module in ordered):
+            continue
+        why = (
+            f"this run does not include {names[module]}, so it cannot enforce the pinned {what}."
+            if key == "cp2a"
+            else f"this run cannot enforce the pinned {what}: the {names[module]} report is not "
+            "checked against the pin."
+        )
+        problems.append(
+            f"assumptions.{key}: {why} Untick Pin {names[module]} under Scenario assumptions "
+            "(in a context file, set this entry to null) and try again."
+        )
+    if problems:
+        raise LaunchRefused("; ".join(problems))
+
 
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
@@ -1610,6 +1649,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     test_adaptations: Sequence[str] = (),
     reading_notes: Path | None = None,
     high_modules: Sequence[str] = (),
+    named_high: Sequence[str] = (),
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     web_lookup: str = "default",
@@ -1636,7 +1676,11 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     A custom run (``cap`` None, or exactly its computed cap) is completed by the registry's rules
     (`cpos_custom.complete`), priced with the modules in ``high_modules`` at high effort (all of
     them on a config whose own effort is high), and launched at the cap that estimate gives; any
-    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``."""
+    other cap is refused. A preset pathway ignores ``high_modules`` and needs ``cap``.
+
+    ``named_high`` is the operator's own ``--high-modules``: a name outside the planned run is
+    refused. ``high_modules`` only prices the run and drops such a name, as the balanced map's
+    modules outside a run are meant to be dropped."""
     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
@@ -1668,6 +1712,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             test_adaptations=tuple(test_adaptations),
             reading_notes=reading_notes,
             high_modules=tuple(high_modules),
+            named_high=tuple(named_high),
             refresh_rv=refresh_rv,
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
@@ -1783,6 +1828,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     test_adaptations: tuple[str, ...],
     reading_notes: Path | None = None,
     high_modules: tuple[str, ...] = (),
+    named_high: tuple[str, ...] = (),
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
@@ -1841,8 +1887,10 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     planned = plan((*requested, *(("CP-MODEL",) if model_wanted else ())))  # Refuses unknowns.
     ordered = tuple(m for m in planned if m != "CP-MODEL")
     requested = requested or ordered
+    _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+    _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
     effective_lookup = settled_web_lookup(
         web_lookup, ordered, settings.run.case_kind, recorded_lookup
@@ -1898,6 +1946,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ("CP-4C", TEST_DISTRESS_BLOCK, assumed),
         ("CP-5", upstream_scope_note(ordered, phase_selection), True),
         ("CP-2A", STRESS_BLOCK, True),
+        ("CP-2A", cp2a_pinned_block(settings), True),  # empty without pins
         ("CP-DR", PEER_PACK_BLOCK, peer_pack),
         ("CP-DR", CPDR_PRIVATE_PEERS_BLOCK, peer_pack and settings.run.case_kind == "private"),
         (
@@ -2255,6 +2304,7 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += screen_issues(task.module_id, text, task.run.pathway)
         issues += scorecard_issues(task.module_id, text)
         issues += _method_issues(task, text)
+        issues += _pinned_scenario_issues(task, text)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
         forecast = _forecast_issues(
@@ -2521,6 +2571,61 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
         log.warning("CP-2A scenarios not checked against downside_shock: %s", why)
         return ()
     return tuple(pairs)
+
+
+def _written_shocks(text: str) -> list[dict[str, str]] | str:
+    """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
+    `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
+    passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
+    is a mismatch."""
+    table = method_scripts.register_table(text, "T2DS.1")
+    if isinstance(table, str):
+        return table
+    header, rows = table
+    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
+    if columns is None:
+        return "the header lacks exactly one EBITDA decline and one interest increase column"
+    keys = ("ebitda_decline", "interest_increase")
+    return [
+        {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
+    ]
+
+
+def _is_control(row: dict[str, str]) -> bool:
+    return all(_share(cell) == cell and Decimal(cell) == 0 for cell in row.values())
+
+
+def _pinned_scenario_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """CP-2A's T2DS.1 shocks equal the analyst's pinned scenarios (D-ORC-008). Asked only where
+    the instructions state the pins, so a run prepared without them keeps its verdicts. Unlike
+    `_cp2a_scenarios` this fails closed: an unread table would leave the pins unenforced. A module
+    blocked at its gate that writes no T2DS.1 states no scenario."""
+    instructions = task.instructions.partition(METHOD_MARK.encode())[0]
+    if task.module_id != "CP-2A" or f"\n\n{CP2A_SCENARIOS_PIN}.".encode() not in instructions:
+        return ()
+    if _blocked_at_gate(text) and not _has_register(text, "T2DS.1"):
+        return ()
+    context = load_context(task.sources[CONTEXT_SOURCE_ID])
+    rows = _written_shocks(text)
+    if isinstance(rows, str):
+        form = pins.form_from_context("CP-2A", context)
+        pinned = cast("list[dict[str, str]]", form["scenarios"] if form else [])
+        listed = "; ".join(f"{r['ebitda_decline']} / {r['interest_increase']}" for r in pinned)
+        issue = (
+            f"Pinned scenarios: table T2DS.1 cannot be compared with them ({rows}). Write it as "
+            "the pinned scenarios section states. Pinned (EBITDA decline / cash-interest "
+            f"increase): {listed}."
+        )
+        return (issue,)
+    piece = context.assumptions.cp2a
+    if piece is not None and len(rows) == len(piece.scenarios) + 1:
+        control = next((i for i, row in enumerate(rows) if _is_control(row)), None)
+        if control is not None:
+            del rows[control]  # the unstressed control is not one of the analyst's scenarios
+    return tuple(
+        f"Pinned scenarios (CP-2A table T2DS.1): {line}."
+        for line in pins.pin_issues_from_context("CP-2A", context, {"scenarios": rows})
+    )
 
 
 def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
@@ -2905,10 +3010,14 @@ BALANCED_HIGH_MODULES = (
 )
 
 
+def _refuse_stray_high(modules: Sequence[str], ordered: Sequence[str]) -> None:
+    if stray := [m for m in modules if m not in ordered]:
+        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
+
+
 def _high_efforts(
     config: str,
     modules: Sequence[str],
-    ordered: Sequence[str] | None = None,
     flag: str = "--high-modules",
 ) -> dict[str, str]:
     """The per-module effort map for ``flag``; refuses what the model cannot run."""
@@ -2917,8 +3026,6 @@ def _high_efforts(
         raise LaunchRefused(
             f"{flag} needs a config whose model allows high and runs another effort, not {config}"
         )
-    if ordered is not None and (stray := [m for m in modules if m not in ordered]):
-        raise LaunchRefused(f"--high-modules names modules outside this run: {', '.join(stray)}")
     return {m: "high" for m in modules}
 
 
@@ -3091,6 +3198,20 @@ def _record_own_pid() -> None:
     platform_io.write_atomic(Path(target), str(os.getpid()), sync=True)
 
 
+def _offline_hint(prepared: Prepared) -> str:
+    """What an offline launch says next. A formula-bearing Sector RV workbook it left unrefreshed
+    (``not_applicable``) makes `_resume_sector_rv` refuse --live on this folder, for every case
+    kind that --live refreshes (all but synthetic)."""
+    unrefreshed = any(r.status == "not_applicable" for r in prepared.sector_rv.workbooks)
+    if unrefreshed and prepared.plan.run.case_kind != "synthetic":
+        return (
+            "No provider was called. --live will refuse this folder: its formula-bearing Sector RV "
+            "workbook was not refreshed. Start the paid run with --live --ruling <file> and a "
+            "new --out."
+        )
+    return "No provider was called. Add --live --ruling <file> to start the paid run."
+
+
 def _check_cli_route(config: str, live: bool, ruling: Path | None) -> None:
     if live:
         _require_live_route(config)
@@ -3164,6 +3285,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             test_adaptations=adaptations,
             reading_notes=args.reading_notes,
             high_modules=BALANCED_HIGH_MODULES if args.balanced else tuple(args.high_modules),
+            named_high=tuple(args.high_modules),
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
         )
@@ -3174,7 +3296,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
                 flag="--balanced",
             )
             if args.balanced
-            else _high_efforts(args.config, args.high_modules, prepared.ordered)
+            else _high_efforts(args.config, args.high_modules)
             if args.high_modules
             else {}
         )
@@ -3197,7 +3319,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             flush=True,
         )
     if not args.live:
-        print("No provider was called. Add --live --ruling <file> to start the paid run.")
+        print(_offline_hint(prepared))
         return 0
     if width > 1:
         print(parallel_line(width, bool(prepared.plan.retained_handoffs)), flush=True)

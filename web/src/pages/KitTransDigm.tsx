@@ -25,9 +25,8 @@ import {
   filing,
   flowEvidence,
   leverage,
-  pressures,
+  operatingPaths,
   segments,
-  supports,
 } from "./kitTransDigmData";
 import styles from "./KitTransDigm.module.css";
 
@@ -132,14 +131,13 @@ export function KitTransDigm() {
         title="Operating model to credit"
         notes={{
           recorded: flowEvidence.map((value, index) => ({
-            label:
-              [...supports, ...pressures][Math.floor(index / 2)]?.links[index % 2] ?? "Connection",
+            label: operatingPaths[Math.floor(index / 2)]?.links[index % 2] ?? "Connection",
             value,
           })),
           references: [page("4"), `${filing}, pages 10–13`, `${filing}, pages 54–55`],
         }}
       >
-        <CreditFlow supports={supports} pressures={pressures} />
+        <CreditFlow paths={operatingPaths} />
       </Figure>
       <Figure
         title="Credit gauges"

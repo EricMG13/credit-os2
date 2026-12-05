@@ -74,6 +74,7 @@ from deploy_workflow.library_index import (
     completion_records,
     delivery_folder,
     displayed_execution,
+    withheld_model,
 )
 from deploy_workflow.method_scripts_cp1b import period_columns_pinned
 from deploy_workflow.method_specs import METHOD_MARK
@@ -1186,6 +1187,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 "this run; no new call, the delivery is left as it is)",
                 file=sys.stderr,
             )
+            _report_withheld_model(directory, delivered)
             return delivered
         for raw in (
             *sources.values(),
@@ -1231,6 +1233,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         if forecast:
             try:
                 source = "CP-2G" if "CP-2G" in handoffs else "CP-1"
+                if source == "CP-2G":
+                    cpos_forecast.require_stated_scale(handoffs["CP-1"], handoffs[source])
                 cpos_forecast.model_files(handoffs["CP-1"], handoffs[source], source, history=True)
                 if source == "CP-1":
                     cpos_forecast.require_layer1_scale(handoffs["CP-1"])
@@ -1363,6 +1367,15 @@ def _recorded_delivery(directory: Path) -> Path | None:
             f"cpos_delivered: {error}; the folder is finished, start a new run"
         ) from error
     return directory / folder / "delivery.json"
+
+
+def _report_withheld_model(directory: Path, receipt: Path) -> None:
+    """Say on stderr that a finished run's delivery holds a forecast model the library no longer
+    publishes (D256); the library record and log carry the same reason."""
+    folder = receipt.parent.relative_to(directory).as_posix()
+    files = json.loads(receipt.read_bytes())["files"]
+    if (reason := withheld_model(directory, folder, files)) is not None:
+        print(f"Forecast model withheld from the library: {reason}", file=sys.stderr)
 
 
 def _module_execution(
@@ -1542,6 +1555,9 @@ def _signal_rows_from_db(
     db_path: Path, query: str, cutoff: date, limit: int
 ) -> list[dict[str, Any]]:
     if not db_path.is_file():
+        # Documented fail-open, as for a bad database below: the research loop goes on without the
+        # archive, and the log names the path, so a mistyped --signal-root is not read as no news.
+        log.warning("signal_search found no Signal database at %s; returning no stories", db_path)
         return []
     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
     if not tokens:

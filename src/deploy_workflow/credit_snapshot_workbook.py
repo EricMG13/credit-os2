@@ -38,6 +38,7 @@ import json
 import logging
 import math
 import re
+import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -48,12 +49,14 @@ from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow import credit_os_chips as chips
 from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_formulas as fx
+from deploy_workflow import drawn_names as dn
 from deploy_workflow.cp2_scorecard import level_text
 from deploy_workflow.credit_os import cashflow as _cashflow
-from deploy_workflow.credit_os_catalogue import period_order
+from deploy_workflow.credit_os_catalogue import cp1_currency, period_order
 from deploy_workflow.method_scripts import _register_start
 from deploy_workflow.owners.cp2g import DRIVER_LABEL, DRIVER_UNIT
 from deploy_workflow.owners.cpos_periods import period_of
+from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.recommendation import RECOMMENDATION_NAMES
 
 _LOG = logging.getLogger(__name__)
@@ -97,6 +100,7 @@ SOURCE_FINANCIALS, BRIDGE = "Source financials", "EBITDA bridge"
 ADJUSTMENTS = "EBITDA adjustments"
 DEBT_FACILITIES, ASSUMPTIONS = "Debt instruments", "Assumptions"
 HEADER_BLOCK, NEW_ISSUE, INSTRUMENTS = "Header", "New issue", "Instruments"
+AS_WRITTEN_COLUMNS = (*snap.IDENTIFIERS, "Facility id")  # never redrawn
 CONFIRMATION, REFERENCE_UNIT, RUBRIC = "Confirmation", "Reference unit", "Risk rubric"
 INSTRUMENT_INPUTS = (
     *("Type", "Rating bucket", "Level (bp)", "Price", "FIGI", "Bloomberg ID", "Facility rating"),
@@ -185,6 +189,7 @@ LAYOUTS = (
         (
             (("Credit Score", 3), (fx.CREDIT_SCORE, 3), (CONFIRMATION, 3), (REFERENCE_UNIT, 3)),
             ((INSTRUMENTS, 12),),
+            (("Market data withheld", 12),),
             (("Market identifiers", 12),),
             (("Quotes as entered", 12),),
             (("Reference medians", 12),),
@@ -276,6 +281,9 @@ class _Put:
     text: str
     look: str
     item: snap.SnapshotCell | None = None
+    source: str | None = None
+    written: str | None = None
+    suffix: str = ""
 
 
 @dataclass(frozen=True)
@@ -354,7 +362,8 @@ class _Page:
         self.numbers: dict[tuple[str, str], list[Any]] = {}  # the other number cells, by block, row
 
     def put(self, row: int, col: int, span: int, spec: _Put) -> str:
-        """Write `spec` at (row, col), merged over `span` grid columns; return its address."""
+        """Write `spec` at (row, col), merged over `span` grid columns; return its address. A
+        name is drawn without its closing code (D216); Sources lists `spec` as written."""
         item = spec.item
         rounded = False
         if spec.kind == RULE:
@@ -365,6 +374,8 @@ class _Page:
                 figure = rounded_figure(item.text)  # D144: a computed figure is a number
                 rounded = figure is not None
         value = _cell_value(spec, figure)
+        if isinstance(value, str):
+            value = self.book.drawn(spec, value)
         first = self.ws.cell(row=row, column=col)
         self._paint(row, col, span, spec, isinstance(value, int | float))
         first.value = value
@@ -650,9 +661,22 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        caption = "Liquidity (cash)" if (block, column) == (fx.KEY_FIGURES, "Liquidity") else column
+        if (block, column) == (fx.KEY_FIGURES, "Liquidity"):
+            caption = _cash_caption(page, frame.top, span)
+        else:
+            caption = _debt_caption(page, block, column)
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
+
+
+def _cash_caption(page: _Page, row: int, span: int) -> str:
+    """The Liquidity tile heading, with the cash figure's written unit. The tile is narrow, so
+    `row` is made tall enough for the heading wrapped at whole words."""
+    unit = page.book.plan.cash_unit
+    caption = "Liquidity (cash)" if unit is None else f"Liquidity (cash) ({unit})"
+    chars = int(span * page.layout.column_width * CHARS_PER_UNIT)
+    page.height_for(row, LINE_POINTS * len(textwrap.wrap(caption, chars)) + 3)
+    return caption
 
 
 def _block_of(part: _Part) -> str:
@@ -663,7 +687,45 @@ def _with_row_unit(page: _Page, spec: _Put) -> _Put:
     """An EBITDA measures row name with its unit; every other row name as it is."""
     if spec.block != fx.MEASURES:
         return spec
-    return replace(spec, text=page.book.measure_captions.get(spec.row, spec.text))
+    text = page.book.measure_captions.get(spec.row, spec.text)
+    extra = text[len(spec.row) :] if text.startswith(spec.row) else ""
+    return replace(spec, text=text, suffix=f"{spec.suffix}{extra}")
+
+
+def _row_suffix(label: str, present: Sequence[snap.SnapshotCell]) -> str:
+    for cell in present:
+        if cell.row_suffix and label.endswith(cell.row_suffix):
+            return cell.row_suffix
+    if present:
+        first = present[0]
+        if label.startswith(first.row) and len(label) > len(first.row):
+            extra = label[len(first.row) :]
+            if first.row_suffix and first.row.endswith(first.row_suffix):
+                return f"{first.row_suffix}{extra}"
+            return extra
+    return ""
+
+
+def _row_provenance(
+    page: _Page, label: str, cells: Sequence[snap.SnapshotCell | None]
+) -> tuple[str | None, str | None, str]:
+    present = [cell for cell in cells if cell is not None]
+    handoffs = page.book.snapshot.handoff_names
+    source = next(
+        (cell.module for cell in present if cell.module in handoffs),
+        next((cell.module for cell in present if cell.module is not None), None),
+    )
+    suffix = _row_suffix(label, present)
+    base = label[: -len(suffix)] if suffix and label.endswith(suffix) else label
+    written = next(
+        (
+            cell.written
+            for cell in present
+            if cell.kind == snap.COPIED and cell.written is not None and cell.text == base
+        ),
+        None,
+    )
+    return source, written, suffix
 
 
 def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = None) -> int:
@@ -682,7 +744,18 @@ def _part(page: _Page, frame: _Frame, part: _Part, spans: list[int] | None = Non
                 if block == fx.EQUITY
                 else fx.RULE_CAPTIONS.get((block, label), label)
             )
-            spec = _Put(block, label, "Row label", LABEL, caption, LABEL)
+            source, written, suffix = _row_provenance(page, label, cells)
+            spec = _Put(
+                block,
+                label,
+                "Row label",
+                LABEL,
+                caption,
+                LABEL,
+                source=source,
+                written=written,
+                suffix=suffix,
+            )
             page.put(row, col, spans[0], _with_row_unit(page, spec))
             col, offset = col + spans[0], 1
         for i, span in zip(part.indexes, spans[offset:], strict=True):
@@ -728,7 +801,19 @@ def _strip(page: _Page, frame: _Frame, cells: Sequence[snap.SnapshotCell]) -> in
             cell = cells[i]
             col = frame.left + position
             page.put(
-                row, col, 1, _Put(cell.block, cell.row, "Factor name", LABEL, cell.row, "header")
+                row,
+                col,
+                1,
+                _Put(
+                    cell.block,
+                    cell.row,
+                    "Factor name",
+                    LABEL,
+                    cell.row,
+                    "header",
+                    source=cell.module,
+                    suffix=cell.row_suffix,
+                ),
             )
             page.put(row + 1, col, 1, _as_put(cell))
         page.height_for(row, 40)
@@ -869,6 +954,210 @@ def _measure_captions(snapshot: snap.Snapshot) -> dict[str, str]:
         for c in cells.get(fx.MEASURES, ())
         if (c.section, c.line) in units
     }
+
+
+# T4.18 columns that hold money, and how a figure in one starts when it is not money.
+_DEBT_MONEY = {
+    *("carryingvalue", "principal", "drawn", "drawnamount", "outstanding", "commitment"),
+    *("reportingcurrencyamount", "annualamortisation", "annualamortization"),
+}
+_NOT_MONEY = re.compile(
+    r"\s*[(+-]?[\d.,]+(?:\s*[-–]\s*[\d.,]+)?\)?\s*"
+    r"(?:%|bps?\b|basis[\s-]+points?\b|percentage[\s-]+points?\b|pct\b|per ?cent\b)",
+    re.IGNORECASE,
+)
+
+
+def _debt_captions(
+    snapshot: snap.Snapshot,
+    found_blocks: Mapping[tuple[str, str], snap.Block],
+    axis: _ModelAxis,
+) -> dict[tuple[str, str], str]:
+    """The debt money headings that carry a written unit, `<column> (<unit>)`, by (block, column).
+    Capital structure takes it only from the handoff the run pinned."""
+    raw = snapshot.model_handoffs.get("CP-1")
+    if raw is None:
+        return {}
+    doc = snap._doc("CP-1", raw)
+    rows = _debt_rows(doc)
+    if rows is None:
+        return {}
+    declared = fx.debt_heading_unit(doc)
+    units: dict[tuple[str, str], str] = {}
+    if declared is not None and doc.sha256 == snapshot.handoff_sha256.get("CP-1"):
+        capital = found_blocks.get((SNAPSHOT, fx.CAPITAL))
+        cells = capital.cells if capital is not None else ()
+        # Capital structure holds one balance date: its columns are never headed by period.
+        found = _debt_column_units(cells, replace(rows, periods=None), declared)
+        units = {(fx.CAPITAL, c): found[c] for c in ("Principal", "Drawn") if c in found}
+    block = found_blocks.get((MODEL, DEBT_FACILITIES))
+    if block is not None:
+        found = _debt_column_units(block.cells, rows, declared, axis)
+        units.update({(DEBT_FACILITIES, column): unit for column, unit in found.items()})
+    return {key: f"{key[1]} ({unit})" for key, unit in units.items()}
+
+
+@dataclass(frozen=True)
+class _DebtRows:
+    """What T4.18 and its handoff write about the currency and unit of each debt row."""
+
+    section: str  # T4.18 section name, distinguishing its cells from T4.14 date cells
+    currency: dict[int | None, str]  # the `Currency` cell by T4.18 line
+    periods: dict[int | None, tuple[str, str | None]] | None  # (label, T4.14 unit) by T4.18 line
+    reporting: str  # the statements' currency code, empty when CP-1 states no single one
+    noted: bool  # T4.18 carries prose of its own
+
+
+def _debt_rows(doc: snap._Doc) -> _DebtRows | None:
+    """`periods` is None for an undated table; None altogether when T4.18 cannot be read."""
+    try:
+        table = doc.register("T4.18")
+    except (snap._Absent, ValueError):
+        return None
+    indexes = {_clean_label(header): index for index, header in enumerate(table.headers)}
+    periods: dict[int | None, tuple[str, str | None]] | None = None
+    if "periodid" in indexes:
+        registered = _period_register(doc)
+        periods = {
+            row.line: (period.label, period.unit)
+            for row in table.rows
+            if (period := registered.get(_period_field(row, indexes, "periodid"))) is not None
+        }
+    return _DebtRows(
+        table.section,
+        {row.line: _period_field(row, indexes, "currency") for row in table.rows},
+        periods,
+        cp1_currency("\n".join(doc.lines)),
+        fx.debt_noted(doc),
+    )
+
+
+def _debt_cell_money(
+    cell: snap.SnapshotCell, rows: _DebtRows, declared: str | None
+) -> tuple[bool, str, str | None]:
+    """Whether `cell` is a debt money figure, its cleaned column term, and its candidate unit."""
+    if rows.periods is None:
+        term = _clean_label(cell.column)
+        return term in _DEBT_MONEY, term, declared
+    entry = rows.periods.get(cell.line) if cell.section == rows.section else None
+    if entry is None:
+        return False, "", None
+    label, registered = entry
+    if cell.column == label:
+        term, money = "", True
+    elif cell.column.startswith(f"{label} / "):
+        term = _clean_label(cell.column[len(label) + 3 :])
+        money = term in _DEBT_MONEY
+    else:
+        return False, "", None
+    return money, term, _period_debt_unit(declared, registered, rows.noted)
+
+
+def _debt_column_units(
+    cells: Sequence[snap.SnapshotCell],
+    rows: _DebtRows,
+    declared: str | None,
+    axis: _ModelAxis | None = None,
+) -> dict[str, str]:
+    """The unit of each debt money column among `cells`: a column gets one only when every figure
+    in it is written in that unit. A dated table's columns take each row's own period, and Model
+    columns are checked after `_dated_model_aliases` maps them to their rendered heading."""
+    found: dict[str, set[str | None]] = {}
+    for cell in cells:
+        if cell.kind != snap.COPIED:
+            continue
+        money, term, unit = _debt_cell_money(cell, rows, declared)
+        if not money:
+            continue
+        if unit is not None and (
+            _NOT_MONEY.match(_strip_emphasis(cell.text))
+            or not _in_row_currency(unit, rows, cell.line, term, declared is not None)
+        ):
+            unit = None
+        display = axis.label(cell.column) if axis is not None else cell.column
+        found.setdefault(display, set()).add(unit)
+    return {
+        column: unit
+        for column, units in found.items()
+        if len(units) == 1 and (unit := next(iter(units))) is not None
+    }
+
+
+def _period_debt_unit(declared: str | None, registered: str | None, noted: bool) -> str | None:
+    """The T4.18 declaration, else the T4.14 period's currency and unit. None when the two write
+    different money units, or T4.18 writes prose that declares none the parser reads."""
+    period = snap._money_unit_parts(registered) if registered else None
+    if declared is not None:
+        return declared if period is None or snap._money_unit_parts(declared) == period else None
+    return None if noted or period is None else registered
+
+
+_CURRENCY_EXACT_NAMES = {
+    "us dollar": "USD",
+    "us dollars": "USD",
+    "u.s. dollar": "USD",
+    "u.s. dollars": "USD",
+    "united states dollar": "USD",
+    "united states dollars": "USD",
+    "british pound": "GBP",
+    "british pounds": "GBP",
+    "pound sterling": "GBP",
+    "pounds sterling": "GBP",
+    "uk pound": "GBP",
+    "uk pounds": "GBP",
+    "euro": "EUR",
+    "euros": "EUR",
+}
+_CURRENCY_EXACT_SYMBOLS = {"us$": "USD", "€": "EUR", "£": "GBP"}
+_CURRENCY_WITH_QUALIFIER = re.compile(
+    r"([A-Z]{3})\s+(?:"
+    r"(?i:reporting\s+(?:currency|equivalent))"
+    r"|(?i:\((?:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)\))"
+    r"|(?i:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)"
+    r")"
+)
+
+
+def _strip_emphasis(text: str) -> str:
+    return re.sub(r"[*_`]", "", text).strip()
+
+
+def _exact_row_currency(cell: str) -> str | None:
+    """The single ISO 4217 currency code an explicit Currency cell names, else None."""
+    cleaned = re.sub(r"\s+", " ", _strip_emphasis(cell))
+    if not cleaned:
+        return None
+    if cleaned in ISO_4217:
+        return cleaned
+    if (matched := _CURRENCY_WITH_QUALIFIER.fullmatch(cleaned)) and matched[1] in ISO_4217:
+        return matched[1]
+    normalized = cleaned.casefold()
+    if normalized in _CURRENCY_EXACT_SYMBOLS:
+        return _CURRENCY_EXACT_SYMBOLS[normalized]
+    return _CURRENCY_EXACT_NAMES.get(normalized)
+
+
+def _in_row_currency(
+    unit: str, rows: _DebtRows, line: int | None, term: str, declared: bool
+) -> bool:
+    """Whether the figure of T4.18 row `line` in column `term` is in `unit`'s currency. The
+    reporting-currency amount is in the statements' currency; any other amount is in its row's own,
+    which a declaration (`declared`) covers when the row leaves Currency blank, and a period unit
+    does not."""
+    parts = snap._money_unit_parts(unit)
+    if parts is None:
+        return False
+    if term == "reportingcurrencyamount":
+        return rows.reporting == parts[0]
+    raw = rows.currency.get(line, "")
+    if not raw.strip():
+        return declared
+    return _exact_row_currency(raw) == parts[0]
+
+
+def _debt_caption(page: _Page, block: str, column: str) -> str:
+    """The heading for `column`: a debt money column with its unit."""
+    return page.book.debt_captions.get((block, column), column)
 
 
 def _blocks(snapshot: snap.Snapshot) -> dict[tuple[str, str], snap.Block]:
@@ -1150,20 +1439,68 @@ def _model_source_financials(snapshot: snap.Snapshot) -> list[snap.SnapshotCell]
         cells.extend(_source_financial_gap(doc, "T4.9", error))
     else:
         cells.extend(_named_gaps(_calculation_register_cells(calculations), "T4.9"))
-    unique: dict[tuple[str, str], snap.SnapshotCell] = {}
+    return _merged_source_rows(cells)
+
+
+# A statement line's context columns, and how the T4.9 status and limitations columns end.
+_SOURCE_NOTES = {"reportedbasis", "trenddirection", "limitation"}
+_SOURCE_NOTE_ENDS = (" status", " limitations")
+
+
+def _is_source_figure(cell: snap.SnapshotCell) -> bool:
+    return not (
+        cell.column in fx.TAIL_COLUMNS
+        or _clean_label(cell.column) in _SOURCE_NOTES
+        or cell.column.endswith(_SOURCE_NOTE_ENDS)
+    )
+
+
+def _merged_source_rows(cells: Sequence[snap.SnapshotCell]) -> list[snap.SnapshotCell]:
+    """One row per line item. A row's unit and currency are those of the first line that puts a
+    figure on it, and no figure joins a row unless its line writes the same two (or, like the row,
+    none): otherwise it is set apart on a row that carries its own."""
+    tails: dict[tuple[str, str | None, int | None], list[snap.SnapshotCell]] = {}
     for cell in cells:
-        identity = (cell.row, cell.column)
-        existing = unique.get(identity)
-        if existing is None or existing.text == cell.text:
-            unique.setdefault(identity, cell)
-            continue
-        renamed = f"{cell.row} ({cell.text})"
-        unique[(renamed, cell.column)] = replace(cell, row=renamed)
-        # the row set apart keeps the unit and currency its own source row writes
-        source = (cell.row, cell.section, cell.line)
-        for own in cells:
-            if own.column in fx.TAIL_COLUMNS and (own.row, own.section, own.line) == source:
-                unique.setdefault((renamed, own.column), replace(own, row=renamed))
+        if cell.column in fx.TAIL_COLUMNS:
+            tails.setdefault((cell.row, cell.section, cell.line), []).append(cell)
+
+    def written(cell: snap.SnapshotCell) -> frozenset[tuple[str, str]]:
+        own = tails.get((cell.row, cell.section, cell.line), [])
+        return frozenset((c.column, c.text) for c in own)
+
+    held: dict[str, frozenset[tuple[str, str]]] = {}  # row name -> its unit and currency
+    for cell in cells:
+        if _is_source_figure(cell):
+            held.setdefault(cell.row, written(cell))
+    unique: dict[tuple[str, str], snap.SnapshotCell] = {}
+
+    def free(name: str, cell: snap.SnapshotCell) -> bool:
+        existing = unique.get((name, cell.column))
+        return existing is None or existing.text == cell.text
+
+    for cell in cells:
+        own, name = written(cell), cell.row
+        if _is_source_figure(cell):
+            number = 1
+            while held.setdefault(name, own) != own or not free(name, cell):
+                number += 1
+                name = f"{cell.row} ({cell.text})" + (f" ({number - 1})" if number > 2 else "")
+        elif not free(name, cell):
+            name = f"{cell.row} ({cell.text})"
+        elif cell.column in fx.TAIL_COLUMNS and held.setdefault(name, own) != own:
+            continue  # another line's unit or currency does not label this row's figures
+        added = name[len(cell.row) :] if name != cell.row else ""
+        unique.setdefault(
+            (name, cell.column),
+            replace(cell, row=name, row_suffix=f"{cell.row_suffix}{added}"),
+        )
+        # a row set apart keeps the unit and currency its own source row writes
+        if name != cell.row and held.setdefault(name, own) == own:
+            for tail in tails.get((cell.row, cell.section, cell.line), []):
+                unique.setdefault(
+                    (name, tail.column),
+                    replace(tail, row=name, row_suffix=f"{tail.row_suffix}{added}"),
+                )
     return list(unique.values())
 
 
@@ -1977,7 +2314,7 @@ def _dated_debt_cells(
     names = _dated_debt_names(table, indexes, name_field)
     cells: list[snap.SnapshotCell] = []
     dates_seen: set[str] = set()
-    for row, name in zip(table.rows, names, strict=True):
+    for row, (name, suffix) in zip(table.rows, names, strict=True):
         if not name:
             continue
         period_id = _period_field(row, indexes, "periodid")
@@ -1995,17 +2332,20 @@ def _dated_debt_cells(
                     table.section,
                     row.line,
                     written=f"T4.14 did not map {period_id}",
+                    row_suffix=suffix,
                 )
             )
             continue
         if period.label not in dates_seen:
             cells.extend(_registered_dates(period, DEBT_FACILITIES))
             dates_seen.add(period.label)
-        cells.extend(_dated_debt_terms(table, row, name, period.label, columns))
+        cells.extend(_dated_debt_terms(table, row, (name, suffix), period.label, columns))
     return cells
 
 
-def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: str) -> list[str]:
+def _dated_debt_names(
+    table: snap._Table, indexes: dict[str, int], name_field: str
+) -> list[tuple[str, str]]:
     labels = snap._instrument_labels(table, indexes[name_field])
     ids = [_period_field(row, indexes, "facilityid") for row in table.rows]
     names: dict[str, str] = {}
@@ -2018,30 +2358,32 @@ def _dated_debt_names(table: snap._Table, indexes: dict[str, int], name_field: s
             names.setdefault(facility_id, label)
     counts = Counter(names.values())
     occupied = set(labels) | set(names.values())
-    resolved = {}
+    resolved: dict[str, tuple[str, str]] = {}
     for facility_id, name in names.items():
+        suffix = ""
         if counts[name] > 1:
             identity = facility_id if not snap.ILLEGAL.search(facility_id) else "facility"
-            candidate = f"{name} ({identity})"
-            suffix = 2
-            while candidate in occupied:
-                candidate = f"{name} ({identity}, {suffix})"
-                suffix += 1
-            name = candidate
-            occupied.add(name)
-        resolved[facility_id] = name
+            suffix = f" ({identity})"
+            extra = 2
+            while f"{name}{suffix}" in occupied:
+                suffix = f" ({identity}, {extra})"
+                extra += 1
+            occupied.add(f"{name}{suffix}")
+        resolved[facility_id] = (f"{name}{suffix}", suffix)
     return [
-        resolved.get(facility_id, label) for facility_id, label in zip(ids, labels, strict=True)
+        resolved.get(facility_id, (label, ""))
+        for facility_id, label in zip(ids, labels, strict=True)
     ]
 
 
 def _dated_debt_terms(
     table: snap._Table,
     row: snap._Row,
-    name: str,
+    facility: tuple[str, str],
     period: str,
     columns: _DatedDebtColumns,
 ) -> list[snap.SnapshotCell]:
+    name, suffix = facility
     cells = []
     source = table.module, table.section, row.line
     for header, index in columns.properties:
@@ -2051,11 +2393,20 @@ def _dated_debt_terms(
         if index == columns.amount:
             column = period
             cells.append(
-                snap.SnapshotCell(MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header)
+                snap.SnapshotCell(
+                    MODEL, DEBT_FACILITIES, name, "Amount basis", LABEL, header, row_suffix=suffix
+                )
             )
         cells.append(
             snap.SnapshotCell(
-                MODEL, DEBT_FACILITIES, name, column, snap.COPIED, row.cells[index], *source
+                MODEL,
+                DEBT_FACILITIES,
+                name,
+                column,
+                snap.COPIED,
+                row.cells[index],
+                *source,
+                row_suffix=suffix,
             )
         )
     return cells
@@ -2318,17 +2669,29 @@ def _model_row_label(source: str, key: str) -> str:
     return _metric_name(key)
 
 
+# Marks, among the (row, column) pairs already written, the unit a model output gave a row.
+_ROW_UNIT = "Unit: "
+
+
+def _unit_row(label: str, unit: str | None, prior: str | None, seen: set[tuple[str, str]]) -> str:
+    """The row a model figure is written on: `<label> (<unit>)` when the row's unit is another,
+    the handoff's (`prior`) or the one an earlier model output gave it."""
+    if not unit:
+        return label
+    if prior:
+        other = unit != prior
+    else:
+        other = (label, "Unit") in seen and (label, _ROW_UNIT + unit) not in seen
+    return f"{label} ({unit})" if other else label
+
+
 def _append_model_gap(
     cells: list[snap.SnapshotCell],
     seen: set[tuple[str, str]],
     output: _ModelGap,
 ) -> None:
     label = _model_row_label(output.source, output.key)
-    row = (
-        f"{label} ({output.unit})"
-        if output.unit and output.prior_unit and output.unit != output.prior_unit
-        else label
-    )
+    row = _unit_row(label, output.unit, output.prior_unit, seen)
     if (row, output.period) in seen:
         return
     cells.append(
@@ -2347,7 +2710,7 @@ def _append_model_gap(
     seen.add((row, output.period))
     if output.unit and (row, "Unit") not in seen:
         cells.append(_model_unit_cell(row, output.unit, output.source, output.unit_caption))
-        seen.add((row, "Unit"))
+        seen.update(((row, "Unit"), (row, _ROW_UNIT + output.unit)))
 
 
 def _history_model_cells(
@@ -2752,14 +3115,15 @@ def _append_facility_reference_rates(
             rates = [rates]
         if not isinstance(rates, list) or len(rates) > 20:
             continue
-        label = f"{facility['name']} reference rate"
+        suffix = " reference rate"
+        label = f"{facility['name']}{suffix}"
         added = False
         for year, rate in zip(years, rates, strict=False):
             if isinstance(rate, str) and _is_fraction(rate):
-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
+                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
                 added = True
         if added:
-            _append_facility_unit(cells, label)
+            _append_facility_unit(cells, label, suffix)
 
 
 def _append_facility_year_rates(
@@ -2771,21 +3135,22 @@ def _append_facility_year_rates(
         years = facility.get(key)
         if not isinstance(years, list) or len(years) > 20:
             continue
-        label = f"{facility['name']} interest rate"
+        suffix = " interest rate"
+        label = f"{facility['name']}{suffix}"
         added = False
         for year in years:
             if not isinstance(year, dict) or not isinstance(year.get("year"), int):
                 continue
             rate = year.get("rate")
             if isinstance(rate, str):
-                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate)
+                _append_facility_rate(cells, label, f"Base FY{year['year']}", rate, suffix)
                 added = True
         if added:
-            _append_facility_unit(cells, label)
+            _append_facility_unit(cells, label, suffix)
 
 
 def _append_facility_rate(
-    cells: list[snap.SnapshotCell], label: str, period: str, rate: str
+    cells: list[snap.SnapshotCell], label: str, period: str, rate: str, row_suffix: str = ""
 ) -> None:
     cells.append(
         snap.SnapshotCell(
@@ -2798,11 +3163,12 @@ def _append_facility_rate(
             "Model output",
             "forecast_exact.json",
             number_format="0.00%",
+            row_suffix=row_suffix,
         )
     )
 
 
-def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
+def _append_facility_unit(cells: list[snap.SnapshotCell], label: str, row_suffix: str = "") -> None:
     cells.append(
         snap.SnapshotCell(
             MODEL,
@@ -2813,6 +3179,7 @@ def _append_facility_unit(cells: list[snap.SnapshotCell], label: str) -> None:
             "percent",
             "Model output",
             "forecast_exact.json",
+            row_suffix=row_suffix,
         )
     )
 
@@ -2934,11 +3301,7 @@ def _append_model_amount(
         )
         return
     label = _model_row_label(output.source, output.key)
-    row = (
-        f"{label} ({output.unit})"
-        if output.unit and output.prior_unit and output.unit != output.prior_unit
-        else label
-    )
+    row = _unit_row(label, output.unit, output.prior_unit, seen)
     if (row, output.period) not in seen:
         cells.append(
             snap.SnapshotCell(
@@ -2957,7 +3320,7 @@ def _append_model_amount(
         seen.add((row, output.period))
     if output.unit and (row, "Unit") not in seen:
         cells.append(_model_unit_cell(row, output.unit, output.source, output.unit_caption))
-        seen.add((row, "Unit"))
+        seen.update(((row, "Unit"), (row, _ROW_UNIT + output.unit)))
 
 
 def _has_years(output: Any) -> bool:
@@ -3006,10 +3369,32 @@ def _bands(
 # --- The book -------------------------------------------------------------------------------------
 
 
+def _base_row(cell: snap.SnapshotCell) -> str:
+    if cell.row_suffix and cell.row.endswith(cell.row_suffix):
+        return cell.row[: -len(cell.row_suffix)]
+    return cell.row
+
+
+def _drawn_names(snapshot: snap.Snapshot, blocks: Iterable[snap.Block]) -> dn.Names:
+    """Each handoff numbers its own names, as its page does. A name no handoff's table writes (a
+    deal term entered at run start, a forecast facility) is numbered over all of them and then the
+    workbook's own rows, so it never takes a handoff name's drawn form."""
+    shown = [
+        text
+        for block in blocks
+        for cell in block.cells
+        for text in (_base_row(cell), cell.row, cell.written or cell.text)
+    ]
+    handoffs = snapshot.handoff_names
+    every = [text for texts in handoffs.values() for text in texts]
+    return dn.Names({**handoffs, "workbook": (*every, *shown)})
+
+
 class _Book:
     def __init__(self, snapshot: snap.Snapshot) -> None:
         self.snapshot = snapshot
         self.measure_captions = _measure_captions(snapshot)
+        self.debt_captions: dict[tuple[str, str], str] = {}
         self.sources: list[tuple[str, str, _Put]] = []
         self.bases: list[snap.SnapshotCell] = []
         self.writtens: list[snap.SnapshotCell] = []
@@ -3017,6 +3402,21 @@ class _Book:
         self.plan = fx.Plan({}, (), (), ())
         self.formula_text: dict[tuple[str, str], str] = {}
         self.places: dict[tuple[str, str, str, str], str] = {}  # cells with no Sources row
+        self.names = dn.Names({})
+
+    def drawn(self, spec: _Put, text: str) -> str:
+        """`text` of `spec` as its sheet draws it. Identifier cells, the market sheet's own rows
+        and prose paragraphs are drawn as written."""
+        item = spec.item
+        if spec.column in AS_WRITTEN_COLUMNS or spec.block in snap._PROSE_BLOCKS:
+            return text
+        if item is None:
+            if spec.source == snap.RV_MODULE:
+                return text
+            return self.names.label(text, spec.source, spec.written, suffix=spec.suffix)
+        if item.module == snap.RV_MODULE:
+            return text
+        return self.names.draw(text, item.module, item.written)
 
     def add_source(self, sheet: str, cell: str, spec: _Put) -> None:
         self.sources.append((sheet, cell, spec))
@@ -3029,8 +3429,10 @@ class _Book:
 
     def build(self) -> bytes:
         self.plan = fx.extend(self.snapshot, _blocks(self.snapshot))
+        self.names = _drawn_names(self.snapshot, self.plan.found.values())
         self._link_financials_to_model()
         axis = _model_periods(self.plan.found)
+        self.debt_captions = _debt_captions(self.snapshot, self.plan.found, axis)
         first = True
         for layout in LAYOUTS:
             ws = self.workbook.active if first else self.workbook.create_sheet()

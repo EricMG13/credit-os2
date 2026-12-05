@@ -1145,6 +1145,7 @@ class ModuleTools:
             return f"ERROR: {result.reason}"
         if self.lookup is not None:
             self.lookup.record_discovered(hit.url for hit in result.hits)
+            self.lookup.record_web_search(hit.url for hit in result.hits)
         self._web_search_event(provider=result.provider, hits=len(result.hits))
         return format_search_frame(result)
 
@@ -1155,22 +1156,28 @@ class ModuleTools:
     def sec_filing_list(self, cik: str) -> str:
         if not isinstance(cik, str):
             return "ERROR: cik must be text"
-        if (blocked := self._block_outgoing("sec_filing_list", cik)) is not None:
+        if (blocked := self._block_outgoing("sec_filing_list", cik, cik_field=True)) is not None:
             return blocked
         return self._web_result(self._lookup().filing_list(cik), "sec_filing_list")
 
     def sec_concept_facts(self, cik: str, tag: str, taxonomy: str = "us-gaap") -> str:
         if not all(isinstance(v, str) for v in (cik, tag, taxonomy)):
             return "ERROR: cik, tag and taxonomy must be text"
-        for candidate in (cik, tag, taxonomy):
-            if (blocked := self._block_outgoing("sec_concept_facts", candidate)) is not None:
+        for candidate, cik_field in ((cik, True), (tag, False), (taxonomy, False)):
+            blocked = self._block_outgoing("sec_concept_facts", candidate, cik_field=cik_field)
+            if blocked is not None:
                 return blocked
         return self._web_result(
             self._lookup().concept_facts(cik, tag, taxonomy), "sec_concept_facts"
         )
 
-    def _block_outgoing(self, tool: str, text: str) -> str | None:
-        """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text."""
+    def _block_outgoing(self, tool: str, text: str, *, cik_field: bool = False) -> str | None:
+        """Pre-flight leak blocker for outbound queries and URLs; never logs raw query text.
+
+        Two exceptions to the source figure rule; a source file name still blocks both. In the
+        ``cik`` field of ``sec_filing_list`` and ``sec_concept_facts``, a number SEC's company
+        search returned in this run (owner decision D169). In ``fetch_page``, an address exactly
+        as this run's web search returned it (D209)."""
         files = {
             name: "\n".join(s["pages"])
             for name, s in self.sources.items()
@@ -1185,6 +1192,11 @@ class ModuleTools:
         if blocked is None:
             return None
         category, _detail = blocked
+        if category == "source_figure" and (
+            (cik_field and self._lookup().returned_by_company_search(text))
+            or (tool == "fetch_page" and self._lookup().returned_by_web_search(text))
+        ):
+            return None
         if self.events is not None:
             digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
             append_event(
@@ -1678,9 +1690,67 @@ _FILING_STOPWORDS = frozenset(
     }
 )
 _ALLOWED_TOKEN = re.compile(r"[a-z0-9]{2,}")
+# Owner decision D208: words about a document's kind, which alone do not mark a query as carrying
+# a file name. A closed list of at most 30; never a company, deal, project, person or product
+# name. A whole file name or stem stays blocked even when every word of it is here.
+_GENERIC_DOCUMENT_WORDS = frozenset(
+    {
+        "account",
+        "accounts",
+        "agreement",
+        "amendment",
+        "certificate",
+        "compliance",
+        "credit",
+        "debt",
+        "draft",
+        "earnings",
+        "executed",
+        "facility",
+        "final",
+        "financial",
+        "indenture",
+        "interim",
+        "loan",
+        "memo",
+        "memorandum",
+        "model",
+        "notes",
+        "offering",
+        "prospectus",
+        "quarterly",
+        "results",
+        "schedule",
+        "sec",
+        "sheet",
+        "statement",
+        "term",
+    }
+)
+_WORD_BREAK = r"[\W_]+"
 _STANDALONE_NUMBER = re.compile(
     r"(?<![A-Za-z0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
     r"(?=[A-Za-z]*(?![A-Za-z0-9]|\.\d))"
+)
+_NUMBER = re.compile(r"(?<![0-9.])((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?!\.?\d)")
+# Letters never shield a figure ("cash425", "425x2"). Read with the letters removed, twice: a dot
+# after letters is either punctuation ("no.425") or a decimal point ("usd.85"). Adjacent dots
+# ("..") are never a decimal point.
+_LETTERS = (re.compile(r"[a-z]+"), re.compile(r"[a-z]+\.+"))
+_DOTS = re.compile(r"\.+")
+_MULTI_DOT = re.compile(r"\.{2,}")
+_SEG = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+_DOTTED_CHAIN = re.compile(
+    rf"(?<![0-9.])\.+{_SEG}(?:\.+{_SEG})+(?!\d)"
+    rf"|(?<![0-9.]){_SEG}(?:\.+{_SEG}){{2,}}(?!\d)"
+    rf"|(?<![0-9.]){_SEG}\.+{_SEG}(?=\.+[a-z\x00])"
+)
+_DOT_THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:\.\d{3}){2,6}")
+# Thousands written with one separator: dot, space (NFKC folds the no-break spaces to it) or
+# apostrophe. Looked for at every digit run, so a neighbouring column cannot hide a figure; at
+# most seven groups. Group 3 is a decimal tail after another separator.
+_GROUPED = re.compile(
+    r"(?<!\d)(?=([1-9]\d{0,2}([ .'’])\d{3}(?:\2\d{3}){0,5}(?!\d))(?:(?!\2)[.,](\d+))?)"
 )
 
 
@@ -1712,17 +1782,79 @@ def _canonical_figure(token: str) -> str | None:
             value = Decimal(raw).normalize()
     except DecimalException:
         return None
-    if value == value.to_integral_value():
-        integral = int(value)
-        return None if _is_benign_number(integral) else str(integral)
-    return format(value, "f")
+    if value == value.to_integral_value() and value <= 2100 and _is_benign_number(int(value)):
+        return None
+    return format(value, "f")  # not str(int(value)), which refuses more than 4300 digits
 
 
-def _private_figures(text: str) -> set[str]:
-    """Extract canonical private numeric tokens, excluding bare years and trivial counts."""
-    tokens = _STANDALONE_NUMBER.findall(_normalise_leak_text(text))
+def _canonical_figures(tokens: Sequence[str]) -> set[str]:
     candidates = [cand for tok in tokens for cand in (tok, *(tok.split(",") if "," in tok else ()))]
     return {fig for cand in candidates if (fig := _canonical_figure(cand)) is not None}
+
+
+def _standalone_figures(text: str) -> set[str]:
+    """The figures of ``text`` that no letter, digit or dot runs into from the left."""
+    return _canonical_figures(_STANDALONE_NUMBER.findall(_normalise_leak_text(text)))
+
+
+def _grouped_numbers(text: str, cleared: set[str]) -> list[str]:
+    """The numbers a thousands grouping may spell: its first two groups, first three, and so on
+    (the next column of a table can look like a further group), and the whole with its tail. Groups
+    that are each a ``cleared`` figure are declared names side by side, not one number."""
+    found = []
+    for match in _GROUPED.finditer(text):
+        written, separator, tail = match.groups()
+        groups = written.split(separator)
+        if separator == "." and len(groups) == 2 and not tail:
+            continue  # "4.125" is a decimal: a dot grouping needs a second dot or a comma tail
+        found += [
+            "".join(groups[:size])
+            for size in range(2, len(groups) + 1)
+            if not cleared.issuperset(groups[:size])
+        ]
+        if tail:
+            found.append(f"{''.join(groups)}.{tail}")
+    return found
+
+
+def _dotted_chain_numbers(text: str) -> list[str]:
+    """Segments of multi-dot numeric chains (e.g. ``1.2.37481926`` or ``.1.37481926``) that are
+    not dot-separated thousands groupings."""
+    tokens: list[str] = []
+    for chain in _DOTTED_CHAIN.findall(text):
+        head, _, tail = chain.partition(",")
+        if _DOT_THOUSANDS.fullmatch(head) and "." not in tail:
+            continue
+        tokens.extend(seg for seg in _DOTS.split(chain) if seg)
+    return tokens
+
+
+def _letter_and_dot_figures(text: str) -> list[str]:
+    """Extract numbers and multi-dot chain segments after stripping letters and adjacent dots."""
+    found = _dotted_chain_numbers(text)
+    for letters in _LETTERS:
+        stripped = letters.sub(" ", text)
+        for candidate in dict.fromkeys((stripped, _MULTI_DOT.sub(" ", stripped))):
+            found.extend(_NUMBER.findall(candidate))
+            found.extend(_dotted_chain_numbers(candidate))
+    return found
+
+
+def _private_figures(text: str, declared: Sequence[str] = ()) -> set[str]:
+    """Extract canonical private numeric tokens, excluding bare years and trivial counts: the
+    standalone figures, those read with the letters removed, and thousands groupings read whole.
+    The readings split a grouping differently, so none replaces another. ``declared`` names are
+    left out of all but the first."""
+    normal = _normalise_leak_text(text)
+    unnamed = _without_coded_names(normal, declared)
+    readings = (
+        (unnamed, _without_coded_names(normal, declared, strip_dots=True))
+        if declared
+        else (unnamed,)
+    )
+    other = [tok for reading in readings for tok in _letter_and_dot_figures(reading)]
+    grouped = _grouped_numbers(unnamed, _standalone_figures(" ".join(declared)))
+    return _standalone_figures(text) | _canonical_figures([*other, *grouped])
 
 
 def _query_variants(text: str) -> tuple[str, ...]:
@@ -1748,7 +1880,8 @@ def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
         return []
     base = norm.removesuffix(".jsonl") if norm.endswith(_CONVERTED_JSONL_SUFFIXES) else norm
     stem = PurePath(base).stem
-    candidates = [norm, *([stem] if len(stem) >= 2 else []), *_ALLOWED_TOKEN.findall(stem)]
+    words = [w for w in _ALLOWED_TOKEN.findall(stem) if w not in _GENERIC_DOCUMENT_WORDS]
+    candidates = [norm, *([stem] if len(stem) >= 2 else []), *words]
     return [
         tok
         for tok in dict.fromkeys(candidates)
@@ -1756,6 +1889,16 @@ def _filename_tokens(name: str, allowed: set[str]) -> list[str]:
         and tok not in allowed
         and not (tok.isdigit() and _is_benign_number(int(tok)))
     ]
+
+
+def _token_pattern(token: str) -> str:
+    """``token`` as written; a name or stem holding a generic document word also with its words
+    joined any other way ("debt-schedule"), as that word no longer blocks on its own."""
+    words = [w for w in re.split(_WORD_BREAK, token) if w]
+    written = re.escape(token)
+    if len(words) < 2 or _GENERIC_DOCUMENT_WORDS.isdisjoint(words):
+        return written
+    return f"(?:{written}|{_WORD_BREAK.join(map(re.escape, words))})"
 
 
 def _filename_leak(
@@ -1768,10 +1911,25 @@ def _filename_leak(
     }
     for name in files:
         for token in _filename_tokens(name, allowed):
-            pattern = re.compile(rf"(?<![A-Za-z0-9]){re.escape(token)}(?![A-Za-z0-9])")
+            pattern = re.compile(rf"(?<![A-Za-z0-9]){_token_pattern(token)}(?![A-Za-z0-9])")
             if any(pattern.search(variant) for variant in variants):
                 return "source_filename", f"matched source file token {token!r}"
     return None
+
+
+def _without_coded_names(variant: str, declared: Sequence[str], *, strip_dots: bool = False) -> str:
+    """``variant`` without the declared names, and words in them, that mix letters and digits
+    ("studio425", "ir.163.com"), so a declared name is not read as a figure. When ``strip_dots``
+    is true, trailing dots after a declared name are removed so attached figures are read whole."""
+    suffix = r"\.*" if strip_dots else ""
+    replacement = "\n" if strip_dots else "\x00"
+    for term in declared:
+        name = _normalise_leak_text(term)
+        for word in (name, *_ALLOWED_TOKEN.findall(name)):
+            if any(c.isdigit() for c in word) and any(c.isalpha() for c in word):
+                pattern = rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9]){suffix}"
+                variant = re.sub(pattern, replacement, variant)
+    return variant
 
 
 def check_outgoing_query(
@@ -1789,8 +1947,9 @@ def check_outgoing_query(
     variants = _query_variants(text)
     if found := _filename_leak(variants, files, allowed_terms):
         return found
-    variant_figs = [_private_figures(v) for v in variants]
-    allowed_figures = _private_figures(" ".join(allowed_terms))
+    variant_figs = [_private_figures(v, allowed_terms) for v in variants]
+    # A declared name clears only what stands alone in it: never digits joined to its letters.
+    allowed_figures = _standalone_figures(" ".join(allowed_terms))
     targets = {fig for figs in variant_figs for fig in figs if fig not in allowed_figures}
     if not targets:
         return None
