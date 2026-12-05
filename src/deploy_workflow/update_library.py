@@ -285,6 +285,8 @@ def publication_fields(workspace: Path, store: dict[str, Any], library: Library)
             run["executionMode"] = "host-session"
         else:
             run.pop("executionMode", None)
+        if "forecastWithheld" in record:
+            run["forecastWithheld"] = record["forecastWithheld"]
         delivered = library.deliveries.get(folder)
         if delivered is not None and (
             holds := action_treatment(workspace / "runs" / folder, store, key, delivered)

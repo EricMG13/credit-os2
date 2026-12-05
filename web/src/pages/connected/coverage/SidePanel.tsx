@@ -158,7 +158,17 @@ export function SidePanel({ data, group, rows, row, onClose, depth = "compact" }
   // to the row's button once the body has unmounted.
   useLayoutEffect(() => {
     const node = body.current;
-    if (node && !node.contains(document.activeElement)) heading.current?.focus();
+    if (node && !node.contains(document.activeElement)) {
+      // Focus without the browser's own scroll: the card sits at the foot of the side stack, so bring
+      // its heading to the top when it, or the panel heading under it, is off screen (E-CV-13).
+      heading.current?.focus({ preventScroll: true });
+      const title = node.closest("section")?.querySelector("h2");
+      const off = (el: Element | null | undefined) => {
+        const box = el?.getBoundingClientRect();
+        return box !== undefined && (box.top < 0 || box.bottom > window.innerHeight);
+      };
+      if (off(title) || off(heading.current)) title?.scrollIntoView({ block: "start" });
+    }
     const exit = closing;
     return () => {
       if (exit.current) openerOf(issuer.key)?.focus();

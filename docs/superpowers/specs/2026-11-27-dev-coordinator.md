@@ -1,5 +1,5 @@
 # Credit OS2 development coordinator
-Revised operating specification · 27 November 2026, amended 1 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
+Revised operating specification · 27 November 2026, amended 1 and 2 December 2026 · pilot scope is software development in EricMG13/credit-os2. CP-OS continues to own paid issuer workflows. Project policy applies to the development coordinator in the initiating Claude, Codex, Gemini (Antigravity), or OpenChamber session.
 
 Use subscription access by default for development workers and reviewers. Use Astra at medium
 effort on Codex, the `CLAUDE.md` `mx-*` routing on Claude (Fable at high effort only for
@@ -22,6 +22,34 @@ If the approved route cannot be verified, bounded or run within capacity, queue 
    control can enforce the approved route. Record each child's session ID and attempt ID in the
    shared ledger. A separate OpenChamber worktree session remains an option when explicitly
    approved; the card identifies how the owner will follow it and where the evidence will appear.
+5. The approval card carries one line, `xloop: yes/no`, which the owner answers on the card; there
+   is no separate question. An unanswered line means no. With yes, the run follows
+   [xloop stage](#xloop-stage).
+
+### xloop stage
+
+xloop is a cross-vendor review loop installed outside this repository. When the card says
+`xloop: yes`, the coordinator runs it as one of its own stages; xloop adds no second coordinator,
+ledger or approval, and nothing here depends on xloop being installed. Without it, or with no,
+the run proceeds as before.
+
+1. **Plan review.** The two vendors other than the host client (of Claude Code, Codex and
+   Antigravity) review the plan in parallel. The coordinator consolidates their findings into one
+   final plan before any writer is dispatched; a final plan that differs from the approved one is a
+   new plan revision and needs the owner's approval. This review replaces `/advisor` on that plan.
+2. **Code inspection.** After the build, Claude or Codex, whichever did not build, inspects the
+   code; Codex inspects code built by Gemini. Gemini never inspects code. The inspection runs
+   before the independent integrated review and does not replace it.
+3. **Ledger and ceiling.** Each xloop reviewer or inspector call is reserved and recorded in the
+   shared run ledger as a reviewer attempt with its role, client, requested and observed model and
+   effort, and attempt ID. It counts against the card's worker ceiling.
+4. **Routes.** xloop calls use only the model routes approved on the card: Astra at medium effort
+   on Codex, the `CLAUDE.md` `mx-*` routing on Claude and the `GEMINI.md` ladder on Antigravity.
+5. **Launch mode.** xloop's runner starts separate CLI processes (`claude -p`, `codex exec`,
+   `agy -p`). The card names this launch mode and the owner accepts it per run, as for any
+   separate worker session.
+6. **Experiments.** xloop reviews are excluded from reviewer-route experiments unless the owner
+   approves otherwise.
 
 ## What the analyst sees
 

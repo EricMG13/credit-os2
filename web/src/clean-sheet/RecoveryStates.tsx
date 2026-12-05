@@ -91,7 +91,14 @@ function sanitizeReturnPath(returnTo?: string): string | undefined {
  * Clean-sheet session expiry recovery card directing the user back to `/auth/start` while
  * optionally showing a sanitized local return path in reader guidance.
  */
-export function SessionExpiredRecovery({ returnTo }: { returnTo?: string }) {
+export function SessionExpiredRecovery({
+  returnTo,
+  local = false,
+}: {
+  returnTo?: string;
+  /** Local work-PC mode has no sign-in page: the device signs in on its own, so Reload is the way back. */
+  local?: boolean;
+}) {
   const safeReturn = sanitizeReturnPath(returnTo);
 
   return (
@@ -110,14 +117,28 @@ export function SessionExpiredRecovery({ returnTo }: { returnTo?: string }) {
           Your session has ended
         </h2>
         <p className="reading-copy text-small text-[var(--cs-ink-secondary)]">
-          Sign in again with your work account to continue where you left off.
-          {safeReturn ? ` After signing in, return to ${safeReturn}.` : ""}
+          {local
+            ? "This device signs in automatically. Reload the page to continue."
+            : "Sign in again with your work account to continue where you left off."}
+          {safeReturn && !local ? ` After signing in, return to ${safeReturn}.` : ""}
         </p>
         <div className="mt-1 flex flex-wrap items-center gap-3">
-          <Button href="/auth/start">Sign in again</Button>
-          <Button href="/sign-in" color="secondary">
-            Open sign-in page
-          </Button>
+          {local ? (
+            <Button
+              onPress={() => {
+                window.location.reload();
+              }}
+            >
+              Reload
+            </Button>
+          ) : (
+            <>
+              <Button href="/auth/start">Sign in again</Button>
+              <Button href="/sign-in" color="secondary">
+                Open sign-in page
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </section>

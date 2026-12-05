@@ -1,8 +1,8 @@
 """CP-MODEL publication registers -> Evidence page (task 7.1a).
 
 The Model destination manifest, the calculation JSON identity and the publication provenance
-are provenance of the published Model, not Front Page figures; the Model panel (app.js) and
-the CP-MODEL module page draw them, so they bind to the Evidence rail destination only.
+are provenance of the published Model, not Front Page figures; they bind to the Evidence rail
+destination only, which is where app.js draws them (the Model panel links to it).
 """
 
 from deploy_vii.bindings import Binding, BindingMap

@@ -1052,7 +1052,7 @@
           ],
           "sourceWeeksHeading": "Items per week, 6 weeks",
           "digestForm": {
-            "name": "New digest",
+            "name": "",
             "covers": "All stories",
             "coversOptions": [
               "All stories",

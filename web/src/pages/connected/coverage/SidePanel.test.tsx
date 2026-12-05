@@ -120,6 +120,61 @@ describe("SidePanel", () => {
     expect(screen.queryByText("news unavailable")).toBeNull();
   });
 
+  describe("peers: the unit of a figure written beside words (D-SVC-002)", () => {
+    const words = (unit = ""): Coverage["facts"][number] => ({
+      ...fact("b", NET, "n.m.", unit),
+      at: null,
+    });
+    const peersPanel = (facts: Coverage["facts"], netLeverage: string | null) => {
+      const data = build(["a", "b"], [fact("a", NET, "2.25", "x"), ...facts], {
+        peers: {
+          "FY/2024-Q3": {
+            a: {
+              computed: true,
+              fewer: true,
+              netLeverage: "2.25",
+              peers: [{ issuer: "b", name: "Issuer B", named: true, netLeverage }],
+            },
+          },
+        },
+      });
+      panel(data, "compact");
+      const region = screen.getByRole("region", { name: "Nearest peers" });
+      return within(region).getByRole("listitem").lastElementChild?.textContent;
+    };
+
+    it("draws the figure's written unit, wherever the words sit", () => {
+      expect(peersPanel([words(), fact("b", NET, "4.5", "x")], "4.5")).toBe("net leverage 4.50x");
+      cleanup();
+      expect(peersPanel([fact("b", NET, "4.5", "x"), words("%")], "4.5")).toBe(
+        "net leverage 4.50x",
+      );
+    });
+
+    it("draws no unit where the figure is written with none", () => {
+      expect(peersPanel([words("x"), fact("b", NET, "4.5", "")], "4.5")).toBe("net leverage 4.5");
+    });
+
+    it("gives no unit to two figures differing in value or in unit", () => {
+      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "6.00", "x")], "4.5")).toBe(
+        "net leverage 4.5",
+      );
+      cleanup();
+      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "4.5", "%")], "4.5")).toBe(
+        "net leverage 4.5",
+      );
+    });
+
+    it("takes no unit from a gap, and keeps the unit of one figure written twice", () => {
+      const gap = { ...fact("b", NET, "9.00", "%"), gap: true };
+      expect(peersPanel([gap, fact("b", NET, "4.5", "x")], "4.5")).toBe("net leverage 4.50x");
+      cleanup();
+      expect(peersPanel([fact("b", NET, "4.5", "x"), fact("b", NET, "4.50", "x")], "4.5")).toBe(
+        "net leverage 4.50x",
+      );
+    });
+  });
+
   describe("the stale mark (C3-Q6): one per card", () => {
     const MARK = '[title="Last good read of the RV book"]';
     const withDm = (rv: Options) =>

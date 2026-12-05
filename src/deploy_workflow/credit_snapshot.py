@@ -2543,7 +2543,7 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         context=_context(folder, sources, identity),
         references=_references(stores),
         market=_market_sheets(folder, sources),
-        execution=_execution(completion),
+        execution=_execution(completion, folder),
         model_files={
             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
             for name in (
@@ -2559,12 +2559,18 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
     )
 
 
-def _execution(completion: Mapping[str, object]) -> dict[str, str]:
-    """The completion record's `module_execution` as module -> word (text of any non-text value)."""
+def _execution(completion: Mapping[str, object], folder: Path) -> dict[str, str]:
+    """The completion record's `module_execution` as module -> word (text of any non-text value),
+    read as the app and the Library read it: a run with adapter calls only is `synthetic`."""
     held = completion.get("module_execution")
     if not isinstance(held, dict):
         return {}
-    return {str(module): str(how) for module, how in held.items()}
+    try:
+        _, workflow, _ = li.workflow_run(folder)
+    except li.Refused:
+        return {str(module): str(how) for module, how in held.items()}
+    shown = li.displayed_execution(folder, workflow, held, unproven_on_refusal=True)
+    return {str(module): str(how) for module, how in shown.items()}
 
 
 def run_kind(execution: Mapping[str, str]) -> str:

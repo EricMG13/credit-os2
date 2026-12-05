@@ -69,6 +69,35 @@ const LISTING = {
     }),
   ],
 };
+/** The Start run page's context for a public case, as its filing drives serve it. */
+export const PUBLIC_TEMPLATE = {
+  run: { as_of: "", pathway: "credit_snapshot", case_kind: "public" },
+  identity: { issuer_name: "", issuer_id: "" },
+};
+export const STORED = "SEC 10-Q 2026-10-27 czr-20260930.htm";
+/** A filing list holding the one quarterly report, as the Start run page's drives serve it. */
+export const ONE_FILING_LISTING = {
+  cik: CIK,
+  name: "Caesars Entertainment, Inc.",
+  tickers: ["CZR"],
+  as_of: "2026-11-30",
+  later: 0,
+  more: 0,
+  rows: [
+    {
+      accession: QUARTER,
+      form: "10-Q",
+      filed: "2026-10-27",
+      period: "2026-09-30",
+      items: [],
+      document: "czr-20260930.htm",
+      description: "10-Q",
+      release: false,
+      agreements: true,
+      preselected: true,
+    },
+  ],
+};
 export const DOCUMENTS = {
   accession: RESULTS,
   form: "8-K",

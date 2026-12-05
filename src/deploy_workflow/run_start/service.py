@@ -75,7 +75,7 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     the digest is not the one issued for exactly the files and answers now held.
 ``GET /api/runs/<run id>``
     200 ``{"id", "status", "reason", "started_at", "ended_at", "issuer_name", "pathway",
-    "report", "modules"}``. ``modules`` is ``[[module, "done"|"running"|"waiting"], ...]`` in
+    "cap", "report", "modules"}``. ``modules`` is ``[[module, "done"|"running"|"waiting"], ...]`` in
     plan order, then ``["Report", ...]``; ``stalled`` is added (true) when no event for an hour.
     ``report`` is a path under the library folder, relative to the root, once filed.
 ``GET /api/runs/<run id>/inputs``
@@ -808,8 +808,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"cannot listen on {args.host}:{args.port}: {error}", file=sys.stderr)
         return 2
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    print(f"serving http://{args.host}:{server.server_address[1]}/", file=sys.stderr)
-    try:
+    try:  # the line is inside it: a stop sent the moment it is read is still a clean stop
+        print(f"serving http://{args.host}:{server.server_address[1]}/", file=sys.stderr)
         _loop(scheduler)
     except KeyboardInterrupt:
         pass
