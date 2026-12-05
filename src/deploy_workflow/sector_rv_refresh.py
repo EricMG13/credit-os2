@@ -587,16 +587,33 @@ def _bloomberg_formula_cells(extraction: Extraction) -> tuple[str, ...]:
     return tuple(cells)
 
 
+def _known_not_rv(raw: bytes) -> bool:
+    """Whether a file `_validate_xlsx_bounds` refuses is known not to be an RV workbook: it has no
+    ZIP signature, so it is no OOXML workbook, or the reader opens it and no sheet has the RV
+    headers. A file the reader refuses stays unknown."""
+    if not raw.startswith(b"PK\x03\x04"):
+        return True
+    with pe.reading(cached_formulas=True):
+        return bool(pe.workbook_sheets(raw)) and not _rv_header_rows(raw)
+
+
 def inspect_sources(
     files: Mapping[str, bytes], *, case_kind: str, refresh_configured: bool
 ) -> SectorRvInspection:
-    """Pure offline inspection of `.xlsx` sources (bounded; zero disk writes or subprocesses)."""
+    """Pure offline inspection of `.xlsx` sources (zero disk writes or subprocesses). The bounds
+    refuse an RV workbook, or a file that cannot be told from one; any other is not ours."""
     books: list[InspectedWorkbook] = []
     for name in sorted(files):
         if not name.lower().endswith(".xlsx"):
             continue
         raw = files[name]
-        _validate_xlsx_bounds(raw)
+        try:
+            _validate_xlsx_bounds(raw)
+        except ValueError as error:
+            if not _known_not_rv(raw):
+                raise
+            _LOG.info("Sector RV inspection leaves out %s, not an RV workbook: %s", name, error)
+            continue
         extraction = xlsx_content(raw)
         rv_headers = _rv_header_rows(raw)
         if not rv_headers:

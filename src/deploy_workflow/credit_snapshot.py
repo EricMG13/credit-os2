@@ -105,6 +105,17 @@ UNCLASSIFIED = "unclassified"
 RV_MODULE = "RV worksheet"
 NO_MARKET = "no market data sheet supplied"
 NO_MARKET_ROWS = "no rows for this issuer in the market data sheet"
+REFRESH_FAILED = (
+    "The Sector RV Bloomberg refresh failed, so the stale workbook is withheld and none of its "
+    "rows are read."
+)
+RECEIPT_UNREADABLE = (
+    "The record of the Sector RV Bloomberg refresh could not be read, so whether a workbook was "
+    "withheld is not known."
+)
+SOURCES_UNTRUSTED = (
+    "No market data is read: the run's record of its supplied sources could not be verified."
+)
 MARKET_COLUMNS = srv.MARKET_COLUMNS
 IDENTIFIERS = ("FIGI", "Bloomberg ID")
 
@@ -406,8 +417,10 @@ class MarketSheet:
 
 @dataclass(frozen=True)
 class MarketGap:
-    """The run's sources are not read (the workflow pin did not verify): why, logged."""
+    """Market data that is not read, logged: `text` says why in reader words (no file name),
+    `reason` is the technical cause, for Sources."""
 
+    text: str
     reason: str
 
 
@@ -416,7 +429,8 @@ class SnapshotRun:
     """A verified finished run, as `gather` needs it. `handoffs` are each module's verified bytes.
     `context` is the run's pinned context, None when the run pins none, or a `ContextGap`.
     `references` pairs each reference with its stored portfolio, None for "no reference stored",
-    or a `StoreGap` for one that cannot be read."""
+    or a `StoreGap` for one that cannot be read. `market_withheld`: the run's Sector RV refresh
+    failed (or its receipt cannot be read) although other market sheets are read."""
 
     issuer: str
     as_of: str
@@ -428,6 +442,7 @@ class SnapshotRun:
     market: tuple[MarketSheet, ...] | MarketGap = ()
     execution: Mapping[str, str] = field(default_factory=dict)  # module -> how it was answered
     model_files: Mapping[str, bytes] = field(default_factory=dict)
+    market_withheld: MarketGap | None = None
 
 
 @dataclass(frozen=True)
@@ -1182,7 +1197,9 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
     """Every sheet row of the run's RV worksheet that names the issuer (names compared ignoring
     case and spaces), nine columns as entered. No prices, moves or ratings."""
     sheets = run.run.market
-    if isinstance(sheets, MarketGap) or not sheets:
+    if isinstance(sheets, MarketGap):
+        return [mk.gap("Gap", "Text", sheets.text, sheets.reason)]
+    if not sheets:
         return [mk.gap("Gap", "Text", NO_MARKET)]
     matched = run.matched()
     if not matched:
@@ -1194,6 +1211,12 @@ def _market(run: _Run, mk: _Maker) -> list[SnapshotCell]:
         for sheet, row in matched
         for column in MARKET_COLUMNS
     ]
+
+
+def _market_withheld(run: _Run, mk: _Maker) -> list[SnapshotCell]:
+    """What was withheld beside the market sheets that are read; hidden when nothing was."""
+    gap = run.run.market_withheld
+    return [] if gap is None else [mk.gap("Gap", "Text", gap.text, gap.reason)]
 
 
 # --- Prose, peers, strengths ----------------------------------------------------------------------
@@ -2442,6 +2465,7 @@ _BLOCKS: tuple[tuple[str, str, Builder], ...] = (
     ("Snapshot", "Investment thesis", _analyst((("Thesis", "Value"),))),
     ("Inputs", "Credit Score", _credit_score),
     ("Inputs", "Instruments", _instruments),
+    ("Inputs", "Market data withheld", _market_withheld),
     ("Inputs", "Market identifiers", _market),
     ("Inputs", "Quotes as entered", _quotes),
     ("Inputs", "Reference medians", _median_inputs),
@@ -2510,6 +2534,9 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         for module, pin in delivered["handoffs"].items()
     }
     sources = _trusted_sources(folder, completion, identity)
+    market = _market_sheets(folder, sources)
+    # With no sheet read, `market` itself is the failed refresh's gap.
+    withheld = _failed_rv_gap(folder) if isinstance(market, tuple) and market else None
     return SnapshotRun(
         issuer=identity["issuer_name"],
         as_of=identity["as_of"],
@@ -2518,7 +2545,8 @@ def load_run(folder: Path, stores: Sequence[rp.Store]) -> SnapshotRun:
         handoffs=handoffs,
         context=_context(folder, sources, identity),
         references=_references(stores),
-        market=_market_sheets(folder, sources),
+        market=market,
+        market_withheld=withheld,
         execution=_execution(completion, folder),
         model_files={
             name: li.read_pinned(folder, f"{delivered['folder']}/{name}", delivered["files"][name])
@@ -2628,10 +2656,22 @@ def _references(
     for summary in rp.list_portfolios(standing, own):
         store = standing if summary.scope == "standing" else own
         reference = rp.STANDING.get(summary.key) if summary.scope == "standing" else None
-        found.append(
-            (reference or rp.custom(summary.name, key=summary.key), _stored(store, summary.key))
-        )
+        stored = _stored(store, summary.key)
+        if reference is None:
+            declared = _declared_type(stored)
+            reference = rp.custom(summary.name, key=summary.key, asset_type=declared)
+        found.append((reference, stored))
     return tuple(found)
+
+
+def _declared_type(stored: rp.Portfolio | StoreGap | None) -> rp.AssetType | None:
+    """The asset type a stored custom set was declared to hold. A custom file's positions are all
+    read as their reference's `asset_type`, so it is the one type they carry; None when none was
+    declared or no set can be read."""
+    if not isinstance(stored, rp.Portfolio):
+        return None
+    types = {position.asset_type for position in stored.positions}
+    return types.pop() if len(types) == 1 else None
 
 
 def _stored(store: rp.Store | None, key: str) -> rp.Portfolio | StoreGap | None:
@@ -2656,16 +2696,36 @@ def _failed_rv_gap(folder: Path) -> MarketGap | None:
     try:
         receipts = srv.load_receipt(receipt_path)
     except (OSError, ValueError, TypeError) as error:
-        reason = f"Sector RV Bloomberg refresh receipt unreadable: {error}"
-        _LOG.warning("credit snapshot: %s", reason)
-        return MarketGap(reason)
+        _LOG.warning("credit snapshot: Sector RV Bloomberg refresh receipt unreadable: %s", error)
+        # The reason is drawn on Sources and an OSError's own text holds the server's path.
+        why = error.strerror if isinstance(error, OSError) and error.strerror else error
+        return MarketGap(
+            RECEIPT_UNREADABLE, f"Sector RV Bloomberg refresh receipt unreadable: {why}"
+        )
     failed = [item for item in receipts if item.status == "failed"]
     if not failed:
         return None
-    details = "; ".join(f"{item.source_name}: {item.reason or 'refresh failed'}" for item in failed)
-    reason = f"Sector RV Bloomberg refresh failed: {details}"
-    _LOG.warning("credit snapshot: %s", reason)
-    return MarketGap(reason)
+    for item in failed:
+        _LOG.warning(
+            "credit snapshot: Sector RV Bloomberg refresh failed: %s: %s",
+            item.source_name,
+            item.reason,
+        )
+    details = "; ".join(f"{item.source_name}: {_receipt_detail(item.reason)}" for item in failed)
+    return MarketGap(REFRESH_FAILED, f"Sector RV Bloomberg refresh failed: {details}")
+
+
+def _receipt_detail(reason: str) -> str:
+    """A failed receipt's reason as Sources may draw it. The reason can be the refresh command's
+    own message, and `sector_rv_refresh.sanitize_text` replaces a path only up to its first space,
+    so one with a replaced path or a separator of its own (a vendor `#N/A` token aside) is not
+    drawn; the log keeps it."""
+    if not reason:
+        return "refresh failed"
+    rest = reason.replace("#N/A", "")
+    if any(mark in rest for mark in ("[path]", "/", "\\")):
+        return "refresh failed (its message names a path and is not shown)"
+    return reason
 
 
 def _market_sheets(
@@ -2678,42 +2738,41 @@ def _market_sheets(
     if isinstance(sources, str):
         reason = f"{sources}, so the sources it pins are not trusted"
         _LOG.warning("credit snapshot: no market data sheet is read: %s", reason)
-        return MarketGap(reason)
-    found = []
+        return MarketGap(SOURCES_UNTRUSTED, reason)
+    found: list[MarketSheet] = []
     for name, pin in sources.items():
-        sheet = None if name == "context" else _market_source(folder, name, pin)
-        if sheet is not None:
-            found.append(sheet)
+        if name != "context":
+            found += _market_source(folder, name, pin)
     if not found and (gap := _failed_rv_gap(folder)) is not None:
         return gap
     return tuple(found)
 
 
-def _market_source(folder: Path, name: str, pin: object) -> MarketSheet | None:
+def _market_source(folder: Path, name: str, pin: object) -> list[MarketSheet]:
+    """Every RV worksheet of one pinned source: a CSV's rows, or each RV tab of a workbook."""
     digest = pin.get("sha256") if isinstance(pin, dict) else None
     if not isinstance(digest, str) or not _SHA.match(digest):
         _LOG.warning("credit snapshot: source %s is skipped: its pin is malformed", name)
-        return None
+        return []
     try:
         raw = li.read_pinned(folder, f"inputs/{digest}", digest)
     except li.Refused as error:
         _LOG.warning("credit snapshot: source %s is skipped: %s", name, error)
-        return None
+        return []
     path = pin["path"] if isinstance(pin, dict) and isinstance(pin.get("path"), str) else name
     file = str(path)
     try:
         with pe.reading():  # this workbook is parsed once, then released before the next source
-            for tab, rows in _source_rows(raw):
-                sheet = market_sheet(file, digest, rows, tab=tab)
-                if sheet is not None:
-                    return sheet
+            sheets = (market_sheet(file, digest, rows, tab=tab) for tab, rows in _source_rows(raw))
+            found = [sheet for sheet in sheets if sheet is not None]
     except (csv.Error, ValueError) as error:
         _LOG.warning(
             "credit snapshot: source %s is skipped: it cannot be read as a sheet: %s", name, error
         )
-        return None
-    _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
-    return None
+        return []
+    if not found:
+        _LOG.info("credit snapshot: source %s is not an RV worksheet", name)
+    return found
 
 
 Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
