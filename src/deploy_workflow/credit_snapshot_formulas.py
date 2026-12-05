@@ -168,6 +168,7 @@ class Plan:
     formulas: tuple[Formula, ...]
     dropdowns: tuple[Dropdown, ...]
     chips: tuple[tuple[str, str, str], ...]  # (sheet, block, column) coloured by the name shown
+    cash_unit: str | None = None  # the written money unit of the Key figures Liquidity figure
 
 
 class _Draft:
@@ -518,6 +519,7 @@ class _Builder:
     formulas: list[Formula] = field(default_factory=list)
     dropdowns: list[Dropdown] = field(default_factory=list)
     chips: list[tuple[str, str, str]] = field(default_factory=list)
+    cash_unit: str | None = None
 
     def __post_init__(self) -> None:
         self.references = _references(self.snapshot, self.found)
@@ -1158,13 +1160,14 @@ class _Builder:
         ]
 
     def _period_units(
-        self, doc: snap._Doc, amounts: Mapping[str, snap.SnapshotCell]
+        self, doc: snap._Doc, amounts: Mapping[str, snap.SnapshotCell], measure: str = "Net debt"
     ) -> dict[str, snap.SnapshotCell]:
-        """Verify unique and exact CP-1 source rows for the displayed Net debt amounts."""
+        """Verify unique and exact CP-1 source rows for the displayed Net debt data amounts of
+        `measure`."""
         try:
             table = doc.heading_table("Net debt data")
-            period, net, unit = (
-                snap._unique_index(table, h) for h in ("Period", "Net debt", "Reporting unit")
+            period, amount, unit = (
+                snap._unique_index(table, h) for h in ("Period", measure, "Reporting unit")
             )
         except ValueError:
             return {}
@@ -1176,7 +1179,7 @@ class _Builder:
         for row in table.rows:
             column = row.cells[period]
             if counts[column] != 1 or not _matches_source(
-                amounts.get(column), table, row, row.cells[net]
+                amounts.get(column), table, row, row.cells[amount]
             ):
                 continue
             label = column + " net debt reporting unit"
@@ -1387,8 +1390,23 @@ class _Builder:
                 continue
             there, d = _at(use[0]), _Draft()
             cells.append(self.formula(at, d, f"={d(there)}", mirror=there))
+            if tile == "Liquidity":
+                self.cash_unit = self._cash_unit(there.column)
             cells.append(_label(SNAPSHOT, KEY_FIGURES, "Reading", tile, f"{row}, {use[0].column}"))
         return cells
+
+    def _cash_unit(self, period: str) -> str | None:
+        """The money unit the `period` Cash row of Net debt data writes; None when it writes none.
+        Where the periods differ, only the pinned handoff's own row for `period` can say."""
+        cells = {c.column: c for c in self._cells(SNAPSHOT, TOTALS) if c.row == "Cash"}
+        unit = cells.get("Unit")
+        if unit is not None and unit.text == snap.UNIT_DIFFERS:
+            doc = self._pinned_cp1()
+            own = {} if doc is None else self._period_units(doc, {period: cells[period]}, "Cash")
+            unit = own.get(period)
+        if unit is None or snap._money_unit_parts(unit.text) is None:
+            return None
+        return unit.text
 
     # -- the unit and the dropdowns that are fixed words
 
@@ -1410,7 +1428,13 @@ def extend(snapshot: snap.Snapshot, found: Mapping[tuple[str, str], snap.Block])
     build.relative_value()
     build.key_figures()
     build.fixed_lists()
-    return Plan(build.found, tuple(build.formulas), tuple(build.dropdowns), tuple(build.chips))
+    return Plan(
+        build.found,
+        tuple(build.formulas),
+        tuple(build.dropdowns),
+        tuple(build.chips),
+        build.cash_unit,
+    )
 
 
 __all__ = ["Plan", "extend", "resolve"]

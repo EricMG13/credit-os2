@@ -38,6 +38,7 @@ import json
 import logging
 import math
 import re
+import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -634,13 +635,22 @@ def _part_header(page: _Page, frame: _Frame, part: _Part, spans: list[int]) -> N
         col, offset = col + spans[0], 1
     for i, span in zip(part.indexes, spans[offset:], strict=True):
         column = part.table.columns[i]
-        caption = (
-            "Liquidity (cash)"
-            if (block, column) == (fx.KEY_FIGURES, "Liquidity")
-            else _debt_caption(page, block, column)
-        )
+        if (block, column) == (fx.KEY_FIGURES, "Liquidity"):
+            caption = _cash_caption(page, frame.top, span)
+        else:
+            caption = _debt_caption(page, block, column)
         page.put(frame.top, col, span, _Put(block, name, column, LABEL, caption, "header"))
         col += span
+
+
+def _cash_caption(page: _Page, row: int, span: int) -> str:
+    """The Liquidity tile heading, with the cash figure's written unit. The tile is narrow, so
+    `row` is made tall enough for the heading wrapped at whole words."""
+    unit = page.book.plan.cash_unit
+    caption = "Liquidity (cash)" if unit is None else f"Liquidity (cash) ({unit})"
+    chars = int(span * page.layout.column_width * CHARS_PER_UNIT)
+    page.height_for(row, LINE_POINTS * len(textwrap.wrap(caption, chars)) + 3)
+    return caption
 
 
 def _block_of(part: _Part) -> str:
