@@ -29,10 +29,11 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 import os
 import re
 import stat
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation, Overflow
@@ -43,7 +44,10 @@ from urllib.parse import quote
 from deploy_vii.contracts import Run
 from deploy_workflow.credit_os_chips import PATHWAY_MODULE_NAMES
 from deploy_workflow.derived import derived
+from deploy_workflow.model.record import CallRecord
 from deploy_workflow.reader_summary import TABLES, reader_tables
+
+_LOG = logging.getLogger(__name__)
 
 REPORT_KIND = "cpos-markdown-delivery/1"
 MAX_FILE_BYTES = 64 << 20  # The library's one file limit, as in its discovery contract.
@@ -52,7 +56,7 @@ EXECUTION_WORDS = {
     "live-provider": "Model provider",
     "host-session": "Host session",
     "retained-response-replay": "Reused from an earlier run",
-    "synthetic": "Synthetic",
+    "synthetic": "Synthetic test",
 }
 _COMPLETED = re.compile(r"^completed-([0-9a-f]{64})\.json$")
 _RESPONSE = re.compile(r"^requests/([A-Z0-9-]+)/([0-9a-f]{64})/([1-9][0-9]*)\.response\.md$")
@@ -622,6 +626,253 @@ def workflow_run(folder: Path) -> tuple[bytes, dict[str, Any], dict[str, Any]]:
     return raw, workflow, run
 
 
+_MAX_CALLS = 1000
+_SYNTHETIC = "synthetic"
+
+
+def _is_marked(call: CallRecord) -> bool:
+    return _SYNTHETIC in (call.reported_model, call.request_id)
+
+
+def _parse(raw_calls: bytes) -> list[CallRecord]:
+    lines = raw_calls.splitlines()
+    # ponytail: the cap guards a log that may hold marked calls; a tokenless (real) log of any
+    # length is still parsed and validated in full on each Library build. A mark written only
+    # with JSON unicode escapes is not seen by the token test and is read as not capped.
+    if len(lines) > _MAX_CALLS and _SYNTHETIC.encode() in raw_calls:
+        raise Refused("too many execution call records")
+    return [CallRecord.model_validate_json(line) for line in lines if line.strip()]
+
+
+def has_synthetic_mark(raw_calls: bytes) -> bool:
+    """Whether any call in the log is marked synthetic (a malformed log raises)."""
+    return any(_is_marked(call) for call in _parse(raw_calls))
+
+
+def synthetic_run(
+    raw_calls: bytes | None, run: Mapping[str, object], modules: Collection[str]
+) -> bool:
+    """True when the run's call log shows adapter calls only.
+
+    ``raw_calls`` is ``live/calls.jsonl`` as read by the caller (None when the file is absent: a
+    legacy or not-yet-started run, not synthetic). ``run`` is the pinned workflow's run identity
+    and ``modules`` the workflow's planned modules. A log with no synthetic mark is not synthetic;
+    a log that mixes marked and unmarked calls, or whose calls belong to another run, raises
+    ``Refused`` and the caller keeps the recorded execution and logs it. No guess."""
+    if raw_calls is None:
+        return False
+    calls = _parse(raw_calls)
+    if not any(_is_marked(call) for call in calls):
+        return False
+    run_id, issuer, pathway, as_of = (
+        run.get(key) for key in ("run_id", "issuer_id", "pathway", "as_of")
+    )
+    if not all(isinstance(v, str) for v in (run_id, issuer, pathway, as_of)):
+        raise Refused("workflow run identity is incomplete")
+    # The run id is ``<issuer>-<as-of>-<pathway>-<config>``; a run begun before the Copilot cutover
+    # carries the configuration without its ``copilot-`` prefix.
+    prefix = f"{issuer}-{as_of}-{pathway}-"
+    config = str(run_id).removeprefix(prefix)
+    # A run id without that shape (a hand-built fixture) names its own configuration.
+    configs = (
+        {config}
+        if config == run_id or config.startswith("copilot-")
+        else {config, f"copilot-{config}"}
+    )
+    for call in calls:
+        if (
+            call.reported_model != _SYNTHETIC
+            or call.request_id != _SYNTHETIC
+            or call.run_id != run_id
+            or call.case_id != issuer
+            or call.pathway != pathway
+            or call.config_id not in configs
+            or call.module_id not in modules
+        ):
+            raise Refused("synthetic adapter call provenance is inconsistent")
+    return True
+
+
+def _has_calls_file(run_dir: Path) -> bool:
+    live = run_dir / "live"
+    calls = live / "calls.jsonl"
+    return not live.is_symlink() and calls.is_file() and not calls.is_symlink()
+
+
+def _has_live_symlink(run_dir: Path) -> bool:
+    live = run_dir / "live"
+    return live.is_symlink() or (live / "calls.jsonl").is_symlink()
+
+
+def _run_dir(runs_root: Path, run_id: str) -> Path | None:
+    """``runs_root/run_id`` when it is a real run folder directly below ``runs_root`` (not a link,
+    no linked ``live`` folder or call log), else None."""
+    if not run_id:
+        return None
+    candidate = runs_root / run_id
+    if candidate.parent != runs_root or candidate.resolve() != candidate or not candidate.is_dir():
+        return None
+    return None if _has_live_symlink(candidate) else candidate
+
+
+def _resumed_from(folder: Path, *, recorded: bool = False) -> str:
+    """The run this one was resumed from, "" when it was not.
+
+    The only record of the link is the inbox's ``<engine>/state/<id>.json`` (no file in the run
+    folder names its parent). It is read here, not through ``inbox.runs``, which sits above this
+    module. A folder outside an engine ``runs`` folder, or one with no state record (a command-line
+    run), is not resumed, unless ``recorded``: an ancestor with no record cannot be the chain's root
+    unseen, so that raises ``Refused`` too (E-DL-08c). A record that is not this run's or names an
+    odd parent raises ``Refused``.
+    """
+    if folder.parent.name != "runs":
+        return ""
+    state, name = folder.parent.resolve().parent / "state", f"{folder.name}.json"
+    if not os.path.lexists(state / name):
+        if recorded:
+            raise Refused("an ancestor run has no inbox record")
+        return ""
+    record = json_object(read_inside(state, name), name)
+    parent = record.get("resumed_from", "")
+    if record.get("id") != folder.name or not isinstance(parent, str):
+        raise Refused("the run's inbox record is not its own")
+    if parent and (Path(parent).name != parent or parent.startswith(".") or parent == folder.name):
+        raise Refused("the run's inbox record names a parent that is not a run id")
+    return parent
+
+
+def _log_execution(folder: Path, run: object, instructions: object) -> str | None:
+    """``synthetic`` when the folder's call log shows adapter calls only, else ``live-provider``
+    (no log, or a log with no mark). None, logged, when the log cannot be read as one or the
+    other."""
+    if not isinstance(run, dict):
+        return None
+    if not os.path.lexists(folder / "live" / "calls.jsonl"):
+        return "live-provider"
+    try:
+        marked = synthetic_run(
+            read_inside(folder, "live/calls.jsonl"),
+            run,
+            instructions if isinstance(instructions, dict) else (),
+        )
+    except (Refused, OSError, ValueError, RecursionError) as error:
+        _LOG.warning(
+            "run %s: call log not read as synthetic (%s)", folder.name, type(error).__name__
+        )
+        return None
+    return "synthetic" if marked else "live-provider"
+
+
+def _folder_execution(folder: Path, run: object) -> str | None:
+    """One ancestor's run kind from its own files, None when they cannot be read. The ancestor must
+    be the same run as ``run`` (the one being shown) whatever kind it records; a ``run`` that is
+    not a mapping names no run, so no ancestor can be shown to be it."""
+    try:
+        _, workflow, own = workflow_run(folder)
+        if not isinstance(run, dict):
+            _LOG.warning("run %s: the shown run's identity is not stated", folder.name)
+            return None
+        same_identity(own, run_identity(run), f"{folder.name}'s workflow.json")
+        mode = workflow.get("execution")
+        if mode not in _EXECUTION_MODES:
+            _LOG.warning("run %s: ancestor records no known execution", folder.name)
+            return None
+        if mode != "live-provider":
+            return str(mode)
+        return _log_execution(folder, own, workflow.get("instructions"))
+    except (Refused, OSError, ValueError, RecursionError) as error:
+        _LOG.warning("run %s: ancestor not read (%s)", folder.name, type(error).__name__)
+        return None
+
+
+def _ancestor_modes(folder: Path, run: object, modes: set[str]) -> set[str] | None:
+    """The run kinds of every run ``folder`` was resumed from, added to ``modes``; None when the
+    chain cannot be followed (a cycle, a missing or linked ancestor, an unreadable record)."""
+    runs_root = folder.parent.resolve()
+    seen, current = {folder.name}, _resumed_from(folder)
+    while current:
+        directory = _run_dir(runs_root, current)
+        if current in seen or directory is None:
+            _LOG.warning("run %s: resume chain not followed", folder.name)
+            return None
+        seen.add(current)
+        parent = _resumed_from(directory, recorded=True)
+        if (
+            _has_calls_file(directory)
+            or not parent
+            or workflow_run(directory)[1].get("execution") != "live-provider"
+        ):
+            found = _folder_execution(directory, run)
+            if found is None:
+                return None
+            modes.add(found)
+        current = parent
+    return modes
+
+
+def chain_execution(folder: Path, direct: str | None, run: object) -> str | None:
+    """The run kind of ``folder`` read across its resume chain, every ancestor checked.
+
+    ``direct`` is what the folder's own files show. A run resumed from another run may have no
+    call log of its own: its modules were then written by the runs it was resumed from, so it
+    reads the kind they show. Ancestors that disagree (mixed) or cannot be read give None and the
+    caller keeps the recorded value; each such case is logged. The one rule the app, the Library,
+    the workbook and the delivered words share (E-DL-08c)."""
+    if direct not in ("live-provider", "synthetic"):
+        return direct
+    try:
+        if not _resumed_from(folder):
+            return direct
+        if _has_live_symlink(folder):
+            return None
+        modes = _ancestor_modes(folder, run, {direct} if _has_calls_file(folder) else set())
+    except (Refused, OSError, ValueError, RecursionError) as error:
+        _LOG.warning("run %s: resume chain not read (%s)", folder.name, type(error).__name__)
+        return None
+    if modes is None or len(modes) > 1:
+        if modes is not None:
+            _LOG.warning("run %s: resume chain mixes run kinds", folder.name)
+        return None
+    return next(iter(modes)) if modes else direct
+
+
+_UNPROVEN = "not-recorded"  # Not a run kind: the words table has none, so readers say so.
+
+
+def displayed_execution(
+    folder: Path,
+    workflow: Mapping[str, Any],
+    execution: Mapping[str, Any],
+    *,
+    unproven_on_refusal: bool = False,
+) -> dict[str, Any]:
+    """The modules' execution as readers describe it. A run whose call log, or whose resume
+    chain's call logs, show adapter calls only made no provider call: each module the files record
+    as ``live-provider`` reads ``synthetic``, the one rule the app, the Library and the workbook
+    share (`synthetic_run`, `chain_execution`). Nothing recorded is rewritten. A log or chain that
+    is unreadable, mixed or inconsistent is logged, never guessed at, and leaves the record as it
+    is, unless ``unproven_on_refusal``: the Library and the workbook then read each
+    ``live-provider`` module as a value their words table does not name, so they print "Not
+    recorded" (E-DL-08d). A missing log is not a refusal."""
+    run = workflow.get("run")
+    if not isinstance(run, dict):
+        return dict(execution)
+    kept = dict(execution)
+    if unproven_on_refusal:
+        kept = {m: _UNPROVEN if how == "live-provider" else how for m, how in execution.items()}
+    direct = _log_execution(folder, run, workflow.get("instructions"))
+    if direct is None:
+        return kept
+    shown = chain_execution(folder, direct, run)
+    if shown is None:
+        _LOG.warning("run %s: recorded execution kept", folder.name)
+        return kept
+    return {
+        module: "synthetic" if shown == "synthetic" and how == "live-provider" else how
+        for module, how in execution.items()
+    }
+
+
 def admit_run(
     folder: Path,
     page_dir: Path,
@@ -654,7 +905,13 @@ def admit_run(
         "requested_modules": [m for m in requested if isinstance(m, str)]
         if isinstance(requested, list)
         else [],
-        "modules": module_entries(folder, page_dir, delivered, execution, identity["pathway"]),
+        "modules": module_entries(
+            folder,
+            page_dir,
+            delivered,
+            displayed_execution(folder, workflow, execution, unproven_on_refusal=True),
+            identity["pathway"],
+        ),
         "scope": text_or_none(completion.get("scope")) or "",
         "cap_usd": cap if decimal_text(cap) is not None else None,
         # Only an earlier run has a rendered report page; a later run's report is the library's.

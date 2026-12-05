@@ -111,6 +111,11 @@ def _add(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         )
 
 
+def _proposed(db: sqlite3.Connection, source_id: int) -> bool:
+    row = db.execute("SELECT state FROM sources WHERE id=?", (source_id,)).fetchone()
+    return row is not None and row["state"] == "proposed"
+
+
 def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     old = issuers.get(db, args.id)
     given = {"aliases": args.aliases, "cik": args.cik, "library_key": args.library_key}
@@ -126,7 +131,7 @@ def _edit(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     said = f"issuer {new.id} changed: {new.name}"
     if old.source_id is not None and old.source_id != new.source_id:
         said += f"; its filing source {old.source_id} is paused"
-    if new.source_id is not None and new.source_id != old.source_id:
+    if new.cik != old.cik and new.source_id is not None and _proposed(db, new.source_id):
         said += f"; its filing source {new.source_id} waits for the owner"
     print(said)
 

@@ -509,6 +509,14 @@ def _may_hold_agreements(row: Filing) -> bool:
     return base == "8-K" and bool(AGREEMENT_ITEMS.intersection(row.items))
 
 
+def _within_rows(rows: list[Filing], chosen: set[str]) -> list[Filing]:
+    """The rows listed, newest first: every preselected one, however old, then the newest others
+    while there are fewer than ``MAX_ROWS``."""
+    others = [row.accession for row in rows if row.accession not in chosen]
+    kept = chosen.union(others[: max(0, MAX_ROWS - len(chosen))])
+    return [row for row in rows if row.accession in kept]
+
+
 def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
     doc = _json(_get(desk, SUBMISSIONS_URL.format(cik=cik), _FILINGS), _FILINGS.what)
     return doc, [row for row in _all_filings(doc) if row.form in LISTED]
@@ -516,19 +524,24 @@ def _listing(desk: Desk, cik: str) -> tuple[object, list[Filing]]:
 
 def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
     """A registrant's periodic and current reports filed by ``as_of``, newest first, each marked
-    as preselected, an earnings release, or a filing that may carry debt documents."""
+    as preselected, an earnings release, or a filing that may carry debt documents. ``more``
+    counts those not listed; ``kept_older``, sent only when there are any, the preselected ones
+    listed from beyond the newest ``MAX_ROWS``."""
     ten = _ten(cik if isinstance(cik, str) else "")
     doc, rows = _listing(desk, ten)
     name, tickers = _registrant(doc)
     shown = [row for row in rows if row.filed <= as_of.isoformat()]
     chosen = _preselected(shown)
+    listed = _within_rows(shown, chosen)
+    kept_older = len(chosen.difference(row.accession for row in shown[:MAX_ROWS]))
     return {
         "cik": ten,
         "name": name,
         "tickers": tickers,
         "as_of": as_of.isoformat(),
         "later": len(rows) - len(shown),
-        "more": max(0, len(shown) - MAX_ROWS),
+        "more": len(shown) - len(listed),
+        **({"kept_older": kept_older} if kept_older else {}),
         "rows": [
             {
                 "accession": row.accession,
@@ -542,7 +555,7 @@ def filings_of(desk: Desk, cik: object, as_of: date) -> dict[str, Any]:
                 "agreements": _may_hold_agreements(row),
                 "preselected": row.accession in chosen,
             }
-            for row in shown[:MAX_ROWS]
+            for row in listed
         ],
     }
 

@@ -1,7 +1,16 @@
+import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { Table as KitTable } from "@/components/application/table/table";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { Missing } from "@/components/gap/Missing";
-import { TRACE_HOST } from "@/pages/library/parts/TraceControl";
+import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import {
@@ -24,10 +33,16 @@ import {
 } from "../visuals/EventLane";
 import { publishedTables, word } from "../visuals/visualData";
 import { Bento, GapNote, Tile, Well } from "./overview/Tile";
+import {
+  type CalendarRow,
+  type EventLocation,
+  type FoldedEvent,
+  foldRows,
+  recordedBy,
+  recordingModules,
+} from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
-type EventLocation = { owner: string; href: string };
-type CalendarRow = EventLocation & { cells: string[]; from: number; to: number };
 type UnplacedEvent = { href: string; cells: string[]; unreadable?: boolean };
 type CalendarGap = EventLocation & { title: string; reason: string; unplaced?: UnplacedEvent[] };
 
@@ -109,7 +124,9 @@ function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: st
   const rows: CalendarRow[] = events.flatMap(({ index, from, to }) => {
     const at = readable[index] ?? -1;
     const row = block.rows[at];
-    return row ? [{ owner, href: href(at), cells: eventDisplay(row.cells), from, to }] : [];
+    if (!row) return [];
+    const written = { status: row.cells[4] ?? "", source: row.cells[5] ?? "" };
+    return [{ owner, href: href(at), cells: eventDisplay(row.cells), written, from, to }];
   });
   const unplaced: UnplacedEvent[] = block.rows.flatMap(({ cells }, index) => {
     if (placed.has(index)) return [];
@@ -141,10 +158,16 @@ function tableProblem(block: Table, blocks: Block[], readable: ReturnType<typeof
 
 export function buildCalendar(entries: OutputEntry[], folder: string, pathway?: string | null) {
   const calendars = entries.map((entry) => entryCalendar(entry, folder, pathway));
-  const rows = calendars.flatMap(({ rows }) => rows);
+  const read = (text: string) => readerText(text, pathway);
+  const rows = calendars
+    .flatMap(({ rows }) => rows)
+    .map((row) => ({
+      ...row,
+      written: { status: read(row.written.status), source: read(row.written.source) },
+    }));
   const gaps = calendars.flatMap(({ gaps }) => gaps);
   rows.sort((a, b) => a.from - b.from || a.to - b.to);
-  return { rows, gaps };
+  return { rows, gaps, folder };
 }
 
 function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | null) {
@@ -278,6 +301,91 @@ function EventSource({ href, name }: { href: string; name: string }) {
   );
 }
 
+/** The written date, status and source of each recording module's row, in that order. */
+function writtenFields({ cells, written }: CalendarRow) {
+  return [cells[0] ? eventDateLabel(cells[0]) : "", written.status, written.source];
+}
+
+/**
+ * One trace control for a folded event. No single module's row heads it: the drawer says how many
+ * modules recorded the event, shows what they all wrote once, and gives each module a link to its
+ * own Evidence row with only what that module wrote differently.
+ */
+function FoldedSources({ rows, name }: { rows: CalendarRow[]; name: string }) {
+  const [isOpen, setOpen] = useState(false);
+  const modules = recordingModules(rows);
+  const fields = rows.map(writtenFields);
+  const shared = (at: number) => {
+    const first = fields[0]?.[at] ?? "";
+    return first !== "" && fields.every((field) => field[at] === first);
+  };
+  const close = () => {
+    setOpen(false);
+  };
+  return (
+    <>
+      <TraceButton
+        label={`Show sources for ${name}`}
+        open={() => {
+          setOpen(true);
+        }}
+      />
+      <SlideoutMenu
+        isOpen={isOpen}
+        onOpenChange={setOpen}
+        isDismissable
+        aria-label={`Sources for ${name}`}
+      >
+        <SlideoutMenu.Header onClose={close}>
+          <p className="pr-10 text-caption text-text-tertiary">
+            {recordedBy(modules.map(({ owner }) => owner))}
+          </p>
+          <h2 className="pr-10 text-h4 text-balance wrap-anywhere text-text-primary">{name}</h2>
+        </SlideoutMenu.Header>
+        <SlideoutMenu.Content>
+          <p className="flex flex-wrap gap-x-2 text-small text-text-secondary">
+            {(fields[0] ?? []).flatMap((value, at) =>
+              shared(at)
+                ? [
+                    <span key={at} className="whitespace-nowrap">
+                      {value}
+                    </span>,
+                  ]
+                : [],
+            )}
+          </p>
+          <ul className="grid gap-3">
+            {modules.map(({ owner, rows: own }) => (
+              <li key={owner} className="flex flex-col gap-1 border-t border-border-hairline pt-3">
+                {own.map((row, k) => (
+                  <Fragment key={row.href}>
+                    <a
+                      href={row.href}
+                      onClick={close}
+                      className="text-small font-medium text-pastel-blue-ink underline"
+                    >
+                      {own.length > 1
+                        ? `Recorded by ${owner} (${String(k + 1)} of ${String(own.length)})`
+                        : `Recorded by ${owner}`}
+                    </a>
+                    {writtenFields(row).map((value, at) =>
+                      shared(at) || fields.every((field) => field[at] === "") ? null : (
+                        <span key={at} className="text-small text-text-secondary">
+                          {value || <Missing />}
+                        </span>
+                      ),
+                    )}
+                  </Fragment>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </SlideoutMenu.Content>
+      </SlideoutMenu>
+    </>
+  );
+}
+
 const TABLE_HEAD = ["Event", "Date", "Status", "Credit relevance", "Module", "Evidence trace"];
 const CAPTION =
   "Events keep their recorded status (Historical or Scheduled) regardless of the run’s as-of date. Dates can be precise to the day, month, quarter or year.";
@@ -296,8 +404,7 @@ const CELL = cx(
   "max-[800px]:before:text-caption max-[800px]:before:text-text-tertiary max-[800px]:before:content-[attr(data-label)]",
 );
 
-function DateCell({ cells }: { cells: string[] }) {
-  const published = cells[2];
+function DateCell({ cells, published }: { cells: string[]; published: (string | undefined)[] }) {
   return (
     <td data-label="Date" className={CELL}>
       <span className="min-w-0">
@@ -307,18 +414,38 @@ function DateCell({ cells }: { cells: string[] }) {
         <span className="text-text-tertiary">{cells[1]}</span>
         <span className="text-caption text-text-tertiary">
           {" · Published "}
-          <span
-            className={published && /^\d/.test(published) ? "cs-num whitespace-nowrap" : undefined}
-          >
-            {published ? eventDateLabel(published) : "–"}
-          </span>
+          {published.map((date, index) => (
+            <span key={date ?? ""}>
+              {index > 0 && ", "}
+              <span className={date && /^\d/.test(date) ? "cs-num whitespace-nowrap" : undefined}>
+                {date ? eventDateLabel(date) : "–"}
+              </span>
+            </span>
+          ))}
         </span>
       </span>
     </td>
   );
 }
 
-function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: number) => string }) {
+function RecordedBy({ owners }: { owners: string[] }) {
+  const [only] = owners;
+  if (owners.length <= 1) return <span className="min-w-0">{only || <Missing />}</span>;
+  return (
+    <span className="min-w-0">
+      <span title={owners.join(", ")}>{recordedBy(owners)}</span>
+      <span className="sr-only">{`: ${owners.join(", ")}`}</span>
+    </span>
+  );
+}
+
+function EventsTable({
+  events,
+  rowId,
+}: {
+  events: FoldedEvent<CalendarRow>[];
+  rowId: (index: number) => string;
+}) {
   return (
     <table className={cx("w-full border-collapse text-small", STACK)}>
       <caption className="sr-only">Published events</caption>
@@ -336,7 +463,8 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
         </tr>
       </thead>
       <tbody className={STACK}>
-        {rows.map(({ cells, owner, href }, index) => {
+        {events.map(({ rows }, index) => {
+          const cells = rows[0]?.cells ?? [];
           const status = cells[4];
           const relevance = cells[6];
           return (
@@ -353,7 +481,7 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
               >
                 {eventName(cells)}
               </th>
-              <DateCell cells={cells} />
+              <DateCell cells={cells} published={[...new Set(rows.map((row) => row.cells[2]))]} />
               <td data-label="Status" className={CELL}>
                 {status ? (
                   <span className="cs-cal-status" data-lane={statusLane(status)}>
@@ -367,10 +495,19 @@ function EventsTable({ rows, rowId }: { rows: CalendarRow[]; rowId: (index: numb
                 {relevance ? <span className="cs-cal-kind">{relevance}</span> : <Missing />}
               </td>
               <td data-label="Module" className={CELL}>
-                <span className="min-w-0">{owner || <Missing />}</span>
+                <RecordedBy owners={recordingModules(rows).map(({ owner }) => owner)} />
               </td>
               <td data-label="Evidence trace" className={CELL}>
-                <EventSource href={href} name={`${eventName(cells)} · ${owner}`} />
+                {rows.length > 1 ? (
+                  <FoldedSources rows={rows} name={eventName(cells)} />
+                ) : (
+                  rows[0] && (
+                    <EventSource
+                      href={rows[0].href}
+                      name={`${eventName(cells)} · ${rows[0].owner}`}
+                    />
+                  )
+                )}
               </td>
             </tr>
           );
@@ -432,14 +569,20 @@ function TableDisclosure({
   );
 }
 
-function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | null | undefined }) {
+function CalendarFigure({
+  folded,
+  asOf,
+}: {
+  folded: FoldedEvent<CalendarRow>[];
+  asOf: string | null | undefined;
+}) {
   const prefix = useId();
   const table = useRef<HTMLDetailsElement>(null);
   const rowId = (index: number) => `${prefix}-row-${String(index)}`;
   const events = eventRecords({
     line: 0,
     headers: EVENT_HEADERS,
-    rows: rows.map(({ cells }) => cells),
+    rows: folded.map(({ rows }) => rows[0]?.cells ?? []),
   });
   const time = asOfTimestamp(asOf);
   const ordered = [...events].sort((a, b) => a.from - b.from || a.to - b.to);
@@ -462,7 +605,7 @@ function CalendarFigure({ rows, asOf }: { rows: CalendarRow[]; asOf: string | nu
       </Tile>
       <Tile span={12} label="Event list" title="Every event, in date order">
         <TableDisclosure detailsRef={table}>
-          <EventsTable rows={rows} rowId={rowId} />
+          <EventsTable events={folded} rowId={rowId} />
         </TableDisclosure>
       </Tile>
     </>
@@ -544,7 +687,7 @@ function GapTile({ gap }: { gap: CalendarGap }) {
   );
 }
 
-function emptySentence(calendar: ReturnType<typeof buildCalendar>) {
+function emptySentence(calendar: Pick<ReturnType<typeof buildCalendar>, "gaps">) {
   if (calendar.gaps.some(({ unplaced }) => unplaced?.some((event) => !event.unreadable))) {
     return "No published events could be plotted. See the events and recorded gaps below.";
   }
@@ -556,11 +699,16 @@ function emptySentence(calendar: ReturnType<typeof buildCalendar>) {
 export function Calendar({
   calendar,
   asOf,
+  initialHidden = false,
+  onHiddenChange,
 }: {
-  calendar: ReturnType<typeof buildCalendar>;
+  calendar: Omit<ReturnType<typeof buildCalendar>, "folder"> & { folder?: string };
   asOf?: string | null;
+  /** The filter's state when the tab opens; the open report keeps it while the tab is away. */
+  initialHidden?: boolean;
+  onHiddenChange?: (hidden: boolean) => void;
 }) {
-  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(false);
+  const [hideRoutineSignatures, setHideRoutineSignatures] = useState(initialHidden);
   const visibleRows = hideRoutineSignatures
     ? calendar.rows.filter((row) => !isRoutineFilingSignature(row))
     : calendar.rows;
@@ -575,7 +723,9 @@ export function Calendar({
                 type="checkbox"
                 checked={hideRoutineSignatures}
                 onChange={(event) => {
-                  setHideRoutineSignatures(event.currentTarget.checked);
+                  const { checked } = event.currentTarget;
+                  onHiddenChange?.(checked);
+                  setHideRoutineSignatures(checked);
                 }}
                 className="size-4 rounded-ds-xs border border-border-control accent-[var(--cs-accent)]"
               />
@@ -592,7 +742,7 @@ export function Calendar({
       </div>
       <Bento>
         {visibleRows.length ? (
-          <CalendarFigure rows={visibleRows} asOf={asOf} />
+          <CalendarFigure folded={foldRows(visibleRows)} asOf={asOf} />
         ) : calendar.rows.length ? (
           <Tile span={12} label="Dated events" title="Dated events">
             <p role="status" className="text-small text-text-secondary">

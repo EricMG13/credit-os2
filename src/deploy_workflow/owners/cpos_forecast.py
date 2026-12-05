@@ -27,7 +27,7 @@ from deploy_vii.readiness import shape_issues
 from deploy_workflow.method_scripts import currency_of
 from deploy_workflow.owners import cp2g
 from deploy_workflow.owners.cpos_cp1_statements import _cells as _row_cells
-from deploy_workflow.owners.cpos_cp1_statements import money_unit
+from deploy_workflow.owners.cpos_cp1_statements import money_unit, statement_units
 from deploy_workflow.owners.cpos_facilities import Facility, Schedule, schedule
 from deploy_workflow.prose_checks import FORECAST_HEADING, ISO_4217, reader_passages
 
@@ -560,6 +560,24 @@ def _unit_problem_in(
         f"base {key}: row `{_cut(_plain(operand.row or ''), 60)}` states its {_cut(what, 40)} as "
         f"`{_cut(_plain(cell), 40)}`, not the block's unit ({_unit_of(scale, currency)}); state a "
         "reason instead of an amount"
+    )
+
+
+def unscaled_other_unit(inputs: ForecastInputs, cp1_text: str) -> bool:
+    """Whether a block that states no `scale`, so is read as millions, sits over another unit:
+    a statement row of CP-1, or a row a base amount names, states a unit and not millions. For
+    acceptance of a new block only: `parse` still reads a retained block without `scale`."""
+    if inputs.scale is not None:
+        return False
+    named = (_units_named(unit) for unit in statement_units(cp1_text))
+    if any(units and "millions" not in units for units in named):
+        return True
+    tables = _tables(cp1_text)
+    return any(
+        operand.row is not None
+        and operand.amount is not None
+        and _unit_problem_in(tables, key, operand, 1) is not None
+        for key, operand in inputs.base.items()
     )
 
 

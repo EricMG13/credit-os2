@@ -97,7 +97,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   })),
   {
     id: "report-history",
-    label: "Runs",
+    label: "Run history",
     href: "#history",
     group: "Destinations" as const,
     keywords: "history earlier runs",
@@ -343,6 +343,9 @@ const ReportPage = memo(function ReportPage({
       ?.focus();
   }, [tab]);
   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
+  // Held here, not in the Calendar (which unmounts with its tab) or the module: it lives while
+  // this report stays open (E-RP-03).
+  const [hideSignatures, setHideSignatures] = useState(false);
   const calendar = tab === "calendar" ? buildCalendar(view.entries, run.folder, run.pathway) : null;
   const change = comparisonForRun(run, snapshot.workspace.runs);
   return (
@@ -372,7 +375,14 @@ const ReportPage = memo(function ReportPage({
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
           {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
-          {tab === "calendar" && calendar && <Calendar calendar={calendar} asOf={run.asOf} />}
+          {tab === "calendar" && calendar && (
+            <Calendar
+              calendar={calendar}
+              asOf={run.asOf}
+              initialHidden={hideSignatures}
+              onHiddenChange={setHideSignatures}
+            />
+          )}
           {tab === "changes" && (
             <ReportChanges snapshot={snapshot} run={run} entries={view.entries} change={change} />
           )}
@@ -1039,6 +1049,7 @@ function ReportReaderPage({ id, mode, retry }: { id: string; mode: Mode; retry: 
       />
       {value && found && (
         <ReportPage
+          key={found[0]}
           snapshot={value}
           run={found[1]}
           routeKey={found[0]}

@@ -85,7 +85,7 @@ async function close(dialog: HTMLElement, chip: HTMLElement) {
 }
 
 describe("K3-1: one chip per kind, in order", () => {
-  it("draws the thirteen chips in a Filters group, no navigation, no rail, no removal", () => {
+  it("draws the twelve chips in a Filters group, no navigation, no rail, no removal", () => {
     const { container } = draw(one(), OPTIONS);
     const group = screen.getByRole("group", { name: "Filters" });
     const names = [
@@ -93,7 +93,6 @@ describe("K3-1: one chip per kind, in order", () => {
       "Sector",
       "Tenor bucket",
       "3Y DM",
-      "3Y spread",
       "3Y yield",
       "Net leverage",
       "Interest cover",
@@ -122,7 +121,6 @@ describe("K3-1: one chip per kind, in order", () => {
       "Sector",
       "Tenor bucket",
       "3Y DM",
-      "3Y spread",
       "3Y yield",
       "Net leverage",
       "Interest cover",
@@ -143,13 +141,12 @@ describe("K3-1: one chip per kind, in order", () => {
 });
 
 describe("K3-2 and M5: Sector and Pathway are drawn when they have options or filter", () => {
-  it("(pin: passes today) no sector to offer (desk not known) and no pathway option: the other eleven, in order", () => {
+  it("(pin: passes today) no sector to offer (desk not known) and no pathway option: the other ten, in order", () => {
     draw(unknown(), NO_OPTIONS);
     expect(chips().map((chip) => chip.textContent)).toEqual([
       "Rating",
       "Tenor bucket",
       "3Y DM",
-      "3Y spread",
       "3Y yield",
       "Net leverage",
       "Interest cover",
@@ -164,7 +161,7 @@ describe("K3-2 and M5: Sector and Pathway are drawn when they have options or fi
     const { seen } = draw(unknown(), NO_OPTIONS, { ...NO_FILTERS, sectors: ["Aerospace"] });
     const sector = screen.getByRole("button", { name: "Sector: Aerospace" });
     expect(sector).toHaveAttribute("aria-haspopup", "dialog");
-    expect(chips()).toHaveLength(12);
+    expect(chips()).toHaveLength(11);
     expect(chips()[1]).toBe(sector);
     expect(removals().map((button) => button.getAttribute("aria-label"))).toEqual([
       "Remove filter Sector",
@@ -303,7 +300,7 @@ describe("K3-8: no never-drawn word, with every editor opened in turn", () => {
     expect(container.textContent).not.toMatch(NEVER);
     expect(container.textContent).not.toMatch(TEMPERATURE_WORD);
     const names = chips().map((chip) => chip.getAttribute("aria-label") ?? chip.textContent);
-    expect(names).toHaveLength(13);
+    expect(names).toHaveLength(12);
     for (const name of names) {
       const { chip, dialog } = await open(name);
       expect(dialog.textContent).not.toMatch(NEVER);
@@ -482,17 +479,24 @@ describe("K3-S: the '3Y spread' range", () => {
       ),
     );
 
-  it("(1) the chip is in the row and its editor's two bound inputs are disabled", async () => {
+  const SAVED: Filters = { ...NO_FILTERS, ranges: { spread: { min: "100", max: "200" } } };
+
+  it("(0) E-CV-01: with no saved range the RV book supplies no spread, so no chip is drawn", () => {
     draw(one(), OPTIONS);
-    const { dialog } = await open("3Y spread");
+    expect(screen.queryByRole("button", { name: /^3Y spread/ })).toBeNull();
+  });
+
+  it("(1) a saved range's chip is in the row and its editor's two bound inputs are disabled", async () => {
+    draw(one(), OPTIONS, SAVED);
+    const { dialog } = await open(/^3Y spread/);
     const box = within(dialog);
     expect(box.getByLabelText(/^3Y spread.* minimum$/)).toBeDisabled();
     expect(box.getByLabelText(/^3Y spread.* maximum$/)).toBeDisabled();
   });
 
   it("(2) the editor holds exactly the fixed text, once", async () => {
-    draw(one(), OPTIONS);
-    const { dialog } = await open("3Y spread");
+    draw(one(), OPTIONS, SAVED);
+    const { dialog } = await open(/^3Y spread/);
     expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
   });
 
@@ -506,14 +510,9 @@ describe("K3-S: the '3Y spread' range", () => {
       expect(carries(chip.parentElement as Element)).toBe(true);
     });
 
-    it("with no saved range the fixed text is only in the editor, in no chip wrapper", async () => {
+    it("with no saved range the fixed text is in no chip wrapper (E-CV-01: no chip at all)", () => {
       draw(one(), OPTIONS);
       const group = screen.getByRole("group", { name: "Filters" });
-      for (const wrapper of Array.from(group.children)) {
-        expect(carries(wrapper)).toBe(false);
-      }
-      const { dialog } = await open("3Y spread");
-      expect(within(dialog).getAllByText(TEXT)).toHaveLength(1);
       for (const wrapper of Array.from(group.children)) {
         expect(carries(wrapper)).toBe(false);
       }

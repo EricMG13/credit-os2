@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Answers, Summary } from "../api";
-import { PREFLIGHT_GUIDANCE, type Review } from "./intake";
+import type { Review } from "./intake";
 import { ReviewConfirmation } from "./ReviewStep";
 
 afterEach(cleanup);
@@ -215,8 +215,10 @@ describe("Review and start", () => {
     });
     const submit = screen.getByRole("button", { name: /^Submit,/ });
     expect(submit).toBeDisabled();
-    expect(submit).toHaveAccessibleDescription(new RegExp(PREFLIGHT_GUIDANCE.slice(0, 40)));
-    expect(screen.getAllByText(PREFLIGHT_GUIDANCE)).toHaveLength(1);
+    const action =
+      "Ask the person running Credit OS to start the service with --copilot-preflight.";
+    expect(submit).toHaveAccessibleDescription(new RegExp(action));
+    expect(screen.getAllByText(action)).toHaveLength(1);
   });
 
   it("explains both remaining approval and an unavailable spending cap at Submit", () => {
@@ -240,9 +242,8 @@ describe("Review and start", () => {
     expect(decision).toHaveTextContent("uses canned responses locally");
     expect(decision).not.toHaveTextContent("OpenAI");
     expect(scope).toHaveTextContent("Full credit assessment");
-    expect(scope).toHaveTextContent("Structural priority within Legal & covenants");
-    expect(scope).toHaveTextContent("Northbridge Synthetic Group, 2025-03-31");
-    expect(scope).toHaveTextContent("northbridge-filing.txt and northbridge-credit-agreement.txt");
+    expect(scope).toHaveTextContent("four documented first runs, each with its own issuer");
+    expect(scope).toHaveTextContent("northbridge-filing.txt");
     expect(scope).not.toHaveTextContent(/CP-4|Intercreditor control|Covenant capacity/);
     expect(within(decision).getByRole("button", { name: "Submit run" })).toBeEnabled();
   });
