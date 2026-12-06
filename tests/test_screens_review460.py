@@ -63,3 +63,20 @@ def test_a_disabled_owners_non_private_shared_screens_stay_visible(
     assert listed["id"] not in seen  # a watchlist scope keeps the full check
     assert store.get(2, standing["id"], schema=2)["id"] == standing["id"]
     assert store.evaluation_inputs()[0] == []  # the alert still pauses
+
+
+def test_an_evaluator_pass_looks_each_owner_up_once(tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    def lookup(owner: int) -> Account | None:
+        calls.append(owner)
+        return OWNER
+
+    policy = ScreenAccessPolicy(CoverageAuthorizer(None, None), lookup)
+    store = screens.Store(tmp_path, policy)
+    for _ in range(3):
+        record = _v2(scope=STANDING, notify={"membership": True})
+        store.create(1, admin=False, record=record, now=NOW, schema=2)
+    calls.clear()
+    assert len(store.evaluation_inputs()[0]) == 3
+    assert calls == [1]

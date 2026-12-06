@@ -16,7 +16,7 @@ import re
 import sqlite3
 import unicodedata
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -79,6 +79,13 @@ class ScreenAccess(Protocol):
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool: ...
+
+    def alert_pass(self) -> AlertCheck:
+        """`alert_allowed` for one evaluator pass, reading each owner's account once."""
+        ...
+
+
+AlertCheck = Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]
 
 
 def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
@@ -457,11 +464,10 @@ class Store:
             return True
         return self._access.shareable(row["owner"], *_selectors(json.loads(row["record"])))
 
-    def _paused(self, owner: int, record: Mapping[str, Any]) -> bool:
+    @staticmethod
+    def _paused(allowed: AlertCheck | None, owner: int, record: Mapping[str, Any]) -> bool:
         """A background alert whose owner can no longer read its scope or reference (4.2)."""
-        return self._access is not None and not self._access.alert_allowed(
-            owner, *_selectors(record)
-        )
+        return allowed is not None and not allowed(owner, *_selectors(record))
 
     def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
         if self._access is None or not clean["shared"]:
@@ -617,12 +623,13 @@ class Store:
         )
         found = []
         self._read = {}
+        allowed = self._access.alert_pass() if self._access is not None else None
         for row in rows:
             record = _public(row)
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
-            if self._paused(row["owner"], record):
+            if self._paused(allowed, row["owner"], record):
                 continue
             if screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)

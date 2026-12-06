@@ -230,10 +230,22 @@ class ScreenAccessPolicy:
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool:
-        account = self._lookup(owner)
-        if account is None:
-            return False
-        allowed, _status = self._authorizer.authorize_background_alert(
-            account, scope=scope, rec_ref=reference, mode=self._mode(owner)
-        )
+        return self.alert_pass()(owner, scope, reference)
+
+    def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
+        """`alert_allowed` for one evaluator pass: each owner's account is read once, however
+        many screens the owner has."""
+        accounts: dict[int, Account | None] = {}
+
+        def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+            if owner not in accounts:
+                accounts[owner] = self._lookup(owner)
+            account = accounts[owner]
+            if account is None:
+                return False
+            ok, _status = self._authorizer.authorize_background_alert(
+                account, scope=scope, rec_ref=reference, mode=self._mode(owner)
+            )
+            return ok
+
         return allowed
