@@ -471,6 +471,11 @@ def _owed_mark(db: sqlite3.Connection) -> tuple[int, int | None]:
         db.execute("ROLLBACK")
 
 
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    text = str(error)
+    return "locked" in text or "busy" in text
+
+
 def _vacuum_unless_busy(db: sqlite3.Connection) -> bool:
     """Run the VACUUM with a short busy wait, retrying a bounded number of times with a pause
     that holds no lock. While VACUUM waits for EXCLUSIVE it holds SQLite's PENDING lock, which
@@ -485,7 +490,7 @@ def _vacuum_unless_busy(db: sqlite3.Connection) -> bool:
                 db.execute("VACUUM")
                 return True
             except sqlite3.OperationalError as error:
-                if "locked" not in str(error) and "busy" not in str(error):
+                if not _is_busy(error):
                     raise
             if attempt + 1 < _VACUUM_ATTEMPTS:
                 time.sleep(_VACUUM_PAUSE_S)
@@ -1763,7 +1768,8 @@ class Desk:
         WARNING; the flag stays set so a restart or another desk still sees it)."""
         try:
             _refuse_links(self._store)
-            with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
+            wait = _COMPACT_BUSY_MS / 1000
+            with closing(sqlite3.connect(self._store, isolation_level=None, timeout=wait)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 generation, before = _owed_mark(db)
                 if not _vacuum_unless_busy(db):
@@ -1771,6 +1777,10 @@ class Desk:
                 with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
                     cleared = self._clear_if_unchanged(db, generation, before)
         except (sqlite3.Error, OSError) as error:
+            if isinstance(error, sqlite3.OperationalError) and _is_busy(error):
+                # Another writer holds the file past T0's or T2's wait: owed, not failed.
+                _LOGGER.info("RV history compaction deferred: the store file was busy.")
+                return _Compaction.OWED
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
             )
@@ -1796,8 +1806,17 @@ class Desk:
             ).rowcount
             == 1
         )
-        if watching and after is not None:
-            db.execute("UPDATE store_compaction SET stamp = ?", ((after + 1) & _COUNTER_MASK,))
+        if watching:
+            # A write that landed between the VACUUM and here (its counter step is not ours) may
+            # have freed bytes the VACUUM did not see: re-stamping alone would hide it, so the
+            # store is marked owed again. An unreadable counter is treated the same way.
+            mark = int(not quiet)
+            stamp = -1 if after is None else (after + 1) & _COUNTER_MASK
+            db.execute(
+                "UPDATE store_compaction SET pending = pending | ?, generation = generation + ?,"
+                " stamp = ? WHERE id = 1",
+                (mark, mark, stamp),
+            )
         return bool(cleared)
 
     def _compaction_owed(self) -> bool:

@@ -421,3 +421,76 @@ def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
         patch.setattr(market, "monotonic", lambda: 5000.0)
         other._compact_if_owed()
     assert _pending(tmp_path) == 0
+
+
+def test_an_older_version_write_between_the_vacuum_and_the_clear_stays_owed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)) as db:
+        db.execute("PRAGMA secure_delete = OFF")
+        db.execute("CREATE TABLE zz_old (a)")  # an older version's write: the store is owed
+    assert desk._compaction_owed() is True
+    real = sqlite3.connect
+    fired = [False]
+
+    class Interleaved(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            result = super().execute(sql, *args)
+            if sql.strip().upper().startswith("VACUUM") and not fired[0]:
+                fired[0] = True
+                _insecure_delete_of_rv_history(tmp_path)  # and again, after our VACUUM
+            return result
+
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Interleaved)
+    )
+    assert desk._compact() is market._Compaction.OWED
+    monkeypatch.setattr(market.sqlite3, "connect", real)
+    assert fired[0]
+    assert desk._compaction_owed() is True  # the unstamped write was not absorbed
+    assert _residual(tmp_path, MARK) > 0
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", lambda: 5000.0)
+        desk._compact_if_owed()
+    assert _residual(tmp_path, MARK) == 0
+    assert desk._compaction_owed() is False
+
+
+def test_a_busy_bookkeeping_transaction_is_owed_not_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    monkeypatch.setattr(market, "_COMPACT_BUSY_MS", 100)
+    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)) as w:
+        w.execute("BEGIN IMMEDIATE")  # another desk's write holds the lock past T0's wait
+        outcome = desk._compact()
+        w.execute("ROLLBACK")
+    assert outcome is market._Compaction.OWED
+    assert desk._compact_failures == 0 and desk._compact_last_error == ""
+
+
+def test_a_busy_clear_transaction_is_owed_not_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    monkeypatch.setattr(market, "_COMPACT_BUSY_MS", 100)
+    path = tmp_path / "_engine" / "market.sqlite"
+    real = sqlite3.connect
+    holder = real(path, isolation_level=None)
+
+    class Interleaved(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            result = super().execute(sql, *args)
+            if sql.strip().upper().startswith("VACUUM"):
+                holder.execute("BEGIN IMMEDIATE")  # a writer takes the lock before T2
+            return result
+
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Interleaved)
+    )
+    with closing(holder):
+        outcome = desk._compact()
+        holder.execute("ROLLBACK")
+    assert outcome is market._Compaction.OWED
+    assert desk._compact_failures == 0
