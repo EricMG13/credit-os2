@@ -7,7 +7,10 @@ import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { TemperatureDot } from "../coverage/TemperatureDot";
 import { hasScorePair, MonitorHeatmapCard } from "./MonitorHeatmapCard";
+import { MonitorMoversCard } from "./MonitorMoversCard";
+import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
 import { MonitorScorecardCard, sectorMeans } from "./MonitorScorecardCard";
+import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
 import { WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import { MonitorKpiRow } from "./MonitorKpiRow";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
@@ -15,8 +18,8 @@ import { isEligibleRun } from "./workbenchApi";
 import type { HeatmapCell, QueryPayload, QueryRow } from "./workbenchTypes";
 
 const tones = { compliant: "brand", watch: "warning", breached: "error", unknown: "gray" } as const;
-const flip = (card: "heatmap" | "scorecard") => (c: typeof card | null) =>
-  c === card ? null : card;
+type ExpandCard = "heatmap" | "scorecard" | "sector" | "rating";
+const flip = (card: ExpandCard) => (c: ExpandCard | null) => (c === card ? null : card);
 export const written = (v?: string | number | null) => serviceText(String(v ?? "").trim() || "–");
 export const rvText = (v: string | number | null | undefined, unit: string) =>
   serviceText(displayNumber(v == null ? null : String(v), unit, "grid"));
@@ -97,34 +100,42 @@ export function ratio(
 
 export function MonitorLens({
   data,
+  periodKey = null,
   showRec,
   canStart,
   children,
   heatmapRows,
   activeCell,
   onSelectCell,
+  onIssuer,
 }: {
   data: QueryPayload;
+  periodKey?: string | null;
   showRec: boolean;
   canStart: boolean;
   children: ReactNode;
   heatmapRows: readonly QueryRow[];
   activeCell: HeatmapCell | null;
   onSelectCell: (cell: HeatmapCell) => void;
+  onIssuer?: (key: string, event: { target: Element }) => void;
 }) {
   const { portfolioSummary: fund, monitor, signalState, signalStories } = data;
-  const [expanded, setExpanded] = useState<"heatmap" | "scorecard" | null>(null);
+  const [expanded, setExpanded] = useState<ExpandCard | null>(null);
   const toggleHeatmap = useCallback(() => {
     setExpanded(flip("heatmap"));
   }, []);
   const toggleScorecard = useCallback(() => {
     setExpanded(flip("scorecard"));
   }, []);
+  const toggle = (card: ExpandCard) => {
+    setExpanded(flip(card));
+  };
   const eligibleRows = data.rows.filter(isEligibleRun);
   const eligibleScope = heatmapRows.filter(isEligibleRun);
   const means = sectorMeans(eligibleRows);
   const noFactors = sectorMeans(eligibleScope).every(({ count }) => count === 0);
   const noPairs = showRec && !eligibleScope.some(hasScorePair);
+  const rvLoaded = Boolean(monitor?.rvLoaded);
   const missing = [
     noFactors && "Fundamental credit",
     noPairs && "Credit Score × Valuation",
@@ -158,6 +169,23 @@ export function MonitorLens({
           )}
         </WorkbenchBentoRow>
       )}
+      <WorkbenchBentoRow>
+        <MonitorSectorChartCard
+          rows={data.rows}
+          periodKey={periodKey}
+          rvLoaded={rvLoaded}
+          expanded={expanded === "sector"}
+          onToggleExpand={toggle.bind(null, "sector")}
+        />
+        <MonitorRatingTabbedCard
+          rows={data.rows}
+          monitor={monitor}
+          periodKey={periodKey}
+          rvLoaded={rvLoaded}
+          expanded={expanded === "rating"}
+          onToggleExpand={toggle.bind(null, "rating")}
+        />
+      </WorkbenchBentoRow>
       {fund && (fund.limits.length || fund.uncoveredHoldings.length) > 0 && (
         <section className="cs-cov-card grid gap-4 text-small tabular-nums">
           {fund.limits.length > 0 && (
@@ -202,7 +230,19 @@ export function MonitorLens({
           )}
         </section>
       )}
-      <ScopedSignalStrip signalState={signalState} signalStories={signalStories} />
+      <WorkbenchBentoRow>
+        <MonitorMoversCard
+          rows={data.rows}
+          rvLoaded={rvLoaded}
+          fullWidth={signalState == null}
+          onIssuer={onIssuer}
+        />
+        <ScopedSignalStrip
+          className="col-span-12 min-[1280px]:col-span-6"
+          signalState={signalState}
+          signalStories={signalStories}
+        />
+      </WorkbenchBentoRow>
       {missing.length > 0 && (
         <details className="justify-self-start text-small text-text-secondary">
           <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">

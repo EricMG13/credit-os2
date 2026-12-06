@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { cx } from "@/utils/cx";
 import { serviceText } from "../api";
 import type { QueryPayload } from "./workbenchTypes";
 
@@ -17,7 +18,8 @@ const linkCls = "inline-flex min-h-8 items-center text-text-link hover:underline
 export function ScopedSignalStrip({
   signalState,
   signalStories = {},
-}: Pick<QueryPayload, "signalState" | "signalStories">) {
+  className,
+}: Pick<QueryPayload, "signalState" | "signalStories"> & { className?: string }) {
   const [show, setShow] = useState(false);
   if (signalState == null) return null;
   const entries = Object.entries(signalStories);
@@ -30,7 +32,7 @@ export function ScopedSignalStrip({
     .slice(0, 6);
   const toggle = setShow.bind(null, !show);
   return (
-    <section className="cs-cov-card" aria-label="Scoped Signal">
+    <section className={cx("cs-cov-card min-w-0", className)} aria-label="Scoped Signal">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h3 className="font-semibold">Signal</h3>
         <span className="text-small text-text-secondary tabular-nums">

@@ -366,11 +366,15 @@ function Monitor({
       ) : (
         <MonitorLens
           data={data}
+          periodKey={periodKey}
           showRec={showRec}
           canStart={canStart}
           heatmapRows={result?.heatmapRows ?? []}
           activeCell={heatmap ?? null}
           onSelectCell={toggleHeatmap}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
         >
           {data.rows.length > 0 && (
             <MonitorSummary

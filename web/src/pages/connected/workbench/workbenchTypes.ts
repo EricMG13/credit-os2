@@ -89,8 +89,29 @@ export type QueryRow = {
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
   ratios?: Record<string, Ratios>;
   runState?: string;
+  runSector?: string | null;
+  taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;
   composite?: string | null;
-  rv?: Partial<Record<"mid_3y_dm" | "Δ1M", string | number | null>>;
+  ratingRank?: number | null;
+  ratingBucket?: string | null;
+  rv?: Partial<
+    Record<"mid_3y_dm" | "mid_ytm" | "oas" | "Δ1W" | "Δ1M" | "ΔYTD", string | number | null>
+  >;
+  runChanges?: {
+    bottomLine?: string | null;
+    keyFindings?: readonly string[];
+    limitations?: readonly string[];
+  } | null;
+  storedDeltas?:
+    | (Partial<
+        Record<
+          "dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf",
+          string | number | null
+        >
+      > & {
+        gapReason?: string | null;
+      })
+    | null;
   status?: "proposed" | "blank" | "na";
   finalRecommendation?: string | null;
   proposedRecommendation?: string | null;
@@ -122,8 +143,22 @@ type PortfolioSummary = {
     weight: string | null;
   }[];
 };
+type RatingTransitions = Record<
+  "upgrades" | "downgrades" | "unchanged" | "matched" | "total",
+  number
+> &
+  Record<"priorMedianRank" | "latestMedianRank", number | null> &
+  Partial<Record<"priorMedianLabel" | "latestMedianLabel" | "gapReason", string | null>> & {
+    historyRetained?: boolean;
+  };
+export type IndexStatRow = { indexName: string } & Partial<
+  Record<"indexId" | "currency", string | null> &
+    Record<"avgPrice" | "ytm" | "dm3y" | "oas" | "zSpread" | "delta1m", string | number | null>
+>;
 type MonitorSummary = {
   medianRank: number | null;
+  ratingTransitions?: RatingTransitions | null;
+  indexStatistics?: readonly IndexStatRow[] | null;
 } & Record<"rated" | "cappedCount", number> &
   Record<"outlooks" | "runStates" | "recommendations", Record<string, number>> &
   Record<"rvLoaded" | "hasCovenants" | "hasDownside", boolean> &
