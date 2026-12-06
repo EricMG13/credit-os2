@@ -234,8 +234,13 @@ def _clean_after_comments(line: str, text: str, *, keep_blank: bool = False) -> 
     return text if text.strip() or (keep_blank and not line.strip()) else ""
 
 
-def _strip_comments_and_table_ids(lines: list[str], start: int) -> tuple[list[str], dict[int, str]]:
-    """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line."""
+def _strip_comments_and_table_ids(
+    lines: list[str], start: int
+) -> tuple[list[str], dict[int, str], int | None]:
+    """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line.
+
+    The third value is the 1-based line of a comment never closed by `-->`, else None: every line
+    after it is blank in the result, and the caller keeps the tail as a flagged block."""
     cleaned = list(lines)
     table_ids: dict[int, str] = {}
     i, opened, opener = start, False, 0
@@ -260,10 +265,20 @@ def _strip_comments_and_table_ids(lines: list[str], start: int) -> tuple[list[st
         opener = i + 1
         cleaned[i] = _clean_after_comments(line, text, keep_blank=True)
         i += 1
-    if opened:
-        # A fault, never a silent drop: the caller keeps the whole text as one flagged block.
-        raise ValueError(f"an HTML comment opened at line {opener} is never closed by -->")
-    return cleaned, table_ids
+    return cleaned, table_ids, opener if opened else None
+
+
+def _unclosed_comment_block(raw_lines: list[str], opener: int) -> dict[str, Any]:
+    """The text from an unclosed `<!--` to the end of the file as a `tableError` block, the
+    reported-fault block the Evidence page and trace drawer already draw."""
+    tail = raw_lines[opener - 1 :]
+    tail[0] = tail[0][tail[0].rfind("<!--") :]
+    return {
+        "type": "tableError",
+        "line": opener,
+        "message": f"An HTML comment opened at line {opener} is never closed by -->",
+        "raw": "\n".join(tail),
+    }
 
 
 def _next_block(lines: list[str], i: int, heading: str) -> tuple[dict[str, Any], int]:
@@ -321,7 +336,7 @@ def parse_source(text: str) -> list[dict[str, Any]]:
         sections.append(front)
     # a stray body line after the front-matter marker is not front matter: it raises
     current: dict[str, Any] | None = None
-    lines, table_ids = _strip_comments_and_table_ids(raw_lines, i)
+    lines, table_ids, unclosed = _strip_comments_and_table_ids(raw_lines, i)
     pending_id: str | None = None
     saw_heading = False
     while i < len(lines):
@@ -348,6 +363,10 @@ def parse_source(text: str) -> list[dict[str, Any]]:
                 block["tableId"] = pending_id
             pending_id, saw_heading = None, False
             current["blocks"].append(block)
+    if unclosed is not None:
+        if current is None:
+            raise ValueError("Body before first heading")
+        current["blocks"].append(_unclosed_comment_block(raw_lines, unclosed))
     return sections
 
 

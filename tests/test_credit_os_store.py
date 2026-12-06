@@ -3387,12 +3387,33 @@ def test_text_cell_saying_not_applicable_counts_as_stated_in_an_event_row_and_an
     assert fields._edge_map(edge) == {"name": "ownership and control", "table": 2, "gap": None}
 
 
-def test_unclosed_html_comment_is_a_parse_fault_not_a_silent_drop():
-    with pytest.raises(ValueError, match="comment.*line 5"):
-        store.parse_source(UNCLOSED_COMMENT)
-    sections, problem = source.structured(UNCLOSED_COMMENT.encode(), False)
-    assert problem is not None and "line 5" in problem
-    assert [s["heading"] for s in sections] == ["Unstructured handoff"]
-    assert "Real text." in sections[0]["blocks"][0]["text"]
-    with pytest.raises(ValueError):
-        source.structured(UNCLOSED_COMMENT.encode(), True)
+def test_unclosed_html_comment_is_a_flagged_tail_block_not_a_silent_drop():
+    sections = store.parse_source(UNCLOSED_COMMENT)
+    assert [s["heading"] for s in sections] == ["A"]
+    blocks = sections[0]["blocks"]
+    assert blocks[0]["text"] == "Before."
+    fault = blocks[-1]
+    assert fault["type"] == "tableError" and fault["line"] == 5
+    assert "line 5" in fault["message"] and "never closed" in fault["message"]
+    assert fault["raw"].startswith("<!-- note") and "Real text." in fault["raw"]
+    parsed, problem = source.structured(UNCLOSED_COMMENT.encode(), True)
+    assert problem is None and parsed == sections
+
+
+LATER_UNCLOSED = (
+    "## A\n\nBefore.\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+    "## Sources\n\nReal text.\n<!-- never closed\n\nTail text.\n"
+)
+
+
+def test_unclosed_html_comment_in_a_later_section_keeps_earlier_sections_parsed():
+    sections = store.parse_source(LATER_UNCLOSED)
+    assert [s["heading"] for s in sections] == ["A", "Findings", "Sources"]
+    table = sections[1]["blocks"][0]
+    assert table["type"] == "table" and table["rows"][0]["cells"] == ["1", "2"]
+    kinds = [b["type"] for b in sections[2]["blocks"]]
+    assert kinds == ["text", "tableError"]
+    assert "Tail text." in sections[2]["blocks"][1]["raw"]
+    _, problem, out = store.handoff_parts(LATER_UNCLOSED.encode(), False)
+    assert problem is None
+    assert any("never closed" in w for w in out["tableWarnings"])
