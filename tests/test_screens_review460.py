@@ -189,3 +189,7 @@ def test_a_screen_changed_while_access_was_judged_is_a_conflict(tmp_path: Path) 
             1, admin=False, screen_id=made["id"], record=made | {"shared": True},
             now=NOW, schema=2, expected_revision=1,
         )  # fmt: skip
+
+
+def test_the_share_message_is_defined_once() -> None:
+    assert authz.SHARE_POLICY_MESSAGE is screens.SHARE_POLICY_MESSAGE

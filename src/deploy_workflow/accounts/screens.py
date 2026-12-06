@@ -11,6 +11,7 @@ application. Decimal figures are text and are compared as ``Decimal``, never as 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -24,6 +25,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol, TypedDict, Unpack, cast
 
+_LOG = logging.getLogger(__name__)
 FILE = "screens.db"
 MAX_NAME = 80
 MAX_SCREENS = 50
@@ -450,12 +452,15 @@ class Store:
             ).fetchall()
         rows = [row for row in rows if self._may_see(row, account)]
         screens = []
+        omitted = 0
         for row in rows:
             try:
                 screens.append(_public(row, account, schema=schema))
-            except (ScreenError, V2SchemaRequired):
-                continue
-        return screens, len(rows) - len(screens)
+            except V2SchemaRequired:
+                omitted += 1
+            except ScreenError as error:
+                _LOG.warning("screen %s is stored invalid and left out of the listing: %s", row["id"], error)
+        return screens, omitted
 
     def _may_see(self, row: sqlite3.Row, account: int) -> bool:
         """The owner sees their screen; another account sees a shared one only while its scope

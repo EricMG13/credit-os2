@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 
@@ -15,7 +16,6 @@ _LOG = logging.getLogger(__name__)
 # What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
 # the filesystem. Nothing else is caught.
 _LOOKUP_ERRORS = (StoreError, sqlite3.Error, OSError)
-SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
 _PREVIEW = "Not available in preview mode."
 _RUN_MISSING = "Run portfolio not found."
 _WATCHLIST_MISSING = "Watchlist not found."
