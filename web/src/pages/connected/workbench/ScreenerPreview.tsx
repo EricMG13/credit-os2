@@ -1,57 +1,205 @@
 import { useState } from "react";
+import { Alert } from "@/components/alert/Alert";
+import { serviceText } from "../api";
+import { AgencyMark } from "../coverage/AgencyMark";
+import { TemperatureDot } from "../coverage/TemperatureDot";
 import { scrollRegion } from "../report/overview/useFrameWidth";
-import { FOCUS, ScreenerControls } from "./ScreenerControls";
+import { medianMark, toggleKey } from "./MonitorLens";
+import { BTN, FOCUS, pill, ScreenerControls } from "./ScreenerControls";
 import * as P from "./screenerPacks";
-import type { ScreenerColumn, ScreenerMode, ScreenerPackId, SortDirection } from "./screenerPacks";
+import type { ScreenerColumn, ScreenerMode, ScreenerPackId } from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
-import type { QueryRow } from "./workbenchTypes";
+import * as A from "./workbenchApi";
+import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 
+type Pending = { from: ScreenerMode; ids: string[]; issuers: string[] };
 const LNK = `inline-flex min-h-8 min-w-8 items-center rounded-ds-xs font-medium text-text-link hover:underline ${FOCUS}`;
 const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
-
-export function ScreenerPreview(p: {
-  rows: readonly QueryRow[];
-  totalCount: number;
-  loading?: boolean;
-  periodKey: string | null;
-  mode: ScreenerMode;
-  onModeChange: (m: ScreenerMode) => void;
-  selectedIssuer?: string | null;
-  onIssuer: (k: string, e: { target: Element }) => void;
-}) {
+const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:opacity-50`;
+const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
+const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-primary`;
+const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
+const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-secondary hover:bg-surface-card ${FOCUS}`;
+const clean = (s?: string | null) => (s ? serviceText(s) : null);
+type Tap = (e: { currentTarget: Element }) => void;
+function btn(label: string, onClick: Tap, on?: boolean, disabled = false) {
+  const className = on === undefined ? ACT : pill(on);
+  return (
+    <button key={label} type="button" aria-pressed={on} {...{ disabled, onClick, className }}>
+      {label}
+    </button>
+  );
+}
+const ag = (a: NonNullable<QueryRow["ratings"]>[number]) => ({
+  ...a,
+  symbol: serviceText(a.symbol),
+  date: clean(a.date),
+  watch: clean(a.watch),
+});
+function mapSel(p: Pending, rows: readonly QueryRow[]) {
+  const pl = (n: number, s: string) => `${String(n)} ${s}${n === 1 ? "" : "s"}`;
+  const inst = p.from === "instruments";
+  const keys = inst ? rows.map((r) => r.issuerKey ?? r.key) : p.issuers;
+  const ks = new Set(keys.length || inst ? keys : p.ids);
+  const ids = inst
+    ? p.issuers.filter((k) => ks.has(k))
+    : rows.filter((r) => ks.has(r.issuerKey ?? r.key)).map((r) => r.key);
+  return {
+    ids,
+    toast: inst
+      ? `Mapped ${pl(p.ids.length, "selected instrument")} to ${pl(ids.length, "issuer")}`
+      : `Selected ${pl(ids.length, "tranche")} for ${pl(ks.size, "issuer")}`,
+  };
+}
+const okPt = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
+function Sparkline({ points, label }: { points: readonly (number | null)[]; label: string }) {
+  const vs = points.filter(okPt);
+  const [lo, hi] = [Math.min(...vs), Math.max(...vs)];
+  const span = hi - lo || 1;
+  const path: string[] = [];
+  const dots = [];
+  for (const [i, v] of points.entries()) {
+    if (!okPt(v)) continue;
+    const x = (2 + (40 * i) / Math.max(1, points.length - 1)).toFixed(1);
+    const y = (14 - (12 * (v - lo)) / span).toFixed(1);
+    const joinsPrevious = okPt(points[i - 1]);
+    path.push(`${joinsPrevious ? "L" : "M"}${x} ${y}`);
+    if (!joinsPrevious && !okPt(points[i + 1]))
+      dots.push(<circle key={i} cx={x} cy={y} r={1.8} fill="currentColor" />);
+  }
+  return (
+    <svg
+      width={44}
+      height={16}
+      viewBox="0 0 44 16"
+      role="img"
+      aria-label={label}
+      className="inline-block shrink-0 text-pastel-blue-ink"
+    >
+      <path fill="none" stroke="currentColor" strokeWidth={1.5} d={path.join(" ")} />
+      {dots}
+    </svg>
+  );
+}
+export function ScreenerLens(
+  p: Omit<A.ExportSpec, "mode" | "sort" | "columns"> & {
+    rows: readonly QueryRow[];
+    totalCount: number;
+    cohortStats?: QueryPayload["cohortStats"];
+    loading?: boolean;
+    mode: ScreenerMode;
+    sort: SortSpec;
+    selectedIssuer?: string | null;
+    onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
+    onModeChange: (m: ScreenerMode) => void;
+    onSortChange: (s: SortSpec) => void;
+    onIssuer: (k: string, e: { target: Element }) => void;
+  },
+) {
   const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
   const [customIds, setCustomIds] = useState<string[] | null>(null);
-  const [sort, setSort] = useState<[string, SortDirection]>(["issuer.name", "asc"]);
+  const [flags, setFlags] = useState({ spark: false, pastel: false });
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [prevRev, setPrevRev] = useState(p.snapshotRevision);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<ReturnType<typeof A.exportAlertInfo> | null>(null);
+  const { onSortChange, sort } = p;
+  if (p.snapshotRevision !== prevRev) {
+    setPrevRev(p.snapshotRevision);
+    setSelectedIds(new Set());
+    setPending(null);
+    setToast(null);
+  } else if (pending && p.mode !== pending.from && !p.loading) {
+    const next = mapSel(pending, p.rows);
+    setSelectedIds(new Set(next.ids));
+    setToast(next.toast);
+    setPending(null);
+  }
+  const off = Boolean(p.loading) || pending !== null;
   const cols = P.resolveColumns(customIds, packId, p.mode);
   const activeIds = cols.map((c) => c.id);
-  const [sId, sDir] = cols.some((c) => c.id === sort[0]) ? sort : (["issuer.name", "asc"] as const);
-  const sortCol = cols.find((c) => c.id === sId) ?? cols[0];
-  const sorted = P.sortScreenerRows(p.rows, sortCol, sDir, p.periodKey);
+  const sortCol = cols.find((c) => c.id === sort.field) ?? cols[0];
+  const sId = sortCol?.id ?? "issuer.name";
+  const sDir = sId === sort.field ? sort.dir : "asc";
+  const periodKey = p.periodKey ?? null;
+  const sorted = P.sortScreenerRows(p.rows, sortCol, sDir, periodKey);
   const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
     useVirtualRows({ count: sorted.length, rowHeight: 46 });
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
     setPackId(pack);
     setCustomIds(custom);
-    if (!ids.includes(sort[0])) setSort(["issuer.name", "asc"]);
+    if (!ids.includes(sort.field)) onSortChange({ field: ids[0] ?? "issuer.name", dir: "asc" });
     scrollToIndex(0);
   };
   const switchMode = (m: ScreenerMode) => {
     if (m === p.mode) return;
     const ids = P.resolveColumns(customIds, packId, m).map((c) => c.id);
     sync(customIds ? ids : null, ids);
+    const issuers = sorted.filter((r) => selectedIds.has(r.key)).map((r) => r.issuerKey ?? r.key);
+    if (selectedIds.size)
+      setPending({ from: p.mode, ids: [...selectedIds], issuers: [...new Set(issuers)] });
+    else setToast(null);
     p.onModeChange(m);
-  };
-  const onPack = (id: ScreenerPackId) => {
-    sync(
-      null,
-      P.packColumns(id, p.mode).map((c) => c.id),
-      id,
-    );
   };
   const toggleCol = (id: string) => {
     const ids = P.toggleCustomColumn(activeIds, id, p.mode);
-    setCustomIds(ids);
-    if (!ids.includes(sort[0])) setSort(["issuer.name", "asc"]);
+    sync(ids, ids);
+  };
+  const onSelect = (ks: readonly string[] | string) => {
+    setSelectedIds((s) => {
+      if (typeof ks === "string") return toggleKey(s, ks);
+      return ks.every((k) => s.has(k)) ? new Set() : new Set(ks);
+    });
+  };
+  const chk = (label: string, checked: boolean, target: readonly string[] | string) => (
+    <label className="inline-flex min-h-8 min-w-8 items-center justify-center">
+      <input
+        type="checkbox"
+        aria-label={label}
+        className="size-4 accent-current"
+        checked={checked}
+        disabled={off}
+        onChange={onSelect.bind(null, target)}
+      />
+    </label>
+  );
+  const goExport = (sub: boolean) => () => {
+    if (off) return;
+    setBusy(true);
+    setErr(null);
+    const sel: A.ExportSpec["filter"] = sub
+      ? { op: "in", field: "issuer.key", values: [...selectedIds] }
+      : null;
+    const filter =
+      p.filter && sel ? { op: "and" as const, children: [p.filter, sel] } : (sel ?? p.filter);
+    const spec: A.ExportSpec = {
+      snapshotRevision: p.snapshotRevision,
+      scope: p.scope,
+      recommendationReference: p.recommendationReference,
+      periodKey,
+      filter,
+      mode: p.mode,
+      sort: [{ field: sId, dir: sDir }],
+      columns: activeIds,
+    };
+    void A.exportCoverageCsv(spec, undefined, p.onRevisionRefresh, sub)
+      .then(A.triggerCsvDownload)
+      .catch((e: unknown) => {
+        if (e instanceof A.CoverageHttpError && e.code === "selection_stale")
+          setSelectedIds(new Set());
+        setErr(A.exportAlertInfo(e));
+      })
+      .finally(setBusy.bind(null, false));
+  };
+  const inspect: Tap = (e) => {
+    const hit = sorted.find((r) => selectedIds.has(r.key));
+    const key = hit ? (hit.issuerKey ?? hit.key) : [...selectedIds][0];
+    if (key) p.onIssuer(key, { target: e.currentTarget });
+  };
+  const flip = (k: keyof typeof flags) => () => {
+    setFlags((f) => ({ ...f, [k]: !f[k] }));
   };
   const sp = (h: number) =>
     h > 0 && (
@@ -60,49 +208,112 @@ export function ScreenerPreview(p: {
         style={{ height: h }}
         className="border-0 bg-transparent hover:bg-transparent"
       >
-        <td colSpan={cols.length} style={{ height: h, padding: 0, border: 0 }} />
+        <td colSpan={cols.length + 1} style={{ height: h, padding: 0, border: 0 }} />
       </tr>
     );
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn) => {
-    const { text, computed } = P.screenerCell(r, c, p.periodKey);
-    const go = (e: { currentTarget: Element }) => {
+    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey);
+    const series = flags.spark ? P.screenerSeries(r, c) : [];
+    const comparable =
+      c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
+    const med = comparable && medianMark(ratioCell, p.cohortStats ?? null);
+    const cls = (flags.pastel && shade ? `${al(c) ?? ""} ${shade}`.trim() : al(c)) || undefined;
+    const rec = c.id === "rec.final";
+    const go: Tap = (e) => {
       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
     };
     return (
-      <td key={c.id} className={al(c)}>
+      <td key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
-          <button type="button" className={LNK} onClick={go}>
+          <button type="button" className={LNK} disabled={off} onClick={go}>
             {text}
           </button>
+        ) : c.id === "rating.rank" ? (
+          <span className="inline-flex flex-wrap items-baseline gap-2">
+            <span className="font-medium">{text}</span>
+            {text !== "–" && <span className="cs-cov-computed">computed</span>}
+            {r.ratings?.map((a, i) => (
+              <span key={`${a.agency}-${String(i)}`} className="inline-flex items-baseline gap-1">
+                <span className="text-caption text-text-secondary">{serviceText(a.agency)}</span>
+                <AgencyMark item={ag(a)} />
+              </span>
+            ))}
+          </span>
         ) : (
-          <>
-            {text}
-            {computed && <span className="cs-cov-computed ml-1.5">computed</span>}
-          </>
+          <span className="inline-flex items-center gap-1.5">
+            {mark && <TemperatureDot mark={mark} />}
+            {med}
+            <span>{text}</span>
+            {computed && <span className="cs-cov-computed">computed</span>}
+            {rec && r.status === "proposed" && text !== "–" && (
+              <span className="cs-cov-flag">Proposed</span>
+            )}
+            {rec && r.capped && (
+              <span className="cs-cov-flag" title={clean(r.capReason) ?? undefined}>
+                capped
+              </span>
+            )}
+            {series.filter(okPt).length >= 2 && (
+              <Sparkline points={series} label={`${c.label} trend`} />
+            )}
+          </span>
         )}
       </td>
     );
   };
+  const rowKeys = sorted.map((r) => r.key);
+  const allChecked = rowKeys.length > 0 && rowKeys.every((k) => selectedIds.has(k));
   return (
-    <section className="cs-cov-card grid min-w-0 gap-3" aria-label="Screener workspace">
+    <section className="cs-cov-card grid min-w-0 gap-2" aria-label="Screener workspace">
       <ScreenerControls
         totalCount={p.totalCount}
         mode={p.mode}
-        packId={packId}
         activeIds={activeIds}
         onMode={switchMode}
-        onPack={onPack}
         onToggleCol={toggleCol}
+        extraControls={
+          <>
+            {btn("Sparklines", flip("spark"), flags.spark)}
+            {btn("Pastel Shading", flip("pastel"), flags.pastel)}
+            {btn(busy ? "Exporting…" : "Export CSV", goExport(false), undefined, busy || off)}
+          </>
+        }
       />
+      <div role="group" aria-label="Column packs" className="flex flex-wrap gap-1.5">
+        {P.SCREENER_PACKS.map((k) =>
+          btn(k.label, sync.bind(null, null, k.columnIds, k.id), !customIds && packId === k.id),
+        )}
+      </div>
+      {toast && (
+        <div role="status" aria-live="polite" className={TOAST}>
+          <span>{toast}</span>
+          <button type="button" onClick={setToast.bind(null, null)} className={DIS}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {err && <Alert {...err} />}
+      {selectedIds.size > 0 && (
+        <div role="region" aria-label="Selection actions" className={SEL}>
+          <span className="font-semibold text-text-primary tabular-nums">
+            {selectedIds.size} selected
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {btn("Clear selection", setSelectedIds.bind(null, new Set()), undefined, off)}
+            {btn("Inspect first", inspect, undefined, off)}
+            {btn("Export selected CSV", goExport(true), undefined, busy || off)}
+          </div>
+        </div>
+      )}
       {!p.loading && sorted.length === 0 ? (
-        <p role="status" className="py-6 text-center text-small text-text-secondary">
+        <p role="status" className="mt-1 py-6 text-center text-small text-text-secondary">
           No {p.mode} match current filters
         </p>
       ) : (
         <div
           ref={containerRef}
-          className="cs-cov-table-wrap overflow-y-auto"
+          className="cs-cov-table-wrap mt-1 overflow-y-auto"
           {...scrollRegion(true, "Screener table")}
         >
           <table
@@ -112,12 +323,15 @@ export function ScreenerPreview(p: {
           >
             <thead>
               <tr aria-rowindex={1}>
+                <th scope="col" className="w-10">
+                  {chk("Select all visible rows", allChecked, rowKeys)}
+                </th>
                 {cols.map((c) => {
                   const on = sortCol?.id === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
-                    setSort([c.id, on && sDir === "asc" ? "desc" : "asc"]);
+                    p.onSortChange({ field: c.id, dir: on && sDir === "asc" ? "desc" : "asc" });
                     scrollToIndex(0);
                   };
                   return (
@@ -138,10 +352,14 @@ export function ScreenerPreview(p: {
                 return (
                   <tr
                     key={r.key}
+                    style={{ height: 46 }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
                     className={sel ? "bg-surface-selected" : undefined}
                   >
+                    <td>
+                      {chk(`Select ${serviceText(r.name || r.key)}`, selectedIds.has(r.key), r.key)}
+                    </td>
                     {cols.map((c) => cell(r, c))}
                   </tr>
                 );

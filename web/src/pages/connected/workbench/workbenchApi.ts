@@ -32,9 +32,7 @@ export class CoverageHttpError extends Error {
     return this.status === 503 && this.code === "service_busy";
   }
 }
-async function read<T>(response: Response, signal?: AbortSignal): Promise<CoverageEnvelope<T>> {
-  signal?.throwIfAborted();
-  if (response.ok) return (await response.json()) as CoverageEnvelope<T>;
+async function readError(response: Response): Promise<never> {
   const body = (await response.json().catch((error: unknown) => {
     if (error instanceof SyntaxError) return null;
     throw error;
@@ -51,19 +49,26 @@ async function read<T>(response: Response, signal?: AbortSignal): Promise<Covera
     response.headers.get("Retry-After") ?? undefined,
   );
 }
+async function read<T>(response: Response, signal?: AbortSignal): Promise<CoverageEnvelope<T>> {
+  signal?.throwIfAborted();
+  if (response.ok) return (await response.json()) as CoverageEnvelope<T>;
+  return readError(response);
+}
 export async function fetchCoverageMeta(signal = new AbortController().signal) {
   signal.throwIfAborted();
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
 }
-async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
-  const response = await fetch("/connected/coverage/query", {
+function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortSignal) {
+  return fetch(`/connected/coverage/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(spec),
     cache: "no-store",
     signal,
   });
-  return read<QueryPayload>(response, signal);
+}
+async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
+  return read<QueryPayload>(await postCoverage("query", spec, signal), signal);
 }
 type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
 async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal) {
@@ -144,6 +149,54 @@ export function issuerWithRevisionRecovery(k: string, o: Opts, onRefresh: Refres
       if (await refreshRev(err, onRefresh, s)) return undefined;
       throw err;
     });
+}
+const MSG: Record<string, string> = {
+  export_too_large: "Export exceeds size or row limit — narrow filters and retry.",
+  snapshot_expired: "Coverage snapshot expired — refresh coverage and retry.",
+  selection_stale: "Snapshot refreshed — re-select instruments and export again.",
+  service_busy: "Coverage is busy — retry CSV export shortly.",
+};
+export type ExportSpec = Omit<QuerySpec, "limit" | "offset"> & { columns: readonly string[] };
+export async function exportCoverageCsv(
+  spec: ExportSpec,
+  signal?: AbortSignal,
+  onRefresh?: Refresh,
+  selectedOnly = false,
+) {
+  const send = async (b: ExportSpec) => {
+    signal?.throwIfAborted();
+    const res = await postCoverage("export", b, signal);
+    signal?.throwIfAborted();
+    if (!res.ok) return readError(res);
+    const header = res.headers.get("Content-Disposition") ?? "";
+    const m = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(header);
+    const f = (m?.[1] ?? m?.[2] ?? "").replace(/[/\\]/g, "").trim();
+    return { blob: await res.blob(), filename: f || `coverage-${b.mode ?? "issuers"}.csv` };
+  };
+  try {
+    return await send(spec);
+  } catch (e) {
+    if (!onRefresh) throw e;
+    const rev = await refreshRev(e, onRefresh, signal);
+    if (!rev) throw e;
+    if (spec.mode === "instruments" && selectedOnly)
+      throw new CoverageHttpError(410, "selection_stale", "selection_stale", rev);
+    return send({ ...spec, snapshotRevision: rev });
+  }
+}
+export function exportAlertInfo(e: unknown): { tone: "warning" | "error"; title: string } {
+  const c = e instanceof CoverageHttpError ? e : null;
+  const t = c ? (MSG[c.code] ?? (c.status === 413 ? MSG.export_too_large : "")) : "";
+  return { tone: t ? "warning" : "error", title: t || "CSV export failed — retry shortly." };
+}
+export function triggerCsvDownload({ blob, filename }: { blob: Blob; filename: string }) {
+  if (typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 export function fetchCoverageTracePage(id: string, rev: string, offset: number, s: AbortSignal) {
   const q = new URLSearchParams({ snapshotRevision: rev, offset: String(offset), limit: "50" });

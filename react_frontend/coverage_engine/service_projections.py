@@ -428,4 +428,15 @@ def metadata(payload: Row, principal: Principal, auth: CoverageAuthorizer) -> di
 
 def csv_cell(row: Row, field: str, period: str | None) -> Any:
     value = qe._field(row, field, period)
-    return row.get(field[3:]) if value is None and not issuer_field(field) else value
+    if value is None and not issuer_field(field):
+        return row.get(field[3:])
+    if field not in qe._RV_SIZE_FIELDS or qe._number(value) is None:
+        return value
+    units = _mapping(row.get("units"))
+    extra = str(units.get(field) or units.get("rv.Size") or units.get("rv.size") or "").strip()
+    ccy = (qe.field_unit(row, field, period) or "").strip().upper()
+    if not extra:
+        return f"{value} {ccy} millions" if ccy else value
+    kind, code, scale = statements._unit(extra, ccy)
+    unit = f"{code} {scale or ''}".strip() if kind == "money" and code else extra
+    return f"{value} {unit}"

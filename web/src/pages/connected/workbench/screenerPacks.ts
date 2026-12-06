@@ -1,4 +1,5 @@
-import { compareDecimal, readDecimal } from "@/utils/decimalText";
+import { temperatureMark } from "@/utils/creditColour";
+import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import type { QueryRow } from "./workbenchTypes";
@@ -105,7 +106,17 @@ const normOf = (v: Scalar) => {
   const s = v == null ? "" : String(v).trim().toLowerCase();
   return s && !MISSING.has(s) ? s : null;
 };
-const decOf = (v: Scalar) => (v == null ? null : readDecimal(String(v)));
+const SCI = /^([+\-−–]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/;
+const decOf = (v: Scalar) => {
+  const s = v == null ? "" : String(v).trim();
+  const m = SCI.exec(s);
+  if (!m) return readDecimal(s);
+  const [, sign, whole = "", fraction = "", exponent] = m;
+  const shift = Number(exponent);
+  if (Math.abs(shift) > 300) return null;
+  const n = BigInt(whole + fraction);
+  return { n: sign && sign !== "+" ? -n : n, places: fraction.length - shift };
+};
 const compareRatingRank = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
   bottomNull(rankOf(a), rankOf(b), d, (x, y) => x - y);
 const compareIsoMaturity = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
@@ -149,9 +160,10 @@ function readScreenerField(row: QueryRow, field: string, pk: string | null): Sca
   if (field.startsWith("cp1.ratio.")) return ratioCell(row, field, pk)?.value;
   if (field.startsWith("covenant.headroom_")) {
     const w = field.endsWith("_x") ? "x" : "%";
-    return row.covenants?.tests?.find(
-      (t) => t.applies === true && covU(t.unit) === w && decOf(t.headroom) !== null,
-    )?.headroom;
+    const vals = (row.covenants?.tests ?? [])
+      .filter((t) => t.applies === true && covU(t.unit) === w && decOf(t.headroom) !== null)
+      .map((t) => t.headroom);
+    return vals.sort((a, b) => compareNumericBottomNull(a, b, "asc"))[0];
   }
   if (!field.startsWith("rv.")) return null;
   const k = field.slice(3);
@@ -161,15 +173,51 @@ function readScreenerField(row: QueryRow, field: string, pk: string | null): Sca
   }
   return row.rv?.[k] ?? row.rv?.[k.toLowerCase()];
 }
+const TEMP: Record<string, Parameters<typeof temperatureMark>[0]> = {
+  "cp1.ratio.net_lev": "netLeverage",
+  "cp1.ratio.gross_lev": "grossLeverage",
+  "cp1.ratio.int_cov": "interestCover",
+  "covenant.headroom_pct": "covenantHeadroom",
+};
+function shadeOf(id: string, status: QueryRow["status"], text: string, level?: "warm" | "hot") {
+  const prop = id === "rec.final" && status === "proposed";
+  const clr = id === "clearance.status";
+  const red = (prop && text.endsWith("UW")) || (clr && /^(Restricted|Blocked)$/.test(text));
+  if (level === "hot" || red) return "bg-pastel-red-fill text-pastel-red-ink";
+  if (level === "warm") return "bg-pastel-amber-fill text-pastel-amber-ink";
+  if ((prop && text.endsWith("OW")) || (clr && /^(Cleared|Approved)$/.test(text)))
+    return "bg-pastel-green-fill text-pastel-green-ink";
+  return prop && text === "MW" ? "bg-pastel-blue-fill text-pastel-blue-ink" : "";
+}
 export function screenerCell(row: QueryRow, col: ScreenerColumn, pk: string | null) {
   const raw = readScreenerField(row, col.field, pk);
-  if (raw == null || raw === "") return { text: "–", computed: false };
-  const u = col.id === "rv.Size" ? sizeUnit(row) : col.unit;
-  const text = serviceText(
-    col.align === "right" ? displayNumber(String(raw), u, "grid") : String(raw).trim() || "–",
-  );
-  const cp = text !== "–" && col.field.startsWith("cp1.ratio.");
-  return { text, computed: cp && ratioCell(row, col.field, pk)?.origin === "computed" };
+  if (raw == null || raw === "") return { text: "–", computed: false, mark: null, shade: "" };
+  const sRaw = String(raw).trim();
+  const sci = SCI.test(sRaw) ? decOf(sRaw) : null;
+  const num = sci ? decimalText(sci.n, sci.places) : sRaw;
+  const cell = col.field.startsWith("cp1.ratio.") ? ratioCell(row, col.field, pk) : undefined;
+  const u = col.id === "rv.Size" ? sizeUnit(row) : cell?.unit || col.unit;
+  const text = serviceText(col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–");
+  const tk = TEMP[col.id];
+  const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "%" : "x");
+  const mark = okT ? temperatureMark(tk, num) : null;
+  return {
+    text,
+    computed: text !== "–" && cell?.origin === "computed",
+    mark,
+    shade: shadeOf(col.id, row.status, text, mark?.level),
+    ratioCell: cell,
+  };
+}
+export function screenerSeries(row: QueryRow, col: ScreenerColumn): (number | null)[] {
+  if (!col.field.startsWith("cp1.ratio.")) return [];
+  const k = col.field.slice(10);
+  const src = row.cp1?.series ?? row.series;
+  const pts = [k, ...(ALIAS[k] ?? [])].map((n) => src?.[n]).find(Boolean) ?? [];
+  return pts.map((pt) => {
+    const n = pt.value != null && pt.value !== "" ? Number(pt.value) : NaN;
+    return Number.isFinite(n) ? n : null;
+  });
 }
 export function sortScreenerRows(
   rows: readonly QueryRow[],
