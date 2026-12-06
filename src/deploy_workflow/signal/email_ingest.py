@@ -4,12 +4,30 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from deploy_workflow.intel import email_parsers, sanitize
 from deploy_workflow.signal import store, topics
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.store import VENDOR_EMAIL, Check, EmailAudit, Missing, StoreError
+
+__all__ = [
+    "EMAIL_MAX_BYTES",
+    "DropDirWatcher",
+    "EmailImportOutcome",
+    "EmailPayload",
+    "WatcherOutcome",
+    "audit_fail",
+    "import_email_bytes",
+    "watch_drop_dir_once",
+]
+
+if TYPE_CHECKING:
+    from deploy_workflow.signal.email_watch import (
+        DropDirWatcher,
+        WatcherOutcome,
+        watch_drop_dir_once,
+    )
 
 EMAIL_MAX_BYTES = sanitize.IMPORT_MAX_BODY
 _TRANSPORTS = frozenset({"cli", "http", "drop_dir"})
@@ -148,3 +166,16 @@ def import_email_bytes(
     except sanitize.QuarantineError as err:
         audit_fail(db, source_id, err.reason_code, now, norm)
         raise
+
+
+_WATCH_EXPORTS = frozenset({"DropDirWatcher", "WatcherOutcome", "watch_drop_dir_once"})
+
+
+def __getattr__(name: str) -> object:
+    if name in _WATCH_EXPORTS:
+        from deploy_workflow.signal import email_watch
+
+        val = getattr(email_watch, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

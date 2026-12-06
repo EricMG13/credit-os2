@@ -23,6 +23,7 @@ from deploy_workflow.signal import (
     cli_issuers,
     cli_logos,
     email_ingest,
+    email_watch,
     fetch,
     groups,
     threads,
@@ -94,6 +95,7 @@ def _parser() -> argparse.ArgumentParser:
 
     ingest = commands.add_parser("ingest")
     ingest.add_argument("--loop", action="store_true", help="a pass every 60 seconds")
+    ingest.add_argument("--email-drop-dir", type=Path, default=None, help="vendor email drop root")
 
     imp = commands.add_parser("import", help="import an RSS or Atom feed file for a source")
     imp.add_argument("--source", type=_positive_int, required=True)
@@ -163,20 +165,33 @@ def _list_sources(db: sqlite3.Connection) -> None:
         )
 
 
-def _ingest_pass(db: sqlite3.Connection) -> None:
+def _ingest_pass(db: sqlite3.Connection, watcher: email_watch.DropDirWatcher | None = None) -> None:
     names = {row["id"]: row["name"] for row in sources(db)}
     for source_id, ok, reason in run_due(db, datetime.now(UTC)):
         print(f"{names[source_id]}: {'ok' if ok else 'failed'}: {reason}")
+    if watcher is not None:
+        out = watcher.poll_once(db, datetime.now(UTC))
+        if not out.locked:
+            print(f"drop_dir {watcher.drop_dir}: locked by another watcher")
+        else:
+            print(
+                f"drop_dir {watcher.drop_dir}: imported {out.imported}"
+                f" rejected {out.rejected} recovered {out.recovered}"
+            )
 
 
-def _ingest(db: sqlite3.Connection, loop: bool) -> None:
-    _ingest_pass(db)
+def _ingest(db: sqlite3.Connection, loop: bool, drop_dir: Path | None = None) -> None:
+    watcher = email_watch.DropDirWatcher(drop_dir) if drop_dir is not None else None
     try:
+        _ingest_pass(db, watcher)
         while loop:
             time.sleep(LOOP_SECONDS)
-            _ingest_pass(db)
+            _ingest_pass(db, watcher)
     except KeyboardInterrupt:
         print("stopped")
+    finally:
+        if watcher is not None:
+            watcher.close()
 
 
 def _stories(db: sqlite3.Connection, limit: int) -> None:
@@ -223,7 +238,7 @@ def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
 
 
 def _ingest_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
-    _ingest(db, args.loop)
+    _ingest(db, args.loop, args.email_drop_dir)
 
 
 def _read_feed_file(path: Path) -> bytes:
