@@ -20,7 +20,10 @@ _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
 _HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
-_REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
+_REVERSE_ALIASES: dict[str, str] = {
+    **{alias: key for key, alias in qe._ALIASES.items()},
+    "net_leverage": "net_lev",
+}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 
@@ -245,6 +248,7 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
     for field in sorted(fields, reverse=True):
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
             group, _, key = field.rpartition(".")
+            key = _REVERSE_ALIASES.get(key, key)
             canonical = "rv.Size" if field == "rv.size" else f"{group}.{qe._ALIASES.get(key, key)}"
             result.setdefault(canonical, field)
     return result

@@ -2,19 +2,21 @@ import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { RemovableChip } from "@/components/kit/Chip";
 import { serviceText } from "../api";
+import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
+import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 type Choice<T> = { label: string; selector: T };
 type Selection = {
   scope: Choice<ScopeSelector>;
   reference: Choice<RecRefSelector>;
   period: Choice<PeriodSelector>;
-  filter: { op: "eq"; field: "issuer.key"; value: string } | null;
+  filters: FilterSet;
 };
 export const DEFAULT_SELECTION: Selection = {
   scope: { label: "All Coverage", selector: { kind: "all" } },
   reference: { label: "None", selector: { kind: "none" } },
   period: { label: "Latest", selector: { kind: "latest" } },
-  filter: null,
+  filters: NO_FILTERS,
 };
 function scopeChoices(meta: MetaPayload): Choice<ScopeSelector>[] {
   const { l1, l2, deskGroup } = meta.taxonomy;
@@ -92,6 +94,9 @@ export function ScopeBar({
   const clear = (key?: keyof Selection) => () => {
     onChange(key ? { ...selection, [key]: DEFAULT_SELECTION[key] } : DEFAULT_SELECTION);
   };
+  const changeFilters = (filters: FilterSet) => {
+    onChange({ ...selection, filters });
+  };
   const active = (["scope", "reference", "period"] as const).filter(
     (key) => selection[key].selector.kind !== DEFAULT_SELECTION[key].selector.kind,
   );
@@ -99,25 +104,31 @@ export function ScopeBar({
     <div className="cs-cov-card grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
         <h2 className="text-base font-semibold text-text-link">Monitor</h2>
-        <span role="status" className="text-small text-text-secondary">
-          {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
-        </span>
+        <div className="flex items-center gap-3">
+          <span role="status" className="text-small text-text-secondary">
+            {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
+          </span>
+          <FilterDrawer meta={meta} filters={selection.filters} onApply={changeFilters} />
+        </div>
       </div>
       <div className="grid grid-cols-3 gap-3">
         {choose("scope", "Scope", scopeChoices(meta))}
         {choose("reference", "Recommendation reference", referenceChoices(meta))}
         {choose("period", "Period", [DEFAULT_SELECTION.period, ...meta.periods.map(periodChoice)])}
       </div>
-      {(active.length > 0 || selection.filter) && (
+      {(active.length > 0 || selection.filters.leaves.length > 0) && (
         <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
           {active.map((key) => (
             <RemovableChip key={key} onRemove={clear(key)}>
               {serviceText(selection[key].label)}
             </RemovableChip>
           ))}
-          {selection.filter && (
-            <RemovableChip onRemove={clear("filter")}>Linked issuer</RemovableChip>
-          )}
+          <AppliedChips
+            filters={selection.filters}
+            onRemove={(field) => {
+              changeFilters(withoutField(selection.filters, field));
+            }}
+          />
           <Button size="sm" color="tertiary" onPress={clear()}>
             Clear all
           </Button>

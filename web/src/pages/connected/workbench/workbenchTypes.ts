@@ -22,8 +22,9 @@ type FilterNode =
   | {
       op: "between";
       field: string;
-      min?: string | number | null;
-      max?: string | number | null;
+      min: string | null;
+      max: string | null;
+      includeMissing: boolean;
       unit?: string;
     }
   | { op: "contains_literal"; field: string; value: string }

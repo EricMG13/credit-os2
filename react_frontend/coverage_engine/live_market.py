@@ -7,6 +7,7 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
@@ -73,6 +74,14 @@ def market_fields(
             leg["key"] = f"{key}:{raw.tab}:{raw.line}"
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
+            leg["rv"]["tenor_bucket"] = instrument["tenor"]
+            if (text := instrument["maturity"]["text"]) and (due := read_date(Cell(text.strip()))):
+                leg["rv"]["maturity_year"] = due.year
+            watches = {"*+": "Watch positive", "*-": "Watch negative", "*": "Watch"}
+            if marks := tuple(
+                watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
+            ):
+                leg["ratingOutlookWatch"] = marks
             for field in ("maturity", "assetClass"):
                 if field in instrument:
                     leg[field] = instrument[field]
@@ -81,6 +90,8 @@ def market_fields(
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
             excluded = {"key", "composite", "tab", "line", "tabKind"}
+            if representative["ratingRank"] is None:
+                excluded.update(("ratingBucket", "ratingRank"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             fields[key]["tranches"] = legs
     return fields

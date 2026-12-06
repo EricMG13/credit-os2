@@ -7,6 +7,7 @@ import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
+import { filterAst } from "./FilterDrawer";
 import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { CoverageHttpError, fetchCoverageMeta, queryWithRevisionRecovery } from "./workbenchApi";
 import type { CoverageEnvelope, MetaPayload, QueryPayload, QueryRow } from "./workbenchTypes";
@@ -129,9 +130,12 @@ function Monitor({
   const linkedIssuer = initialIssuerKey?.trim();
   const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
     ...DEFAULT_SELECTION,
-    filter: linkedIssuer ? { op: "eq", field: "issuer.key", value: linkedIssuer } : null,
+    filters: linkedIssuer
+      ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
+      : DEFAULT_SELECTION.filters,
   }));
   const { selector: period } = selection.period;
+  const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
   const loadQuery = useCallback(
     async (signal: AbortSignal) => {
@@ -141,7 +145,7 @@ function Monitor({
         scope: selection.scope.selector,
         recommendationReference: selection.reference.selector,
         periodKey,
-        filter: selection.filter,
+        filter: filterAst(selection.filters),
         page: { limit: 15 },
       };
       const reply = await queryWithRevisionRecovery(
@@ -197,7 +201,7 @@ function Monitor({
       ) : (
         <PreviewTable
           data={data}
-          issuer={selection.filter?.value}
+          issuer={issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null}
           periodKey={periodKey}
           showRec={selection.reference.selector.kind !== "none"}
         />
