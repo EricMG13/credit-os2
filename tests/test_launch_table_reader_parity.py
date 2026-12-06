@@ -6,7 +6,7 @@ from deploy_workflow.owners import cpos_launch
 from deploy_workflow.owners.cpos_launch_tables import _stated_rows, parser_parity_issues
 
 HEAD = "### Chart data: revenue and EBITDA"
-HEADER = "| Period | Revenue | EBITDA | Reporting unit | Basis and limitation |"
+HEADER = "| Period | Revenue | Adjusted EBITDA | Reporting unit | Basis and limitation |"
 
 
 def _chart(*rows: str) -> str:
@@ -22,7 +22,7 @@ def _revenue_issues(text: str) -> tuple[str, ...]:
 def test_an_escaped_pipe_stays_inside_its_cell():
     row = "| FY2025 | 1,200 | 300 | US$m | Adjusted \\| reported basis |"
     assert _stated_rows(_chart(row), HEAD)[-1][4] == "Adjusted | reported basis"
-    assert not any("5 cells" in i for i in _revenue_issues(_chart(row)))
+    assert _revenue_issues(_chart(row)) == ()
 
 
 def test_an_edge_pipe_row_keeps_its_empty_cell_like_the_library():

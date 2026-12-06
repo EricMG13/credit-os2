@@ -3419,16 +3419,26 @@ REGISTER = "## T2H.3 — Assumption register\n\nIntro.\n\n| a | b |\n|---|---|\n
 
 
 @pytest.mark.parametrize(
-    ("text", "present", "warned"),
+    ("text", "present", "warned", "consequence"),
     [
-        (REGISTER + "<!-- open\n\nTail.\n", True, True),
-        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False),
-        ("## A\n\n<!-- open\n\n" + REGISTER, False, False),
-        (REGISTER + "## Other\n\nText.\n", True, False),
+        (
+            REGISTER + "<!-- open\n\nTail.\n",
+            True,
+            True,
+            "; the assumption register may be incomplete",
+        ),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False, ""),
+        (
+            "## A\n\n<!-- open\n\n" + REGISTER,
+            False,
+            False,
+            "; the assumption register could not be read",
+        ),
+        (REGISTER + "## Other\n\nText.\n", True, False, None),
     ],
     ids=["inside", "after", "before", "no-fault"],
 )
-def test_forecast_register_reports_an_unclosed_comment(text, present, warned):
+def test_forecast_register_reports_an_unclosed_comment(text, present, warned, consequence):
     issues: list[str] = []
     register = store.forecast_register("runs/r/deliveries/d", text, issues)
     assert (register is not None) is present
@@ -3437,8 +3447,11 @@ def test_forecast_register_reports_an_unclosed_comment(text, present, warned):
         assert issues == []
         return
     (issue,) = issues
-    assert issue.startswith("runs/r/deliveries/d: forecast.md ")
-    assert "line" in issue and "assumption register may be incomplete" in issue
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    assert issue == (
+        "runs/r/deliveries/d: forecast.md has an HTML comment never closed, opened at line "
+        f"{line}{consequence}"
+    )
     if warned:
         assert register["warning"] == store.unclosed_comment_message(
             next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")

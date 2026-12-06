@@ -9,7 +9,7 @@ import { TrendChart } from "@/components/chart/TrendChart";
 import { WaterfallChart, type WaterfallStep } from "@/components/chart/WaterfallChart";
 import { atPositions, periodPositions } from "@/components/chart/seriesData";
 import { writtenUnit } from "../publishedReport";
-import { STATED_GAP_CELL } from "../statedGap";
+import { STATED_GAP_CELL, statedGapWords } from "../statedGap";
 import {
   amount,
   bounds,
@@ -495,6 +495,13 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse:
   );
 }
 
+/** The module's own words for a threshold it stated as a gap; undefined for `Not supplied:` (the default label) and for a figure. */
+function thresholdGap(target: number | null, cell: string) {
+  const gap = target === null ? statedGapWords(cell) : null;
+  if (!gap || /^not supplied$/i.test(gap.words)) return undefined;
+  return `Threshold ${gap.words.toLowerCase()}: ${gap.reason}`;
+}
+
 function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const labels = indices(table, items(descriptor.label));
   const slots = indices(table, [descriptor.current, descriptor.threshold, descriptor.direction]);
@@ -509,6 +516,7 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse
       label,
       value,
       target,
+      targetGap: thresholdGap(target, row[threshold] ?? ""),
       axisMin: Math.min(0, value ?? 0, target ?? 0),
       axisMax: Math.max(0, value ?? 0, target ?? 0) || 1,
       sub: `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,

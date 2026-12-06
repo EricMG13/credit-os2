@@ -1122,9 +1122,18 @@ def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, An
         fault = next((b for b in section["blocks"] if is_unclosed_comment_fault(b)), None)
         if fault is None:
             continue
+        # Before the register section it blanks the section (absent); inside it truncates it;
+        # after it the register is whole.
+        consequence = (
+            "; the assumption register could not be read"
+            if own is None
+            else "; the assumption register may be incomplete"
+            if section is own
+            else ""
+        )
         issues.append(
             f"{folder}: forecast.md has an HTML comment never closed, opened at line "
-            f"{fault['line']}; the assumption register may be incomplete"
+            f"{fault['line']}{consequence}"
         )
         if register is not None and section is own:
             register["warning"] = fault["message"]
