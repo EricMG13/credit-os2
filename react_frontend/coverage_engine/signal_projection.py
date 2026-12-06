@@ -59,7 +59,7 @@ class SignalProjection:
     linked_identities: tuple[PinnedSignalIdentity, ...]
     story_count: int
     epoch: str = ""
-    file_stamp: tuple[int, int] = (0, 0)  # (ctime_ns, inode) of the file these bytes came from
+    file_stamp: tuple[int, int] = (0, 0)  # (stamp time ns, inode); see market.stamp_time_ns
 
 
 @dataclass(frozen=True)
@@ -86,9 +86,7 @@ def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
         return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
-    # The later of change and modification time: on Windows st_ctime is the creation time, so a
-    # copied restore (new creation time, kept modification time) is still seen as written then.
-    return raw, (max(status.st_ctime_ns, status.st_mtime_ns), status.st_ino)
+    return raw, (market.stamp_time_ns(status), status.st_ino)
 
 
 def _refuse_links(path: Path) -> None:
@@ -242,7 +240,8 @@ class SignalProjectionReader:
             if proj is not None:
                 last = self._last_good
                 # A read that started before the accepted one may have opened an older file.
-                # One epoch: the fresher file wins; a tie or no stamp falls back to generation.
+                # One epoch: ordered by generation; a lower generation from a fresher file is a
+                # restore, and while restored a higher one from an older file is refused.
                 if last is not None and (
                     ticket < self._accepted_ticket
                     or (

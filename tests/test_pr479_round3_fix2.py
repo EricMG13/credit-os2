@@ -4,12 +4,14 @@ transaction raises its own error, and tests release the change-counter descripto
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -143,13 +145,72 @@ def test_a_store_without_the_restored_column_is_brought_to_shape(tmp_path: Path)
         assert db.execute("SELECT restored FROM pinned_signal_state").fetchone() == (0,)
 
 
-def test_the_stamp_time_is_the_later_of_change_and_modification_time(tmp_path: Path) -> None:
+def test_the_stamp_time_is_the_change_time_on_posix_so_a_kept_mtime_cannot_set_it(
+    tmp_path: Path,
+) -> None:
     path = tmp_path / "p.json"
     path.write_text('{"generation": 1}', encoding="utf-8")
     future = time.time() + 3600
     os.utime(path, (future, future))
     _raw, (stamp, _ino) = sp._read_stamped(path)
-    assert stamp == path.stat().st_mtime_ns > path.stat().st_ctime_ns
+    assert stamp == path.stat().st_ctime_ns < path.stat().st_mtime_ns
+
+
+def test_the_stamp_time_on_windows_is_the_later_of_creation_and_modification_time() -> None:
+    status = SimpleNamespace(st_ctime_ns=10, st_mtime_ns=50)
+    assert market.stamp_time_ns(status, os_name="nt") == 50
+    assert market.stamp_time_ns(status, os_name="posix") == 10
+
+
+def _body(generation: int) -> str:
+    key = f"issuer{generation}"
+    identity = {"library_key": key, "name": key.title()}
+    return json.dumps(
+        {
+            "generation": generation,
+            "publishedAt": NOW.isoformat(),
+            "epoch": EPOCH,
+            "news": {},
+            "identities": [identity],
+        }
+    )
+
+
+def _write(root: Path, body: str, *, mtime: float | None = None) -> None:
+    path = sp.projection_path(root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    if mtime is not None:
+        os.utime(tmp, (mtime, mtime))
+    os.replace(tmp, path)
+    time.sleep(0.02)  # the file times tick coarsely; keep two writes apart
+
+
+def _follow(root: Path, desk: market.Desk, reader: sp.SignalProjectionReader) -> list[str]:
+    sp.issuer_identities_with_pin(
+        None,
+        signal_root=root,
+        market_desk=desk,
+        signal_reader=reader,
+        projection_path=sp.projection_path(root),
+    )
+    return [i.key for i in desk.pinned_signal_identities()]
+
+
+def test_a_restore_that_keeps_a_future_mtime_does_not_freeze_the_pins(tmp_path: Path) -> None:
+    _write(tmp_path, _body(5))
+    with (
+        closing(market.Desk(tmp_path, lambda: NOW)) as desk,
+        closing(sp.SignalProjectionReader()) as reader,
+    ):
+        _write(tmp_path, _body(7))
+        assert _follow(tmp_path, desk, reader) == ["issuer7"]
+        _write(tmp_path, _body(5), mtime=time.time() + 86_400)  # cp -p of a future-dated copy
+        assert _follow(tmp_path, desk, reader) == ["issuer5"]
+        for generation in (6, 7):
+            _write(tmp_path, _body(generation))
+            assert _follow(tmp_path, desk, reader) == [f"issuer{generation}"], generation
 
 
 # --- L3: idle ticks and rollback --------------------------------------------------------------
@@ -240,3 +301,26 @@ def test_release_counter_fds_closes_the_descriptors_under_a_prefix(tmp_path: Pat
 def test_the_autouse_fixture_released_the_descriptors_of_earlier_tests(tmp_path: Path) -> None:
     base = tmp_path.parent.resolve()  # every test of this run keeps its directory under this one
     assert [p for p in market._COUNTER_FDS if Path(p).is_relative_to(base)] == []
+
+
+def test_busy_counts_do_not_carry_into_a_later_owed_episode(tmp_path: Path) -> None:
+    first = market.Desk(tmp_path, lambda: NOW)
+    first.set_retain_history(True)
+    second = market.Desk(tmp_path, lambda: NOW)
+    with closing(sqlite3.connect(tmp_path / STORE, isolation_level=None)) as db:
+        db.execute("UPDATE store_compaction SET pending = 1")
+    with closing(sqlite3.connect(tmp_path / STORE, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM store_compaction").fetchall()
+        for _ in range(3):
+            assert first._compact() is market._Compaction.OWED
+        reader.execute("COMMIT")
+    assert second._compact() is market._Compaction.DONE
+    assert first._compact_busy == 3
+    first._compact_if_owed()  # the worker's tick sees the store not owed
+    with closing(sqlite3.connect(tmp_path / STORE, isolation_level=None)) as db:
+        db.execute("UPDATE state SET read_requested = 1 - read_requested")  # an older writer
+    status = first.admin_status()
+    assert "compactionFailed" not in status
+    assert "no action is needed" in status["compactionNote"]
+    assert first._compact_busy == 0 and first._compact_failures == 0

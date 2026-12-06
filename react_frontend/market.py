@@ -353,7 +353,20 @@ def mint_epoch() -> str:
     return uuid.uuid4().hex
 
 
-type FileStamp = tuple[int, int]  # (ctime_ns, inode) of an open projection file
+type FileStamp = tuple[int, int]  # (stamp time ns, inode) of an open projection file; see below
+
+
+def stamp_time_ns(status: os.stat_result | Any, os_name: str | None = None) -> int:
+    """The time of a file stamp. On POSIX it is `st_ctime_ns`, the inode change time, which no
+    tool can set: a restore that keeps a future modification time (`cp -p`, `rsync -a`, tar)
+    cannot make the stamp future and freeze later pins. On Windows `st_ctime` is the creation
+    time, so a copied restore (new creation time, kept modification time) would look old; there
+    the later of creation and modification time is used."""
+    if (os_name or os.name) == "nt":
+        return int(max(status.st_ctime_ns, status.st_mtime_ns))
+    return int(status.st_ctime_ns)
+
+
 _StoredPins = tuple[int, str, FileStamp, bool, dict[tuple[str, str, str], str], list[sqlite3.Row]]
 
 
@@ -386,7 +399,12 @@ def stale_same_epoch(
     its file is fresher than the one the stored pins came from; (b) while the stored pins came
     from a restore (`restored`), a generation that is not lower is a stale result of the
     pre-restore file when its file is older. With a stamp missing or a tie the generation decides
-    (a lower one is stale)."""
+    (a lower one is stale).
+
+    Accepted trade-off: once a newer generation is accepted after a restore the flag clears, so a
+    late result from the pre-restore file with a not-lower generation can win until the next
+    fresh read. It is bounded by the caller's deadline, and the reader's tickets stop in-process
+    late reads."""
     if generation < stored_generation:
         return not fresher_file(stamp, stored)
     return restored and older_file(stamp, stored)
@@ -466,7 +484,7 @@ _STORE_TABLES = (
     # A side table holds the projection epoch; `state` keeps main's columns, including
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
-    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` and `file_ino` stamp
+    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` (the stamp time, `stamp_time_ns`) and `file_ino` stamp
     # the file the pins came from, so a restored older file can be told from a stale late result;
     # `restored` is set when the pins came from such a restore and cleared by a higher generation.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
@@ -1864,6 +1882,13 @@ class Desk:
                 self._compact_busy = 0
         return _Compaction.DONE if cleared else _Compaction.OWED
 
+    def _reset_compact_counts(self) -> None:
+        """The store is not owed: the consecutive busy and failure counts of an earlier episode
+        must not carry into the next one."""
+        with self._lock:
+            self._compact_busy = 0
+            self._compact_failures, self._compact_last_error = 0, ""
+
     def _count_busy(self) -> None:
         with self._lock:
             self._compact_busy += 1
@@ -1927,6 +1952,7 @@ class Desk:
         if retry_at is not None and monotonic() < retry_at:
             return
         if not self._compaction_owed():
+            self._reset_compact_counts()
             return
         if self._compact() is not _Compaction.DONE:
             self._compact_retry_at = monotonic() + _COMPACT_RETRY.total_seconds()
@@ -2038,10 +2064,12 @@ class Desk:
         different epoch (its file was lost, republished or restored) replaces the pins whatever
         its generation, so the pins can never stay fixed to an epoch; a stale call that lands
         late is put right by the next fresh read. An empty epoch is not given. Within one epoch
-        (`stale_same_epoch`) the file stamps decide when both are stamped: the fresher file wins
-        whatever the generations (a restore replaces a higher generation; a late result from an
-        older file never replaces it); a missing stamp or a tie falls back to the higher
-        generation. A same-generation read of a fresher file records its stamp.
+        (`stale_same_epoch`) publishing is ordered by generation: a higher one replaces the pins
+        and a lower one is stale. A lower generation from a fresher file (stamp time per
+        `stamp_time_ns`) is a restore and replaces them, setting the restored flag; while the
+        pins are restored, a higher generation from an older file is a stale result of the
+        pre-restore file and is refused. A missing stamp or a tie falls back to the generation.
+        A same-generation read of a fresher file records its stamp.
         With `deadline_s`, the
         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
@@ -2333,6 +2361,8 @@ class Desk:
         if self._compaction_owed():
             status["compactionPending"] = True
             status["compactionNote"] = self._compaction_note(status)
+        else:
+            self._reset_compact_counts()
         return status
 
     def _compaction_note(self, status: dict[str, Any]) -> str:
