@@ -484,8 +484,8 @@ _STORE_TABLES = (
     # A side table holds the projection epoch; `state` keeps main's columns, including
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
-    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` (the stamp time, `stamp_time_ns`) and `file_ino` stamp
-    # the file the pins came from, so a restored older file can be told from a stale late result;
+    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` (the stamp
+    # time, `stamp_time_ns`) and `file_ino` stamp the file the pins came from, so a restored older file can be told from a stale late result;
     # `restored` is set when the pins came from such a restore and cleared by a higher generation.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
