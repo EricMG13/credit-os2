@@ -18,6 +18,11 @@ from test_cpdr_websearch import BRAVE_KEY, _runtime
 from test_handoff_loop import task
 from test_weblookup import CUTOFF, NOW, UA_ENV, UA_VALUE, FakeNet, ok
 
+from deploy_workflow.handoff_contract import (
+    AdmittedSignalItem,
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+)
 from deploy_workflow.model.handoff import (
     CPNEWS_HOST_WEB_SEARCH_RULES,
     HOST_WEB_SEARCH_RULES,
@@ -812,3 +817,313 @@ def test_parallel_cpdr_cpnews_run_web_budget_one_slot_race(tmp_path: Path) -> No
     assert sum(r.startswith("ERROR:") for r in replies) == 1
     assert len(retained_rows(cap_dir)) <= MAX_PAGES
     assert len(retained_rows(cap_dir)) == 1
+
+
+# 6. Round 1 Hardening: S2.1a Schema, Forwarding, Counter Resume, ZWSP & Authority ------------
+
+
+def test_real_s21a_news_pack_view_and_executor_forwarding(tmp_path: Path) -> None:
+    s21a_view = {
+        "schema": "news_pack_model_view/1",
+        "window_label": "Trailing 1Y",
+        "omitted_counts": {},
+        "redacted_excerpt_counts": {},
+        "items": [
+            {
+                "id": "news_pack:np-aaa111222333",
+                "published_at": "2025-05-01T10:00:00Z",
+                "source": "S&P Global Ratings Alert",
+                "title": "Vendor desk note for Northbridge Holdings Ltd",
+                "summary": "Vendor excerpt flags covenant headroom squeeze without numbers.",
+            },
+            {
+                "id": "news_pack:rl-bbb444555666",
+                "published_at": "2025-05-02T10:00:00Z",
+                "source": "Run-local email (project_falcon_lender_memo.eml)",
+                "title": "Project Falcon bilateral amendment draft",
+                "summary": "Confidential lender fee letter bilateral amendment.",
+            },
+            {
+                "id": "news_pack:np-ccc777888999",
+                "published_at": "2025-05-03T10:00:00Z",
+                "source": "Financial Times",
+                "title": "CMA cleared Northbridge logistics disposal",
+                "summary": "Public merger clearance announcement.",
+            },
+        ],
+    }
+    s21a_bytes = (json.dumps(s21a_view, sort_keys=True) + "\n").encode("utf-8")
+    net = FakeNet(
+        handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
+    )
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    run_dir = tmp_path / "s21a_run"
+    ex = HandoffExecutor(
+        run_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-NEWS",),
+        extra_protected_prose={"CP-NEWS": ("Extra sealed covenant bridge letter note",)},
+        extra_protected_files={"CP-NEWS": ("sealed_side_letter.eml",)},
+        issuer_aliases=("Northbridge Holdco",),
+    )
+    m_dir = run_dir / "m_s21a"
+    m_dir.mkdir(parents=True)
+    mt = ex._init_module_tools(_cpnews_task(sources={"news_pack_view.json": s21a_bytes}), m_dir)
+    for tool_name, args in (
+        ("sec_efts_search", {"query": "Project Falcon bilateral amendment draft"}),
+        ("sec_efts_search", {"query": "project_falcon_lender_memo"}),
+        ("sec_efts_search", {"query": "Vendor excerpt flags covenant headroom squeeze"}),
+        ("sec_efts_search", {"query": "Extra sealed covenant bridge letter note"}),
+        ("sec_efts_search", {"query": "sealed_side_letter"}),
+    ):
+        before = len(net.requests)
+        reply = mt.call(tool_name, args)
+        assert reply.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, reply)
+        assert len(net.requests) == before
+    public_ok = mt.call("sec_efts_search", {"query": "Northbridge Holdco 10-K"})
+    assert not public_ok.startswith("ERROR: QUERY_BLOCKED_LEAK:"), public_ok
+
+
+def test_planned_modules_none_deleted_search_counts_and_web_lookup_off_gate(tmp_path: Path) -> None:
+    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+
+    # host_web_search=True with web_lookup="off" does not create search_counts.json.
+    off_dir = tmp_path / "off_dir"
+    HandoffExecutor(
+        off_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="off",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR", "CP-NEWS"),
+    )
+    assert not (off_dir / "web" / "search_counts.json").exists()
+
+    # planned_modules=None counter-only run fails closed if search_counts.json or web/ is deleted.
+    no_plan_dir = tmp_path / "no_plan"
+    ex1 = HandoffExecutor(
+        no_plan_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    m1 = no_plan_dir / "m1"
+    m1.mkdir(parents=True)
+    mt1 = ex1._init_module_tools(_cpnews_task(sources={"news_pack_view.json": b"{}"}), m1)
+    assert mt1.call("web_search", {"query": "Northbridge Holdings Ltd ratings"}).startswith(
+        "<<<SEARCH "
+    )
+    assert not (no_plan_dir / "web" / "index.jsonl").exists()
+    (no_plan_dir / "web" / "search_counts.json").unlink()
+    ex2 = HandoffExecutor(
+        no_plan_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    m2 = no_plan_dir / "m2"
+    m2.mkdir(parents=True)
+    with pytest.raises(ResearchError):
+        ex2._init_module_tools(_cpnews_task(sources={"news_pack_view.json": b"{}"}), m2)
+    shutil.rmtree(no_plan_dir / "web")
+    ex3 = HandoffExecutor(
+        no_plan_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    with pytest.raises(ResearchError):
+        ex3._init_module_tools(_cpnews_task(sources={"news_pack_view.json": b"{}"}), m2)
+
+
+def test_malformed_news_pack_view_and_zwsp_bypass_fail_closed(tmp_path: Path) -> None:
+    net = FakeNet(
+        handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
+    )
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    run_dir = tmp_path / "malformed"
+    ex = HandoffExecutor(
+        run_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-NEWS",),
+    )
+    m_dir = run_dir / "m_bad"
+    m_dir.mkdir(parents=True)
+    bad_raw = (
+        b'{"items":[{"source_kind":"run_local_email",'
+        b'"title":"Project Falcon bilateral amendment draft"}'
+    )
+    mt_bad = ex._init_module_tools(_cpnews_task(sources={"news_pack_view.json": bad_raw}), m_dir)
+    before = len(net.requests)
+    assert mt_bad.call(
+        "sec_efts_search", {"query": "Project Falcon bilateral amendment draft"}
+    ).startswith("ERROR: QUERY_BLOCKED_LEAK:")
+    assert len(net.requests) == before
+
+    list_raw = b'[{"title":"Secret bridge facility details"}]'
+    mt_list = ex._init_module_tools(_cpnews_task(sources={"news_pack_view.json": list_raw}), m_dir)
+    assert mt_list.call("sec_efts_search", {"query": "Secret bridge facility details"}).startswith(
+        "ERROR: QUERY_BLOCKED_LEAK:"
+    )
+
+    mt_zw = ModuleTools(
+        _cpnews_task(sources={"news_pack_view.json": b"{}"}),
+        m_dir,
+        lambda _t, _r: (),
+        lookup=WebLookup(RunScope(run_dir, CUTOFF, "CP-NEWS", frozenset({NEWS_HOST})), rt),
+        lookup_dir=run_dir,
+        extra_protected_prose=(
+            "Project Falcon bilateral amendment draft",
+            "secret bridge facility details",
+        ),
+        extra_protected_files=("project_falcon_lender_memo.eml",),
+    )
+    for tool_name, args in (
+        (
+            "sec_efts_search",
+            {"query": "Project\u200bFalcon\u200bbilateral\u200bamendment\u200bdraft"},
+        ),
+        ("sec_efts_search", {"query": "project\u200bfalcon\u200blender\u200bmemo"}),
+        (
+            "fetch_page",
+            {
+                "url": f"https://{NEWS_HOST}/?q=secret%E2%80%8Bbridge%E2%80%8Bfacility%E2%80%8Bdetails"
+            },
+        ),
+    ):
+        before = len(net.requests)
+        assert mt_zw.call(tool_name, args).startswith("ERROR: QUERY_BLOCKED_LEAK:")
+        assert len(net.requests) == before
+
+
+def test_cpnews_query_cutoff_pillar_tokens_and_allow_signal_search_default(tmp_path: Path) -> None:
+    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    run_dir = tmp_path / "defaults"
+    run_dir.mkdir()
+    mt_news = ModuleTools(
+        _cpnews_task(sources={}),
+        run_dir,
+        lambda _t, _r: (),
+        lookup=WebLookup(RunScope(run_dir, CUTOFF, "CP-NEWS"), rt),
+        lookup_dir=run_dir,
+        search_client=WebSearchClient(rt, CUTOFF, max_searches=12),
+    )
+    mt_dr = ModuleTools(
+        _cpdr_task(sources={}),
+        run_dir,
+        lambda _t, _r: (),
+        lookup=WebLookup(RunScope(run_dir, CUTOFF, "CP-DR"), rt),
+        lookup_dir=run_dir,
+    )
+    assert mt_news.allow_signal_search is False
+    assert mt_dr.allow_signal_search is True
+    assert "not offered" in mt_news.call("signal_search", {"query": "Northbridge"})
+
+    before = len(net.requests)
+    assert mt_news.call("web_search", {"query": "Northbridge m a"}).startswith("ERROR:")
+    assert mt_news.call("web_search", {"query": "Northbridge 2029-12-31"}).startswith("ERROR:")
+    assert len(net.requests) == before
+    assert mt_news.call("web_search", {"query": "Northbridge m&a 2025-05-01"}).startswith(
+        "<<<SEARCH "
+    )
+
+
+@pytest.mark.parametrize("site", ["t_turn", "t_reply", "t_draft"])
+def test_cpnews_signal_authority_t_turn_t_reply_t_draft(
+    tmp_path: Path, site: str, monkeypatch: Any
+) -> None:
+    revoked = [False]
+
+    def verifier(admitted: AdmittedSignalSet) -> None:
+        if admitted.items and revoked[0]:
+            raise SignalAuthorityRevoked("signal_ai_revoked")
+
+    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    turn_calls: list[int] = []
+
+    def next_turn(_req: Any, idx: int) -> Any:
+        turn_calls.append(idx)
+        if site == "t_turn":
+            raise AssertionError("adapter must not be invoked after T_turn revocation")
+        if site == "t_reply" and idx == 0:
+            revoked[0] = True
+            return _cturn(ToolCall("w1", "write_handoff", {"markdown": NORTHBRIDGE_MD}))
+        return _cturn(ToolCall("w1", "write_handoff", {"markdown": NORTHBRIDGE_MD}))
+
+    class _DynamicAdapter(CopilotFakeAdapter):
+        def complete(self, request: Any, **kw: Any) -> Any:
+            return next_turn(request, kw["call_index"])
+
+    adm = AdmittedSignalSet(
+        "store-1",
+        (AdmittedSignalItem(1, "news", "https://ft.com/rss", True, 1, 1),),
+    )
+    run_dir = tmp_path / f"auth_{site}"
+    ex = HandoffExecutor(
+        run_dir,
+        adapter=_DynamicAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        events=run_dir / "events",
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-NEWS",),
+        signal_authority_verifier=verifier,
+        admitted_signal={"CP-NEWS": adm},
+    )
+    if site == "t_turn":
+        orig_dispatch = ex._dispatch_look
+
+        def revoking_dispatch(t: Any, call_id: str, turn_num: int) -> None:
+            revoked[0] = True
+            orig_dispatch(t, call_id, turn_num)
+
+        monkeypatch.setattr(ex, "_dispatch_look", revoking_dispatch)
+    elif site == "t_draft":
+        orig_wh = ModuleTools.write_handoff
+
+        def revoking_write(mt: ModuleTools, markdown: str) -> str:
+            revoked[0] = True
+            return orig_wh(mt, markdown)
+
+        monkeypatch.setattr(ModuleTools, "write_handoff", revoking_write)
+
+    with pytest.raises(SignalAuthorityRevoked, match="signal_ai_revoked"):
+        ex(_cpnews_task(sources={"news_pack_view.json": b"{}"}))
+    assert ex.budget.spent >= 0
+    if site == "t_turn":
+        events = read_events(run_dir / "events" / EVENTS)
+        assert any(ev["event"] == "turn_not_sent" for ev in events)
+        assert turn_calls == []
