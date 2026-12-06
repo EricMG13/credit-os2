@@ -22,7 +22,12 @@ MAIN_STATE_COLUMNS = (
     "id", "revision", "read_requested", "openfigi", "book_path", "book_read_at",
     "catalog_version", "book_version", "attempt_seq", "book_seq", "check_started",
     "check_seen", "schema_version", "workbook_as_of_date", "date_source", "book_notices_json",
+    "pinned_signal_generation",
 )  # fmt: skip
+# Main's own pin-generation read (main's react_frontend/market.py `_PINS_GENERATION_SQL`).
+MAIN_PINS_GENERATION_SQL = """SELECT MAX(pinned_signal_generation,
+    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
+    FROM state WHERE id = 1"""
 
 
 def _row(line: int, borrower: str, dm: str, *, figi: str) -> RvRow:
@@ -120,13 +125,10 @@ def test_reader_replaces_last_good_on_epoch_change() -> None:
         reader.close()
 
 
-def test_store_migrated_by_the_458_stack_is_reopened_in_main_shape(tmp_path: Path) -> None:
+def test_store_written_by_main_after_a_rollback_is_migrated_back(tmp_path: Path) -> None:
     market.Desk(tmp_path).update_pinned_signal_identities((), generation=1)
     with closing(sqlite3.connect(_store(tmp_path))) as db:
         db.execute("DROP TABLE pinned_signal_state")
-        db.execute(
-            "ALTER TABLE state ADD COLUMN pinned_signal_generation INTEGER NOT NULL DEFAULT 0"
-        )
         db.execute("UPDATE state SET pinned_signal_generation = 7")
         db.commit()
         assert db.execute("PRAGMA user_version").fetchone()[0] == 2
@@ -348,3 +350,22 @@ def test_purge_that_removed_no_rows_does_not_vacuum(
     assert not [s for s in statements if s.strip().upper().startswith("VACUUM")]
 
 
+def test_main_reads_the_pin_generation_from_a_migrated_store(tmp_path: Path) -> None:
+    desk = market.Desk(tmp_path)
+    desk.update_pinned_signal_identities((MarketIssuer("k1", "One"),), generation=7, epoch="A")
+    desk.update_pinned_signal_identities((), generation=9, epoch="A")
+    with closing(sqlite3.connect(_store(tmp_path))) as db:
+        assert db.execute(MAIN_PINS_GENERATION_SQL).fetchone()[0] == 9
+        columns = tuple(r[1] for r in db.execute("PRAGMA table_info(state)"))
+    assert columns == MAIN_STATE_COLUMNS
+
+
+def test_main_advanced_generation_survives_the_return_to_this_store(tmp_path: Path) -> None:
+    desk = market.Desk(tmp_path)
+    desk.update_pinned_signal_identities((), generation=4, epoch="A")
+    with closing(sqlite3.connect(_store(tmp_path))) as db:
+        db.execute("UPDATE state SET pinned_signal_generation = 12 WHERE id = 1")
+        db.commit()
+    again = market.Desk(tmp_path)
+    again.update_pinned_signal_identities((MarketIssuer("k1", "Old"),), generation=11, epoch="A")
+    assert _pins(tmp_path) == ()

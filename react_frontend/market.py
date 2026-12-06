@@ -334,7 +334,8 @@ def admin_reply(
 _STORE_VERSION = 2
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _PINS_GENERATION_SQL = """SELECT MAX(generation,
-    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities)), epoch
+    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
+    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch
     FROM pinned_signal_state WHERE id = 1"""
 
 
@@ -392,7 +393,8 @@ _STORE_TABLES = (
         book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT,
         schema_version TEXT NOT NULL DEFAULT 'legacy_multitab_v1', workbook_as_of_date TEXT,
         date_source TEXT NOT NULL DEFAULT 'read_time',
-        book_notices_json TEXT NOT NULL DEFAULT '[]')""",
+        book_notices_json TEXT NOT NULL DEFAULT '[]',
+        pinned_signal_generation INTEGER NOT NULL DEFAULT 0)""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -419,8 +421,10 @@ _STORE_TABLES = (
         library_key TEXT NOT NULL, name TEXT NOT NULL, cik TEXT NOT NULL,
         aliases_json TEXT NOT NULL, updated_at TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (library_key, name, cik))""",
-    # A side table, so `state` keeps main's columns and main can reopen this store (it ignores
-    # extra tables). `epoch` names the projection file's lifetime: a new epoch is a reset.
+    # A side table holds the projection epoch; `state` keeps main's columns, including
+    # `pinned_signal_generation`, which is written in step with `generation` here, so main can
+    # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
+    # projection file's lifetime: a newer epoch is a reset.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
         epoch TEXT NOT NULL DEFAULT '')""",
@@ -485,20 +489,13 @@ def _shape_current(db: sqlite3.Connection) -> bool:
     return all(_found_columns(db, name) == want for name, want in _expected_columns().items())
 
 
-_LEGACY_PIN_COLUMN = ("pinned_signal_generation", "INTEGER", 1, "0", 0)
-
-
 def _bring_to_shape(db: sqlite3.Connection) -> None:
     """Inside a write transaction: create the missing tables and add the columns an older shape
     lacks. A table already there must hold a leading run of its columns (the older shapes of
     this store grew only at the end); any other table is refused (no silent adoption). A `state`
-    that also carries the one trailing `pinned_signal_generation` column (the earlier shape of
-    this change) is moved to `pinned_signal_state` and the column dropped."""
+    that lacks `pinned_signal_generation` gets it; the side table starts from it."""
     expected = _expected_columns()
     before = {name: _found_columns(db, name) for name in expected}
-    legacy_pin = before["state"] == (*expected["state"], _LEGACY_PIN_COLUMN)
-    if legacy_pin:
-        before["state"] = expected["state"]
     for name, found in before.items():
         if found != expected[name][: len(found)]:
             raise sqlite3.DatabaseError("The market store has a table of another shape.")
@@ -524,12 +521,10 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
         db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
     market_history.ensure_history_schema(db)
     db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
-    if legacy_pin:
-        db.execute(
-            "UPDATE pinned_signal_state SET generation = MAX(generation,"
-            " COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0))"
-        )
-        db.execute("ALTER TABLE state DROP COLUMN pinned_signal_generation")
+    db.execute(
+        "UPDATE pinned_signal_state SET generation = MAX(generation,"
+        " COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0))"
+    )
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -1845,6 +1840,7 @@ class Desk:
             ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
             at = self._clock().isoformat()
             db.execute(up, (gen, stored_epoch if epoch is None else epoch))
+            db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
             db.execute("DELETE FROM pinned_signal_identities")
             db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
         return tuple(pins[key] for key in sorted(pins))
