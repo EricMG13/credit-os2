@@ -1,0 +1,760 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 6cce595e4..b07292af1 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,32 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
++
++- **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
++- **Reviews:**
++  - `mx-adversary` on #460: Lows only.
++  - `/security-review`: no findings.
++  - `/code-review`: 5 important findings, all fixed test-first by `mx-feature`.
++  - `mx-adversary` re-review of the fixes: Lows only. It found 0 mismatches between `non_private_selectors` and the authorizer over 1.19M selector pairs, and two-connection probes found no TOCTOU.
++  - `/code-review` of the fixes: 3 important, fixed in round 2 by `mx-feature`: a missing owner is denied before the non-private shortcut; sharing keeps the owner's full principal check (`may_share`); the hidden desk-default clear is no existence oracle, never follows a failed lookup (`view_state` "unknown"), and asks for schema 2 on a v2-only screen. `mx-adversary` round-2 re-review: all three closed, no High or Medium.
++- **Answer key:** #460's own commit `389a5540a` amends `tests/test_screens_v2_store_answer_key.py:177` (revision 2 → 3 after a desk-default-only change). It cites the owner's word, and the owner's merge instruction of 2026-12-06 covers it. The PR manager's fixes change no answer key.
++- **Ledger:**
++  - #460 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
++  - PM fixes 1–5 and nits: agent=mx-feature fix-rounds=0 gates-first-pass=n (format and line length on the first gate run).
++  - PM fix missing owner denied: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
++  - PM fix `may_share`: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
++  - PM fix hidden desk-default path: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
++- **Not verified:**
++  - No browser check: there is no UI change, and the screens HTTP is exercised by tests.
++  - Full and slow suites not run.
++  - Re-review Lows queued for follow-up:
++    - a failed owner lookup is not memoised;
++    - a transient lookup error or invalid role gives the share-policy 400;
++    - the hidden desk-default clear accepts extra body keys and judges the view twice;
++    - a hidden desk default on a v2-only screen cannot be cleared over HTTP until a v2 PUT route exists (409);
++    - `delete` by a non-owner answers 403 for a hidden screen and 404 for an absent one.
++
+ ## 2026-12-06 — PR manager: renderer handoffs H1–H5 (#466–#471) land as integration PR #475
+ 
+ - **Scope:** #470, #471, #466, #467, #468 and #469 were merged in stack order into main `4c553c0a8`. The owner chose integration on 2026-12-06. The only conflict was this file, resolved as the union of entries.
+@@ -960,20 +986,3 @@ passed. The code change is T15 (brief written, gitignored), which lands after L-
+ 
+ - D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
+ - Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
+-
+-## 2026-12-02 — Design grill L-S1e: check-render's hidden-select skip, preview keys in CI, kit row heights, with a landing fix (`806aacc23`)
+-
+-`design/base` `23563b638` → `806aacc23`. S1 (7): `561461f8` (key), `33614a27`, `03749000` (keys), `c260fec9`, `4210db55`,
+-`e334baf6` (S1's own key (d) narrowed to the coordinator's rule after review: accepted), `b4c2c19a`; S1's files equal
+-`design/s1-foundation`. Landing fix `806aacc23` (T13): `test-browser.cjs` and `check-render.cjs` resolve `playwright` from
+-`web/` (a bare `require` from `docs/` never reaches `web/node_modules`, so `test:scripts` failed 2 of 90 here and would in
+-CI; S1's container had a global playwright). Delivers S5-Q15 (check-render skips only aria-hidden untabbable controls),
+-`test:scripts` running the preview keys with a CI-safe browser launch, and DataTable's kit row classes winning over the
+-unlayered house table rhythm (plain rows unchanged on S1's 11 measured pages). Gates: `npm --prefix web run gates` 1 on one
+-load-sensitive test (`Record.finalAudit.test.tsx`, 14/14 alone ×3), the remaining steps 0 (audit, unused, duplication,
+-build, `test:file:gates`); `test:scripts` 100/100 after T13; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate
+-`--base 23563b638` 0; `--checks security` 0; Fallow 0; gitleaks 0.
+-
+-- S1-T12: agent=mx-feature fix-rounds=0 gates-first-pass=y; S1-T13: agent=mx-feature fix-rounds=2 gates-first-pass=n (rounds by mx-scaffold: High, then Medium). model=sonnet effort=medium/unverified cost=subscription.
+-- Landing fix T13: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
+-- Not verified: a DataTable row in the app (no page on base mounts one yet; the key only); pages outside S1's 11. CI: run 46869178580 on `63313a49b` success.
+diff --git a/react_frontend/coverage_engine/authz.py b/react_frontend/coverage_engine/authz.py
+index 7f4b0c8f7..26cfe1bd6 100644
+--- a/react_frontend/coverage_engine/authz.py
++++ b/react_frontend/coverage_engine/authz.py
+@@ -2,14 +2,22 @@
+ 
+ from __future__ import annotations
+ 
++import logging
++import sqlite3
+ from collections.abc import Callable, Mapping
+ from dataclasses import dataclass
+ from typing import Any, Literal
+ 
+-from deploy_workflow.accounts.store import PROFILE_TYPES, Account
++from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ViewState
++from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
+ from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+ 
+-SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
++_LOG = logging.getLogger(__name__)
++# What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
++# the filesystem (OSError). Nothing else is caught. OSError is also the base of AuthzDenied
++# (PermissionError), so every clause that names AuthzDenied lists it before this tuple: a denial is
++# a verdict, not a failed lookup.
++_LOOKUP_ERRORS = (StoreError, sqlite3.Error, OSError)
+ _PREVIEW = "Not available in preview mode."
+ _RUN_MISSING = "Run portfolio not found."
+ _WATCHLIST_MISSING = "Watchlist not found."
+@@ -176,11 +184,30 @@ class CoverageAuthorizer:
+         return True, None
+ 
+ 
++def _standing(selector: Mapping[str, Any], kind: str) -> bool:
++    key = selector.get("key")
++    return selector.get("kind") == kind and isinstance(key, str) and bool(key)
++
++
++def non_private_selectors(scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++    """True when the scope is all coverage, a sector or a standing portfolio and the reference is
++    none or a standing portfolio: the selectors `CoverageAuthorizer` never judges private, so no
++    watchlist, run or owner lookup can change the answer. Anything malformed is not."""
++    if not isinstance(scope, Mapping) or not isinstance(reference, Mapping):
++        return False
++    public_scope = scope.get("kind") in ("all", "sector") or (
++        _standing(scope, "portfolio") and scope.get("portfolioScope") == "standing"
++    )
++    return public_scope and (reference.get("kind") == "none" or _standing(reference, "standing"))
++
++
+ class ScreenAccessPolicy:
+     """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
+     principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
+     background alert runs only while `authorize_background_alert` does. An owner that cannot be
+-    found is neither."""
++    found is neither. A view whose selectors are non-private stays shareable while its owner's
++    account exists, whatever its state (disabled, say; owner ruling, 2026-12-06); its background
++    alert still pauses."""
+ 
+     def __init__(
+         self,
+@@ -195,25 +222,62 @@ class ScreenAccessPolicy:
+     def _mode(self, owner: int) -> Literal["account", "local_user"]:
+         return "local_user" if owner == self._local_user_id else "account"
+ 
+-    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+-        account = self._lookup(owner)
+-        if account is None:
+-            return False
++    def view_state(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> ViewState:
++        """May another account still see the screen? Non-private selectors skip the owner's
++        account-state check, not the owner's existence. "unknown" is a failed lookup."""
++        return self._judge(owner, scope, reference, viewing=True)
++
++    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++        """May the owner mark the screen shared? The full check: a disabled account, or one with
++        an invalid role, cannot share, whatever the selectors. A failed lookup refuses."""
++        return self._judge(owner, scope, reference, viewing=False) == "shareable"
++
++    def _judge(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
++    ) -> ViewState:
+         try:
++            account = self._lookup(owner)
++            if account is None:
++                return "denied"
++            if viewing and non_private_selectors(scope, reference):
++                return "shareable"
+             self._authorizer.authorize_share_view(
+                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
+             )
+         except (AuthzDenied, SharePolicyError):
+-            return False
+-        return True
++            return "denied"
++        except _LOOKUP_ERRORS as error:
++            _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
++            return "unknown"
++        return "shareable"
+ 
+     def alert_allowed(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> bool:
+-        account = self._lookup(owner)
+-        if account is None:
+-            return False
+-        allowed, _status = self._authorizer.authorize_background_alert(
+-            account, scope=scope, rec_ref=reference, mode=self._mode(owner)
+-        )
++        return self.alert_pass()(owner, scope, reference)
++
++    def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
++        """`alert_allowed` for one evaluator pass: each owner's account is read once, however
++        many screens the owner has. A failing lookup pauses the alert."""
++        accounts: dict[int, Account | None] = {}
++
++        def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++            try:
++                if owner not in accounts:
++                    accounts[owner] = self._lookup(owner)
++                account = accounts[owner]
++                if account is None:
++                    return False
++                ok, _status = self._authorizer.authorize_background_alert(
++                    account, scope=scope, rec_ref=reference, mode=self._mode(owner)
++                )
++            except _LOOKUP_ERRORS as error:
++                _LOG.warning(
++                    "screen alert check failed, alert paused for owner %s: %r", owner, error
++                )
++                return False
++            return ok
++
+         return allowed
+diff --git a/src/deploy_workflow/accounts/screens.py b/src/deploy_workflow/accounts/screens.py
+index d1729bc0f..a13f2a5e8 100644
+--- a/src/deploy_workflow/accounts/screens.py
++++ b/src/deploy_workflow/accounts/screens.py
+@@ -11,19 +11,21 @@ application. Decimal figures are text and are compared as ``Decimal``, never as
+ from __future__ import annotations
+ 
+ import json
++import logging
+ import os
+ import re
+ import sqlite3
+ import unicodedata
+ import uuid
+-from collections.abc import Iterator, Mapping, Sequence
++from collections.abc import Callable, Iterator, Mapping, Sequence
+ from contextlib import contextmanager
+ from dataclasses import dataclass
+ from datetime import datetime
+ from decimal import Decimal
+ from pathlib import Path
+-from typing import Any, Protocol, TypedDict, Unpack, cast
++from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
+ 
++_LOG = logging.getLogger(__name__)
+ FILE = "screens.db"
+ MAX_NAME = 80
+ MAX_SCREENS = 50
+@@ -67,12 +69,21 @@ class V2SchemaRequired(ValueError):
+     """The legacy contract cannot express the stored screen (409)."""
+ 
+ 
++ViewState = Literal["shareable", "denied", "unknown"]
++
++
+ class ScreenAccess(Protocol):
+     """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
+-    screen's owner: `shareable` is False when either is private or no longer the owner's,
+-    `alert_allowed` is False when the owner can no longer read either."""
++    screen's owner: `view_state` is "denied" when either is private or no longer the owner's and
++    "unknown" when the check itself failed (a lookup error: fail closed, yet not a verdict);
++    `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
++    check on the acting owner, run when a screen is marked shared."""
++
++    def view_state(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> ViewState: ...
+ 
+-    def shareable(
++    def may_share(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> bool: ...
+ 
+@@ -80,6 +91,13 @@ class ScreenAccess(Protocol):
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> bool: ...
+ 
++    def alert_pass(self) -> AlertCheck:
++        """`alert_allowed` for one evaluator pass, reading each owner's account once."""
++        ...
++
++
++AlertCheck = Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]
++
+ 
+ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+     """A stored screen's scope and recommendation reference; a v1 screen has neither, which
+@@ -443,30 +461,39 @@ class Store:
+             ).fetchall()
+         rows = [row for row in rows if self._may_see(row, account)]
+         screens = []
++        omitted = 0
+         for row in rows:
+             try:
+                 screens.append(_public(row, account, schema=schema))
+-            except (ScreenError, V2SchemaRequired):
+-                continue
+-        return screens, len(rows) - len(screens)
++            except V2SchemaRequired:
++                omitted += 1
++            except ScreenError as error:
++                _LOG.warning(
++                    "screen %s is stored invalid and left out of the listing: %s", row["id"], error
++                )
++        return screens, omitted
+ 
+     def _may_see(self, row: sqlite3.Row, account: int) -> bool:
+         """The owner sees their screen; another account sees a shared one only while its scope
+         and reference are still shareable (a watchlist unshared since, say)."""
+         if row["owner"] == account or self._access is None:
+             return True
+-        return self._access.shareable(row["owner"], *_selectors(json.loads(row["record"])))
++        return self._view_state(row) == "shareable"
+ 
+-    def _paused(self, owner: int, record: Mapping[str, Any]) -> bool:
++    def _view_state(self, row: sqlite3.Row) -> ViewState:
++        if self._access is None:
++            return "shareable"
++        return self._access.view_state(row["owner"], *_selectors(json.loads(row["record"])))
++
++    @staticmethod
++    def _paused(allowed: AlertCheck | None, owner: int, record: Mapping[str, Any]) -> bool:
+         """A background alert whose owner can no longer read its scope or reference (4.2)."""
+-        return self._access is not None and not self._access.alert_allowed(
+-            owner, *_selectors(record)
+-        )
++        return allowed is not None and not allowed(owner, *_selectors(record))
+ 
+     def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
+         if self._access is None or not clean["shared"]:
+             return
+-        if not self._access.shareable(owner, *_selectors(clean)):
++        if not self._access.may_share(owner, *_selectors(clean)):
+             raise ScreenError(SHARE_POLICY_MESSAGE)
+ 
+     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+@@ -526,31 +553,39 @@ class Store:
+         now: datetime,
+         **options: Unpack[_UpdateOptions],
+     ) -> dict[str, Any]:
++        """Read the stored screen, judge access and the change outside the write transaction (the
++        policy reads other stores), then write under the lock only if the screen is the revision
++        and owner that was judged; `RevisionConflict` otherwise."""
+         if unknown := options.keys() - {"schema", "expected_revision"}:
+             raise TypeError(f"unexpected update options: {sorted(unknown)}")
+         schema, expected = options.get("schema", 1), options.get("expected_revision")
+         _check_schema(schema)
+-        with self._write() as db:
++        with self._db() as db:
+             row = self._visible(db, account, screen_id)
+-            if not self._may_see(row, account):
++        if not self._may_see(row, account):
++            # Only a definite denial opens the hidden path; a failed check is not a verdict.
++            if not (admin and row["desk_default"]) or self._view_state(row) != "denied":
+                 raise Missing("no such screen")
+-            owns_screen = row["owner"] == account
+-            if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+-                raise Forbidden("only the owner may change a shared screen")
+-            if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+-                raise RevisionConflict("screen revision changed")
+-            stored = _public(row, schema=schema)
+-            clean = _validate(record, schema)
+-            if owns_screen:
+-                self._check_share(account, clean)
+-                if clean["shared"]:
+-                    _desk(clean, admin=admin, stored=bool(row["desk_default"]))
+-                else:
+-                    clean["deskDefault"] = False  # the owner may always unshare; it is no default
++            return self._clear_hidden_desk(account, row, record, schema, expected)
++        owns_screen = row["owner"] == account
++        if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
++            raise Forbidden("only the owner may change a shared screen")
++        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
++            raise RevisionConflict("screen revision changed")
++        stored = _public(row, schema=schema)
++        clean = _validate(record, schema)
++        if owns_screen:
++            self._check_share(account, clean)
++            if clean["shared"]:
++                _desk(clean, admin=admin, stored=bool(row["desk_default"]))
+             else:
+-                stored = _with_levels(stored)
+-                self._desk_only(stored, clean, admin=admin)
+-            desk = int(clean["deskDefault"] and clean["shared"])
++                clean["deskDefault"] = False  # the owner may always unshare; it is no default
++        else:
++            stored = _with_levels(stored)
++            self._desk_only(stored, clean, admin=admin)
++        desk = int(clean["deskDefault"] and clean["shared"])
++        with self._write() as db:
++            self._unchanged(db, account, row)
+             if not owns_screen or _content(clean) == _content(stored):
+                 if desk != row["desk_default"]:
+                     self._set_desk(db, screen_id, desk)
+@@ -558,6 +593,33 @@ class Store:
+                 self._replace(db, screen_id, clean, desk, now)
+             return _public(self._visible(db, account, screen_id), account, schema=schema)
+ 
++    @staticmethod
++    def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
++        """The screen is still the revision and owner whose access was judged."""
++        current = Store._visible(db, account, judged["id"])
++        if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
++            raise RevisionConflict("screen changed while it was being checked")
++
++    def _clear_hidden_desk(
++        self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
++    ) -> dict[str, Any]:
++        """An Admin may un-default a desk default that is no longer shareable (its watchlist was
++        unshared, say), though the screen is hidden from them. Only ``deskDefault: false`` is
++        taken and only the id, the flag and the revision come back: nothing of the screen's
++        selectors or content. Anything else is answered as an absent screen (404), so the reply
++        does not tell this Admin the id exists. A schema-1 request is refused (409) when v1 cannot
++        express the screen, as on the visible path; that check comes after the body check, so
++        it too is shown only for the one request this path serves."""
++        if not isinstance(record, dict) or record.get("deskDefault") is not False:
++            raise Missing("no such screen")
++        _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
++        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
++            raise RevisionConflict("screen revision changed")
++        with self._write() as db:
++            self._unchanged(db, account, row)
++            self._set_desk(db, row["id"], 0)
++        return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
++
+     @staticmethod
+     def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:
+         """A desk-default change is a new revision, so a v2 write from an earlier read is refused
+@@ -617,12 +679,13 @@ class Store:
+         )
+         found = []
+         self._read = {}
++        allowed = self._access.alert_pass() if self._access is not None else None
+         for row in rows:
+             record = _public(row)
+             notify = record["notify"]
+             if not (notify["membership"] or notify["levels"] or notify["news"]):
+                 continue
+-            if self._paused(row["owner"], record):
++            if self._paused(allowed, row["owner"], record):
+                 continue
+             if screens_v2.is_v1_representable(record):
+                 record = screens_v2.project_v1(record)
+@@ -792,6 +855,7 @@ __all__ = [
+     "ScreenError",
+     "Store",
+     "V2SchemaRequired",
++    "ViewState",
+     "decimal_text",
+     "validate",
+ ]
+diff --git a/tests/test_screens_review460.py b/tests/test_screens_review460.py
+new file mode 100644
+index 000000000..574ab3e82
+--- /dev/null
++++ b/tests/test_screens_review460.py
+@@ -0,0 +1,329 @@
++"""Review findings on the screen-sharing policy (PR 460): a disabled owner's non-private shared
++screens stay visible, alert lookups are cheap and fail closed, an Admin clears a hidden desk
++default, and access checks run outside the screens write lock."""
++
++from __future__ import annotations
++
++import dataclasses
++import logging
++import sqlite3
++from collections.abc import Mapping
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++import pytest
++
++from deploy_workflow.accounts import screens, screens_v2, watchlists
++from deploy_workflow.accounts import store as account_store
++from deploy_workflow.accounts.store import Account
++from react_frontend.coverage_engine import authz
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++
++NOW = datetime(2026, 12, 6, tzinfo=UTC)
++LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
++OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
++OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
++STANDING = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
++
++
++def _v2(**changes: Any) -> dict[str, Any]:
++    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
++
++
++@pytest.fixture
++def lists(tmp_path: Path) -> watchlists.WatchlistStore:
++    folder = tmp_path / "accounts"
++    folder.mkdir(mode=0o700)
++    return watchlists.WatchlistStore(folder)
++
++
++def _policy(
++    lists: watchlists.WatchlistStore, accounts: Mapping[int, Account]
++) -> ScreenAccessPolicy:
++    return ScreenAccessPolicy(CoverageAuthorizer(lists, {"ann-run": 1}.get), accounts.get)
++
++
++def test_a_disabled_owners_non_private_shared_screens_stay_visible(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    accounts = {1: OWNER, 2: OTHER}
++    store = screens.Store(tmp_path, _policy(lists, accounts))
++    desk = lists.create(
++        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
++    )
++    legacy = store.create(
++        1, admin=False, record=screens.validate(LEGACY | {"shared": True}), now=NOW
++    )
++    standing = store.create(
++        1, admin=False, record=_v2(shared=True, scope=STANDING, notify={"membership": True}),
++        now=NOW, schema=2,
++    )  # fmt: skip
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    listed = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    accounts[1] = dataclasses.replace(OWNER, disabled=True)
++    seen = {s["id"] for s in store.listing_v2(2)}
++    assert {legacy["id"], standing["id"]} <= seen
++    assert listed["id"] not in seen  # a watchlist scope keeps the full check
++    assert store.get(2, standing["id"], schema=2)["id"] == standing["id"]
++    assert store.evaluation_inputs()[0] == []  # the alert still pauses
++
++
++def test_an_evaluator_pass_looks_each_owner_up_once(tmp_path: Path) -> None:
++    calls: list[int] = []
++
++    def lookup(owner: int) -> Account | None:
++        calls.append(owner)
++        return OWNER
++
++    policy = ScreenAccessPolicy(CoverageAuthorizer(None, None), lookup)
++    store = screens.Store(tmp_path, policy)
++    for _ in range(3):
++        record = _v2(scope=STANDING, notify={"membership": True})
++        store.create(1, admin=False, record=record, now=NOW, schema=2)
++    calls.clear()
++    assert len(store.evaluation_inputs()[0]) == 3
++    assert calls == [1]
++
++
++class _Failing(Exception):
++    pass
++
++
++@pytest.mark.parametrize(
++    "error", [sqlite3.OperationalError("locked"), OSError("disk"), account_store.StoreError("bad")]
++)
++def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
++    tmp_path: Path,
++    lists: watchlists.WatchlistStore,
++    error: Exception,
++    caplog: pytest.LogCaptureFixture,
++) -> None:
++    broken = False
++
++    def lookup(owner: int) -> Account | None:
++        if broken:
++            raise error
++        return {1: OWNER, 2: OTHER}.get(owner)
++
++    store = screens.Store(tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), lookup))
++    desk = lists.create(
++        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
++    )
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    record = _v2(shared=True, scope=scope, notify={"membership": True})
++    made = store.create(1, admin=False, record=record, now=NOW, schema=2)
++    broken = True
++    with caplog.at_level(logging.WARNING):
++        assert store.listing_v2(2) == []
++        with pytest.raises(screens.Missing):
++            store.get(2, made["id"], schema=2)
++        assert store.evaluation_inputs()[0] == []
++    assert any(
++        r.levelno == logging.WARNING and type(error).__name__ in r.getMessage()
++        for r in caplog.records
++    )
++
++
++def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store = screens.Store(tmp_path, _policy(lists, {1: OWNER, 2: OTHER}))
++    desk = lists.create(
++        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
++    )
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    lists.update(
++        OWNER,
++        desk["id"],
++        {"name": "D", "kind": "issuers", "items": ["x"], "shared": False},
++        expected_revision=desk["revision"],
++        now=NOW,
++    )
++    with pytest.raises(screens.Missing):
++        store.get(9, made["id"], schema=2)
++    with pytest.raises(screens.Missing):  # a non-admin learns nothing
++        store.update(2, admin=False, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
++    done = store.update(
++        9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW,
++        schema=2, expected_revision=2,
++    )  # fmt: skip
++    assert done == {"id": made["id"], "deskDefault": False, "revision": 3}
++    assert store.get(1, made["id"], schema=2)["deskDefault"] is False
++    with pytest.raises(screens.Missing):  # no longer a desk default: nothing left to reach
++        store.update(
++            9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW, schema=2
++        )
++
++
++class _Probe:
++    """Records whether the screens file was write-locked while the policy ran."""
++
++    def __init__(self, folder: Path) -> None:
++        self.path = folder / screens.FILE
++        self.locked: list[bool] = []
++        self.during: Any = None
++
++    def _held(self) -> bool:
++        db = sqlite3.connect(self.path, timeout=0, isolation_level=None)
++        try:
++            db.execute("BEGIN IMMEDIATE")
++            db.execute("ROLLBACK")
++            return False
++        except sqlite3.OperationalError:
++            return True
++        finally:
++            db.close()
++
++    def view_state(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> screens.ViewState:
++        return "shareable" if self.may_share(owner, scope, reference) else "denied"
++
++    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
++        self.locked.append(self._held())
++        if self.during is not None:
++            self.during()
++        return True
++
++    def alert_allowed(
++        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> bool:
++        return True
++
++
++def test_update_judges_access_outside_the_write_lock(tmp_path: Path) -> None:
++    probe = _Probe(tmp_path)
++    store = screens.Store(tmp_path, probe)
++    made = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    probe.locked.clear()
++    store.update(
++        1, admin=False, screen_id=made["id"], record=made | {"shared": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    assert probe.locked and not any(probe.locked)
++
++
++def test_a_screen_changed_while_access_was_judged_is_a_conflict(tmp_path: Path) -> None:
++    probe = _Probe(tmp_path)
++    store = screens.Store(tmp_path, probe)
++    made = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    probe.during = lambda: store.update(
++        1, admin=False, screen_id=made["id"], record=made | {"name": "Other"},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    with pytest.raises(screens.RevisionConflict):
++        store.update(
++            1, admin=False, screen_id=made["id"], record=made | {"shared": True},
++            now=NOW, schema=2, expected_revision=1,
++        )  # fmt: skip
++
++
++def test_the_share_message_is_defined_once() -> None:
++    assert authz.SHARE_POLICY_MESSAGE is screens.SHARE_POLICY_MESSAGE
++
++
++def test_a_screen_whose_owner_account_is_missing_is_not_shareable(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    accounts = {1: OWNER, 2: OTHER}
++    store = screens.Store(tmp_path, _policy(lists, accounts))
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    del accounts[1]
++    assert store.listing_v2(2) == []
++    with pytest.raises(screens.Missing):
++        store.get(2, made["id"], schema=2)
++
++
++@pytest.mark.parametrize("bad", [{"disabled": True}, {"profile_type": "intruder"}])
++def test_a_disabled_or_invalid_account_cannot_mark_a_screen_shared(
++    tmp_path: Path, lists: watchlists.WatchlistStore, bad: dict[str, Any]
++) -> None:
++    accounts = {1: OWNER, 2: OTHER}
++    store = screens.Store(tmp_path, _policy(lists, accounts))
++    private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
++    accounts[1] = dataclasses.replace(OWNER, **bad)
++    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
++        store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
++    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
++        store.update(
++            1, admin=False, screen_id=private["id"], record=private | {"shared": True},
++            now=NOW, schema=2, expected_revision=1,
++        )  # fmt: skip
++
++
++def _hidden_desk(
++    tmp_path: Path, lists: watchlists.WatchlistStore, accounts: dict[int, Account]
++) -> tuple[screens.Store, dict[str, Any]]:
++    """A desk default whose watchlist was then unshared: hidden from the Admin (account 9)."""
++    store = screens.Store(tmp_path, _policy(lists, accounts))
++    desk = lists.create(
++        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
++    )
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    lists.update(
++        OWNER, desk["id"],
++        {"name": "D", "kind": "issuers", "items": ["x"], "shared": False},
++        expected_revision=desk["revision"], now=NOW,
++    )  # fmt: skip
++    return store, made
++
++
++@pytest.mark.parametrize("body", [{"deskDefault": True}, {"name": "x"}, {}, "text", None])
++def test_a_hidden_desk_default_and_an_absent_screen_answer_alike(
++    tmp_path: Path, lists: watchlists.WatchlistStore, body: object
++) -> None:
++    store, made = _hidden_desk(tmp_path, lists, {1: OWNER, 2: OTHER})
++    with pytest.raises(screens.Missing):
++        store.update(9, admin=True, screen_id=made["id"], record=body, now=NOW, schema=2)
++
++
++def test_a_hidden_desk_default_asks_for_schema_2_when_v1_cannot_express_it(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    store, made = _hidden_desk(tmp_path, lists, {1: OWNER, 2: OTHER})
++    with pytest.raises(screens.V2SchemaRequired):
++        store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
++    assert store.get(1, made["id"], schema=2)["deskDefault"] is True
++
++
++def test_a_lookup_failure_does_not_open_the_hidden_desk_path(
++    tmp_path: Path, lists: watchlists.WatchlistStore
++) -> None:
++    broken = False
++
++    def lookup(owner: int) -> Account | None:
++        if broken:
++            raise sqlite3.OperationalError("locked")
++        return {1: OWNER, 2: OTHER}.get(owner)
++
++    store = screens.Store(tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), lookup))
++    desk = lists.create(
++        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
++    )
++    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
++    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
++    seen = store.get(9, made["id"], schema=2)
++    store.update(
++        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
++        now=NOW, schema=2, expected_revision=1,
++    )  # fmt: skip
++    broken = True
++    with pytest.raises(screens.Missing):  # unknown is not denied: nothing is cleared
++        store.update(
++            9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW, schema=2
++        )
++    broken = False
++    assert store.get(1, made["id"], schema=2)["deskDefault"] is True
