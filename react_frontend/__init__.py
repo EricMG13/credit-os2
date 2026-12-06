@@ -10,7 +10,7 @@ import re
 import sys
 import threading
 from collections.abc import Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -462,7 +462,6 @@ class _SignalReplies(service.Handler):
     auth_config: EntraRuntimeConfig | None = None
     auth_routes: auth_routes.AuthRoutes | None = None
     local_user_id: int | None = None
-    coverage_preview: bool = False
 
     def check_origin(self) -> None:
         super().check_origin()
@@ -590,7 +589,7 @@ class _AppRoutes(NamedTuple):
     watchlists: WatchlistStore | None = None
     coverage_v2: CoverageService | None = None
     preview: bool = False
-    coverage_gate: http_routes.AdmissionGate | None = None
+    coverage_gate: http_base.AdmissionGate | None = None
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -650,17 +649,18 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
 def _coverage_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
     if preview:
         return Principal(handler.account, "preview")
-    if handler.local_user_id is not None or handler.accounts is None:
-        return Principal(handler.account, "local_user")
-    return Principal(handler.account, "account")
+    return Principal(
+        handler.account, "local_user" if handler.local_user_id is not None else "account"
+    )
 
 
-def _coverage_v2_request(
-    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes, *, preview: bool
-) -> None:
+def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     if not http_routes.is_coverage_v2_path(url.path):
         return
-    principal = _coverage_principal(handler, preview=preview)
+    if not routes.preview and handler.account is None:
+        body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
+        raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
+    principal = _coverage_principal(handler, preview=routes.preview)
     reply = http_routes.reply(handler, url, routes.coverage_v2, principal, routes.coverage_gate)
     if reply is not None:
         raise reply
@@ -688,14 +688,12 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """Run the gate before method checks for connected routes that own the path."""
+    """Run the gate for watchlist and market requests before their method checks."""
     path = urlsplit(handler.path).path
     if watchlist_routes.is_watchlist_path(path):
         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
     elif http_routes.is_coverage_v2_path(path):
-        handler.serve_request(
-            lambda url: _coverage_v2_request(handler, url, routes, preview=handler.coverage_preview)
-        )
+        handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
         handler.serve_request(lambda url: _market_request(handler, url, routes))
     else:
@@ -704,7 +702,9 @@ def _other_method(
 
 def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
     path = urlsplit(handler.path).path
-    if path.startswith(screens.PREFIX + "/"):
+    if watchlist_routes.is_watchlist_path(path):
+        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif path.startswith(screens.PREFIX + "/"):
         handler.serve_request(lambda url: _screens_request(handler, url, routes))
     else:
         _other_method(handler, routes.signal, routes)
@@ -714,7 +714,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     path = url.path
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
-    _coverage_v2_request(handler, url, routes, preview=handler.coverage_preview)
+    _coverage_v2_request(handler, url, routes)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
@@ -754,15 +754,12 @@ def _handler(
     routes: _AppRoutes,
     *,
     read_only: bool = False,
-    accounts: Path | None = None,
-    local_account: account_store.Account | None = None,
-    auth_config: EntraRuntimeConfig | None = None,
 ) -> type[_SignalReplies]:
+    routes = routes._replace(preview=True) if read_only else routes
     signal = routes.signal
 
     class Handler(_SignalReplies):
         hosted = signal
-        coverage_preview = read_only or routes.preview
 
         def run_actor(self) -> RunActor | None:
             return _run_actor(self.accounts, self.account)
@@ -795,7 +792,7 @@ def _handler(
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
             _watchlists_request(self, url, routes)
-            _coverage_v2_request(self, url, routes, preview=self.coverage_preview)
+            _coverage_v2_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -806,7 +803,7 @@ def _handler(
 
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
-            _coverage_v2_request(self, url, routes, preview=self.coverage_preview)
+            _coverage_v2_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -829,12 +826,6 @@ def _handler(
         def _publication(self, folder: str | None = None) -> tuple[bytes, dict[str, Any] | None]:
             return _visible_scope(self._layout, folder)
 
-    Handler.accounts = accounts
-    Handler.local_user_id = local_account.id if local_account is not None else None
-    Handler.auth_config = auth_config
-    Handler.auth_routes = (
-        auth_routes.AuthRoutes(auth_config, routes.dist) if auth_config is not None else None
-    )
     return Handler
 
 
@@ -1033,6 +1024,24 @@ def _screen_notifications(
         yield
 
 
+def _coverage_resources(
+    resources: ExitStack,
+    layout: Layout,
+    hosted: signal_host.SignalHost | None,
+    accounts: Path | None,
+    preview: bool,
+) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
+    desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
+    watchlists = WatchlistStore(accounts) if accounts is not None else None
+    signal_root = hosted.loop.root if hosted is not None else None
+    coverage_service, reader = live_builder.make_coverage_service(
+        live_builder.LiveDeps(layout, desk, signal_root, watchlists, preview)
+    )
+    resources.callback(reader.close)
+    gate = resources.enter_context(closing(http_base.AdmissionGate()))
+    return desk, watchlists, coverage_service, gate
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1112,54 +1121,47 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     )
     context = _form_template(synthetic=synthetic)
     scheduler = _connected_scheduler(root, launcher, copilot_models)
-    context["copilot_models"] = scheduler.model_choices
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
-    rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
     screen_db = screen_store.Store(accounts) if accounts is not None else None
-    watchlist_store = WatchlistStore(accounts) if accounts is not None else None
-    with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
-        cov_service, cov_signal_reader = live_builder.make_coverage_service(
-            live_builder.LiveDeps(
-                layout=scheduler.layout,
-                market_desk=market_desk,
-                signal_root=hosted.loop.root if hosted is not None else None,
-                watchlist_store=watchlist_store,
-                preview=preview,
-            )
+    with closing(scheduler), ExitStack() as resources:
+        market_desk, watchlist_store, cov_service, gate = _coverage_resources(
+            resources, scheduler.layout, hosted, accounts, preview
         )
-        with closing(cov_signal_reader), closing(http_routes.AdmissionGate()) as gate:
-            handler = _handler(
-                _AppRoutes(
-                    dist,
-                    page,
-                    context,
-                    caps,
-                    hosted,
-                    rv_configured,
-                    market_desk,
-                    screen_db,
-                    watchlist_store,
-                    cov_service,
-                    preview,
-                    gate,
-                ),
-                read_only=read_only,
-                accounts=accounts,
-                local_account=local_account,
-                auth_config=auth_config,
+        handler = _handler(
+            _AppRoutes(
+                dist,
+                page,
+                dict(context, copilot_models=scheduler.model_choices),
+                caps,
+                hosted,
+                None if preview else sector_rv_refresh.is_refresh_configured(environment),
+                market_desk,
+                screen_db,
+                watchlist_store,
+                cov_service,
+                preview,
+                gate,
+            ),
+            read_only=read_only,
+        )
+        handler.accounts = accounts
+        handler.local_user_id = local_account.id if local_account is not None else None
+        handler.auth_config = auth_config
+        handler.auth_routes = (
+            auth_routes.AuthRoutes(auth_config, dist) if auth_config is not None else None
+        )
+        with Server(("127.0.0.1", port), handler) as server:
+            _apply_https_origin(server, https_origin)
+            server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
+            server.standing = standing_portfolios.Desk(
+                reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
             )
-            with Server(("127.0.0.1", port), handler) as server:
-                _apply_https_origin(server, https_origin)
-                server.scheduler, server.signal, server.auth_config = scheduler, hosted, auth_config
-                server.standing = standing_portfolios.Desk(
-                    reference_fetch.Wiring(resolve=_offline_resolve) if synthetic else None
-                )
-                # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
-                server.public = None if hosted is None else public_sources.Desk(root)
-                server.coverage_v2 = cov_service
-                server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
-                with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
-                    yield server
+            # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+            server.public = None if hosted is None else public_sources.Desk(root)
+            server.coverage_v2 = cov_service
+            server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
+            with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+                yield server
 
 
 def serve(  # noqa: PLR0913 - match the server options

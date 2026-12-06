@@ -45,6 +45,7 @@ from deploy_workflow.accounts.entra import EntraProvider, public_client
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
 from react_frontend import Server, make_server, signal_host
+from react_frontend.coverage_engine.http_routes import ISSUER_RE, TRACE_RE
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -138,9 +139,18 @@ FIXED_ODD = (
     "/connected/watchlists/a#fragment",
     "/connected/coverage/",
     "/connected/coverage/unknown",
+    "/connected/coverage/issuer/x",
+    "/connected/coverage/issuer/id:acme",
+    "/connected/coverage/issuer/id%3Aacme",
+    "/connected/coverage/issuer/name%3AExample%20Name",
+    "/connected/coverage/trace/x",
+    "/connected/coverage/trace/issuer-id:acme",
+    "/connected/coverage/trace/issuer-id%3Aacme",
     "/connected/coverage/issuer/x/y",
     "/connected/coverage/issuer/%C3%A9",
     "/connected/coverage/issuer/x%GG",
+    "/connected/coverage/issuer/%2e%2E",
+    "/connected/coverage/issuer/%C2%85",
     "/connected/coverage/trace/x%2Fy",
     "/sign-in/",
 )
@@ -264,9 +274,8 @@ def build_paths() -> list[str]:
     for pattern in _patterns():
         paths |= _drawn(pattern)
     paths |= _generated() | set(FIXED_ODD)
-    paths |= (
-        OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401) | COVERAGE_METHODS.keys()
-    )
+    paths |= OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
+    paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
     return sorted(paths)
 
 
@@ -278,18 +287,8 @@ def _shards(paths: list[str]) -> list[list[str]]:
 
 COVERAGE_PREFIX = "/connected/coverage/"
 COVERAGE_METHODS = {
-    "/connected/coverage/meta": "GET",
-    "/connected/coverage/query": "POST",
-    "/connected/coverage/series": "POST",
-    "/connected/coverage/compare": "POST",
-    "/connected/coverage/export": "POST",
-    "/connected/coverage/issuer/x": "GET",
-    "/connected/coverage/issuer/id:acme": "GET",
-    "/connected/coverage/issuer/id%3Aacme": "GET",
-    "/connected/coverage/issuer/name%3AExample%20Name": "GET",
-    "/connected/coverage/trace/x": "GET",
-    "/connected/coverage/trace/issuer-id:acme": "GET",
-    "/connected/coverage/trace/issuer-id%3Aacme": "GET",
+    "meta": "GET",
+    **dict.fromkeys(("query", "series", "compare", "export"), "POST"),
 }
 ALL_PATHS = build_paths()
 SHARDS = _shards(ALL_PATHS)
@@ -487,9 +486,15 @@ def _coverage_own_answer(path: str) -> bool:
 
 def _coverage_allowed(path: str) -> str | None:
     own = _own_path(path)
-    if re.fullmatch(r"/connected/coverage/(issuer|trace)/[A-Za-z0-9._:%-]{1,256}", own):
-        return "GET"
-    return COVERAGE_METHODS.get(own)
+    if segment := ISSUER_RE.fullmatch(own) or TRACE_RE.fullmatch(own):
+        raw = segment[1]
+        try:
+            key = urllib.parse.unquote(raw, errors="strict")
+        except UnicodeDecodeError:
+            return "invalid"
+        bad = re.search(r"%(?![0-9a-fA-F]{2})", raw) or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key)
+        return "GET" if 0 < len(key) <= 256 and key not in (".", "..") and not bad else "invalid"
+    return COVERAGE_METHODS.get(own.removeprefix(COVERAGE_PREFIX))
 
 
 def _assert_coverage_reader(
@@ -499,7 +504,7 @@ def _assert_coverage_reader(
     suffix = _own_path(path).removeprefix(COVERAGE_PREFIX)
     on_verb = {"meta": 200, "issuer": 404}.get(suffix.split("/", 1)[0], 400)
     expected = 404 if allowed is None else 405 if method != allowed else on_verb
-    if suffix in {"issuer/x%GG", "trace/x%2Fy"}:
+    if allowed == "invalid":
         expected = 400
     entry = {"GET": "_get", "POST": "_post", "DELETE": "_delete"}.get(method)
     assert calls == ([entry, "coverage_v2"] if entry else ["coverage_v2"])
@@ -933,20 +938,13 @@ def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPa
         status, body, _ = reader.send(COVERAGE_PREFIX + "meta", "GET")
         assert status == 200
         revision = json.loads(body)["snapshotRevision"]
-        for endpoint, data in (
-            ("query", {}),
-            ("series", {}),
-            ("compare", {"ids": ["x"]}),
-        ):
+        for endpoint, data in (("query", {}), ("series", {}), ("compare", {"ids": ["x"]})):
             payload = json.dumps(dict(data, snapshotRevision=revision)).encode()
             status, body, _ = reader.send(COVERAGE_PREFIX + endpoint, "POST", payload=payload)
             assert status == 200 and json.loads(body)["snapshotRevision"] == revision
         status, body, headers = reader.send(COVERAGE_PREFIX + "export", "POST", payload=b"{}")
-        assert (status, body, headers["Content-Type"]) == (
-            200,
-            b"issuer.name\n",
-            "text/csv; charset=utf-8",
-        )
+        assert (status, body) == (200, b"issuer.name\n")
+        assert headers["Content-Type"] == "text/csv; charset=utf-8"
         for endpoint in ("issuer/x", "trace/x"):
             target = f"{COVERAGE_PREFIX}{endpoint}?snapshotRevision={revision}"
             status, body, _ = reader.send(target, "GET")

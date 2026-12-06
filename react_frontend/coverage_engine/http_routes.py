@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import json
 import re
-from collections import deque
-from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from collections.abc import Callable, Iterator
+from contextlib import suppress
 from decimal import Decimal, InvalidOperation
-from threading import Condition
-from time import monotonic
+from itertools import chain
 from typing import Any, Never
 from urllib.parse import SplitResult, parse_qsl, unquote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import StoreError
+from deploy_workflow.http_base import AdmissionBusy as _Busy
+from deploy_workflow.http_base import AdmissionGate, check_deadline
 
 from .authz import AuthzDenied, Principal
 from .csv_export import ExportTooLarge
@@ -28,11 +28,10 @@ QUERY_PATH = "/connected/coverage/query"
 SERIES_PATH = "/connected/coverage/series"
 COMPARE_PATH = "/connected/coverage/compare"
 EXPORT_PATH = "/connected/coverage/export"
-ISSUER_RE = re.compile(r"/connected/coverage/issuer/([0-9A-Za-z._:%-]{1,256})")
-TRACE_RE = re.compile(r"/connected/coverage/trace/([0-9A-Za-z._:%-]{1,256})")
+ISSUER_RE = re.compile(r"/connected/coverage/issuer/([0-9A-Za-z._~!*()':%-]{1,3072})")
+TRACE_RE = re.compile(r"/connected/coverage/trace/([0-9A-Za-z._~!*()':%-]{1,3072})")
 MAX_BODY = 64 * 1024
 MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
-QUERY_TIMEOUT_SECONDS = 5.0
 
 _POST_PATHS = {QUERY_PATH, SERIES_PATH, COMPARE_PATH, EXPORT_PATH}
 _SCOPE_FIELDS = {
@@ -50,75 +49,14 @@ _REFERENCE_FIELDS = {
 }
 _REVISION = "snapshotRevision"
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_BAD_SEGMENT_ESCAPE = re.compile(r"%2f|%5c|%00", re.IGNORECASE)
 _NO_STORE = {"Cache-Control": "no-store"}
-
-
-class _Busy(Exception):
-    pass
-
-
-class AdmissionGate:
-    def __init__(
-        self,
-        max_active: int = 8,
-        max_queued: int = 16,
-        timeout_seconds: float = QUERY_TIMEOUT_SECONDS,
-    ) -> None:
-        self.max_active = max_active
-        self.max_queued = max_queued
-        self.timeout_seconds = timeout_seconds
-        self.active = 0
-        self._condition = Condition()
-        self._queue: deque[object] = deque()
-        self._pool: ThreadPoolExecutor | None = None
-        self._closed = False
-
-    def _admit(self, deadline: float) -> None:
-        if self._closed or self.max_active <= 0:
-            raise _Busy
-        if not self._queue and self.active < self.max_active:
-            return
-        if len(self._queue) >= self.max_queued:
-            raise _Busy
-        ticket = object()
-        self._queue.append(ticket)
-        try:
-            self._condition.wait_for(
-                lambda: self._closed or self._queue[0] is ticket and self.active < self.max_active,
-                deadline - monotonic(),
-            )
-            if self._closed or monotonic() >= deadline:
-                raise _Busy
-        finally:
-            self._queue.remove(ticket)
-            self._condition.notify_all()
-
-    def _release(self, future: Future[Any]) -> None:
-        with self._condition:
-            self.active -= 1
-            self._condition.notify_all()
-
-    def run[T](self, fn: Callable[[], T]) -> T:
-        deadline = monotonic() + self.timeout_seconds
-        with self._condition:
-            self._admit(deadline)
-            if self._pool is None:
-                self._pool = ThreadPoolExecutor(max_workers=self.max_active)
-            future = self._pool.submit(fn)
-            self.active += 1
-            future.add_done_callback(self._release)
-        done, _ = wait({future}, timeout=max(0.01, deadline - monotonic()))
-        if not done or future.cancelled():
-            raise _Busy
-        return future.result()
-
-    def close(self) -> None:
-        with self._condition:
-            self._closed = True
-            self._condition.notify_all()
-        if self._pool is not None:
-            self._pool.shutdown(wait=False, cancel_futures=True)
+_SELECTOR_FIELDS = {
+    "sector": ("key",),
+    "watchlist": ("watchlistId",),
+    "portfolio": ("key", "portfolioScope", "runFolder"),
+    "standing": ("key",),
+    "run": ("key", "runFolder"),
+}
 
 
 _FALLBACK_GATE = _DEFAULT_GATE = AdmissionGate()
@@ -136,14 +74,13 @@ def _error(
 
 def _decode_segment(raw: str) -> str:
     message = "Invalid path identifier."
-    if _BAD_ESCAPE.search(raw) or _BAD_SEGMENT_ESCAPE.search(raw):
+    if _BAD_ESCAPE.search(raw):
         raise ValueError(message)
     try:
         key = unquote(raw, errors="strict")
     except UnicodeDecodeError:
         raise ValueError(message) from None
-    invalid = key in {".", ".."} or any(c in "/\\" or ord(c) < 32 or c == "\x7f" for c in key)
-    if not 0 < len(key) <= 256 or invalid:
+    if not 0 < len(key) <= 256 or key in {".", ".."} or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key):
         raise ValueError(message)
     return key
 
@@ -153,10 +90,9 @@ def _route(path: str) -> tuple[str, str, str]:
         return "POST", path, ""
     if path == META_PATH:
         return "GET", "meta", ""
-    if issuer := ISSUER_RE.fullmatch(path):
-        return "GET", "issuer", _decode_segment(issuer[1])
-    if trace := TRACE_RE.fullmatch(path):
-        return "GET", "trace", _decode_segment(trace[1])
+    for endpoint, pattern in (("issuer", ISSUER_RE), ("trace", TRACE_RE)):
+        if match := pattern.fullmatch(path):
+            return "GET", endpoint, _decode_segment(match[1])
     raise _error(404, "not_found", "Unknown Coverage route.")
 
 
@@ -212,52 +148,86 @@ def _page_integer(raw: str, minimum: int, maximum: int) -> int:
     return value
 
 
-def _selector(params: dict[str, str], fields: dict[str, str], plain: str) -> dict[str, str] | None:
+def _selector(params: dict[str, str], fields: dict[str, str]) -> dict[str, str] | None:
     selected = {key: params[name] for name, key in fields.items() if name in params}
     if selected and "kind" not in selected:
         raise ValueError("A selector requires its kind.")
-    if len(selected) > 1 and selected["kind"] == plain:
+    allowed = {"kind", *_SELECTOR_FIELDS.get(selected.get("kind", ""), ())}
+    if selected.keys() - allowed or (
+        selected.get("portfolioScope") == "standing" and "runFolder" in selected
+    ):
         raise ValueError("Unexpected selector parameter.")
     return selected or None
 
 
 def _get_request(query: str, endpoint: str) -> dict[str, Any]:
-    allowed = {_REVISION}
-    if endpoint == "issuer":
-        allowed.update(_SCOPE_FIELDS, _REFERENCE_FIELDS)
-    elif endpoint == "trace":
-        allowed.update(("offset", "limit"))
-    params = _params(query, allowed)
-    revision = params.get(_REVISION)
+    extra = {
+        "issuer": _SCOPE_FIELDS.keys() | _REFERENCE_FIELDS.keys(),
+        "trace": {"offset", "limit"},
+    }
+    params = _params(query, {_REVISION} | extra.get(endpoint, set()))
+    result: dict[str, Any] = {"requested_revision": params.get(_REVISION)}
     if endpoint == "trace":
-        if revision is None:
+        if _REVISION not in params:
             raise ValueError("snapshotRevision is required for trace requests.")
-        return {
-            "requested_revision": revision,
-            "offset": _page_integer(params.get("offset", "0"), 0, MAX_SAFE_INT),
-            "limit": _page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
-        }
+        result.update(
+            offset=_page_integer(params.get("offset", "0"), 0, MAX_SAFE_INT),
+            limit=_page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
+        )
     if endpoint == "issuer":
-        scope = _selector(params, _SCOPE_FIELDS, "all")
+        scope = _selector(params, _SCOPE_FIELDS)
         if scope and scope["kind"] == "sector" and "key" in scope:
             scope["value"] = scope.pop("key")
-        return {
-            "requested_revision": revision,
-            "scope": scope,
-            "rec_ref": _selector(params, _REFERENCE_FIELDS, "none"),
-        }
-    return {"requested_revision": revision}
+        result.update(scope=scope, rec_ref=_selector(params, _REFERENCE_FIELDS))
+    return result
+
+
+def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
+    """Size a JSON response in UTF-8 without encoding a large string in one allocation."""
+    remaining = MAX_JSON_RESPONSE_BYTES
+    end = object()
+    stack: list[Iterator[Any]] = [iter((value,))]
+    while stack and remaining >= 0:
+        check_deadline()
+        item = next(stack[-1], end)
+        if item is end:
+            stack.pop()
+        elif isinstance(item, (dict, list, tuple)):
+            size = len(item)
+            remaining -= 2 + max(0, size - 1) * len(encoder.item_separator)
+            if isinstance(item, dict):
+                remaining -= size * len(encoder.key_separator)
+                pairs = (
+                    (k if isinstance(k, str) else encoder.encode(k), v) for k, v in item.items()
+                )
+                stack.append(chain.from_iterable(pairs))
+            else:
+                stack.append(iter(item))
+        elif isinstance(item, str):
+            remaining -= 2  # Opening and closing quotes.
+            if len(item) > remaining:
+                return False
+            step = 64 * 1024
+            for start in range(0, len(item), step):
+                check_deadline()
+                remaining -= len(encoder.encode(item[start : start + step]).encode("utf-8")) - 2
+                if remaining < 0:
+                    return False
+        else:
+            remaining -= len(encoder.encode(item).encode("utf-8"))
+    return remaining >= 0
 
 
 def _json_reply(payload: Envelope | None) -> http_base.Reply:
     if payload is None:
         return _error(404, "not_found", "Coverage item not found.")
+    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
+    if not _json_fits(payload, encoder):
+        return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
     encoded = bytearray()
-    for chunk in json.JSONEncoder(ensure_ascii=False, allow_nan=False).iterencode(payload):
-        data = chunk.encode("utf-8")
-        if len(encoded) + len(data) > MAX_JSON_RESPONSE_BYTES:
-            return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
-        encoded.extend(data)
+    for chunk in encoder.iterencode(payload):
+        check_deadline()
+        encoded.extend(chunk.encode("utf-8"))
     return http_base.Reply(200, bytes(encoded), {"Content-Type": http_base.JSON, **_NO_STORE})
 
 
@@ -271,10 +241,9 @@ def _dispatch(
         return _json_reply(getter(principal, key, **data))
     if endpoint == EXPORT_PATH:
         content, filename = service.export_csv(principal, data)
-        headers = {
+        headers = _NO_STORE | {
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": f'attachment; filename="{filename}"',
-            **_NO_STORE,
         }
         return http_base.Reply(200, content, headers)
     method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
@@ -287,21 +256,25 @@ def _prepare_request(
     allowed, endpoint, key = _route(url.path)
     if handler.command != allowed:
         raise _error(405, "method_not_allowed", "Method not allowed.", headers={"Allow": allowed})
-    if url.fragment or (allowed == "POST" and url.query):
+    is_post = allowed == "POST"
+    if url.fragment or (is_post and url.query):
         raise ValueError("Unexpected query or fragment.")
-    if allowed == "POST":
-        data = _read_json(handler)
-    else:
-        length = handler.content_length() if "Content-Length" in handler.headers else 0
-        if length > MAX_BODY:
-            raise _error(413, "body_too_large", "A request body is at most 64 KiB.")
-        data = _get_request(url.query, endpoint)
+    if not is_post and "Content-Length" in handler.headers and handler.content_length() > MAX_BODY:
+        raise _error(413, "body_too_large", "A request body is at most 64 KiB.")
+    data = _read_json(handler) if is_post else _get_request(url.query, endpoint)
 
     def respond() -> http_base.Reply:
+        check_deadline()
         try:
             return _dispatch(service, principal, endpoint, key, data)
         except SnapshotExpired as error:
-            current = error.current_revision or service.meta(principal)["snapshotRevision"]
+            current = error.current_revision
+            for _ in range(2):
+                check_deadline()
+                if current:
+                    break
+                with suppress(SnapshotExpired):
+                    current = service.meta(principal)["snapshotRevision"]
             message = "Coverage snapshot expired. Refresh to continue."
             response = _error(410, "snapshot_expired", message)
             response.body["currentRevision"] = current
@@ -327,12 +300,8 @@ def reply(
     except http_base.Reply as response:
         result = response
     except _Busy:
-        result = _error(
-            503,
-            "service_busy",
-            "Coverage service is busy. Retry shortly.",
-            headers={"Retry-After": "1"},
-        )
+        message = "Coverage service is busy. Retry shortly."
+        result = _error(503, "service_busy", message, headers={"Retry-After": "1"})
     except AuthzDenied as error:
         code = "forbidden" if error.status == 403 else "not_found"
         result = _error(error.status, code, error.message)

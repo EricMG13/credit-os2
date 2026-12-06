@@ -38,9 +38,12 @@ import os
 import socket
 import threading
 import urllib.parse
+from collections import deque
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from time import monotonic
 from typing import Any, cast
 
 from deploy_workflow.platform_io import flags as flag_bits
@@ -64,6 +67,7 @@ __all__ = [
 ]
 
 log = logging.getLogger(__name__)
+_WORK = threading.local()
 
 JSON = "application/json; charset=utf-8"
 FAILED = "the service failed; see its log"
@@ -101,6 +105,94 @@ class Body:
             return cast(bytes, self._stream.read(size))
         except (ConnectionError, TimeoutError) as error:
             raise ClientGone(str(error)) from error
+
+
+class AdmissionBusy(Exception):
+    pass
+
+
+def check_deadline() -> None:
+    budget: tuple[threading.Event, float] | None = getattr(_WORK, "budget", None)
+    if budget is not None and (budget[0].is_set() or monotonic() >= budget[1]):
+        raise AdmissionBusy
+
+
+class AdmissionGate:
+    def __init__(
+        self, max_active: int = 8, max_queued: int = 16, timeout_seconds: float = 5.0
+    ) -> None:
+        self.max_active = max_active
+        self.max_queued = max_queued
+        self.timeout_seconds = timeout_seconds
+        self.active = 0
+        self._condition = threading.Condition()
+        self._queue: deque[object] = deque()
+        self._pool: ThreadPoolExecutor | None = None
+        self._closed = False
+
+    def _admit(self, deadline: float) -> None:
+        if self._closed or self.max_active <= 0:
+            raise AdmissionBusy
+        if not self._queue and self.active < self.max_active:
+            return
+        if len(self._queue) >= self.max_queued:
+            raise AdmissionBusy
+        ticket = object()
+        self._queue.append(ticket)
+        try:
+            self._condition.wait_for(
+                lambda: self._closed or self._queue[0] is ticket and self.active < self.max_active,
+                deadline - monotonic(),
+            )
+            if self._closed or monotonic() >= deadline:
+                raise AdmissionBusy
+        finally:
+            self._queue.remove(ticket)
+            self._condition.notify_all()
+
+    def run[T](self, fn: Callable[[], T]) -> T:
+        deadline, cancel = monotonic() + self.timeout_seconds, threading.Event()
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            with self._condition:
+                if not released:
+                    released = True
+                    self.active -= 1
+                    self._condition.notify_all()
+
+        def work() -> T:
+            _WORK.budget = (cancel, deadline)
+            try:
+                check_deadline()
+                result = fn()
+                check_deadline()
+                return result
+            finally:
+                del _WORK.budget
+                release()
+
+        with self._condition:
+            self._admit(deadline)
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=self.max_active)
+            future = self._pool.submit(work)
+            self.active += 1
+            future.add_done_callback(lambda job: release() if job.cancelled() else None)
+        done, _ = wait({future}, timeout=max(0, deadline - monotonic()))
+        if not done or future.cancelled():
+            cancel.set()
+            future.cancel()
+            raise AdmissionBusy
+        return future.result()
+
+    def close(self) -> None:
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
 
 
 class Reply(Exception):  # control flow: it carries the response, not a failure
