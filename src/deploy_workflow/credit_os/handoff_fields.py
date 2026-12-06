@@ -142,7 +142,10 @@ MONEY_HEADINGS = (
     "Chart data: refinancing need",
 )
 ALLOCATION_HEADING = "Chart data: value allocation"
-STATED_GAP = re.compile(r"Not supplied:\s*\S")
+STATED_GAP = re.compile(r"Not supplied:\s*\S", re.IGNORECASE)
+READER_STATED_GAP = re.compile(
+    r"(?:Not supplied|Not calculable|Not applicable):\s*\S", re.IGNORECASE
+)
 
 
 def _bridge_amounts(table: dict[str, Any]) -> list[decimal.Decimal] | None:
@@ -173,7 +176,8 @@ def _value_columns(heading: str, headers: list[str]) -> range:
 
 
 def _gap_reasons(cells: list[str]) -> str:
-    """Each distinct reason of `Not supplied: <reason>` cells, once, in the order stated."""
+    """Each distinct reason of `READER_STATED_GAP` cells (`Not supplied:`, `Not calculable:`,
+    `Not applicable:`), once, in the order stated."""
     return "; ".join(dict.fromkeys(c.partition(":")[2].strip() for c in cells))
 
 
@@ -191,7 +195,7 @@ def _chart_gap(section: dict[str, Any]) -> dict[str, Any] | None:
     if any(len(row) != len(headers) or not all(row[-2:]) for row in rows):
         return None
     cells = [c for row in rows for c in (row[1:2] if step else row[:-2])]
-    if not all(STATED_GAP.match(c) for c in cells):
+    if not all(READER_STATED_GAP.match(c) for c in cells):
         return None
     return {**_chart_head(section, table), "gap": _gap_reasons(cells)}
 
@@ -217,16 +221,16 @@ def _row_cell_ok(cell: str, column: int, numeric: tuple[int, ...], words: dict[i
     """Mirrors the launcher's cell check for a row table: a plain number or a stated gap in a
     numeric column, one of the fixed words in a word column, anything stated elsewhere."""
     if column in numeric:
-        return bool(PLAIN_AMOUNT.fullmatch(cell) or STATED_GAP.match(cell))
+        return bool(PLAIN_AMOUNT.fullmatch(cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "date":
-        return bool(valid_date(cell) or STATED_GAP.match(cell))
+        return bool(valid_date(cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "count":  # A whole number of peers, zero included.
-        return bool(re.fullmatch(r"\d+", cell) or STATED_GAP.match(cell))
+        return bool(re.fullmatch(r"\d+", cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "gap":
         return bool(cell)
     if column in words:
         return cell in words[column]
-    return bool(cell and not STATED_GAP.match(cell))
+    return bool(cell and not READER_STATED_GAP.match(cell))
 
 
 def _ranks_in_order(rows: list[dict[str, Any]], column: int) -> bool:
@@ -254,7 +258,7 @@ def _row_chart(table: dict[str, Any]) -> dict[str, Any] | None:
             return None
         if not _row_relations_ok(rows, roles["kind"]):
             return None
-        amount_units = {r["cells"][-2] for r in rows if not STATED_GAP.match(r["cells"][3])}
+        amount_units = {r["cells"][-2] for r in rows if not READER_STATED_GAP.match(r["cells"][3])}
         if roles["kind"] == "stack" and (
             len(amount_units) > 1 or not all(map(MONEY_UNIT.fullmatch, amount_units))
         ):
@@ -273,38 +277,22 @@ def _chart_head(section: dict[str, Any], table: dict[str, Any]) -> dict[str, Any
 
 def _period_cells_ok(section: dict[str, Any], table: dict[str, Any]) -> bool:
     """Owner period and step tables state one money unit (the issuer's own: `US$m`, or its code and
-    `m`), except cells explicitly stating a gap; any other fixed table is `US$m`."""
+    `m`), except cells explicitly stating a gap."""
     fixed = table["headers"][0] == "Step" or section["heading"] in (
         "Chart data: revenue and EBITDA",
         "Chart data: refinancing need",
     )
     heading = section["heading"]
-    if fixed and (heading in MONEY_HEADINGS or heading.startswith(ALLOCATION_HEADING)):
-        values = [
-            (r["cells"][-2], r["cells"][c])
-            for r in table["rows"]
-            for c in _value_columns(heading, table["headers"])
-        ]
-        stated = {unit for unit, c in values if not STATED_GAP.match(c)}
-        return (
-            len(stated) <= 1
-            and all(map(MONEY_UNIT.fullmatch, stated))
-            and all(STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
-        )
-    if not fixed:  # Any other Period table: plain amounts or gaps, in one unit across stated cells.
-        values = [
-            (r["cells"][-2], r["cells"][c])
-            for r in table["rows"]
-            for c in _value_columns(heading, table["headers"])
-        ]
-        return len({u for u, c in values if not STATED_GAP.match(c)}) <= 1 and all(
-            STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values
-        )
-    return all(
-        STATED_GAP.match(c) or (PLAIN_AMOUNT.fullmatch(c) and r["cells"][-2] == "US$m")
+    values = [
+        (r["cells"][-2], r["cells"][c])
         for r in table["rows"]
-        for c in (r["cells"][i] for i in _value_columns(heading, table["headers"]))
-    )
+        for c in _value_columns(heading, table["headers"])
+    ]
+    stated = {unit for unit, c in values if not READER_STATED_GAP.match(c)}
+    amounts_ok = all(READER_STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
+    if fixed:
+        return len(stated) <= 1 and all(map(MONEY_UNIT.fullmatch, stated)) and amounts_ok
+    return len(stated) <= 1 and amounts_ok
 
 
 def _period_rows(table: dict[str, Any]) -> dict[str, list[int]]:
@@ -468,11 +456,11 @@ def _event_row_ok(cells: list[str]) -> bool:
     when, precision, published = cells[:3]
     shape = EVENT_SHAPES.get(precision)
     dated = valid_date(when) if precision == "day" else bool(shape and shape.fullmatch(when))
-    stated = all(c and not STATED_GAP.match(c) for i, c in enumerate(cells) if i != 2)
+    stated = all(c and not READER_STATED_GAP.match(c) for i, c in enumerate(cells) if i != 2)
     kind = EVENT_STATUS.match(cells[4])
     # Published is a date, a legacy dash, or a stated gap (the document cited states no date).
     published_ok = (
-        published == "\u2014" or valid_date(published) or bool(STATED_GAP.match(published))
+        published == "\u2014" or valid_date(published) or bool(READER_STATED_GAP.match(published))
     )
     return bool(dated and stated and kind and published_ok)
 
@@ -485,7 +473,7 @@ def _event_lane(section: dict[str, Any]) -> dict[str, Any] | None:
         return None
     rows = [row["cells"] for row in tables[0]["rows"]]
     lane = {"lane": section["heading"].removeprefix(EVENT_PREFIX), "table": tables[0]["line"]}
-    if all(STATED_GAP.match(c) for cells in rows for c in cells):
+    if all(READER_STATED_GAP.match(c) for cells in rows for c in cells):
         return {**lane, "gap": _gap_reasons([c for cells in rows for c in cells])}
     return {**lane, "gap": None} if all(_event_row_ok(cells) for cells in rows) else None
 
@@ -521,9 +509,9 @@ def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
         return None
     rows = [row["cells"] for row in tables[0]["rows"]]
     drawn = {"name": name, "table": tables[0]["line"]}
-    if rows and all(STATED_GAP.match(c) for cells in rows for c in cells):
+    if rows and all(READER_STATED_GAP.match(c) for cells in rows for c in cells):
         return {**drawn, "gap": _gap_reasons([c for cells in rows for c in cells])}
-    stated = all(c and not STATED_GAP.match(c) for cells in rows for c in cells)
+    stated = all(c and not READER_STATED_GAP.match(c) for cells in rows for c in cells)
     stated = stated and all(cells[4] not in ("\u2014", "-", "\u2013") for cells in rows)
     legal = stated and all(cells[2] in MAP_EDGES[name] for cells in rows)
     return {**drawn, "gap": None} if rows and legal else None
@@ -615,7 +603,7 @@ def placements(sections: list[dict[str, Any]]) -> list[str]:
             result.append("consumed")
         elif _is_evidence(sections, index):
             result.append("audit")
-        elif any(block["type"] == "table" for block in section["blocks"]):
+        elif any(block["type"] in ("table", "tableError") for block in section["blocks"]):
             result.append("reference")
         else:
             result.append("view")
