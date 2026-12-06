@@ -181,25 +181,23 @@ class SignalProjectionReader:
         if not enabled:
             return ProjectionReadResult("disabled", None, 0.0, "disabled")
         t0, load = monotonic(), reader_fn or _load_projection
-
-        def run() -> SignalProjection | None:
-            try:
-                return load(path)
-            finally:
-                self._slots.release()
-
+        expires = t0 + (deadline_s - 0.050)
         with self._lock:
             if self._closed:
-                return _result("disconnected", self._last_good, t0)
-            cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
-            if cap <= 0 or not self._slots.acquire(blocking=False):
+                return _result("disconnected", None, t0)
+            if monotonic() >= expires or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
-            future = self._executor.submit(run)
+            try:
+                future = self._executor.submit(load, path)
+            except RuntimeError:
+                self._slots.release()
+                raise
+            future.add_done_callback(lambda _: self._slots.release())
         state: _State = "disconnected"
         proj = None
+        cap = max(0.0, min(INTERNAL_WAIT_CAP_SECONDS, expires - monotonic()))
         if not wait([future], timeout=cap).done:
-            if future.cancel():
-                self._slots.release()
+            future.cancel()
             state = "locked"
         else:
             try:
@@ -207,6 +205,8 @@ class SignalProjectionReader:
             except _READ_ERRORS as err:
                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
         with self._lock:
+            if self._closed:
+                return _result("disconnected", None, t0)
             if proj is not None:
                 if self._last_good is not None and proj.generation < self._last_good.generation:
                     proj = self._last_good
@@ -217,7 +217,8 @@ class SignalProjectionReader:
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            self._executor.shutdown(wait=False, cancel_futures=True)
+            self._last_good = None
+        self._executor.shutdown(wait=False, cancel_futures=True)
 
 
 def _result(state: _State, projection: SignalProjection | None, t0: float) -> ProjectionReadResult:

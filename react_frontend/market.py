@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
+from time import monotonic
 from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import SplitResult
@@ -1576,10 +1577,12 @@ class Desk:
         self, *, deadline_s: float | None = None
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
+        expires = monotonic() + (deadline_s or 0.0)
+        if deadline_s is None:
+            _refuse_links(self._store)
+        exists = deadline_s is None and self._store.exists()
         with self._pin_lock:
-            if self._pinned_loaded and (deadline_s is not None or self._store.exists()):
-                if deadline_s is None:
-                    _refuse_links(self._store)
+            if self._pinned_loaded and (deadline_s is not None or exists):
                 return self._pinned_snapshot
             epoch = self._pin_epoch
             if deadline_s is None:
@@ -1594,7 +1597,7 @@ class Desk:
                 worker.start()
                 self._pin_inflight, self._pin_thread = done, worker
         if done is not None:
-            done.wait(deadline_s)
+            done.wait(max(0.0, expires - monotonic()))
             with self._pin_lock:
                 return self._pinned_snapshot
         return self._refresh_pins(epoch, timeout=5.0)

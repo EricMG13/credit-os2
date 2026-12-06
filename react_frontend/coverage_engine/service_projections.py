@@ -254,7 +254,7 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
 def _currency(row: Row, field: str, record: Any, unit: str) -> str:
     if field in qe._RV_SIZE_FIELDS:
         return unit.upper()
-    rv = _mapping(row.get("rv"))
+    rv = _mapping(row.get("rv")) if field.startswith("rv.") else {}
     rec_ccy = _mapping(record).get("Currency") or _mapping(record).get("currency")
     raw = rec_ccy or rv.get("Currency") or rv.get("currency") or row.get("currency")
     return raw.strip().upper() if isinstance(raw, str) else ""
