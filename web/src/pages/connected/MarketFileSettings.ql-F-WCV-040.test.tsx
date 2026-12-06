@@ -4,10 +4,10 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
 import { Coverage } from "./Coverage";
-import { build, fact, NET } from "./coverage/replyFixture";
 import { markdownHandoff } from "./report/leads/lead.fixture";
 import { ReportReader } from "./ReportLibrary";
 import { section, table } from "./report/overview/rows.fixture";
+import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { ForecastStatement } from "./visuals/ForecastStatement";
 
 const SHA1 = "1".repeat(64);
@@ -182,17 +182,35 @@ describe("ql F-WCV-040", () => {
     }
     // Coverage, from its own reply's bands.
     cleanup();
-    const coverage = build(["a"], [fact("a", NET, "3.50", "x")]);
-    if (!coverage.market) throw new Error("no market");
-    coverage.market.bands = { leverage: [3, 4] };
-    serve("/connected/coverage", coverage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((address: string) => {
+        if (address === "/connected/coverage/meta")
+          return Promise.resolve(envelope({ ...workbenchMeta, totalCount: 1 }));
+        if (address === "/connected/coverage/query")
+          return Promise.resolve(
+            envelope({
+              rows: [
+                {
+                  key: "acme",
+                  name: "Acme",
+                  runFolder: "acme",
+                  cp1: { ratio: { net_debt_to_ebitda: { value: "3.50", unit: "x" } } },
+                },
+              ],
+              totalCount: 1,
+              excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+            }),
+          );
+        if (address === "/connected/snapshot?run=acme")
+          return Promise.resolve(Response.json(snapshot()));
+        return Promise.resolve(new Response(null, { status: 404 }));
+      }),
+    );
     window.history.replaceState(null, "", "/coverage");
     render(<Coverage />);
     await waitFor(() => {
-      expect(document.querySelector("[data-band]")).toHaveAttribute(
-        "data-band",
-        "3.0x–4.0x warm band",
-      );
+      expect(document.querySelector('[data-band="3.0x–4.0x warm band"]')).toBeVisible();
     });
   });
 

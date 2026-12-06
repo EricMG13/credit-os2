@@ -140,6 +140,7 @@ export type QueryRow = {
   completeness?: { report?: boolean };
   name?: string | null;
   runAsOf?: string | null;
+  runFolder?: S;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios>; series?: Series };
   size_currency?: S;
   sizeCurrency?: S;
@@ -269,7 +270,7 @@ export type QueryPayload = {
 };
 export type CoverageApiError = { error: string; message: string; currentRevision?: string | null };
 
-type IssuerText = "runFolder" | "runSector" | "composite" | "traceId";
+type IssuerText = "runSector" | "composite" | "traceId";
 type RvText = "Loan Type" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
 export type IssuerDetail = Omit<QueryRow, "tranches"> &
   Partial<Record<IssuerText, string | null>> & {

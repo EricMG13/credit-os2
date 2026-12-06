@@ -7,62 +7,30 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
-import { checkCoverageDashboard } from "./connected-proof.mjs";
+import { checkCoverageWorkbench } from "./connected-proof.mjs";
 
-const NET = "cp-1/coverage-data/net-leverage";
-const GROUP = "FY/2024-Q3";
-
-// A hand-written reply of the shape the service sends: two issuers in one period group.
-const reply = {
-  columns: [],
-  issuers: ["a", "b"].map((key) => ({
-    key,
-    name: `Issuer ${key.toUpperCase()}`,
-    sector: "Aerospace",
-    runs: [
-      {
-        key: `${key}-run`,
-        folder: `${key}-folder`,
-        asOf: "2024-09-30",
-        pathway: "p",
-        pathwayTitle: "Full credit assessment",
-        cells: {},
-        other: [],
-      },
-    ],
-  })),
-  fields: [
-    {
-      id: NET,
-      module: "CP-1",
-      group: "Coverage data",
-      label: "net leverage",
-      kind: "number",
-      series: "period",
-    },
-  ],
-  facts: [],
-  periodGroups: {
-    groups: [
-      {
-        id: GROUP,
-        kind: "FY",
-        year: 2024,
-        quarter: 3,
-        label: "FY · Q3-24 (2 issuers)",
-        issuerCount: 2,
-        members: ["a", "b"].map((key) => ({
-          issuer: key,
-          name: `Issuer ${key.toUpperCase()}`,
-          period: "FY2024",
-          end: "2024-09-30",
-        })),
-      },
-    ],
-    leftOut: [],
-    opens: GROUP,
+const rows = [
+  { key: "a", name: "Issuer A", runState: "Delivered" },
+  { key: "b", name: "Issuer B", runState: "Delivered" },
+];
+const replies = {
+  "/connected/coverage/meta": {
+    totalCount: 2,
+    rvLoaded: false,
+    taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
+    runSectors: [],
+    runStates: ["Delivered"],
+    portfolios: [],
+    recReferences: [],
+    watchlists: [],
+    periods: [],
   },
-  peers: {},
+  "/connected/coverage/query": {
+    rows,
+    totalCount: 2,
+    excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+  },
+  "/connected/coverage/issuer/a": rows[0],
 };
 
 // Playwright's locator calls the proof uses, over the rendered DOM. A locator re-reads its nodes
@@ -84,7 +52,6 @@ function locator(nodes, window) {
     first: () => locator(() => nodes().slice(0, 1), window),
     count: async () => nodes().length,
     allTextContents: async () => nodes().map((node) => node.textContent),
-    getAttribute: async (name) => one().getAttribute(name),
     click: async () => {
       const node = one();
       await act(async () => {
@@ -97,7 +64,7 @@ function locator(nodes, window) {
 }
 
 test(
-  "the Coverage proof drives the current page: the grid rows, a row, its panel",
+  "the Coverage proof opens an issuer inspector from the Workbench Monitor summary",
   { timeout: 20000 },
   async (t) => {
     const web = path.resolve(import.meta.dirname, "..");
@@ -106,7 +73,7 @@ test(
       configFile: false,
       resolve: { alias: { "@": path.join(web, "src") } },
       esbuild: { jsx: "automatic" },
-      server: { middlewareMode: true, hmr: false, watch: null },
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     });
     t.after(() => vite.close());
 
@@ -115,6 +82,7 @@ test(
     virtualConsole.on("jsdomError", (error) => pageErrors.push(error));
     const { window } = new JSDOM("<main></main>", {
       url: "http://localhost/coverage",
+      pretendToBeVisual: true,
       virtualConsole,
     });
     let root;
@@ -129,17 +97,33 @@ test(
       Node: window.Node,
       NodeFilter: window.NodeFilter,
       MutationObserver: window.MutationObserver,
+      AbortController: window.AbortController,
+      requestAnimationFrame: window.requestAnimationFrame.bind(window),
+      cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
       CSS: { escape: (name) => name },
       IS_REACT_ACT_ENVIRONMENT: true,
     };
+    const originalAbortController = globalThis.AbortController;
     Object.assign(globalThis, globals);
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (address) =>
-      Promise.resolve(
-        String(address).includes("/connected/screens")
-          ? new Response("{}", { status: 404 })
-          : new Response(JSON.stringify(reply), { status: 200 }),
+    const coverageRequests = [];
+    globalThis.fetch = async (address, init) => {
+      const url = new URL(String(address), window.location.href);
+      if (!url.pathname.startsWith("/connected/coverage"))
+        return new Response(null, { status: 404 });
+      coverageRequests.push([url.pathname, init?.method ?? "GET"]);
+      assert.ok(
+        Object.hasOwn(replies, url.pathname),
+        `Unexpected Coverage request ${url.pathname}`,
       );
+      return Response.json({
+        schemaVersion: 2,
+        snapshotRevision: "proof",
+        generatedAt: "2024-09-30",
+        warnings: [],
+        data: replies[url.pathname],
+      });
+    };
     t.after(async () => {
       try {
         if (root) await act(async () => root.unmount());
@@ -147,6 +131,7 @@ test(
         globalThis.fetch = realFetch;
         window.close();
         for (const key of Object.keys(globals)) Reflect.deleteProperty(globalThis, key);
+        globalThis.AbortController = originalAbortController;
       }
     });
     window.innerWidth = 1440;
@@ -154,19 +139,15 @@ test(
     const main = window.document.querySelector("main");
     root = createRoot(main);
     await act(async () => root.render(createElement(Coverage)));
-    const page = locator(() => [main], window);
-    // G-24 (§3.1): the grid is the DataTable inside the region "Coverage grid".
-    await waitFor(
-      () => assert.ok(main.querySelector('[role="region"][aria-label="Coverage grid"] tbody tr')),
-      { container: window.document },
-    );
-
-    const outcome = await checkCoverageDashboard(page);
-    // G-24: there is no "View" group; the outcome is the rows and the opened panel (plan §5.5).
-    assert.equal(outcome.views, undefined);
-    assert.equal(main.querySelector('[role="group"][aria-label="View"]'), null);
-    assert.equal(outcome.rows, 2);
-    assert.equal(outcome.panel, "Issuer A");
+    const page = locator(() => [window.document.body], window);
+    const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
+    const outcome = await checkCoverageWorkbench(page, workbench);
+    assert.deepEqual(outcome, { rows: 2, issuer: "Issuer A" });
+    assert.deepEqual(coverageRequests, [
+      ["/connected/coverage/meta", "GET"],
+      ["/connected/coverage/query", "POST"],
+      ["/connected/coverage/issuer/a", "GET"],
+    ]);
     assert.deepEqual(pageErrors, []);
   },
 );
@@ -182,6 +163,9 @@ test("the Coverage proof names no retired view or heading", async () => {
     "What each module delivered",
     "issuers shown",
     "monitor_tab",
+    "workbench=1",
+    "Quartiles and peers",
+    "Coverage grid",
   ])
     assert.equal(body.includes(retired), false, `the Coverage proof still names ${retired}`);
 });

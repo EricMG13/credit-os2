@@ -1,4 +1,4 @@
-import { temperatureBandLabels, temperatureMark } from "@/utils/creditColour";
+import { temperatureBandLabels, temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
@@ -225,15 +225,15 @@ const TEMP: Record<string, Parameters<typeof temperatureMark>[0]> = {
   "cp1.ratio.int_cov": "interestCover",
   "covenant.headroom_pct": "covenantHeadroom",
 };
-export function screenerColumnHelp({ id, unit }: ScreenerColumn) {
+export function screenerColumnHelp({ id, unit }: ScreenerColumn, bands?: CreditBands) {
   if (id === "rating.rank") return "Composite of the agency ratings, computed.";
   if (id === "rv.Size") return "Size in the instrument’s currency and reported scale.";
   const metric = TEMP[id];
-  const bands = metric && temperatureBandLabels(metric);
+  const labels = metric && temperatureBandLabels(metric, bands);
   return (
     [
       unit && `Default unit: ${unit}.`,
-      bands && `A dot marks ${bands.warm} (amber) or ${bands.hot} (red).`,
+      labels && `A dot marks ${labels.warm} (amber) or ${labels.hot} (red).`,
       id === "cp1.ratio.net_lev" &&
         "△ above · ▽ below · ○ at the cohort median (computed; three or more issuers).",
     ]
@@ -251,7 +251,12 @@ function shadeOf(id: string, status: QueryRow["status"], text: string, level?: "
     return "bg-pastel-green-fill text-pastel-green-ink";
   return prop && text === "MW" ? "bg-pastel-blue-fill text-pastel-blue-ink" : "";
 }
-export function screenerCell(row: QueryRow, col: ScreenerColumn, pk: string | null) {
+export function screenerCell(
+  row: QueryRow,
+  col: ScreenerColumn,
+  pk: string | null,
+  bands?: CreditBands,
+) {
   const raw = readScreenerField(row, col.field, pk);
   if (raw == null || raw === "") return { text: "–", computed: false, mark: null, shade: "" };
   const sRaw = String(raw).trim();
@@ -262,7 +267,7 @@ export function screenerCell(row: QueryRow, col: ScreenerColumn, pk: string | nu
   const text = serviceText(col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–");
   const tk = TEMP[col.id];
   const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "%" : "x");
-  const mark = okT ? temperatureMark(tk, num) : null;
+  const mark = okT ? temperatureMark(tk, num, bands) : null;
   return {
     text,
     computed: text !== "–" && cell?.origin === "computed",

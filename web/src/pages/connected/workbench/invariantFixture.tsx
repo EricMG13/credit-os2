@@ -3,7 +3,7 @@ import { afterEach, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import type { MetaPayload, QueryPayload, QueryRow, QuerySpec } from "./workbenchTypes";
 
-const meta: MetaPayload = {
+export const workbenchMeta: MetaPayload = {
   totalCount: 0,
   rvLoaded: true,
   taxonomy: { l1: [], l2: [], l3: [], subGroup: [], deskGroup: [] },
@@ -37,9 +37,9 @@ export function mountWorkbench(
     const path = url.split("?")[0] ?? "";
     if (path === "/connected/coverage/meta")
       return envelope({
-        ...meta,
+        ...workbenchMeta,
         totalCount: rows.length,
-        runStates: options.preview ? ["Test preview"] : meta.runStates,
+        runStates: options.preview ? ["Test preview"] : workbenchMeta.runStates,
       });
     if (path === "/connected/coverage/query" && typeof init?.body === "string") {
       queries.push(JSON.parse(init.body) as QuerySpec);
