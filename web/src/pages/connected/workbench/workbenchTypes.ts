@@ -87,6 +87,9 @@ export type QueryRow = {
   runAsOf?: string | null;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
   ratios?: Record<string, Ratios>;
+  runState?: string;
+  composite?: string | null;
+  rv?: Partial<Record<"mid_3y_dm" | "Δ1M", string | number | null>>;
   status?: "proposed" | "blank" | "na";
   finalRecommendation?: string | null;
 };
@@ -97,7 +100,36 @@ type CohortStats = Record<Quartile, string> & {
   cohort_key: CohortKey;
   excluded: Excluded;
 };
+type ComplianceState = "compliant" | "watch" | "breached" | "unknown";
+type PortfolioSummary = {
+  matchedPositions: number;
+  weightLabel: string | null;
+  complianceCounts: Record<ComplianceState, number>;
+  limits: (Record<"parameter" | "limit" | "currentExposure" | "headroom", string> & {
+    state: ComplianceState;
+  })[];
+  uncoveredHoldings: {
+    row: number;
+    borrower: string | null;
+    identifiers: string[];
+    weight: string | null;
+  }[];
+};
+type MonitorSummary = {
+  medianRank: number | null;
+} & Record<"rated" | "cappedCount", number> &
+  Record<"outlooks" | "runStates" | "recommendations", Record<string, number>> &
+  Record<"rvLoaded" | "hasCovenants" | "hasDownside", boolean> &
+  Record<"medianDm" | "medianChange", string | null>;
+type SignalStory = Partial<Record<"headline" | "title" | "date", string | null>> & {
+  id?: number | string;
+};
+type SignalGroup = { name?: string | null; count7d: number; stories: SignalStory[] };
 export type QueryPayload = {
+  portfolioSummary: PortfolioSummary | null;
+  signalState: MetaPayload["signalState"];
+  signalStories?: Record<string, SignalGroup>;
+  monitor?: MonitorSummary;
   rows: QueryRow[];
   totalCount: number;
   excludedCounts: Record<"unverified" | "preview" | "missing", number>;
