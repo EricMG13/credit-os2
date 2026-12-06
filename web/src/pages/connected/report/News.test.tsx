@@ -507,6 +507,62 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
     expect(within(main).getByText("The issuer supplied no January dates.")).toBeVisible();
   });
 
+  it("withholds catalyst rows sharing an Evidence line and traces the gap to the table", async () => {
+    const main = await openReport(
+      "#news",
+      buildSnapshot({
+        newsSections: [
+          sec("Events: Issuer news catalysts", 3, 44, [
+            {
+              type: "table",
+              line: 45,
+              headers: EVENT_HEADERS,
+              rows: [
+                {
+                  line: 47,
+                  cells: ["2026-12-01", "day", "2026-10-14", "Covenant test", "Scheduled", "", ""],
+                },
+                {
+                  line: 47,
+                  cells: [
+                    "2026-12-02",
+                    "day",
+                    "2026-10-14",
+                    "Facility expiry",
+                    "Scheduled",
+                    "",
+                    "",
+                  ],
+                },
+              ],
+            },
+          ]),
+        ],
+      }),
+    );
+    expect(
+      within(main).getByText("The event table does not identify each event row."),
+    ).toBeVisible();
+    expect(within(main).queryByText("Covenant test")).toBeNull();
+    expect(within(main).queryByText("Facility expiry")).toBeNull();
+    fireEvent.click(within(main).getByRole("button", { name: "Show sources for catalyst gap" }));
+    const trace = await screen.findByRole("dialog");
+    expect(within(trace).getByRole("link", { name: "Open in Evidence" })).toHaveAttribute(
+      "href",
+      `/report/nb-2026#evidence/nb%2Fcpnews~${SHA_NEWS}-45`,
+    );
+  });
+
+  it("draws News when a partial snapshot has no Evidence", async () => {
+    const snapshot = buildSnapshot({ asOf: null });
+    const run = snapshot.workspace.runs.nbKey;
+    if (!run) throw new Error("Missing Northbridge run");
+    Reflect.deleteProperty(run, "evidence");
+    const main = await openReport("#news", snapshot);
+    expect(within(main).getByText("Quarterly leverage covenant compliance test")).toBeVisible();
+    expect(within(main).queryByText(/Frozen as of/)).toBeNull();
+  });
+
   it("keeps blank analytical cells distinct from recorded labels and zero", async () => {
     const main = await openReport(
       "#news",

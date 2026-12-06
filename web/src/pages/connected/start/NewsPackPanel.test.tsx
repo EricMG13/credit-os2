@@ -201,6 +201,10 @@ describe("NewsPackPanel", () => {
     "https://www.creditsights.com/articles/1?docid=42&utm_source=email",
     "https://www.creditsights.com/articles/1?articleid=a%2Fb",
     "https://www.creditsights.com/articles/1?id=",
+    "https://www.creditsights.com/articles/\u00001",
+    "https://www.creditsights.com/articles/1?",
+    "https://www.creditsights.com/articles/1?docid=123&&id=456",
+    "https://www.CreditSights.com/articles/1?docid=123",
   ])("rejects an unapproved vendor link (%s)", async (url) => {
     vi.stubGlobal(
       "fetch",
@@ -212,6 +216,21 @@ describe("NewsPackPanel", () => {
     const list = await screen.findByRole("list", { name: "Matched news archive items" });
     expect(within(list).queryByRole("link")).toBeNull();
     expect(within(list).queryByText("Vendor login")).toBeNull();
+  });
+
+  it("keeps the approved docid link as supplied", async () => {
+    const url = "https://www.creditsights.com/articles/1?docid=123";
+    const item = makeItem({ display_only_url: url });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(makeState({ items: [item] })))),
+    );
+    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    const list = await screen.findByRole("list", { name: "Matched news archive items" });
+    expect(within(list).getByRole("link", { name: /under vendor login/ })).toHaveAttribute(
+      "href",
+      url,
+    );
   });
 
   it("withholds a vendor excerpt when sharing permission is false", async () => {

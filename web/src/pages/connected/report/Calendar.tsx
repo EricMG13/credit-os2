@@ -13,13 +13,17 @@ import { Missing } from "@/components/gap/Missing";
 import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
+import { withoutProseInstrumentCodes } from "../drawnNames";
 import {
   type Block,
   containsReference,
   evidencePath,
+  identifiesEachRow,
   type OutputEntry,
   readerText,
   type Table,
+  UNIDENTIFIED_EVENT_ROWS,
+  withoutEmailHeaders,
 } from "../publishedReport";
 import { EventAxis } from "../visuals/EventAxis";
 import {
@@ -53,7 +57,6 @@ type CalendarGap = EventLocation & {
 };
 
 const UNPLACED_REASON = "The recorded event name, status, date or precision could not be plotted.";
-const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
 const UNREADABLE_REASON = "An event row could not be read.";
 const UNREADABLE_ROW = "This row could not be read";
 
@@ -88,7 +91,9 @@ function hasBalancedDelimiters(text: string) {
 
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
 function eventDisplay(cells: string[]) {
-  return cells.map((text, index) => {
+  return cells.map((value, index) => {
+    const text = withoutEmailHeaders(value);
+    if (text !== value && !text.trim()) return "See Evidence";
     const relevant =
       index === 6
         ? ((
@@ -99,7 +104,9 @@ function eventDisplay(cells: string[]) {
             } as Record<string, string>
           )[text] ?? text)
         : text;
-    if (!containsReference(relevant)) return readerText(relevant);
+    if (!containsReference(relevant)) {
+      return readerText(index === 3 ? withoutProseInstrumentCodes(relevant) : relevant);
+    }
     if (index === 4) {
       const lane = /^(Historical|Scheduled|Scenario|User reminder)(?: — |$)/.exec(text)?.[1];
       return lane ? `${lane} — See Evidence` : "See Evidence";
@@ -113,7 +120,7 @@ function eventDisplay(cells: string[]) {
         .trim()
         .replace(/(?<![\s,;:(\[])[\s,;:(\[]+$/, "");
       return name && hasBalancedDelimiters(name) && !containsReference(name)
-        ? readerText(name)
+        ? readerText(withoutProseInstrumentCodes(name))
         : "See Evidence";
     }
     return "See Evidence";
@@ -128,21 +135,12 @@ function readableCells(cells: unknown): cells is string[] {
   );
 }
 
-/** Whether every row has its own Evidence line, after the table's and shared with no other row. */
-function identifiesEachRow(block: Table) {
-  const lines = block.rows.map(({ line }) => line);
-  return (
-    lines.every((line) => Number.isSafeInteger(line) && line > block.line) &&
-    new Set(lines).size === lines.length
-  );
-}
-
 /** As at 1778835: a table whose rows are not each identified is withheld as a whole. */
 function unidentifiedReason(block: Table, placed: number) {
   if (!block.rows.every(({ cells }) => readableCells(cells))) {
     return "The event table could not be read.";
   }
-  return placed === block.rows.length ? UNIDENTIFIED_REASON : UNPLACED_REASON;
+  return placed === block.rows.length ? UNIDENTIFIED_EVENT_ROWS : UNPLACED_REASON;
 }
 
 function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: string) {

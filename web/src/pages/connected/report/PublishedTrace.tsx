@@ -21,6 +21,7 @@ import { citationsAt, lineTraceNotes } from "./traceCitations";
 import type { TreeNode } from "@/pages/library/slice";
 import {
   evidenceHref,
+  publishedNewsPack,
   publishedRunForFolder,
   readerText,
   resolveEvidenceLocation,
@@ -190,7 +191,7 @@ export function PublishedTraceProvider({
   const resolvedNewsPack = useMemo(() => {
     if (newsPack !== undefined) return newsPack;
     const runs = (snapshot as { workspace?: Snapshot["workspace"] }).workspace?.runs;
-    return runs ? (publishedRunForFolder(runs, folder)?.[1].evidence.newsPack ?? null) : null;
+    return publishedNewsPack(runs && publishedRunForFolder(runs, folder)?.[1]);
   }, [newsPack, snapshot, folder]);
   const [selection, setSelection] = useState<{
     route: string;

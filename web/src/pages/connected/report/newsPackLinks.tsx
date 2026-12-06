@@ -1,16 +1,10 @@
 import { Fragment, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
-import {
-  APPROVED_PORTAL_HOSTS,
-  type NewsPackEvidence,
-  type NewsPackLink,
-} from "../publishedReport";
+import { safeVendorHttpsUrl, type NewsPackEvidence, type NewsPackLink } from "../publishedReport";
 
 // Consume the whole citation up to whitespace or a Markdown wrapper before trimming punctuation.
 const NEWS_PACK_TOKEN = /((?<![A-Za-z0-9_.:-])news_pack:[^\s[\]()\x60"'*]+)/g;
 const CITATION_ID = /^news_pack:[A-Za-z0-9._:-]+$/;
-const PORTAL_URL = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:\/[^?#]*)?(?:\?([^#]*))?$/;
-const ARTICLE_PARAM = /^(?:docid|id|articleid)=[A-Za-z0-9_-]+$/i;
 
 function citationId(raw: string): string | null {
   let end = raw.length;
@@ -32,26 +26,6 @@ export type ResolvedNewsPackLink = {
   tooltip: string;
   link: NewsPackLink;
 };
-
-/**
- * Admits only HTTPS links to approved portals on the standard port, without userinfo or whitespace.
- */
-function safeVendorHttpsUrl(url: string | null | undefined): string | null {
-  if (
-    typeof url !== "string" ||
-    Array.from(url).length > 2048 ||
-    /[;#\u0000-\u001f\u007f\p{White_Space}]/u.test(url)
-  )
-    return null;
-
-  const match = PORTAL_URL.exec(url);
-  if (!match?.[1] || !APPROVED_PORTAL_HOSTS.has(match[1])) return null;
-  const query = match[2];
-  if (query !== undefined && !query.split("&").every((pair) => ARTICLE_PARAM.test(pair))) {
-    return null;
-  }
-  return url;
-}
 
 function resolveNewsPackLink(
   token: string,

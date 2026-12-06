@@ -9,6 +9,7 @@ import {
   evidencePath,
   evidenceToken,
   FORECAST_INPUTS,
+  publishedNewsPack,
   readerText,
   resolveEvidenceLocation,
   sectionContainsLine,
@@ -435,7 +436,7 @@ function EvidenceHandoff({
         entry={entry}
         line={line}
         pathway={run.pathway}
-        newsPack={entry.output.module === "CP-NEWS" ? run.evidence.newsPack : null}
+        newsPack={entry.output.module === "CP-NEWS" ? publishedNewsPack(run) : null}
       />
     </Tile>
   );
@@ -744,6 +745,7 @@ function FindFigure({
 export function ReportEvidence(props: EvidenceProps) {
   const { snapshot, run, entries, target, comparison } = props;
   const { evidence } = run;
+  const newsPack = publishedNewsPack(run);
   const checks = evidence.scriptChecks ?? [];
   const route = evidenceRoute(entries, target);
   const { module, tab, location, recordTarget, sourceDetails, sourceRow, traceIndex } = route;
@@ -774,9 +776,7 @@ export function ReportEvidence(props: EvidenceProps) {
         selectedModule={entry?.output.module ?? module}
         pathway={run.pathway}
       />
-      <TraceNewsPack.Provider
-        value={entry?.output.module === "CP-NEWS" ? (evidence.newsPack ?? null) : null}
-      >
+      <TraceNewsPack.Provider value={entry?.output.module === "CP-NEWS" ? newsPack : null}>
         <Bento>
           {tab === "trust" && !sourceDetails && (
             <EvidenceTrust
@@ -798,7 +798,7 @@ export function ReportEvidence(props: EvidenceProps) {
               folder={run.folder}
               pathway={run.pathway}
               rowTarget={sourceRow}
-              newsPack={evidence.newsPack ?? null}
+              newsPack={newsPack}
             />
           )}
           {tab === "find" && (

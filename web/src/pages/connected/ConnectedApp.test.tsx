@@ -217,10 +217,15 @@ describe("connected run start", () => {
       "/api/submissions",
       "/api/submissions/sub-1/files?name=Credit%20%26%20facts.html",
       "/api/submissions/sub-1/reading",
+      "/api/submissions/sub-1/news-pack/preview",
       "/api/submissions/sub-1/reading",
       "/api/submissions/sub-1/summary",
     ]);
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "POST", body: file });
+    const previewRequest = fetchMock.mock.calls.find(([path]) =>
+      path.endsWith("/news-pack/preview"),
+    );
+    expect(previewRequest?.[1]).toMatchObject({ method: "POST" });
     const summaryRequest = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
     expect(summaryRequest?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "30" });
     const rawAnswers = summaryRequest?.[1]?.body;

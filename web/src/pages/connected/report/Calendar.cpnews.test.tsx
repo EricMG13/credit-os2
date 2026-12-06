@@ -389,6 +389,25 @@ it("strips explicit-port portal hosts and 2-level balanced parens from calendar 
   ]);
 });
 
+it.each([
+  ["Facility repriced: Tranche B / BL1234567.", "Facility repriced: Tranche B."],
+  ["Subject: Quarterly refinancing update", "See Evidence"],
+  ["From: Desk contact", "See Evidence"],
+  ["To: Credit analysts", "See Evidence"],
+  ["Message-ID: <desk-update>", "See Evidence"],
+  ["Received: via internal relay", "See Evidence"],
+])("draws the public catalyst name for %s", (event, expected) => {
+  const entry = cpNewsEntry([
+    {
+      line: 47,
+      cells: ["2026-12-18", "day", "2026-11-24", event, "Scheduled", "news_pack:np-002", "Wall"],
+    },
+  ]);
+  render(<Calendar calendar={buildCalendar([entry], "nb-run")} asOf="2026-12-01" />);
+  const table = within(screen.getByRole("table", { name: "Published events" }));
+  expect(table.getByRole("rowheader", { name: expected })).toBeVisible();
+});
+
 it("handles adversarial ReDoS payloads in linear time", () => {
   const calendarPayloads: [string, string][] = [
     [`Event https://www.creditsights.com/(${"a".repeat(200)}!`, "See Evidence"],

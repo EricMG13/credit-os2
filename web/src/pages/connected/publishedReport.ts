@@ -11,6 +11,24 @@ export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
 
 export type Row = { line: number; cells: string[] };
 export type Table = { type: "table"; line: number; headers: string[]; rows: Row[] };
+
+export const UNIDENTIFIED_EVENT_ROWS = "The event table does not identify each event row.";
+
+/** Whether every row has its own Evidence line, after the table's. */
+export function identifiesEachRow(table: Table) {
+  const lines = table.rows.map(({ line }) => line);
+  return (
+    lines.every((line) => Number.isSafeInteger(line) && line > table.line) &&
+    new Set(lines).size === lines.length
+  );
+}
+
+const EMAIL_HEADER = /^[ \t]*(?:From|Sent|Subject|To|Message-ID|Received):[^\r\n]*(?:\r?\n|$)/gim;
+
+export function withoutEmailHeaders(text: string) {
+  return text.replace(EMAIL_HEADER, "");
+}
+
 type Paragraph = { type: "text"; line: number; end: number; text: string };
 export type Block = Table | Paragraph | { type: "equity"; line: number; text?: string };
 export type Section = {
@@ -271,6 +289,27 @@ export const APPROVED_PORTAL_HOSTS: ReadonlySet<string> = new Set([
   "marquee.gs.com",
 ]);
 
+const PORTAL_URL = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:\/[^?#]*)?(?:\?([^#]*))?$/;
+const ARTICLE_PARAM = /^(?:docid|id|articleid)=[A-Za-z0-9_-]+$/i;
+
+/** Admits only HTTPS links to approved portals on the standard port, without userinfo or whitespace. */
+export function safeVendorHttpsUrl(url: string | null | undefined): string | null {
+  if (
+    typeof url !== "string" ||
+    Array.from(url).length > 2048 ||
+    /[;#\u0000-\u001f\u007f\p{White_Space}]/u.test(url)
+  )
+    return null;
+
+  const match = PORTAL_URL.exec(url);
+  if (!match?.[1] || !APPROVED_PORTAL_HOSTS.has(match[1])) return null;
+  const query = match[2];
+  if (query !== undefined && !query.split("&").every((pair) => ARTICLE_PARAM.test(pair))) {
+    return null;
+  }
+  return url;
+}
+
 export type NewsPackLink = {
   citationId: string;
   displayOnlyUrl: string;
@@ -289,6 +328,11 @@ export type NewsPackEvidence = {
   lookbackPreset: string | null;
   links: Record<string, NewsPackLink>;
 };
+
+/** A report snapshot can lack the Evidence section while still carrying module handoffs. */
+export function publishedNewsPack(run?: { evidence?: { newsPack?: NewsPackEvidence | null } }) {
+  return run?.evidence?.newsPack ?? null;
+}
 
 export type PublishedRun = {
   history?: {

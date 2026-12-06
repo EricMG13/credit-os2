@@ -3,9 +3,13 @@ import { drawnEntry, withoutProseInstrumentCodes } from "../drawnNames";
 import {
   APPROVED_PORTAL_HOSTS,
   containsReference,
+  identifiesEachRow,
   passages,
+  publishedNewsPack,
   readParagraph,
   readerText,
+  UNIDENTIFIED_EVENT_ROWS,
+  withoutEmailHeaders,
   withoutReferences,
   type Block,
   type OutputEntry,
@@ -34,7 +38,6 @@ const PORTAL_HOST = new RegExp(
   String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:${Array.from(APPROVED_PORTAL_HOSTS, (host) => host.replaceAll(".", "\\.")).join("|")})(?![\w-]|\.[\w.-])(?::\d+)?(?:/[^\s)>,;\]]*)?`,
   "gi",
 );
-const EMAIL_HEADER = /^[ \t]*(?:From|Sent|Subject|To):[^\r\n]*(?:\r?\n|$)/gim;
 const WINDOW_PATTERN = /\b(Trailing \d+[MY]|Since prior run(?: ?\([^()]+\))?)(?=$|[\s.,;])/i;
 
 export type NewsTimelineEvent = {
@@ -109,8 +112,7 @@ function cleanNewsText(raw: string, pathway?: string | null, fallback = "See Evi
 
 /** Strips inline opaque citations while keeping surrounding prose grammatical. */
 function stripOpaqueTokens(raw: string): string {
-  const compact = raw
-    .replace(EMAIL_HEADER, "")
+  const compact = withoutEmailHeaders(raw)
     .replace(INLINE_OPAQUE_PATTERN, "")
     .replace(PORTAL_HOST, "")
     .replace(/\s+/g, " ")
@@ -180,7 +182,7 @@ function resolveWindowLabel(
   entry: OutputEntry,
   coverageTable: Table | undefined,
 ): string | null {
-  const fromEvidence = run.evidence.newsPack?.windowLabel.trim();
+  const fromEvidence = publishedNewsPack(run)?.windowLabel.trim();
   const candidate =
     fromEvidence ||
     extractWindowFromCoverage(coverageTable) ||
@@ -261,6 +263,10 @@ function parseCatalysts(entry: OutputEntry, pathway?: string | null): NewsRows<N
   if (withheld) statedGaps.push({ text: withheld, line: table.line });
   if (typeof eventMeta?.gap === "string" && eventMeta.gap.trim()) {
     statedGaps.push({ text: cleanNewsText(eventMeta.gap, pathway), line: table.line });
+  }
+  if (!identifiesEachRow(table)) {
+    statedGaps.push({ text: UNIDENTIFIED_EVENT_ROWS, line: table.line });
+    return { items: [], statedGaps };
   }
   const items: NewsCatalystItem[] = [];
   for (const row of table.rows) {
@@ -349,7 +355,7 @@ export function buildNewsModel(run: PublishedRun, view: ReportView): NewsModel |
   const slotSections = passages(entry.sections);
   const bySlot = (heading: string) =>
     readableBlocks(slotSections.find((section) => section.heading === heading));
-  const asOfRaw = run.asOf ?? run.evidence.newsPack?.asOf ?? null;
+  const asOfRaw = run.asOf ?? publishedNewsPack(run)?.asOf ?? null;
   const effectiveAsOf = isIsoDay(asOfRaw) ? asOfRaw : null;
   return {
     entry,
@@ -381,7 +387,7 @@ export function overviewNewsEvents(model: NewsModel): NewsTimelineEvent[] {
 }
 
 export function newsParagraphParts(block: TextBlock, pathway?: string | null) {
-  const finding = readFinding(block.text.replace(EMAIL_HEADER, ""));
+  const finding = readFinding(withoutEmailHeaders(block.text));
   const rawLead = "lead" in finding ? finding.lead : null;
   const lead = rawLead ? cleanNewsProse(rawLead, pathway) : null;
   const body = finding.body ? cleanNewsProse(finding.body, pathway) : null;

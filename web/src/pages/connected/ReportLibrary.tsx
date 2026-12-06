@@ -23,6 +23,7 @@ import {
   comparisonRows,
   getSnapshot,
   outputEntries,
+  publishedNewsPack,
   publishedRunForFolder,
   runLabels,
   runPathway,
@@ -365,7 +366,7 @@ const ReportPage = memo(function ReportPage({
           folder={run.folder}
           pathway={run.pathway}
           entries={view.entries}
-          newsPack={run.evidence.newsPack ?? null}
+          newsPack={publishedNewsPack(run)}
         >
           <ReportHeader
             issuer={issuer}

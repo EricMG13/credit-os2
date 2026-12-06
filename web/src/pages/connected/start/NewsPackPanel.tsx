@@ -6,6 +6,7 @@ import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/but
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
 import type { NewsPackPreviewItem, NewsPackRunLocalItem } from "../api";
+import { safeVendorHttpsUrl } from "../publishedReport";
 import { LOOKBACK_OPTIONS, type NewsPackView } from "./newsPackModel";
 
 const TARGET = "min-h-8";
@@ -50,43 +51,6 @@ function LookbackControls({ controller }: { controller: NewsPackView }) {
   );
 }
 
-// Keep this list aligned with deploy_workflow.intel.sanitize.APPROVED_PORTAL_HOSTS.
-const APPROVED_PORTAL_HOSTS = [
-  "app.creditsights.com",
-  "www.creditsights.com",
-  "levfininsights.com",
-  "www.capitaliq.spglobal.com",
-  "www.spglobal.com",
-  "www.moodys.com",
-  "ratings.moodys.com",
-  "www.fitchratings.com",
-  "www.fitchsolutions.com",
-  "blinks.bloomberg.com",
-  "www.bloomberg.com",
-  "www.rbccm.com",
-  "ny.matrix.ms.com",
-  "www.morganstanley.com",
-  "neo.ubs.com",
-  "www.ubs.com",
-  "globalmarkets.bnpparibas.com",
-  "marquee.gs.com",
-];
-const PORTAL_ARTICLE_PARAMS = new Set(["docid", "id", "articleid"]);
-
-function approvedPortalUrl(raw: string | null | undefined) {
-  if (!raw?.startsWith("https://") || /[\s\\#;]/.test(raw) || raw.length > 2048) return null;
-  const authority = raw.slice(8).split(/[/?#]/, 1)[0];
-  const url = URL.parse(raw);
-  const dnsAuthority = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]+(?::443)?$/i;
-  if (!url || !authority || !dnsAuthority.test(authority)) return null;
-  if (!APPROVED_PORTAL_HOSTS.includes(url.hostname)) return null;
-  for (const [name, value] of url.searchParams) {
-    if (!PORTAL_ARTICLE_PARAMS.has(name.toLowerCase()) || !/^[A-Za-z0-9_-]+$/.test(value))
-      return null;
-  }
-  return raw;
-}
-
 function ArchiveItemRow({
   item,
   disabled,
@@ -96,7 +60,7 @@ function ArchiveItemRow({
   disabled: boolean;
   onToggle: (itemId: string, selected: boolean) => void;
 }) {
-  const vendorUrl = approvedPortalUrl(item.display_only_url);
+  const vendorUrl = safeVendorHttpsUrl(item.display_only_url);
   const isVendor = item.source_kind === "vendor_email";
   const previewOnly = isVendor && !item.ai_permitted;
   const metadata = [item.source_name, item.published_at].filter(Boolean).join(" · ");
