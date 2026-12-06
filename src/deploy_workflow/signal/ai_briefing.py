@@ -17,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from deploy_workflow.signal import ai_call, ai_labels, ai_ledger, briefing_prep, briefings, store
 from deploy_workflow.signal.briefing_prep import (
     MAX_BRIEFING_WEB_SEARCHES,
-    MAX_TOPIC_QUERY_CHARS,
     SUMMARY_LIMIT,
     BriefingContext,
     Candidate,
@@ -25,6 +24,7 @@ from deploy_workflow.signal.briefing_prep import (
     admitted_sources,
     effective_markets,
     load_candidates,
+    prompt_metadata,
     rank_candidates,
     resolve_briefing_window,
     resolve_scope_issuers,
@@ -53,11 +53,14 @@ CALLS_PER_PASS, MAX_RUNS_PER_PASS = 10, 20
 NOTHING_HEADLINE = "Nothing material"
 NOTHING_SUMMARY = "No corroborated credit developments met the threshold in this window."
 _STRIP_LINK = re.compile(
-    r"(?i)https?://\S+|\bwww\.\S+|\b(?:javascript|mailto|data|file|ftp):\S*|//\S+"
+    r"(?i)https?://\S+|\bwww\.\S+|//\S+"
+    r"|\b[a-z][a-z0-9+.-]*:(?=[^\s\d])\S*"
     r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*"
     r"|\b[a-z0-9-]+\.[a-z0-9-]+\.[a-z]{2,}\b(?:/\S*)?"
-    r"|\b(?-i:[a-z])[a-z0-9-]*\.(?:com|org|net|io|co|uk|eu|de|fr|me|ly|ru|info|biz|xyz|app|dev|example)\b(?:/\S*)?"
+    r"|\b[a-z][a-z0-9-]*\.(?:com|org|net|io|co|uk|eu|de|fr|me|ly|ru"
+    r"|info|biz|xyz|app|dev|ai|tv|cc|example)\b(?:/\S*)?"
 )
+_MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 _SYSTEM = (
     "You write a credit briefing for a portfolio manager from the provided evidence ONLY.\n\n"
     "Scope and evidence sit between <<<DATA-{nonce}>>> and <<<END-DATA-{nonce}>>>."
@@ -117,7 +120,10 @@ class BriefingModelOutput(BaseModel):
 
 
 def _strip_urls(text: str) -> str:
-    cleaned = " ".join(_STRIP_LINK.sub("", text).split())
+    no_md = _MD_LINK.sub(
+        lambda m: m.group(1) if _STRIP_LINK.search(m.group(2)) else m.group(0), text
+    )
+    cleaned = " ".join(_STRIP_LINK.sub("", no_md).split())
     if not cleaned or not ai_labels.plain(cleaned):
         raise ValueError("empty or non-plain text after sanitization")
     return cleaned
@@ -137,12 +143,14 @@ def claim_next_run(
 ) -> ai_ledger.BriefingClaim | RunResult | None:
     """Atomically authorize and claim the oldest queued run, releasing the lock before work."""
     stamp = _utc_text(now)
+    cnt_row = db.execute("SELECT COUNT(*) FROM briefing_runs WHERE status = 'queued'").fetchone()
+    max_attempts = min((int(cnt_row[0]) if cnt_row else 0) + 5, 1000)
     sel = (
         "SELECT id, briefing_id, triggered_by FROM briefing_runs"
         " WHERE status = 'queued' AND id NOT IN (SELECT value FROM json_each(?))"
         " ORDER BY created_at ASC, id ASC LIMIT 1"
     )
-    for _ in range(5):
+    for _ in range(max_attempts):
         cand = db.execute(sel, (json.dumps(list(skip_ids)),)).fetchone()
         if cand is None:
             return None
@@ -170,15 +178,8 @@ def _prompt(
     candidates: Sequence[Candidate],
     web_items: Sequence[WebItem],
     nonce: str,
+    meta: dict[str, object],
 ) -> ai_call.Prompt:
-    meta: dict[str, object] = {
-        "mode": str(ctx.briefing["mode"]),
-        "scope": ctx.scope_label,
-        "markets": list(ctx.markets),
-        "window": ctx.window.label if ctx.window else "",
-    }
-    if str(ctx.briefing["mode"]) == "focused" and str(ctx.briefing["topic_query"]).strip():
-        meta["topic_query"] = str(ctx.briefing["topic_query"]).strip()[:MAX_TOPIC_QUERY_CHARS]
     items: list[dict[str, object]] = []
     for c in candidates:
         kind = c.admitted.source_kind
@@ -290,6 +291,22 @@ def _release_claim(db: sqlite3.Connection, run_id: int) -> None:
         )
 
 
+def _write_vendor_refs(
+    db: sqlite3.Connection,
+    run_id: int,
+    store_id: str,
+    admitted: Sequence[ai_ledger.AdmittedSource],
+) -> None:
+    v_rows = [s.vendor_row(run_id, store_id) for s in admitted if s.source_kind == VENDOR_EMAIL]
+    if v_rows:
+        db.executemany(
+            "INSERT OR REPLACE INTO briefing_run_vendor_refs(briefing_run_id, signal_store_id,"
+            " source_id, source_url, used_excerpt, ai_epoch, excerpt_epoch)"
+            " VALUES(?, ?, ?, ?, ?, ?, ?)",
+            v_rows,
+        )
+
+
 def _persist_success(
     db: sqlite3.Connection,
     ctx: BriefingContext,
@@ -299,7 +316,19 @@ def _persist_success(
 ) -> RunResult:
     payload, usage_id, bind_refs = outcome
     run_id, bid, stamp = ctx.claim.run_id, int(ctx.briefing["id"]), _utc_text(runner.now)
+    looked_up = runner.principal_lookup(ctx.claim.triggered_by)
+    live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
     with _write_transaction(db):
+        live = db.execute(
+            "SELECT status, error_code FROM briefing_runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        if live is None:
+            return RunResult(run_id, bid, "claim_lost", usage_id=usage_id, error_code="CLAIM_LOST")
+        if live["status"] != "claimed":
+            err = live["error_code"]
+            return RunResult(
+                run_id, bid, str(live["status"]), usage_id=usage_id, error_code=err and str(err)
+            )
         try:
             briefing_prep.verify_briefing_sources(db, ctx.store_id, admitted)
         except ai_ledger.SourceRevoked:
@@ -317,7 +346,7 @@ def _persist_success(
                 error_code="SOURCE_REVOKED_IN_FLIGHT",
             )
         if not briefings.authorize_queued_run(
-            db, run_id, ctx.caller, runner.scope_provider, now=runner.now
+            db, run_id, live_caller, runner.scope_provider, now=runner.now
         ):
             return RunResult(
                 run_id,
@@ -326,24 +355,15 @@ def _persist_success(
                 usage_id=usage_id,
                 error_code="AUTH_REVOKED",
             )
-        if bind_refs and (
-            v_rows := [
-                s.vendor_row(run_id, ctx.store_id)
-                for s in admitted
-                if s.source_kind == VENDOR_EMAIL
-            ]
-        ):
-            db.executemany(
-                "INSERT OR REPLACE INTO briefing_run_vendor_refs(briefing_run_id, signal_store_id,"
-                " source_id, source_url, used_excerpt, ai_epoch, excerpt_epoch)"
-                " VALUES(?, ?, ?, ?, ?, ?, ?)",
-                v_rows,
-            )
-        db.execute(
+        upd = db.execute(
             "UPDATE briefing_runs SET status = 'completed', result_json = ?, error_code = NULL,"
             " finished_at = ? WHERE id = ? AND status = 'claimed'",
             (json.dumps(payload), stamp, run_id),
         )
+        if upd.rowcount != 1:
+            return RunResult(run_id, bid, "claim_lost", usage_id=usage_id, error_code="CLAIM_LOST")
+        if bind_refs:
+            _write_vendor_refs(db, run_id, ctx.store_id, admitted)
     return RunResult(
         run_id,
         bid,
@@ -356,31 +376,36 @@ def _persist_success(
 def _prepare_context(
     db: sqlite3.Connection, claim: ai_ledger.BriefingClaim, runner: _Runner
 ) -> BriefingContext | RunResult:
-    caller = runner.principal_lookup(claim.triggered_by)
-    if caller is None:
+    run_row = db.execute(
+        "SELECT briefing_id, status, error_code FROM briefing_runs WHERE id = ?", (claim.run_id,)
+    ).fetchone()
+    if run_row is None:
+        return RunResult(claim.run_id, 0, "claim_lost", error_code="CLAIM_LOST")
+    bid = int(run_row["briefing_id"])
+    if run_row["status"] != "claimed":
+        err = run_row["error_code"]
+        return RunResult(
+            claim.run_id, bid, str(run_row["status"]), error_code=None if err is None else str(err)
+        )
+    b_row = db.execute("SELECT * FROM briefings WHERE id = ?", (bid,)).fetchone()
+    store_id = store.get_meta(db, "store_id")
+    if b_row is None or not store_id:
+        _mark_failed(db, claim.run_id, "SOURCE_REVOKED", runner.now)
+        return RunResult(claim.run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED")
+    looked_up = runner.principal_lookup(claim.triggered_by)
+    caller = _inactive_principal(claim.triggered_by) if looked_up is None else looked_up
+    if not briefings.authorize_queued_run(
+        db, claim.run_id, caller, runner.scope_provider, now=runner.now
+    ):
+        return RunResult(claim.run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
+    ok_scope, issuers = resolve_scope_issuers(caller, b_row, runner.scope_provider)
+    if not ok_scope:
         briefings.authorize_queued_run(
             db,
             claim.run_id,
             _inactive_principal(claim.triggered_by),
             runner.scope_provider,
             now=runner.now,
-        )
-        return RunResult(claim.run_id, 0, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
-    run_row = db.execute(
-        "SELECT briefing_id FROM briefing_runs WHERE id = ?", (claim.run_id,)
-    ).fetchone()
-    if run_row is None:
-        return RunResult(claim.run_id, 0, "claim_lost", error_code="CLAIM_LOST")
-    bid = int(run_row["briefing_id"])
-    b_row = db.execute("SELECT * FROM briefings WHERE id = ?", (bid,)).fetchone()
-    store_id = store.get_meta(db, "store_id")
-    if b_row is None or not store_id:
-        _mark_failed(db, claim.run_id, "SOURCE_REVOKED", runner.now)
-        return RunResult(claim.run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED")
-    ok_scope, issuers = resolve_scope_issuers(caller, b_row, runner.scope_provider)
-    if not ok_scope:
-        briefings.authorize_queued_run(
-            db, claim.run_id, caller, runner.scope_provider, now=runner.now
         )
         return RunResult(claim.run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
     markets = effective_markets(b_row)
@@ -454,9 +479,14 @@ def _execute_claim(
             "lanes_status": lanes_status,
         }
         return _persist_success(db, ctx, runner, (), (empty, None, False)), False
-    got, stop = _call_model(
-        db, ctx, runner, _prompt(ctx, ranked, web_items, runner.nonce_fn()), admitted
+    prompt = _prompt(
+        ctx,
+        ranked,
+        web_items,
+        runner.nonce_fn(),
+        prompt_metadata(db, ctx, runner.scope_provider),
     )
+    got, stop = _call_model(db, ctx, runner, prompt, admitted)
     if isinstance(got, RunResult):
         return got, stop
     if got.text is None:

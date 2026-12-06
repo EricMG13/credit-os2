@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from deploy_workflow import reference_portfolios
 from deploy_workflow.accounts import store as acct_store
 from deploy_workflow.accounts import watchlists
 from deploy_workflow.intel import email_parsers, fusion, grounding, leak_guard, windows
@@ -130,6 +131,8 @@ def resolve_scope_issuers(
     scope_provider: briefings.ScopeProvider | None,
 ) -> tuple[bool, tuple[str, ...] | None]:
     kind, ref = str(row["scope_kind"]), str(row["scope_ref"])
+    if not briefings._can_read(scope_provider, caller, kind, ref):
+        return False, None
     if kind in ("desk_all", "market"):
         return True, None
     if scope_provider is not None:
@@ -229,7 +232,7 @@ def _corroborators_map(
 def _build_candidate(row: sqlite3.Row, corrs: tuple[fusion.Corroborator, ...]) -> Candidate:
     kind, ex_ok = str(row["source_kind"]), bool(row["shared_excerpt_permitted"])
     if kind == FILING:
-        p_sum, p_why, link, used_ex = "", None, "", False
+        p_sum, p_why, link, used_ex = "", None, str(row["link"]), False
     elif kind == VENDOR_EMAIL:
         link = ""
         if not ex_ok:
@@ -364,30 +367,74 @@ def admitted_sources(candidates: Sequence[Candidate]) -> tuple[ai_ledger.Admitte
     return tuple(by_src.values())
 
 
-def _private_names(
-    ctx: BriefingContext, scope_provider: briefings.ScopeProvider | None
+class PrivateNamesUnavailable(RuntimeError):
+    """Raised when private watchlist or portfolio names cannot be loaded to screen outbound text."""
+
+
+def _watchlist_names(
+    caller: briefings.ScopePrincipal, scope_provider: briefings.ScopeProvider | None
 ) -> list[str]:
+    wl_store = getattr(scope_provider, "_wl", None)
+    if not (isinstance(wl_store, watchlists.WatchlistStore) and caller.account is not None):
+        return []
+    try:
+        items = wl_store.list_for(caller.account)
+    except (acct_store.StoreError, watchlists.WatchlistError, OSError, sqlite3.Error) as err:
+        log.warning("watchlist names unavailable for leak guard: %s", type(err).__name__)
+        raise PrivateNamesUnavailable("watchlist names unavailable") from err
+    return [str(item["name"]) for item in items if item.get("name")]
+
+
+def _portfolio_names(scope_provider: briefings.ScopeProvider | None) -> list[str]:
+    pf_store = getattr(scope_provider, "_pf", None)
+    if not isinstance(pf_store, reference_portfolios.Store):
+        return []
+    names: list[str] = []
+    try:
+        keys = pf_store.keys()
+        for key in keys:
+            names.append(key)
+            try:
+                port = pf_store.load(key)
+            except reference_portfolios.NotStored:
+                continue
+            if port.name:
+                names.append(port.name)
+    except (reference_portfolios.StoreError, OSError, ValueError) as err:
+        log.warning("portfolio names unavailable for leak guard: %s", type(err).__name__)
+        raise PrivateNamesUnavailable("portfolio names unavailable") from err
+    return names
+
+
+def collect_private_names(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    scope_provider: briefings.ScopeProvider | None,
+) -> list[str]:
+    """Collect private watchlist, portfolio, and private_fund names; fail closed if unreadable."""
     names: list[str] = []
     kind, ref = str(ctx.briefing["scope_kind"]), str(ctx.briefing["scope_ref"])
     if kind in ("private_watchlist", "private_fund", "shared_watchlist", "shared_portfolio"):
         if ref:
             names.append(ref)
         if kind == "private_fund" and (pf := briefings.parse_private_fund_ref(ref)):
-            names.extend(pf)
-    if scope_provider is None:
-        return names
-    custom = getattr(scope_provider, "private_names", None)
-    if callable(custom):
-        names.extend(str(n) for n in custom(ctx.caller))
-    wl_store = getattr(scope_provider, "_wl", None)
-    if isinstance(wl_store, watchlists.WatchlistStore) and ctx.caller.account is not None:
-        try:
-            for item in wl_store.list_for(ctx.caller.account):
-                if item.get("name"):
-                    names.append(str(item["name"]))
-        except (acct_store.StoreError, watchlists.WatchlistError, OSError) as err:
-            log.warning("watchlist names unavailable for leak guard: %s", type(err).__name__)
-    return names
+            names.extend(p for p in pf if p != "custom" or ":" in ref)
+    pf_rows = db.execute(
+        "SELECT DISTINCT scope_ref FROM briefings WHERE scope_kind = 'private_fund'"
+        " AND scope_ref != ''"
+    ).fetchall()
+    for (pf_ref,) in pf_rows:
+        raw_ref = str(pf_ref)
+        names.append(raw_ref)
+        if parsed := briefings.parse_private_fund_ref(raw_ref):
+            names.extend(p for p in parsed if p != "custom" or ":" in raw_ref)
+    if scope_provider is not None:
+        custom = getattr(scope_provider, "private_names", None)
+        if callable(custom):
+            names.extend(str(n) for n in custom(ctx.caller))
+        names.extend(_watchlist_names(ctx.caller, scope_provider))
+        names.extend(_portfolio_names(scope_provider))
+    return list(dict.fromkeys(names))
 
 
 def _vendor_protected_prose(db: sqlite3.Connection) -> list[str]:
@@ -399,19 +446,83 @@ def _vendor_protected_prose(db: sqlite3.Connection) -> list[str]:
     return [str(val) for r in rows for val in (r["title"], r["summary"]) if val]
 
 
-def _focused_query(ctx: BriefingContext, window: windows.DateWindow) -> str:
-    parts: list[str] = []
+def _grounded_issuers(db: sqlite3.Connection) -> dict[str, str]:
+    grounded: dict[str, str] = {}
+    for row in db.execute("SELECT name, aliases FROM issuers").fetchall():
+        canonical = str(row["name"]).strip()
+        if not canonical:
+            continue
+        grounded.setdefault(canonical.casefold(), canonical)
+        for alias in json.loads(str(row["aliases"])):
+            if isinstance(alias, str) and alias.strip():
+                grounded.setdefault(alias.strip().casefold(), canonical)
+    return grounded
+
+
+def prompt_metadata(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    scope_provider: briefings.ScopeProvider | None,
+) -> dict[str, object]:
+    """Return prompt scope metadata after omitting/redacting any private names."""
+    scope_lbl = ctx.scope_label
+    topic = (
+        str(ctx.briefing["topic_query"]).strip()[:MAX_TOPIC_QUERY_CHARS]
+        if str(ctx.briefing["mode"]) == "focused"
+        else ""
+    )
+    is_pub = str(ctx.briefing["scope_kind"]) == "public_issuer"
+    try:
+        priv = collect_private_names(db, ctx, scope_provider)
+    except PrivateNamesUnavailable:
+        if is_pub:
+            scope_lbl = "Public issuer (redacted)"
+        topic = ""
+    else:
+        if is_pub and leak_guard.check_outbound_text(
+            str(ctx.briefing["scope_ref"]), private_names=priv
+        ):
+            scope_lbl = "Public issuer (redacted)"
+        if topic and leak_guard.check_outbound_text(topic, private_names=priv):
+            topic = ""
+    meta: dict[str, object] = {
+        "mode": str(ctx.briefing["mode"]),
+        "scope": scope_lbl,
+        "markets": list(ctx.markets),
+        "window": ctx.window.label if ctx.window else "",
+    }
+    if topic:
+        meta["topic_query"] = topic
+    return meta
+
+
+def _focused_query_and_terms(
+    db: sqlite3.Connection, ctx: BriefingContext, window: windows.DateWindow
+) -> tuple[str | None, tuple[str, ...]]:
+    grounded = _grounded_issuers(db)
     kind, ref = str(ctx.briefing["scope_kind"]), str(ctx.briefing["scope_ref"])
+    parts: list[str] = []
+    raw_iss = (ref,) if kind == "public_issuer" and ref else tuple(ctx.issuers or ())
+    matched_iss = tuple(
+        dict.fromkeys(
+            grounded[key] for item in raw_iss if (key := item.strip().casefold()) in grounded
+        )
+    )
     if kind == "public_issuer" and ref:
-        parts.append(ref)
-    elif ctx.issuers:
-        parts.extend(ctx.issuers[:3])
+        parts.append(grounded.get(ref.strip().casefold(), ref))
+    elif kind in ("private_watchlist", "shared_watchlist", "shared_portfolio") and raw_iss:
+        if not matched_iss:
+            return None, ()
+        parts.extend(matched_iss[:3])
+    else:
+        parts.extend(matched_iss[:3])
     if ctx.markets:
         parts.extend(ctx.markets[:2])
     if topic := str(ctx.briefing["topic_query"]).strip()[:MAX_TOPIC_QUERY_CHARS]:
         parts.append(topic)
     parts.append(f"{window.from_date.isoformat()} {window.to_date.isoformat()}")
-    return " ".join(p for p in parts if p).strip()
+    allowed_markets = tuple(m for m in ctx.markets if m in briefings.MARKETS_SET)
+    return " ".join(p for p in parts if p).strip(), allowed_markets + matched_iss
 
 
 def _invoke_search(client: Any, query: str, window: windows.DateWindow) -> Any:
@@ -465,17 +576,19 @@ def run_web_search(
             leak_guard.build_pulse_queries(labels[:MAX_BRIEFING_WEB_SEARCHES], ctx.window)
         )
     else:
-        q = _focused_query(ctx, ctx.window)
-        pub_iss = (
-            (str(ctx.briefing["scope_ref"]),)
-            if ctx.briefing["scope_kind"] == "public_issuer"
-            else tuple(ctx.issuers or ())
-        )
+        try:
+            priv = collect_private_names(db, ctx, scope_provider)
+        except PrivateNamesUnavailable:
+            return [], "blocked_leak_guard"
+        q, allowed = _focused_query_and_terms(db, ctx, ctx.window)
+        if q is None:
+            log.info("Briefing %s web_search blocked: ungrounded scope items", ctx.briefing["id"])
+            return [], "blocked_leak_guard"
         reason = leak_guard.check_outbound_text(
             q,
-            private_names=_private_names(ctx, scope_provider),
+            private_names=priv,
             protected_prose=_vendor_protected_prose(db),
-            allowed_terms=tuple(ctx.markets) + pub_iss,
+            allowed_terms=allowed,
         )
         if reason is not None:
             log.info("Briefing %s web_search blocked: %s", ctx.briefing["id"], reason)

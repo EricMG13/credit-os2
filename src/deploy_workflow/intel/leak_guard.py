@@ -32,7 +32,9 @@ _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
 _PRIV_RE = re.compile(
-    r"(?i:\b(?:MNPI|Debtdomain|Private\s+investor|desk\s+is\s+private)\b)|\bLOR\b"
+    r"(?<![A-Za-z0-9])"
+    r"(?:(?i:MNPI|Debtdomain|Private[\s_]+investor|desk[\s_]+is[\s_]+private)|LOR)"
+    r"(?![A-Za-z0-9])"
 )
 
 
@@ -42,10 +44,11 @@ class _CpnewsOpts(TypedDict, total=False):
     protected_prose: Iterable[str]
 
 
-def _strip_invisible(text: str) -> str:
+def _strip_invisible(text: str, repl: str = "") -> str:
     nfkd = unicodedata.normalize("NFKD", text)
     kept = "".join(
-        ch for ch in nfkd if not (unicodedata.category(ch)[0] in ("M", "C") and ch not in "\t\n\r")
+        repl if (unicodedata.category(ch)[0] in ("M", "C") and ch not in "\t\n\r") else ch
+        for ch in nfkd
     )
     return unicodedata.normalize("NFKC", kept)
 
@@ -64,7 +67,10 @@ def _views(text: str) -> tuple[str, ...]:
         seen.update(cur)
         raws.extend(cur)
     ex = [
-        x for v in raws for t in (v, _strip_invisible(v)) for x in (t, _WS_RE.sub(" ", t).strip())
+        x
+        for v in raws
+        for t in (v, _strip_invisible(v, ""), _strip_invisible(v, " "))
+        for x in (t, _WS_RE.sub(" ", t).strip())
     ]
     return tuple(dict.fromkeys(x for x in ex if x))
 
