@@ -512,6 +512,8 @@ def _pick_designated(
         if column is None:
             return "", None, f"Scenario {found[0].scenario_id} ({label}) has no column in T2DS.4"
         picks.append(column)
+    if picks[0] == picks[1]:
+        return "", None, f"Control and Downside share T2DS.4 column {picks[0]}"
     return picks[0], picks[1], None
 
 

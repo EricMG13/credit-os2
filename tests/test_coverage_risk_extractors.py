@@ -345,3 +345,50 @@ def test_designated_row_with_id_column_is_not_a_false_gap_when_a_name_collides()
     assert prof.gap_reason is None  # type: ignore[attr-defined]
     assert bar.downside_scenario == "s02"
     assert bar.downside_value == Decimal(1)
+
+
+def test_control_and_downside_sharing_a_scenario_id_is_an_explicit_gap() -> None:
+    for control_id, downside_id in (("s01", "s01"), ("s01", "S01")):
+        rows = (
+            ("s00", "Other", "Sensitivity", "0", "0"),
+            (control_id, "Flat", "Control", "0", "0"),
+            (downside_id, "Shock", "Downside", "40%", "0"),
+        )
+        prof = _designated(rows, "Metric | s00 | s01\nCover | 3 | 1")
+        assert prof.dumbbells == ()  # type: ignore[attr-defined]
+        reason = str(prof.gap_reason)  # type: ignore[attr-defined]
+        assert "Control and Downside share" in reason and "T2DS.4" in reason
+
+
+def test_designated_control_without_a_t2ds4_column_is_an_explicit_gap() -> None:
+    rows = (
+        ("s00", "Flat", "Control", "0", "0"),
+        ("s01", "Shock", "Downside", "40%", "0"),
+        ("s02", "Other", "Sensitivity", "0", "0"),
+        ("s03", "Another", "Sensitivity", "0", "0"),
+    )
+    prof = _designated(rows, "Metric | s01\nCover | 1")
+    assert prof.dumbbells == ()  # type: ignore[attr-defined]
+    reason = str(prof.gap_reason)  # type: ignore[attr-defined]
+    assert "s00" in reason and "has no column in T2DS.4" in reason
+
+
+def test_absent_t2ds4_is_an_explicit_gap_for_designated_scenarios() -> None:
+    body = "".join(
+        f"\n{sid} | {n} | {d} | {e} | {k} | a | c | s | n"
+        for sid, n, d, e, k in (
+            ("s00", "Flat", "Control", "0", "0"),
+            ("s01", "Shock", "Downside", "40%", "0"),
+        )
+    )
+    t1 = _table("T2DS.1 Scenarios\n" + _DHEAD.format(des="Designation") + body)
+    prof = extract_downside_stress(markdown=t1)
+    assert prof.dumbbells == ()
+    assert "Scenario s00 (Control) has no column in T2DS.4" in str(prof.gap_reason)
+
+
+def test_empty_designation_cells_leave_no_designated_control() -> None:
+    rows = tuple((r[0], r[1], "", r[3], r[4]) for r in _SHOCK_ROWS)
+    prof = _designated(rows, _T4)
+    assert all(s.designation is None for s in prof.scenarios)  # type: ignore[attr-defined]
+    assert "No scenario is designated Control in T2DS.1" in str(prof.gap_reason)  # type: ignore[attr-defined]
