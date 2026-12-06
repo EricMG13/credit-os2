@@ -217,6 +217,7 @@ function Monitor({
   const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
+    view.revisions,
     selection.period,
     withoutField(selection.filters, "heatmap"),
   ]);
@@ -361,20 +362,7 @@ function Monitor({
   };
   return (
     <>
-      <ScopeBar
-        meta={meta.data}
-        selection={selection}
-        lens={lens}
-        onLensChange={setLens}
-        toolbarExtra={view.toolbarExtra}
-        onChange={(next) => {
-          setSelection(
-            JSON.stringify(next.reference.selector) === JSON.stringify(selection.reference.selector)
-              ? next
-              : { ...next, filters: withoutField(next.filters, "heatmap") },
-          );
-        }}
-      />
+      <ScopeBar {...view.scopeBar} />
       {updating && (
         <Alert tone="info" title={viewPending ? "Updating view…" : "Updating issuer filter…"} />
       )}

@@ -57,7 +57,7 @@ beforeEach(() => {
     Promise.resolve(url === COVERAGE_META_ADDRESS ? envelope(meta) : result()),
   );
   vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    url === "/connected/screens?schema=2"
+    url === "/connected/screens?schema=2" || url === "/connected/watchlists"
       ? Promise.resolve(new Response(null, { status: 404 }))
       : fetcher(url, init),
   );

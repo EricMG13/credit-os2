@@ -37,11 +37,37 @@ function scopeChoices(meta: MetaPayload): Choice<ScopeSelector>[] {
       label: portfolioLabel(identity.portfolioScope, name ?? label, as_of),
       selector: { kind: "portfolio", ...portfolioIdentity(identity) },
     })),
-    ...meta.watchlists.map(({ id, name }): Choice<ScopeSelector> => ({
-      label: `Watchlist · ${name}`,
-      selector: { kind: "watchlist", watchlistId: id },
-    })),
+    ...watchlistChoices(meta.watchlists),
   ];
+}
+
+const watchlistLabel = (name: string) => `Watchlist · ${name}`;
+function watchlistChoices(items: MetaPayload["watchlists"]) {
+  return items.map(({ id, name }) => ({
+    label: watchlistLabel(name),
+    selector: { kind: "watchlist" as const, watchlistId: id },
+  }));
+}
+
+export function reconcileWatchlists(
+  selection: Selection,
+  items: MetaPayload["watchlists"],
+): Selection {
+  const reconcile = <T extends ScopeSelector | RecRefSelector>(
+    choice: Choice<T>,
+    fallback: Choice<T>,
+  ) => {
+    const selector = choice.selector;
+    if (selector.kind !== "watchlist") return choice;
+    const match = items.find((item) => item.id === selector.watchlistId);
+    if (!match) return fallback;
+    const label = watchlistLabel(match.name);
+    return choice.label === label ? choice : { ...choice, label };
+  };
+  const scope = reconcile(selection.scope, DEFAULT_SELECTION.scope);
+  const reference = reconcile(selection.reference, DEFAULT_SELECTION.reference);
+  if (scope === selection.scope && reference === selection.reference) return selection;
+  return { ...selection, scope, reference };
 }
 function portfolioIdentity(item: MetaPayload["portfolios"][number]) {
   const { portfolioScope, key } = item;
@@ -60,7 +86,7 @@ function referenceChoices(meta: MetaPayload): Choice<RecRefSelector>[] {
     const selector = kind === "standing" ? { kind, key } : { kind, key, runFolder: ref.runFolder };
     options.push({ label: portfolioLabel(kind, name ?? label, as_of), selector });
   }
-  return options;
+  return options.concat(watchlistChoices(meta.watchlists));
 }
 function periodChoice(key: string): Choice<PeriodSelector> {
   const label = key.replace(/^(FY|FQ|LTM|9M|H1|H2|YTD|PYTD|PF):(\d{4})-Q([1-4])$/, "Q$3 $2 · $1");
@@ -95,7 +121,7 @@ function filtersFromNode(node: FilterNode): FilterSet {
     extra: children.filter((child) => child !== group && !isLeaf(child)),
   };
 }
-const selectorKey = (selector: ScopeSelector | RecRefSelector) =>
+export const selectorKey = (selector: ScopeSelector | RecRefSelector) =>
   JSON.stringify(Object.entries(selector).sort(([a], [b]) => a.localeCompare(b)));
 function savedPeriodChoice(period: SavedViewV2["period"]): Choice<PeriodSelector> {
   if (period.mode === "group") return periodChoice(period.groupId);
@@ -105,21 +131,23 @@ function savedPeriodChoice(period: SavedViewV2["period"]): Choice<PeriodSelector
 }
 export function selectionFromSavedView(view: SavedViewV2, meta: MetaPayload): Selection {
   const { scope, period, recommendationReference } = view;
-  const pick = <T extends ScopeSelector | RecRefSelector>(choices: Choice<T>[], selector: T) => {
-    const key = selectorKey(selector);
-    return (
-      choices.find((c) => selectorKey(c.selector) === key) ?? { label: "Saved selection", selector }
-    );
-  };
-  const target: ScopeSelector =
+  const selector: ScopeSelector =
     scope.kind === "sector" ? { kind: "sector", values: [scope.sector] } : scope;
+  const pick = <T extends ScopeSelector | RecRefSelector>(
+    choices: Choice<T>[],
+    selector: T,
+    missingWatchlist: Choice<T>,
+  ) =>
+    choices.find((c) => selectorKey(c.selector) === selectorKey(selector)) ??
+    (selector.kind === "watchlist" ? missingWatchlist : { label: "Saved selection", selector });
   return {
-    scope: pick(scopeChoices(meta), target),
-    reference: pick(referenceChoices(meta), recommendationReference),
+    scope: pick(scopeChoices(meta), selector, DEFAULT_SELECTION.scope),
+    reference: pick(referenceChoices(meta), recommendationReference, DEFAULT_SELECTION.reference),
     period: savedPeriodChoice(period),
     filters: filtersFromNode(view.filter),
   };
 }
+
 export function ScopeBar({
   meta,
   selection,

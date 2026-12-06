@@ -49,6 +49,10 @@ function setup(
   readAccount: () => Response | Promise<Response> = account,
 ) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/connected/watchlists")
+      return json({
+        watchlists: [{ id: "private1", name: "Private", items: [], kind: "issuers" }],
+      });
     if (url === "/auth/me") return readAccount();
     if (url.endsWith("/meta")) return env(meta);
     if (url.endsWith("/query")) return env({ rows: [], totalCount: 0, excludedCounts: {} });

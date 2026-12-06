@@ -103,7 +103,7 @@ const reply = (data: object) =>
 function mount(rows: readonly QueryRow[]) {
   const specs: QuerySpec[] = [];
   vi.stubGlobal("fetch", (url: string, request?: RequestInit) => {
-    if (url.startsWith("/connected/screens"))
+    if (url.startsWith("/connected/screens") || url === "/connected/watchlists")
       return Promise.resolve(new Response("{}", { status: 404 }));
     const spec = JSON.parse(typeof request?.body === "string" ? request.body : "{}") as QuerySpec;
     const meta = url.endsWith("/meta");

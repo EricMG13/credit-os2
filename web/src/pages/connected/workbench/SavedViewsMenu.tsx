@@ -1,14 +1,21 @@
-import { useState, type SubmitEvent } from "react";
+import { useCallback, useState, type SubmitEvent } from "react";
 import { Button as AriaButton, Dialog, DialogTrigger, Popover } from "react-aria-components";
 import { readAccount } from "../account";
 import { Alert } from "@/components/alert/Alert";
 import { action, CheckField, viewBadge } from "./CollectionParts";
-import { filterAst } from "./FilterDrawer";
-import { DEFAULT_SELECTION, selectionFromSavedView, type Selection } from "./ScopeBar";
+import { filterAst, withoutField } from "./FilterDrawer";
+import {
+  DEFAULT_SELECTION,
+  reconcileWatchlists,
+  selectionFromSavedView,
+  selectorKey,
+  type Selection,
+} from "./ScopeBar";
 import { packColumns, type ScreenerMode } from "./screenerPacks";
 import { FOCUS } from "./ScreenerControls";
 import { useResource } from "../useResource";
 import { CoverageHttpError, deleteView, listViews, saveView } from "./workbenchApi";
+import { WatchlistManager } from "./WatchlistManager";
 import type { MetaPayload, SavedViewV2, SavedViewWritePayload, SortSpec } from "./workbenchTypes";
 const POP =
   "right-0 z-40 w-96 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";
@@ -133,9 +140,16 @@ function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: S
           >
             <input {...NAME_INPUT} aria-label="Saved view name" defaultValue={target?.name} />
             <div className="flex flex-wrap gap-3 text-small">
-              {CheckField("Shared", "shared", target?.shared)}
-              {canDesk && CheckField("Desk default", "deskDefault", target?.deskDefault)}
-              {CheckField("Notify changes", "membership", target?.notify?.membership)}
+              {CheckField("Shared", { name: "shared", defaultChecked: target?.shared })}
+              {canDesk &&
+                CheckField("Desk default", {
+                  name: "deskDefault",
+                  defaultChecked: target?.deskDefault,
+                })}
+              {CheckField("Notify changes", {
+                name: "membership",
+                defaultChecked: target?.notify?.membership,
+              })}
             </div>
             <div className="flex justify-end gap-2">
               {target && action("Cancel edit", busy, edit.bind(null, undefined))}
@@ -153,13 +167,23 @@ function savedPeriod(period: Selection["period"]["selector"]): Snapshot["period"
   if (period.kind === "range") return { mode: "range", start: period.start, end: period.end };
   return { mode: "latest" };
 }
-export function useSavedViewState(meta: MetaPayload, linkedIssuer?: string, disabled = false) {
+export function useSavedViewState(
+  initialMeta: MetaPayload,
+  linkedIssuer?: string,
+  disabled = false,
+) {
+  const [watchlists, setWatchlists] = useState<MetaPayload["watchlists"]>();
+  const meta = disabled || !watchlists ? initialMeta : { ...initialMeta, watchlists };
   const [selection, setSelection] = useState<Selection>(() => ({
     ...DEFAULT_SELECTION,
     filters: linkedIssuer
       ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
       : DEFAULT_SELECTION.filters,
   }));
+  const onWatchlists = useCallback((items: MetaPayload["watchlists"]) => {
+    setWatchlists(items);
+    setSelection((current) => reconcileWatchlists(current, items));
+  }, []);
   const [held, setHeld] = useState<Partial<Snapshot> & { seq?: number; mode?: ScreenerMode }>({});
   const lens = held.lens ?? "monitor";
   const sort = held.sort ?? DEFAULT_SORT;
@@ -194,7 +218,13 @@ export function useSavedViewState(meta: MetaPayload, linkedIssuer?: string, disa
   const unsupported =
     (period.kind === "range" || snapshot.instrumentMatchMode === "any_tranche") &&
     "This saved period or tranche match is unavailable here.";
+  const revisions = [scope, reference].map((selector) =>
+    selector.kind === "watchlist"
+      ? meta.watchlists.find((item) => item.id === selector.watchlistId)?.revision
+      : undefined,
+  );
   return {
+    revisions,
     selection,
     setSelection,
     lens,
@@ -211,7 +241,22 @@ export function useSavedViewState(meta: MetaPayload, linkedIssuer?: string, disa
         setHeld((current) => ({ ...current, columns, sort }));
       },
     },
-    toolbarExtra: !disabled && <SavedViewsMenu snapshot={snapshot} onApplyView={apply} />,
+    scopeBar: {
+      meta,
+      selection,
+      lens,
+      onLensChange: setLens,
+      onChange: (next: Selection) => {
+        if (selectorKey(next.reference.selector) === selectorKey(reference)) setSelection(next);
+        else setSelection({ ...next, filters: withoutField(next.filters, "heatmap") });
+      },
+      toolbarExtra: !disabled && (
+        <>
+          <SavedViewsMenu snapshot={snapshot} onApplyView={apply} />
+          <WatchlistManager onWatchlists={onWatchlists} />
+        </>
+      ),
+    },
     unsupported,
   };
 }
