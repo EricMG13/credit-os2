@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
+
+- Scope: Offline synthetic verification (USD 0 live provider spend; `BAMLC0A0CM` OFF by default). Covers Signal v12 schema, vendor-email entitlement/revocation (`Vendor login`), 7-column `MarketTable`, server-backed feed window/market filters, watchlists/Coverage authz, Briefings (`Pulse`, `Focused Research`, withheld revocation), CP-OS provenance purge, and live `policyEpoch`/AI-on pagination reconciliation.
+- Real-browser Chrome & Impeccable proof (`http://127.0.0.1:8742/signal` on candidate `a5b0ee797`, browser subagent `2aff2a1a`): **EX-1 PASS** (CreditSights summary + `Vendor login` + `target="_blank" rel="noopener noreferrer"`; S&P excerpt-OFF headline + `Vendor login` + no summary paragraph), **EX-2 PASS** (7-col `MarketTable` sticky `Series` at `1024px`, `US HY OAS`/`EUR HY OAS`/`US 10Y`/`US 10Y-2Y`, verbatim ICE notices; `GET /signal/api/feed?view=latest&window=1Y&market=CLOs` returns HTTP 200 `total_matching=1` with 9-month CLO story), **EX-3 PASS** (`Weekly Credit Pulse` with CreditSights `Vendor login` + SEC EDGAR + Market Backdrop link + `0` tables; `Private Credit Covenants Focus` `"Nothing material"` + `lanes_status`; `Revoked Vendor Audit Briefing` withheld with `0` withdrawn bytes; Focused Research public-search warning + private scope disabling `"Shared"`). `0` console errors, `0` HTTP `>=400`, `0px` horizontal overflow across `1024x768`, `1280x800`, and `1440x900` in Light, Dim, and Dark themes.
+- Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
+- Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
+
 ## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
 
 - Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
@@ -961,14 +968,3 @@ this Mac); affected Python (failure streaks, screens membership, react coverage,
 rules) 165 passed; quality gate `--base 5a21755a8` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0.
 
 - Not verified: CI on the merge until written.
-
-## 2026-12-02 — Design grill: S4's bandit B405 fix landed ahead of L-S4b1 (`5ab035dd4`)
-
-`design/base` `261b58e6c` → `5ab035dd4`, cherry-pick of S4 `7fcc1c357`: `rv_book.py` catches `SyntaxError`
-(xml's `ParseError` subclasses it) instead of importing `xml`, so #313's bandit ratchet passes without
-raising the baseline; tests: a not-well-formed sheet still raises `MarketFileError`, and an AST check that
-`rv_book.py` imports nothing from `xml`. Gates: `tests/test_rv_book.py` 67 passed; `quality_gate.py --checks
-security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-feature`): PASS, no findings.
-
-- S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
-- Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.
