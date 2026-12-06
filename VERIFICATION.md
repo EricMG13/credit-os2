@@ -4,6 +4,28 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
+
+- **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
+- **Reviews:**
+  - `mx-adversary` on #460: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 5 important findings, all fixed test-first by `mx-feature`.
+  - `mx-adversary` re-review of the fixes: Lows only. It found 0 mismatches between `non_private_selectors` and the authorizer over 1.19M selector pairs, and two-connection probes found no TOCTOU.
+- **Answer key:** #460's own commit `389a5540a` amends `tests/test_screens_v2_store_answer_key.py:177` (revision 2 → 3 after a desk-default-only change). It cites the owner's word, and the owner's merge instruction of 2026-12-06 covers it. The PR manager's fixes change no answer key.
+- **Ledger:**
+  - #460 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fixes 1–5 and nits: agent=mx-feature fix-rounds=0 gates-first-pass=n (format and line length on the first gate run).
+- **Not verified:**
+  - No browser check: there is no UI change, and the screens HTTP is exercised by tests.
+  - Full and slow suites not run.
+  - Re-review Lows queued for follow-up:
+    - a missing owner takes the non-private shortcut;
+    - a failed owner lookup is not memoised;
+    - a transient lookup error gives the share-policy message;
+    - the hidden desk-default clear goes only through v1 PUT;
+    - admin existence check (403/404).
+
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
 - **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
