@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 
 from library_fixtures import make_run
@@ -445,7 +446,11 @@ def test_credit_snapshot_contains_reference_parity_for_cp_news() -> None:
         "web-4b753b",
         "See url_www.evil.example/x",
         "app.creditsights.com/articles/42",
+        "app.creditsights.com:443/articles/42",
+        "app.creditsights.com:443",
         "app.creditsights.com",
+        "1-s3://bucket",
+        ".https://evil.com",
         "ny.matrix.ms.com/articles/42",
         "ny.matrix.ms.com",
         "levfininsights.com",
@@ -461,8 +466,20 @@ def test_credit_snapshot_contains_reference_parity_for_cp_news() -> None:
     for clean in (
         "Web-based refinancing analysis stays clean.",
         "Chart data: debt maturities",
+        "1a://foo",
     ):
         assert credit_snapshot.contains_reference(clean) is False, clean
+
+
+def test_credit_snapshot_contains_reference_linear_on_adversarial_inputs() -> None:
+    for payload in (
+        "a-" * 10000 + "!",
+        "a." * 10000 + "!",
+        "1a-" * 10000 + "!",
+    ):
+        t0 = time.perf_counter()
+        assert credit_snapshot.contains_reference(payload) is False
+        assert time.perf_counter() - t0 < 0.5
 
 
 def test_handoff_fields_parses_golden_cp_news_and_stated_gap_variant() -> None:

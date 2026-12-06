@@ -49,8 +49,13 @@ it("containsReference catches news_pack:<id>, retained web IDs, and raw URLs", (
   expect(containsReference("http://evil.example/x")).toBe(true);
   expect(containsReference("See url_www.evil.example/x")).toBe(true);
   expect(containsReference("app.creditsights.com/articles/42")).toBe(true);
+  expect(containsReference("app.creditsights.com:443/articles/42")).toBe(true);
+  expect(containsReference("app.creditsights.com:443")).toBe(true);
   expect(containsReference("app.creditsights.com")).toBe(true);
   expect(containsReference("app.creditsights.com?docid=42")).toBe(true);
+  expect(containsReference("1-s3://bucket")).toBe(true);
+  expect(containsReference(".https://evil.com")).toBe(true);
+  expect(containsReference("1a://foo")).toBe(false);
   expect(containsReference("ny.matrix.ms.com/articles/42")).toBe(true);
   expect(containsReference("ny.matrix.ms.com")).toBe(true);
   expect(containsReference("levfininsights.com")).toBe(true);
@@ -334,4 +339,92 @@ it("renders stated-gap withheld note cleanly when CP-NEWS records zero dated cat
   expect(screen.getByText("Issuer news")).toBeInTheDocument();
   expect(screen.getByRole("note")).toHaveTextContent("no dated catalysts");
   expect(document.body.textContent).not.toMatch(/\bCP-NEWS\b/);
+});
+
+it("strips explicit-port portal hosts and 2-level balanced parens from calendar event names", () => {
+  const entry = cpNewsEntry([
+    {
+      line: 47,
+      cells: [
+        "2026-12-18",
+        "day",
+        "2026-11-24",
+        "TLB deadline (app.creditsights.com:443/articles/42)",
+        "Scheduled — Deadline",
+        "news_pack:np-002",
+        "Wall",
+      ],
+    },
+    {
+      line: 48,
+      cells: [
+        "2026-12-19",
+        "day",
+        "2026-11-24",
+        "TLB deadline (app.creditsights.com:443)",
+        "Scheduled — Deadline",
+        "news_pack:np-003",
+        "Wall",
+      ],
+    },
+    {
+      line: 49,
+      cells: [
+        "2026-12-20",
+        "day",
+        "2026-11-24",
+        "Portal notice (https://www.creditsights.com/a(b(c)d)/e)",
+        "Scheduled — Deadline",
+        "news_pack:np-004",
+        "Wall",
+      ],
+    },
+  ]);
+
+  const calendar = buildCalendar([entry], "nb-run");
+  expect(calendar.rows.map((r) => r.cells[3])).toEqual([
+    "TLB deadline",
+    "TLB deadline",
+    "Portal notice",
+  ]);
+});
+
+it("handles adversarial ReDoS payloads in linear time", () => {
+  const calendarPayloads: [string, string][] = [
+    [`Event https://www.creditsights.com/(${"a".repeat(200)}!`, "See Evidence"],
+    [`Event app.creditsights.com:443/(${"a".repeat(200)}!`, "See Evidence"],
+    [`${"a-".repeat(5000)} news_pack:np-002`, "a-".repeat(5000)],
+    [`${"a.".repeat(5000)} news_pack:np-002`, "a.".repeat(5000)],
+    [`${"a_".repeat(5000)} news_pack:np-002`, "a_".repeat(5000)],
+    [`${" ".repeat(10000)} news_pack:np-002`, "See Evidence"],
+    [`Event${" ".repeat(10000)}note (news_pack:np-002)`, `Event${" ".repeat(10000)}note`],
+  ];
+
+  for (const [payload, expected] of calendarPayloads) {
+    const entry = cpNewsEntry([
+      {
+        line: 47,
+        cells: [
+          "2026-12-18",
+          "day",
+          "2026-11-24",
+          payload,
+          "Scheduled — Deadline",
+          "news_pack:np-002",
+          "Wall",
+        ],
+      },
+    ]);
+    const t0 = performance.now();
+    const calendar = buildCalendar([entry], "nb-run");
+    const elapsed = performance.now() - t0;
+    expect(calendar.rows[0]?.cells[3]).toBe(expected);
+    expect(elapsed).toBeLessThan(250);
+  }
+
+  for (const payload of [`${"a-".repeat(5000)}!`, `${"a.".repeat(5000)}!`]) {
+    const t0 = performance.now();
+    expect(containsReference(payload)).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(250);
+  }
 });

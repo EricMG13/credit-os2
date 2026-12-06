@@ -58,20 +58,20 @@ const UNREADABLE_REASON = "An event row could not be read.";
 const UNREADABLE_ROW = "This row could not be read";
 
 const EVENT_INLINE_PORTAL_HOSTS =
-  "(?:[a-z0-9-]+\\.)*(?:creditsights\\.com|levfininsights\\.com|spglobal\\.com|moodys\\.com|fitchratings\\.com|fitchsolutions\\.com|bloomberg\\.com|rbccm\\.com|ny\\.matrix\\.ms\\.com|morganstanley\\.com|ubs\\.com|bnpparibas\\.com|marquee\\.gs\\.com|safelinks\\.protection\\.outlook\\.com)";
-const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\((?:[^\s()]*|\([^\s()]*\))*\)[^\s()>\]]*)*`;
-const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
+  "(?<![A-Za-z0-9.-])(?:[a-z0-9-]+\\.)*(?:creditsights\\.com|levfininsights\\.com|spglobal\\.com|moodys\\.com|fitchratings\\.com|fitchsolutions\\.com|bloomberg\\.com|rbccm\\.com|ny\\.matrix\\.ms\\.com|morganstanley\\.com|ubs\\.com|bnpparibas\\.com|marquee\\.gs\\.com|safelinks\\.protection\\.outlook\\.com)";
+const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
+const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
 const EVENT_INLINE_CITATION = new RegExp(
   String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[^\s,;|)\]]+)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
   "i",
 );
 const EVENT_INLINE_REFERENCE = new RegExp(
-  String.raw`(?:\s+(?:per|from|in|see)\s+)?(?:${EVENT_INLINE_CITATION.source}|[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  String.raw`(?:(?<!\s)\s+(?:per|from|in|see)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
   "gi",
 );
 const UNSAFE_INLINE_SCHEME = /(?<![A-Za-z0-9])(?:javascript|vbscript|data):/i;
 const EMPTY_BRACKET_RE =
-  /\(\s*(?:(?:per|from|in|see)\b|[;,\s])*\)|\[\s*(?:(?:per|from|in|see)\b|[;,\s])*\]/gi;
+  /\((?:(?:per|from|in|see)\b|[;,\s])*\)|\[(?:(?:per|from|in|see)\b|[;,\s])*\]/gi;
 
 function hasBalancedDelimiters(text: string) {
   let parens = 0;
@@ -111,7 +111,7 @@ function eventDisplay(cells: string[]) {
         .replace(EMPTY_BRACKET_RE, "")
         .replace(EMPTY_BRACKET_RE, "")
         .trim()
-        .replace(/[\s,;:([]+$/, "");
+        .replace(/(?<![\s,;:(\[])[\s,;:(\[]+$/, "");
       return name && hasBalancedDelimiters(name) && !containsReference(name)
         ? readerText(name)
         : "See Evidence";

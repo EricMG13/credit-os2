@@ -224,13 +224,15 @@ _FILE_REFERENCE = re.compile(
 )
 _LONG_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b", _FLAGS)
 _PORTAL_HOST_PATTERN = (
-    r"(?<![A-Za-z0-9])(?:[a-z0-9-]+\.)*(?:creditsights\.com|levfininsights\.com|"
+    r"(?<![A-Za-z0-9])(?:creditsights\.com|levfininsights\.com|"
     r"spglobal\.com|moodys\.com|fitchratings\.com|fitchsolutions\.com|bloomberg\.com|"
     r"rbccm\.com|ny\.matrix\.ms\.com|morganstanley\.com|ubs\.com|bnpparibas\.com|"
-    r"marquee\.gs\.com|safelinks\.protection\.outlook\.com)(?:[/?#]\S*)?(?![A-Za-z0-9-])"
+    r"marquee\.gs\.com|safelinks\.protection\.outlook\.com)"
+    r"(?::\d+)?(?:[/?#]\S*)?(?![A-Za-z0-9-])"
 )
 _ADDRESS_REFERENCE = re.compile(
-    rf"(?:(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*://|[a-z]:/\S|(?<![A-Za-z0-9])www\.|"
+    rf"(?:(?<![A-Za-z0-9+.-])(?:[0-9][A-Za-z0-9]*[+.-]|[+.-])*[a-z][a-z0-9+.-]*://|"
+    rf"[a-z]:/[^/\s]|(?<![A-Za-z0-9])www\.|"
     rf"(?<![A-Za-z0-9])(?:(?:javascript|vbscript|mailto|blob):\s*\S|data:\S)|"
     rf"{_PORTAL_HOST_PATTERN}|"
     r"(?:^|[\s(`\"':])(?:(?:~|\.{1,2})/\S|/{1,2}[^\s/]+/\S|[a-z]:\\\S|\\\\\S))",
