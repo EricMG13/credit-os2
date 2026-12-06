@@ -242,3 +242,56 @@ def test_permanent_supply(field: str, supply: str) -> None:
 
 def test_legacy_spread_is_not_supplied() -> None:
     assert resolve("legacy:spread").supply.startswith("not_supplied:")
+
+
+# --- bench units (ruling 2026-12-05 item 1.5; plan 3.1) ------------------------
+
+
+@pytest.mark.parametrize("measure", ["mid_3y_dm", "mid_ytm", "ytw", "oas", "z_spread"])
+def test_bench_output_is_bps_one_place(measure: str) -> None:
+    spec = resolve(f"bench.{measure}")
+    assert spec.unit == "bps"
+    assert spec.display_places == 1
+
+
+# --- column-form legacy ids (plan 3.1 same-measure ids) -------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "canonical"),
+    [
+        ("legacy:fact:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
+        ("legacy:fact:cp-1/leverage/total-debt-ebitda", "cp1.ratio.gross_lev"),
+        ("legacy:fact:cp-1/interest-cover/ebitda-cash-interest", "cp1.ratio.int_cov"),
+        ("legacy:mkt:spread", "legacy:spread"),
+    ],
+)
+def test_resolve_column_form_legacy(given: str, canonical: str) -> None:
+    assert resolve(given).id == canonical
+
+
+def test_resolve_column_form_legacy_spread_is_not_supplied() -> None:
+    assert resolve("legacy:mkt:spread").supply.startswith("not_supplied:")
+
+
+@pytest.mark.parametrize(
+    "given",
+    ["legacy:fact:dm", "legacy:mkt:cp-1/leverage/net-debt-ebitda"],
+)
+def test_resolve_column_form_wrong_prefix_refused(given: str) -> None:
+    with pytest.raises(UnknownField):
+        resolve(given)
+
+
+# --- non-string input -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [None, 7])
+def test_resolve_refuses_non_string(value: object) -> None:
+    with pytest.raises(UnknownField):
+        resolve(value)  # type: ignore[arg-type]
+
+
+def test_resolve_metric_refuses_none() -> None:
+    with pytest.raises(UnknownField):
+        resolve_metric(None)  # type: ignore[arg-type]
