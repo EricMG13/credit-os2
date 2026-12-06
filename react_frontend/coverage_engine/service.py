@@ -200,15 +200,24 @@ class CoverageService:
         key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
-        rows = self._rows(principal, entry, scope, watchlist=watchlist)
+        rows = tuple(self._rows(principal, entry, scope, watchlist=watchlist))
         projected = _checked(project.project_rows(rows, ref, instruments))
-        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized)
+        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized, unpaged=True)
         check_deadline()
+        page = normalized.get("page", {})
+        offset, limit = page.get("offset", 0), page.get("limit", qe.DEFAULT_PAGE_LIMIT)
         tid = result.cohort_trace_id
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
         stats.pop("operands", None)
-        data = {"rows": result.rows, "totalCount": result.total_count, "cohortStats": stats or None}
+        data = {"rows": result.rows[offset : offset + limit], "totalCount": result.total_count}
+        data["cohortStats"] = stats or None
+        include_unverified = normalized.get("includeUnverified") is True
+        data.update(
+            project.monitor_context(
+                entry, scope, rows, result.rows, include_unverified=include_unverified
+            )
+        )
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded

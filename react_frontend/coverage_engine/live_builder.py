@@ -310,7 +310,14 @@ def build_live_universe(
     pub = _publication(deps.layout)
     workspace = pub["workspace"]
     projection = signal.projection
-    stories = dict(projection.news_by_library_key) if projection else {}
+    news = projection.news_by_library_key if projection else {}
+    stories = {
+        key: {
+            "count7d": item.get("count7d", 0),
+            "stories": item.get("recent", item.get("stories", ()))[:3],
+        }
+        for key, item in news.items()
+    }
     snap = deps.market_desk.snapshot() if deps.market_desk else None
     budget = max(0.01, 0.22 - (monotonic() - started))
     pins = (
