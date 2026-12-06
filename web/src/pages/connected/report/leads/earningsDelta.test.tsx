@@ -1711,9 +1711,70 @@ describe("a stated change written in basis points", () => {
   it("renders each stated change as the handoff cell reads (fidelity check)", () => {
     const { container } = lead(delta(bps));
     const drawn = (label: string) => words(rowMark(container, label));
-    expect(drawn("Gross margin")).toContain("+50 bps");
-    expect(drawn("EBITDA margin")).toContain("+100 basis points");
-    expect(drawn("Net margin")).toContain("+0.5 percentage points");
+    expect(drawn("Gross margin")).toBe("+50 bps");
+    expect(drawn("EBITDA margin")).toBe("+100 basis points");
+    expect(drawn("Net margin")).toBe("+0.5 percentage points");
     expect(container.textContent).not.toMatch(/percentage points\s+(?:bps|basis points)/);
+  });
+
+  const widenedBps = earningsTable(
+    ["Line Item", "FY2023", "FY2024", "YoY Change (Abs)"],
+    [
+      ["Gross margin", "58.3%", "58.8%", "+1 basis point"],
+      ["EBITDA margin", "51.6%", "52.6%", "+50 bps YoY"],
+      ["Operating margin", "31.0%", "31.5%", "+50 bps, reported"],
+      ["EBIT margin", "24.0%", "24.5%", "+50 basis pts"],
+      ["Pre-tax margin", "20.0%", "19.8%", "-25 bp"],
+      ["Net margin", "19.7%", "20.2%", "+50 pp"],
+      ["Cash margin", "10.0%", "10.5%", "+0.5%"],
+    ],
+  );
+  it("widens stated basis-point wording and qualifiers without scaling them as percentage points", () => {
+    const { kpis: figure } = earningsDelta(delta(widenedBps));
+    expect(figure.kind).toBe("ready");
+    if (figure.kind !== "ready") throw new Error("expected kpis");
+    const pairs = figure.groups.flatMap((one) => one.drawn);
+    expect(
+      pairs.map((pair) => [pair.label, pair.change?.text, pair.change?.basis, pair.change?.sign]),
+    ).toEqual([
+      ["Gross margin", "+1 basis point", "stated", 1],
+      ["EBITDA margin", "+50 bps YoY", "stated", 1],
+      ["Operating margin", "+50 bps, reported", "stated", 1],
+      ["EBIT margin", "+50 basis pts", "stated", 1],
+      ["Pre-tax margin", "−25 bp", "stated", -1],
+      ["Net margin", "+50 percentage points", "stated", 1],
+      ["Cash margin", "+0.5%", "stated", null],
+    ]);
+  });
+  it("renders widened stated basis-point wording verbatim in the chart and table view", () => {
+    const { container } = lead(delta(widenedBps));
+    const drawn = (label: string) => words(rowMark(container, label));
+    expect(drawn("Gross margin")).toBe("+1 basis point");
+    expect(drawn("EBITDA margin")).toBe("+50 bps YoY");
+    expect(drawn("Operating margin")).toBe("+50 bps, reported");
+    expect(drawn("EBIT margin")).toBe("+50 basis pts");
+    expect(drawn("Pre-tax margin")).toBe("−25 bp");
+    expect(drawn("Net margin")).toBe("+50 percentage points");
+    expect(drawn("Cash margin")).toBe("+0.5%");
+
+    const tile = screen.getByRole("region", { name: "Margins and KPIs" });
+    const reading = drawingsIn(tile)[0]?.getAttribute("aria-label") ?? "";
+    expect(reading).toContain("Gross margin 58.3% in FY2023 and 58.8% in FY2024, +1 basis point");
+    expect(reading).toContain("EBITDA margin 51.6% in FY2023 and 52.6% in FY2024, +50 bps YoY");
+    expect(reading).toContain(
+      "Operating margin 31.0% in FY2023 and 31.5% in FY2024, +50 bps, reported",
+    );
+    expect(reading).toContain("EBIT margin 24.0% in FY2023 and 24.5% in FY2024, +50 basis pts");
+    expect(reading).toContain("Pre-tax margin 20.0% in FY2023 and 19.8% in FY2024, −25 bp");
+
+    expect(rowsOf(tile)).toEqual([
+      ["Gross margin", "%", "FY2023", "58.3%", "FY2024", "58.8%", "+1 basis point"],
+      ["EBITDA margin", "%", "FY2023", "51.6%", "FY2024", "52.6%", "+50 bps YoY"],
+      ["Operating margin", "%", "FY2023", "31.0%", "FY2024", "31.5%", "+50 bps, reported"],
+      ["EBIT margin", "%", "FY2023", "24.0%", "FY2024", "24.5%", "+50 basis pts"],
+      ["Pre-tax margin", "%", "FY2023", "20.0%", "FY2024", "19.8%", "−25 bp"],
+      ["Net margin", "%", "FY2023", "19.7%", "FY2024", "20.2%", "+50 percentage points"],
+      ["Cash margin", "%", "FY2023", "10.0%", "FY2024", "10.5%", "+0.5%"],
+    ]);
   });
 });
