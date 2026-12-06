@@ -151,3 +151,4 @@ def test_instrument_deadline_does_not_cache_partial_projection(
         ("leg-1", 450),
         ("leg-2", 500),
     ]
+    assert len(ring._responses) == 1

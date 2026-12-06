@@ -933,11 +933,11 @@ def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(
     fail_submit = threading.Event()
     worker_finished = threading.Event()
     operation_started = threading.Event()
+    submit_error = RuntimeError("submission rejected")
 
     class _FailFirstPool:
-        def __init__(self, **_kwargs: Any) -> None:
-            self.workers = 0
-            self.peak_workers = 0
+        def __init__(self, max_workers: int) -> None:
+            assert max_workers == 1
 
         def submit(self, fn: Any) -> Any:
             nonlocal attempts
@@ -954,14 +954,11 @@ def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(
                         future.set_exception(error)
                 worker_finished.set()
 
-            self.workers += 1
-            self.peak_workers = max(self.peak_workers, self.workers)
             threading.Thread(target=execute, daemon=True).start()
             if attempts == 1:
                 assert callback_handed.wait(timeout=1)
                 assert fail_submit.wait(timeout=1)
-                self.workers -= 1
-                raise RuntimeError("submission rejected")
+                raise submit_error
             return future
 
         def shutdown(self, **_kwargs: Any) -> None:
@@ -990,9 +987,9 @@ def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(
         assert not began_before_submit_failed
         assert not started
         assert run_done.wait(timeout=1) and worker_finished.wait(timeout=1)
-        assert len(error) == 1 and str(error[0]) == "submission rejected"
+        assert error == [submit_error] and error[0] is submit_error
         assert started == [] and gate.active == 0
         pool = gate._pool
         assert gate.run(lambda: started.append("success")) is None
         assert started == ["success"] and gate.active == 0
-        assert pool is not None and pool.peak_workers <= 2
+        assert pool is not None and attempts == 2
