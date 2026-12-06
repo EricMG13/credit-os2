@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import re
 import sqlite3
 import stat
 import threading
@@ -17,7 +16,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
-from time import monotonic, time_ns
+from time import monotonic
 from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import SplitResult
@@ -344,25 +343,9 @@ _PINS_GENERATION_SQL = """SELECT MAX(generation,
     FROM pinned_signal_state WHERE id = 1"""
 
 
-_EPOCH_FORMAT = re.compile(r"(\d{20})-[0-9a-f]{32}")
-
-
 def mint_epoch() -> str:
-    """A new projection epoch: the publish time in nanoseconds, zero-padded, then a random tail.
-    Epochs of this form are ordered by that stamp (`epoch_is_newer`)."""
-    return f"{time_ns():020d}-{uuid.uuid4().hex}"
-
-
-def epoch_is_newer(candidate: str, stored: str) -> bool:
-    """Whether a projection of `candidate` epoch may replace pins of `stored` epoch. Two minted
-    epochs are ordered by their publish stamp, so a read of an older file that finishes late
-    never wins. An epoch without a stamp (a legacy value) cannot be ordered: any difference is
-    taken as newer, as before. A stamped epoch is not refused by the system clock stepping back
-    on the publisher host; that refusal is logged by the desk."""
-    if candidate == stored:
-        return False
-    new, old = _EPOCH_FORMAT.fullmatch(candidate), _EPOCH_FORMAT.fullmatch(stored)
-    return True if new is None or old is None else new[1] > old[1]
+    """A new projection epoch. The desk never orders epochs: a different epoch resets its pins."""
+    return uuid.uuid4().hex
 
 
 _StoredPins = tuple[int, str, dict[tuple[str, str, str], str], list[sqlite3.Row]]
@@ -1704,9 +1687,10 @@ class Desk:
         deadline_s: float | None = None,
     ) -> None:
         """Store the Signal projection's pins. It writes only when the identities, generation or
-        epoch differ from what is stored, found first without the write lock. A projection of
-        another, newer epoch (its file was lost and republished) replaces the pins whatever its
-        generation; an older epoch is refused; an empty epoch is not given. With `deadline_s`, the
+        epoch differ from what is stored, found first without the write lock. A projection of a
+        different epoch (its file was lost, republished or restored) replaces the pins whatever
+        its generation, so the pins can never stay fixed to an epoch; a stale call that lands
+        late is put right by the next fresh read. An empty epoch is not given. With `deadline_s`, the
         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
         epoch = epoch or None
@@ -1772,8 +1756,7 @@ class Desk:
             return None
         gen, stored_epoch, rows, raw = stored
         if epoch is not None and epoch != stored_epoch:
-            # A reset (the projection file was replaced) unless the epoch is an older one.
-            return _pinned_issuers(raw) if not epoch_is_newer(epoch, stored_epoch) else None
+            return None  # a different epoch (the projection file was replaced) resets the pins
         if generation is not None and generation < gen:
             return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
         wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
@@ -1827,9 +1810,6 @@ class Desk:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
         stored, stored_epoch = row
-        if epoch is not None and epoch != stored_epoch and not epoch_is_newer(epoch, stored_epoch):
-            _LOGGER.warning("A Signal projection of an older epoch was refused.")
-            return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
         reset = epoch is not None and epoch != stored_epoch
         gen = stored if generation is None else generation
         if gen < stored and not reset:

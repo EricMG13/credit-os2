@@ -218,36 +218,11 @@ def _epoch(n: int) -> str:
     return f"{n:020d}-{'0' * 31}{n % 10}"
 
 
-def test_desk_refuses_a_stale_projection_of_an_older_epoch(tmp_path: Path) -> None:
-    desk = market.Desk(tmp_path)
-    old, new = (MarketIssuer("k-old", "Old"),), (MarketIssuer("k-new", "New"),)
-    desk.update_pinned_signal_identities(old, generation=50, epoch=_epoch(1))
-    desk.update_pinned_signal_identities(new, generation=1, epoch=_epoch(2))
-    assert _pin_state(tmp_path) == (1, _epoch(2))
-    desk.update_pinned_signal_identities(old, generation=50, epoch=_epoch(1))
-    assert _pin_state(tmp_path) == (1, _epoch(2))
-    assert desk.pinned_signal_identities() == new
-    assert _pins(tmp_path) == new
-
-
 def test_desk_still_resets_on_a_legacy_or_unordered_epoch(tmp_path: Path) -> None:
     desk = market.Desk(tmp_path)
     desk.update_pinned_signal_identities((MarketIssuer("k1", "One"),), generation=5, epoch=None)
     desk.update_pinned_signal_identities((), generation=1, epoch=_epoch(3))
     assert _pin_state(tmp_path) == (1, _epoch(3))
-
-
-def test_publisher_epochs_are_ordered_by_a_publish_stamp(tmp_path: Path) -> None:
-    pub = sp.SignalProjectionPublisher(tmp_path)
-    assert pub.publish_candidate(pub.next_generation(), {})
-    first = sp._load_projection(pub._path)
-    pub._path.unlink()
-    pub2 = sp.SignalProjectionPublisher(tmp_path)
-    assert pub2.publish_candidate(pub2.next_generation(), {})
-    second = sp._load_projection(pub2._path)
-    assert first is not None and second is not None
-    assert market.epoch_is_newer(second.epoch, first.epoch)
-    assert not market.epoch_is_newer(first.epoch, second.epoch)
 
 
 def test_reader_keeps_the_newer_read_when_an_older_read_finishes_late() -> None:
