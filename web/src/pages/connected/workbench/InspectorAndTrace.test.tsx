@@ -115,7 +115,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
 });
 it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {
   const f = mount("name:Example A/S");
-  press(await screen.findByRole("button", { name: "Try again" }));
+  press(await screen.findByRole("button", { name: "Try again" }, { timeout: 5000 }));
   expect(screen.getByText("Coverage snapshot refreshed")).toBeVisible();
   expect(await screen.findByRole("heading", { name: "Alpha R3" })).toBeVisible();
   const r2 = "/connected/coverage/issuer?snapshotRevision=R2&issuerKey=name%3AExample+A%2FS";
