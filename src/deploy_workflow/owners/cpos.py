@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import threading
 import warnings
@@ -2747,37 +2748,75 @@ _COMPARISON_FILE = re.compile(
 )
 
 
-def _comparison_paths(root: Path) -> dict[str, Path]:
-    paths = {path.name: path for path in root.iterdir()}
-    if (inputs := paths.get("inputs")) is not None and _is_plain_dir(inputs):
-        nested = {f"inputs/{path.name}": path for path in inputs.iterdir()}
-        if nested:
-            del paths["inputs"]
-            paths.update(nested)
-    return paths
+_COMPARISON_DIRECTORY_FLAGS = os.O_RDONLY | platform_io.flags("O_DIRECTORY", "O_NOFOLLOW")
+_COMPARISON_OPEN_FLAGS = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")
+
+
+def _read_comparison_file(path: Path, directory_fd: int | None) -> bytes:
+    if directory_fd is None and not _is_plain_file(path):
+        raise ValueError("cp8_bundle_files: nonregular publication file")
+    target = path if directory_fd is None else path.name
+    fd = os.open(target, _COMPARISON_OPEN_FLAGS, dir_fd=directory_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("cp8_bundle_files: nonregular publication file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(fd)
+
+
+def _comparison_directory(
+    path: Path, stack: contextlib.ExitStack, parent: int | None = None
+) -> tuple[int | None, set[str]]:
+    if os.open not in os.supports_dir_fd or os.listdir not in os.supports_fd:
+        if not _is_plain_dir(path):
+            raise ValueError("cp8_bundle_files: nonregular publication directory")
+        return None, set(os.listdir(path))
+    fd = os.open(path if parent is None else path.name, _COMPARISON_DIRECTORY_FLAGS, dir_fd=parent)
+    stack.callback(os.close, fd)
+    return fd, set(os.listdir(fd))
+
+
+def _read_comparison_bundle(
+    receipt_path: Path, digest: str
+) -> tuple[bytes, dict[str, Any], dict[str, Hash], dict[str, bytes]]:
+    root = receipt_path.parent
+    with contextlib.ExitStack() as stack:
+        root_fd, names = _comparison_directory(root, stack)
+        receipt_raw = _read_comparison_file(receipt_path, root_fd)
+        if _sha(receipt_raw) != digest:
+            raise ValueError("cp8_bundle_changed: delivery receipt")
+        receipt = json.loads(receipt_raw, object_pairs_hook=_comparison_json_object)
+        hashes = TypeAdapter(dict[str, Hash]).validate_python(receipt["files"])
+        if (
+            not {"view.json", "report-view.json"} <= hashes.keys()
+            or "delivery.json" in hashes
+            or any(_COMPARISON_FILE.fullmatch(name) is None for name in hashes)
+        ):
+            raise ValueError("cp8_bundle_files: unsafe or incomplete delivery file set")
+        inputs_fd = None
+        if "inputs" in names - {receipt_path.name} and "inputs" not in hashes:
+            inputs_fd, nested = _comparison_directory(root / "inputs", stack, root_fd)
+            if nested:
+                names.remove("inputs")
+                names.update(f"inputs/{name}" for name in nested)
+        if names != hashes.keys() | {receipt_path.name}:
+            raise ValueError("cp8_bundle_files: unlisted or missing publication files")
+        files = {
+            name: _read_comparison_file(root / name, inputs_fd if "/" in name else root_fd)
+            for name in hashes
+        }
+    return receipt_raw, receipt, hashes, files
 
 
 def _comparison_bundle(base: Path, spec: HandoffInput) -> tuple[View, dict[str, bytes]]:
     """Check complete frozen bundle bytes and their embedded report/view consistency."""
     receipt_path = _check_no_symlink_walk(base, spec.path)
-    receipt_raw = receipt_path.read_bytes()
-    if _sha(receipt_raw) != spec.sha256:
-        raise ValueError("cp8_bundle_changed: delivery receipt")
-    receipt = json.loads(receipt_raw)
-    hashes = TypeAdapter(dict[str, Hash]).validate_python(receipt["files"])
-    required = {"view.json", "report-view.json"}
-    if (
-        not required <= set(hashes)
-        or "delivery.json" in hashes
-        or any(_COMPARISON_FILE.fullmatch(name) is None for name in hashes)
-    ):
-        raise ValueError("cp8_bundle_files: unsafe or incomplete delivery file set")
-    paths = _comparison_paths(receipt_path.parent)
-    if set(paths) != set(hashes) | {receipt_path.name} or not all(
-        _is_plain_file(path) for path in paths.values()
-    ):
-        raise ValueError("cp8_bundle_files: unlisted, missing or nonregular publication files")
-    files = {name: paths[name].read_bytes() for name in hashes}
+    try:
+        receipt_raw, receipt, hashes, files = _read_comparison_bundle(receipt_path, spec.sha256)
+    except OSError as exc:
+        raise ValueError("cp8_bundle_files: cannot open publication file or directory") from exc
     if any(_sha(files[name]) != digest for name, digest in hashes.items()):
         raise ValueError("cp8_bundle_changed: publication bytes")
     if receipt.get("cp_model_published") is True and "model.html" not in files:
@@ -2847,13 +2886,26 @@ def _check_comparison_pair(request: ComparisonPlan, prior: View, current: View) 
         )
 
 
-_PORTAL_URL_KEYS = frozenset({"display_only_url", "displayOnlyUrl"})
+_PORTAL_URL_KEYS = frozenset({"display_only_url", "displayonlyurl"})
+# Receipt fields emitted by manual delivery, Markdown delivery and CP-8 comparison.
+_COMPARISON_RECEIPT_FIELDS = (
+    "kind",
+    "scope",
+    "analytical_runtime_executed",
+    "cp_model_published",
+    "cp_forecast_published",
+    "excel_output",
+    "signal_authority_schema",
+    "signal_authority",
+)
 
 
 def _strip_display_only_url(value: object) -> object:
     if isinstance(value, Mapping):
         return {
-            k: _strip_display_only_url(v) for k, v in value.items() if k not in _PORTAL_URL_KEYS
+            k: _strip_display_only_url(v)
+            for k, v in value.items()
+            if k.casefold() not in _PORTAL_URL_KEYS
         }
     if isinstance(value, list):
         return [_strip_display_only_url(v) for v in value]
@@ -2883,8 +2935,15 @@ def _is_private_comparison_object(obj: Mapping[str, object]) -> bool:
 def _is_portal_comparison_file(obj: object) -> bool:
     return (
         isinstance(obj, Mapping)
-        and not _PORTAL_URL_KEYS.isdisjoint(obj)
-        and set(obj) <= _PORTAL_URL_KEYS | {"source_id", "news_pack_id", "portal", "story_id"}
+        and not _PORTAL_URL_KEYS.isdisjoint(keys := {key.casefold() for key in obj})
+        and keys
+        <= {
+            *_PORTAL_URL_KEYS,
+            "source_id",
+            "news_pack_id",
+            "portal",
+            "story_id",
+        }
     )
 
 
@@ -2906,27 +2965,33 @@ def _is_excluded_comparison_json(obj: object) -> bool:
 def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
     cleaned: dict[str, bytes] = {}
     for name, raw in files.items():
-        if is_news_pack_reserved(name) or name.casefold().endswith(".eml"):
+        if (
+            name == "delivery.json"
+            or is_news_pack_reserved(name)
+            or name.casefold().endswith(".eml")
+        ):
             continue
         if name.casefold().endswith(".json"):
             try:
                 obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_comparison_json_object)
                 if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
                     continue
-                if any(_has_key_recursive(obj, key) for key in _PORTAL_URL_KEYS):
-                    raw = (
-                        json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
-                    ).encode()
+                stripped = _strip_display_only_url(obj)
+                if stripped != obj:
+                    raw = (json.dumps(stripped, sort_keys=True, indent=2) + "\n").encode()
             except (ValueError, RecursionError):
                 log.warning("Unreadable JSON excluded from comparison file %s", name)
                 continue
         cleaned[name] = raw
-    if cleaned != files and "delivery.json" in cleaned:
-        # Rebind the model-facing receipt to its sanitized files, including its file inventory.
-        receipt = json.loads(cleaned.pop("delivery.json"))
-        receipt.pop("files", None)
-        return with_receipt(cleaned, receipt)
-    return cleaned
+    if "delivery.json" not in files:
+        return cleaned
+    receipt = json.loads(files["delivery.json"])
+    safe_receipt = {
+        key: _strip_display_only_url(receipt[key])
+        for key in _COMPARISON_RECEIPT_FIELDS
+        if key in receipt and not _is_excluded_comparison_json(receipt[key])
+    }
+    return with_receipt(cleaned, safe_receipt)
 
 
 def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, bool]:
@@ -2964,8 +3029,7 @@ def _bundle_signal_authority(
     has_news = (
         "CP-NEWS.md" in files
         or any(m.module_id == "CP-NEWS" for m in view.modules)
-        or NEWS_PACK_SEALED_NAME in files
-        or f"inputs/{NEWS_PACK_SEALED_NAME}" in files
+        or any(is_news_pack_reserved(name) for name in files)
     )
     deliv_path = _check_no_symlink_walk(base, spec.path)
     run_parent = (
