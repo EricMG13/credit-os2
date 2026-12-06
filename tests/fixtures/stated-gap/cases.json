@@ -1,0 +1,18 @@
+{
+  "note": "Shared by tests/test_stated_gap_fixture.py (READER_STATED_GAP) and web/src/pages/connected/statedGap.test.ts (STATED_GAP_CELL). A cell is a stated gap when it starts with Not supplied, Not calculable or Not applicable (any case), a colon, optional spaces and at least one more character.",
+  "cases": [
+    {"text": "Not supplied: cash not stated", "gap": true, "reason": "cash not stated"},
+    {"text": "Not calculable: negative EBITDA", "gap": true, "reason": "negative EBITDA"},
+    {"text": "Not applicable: no rated debt", "gap": true, "reason": "no rated debt"},
+    {"text": "not supplied: lower case", "gap": true, "reason": "lower case"},
+    {"text": "NOT CALCULABLE: upper case", "gap": true, "reason": "upper case"},
+    {"text": "Not applicable:   spaced", "gap": true, "reason": "spaced"},
+    {"text": "Not supplied:", "gap": false, "reason": null},
+    {"text": "Not calculable:   ", "gap": false, "reason": null},
+    {"text": "Not supplied", "gap": false, "reason": null},
+    {"text": "Not available: other words", "gap": false, "reason": null},
+    {"text": " Not supplied: leading space", "gap": false, "reason": null},
+    {"text": "4.80", "gap": false, "reason": null},
+    {"text": "", "gap": false, "reason": null}
+  ]
+}

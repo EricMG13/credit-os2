@@ -9,6 +9,7 @@ import { TrendChart } from "@/components/chart/TrendChart";
 import { WaterfallChart, type WaterfallStep } from "@/components/chart/WaterfallChart";
 import { atPositions, periodPositions } from "@/components/chart/seriesData";
 import { writtenUnit } from "../publishedReport";
+import { STATED_GAP_CELL } from "../statedGap";
 import {
   amount,
   bounds,
@@ -78,7 +79,7 @@ function chartCells(table: SourceTable, columns: number[]) {
   return columns.every((index) =>
     table.rows.every((row) => {
       const cell = row[index] ?? "";
-      return amount(cell, row.at(-2)) !== null || /^Not supplied:\s*\S/.test(cell);
+      return amount(cell, row.at(-2)) !== null || STATED_GAP_CELL.test(cell);
     }),
   );
 }
@@ -247,7 +248,7 @@ function sharedPeriods(table: SourceTable, priorPeriod: number, currentPeriod: n
   const later = table.rows[0]?.[currentPeriod] ?? "";
   const valid =
     earlier !== later &&
-    [earlier, later].every((item) => item && !item.startsWith("Not supplied:")) &&
+    [earlier, later].every((item) => item && !STATED_GAP_CELL.test(item)) &&
     table.rows.every((row) => row[priorPeriod] === earlier && row[currentPeriod] === later);
   return { names: valid ? ([earlier, later] as [string, string]) : null, labels: [earlier, later] };
 }
