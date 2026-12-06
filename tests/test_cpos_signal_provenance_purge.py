@@ -16,6 +16,7 @@ from test_cpos_signal_authority_runtime import CUTOFF, _Ad, _ok, _rt, _seed, _up
 from deploy_vii.registry import dependencies
 from deploy_vii.registry import plan as plan_modules
 from deploy_workflow import handoff_contract, run_events
+from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.model import adapter, handoff, turn
 from deploy_workflow.owners import cpos
 
@@ -168,19 +169,29 @@ def test_t_accept_and_t_publish_6_tree_purge(tmp_path: Path, monkeypatch: Any) -
     out1 = tmp_path / "run1"
     run1_snap = _snapshot(out1)
 
-    in2 = tmp_path / "in_run2"
+    in2, (fp_dr,) = tmp_path / "in_run2", (out1 / "requests" / "CP-DR").iterdir()
     in2.mkdir()
-    r2_md = _md(f"Retained {secret} CP-2")
-    (in2 / "r2.md").write_bytes(r2_md)
-    up_2 = {
-        m: hashlib.sha256(_md(f"{secret} {m}" if m == "CP-DR" else f"Clean {m}")).hexdigest()
-        for m in dependencies(("CP-0", "CP-DR", "CP-2"))["CP-2"]
+    for src, dst in (
+        ("1.response.md", "r.md"),
+        ("1.review.json", "rev.json"),
+        ("1.signal_authority.json", "sa.json"),
+    ):
+        (in2 / dst).write_bytes((fp_dr / src).read_bytes())
+    up_dr = {
+        m: hashlib.sha256(_md(f"Clean {m}")).hexdigest()
+        for m in dependencies(("CP-0", "CP-DR"))["CP-DR"]
     }
-    pin_2 = cpos.RetainedHandoff(
-        path="r2.md",
-        sha256=hashlib.sha256(r2_md).hexdigest(),
+    pin_dr = cpos.RetainedHandoff(
+        path="r.md",
+        sha256=hashlib.sha256((in2 / "r.md").read_bytes()).hexdigest(),
         source_hashes={"s.txt": hashlib.sha256(b"Src.").hexdigest()},
-        upstream=up_2,
+        upstream=up_dr,
+        review=HandoffInput(
+            path="rev.json", sha256=hashlib.sha256((in2 / "rev.json").read_bytes()).hexdigest()
+        ),
+        signal_authority=HandoffInput(
+            path="sa.json", sha256=hashlib.sha256((in2 / "sa.json").read_bytes()).hexdigest()
+        ),
     )
     barrier, orig_verify = threading.Barrier(2), cpos.verify_delivery
 
@@ -206,11 +217,8 @@ def test_t_accept_and_t_publish_6_tree_purge(tmp_path: Path, monkeypatch: Any) -
             "run2",
             sig_root,
             ("CP-0", "CP-DR", "CP-2"),
-            lambda req, idx, r: _dr_handler(
-                "Desk" if json.loads(req.messages[1].text)["module_id"] == "CP-DR" else None,
-                lambda m: f"{secret} {m}" if m == "CP-DR" else f"Clean {m}",
-            )(req, idx, r),
-            retained={"CP-2": pin_2},
+            _dr_handler(None, lambda m: f"Down {secret}" if m == "CP-2" else f"Clean {m}"),
+            retained={"CP-DR": pin_dr},
         )
     out2 = tmp_path / "run2"
     assert not any(out2.glob("deliveries/*")) and not any(out2.glob("pending-deliveries/*"))

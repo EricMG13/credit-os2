@@ -127,6 +127,24 @@ class RetainedHandoff(HandoffInput):
 
     source_hashes: dict[str, Hash]
     upstream: dict[str, Hash]
+    review: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
+    provenance_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    legacy_origin_delivery: HandoffInput | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def provenance_shape(self) -> "RetainedHandoff":
+        if self.provenance_schema not in (None, "signal_authority/1"):
+            raise ValueError("cpos_retained_provenance: unsupported provenance_schema")
+        if (self.review is None) != (self.signal_authority is None):
+            raise ValueError("cpos_retained_provenance: review and signal_authority pair required")
+        if self.legacy_origin_delivery is not None and (
+            self.review is not None or self.provenance_schema is not None
+        ):
+            raise ValueError("cpos_retained_provenance: legacy_origin_delivery excludes sidecars")
+        return self
 
 
 class HandoffPlan(Contract):
@@ -148,6 +166,9 @@ class HandoffPlan(Contract):
     )
     overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    historical_signal_authority: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
     # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`), except that a
     # custom run is the base of a custom run of the same completed modules. A custom run records
@@ -340,11 +361,117 @@ def _is_plain_file(path: Path) -> bool:
     return not path.is_symlink() and path.is_file()
 
 
+def _read_verified_pin(base: Path, spec: HandoffInput, label: str) -> bytes:
+    path = base / spec.path
+    if not _is_plain_file(path):
+        raise ValueError(f"cpos_input_changed: {label}")
+    raw = path.read_bytes()
+    if _sha(raw) != spec.sha256:
+        raise ValueError(f"cpos_input_changed: {label}")
+    return raw
+
+
+def _has_key_recursive(obj: object, key: str) -> bool:
+    if isinstance(obj, Mapping):
+        return key in obj or any(_has_key_recursive(v, key) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_has_key_recursive(v, key) for v in obj)
+    return False
+
+
+def _verify_legacy_origin_delivery(
+    base: Path, spec: HandoffInput, module_id: str, retained_sha: str
+) -> None:
+    deliv_raw = _read_verified_pin(base, spec, f"{module_id} legacy_origin_delivery")
+    try:
+        deliv = json.loads(deliv_raw.decode("utf-8"))
+        hashes = TypeAdapter(dict[str, Hash]).validate_python(deliv["files"])
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
+    if (
+        not isinstance(deliv, dict)
+        or "signal_authority_schema" in deliv
+        or "signal_authority" in deliv
+        or _has_key_recursive(deliv, "signal_authority_sha256")
+        or "delivery.json" in hashes
+        or "CP-NEWS.md" in hashes
+        or any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n) is None for n in hashes)
+        or hashes.get(f"{module_id}.md") != retained_sha
+    ):
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    deliv_path = base / spec.path
+    if {p.name for p in deliv_path.parent.iterdir()} != set(hashes) | {deliv_path.name}:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    files: dict[str, bytes] = {}
+    for name, digest in hashes.items():
+        fp = deliv_path.parent / name
+        if not _is_plain_file(fp) or _sha(raw := fp.read_bytes()) != digest:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        files[name] = raw
+    if "view.json" in files:
+        view = View.model_validate_json(files["view.json"])
+        if any(m.module_id == "CP-NEWS" for m in view.modules) or any(
+            m.module_id == module_id and m.artifact_sha256 != retained_sha for m in view.modules
+        ):
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+
+
+@dataclass(frozen=True)
+class _AttemptCtx:
+    retained: bytes | None = None
+    fresh: bool = True
+    verifier: SignalAuthorityVerifier | None = None
+    upstream_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
+    module_id: str = ""
+    manifest_dir: Path | None = None
+    execution: str = "synthetic"
+    retained_spec: RetainedHandoff | None = None
+
+
+def _resolve_retained_authority(
+    ctx: _AttemptCtx, retained_sha: str
+) -> tuple[AdmittedSignalSet, bytes]:
+    spec = ctx.retained_spec
+    if spec is not None and spec.review is not None:
+        if ctx.manifest_dir is None or spec.signal_authority is None:
+            raise SignalAuthorityRevoked("signal_authority_provenance_missing")
+        rev_raw = _read_verified_pin(ctx.manifest_dir, spec.review, f"{ctx.module_id} review")
+        auth_raw = _read_verified_pin(
+            ctx.manifest_dir, spec.signal_authority, f"{ctx.module_id} signal_authority"
+        )
+        try:
+            rev_obj = json.loads(rev_raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(f"cpos_retained_provenance: {ctx.module_id} review invalid") from exc
+        if (
+            not isinstance(rev_obj, dict)
+            or rev_obj.get("response_sha256") != retained_sha
+            or rev_obj.get("signal_authority_sha256") != spec.signal_authority.sha256
+        ):
+            raise ValueError(
+                f"cpos_retained_provenance: {ctx.module_id} common-origin review mismatch"
+            )
+        module_admitted = AdmittedSignalSet.from_bytes(auth_raw)
+        verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+        return module_admitted, auth_raw
+    if spec is not None and spec.legacy_origin_delivery is not None:
+        if ctx.manifest_dir is None:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        _verify_legacy_origin_delivery(
+            ctx.manifest_dir, spec.legacy_origin_delivery, ctx.module_id, retained_sha
+        )
+        verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+        empty = AdmittedSignalSet()
+        return empty, empty.to_bytes()
+    if ctx.execution == "live-provider" or ctx.verifier is not None:
+        raise SignalAuthorityRevoked("signal_authority_provenance_missing")
+    verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+    empty = AdmittedSignalSet()
+    return empty, empty.to_bytes()
+
+
 def _existing_attempt_authority(
-    authority_path: Path,
-    review_path: Path,
-    upstream_admitted: AdmittedSignalSet,
-    verifier: SignalAuthorityVerifier | None,
+    authority_path: Path, review_path: Path, ctx: _AttemptCtx
 ) -> tuple[AdmittedSignalSet, bytes | None]:
     if authority_path.is_symlink() or review_path.is_symlink():
         raise SignalAuthorityRevoked("signal_authority_symlink")
@@ -361,10 +488,15 @@ def _existing_attempt_authority(
             raise SignalAuthorityRevoked("signal_authority_spurious")
     elif authority_path.is_file():
         auth_bytes = authority_path.read_bytes()
+    elif ctx.retained is not None:
+        _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
+        _put(authority_path, auth_bytes)
+    elif ctx.execution == "live-provider" or ctx.verifier is not None:
+        raise SignalAuthorityRevoked("signal_authority_missing")
     module_admitted = (
         AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
     )
-    verify_admitted_signal(upstream_admitted.union(module_admitted), verifier)
+    verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
     return module_admitted, auth_bytes
 
 
@@ -374,14 +506,6 @@ def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> Admitt
     return (
         execute.admitted_signal_set if isinstance(execute, HandoffExecutor) else AdmittedSignalSet()
     )
-
-
-@dataclass(frozen=True)
-class _AttemptCtx:
-    retained: bytes | None = None
-    fresh: bool = True
-    verifier: SignalAuthorityVerifier | None = None
-    upstream_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
 
 
 def _prepare_attempt_response(
@@ -395,13 +519,10 @@ def _prepare_attempt_response(
     review_path = folder / f"{attempt}.review.json"
     authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
     if response_path.exists():
-        module_admitted, auth_bytes = _existing_attempt_authority(
-            authority_path, review_path, ctx.upstream_admitted, ctx.verifier
-        )
+        module_admitted, auth_bytes = _existing_attempt_authority(authority_path, review_path, ctx)
         return response_path.read_bytes(), module_admitted, auth_bytes
     if ctx.retained is not None:
-        module_admitted = AdmittedSignalSet()
-        verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+        module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
         response = ctx.retained
     else:
         response = execute(current)
@@ -409,7 +530,7 @@ def _prepare_attempt_response(
             raise ValueError("cpos_response: executor must return bytes")
         module_admitted = _executor_admitted_signal(execute)
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
-    auth_bytes = module_admitted.to_bytes()
+        auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
     _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}")
     if ctx.retained is None and ctx.fresh:
@@ -428,8 +549,11 @@ def _handoff(  # noqa: PLR0913 - existing signature
     *,
     retained: bytes | None = None,
     fresh: bool = True,
+    retained_spec: RetainedHandoff | None = None,
+    manifest_dir: Path | None = None,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     upstream_admitted: AdmittedSignalSet | None = None,
+    execution: str = "synthetic",
     on_admitted: Callable[[AdmittedSignalSet], None] | None = None,
 ) -> tuple[bytes, str]:
     """Retain before checking; resume checked bytes, never a half-finished call. ``fresh`` is
@@ -463,7 +587,16 @@ def _handoff(  # noqa: PLR0913 - existing signature
             current,
             folder,
             execute,
-            _AttemptCtx(retained, fresh, signal_authority_verifier, upstream),
+            _AttemptCtx(
+                retained,
+                fresh,
+                signal_authority_verifier,
+                upstream,
+                task.module_id,
+                manifest_dir,
+                execution,
+                retained_spec,
+            ),
         )
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
@@ -814,6 +947,7 @@ class _ModuleLoop:
     check: Callable[[HandoffTask, bytes], tuple[str, ...]]
     on_handoff: Callable[[HandoffTask, bytes], None] | None
     events: Path | None
+    manifest_dir: Path | None = None
     signal_authority_verifier: SignalAuthorityVerifier | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
@@ -962,8 +1096,11 @@ class _ModuleLoop:
             self.request.max_attempts,
             retained=self.retained.get(task.module_id),
             fresh=self.request.execution != "retained-response-replay",
+            retained_spec=self.request.retained_handoffs.get(task.module_id),
+            manifest_dir=self.manifest_dir,
             signal_authority_verifier=self.signal_authority_verifier,
             upstream_admitted=self._transitive_admitted(task.module_id),
+            execution=self.request.execution,
             on_admitted=lambda admitted: self._record_admitted(task.module_id, admitted),
         )
 
@@ -1333,9 +1470,9 @@ def _purge_unpublished_on_revocation(
                             item.unlink(missing_ok=True)
     if _is_plain_dir(inputs_dir := directory / "inputs"):
         extra = (
-            {modules.changes.sha256}
-            | {_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)}
-            if modules.changes is not None and "CP-8" in affected
+            ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
+            | ({modules.changes.sha256} if modules.changes is not None else set())
+            if "CP-8" in affected
             else set()
         )
         remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
@@ -1508,6 +1645,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             check,
             on_handoff,
             events,
+            manifest_dir=manifest.parent,
             signal_authority_verifier=verifier,
         )
         preserved_shas = {

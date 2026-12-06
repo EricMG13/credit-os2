@@ -2083,14 +2083,25 @@ def test_answers_pinned_to_their_producers_are_replayed_unsent(tmp_path, provide
         asked = json.loads(record.read_text())
         assert sorted(asked["handoffs"]) == COVENANT_PRODUCERS[asked["module_id"]]
         response = (record.parent / "1.response.md").read_bytes()
-        path = f"retained/{asked['module_id']}.md"
+        rev_bytes = (record.parent / "1.review.json").read_bytes()
+        auth_bytes = (record.parent / "1.signal_authority.json").read_bytes()
+        mod_id = asked["module_id"]
+        path = f"retained/{mod_id}.md"
+        rev_path = f"retained/{mod_id}.review.json"
+        auth_path = f"retained/{mod_id}.signal_authority.json"
         (out / path).parent.mkdir(exist_ok=True)
         (out / path).write_bytes(response)
-        pins[asked["module_id"]] = RetainedHandoff(
+        (out / rev_path).write_bytes(rev_bytes)
+        (out / auth_path).write_bytes(auth_bytes)
+        pins[mod_id] = RetainedHandoff(
             path=path,
             sha256=hashlib.sha256(response).hexdigest(),
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
+            signal_authority=HandoffInput(
+                path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
+            ),
         )
     request = HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
     manifest = out / "workflow-retained.json"
@@ -9317,14 +9328,29 @@ def retained_cpdr(tmp_path, provider, kind="public"):
 
 def resume_with(retained, response, again):
     request, asked, _, out = retained
+    (orig_rev,) = out.glob("requests/CP-DR/*/1.review.json")
+    rev_obj = json.loads(orig_rev.read_text())
+    auth_bytes = orig_rev.with_name("1.signal_authority.json").read_bytes()
+    resp_bytes = response.encode()
+    resp_sha = hashlib.sha256(resp_bytes).hexdigest()
+    rev_bytes = json.dumps(
+        {**rev_obj, "response_sha256": resp_sha}, sort_keys=True, indent=2
+    ).encode()
     path = "retained/CP-DR.md"
+    rev_path, auth_path = "retained/CP-DR.review.json", "retained/CP-DR.signal_authority.json"
     (out / path).parent.mkdir(exist_ok=True)
-    (out / path).write_text(response)
+    (out / path).write_bytes(resp_bytes)
+    (out / rev_path).write_bytes(rev_bytes)
+    (out / auth_path).write_bytes(auth_bytes)
     pin = RetainedHandoff(
         path=path,
-        sha256=hashlib.sha256(response.encode()).hexdigest(),
+        sha256=resp_sha,
         source_hashes=asked["sources"],
         upstream=asked["handoffs"],
+        review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
+        signal_authority=HandoffInput(
+            path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
+        ),
     )
     manifest = out / "workflow-retained.json"
     manifest.write_text(
