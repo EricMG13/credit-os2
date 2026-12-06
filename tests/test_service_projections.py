@@ -157,3 +157,11 @@ def test_round3_measures_tuples_parent_rv_and_rec() -> None:
     assert "rec" not in rec_row and "rec.final" not in rec_row
     flt = {"op": "eq", "field": "rec.valuation_score", "value": 3}
     assert qe.evaluate_query([rec_row], qe.validate_query_spec({"filter": flt})).total_count == 0
+
+
+def test_currency_rv_fallback_is_limited_to_rv_fields() -> None:
+    row = {"key": "a", "rv": {"Currency": "usd"}}
+    assert sp._currency(row, "cp1.revenue", None, "millions") == ""
+    assert sp._currency(row, "rv.Coupon", None, "percent") == "USD"
+    assert sp._currency({**row, "currency": "eur"}, "cp1.revenue", None, "millions") == "EUR"
+    assert sp._currency(row, "cp1.revenue", {"Currency": "gbp"}, "millions") == "GBP"
