@@ -1036,28 +1036,31 @@ def _scan_quoted_json_strings(line: str) -> Iterator[str]:
         start = line.find('"', end + 1)
 
 
-def _scan_run_local_sources(line: str) -> Iterator[str]:
-    prefix = "Run-local email ("
-    start = line.find(prefix)
-    while start != -1:
-        start += len(prefix)
-        end = line.find(")", start)
-        if end == -1:
-            break
-        yield line[start:end]
-        start = line.find(prefix, end + 1)
+_RUN_LOCAL_SOURCE_TOKEN = re.compile(r"Run-local[ \t\r\n]+email[ \t\r\n]+\(|\)")
+
+
+def _scan_run_local_sources(text: str) -> Iterator[str]:
+    """Scan wrapped labels once, restarting at a new label after an unclosed one."""
+    start: int | None = None
+    for token in _RUN_LOCAL_SOURCE_TOKEN.finditer(text):
+        if token.group() != ")":
+            start = token.end()
+        elif start is not None:
+            yield text[start : token.start()]
+            start = None
 
 
 def _protect_raw_news_pack_text(text: str, prose: list[str], files: list[str]) -> None:
-    for line in text.splitlines():
+    for raw_line in text.split("\n"):
+        line = raw_line.removesuffix("\r")
         if cleaned := line.strip():
             prose.append(cleaned)
         for quoted in _scan_quoted_json_strings(line):
             if (cleaned := quoted.strip()) and cleaned not in _NEWS_PACK_SCHEMA_KEYS:
                 prose.append(cleaned)
-        for match in _scan_run_local_sources(line):
-            if cleaned := match.strip():
-                files.append(cleaned)
+    for match in _scan_run_local_sources(text):
+        if cleaned := match.strip():
+            files.append(cleaned)
 
 
 def _collect_news_pack_json(
@@ -2827,6 +2830,7 @@ class HandoffExecutor:
         if not isinstance(doc, Mapping):
             raise ResearchError("loop.json must contain a mapping")
         if doc.get("web_search_accounting") == "search_counts/1":
+            fsync_directory(loop_path.parent)
             self._search_counts_initialized = True
             return
         updated = {k: v for k, v in doc.items() if k != "web_search_accounting"}
@@ -3120,8 +3124,8 @@ class HandoffExecutor:
             if isinstance(self._initial_admitted_signal, Mapping)
             else self._initial_admitted_signal
         )
-        self.admitted_signal_set = initial or AdmittedSignalSet()
         try:
+            self.admitted_signal_set = (initial or AdmittedSignalSet()).union(task.admitted_signal)
             return self._run_module(task)
         except Exception as error:
             # Told now, before the session is drained below (the drain may take seconds): CP-OS
@@ -3150,6 +3154,9 @@ class HandoffExecutor:
         web_dir = self.directory / "web"
         counts_path = web_dir / SEARCH_COUNTS_FILE
         with self._lookups_lock:
+            self._resumed_web_accounting = self._resumed_web_accounting or _prior_web_accounting(
+                self.directory
+            )
             if self._planned_lookup_modules is not None:
                 counts = read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
             elif counts_path.is_symlink() or counts_path.exists():

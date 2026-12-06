@@ -71,6 +71,7 @@ from deploy_workflow.intel.news_pack import (
 from deploy_workflow.intel.sanitize import QuarantineError
 from deploy_workflow.model import budget, run_lock
 from deploy_workflow.model.handoff import (
+    WEB_LOOKUP_MODULES,
     settled_web_lookup,
     web_lookup_offered,
     web_search_offered,
@@ -1985,7 +1986,7 @@ def _verify_plan_parity(old_plan: cpos.HandoffPlan, prepared: Prepared) -> None:
 
 def _verify_live_state(
     old_run_dir: Path, prepared: Prepared, config: str, run_id: str
-) -> tuple[str, bool, Decimal | None, Decimal | None]:
+) -> tuple[str, bool, Decimal | None, Decimal | None, bool]:
     live_dir = old_run_dir / "live"
     if live_dir.is_symlink() or (live_dir / "web").is_symlink():
         raise Refused("The earlier run's live state contains a symbolic link.")
@@ -1996,6 +1997,7 @@ def _verify_live_state(
     )
     expected_web_search = web_search_on(prepared, config, STANDING_RULING)
     loop_path = live_dir / "loop.json"
+    require_search_counts = False
     if os.path.lexists(loop_path):
         try:
             loop_data = json.loads(_read_regular_bytes(loop_path).decode("utf-8"))
@@ -2003,6 +2005,10 @@ def _verify_live_state(
             raise Refused("The earlier run's live loop.json could not be read.") from err
         if not isinstance(loop_data, dict):
             raise Refused("The earlier run's live loop.json is invalid.")
+        accounting = loop_data.get("web_search_accounting")
+        if accounting is not None and accounting != "search_counts/1":
+            raise Refused("The earlier run's web search accounting version is invalid.")
+        require_search_counts = accounting == "search_counts/1"
         recorded_lookup = "on" if loop_data.get("web_lookup") is True else "off"
         if (
             loop_data.get("config") != config
@@ -2032,10 +2038,18 @@ def _verify_live_state(
                 raise Refused("The earlier run's live state contains a symbolic link.") from err
             # Documented fail-open: historical spend is display-only on the resume summary.
             log.warning("resume %s: budget markers unreadable (%s)", run_id, err)
-    return expected_web_lookup, expected_web_search, previous_spent, previous_unsettled
+    return (
+        expected_web_lookup,
+        expected_web_search,
+        previous_spent,
+        previous_unsettled,
+        require_search_counts,
+    )
 
 
 def _read_web_dir_hashes(web_dir: Path) -> tuple[dict[str, str], bytes] | None:
+    if web_dir.is_symlink():
+        raise Refused("The earlier run's web artifacts contain a symbolic link.")
     if not web_dir.is_dir():
         return None
     web_files: dict[str, str] = {}
@@ -2049,56 +2063,85 @@ def _read_web_dir_hashes(web_dir: Path) -> tuple[dict[str, str], bytes] | None:
         web_files[entry.name] = _sha256_bytes(raw)
         if entry.name == "index.jsonl":
             index_raw = raw
-    if "index.jsonl" not in web_files or not index_raw.endswith(b"\n"):
-        return None
     return web_files, index_raw
 
 
-def _verify_live_web_folder(live_dir: Path) -> tuple[tuple[str, str], ...] | None:
+def _verify_pdf_sidecar(
+    web_dir: Path, row: weblookup.Retained, web_files: Mapping[str, str]
+) -> str | None:
+    sidecar = f"{row.sha256}.pdf.txt"
+    sidecar_sha = web_files.get(sidecar)
+    if row.pdf_text_sha256 is not None:
+        if sidecar_sha != row.pdf_text_sha256:
+            raise ResearchError("Missing or altered PDF text sidecar")
+    elif sidecar_sha is not None:
+        body = _read_regular_bytes(web_dir / f"{row.sha256}.pdf")
+        if _sha256_bytes(body) != row.sha256:
+            raise ResearchError("Altered PDF body")
+        expected = weblookup.legacy_pdf_sidecar_bytes(body)
+        actual = _read_regular_bytes(web_dir / sidecar)
+        if actual != expected or _sha256_bytes(actual) != sidecar_sha:
+            raise ResearchError("Altered legacy PDF text sidecar")
+    return sidecar if sidecar_sha is not None else None
+
+
+def _verified_web_pages(live_dir: Path, web_files: Mapping[str, str]) -> set[str]:
+    names = {"index.jsonl"}
+    for row in weblookup.retained_rows(live_dir):
+        body = weblookup._body_name(row.sha256, row.content_type)
+        if web_files.get(body) != row.sha256:
+            raise ResearchError("Missing or altered web body")
+        names.add(body)
+        if body.endswith(".pdf"):
+            sidecar = _verify_pdf_sidecar(live_dir / "web", row, web_files)
+            if sidecar is not None:
+                names.add(sidecar)
+    return names
+
+
+def _verify_live_web_folder(
+    live_dir: Path, *, require_search_counts: bool = False
+) -> tuple[tuple[str, str], ...] | None:
     web_dir = live_dir / "web"
-    if web_dir.is_symlink():
-        raise Refused("The earlier run's web artifacts contain a symbolic link.")
     if not os.path.lexists(web_dir):
-        return ()
+        return None if require_search_counts else ()
     scanned = _read_web_dir_hashes(web_dir)
     if scanned is None:
         return None
-    web_files, _ = scanned
+    web_files, index_raw = scanned
+    counter = weblookup.SEARCH_COUNTS_FILE
+    allowed: set[str] = set()
     try:
-        rows = weblookup.retained_rows(live_dir)
+        if require_search_counts or counter in web_files:
+            if counter not in web_files:
+                return None
+            weblookup.read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
+            allowed.add(counter)
+        if "index.jsonl" in web_files and index_raw.endswith(b"\n"):
+            allowed.update(_verified_web_pages(live_dir, web_files))
     except (ResearchError, OSError, ValueError):
         return None
-    expected_bodies = {
-        weblookup._body_name(row.sha256, row.content_type): row.sha256 for row in rows
-    }
-    if set(web_files) != {"index.jsonl", *expected_bodies} or any(
-        web_files.get(name) != sha for name, sha in expected_bodies.items()
-    ):
+    if not allowed or web_files.keys() != allowed:
         return None
     return tuple(sorted(web_files.items()))
 
 
-def _verify_cpdr_web(
+def _verify_module_web_citations(
     live_dir: Path,
+    module_id: str,
     resp_bytes: bytes,
-    expected_web_lookup: str,
-    expected_web_search: bool,
-    case_kind: str,
-) -> tuple[bool, tuple[tuple[str, str], ...]]:
-    if not web_lookup_offered(expected_web_lookup, "CP-DR", case_kind):
-        return True, ()
-    live_web_files = _verify_live_web_folder(live_dir)
-    if live_web_files is None:
-        return False, ()
+    *,
+    hosted_search: bool,
+) -> bool:
     try:
-        known = weblookup.known_pages(live_dir)
+        known = weblookup.known_pages(live_dir, module=module_id)
     except (ResearchError, OSError):
-        return False, ()
+        return False
     text = resp_bytes.decode("utf-8")
-    hosted = web_search_offered(expected_web_search, "CP-DR", case_kind)
-    if web_source_issues(text) or weblookup.web_handoff_issues(text, known, hosted_search=hosted):
-        return False, ()
-    return True, live_web_files
+    return not (
+        web_source_issues(text)
+        or weblookup.web_handoff_issues(text, known, hosted_search=hosted_search)
+    )
 
 
 def _optional_artifact_sha(fp_dir: Path, filename: str) -> str:
@@ -2291,11 +2334,10 @@ def _verify_signal_folders(
 def _collect_accepted_prefix(
     old_run_dir: Path,
     prepared: Prepared,
-    expected_web_lookup: str,
     expected_web_search: bool,
     *,
     layout: Layout | None = None,
-) -> tuple[list[AcceptedHandoff], tuple[tuple[str, str], ...]]:
+) -> list[AcceptedHandoff]:
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
     producers = dependencies(prepared.ordered)
@@ -2307,7 +2349,7 @@ def _collect_accepted_prefix(
     require_sealed = _run_requires_signal_seal(layout_root, req_root)
     accepted_bytes: dict[str, bytes] = {}
     accepted_list: list[AcceptedHandoff] = []
-    verified_live_web: tuple[tuple[str, str], ...] = ()
+    case_kind = prepared.plan.run.case_kind
     for module_id in prepared.ordered:
         built = _module_task_inputs_with_signal(
             prepared, module_id, (sources, instructions), (accepted_bytes, producers), layout_root
@@ -2340,16 +2382,13 @@ def _collect_accepted_prefix(
         )
         if cpos._checked_handoff(task, resp_bytes, check_fn):
             break
-        if module_id == "CP-DR":
-            web_ok, verified_live_web = _verify_cpdr_web(
-                old_run_dir / "live",
-                resp_bytes,
-                expected_web_lookup,
-                expected_web_search,
-                prepared.plan.run.case_kind,
-            )
-            if not web_ok:
-                break
+        if module_id in WEB_LOOKUP_MODULES and not _verify_module_web_citations(
+            old_run_dir / "live",
+            module_id,
+            resp_bytes,
+            hosted_search=web_search_offered(expected_web_search, module_id, case_kind),
+        ):
+            break
         accepted_list.append(
             AcceptedHandoff(
                 module_id=module_id,
@@ -2373,7 +2412,7 @@ def _collect_accepted_prefix(
     _verify_signal_folders(
         [(h.folder, h.signal_authority_sha256) for h in accepted_list], layout_root
     )
-    return accepted_list, verified_live_web
+    return accepted_list
 
 
 def _estimate_remaining(
@@ -2617,12 +2656,24 @@ def _build_resume_plan(
     prepared, config, balanced, cap_ceiling, previous_cap = _prepare_resume_candidate(
         layout, work, drop, old_record
     )
-    exp_lookup, exp_search, prev_spent, prev_unsettled = _verify_live_state(
+    exp_lookup, exp_search, prev_spent, prev_unsettled, require_search_counts = _verify_live_state(
         old_run_dir, prepared, config, old_record.id
     )
-    accepted_list, live_web_files = _collect_accepted_prefix(
-        old_run_dir, prepared, exp_lookup, exp_search, layout=layout
-    )
+    accepted_list = _collect_accepted_prefix(old_run_dir, prepared, exp_search, layout=layout)
+    live_web_files: tuple[tuple[str, str], ...] = ()
+    if require_search_counts or any(
+        web_lookup_offered(exp_lookup, module, prepared.plan.run.case_kind)
+        for module in prepared.ordered
+    ):
+        verified = _verify_live_web_folder(
+            old_run_dir / "live", require_search_counts=require_search_counts
+        )
+        if verified is None:
+            raise Refused(
+                "The earlier run's web lookup artifacts are missing or invalid; "
+                "start a new run from these files instead."
+            )
+        live_web_files = verified
     remaining = prepared.ordered[len(accepted_list) :]
     est_rem, fresh_cap, est_note = _compute_resume_budget(
         old_record, prepared, remaining, balanced, cap_ceiling

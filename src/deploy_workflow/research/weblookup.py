@@ -2183,16 +2183,17 @@ class KnownPages(dict[str, tuple[Retained, str]]):
         self.rows = tuple(rows)
 
 
-def known_pages(run_dir: Path) -> KnownPages:
+def known_pages(run_dir: Path, *, module: str | None = None) -> KnownPages:
     """The pages retained under ``run_dir/web`` as the handoff checks read them, built the way a
     module's tools register them: each id once (its first readable row) with its extracted text,
     every row of a readable id kept. A page whose file cannot be read is logged and left out, so a
     quote cited to it is rejected. A run that retained nothing has no index and gives no pages.
+    When ``module`` is supplied, only its own rows are considered.
 
     Raises ``ResearchError`` when the index is damaged and ``OSError`` when it cannot be read."""
     pages: dict[str, tuple[Retained, str]] = {}
     rows: list[Retained] = []
-    for item in retained_rows(run_dir):
+    for item in retained_rows(run_dir, module=module):
         if item.source_id not in pages:
             try:
                 text = "".join(_page_text(run_dir / "web", item))
