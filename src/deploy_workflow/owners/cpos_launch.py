@@ -133,6 +133,7 @@ from deploy_workflow.model.handoff import (
     pdf_cover_pages,
     recorded_web_lookup,
     settled_web_lookup,
+    web_lookup_modules,
     web_lookup_offered,
     web_search_offered,
 )
@@ -3077,41 +3078,46 @@ def web_search_on(prepared: Prepared, config: str, ruling: Path | None) -> bool:
 
 
 def _copilot_web_line(
+    modules: tuple[str, ...],
     kind: str,
     env: Mapping[str, str] | None,
     *,
     web_lookup: str = "default",
     recorded: str | None = None,
 ) -> tuple[str, ...]:
+    label = " and ".join(modules)
+    scope = f" for {label}" if "CP-NEWS" in modules else ""
     if web_lookup == "off":
-        return ("Web:      off: web lookup is off (--web-lookup off)",)
+        return (f"Web:      off: web lookup is off{scope} (--web-lookup off)",)
     if recorded == "off" and web_lookup == "default":
-        return ("Web:      off: web lookup is off (as recorded when this run folder was started)",)
+        return (
+            (
+                f"Web:      off: web lookup is off{scope} "
+                "(as recorded when this run folder was started)"
+            ),
+        )
     if kind not in WEB_SEARCH_CASE_KINDS:
-        return (f"Web:      off: {kind} case",)
+        return (f"Web:      off: {kind} case{scope}",)
     environ = os.environ if env is None else env
     search_provider = configured_provider(environ)
     key = usable_search_key(environ)
     if not isinstance(search_provider, Refused) and key is not None:
+        verb = "searches" if len(modules) == 1 else "search"
         return (
             (
-                f"Web:      CP-DR searches via host Search API ({search_provider}), "
+                f"Web:      {label} {verb} via host Search API ({search_provider}), "
                 "SEC EDGAR, and public HTTPS fetch"
             ),
         )
-    if key is not None and isinstance(search_provider, Refused):
-        return (
-            (
-                "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
-                "(CREDIT_OS_SEARCH_PROVIDER is unsupported)"
-            ),
-        )
-    return (
-        (
-            "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
-            "(CREDIT_OS_SEARCH_API_KEY not set)"
-        ),
+    reason = (
+        "CREDIT_OS_SEARCH_PROVIDER is unsupported"
+        if key is not None
+        else "CREDIT_OS_SEARCH_API_KEY not set"
     )
+    verb = "uses" if len(modules) == 1 else "use"
+    edgar = "SEC EDGAR, local Signal archive," if modules == ("CP-DR",) else "SEC EDGAR"
+    archive = "; CP-DR can also search the local Signal archive" if len(modules) > 1 else ""
+    return (f"Web:      {label} {verb} {edgar} and public HTTPS fetch ({reason}){archive}",)
 
 
 def _web_line(
@@ -3122,14 +3128,16 @@ def _web_line(
     *,
     web_lookup: str = "default",
 ) -> tuple[str, ...]:
-    """Whether the research module searches the web, when it runs."""
-    if "CP-DR" not in prepared.ordered:
+    """Disclose Copilot host search or the separate OpenAI hosted-search grant."""
+    provider = CONFIGS[config].provider
+    modules = tuple(module for module in WEB_LOOKUP_MODULES if module in prepared.ordered)
+    searches = bool(modules) if provider == "copilot" else WEB_SEARCH_MODULE in prepared.ordered
+    if not searches:
         return ()
     kind = prepared.plan.run.case_kind
-    provider = CONFIGS[config].provider
     if provider == "copilot":
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
-        return _copilot_web_line(kind, env, web_lookup=web_lookup, recorded=recorded)
+        return _copilot_web_line(modules, kind, env, web_lookup=web_lookup, recorded=recorded)
     if web_search_ruled(ruling) and provider != "openai":
         return ("Web:      off: web search is offered on GPT Sol only, not on this config",)
     if web_search_ruled(ruling) and kind not in WEB_SEARCH_CASE_KINDS:
@@ -3147,25 +3155,29 @@ def _lookup_lines(
     env: Mapping[str, str],
     recorded: str | None = None,
 ) -> tuple[str, ...]:
-    """Whether the research module may fetch public pages and SEC EDGAR data, when it runs: the
-    one rule (`web_lookup_offered`) and its reason, or what the run folder recorded when it was
-    started (`recorded`). The contact string's value is never printed."""
-    module = WEB_LOOKUP_MODULES[0]
-    if module not in prepared.ordered:
+    """Disclose access to public pages and SEC EDGAR under the current or recorded setting."""
+    modules = tuple(module for module in WEB_LOOKUP_MODULES if module in prepared.ordered)
+    if not modules:
         return ()
+    label = " and ".join(modules)
+    scope = f" for {label}" if "CP-NEWS" in modules else ""
     kind = prepared.plan.run.case_kind
-    on = recorded == "on" if recorded is not None else web_lookup_offered(setting, module, kind)
+    on = (
+        recorded == "on"
+        if recorded is not None
+        else bool(web_lookup_modules(modules, setting, kind))
+    )
     if recorded is not None:
-        head = f"Lookup:   {recorded} (as recorded when this run folder was started)"
+        head = f"Lookup:   {recorded}{scope} (as recorded when this run folder was started)"
     elif setting == "default":
         why = f"{kind} case default"
         head = (
-            f"Lookup:   on: {module} may fetch allowlisted public pages and SEC EDGAR ({why})"
+            f"Lookup:   on: {label} may fetch allowlisted public pages and SEC EDGAR ({why})"
             if on
-            else f"Lookup:   off: {kind} case (default); --web-lookup on forces it"
+            else f"Lookup:   off: {kind} case{scope} (default); --web-lookup on forces it"
         )
     else:
-        head = f"Lookup:   {setting} (forced by --web-lookup {setting})"
+        head = f"Lookup:   {setting}{scope} (forced by --web-lookup {setting})"
     if on and hosts:
         head += f"; case hosts: {', '.join(hosts)}"
     refused = (

@@ -263,11 +263,11 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
     web = live / "web"
     loop = live / "loop.json"
     assert json.loads(loop.read_bytes())["web_search_accounting"] == "search_counts/1"
-    assert weblookup.read_search_counts(web) == {"CP-DR": count}, (
+    assert weblookup.read_search_counts(web) == {"CP-DR": count, "CP-NEWS": 0}, (
         (live / "calls.jsonl").read_text().splitlines()[-1]
     )
     plan = submissions.inspect_resume(lay, old_id)
-    raw = f'{{"CP-DR": {count}}}\n'.encode()
+    raw = f'{{"CP-DR": {count}, "CP-NEWS": 0}}\n'.encode()
     assert "CP-0" in {h.module_id for h in plan.accepted}
     assert plan.remaining[0] == "CP-DR"
     assert plan.live_web_files == ((COUNTER, hashlib.sha256(raw).hexdigest()),)
@@ -296,9 +296,9 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
             "ERROR: the run's search budget of 16 web searches is spent"
         )
     assert len(network.requests) == 16 - count
-    assert weblookup.read_search_counts(staged / "live/web") == {"CP-DR": 16}
+    assert weblookup.read_search_counts(staged / "live/web") == {"CP-DR": 16, "CP-NEWS": 0}
 
-    (web / COUNTER).write_text('{"CP-DR": 16}\n')
+    (web / COUNTER).write_text('{"CP-DR": 16, "CP-NEWS": 0}\n')
     changed = submissions.inspect_resume(lay, old_id)
     assert changed.accepted == plan.accepted and changed.digest != plan.digest
     with pytest.raises(submissions.Refused, match="changed while staging"):
@@ -333,7 +333,7 @@ def test_marked_lookup_off_resume_requires_planned_counter(stopped_public_run) -
     web = live / "web"
     web.mkdir(exist_ok=True)
     counter = web / COUNTER
-    counter.write_text('{"CP-DR": 0}')
+    counter.write_text('{"CP-DR": 0, "CP-NEWS": 0}')
     plan = submissions.inspect_resume(lay, old_id)
     assert not plan.web_lookup
     assert "CP-DR" in plan.ordered
@@ -406,7 +406,7 @@ def test_registered_resume_stages_sec_pdf_and_counter(stopped_public_run) -> Non
     assert {p.name for p in copied.iterdir()} == {COUNTER, INDEX, f"{sha}.pdf", f"{sha}.pdf.txt"}
     assert (copied / f"{sha}.pdf").read_bytes() == body
     assert (copied / f"{sha}.pdf.txt").read_bytes() == text
-    assert weblookup.read_search_counts(copied) == {"CP-DR": 0}
+    assert weblookup.read_search_counts(copied) == {"CP-DR": 0, "CP-NEWS": 0}
     assert weblookup.known_pages(staged / "live", module="CP-DR")[f"web-{sha[:12]}"][1] == (
         text.decode()
     )
@@ -418,7 +418,7 @@ def test_registered_resume_stages_sec_pdf_and_counter(stopped_public_run) -> Non
     assert tools.web_search("TransDigm issuer filing") == (
         "ERROR: the run's search budget of 16 web searches is spent"
     )
-    assert weblookup.read_search_counts(copied) == {"CP-DR": 16}
+    assert weblookup.read_search_counts(copied) == {"CP-DR": 16, "CP-NEWS": 0}
 
     (web / f"{sha}.pdf.txt").write_bytes(b"Leverage ended at 9.1x.")
     with pytest.raises(submissions.Refused, match=ASSET_ERROR):

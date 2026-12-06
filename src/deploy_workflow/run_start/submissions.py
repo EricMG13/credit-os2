@@ -1470,7 +1470,7 @@ def _custom_estimate(prepared: Prepared) -> tuple[str, dict[str, Any]]:
 
 
 def _host_search_disclosure(
-    case_kind: str, env: Mapping[str, str], *, has_signal: bool
+    case_kind: str, env: Mapping[str, str], *, has_signal: bool, research_modules: tuple[str, ...]
 ) -> tuple[str, HostSearchSummary]:
     """Build reader-facing host external-search disclosure without echoing secrets or raw values."""
     if case_kind not in {"public", "private"}:
@@ -1488,12 +1488,14 @@ def _host_search_disclosure(
     provider_name: Literal["brave", "tavily"] | None = None
     provider_label: str | None = None
     status: Literal["configured", "unconfigured", "unsupported"] = "unconfigured"
+    subject = "CP-NEWS" if research_modules == ("CP-NEWS",) else "The research module"
+    searches, uses = "searches", "uses"
+    if len(research_modules) > 1:
+        subject, searches, uses = "The research modules", "search", "use"
+    fallback = f"{subject} {uses} SEC EDGAR and public HTTPS pages."
     if key is not None and isinstance(provider, LookupRefused):
         status = "unsupported"
-        headline = (
-            "Host web search API provider is unsupported. "
-            "The research module uses SEC EDGAR and public HTTPS pages."
-        )
+        headline = f"Host web search API provider is unsupported. {fallback}"
     elif (
         key is not None and not isinstance(provider, LookupRefused) and provider in _PROVIDER_LABELS
     ):
@@ -1501,14 +1503,11 @@ def _host_search_disclosure(
         provider_label = _PROVIDER_LABELS[provider_name]
         status = "configured"
         headline = (
-            f"The research module searches via host Search API ({provider_label}), "
+            f"{subject} {searches} via host Search API ({provider_label}), "
             "SEC EDGAR, and public HTTPS pages."
         )
     else:
-        headline = (
-            "Host web search API is not configured. "
-            "The research module uses SEC EDGAR and public HTTPS pages."
-        )
+        headline = f"Host web search API is not configured. {fallback}"
     destinations = (
         [provider_label, "SEC EDGAR", "Public HTTPS pages"]
         if provider_label is not None
@@ -1535,15 +1534,18 @@ def _host_search_fields(
     *,
     web_lookup_on: bool,
 ) -> dict[str, Any]:
+    research = tuple(module for module in WEB_LOOKUP_MODULES if module in prepared.ordered)
     if not (
-        "CP-DR" in prepared.ordered
+        research
         and case_kind in {"public", "private"}
         and host_web_search_run(config)
         and web_lookup_on
     ):
         return {}
-    has_signal = (layout.root / "signal" / "signal.db").is_file()
-    disclosure, host_search = _host_search_disclosure(case_kind, os.environ, has_signal=has_signal)
+    has_signal = "CP-DR" in research and (layout.root / "signal" / "signal.db").is_file()
+    disclosure, host_search = _host_search_disclosure(
+        case_kind, os.environ, has_signal=has_signal, research_modules=research
+    )
     return {"copilot_search": disclosure, "host_search": host_search}
 
 

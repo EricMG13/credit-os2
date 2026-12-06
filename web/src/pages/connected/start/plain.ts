@@ -189,7 +189,7 @@ export function lookupSentence(line: string) {
   const forced = /^(on|off) \(forced by --web-lookup (?:on|off)\)$/.exec(body);
   if (forced) return `${ON_OFF(forced[1] ?? "")}, because it was set that way for this run.${rest}`;
   const allowed =
-    /^on: (\S+) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(
+    /^on: (\S+(?: and \S+)*) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(
       body,
     );
   if (allowed) {
@@ -198,8 +198,11 @@ export function lookupSentence(line: string) {
       `On, because this is a ${kind} case: ${moduleName(module)} may fetch allowlisted public pages and SEC EDGAR.${rest}`,
     );
   }
-  const off = /^off: (\S+) case \(default\)(?:; --web-lookup on forces it)?$/.exec(body);
-  if (off) return `Off, because this is a ${off[1] ?? ""} case.${rest}`;
+  const off =
+    /^off: (\S+) case( for \S+(?: and \S+)*)? \(default\)(?:; --web-lookup on forces it)?$/.exec(
+      body,
+    );
+  if (off) return serviceText(`Off${off[2] ?? ""}, because this is a ${off[1] ?? ""} case.${rest}`);
   const refused = /^sec\.gov lookups will be refused: \S+ is not set$/.exec(body);
   if (refused) return "SEC lookups will be refused because the contact string for them is not set.";
   const unlabelled = line.replace(/^\s*[A-Za-z]+:\s+/, "");

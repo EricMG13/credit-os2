@@ -42,6 +42,14 @@ const LOOKUP_LINES: [string, string][] = [
     "On, because this is a public case: Research questions may fetch allowlisted public pages and SEC EDGAR.",
   ],
   [
+    "Lookup:   on: CP-DR and CP-NEWS may fetch allowlisted public pages and SEC EDGAR (private case default)",
+    "On, because this is a private case: Research questions and Issuer news may fetch allowlisted public pages and SEC EDGAR.",
+  ],
+  [
+    "Lookup:   off: synthetic case for CP-NEWS (default); --web-lookup on forces it",
+    "Off for Issuer news, because this is a synthetic case.",
+  ],
+  [
     "Lookup:   on: CP-DR may fetch allowlisted public pages and SEC EDGAR (public case default); case hosts: example.com, data.example.org",
     "On, because this is a public case: Research questions may fetch allowlisted public pages and SEC EDGAR. Case hosts: example.com, data.example.org.",
   ],

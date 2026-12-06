@@ -339,7 +339,9 @@ def test_a_public_case_summary_states_that_lookup_is_on(layout, tmp_path, monkey
     result, launcher = lookup_of(layout, tmp_path, "public", monkeypatch)
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)  # the launcher's own lines, not a second rule
-    assert result["lookup"][0].startswith("Lookup:   on: CP-DR may fetch allowlisted public pages")
+    assert result["lookup"][0].startswith(
+        "Lookup:   on: CP-DR and CP-NEWS may fetch allowlisted public pages"
+    )
 
 
 def test_a_private_case_summary_states_that_lookup_is_on(layout, tmp_path, monkeypatch):
@@ -347,7 +349,7 @@ def test_a_private_case_summary_states_that_lookup_is_on(layout, tmp_path, monke
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)
     assert result["lookup"][0] == (
-        "Lookup:   on: CP-DR may fetch allowlisted public pages and SEC EDGAR "
+        "Lookup:   on: CP-DR and CP-NEWS may fetch allowlisted public pages and SEC EDGAR "
         "(private case default)"
     )
 
@@ -357,7 +359,7 @@ def test_a_synthetic_case_summary_states_that_lookup_is_off(layout, tmp_path, mo
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)
     assert result["lookup"] == [
-        "Lookup:   off: synthetic case (default); --web-lookup on forces it"
+        "Lookup:   off: synthetic case for CP-DR and CP-NEWS (default); --web-lookup on forces it"
     ]
 
 
