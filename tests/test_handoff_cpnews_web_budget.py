@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import pytest
@@ -34,6 +35,7 @@ from deploy_workflow.model.handoff import (
     HandoffExecutor,
     ModuleTools,
     _module_system,
+    _protect_raw_news_pack_text,
     host_web_search_offered,
     settled_web_lookup,
     web_lookup_modules,
@@ -41,6 +43,7 @@ from deploy_workflow.model.handoff import (
     web_search_offered,
 )
 from deploy_workflow.model.turn import ToolCall
+from deploy_workflow.platform_io import fsync_directory
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.weblookup import (
     MAX_PAGES,
@@ -1357,3 +1360,168 @@ def test_round2_news_pack_vendor_families_truncated_filename_and_attachment_over
     assert mt_att.call("sec_efts_search", {"query": "Secret attachment bridge note"}).startswith(
         "ERROR: QUERY_BLOCKED_LEAK:"
     )
+
+
+def test_round3_f1_loop_json_resume_with_auth_and_effort_by_module(tmp_path: Path) -> None:
+    class _AuthedCopilotAdapter(CopilotFakeAdapter):
+        auth = "token"
+
+    rt = _runtime(
+        FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL))),
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+    )
+
+    def executor(live: Path, planned: tuple[str, ...] | None) -> HandoffExecutor:
+        return HandoffExecutor(
+            live,
+            adapter=_AuthedCopilotAdapter(),
+            cap_usd=Decimal(10),
+            check=lambda _t, _r: (),
+            web_lookup="on",
+            host_web_search=True,
+            lookup_cutoff=CUTOFF,
+            lookup_runtime=rt,
+            planned_modules=planned,
+            effort_by_module={"CP-1A": "high"},
+        )
+
+    marker = ("web_search_accounting", "search_counts/1")
+    for planned in (("CP-DR", "CP-NEWS"), None):
+        live = tmp_path / ("planned" if planned else "lazy")
+        mod = live / "module"
+        mod.mkdir(parents=True)
+        ex = executor(live, planned)
+        if planned:
+            mt = ex._init_module_tools(_cpnews_task(), mod)
+            reply = mt.call("web_search", {"query": "Northbridge Holdings Ltd ratings"})
+            assert reply.startswith("<<<SEARCH ")
+        else:
+            ex._init_module_tools(_cpdr_task(), mod)
+        loop = live / "loop.json"
+        original = loop.read_bytes()
+        assert list(json.loads(original).items())[-1] == marker
+        resumed = executor(live, planned)
+        assert loop.read_bytes() == original
+        if planned:
+            assert read_search_counts(live / "web") == {"CP-DR": 0, "CP-NEWS": 1}
+            (live / "web" / "search_counts.json").unlink()
+            with pytest.raises(ResearchError):
+                executor(live, planned)
+        else:
+            shutil.rmtree(live / "web")
+            with pytest.raises(ResearchError):
+                resumed._init_module_tools(_cpdr_task(), mod)
+
+
+def test_round3_f2_fetch_only_and_legacy_index_resume_without_identity_mismatch(
+    tmp_path: Path,
+) -> None:
+    class _AuthedCopilotAdapter(CopilotFakeAdapter):
+        auth = "token"
+
+    rt = _runtime(
+        FakeNet(handler=lambda _h, _p: _article_html("Public disposal.")),
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+    )
+
+    def executor(live: Path, host_search: bool, planned: tuple[str, ...] | None) -> HandoffExecutor:
+        return HandoffExecutor(
+            live,
+            adapter=_AuthedCopilotAdapter(),
+            cap_usd=Decimal(10),
+            check=lambda _t, _r: (),
+            web_lookup="on",
+            host_web_search=host_search,
+            web_hosts=(NEWS_HOST,),
+            lookup_cutoff=CUTOFF,
+            lookup_runtime=rt,
+            planned_modules=planned,
+        )
+
+    fetch = tmp_path / "fetch"
+    fetch_mod = fetch / "module"
+    fetch_mod.mkdir(parents=True)
+    mt = executor(fetch, False, ("CP-DR",))._init_module_tools(_cpdr_task(), fetch_mod)
+    assert mt.call("fetch_page", {"url": NEWS_URL}).startswith("<<<WEB id=")
+    index = fetch / "web" / "index.jsonl"
+    assert index.is_file()
+    executor(fetch, False, ("CP-DR",))
+    assert "web_search_accounting" not in json.loads((fetch / "loop.json").read_bytes())
+    assert not (fetch / "web" / "search_counts.json").exists()
+
+    for planned in (("CP-DR",), None):
+        live = tmp_path / ("legacy_planned" if planned else "legacy_lazy")
+        executor(live, True, None)
+        shutil.copytree(index.parent, live / "web")
+        loop = live / "loop.json"
+        counts = live / "web" / "search_counts.json"
+        assert "web_search_accounting" not in json.loads(loop.read_bytes())
+        mod = live / "module"
+        mod.mkdir()
+        executor(live, True, planned)._init_module_tools(_cpdr_task(), mod)
+        assert read_search_counts(live / "web") == {"CP-DR": 0}
+        assert json.loads(loop.read_bytes())["web_search_accounting"] == "search_counts/1"
+        counts.unlink()
+        with pytest.raises(ResearchError):
+            executor(live, True, planned)._init_module_tools(_cpdr_task(), mod)
+
+
+def test_round3_f3_mark_web_search_accounting_durability_and_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ex = HandoffExecutor(
+        tmp_path, adapter=CopilotFakeAdapter(), cap_usd=Decimal(10), check=lambda _t, _r: ()
+    )
+    loop = tmp_path / "loop.json"
+    backup = loop.rename(tmp_path / "loop.bak")
+    loop.symlink_to(backup)
+    with pytest.raises(ResearchError, match="symlink"):
+        ex._mark_web_search_accounting()
+    assert ex._search_counts_initialized is False
+    loop.unlink()
+    backup.rename(loop)
+    original = loop.read_bytes()
+
+    def fail_sync(_path: Path) -> None:
+        raise OSError("fsync failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("deploy_workflow.model.handoff.fsync_directory", fail_sync)
+        with pytest.raises(OSError, match="fsync failed"):
+            ex._mark_web_search_accounting()
+    assert not list(tmp_path.glob(".loop-acct-*"))
+    assert ex._search_counts_initialized is False
+
+    loop.write_bytes(original)
+    synced: list[Path] = []
+    marker = ("web_search_accounting", "search_counts/1")
+
+    def sync(path: Path) -> None:
+        assert ex._search_counts_initialized is False
+        assert list(json.loads(loop.read_bytes()).items())[-1] == marker
+        fsync_directory(path)
+        synced.append(path)
+
+    monkeypatch.setattr("deploy_workflow.model.handoff.fsync_directory", sync)
+    ex._mark_web_search_accounting()
+    assert synced == [tmp_path]
+    assert ex._search_counts_initialized is True
+
+
+def test_round3_f4_protect_raw_news_pack_text_linear_and_correct() -> None:
+    prose: list[str] = []
+    files: list[str] = []
+    line = r'"Secret \"Falcon\" memo" "Vendor path\\" "abcde" "source_kind"'
+    _protect_raw_news_pack_text(line, prose, files)
+    assert prose == [line, r"Secret \"Falcon\" memo", r"Vendor path\\"]
+    for unclosed in ('"', '"Run-local email ('):
+        prose, files = [], []
+        text = unclosed + '\n"Public note" "Run-local email (falcon.eml)"'
+        _protect_raw_news_pack_text(text, prose, files)
+        assert "Public note" in prose
+        assert files == ["falcon.eml"]
+
+    for raw in ('"' + r"\"" * 20_000, "Run-local email (" * 20_000):
+        start = perf_counter()
+        _protect_raw_news_pack_text(raw, [], [])
+        assert perf_counter() - start < 0.5
