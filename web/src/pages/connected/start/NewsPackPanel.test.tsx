@@ -1,4 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { webcrypto } from "node:crypto";
 import type { NewsPackPreviewItem, NewsPackRunLocalItem, NewsPackState } from "../api";
@@ -23,6 +32,9 @@ type PanelMockProps = {
   sid: string;
   issuer: string;
   asOf: string;
+  issuerName?: string;
+  ticker?: string;
+  aliases?: string[];
   priorAsOf?: string | null;
   hasNewsPack: boolean;
   onChanged?: () => void;
@@ -32,17 +44,12 @@ function PanelHarness({ hasNewsPack, onChanged, ...context }: PanelMockProps) {
   const controller = useNewsPackController({
     ...context,
     enabled: hasNewsPack,
-    visible: true,
     generation: 0,
     ensureDraft: () => Promise.resolve(context.sid),
     edit: (work) => work(),
     onChanged: onChanged ?? (() => undefined),
   });
   return hasNewsPack ? <NewsPackPanel controller={controller} /> : null;
-}
-
-function previewPanel() {
-  fireEvent.click(screen.getByRole("button", { name: "Preview news pack" }));
 }
 
 function parseJsonBody(body: BodyInit | null | undefined): Record<string, unknown> {
@@ -111,7 +118,7 @@ describe("NewsPackPanel", () => {
         makeItem({
           item_id: "np-https",
           title: "Approved https vendor story",
-          display_only_url: "https://portal.vendor.test/article/1",
+          display_only_url: "https://www.creditsights.com/articles/nbh-tlb",
           summary: "Non-empty summary text.",
           ai_permitted: true,
           selected: true,
@@ -119,7 +126,7 @@ describe("NewsPackPanel", () => {
         makeItem({
           item_id: "np-http",
           title: "Insecure http url story",
-          display_only_url: "http://insecure.vendor.test/article/2",
+          display_only_url: "http://www.creditsights.com/article/2",
           summary: "",
           ai_permitted: true,
           selected: true,
@@ -130,7 +137,7 @@ describe("NewsPackPanel", () => {
           display_only_url: "javascript:alert(1)",
           summary: "",
           ai_permitted: false,
-          selected: false,
+          selected: true,
         }),
       ],
     });
@@ -144,7 +151,6 @@ describe("NewsPackPanel", () => {
 
     render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
 
-    previewPanel();
     const list = await screen.findByRole("list", { name: "Matched news archive items" });
     expect(screen.getByText("Trailing 1Y · 2025-10-31 to 2026-10-31 (≤ 2026-10-31)")).toBeVisible();
 
@@ -156,7 +162,8 @@ describe("NewsPackPanel", () => {
     const vendorLink = within(httpsRow).getByRole("link", {
       name: /Open Approved https vendor story/,
     });
-    expect(vendorLink).toHaveAttribute("href", "https://portal.vendor.test/article/1");
+    expect(vendorLink).toHaveAttribute("href", "https://www.creditsights.com/articles/nbh-tlb");
+    expect(vendorLink).toHaveAttribute("target", "_blank");
     expect(vendorLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(httpsRow).getByText("Non-empty summary text.")).toBeVisible();
 
@@ -170,9 +177,95 @@ describe("NewsPackPanel", () => {
     expect(within(noAiRow).getByText("Will not be sent to the model.")).toBeVisible();
     expect(within(noAiRow).queryByText("Vendor login")).toBeNull();
     expect(within(noAiRow).queryByRole("link")).toBeNull();
-    expect(
-      within(noAiRow).getByRole("checkbox", { name: "Preview-only vendor briefing" }),
-    ).toBeDisabled();
+    const vendorCheckbox = within(noAiRow).getByRole("checkbox", {
+      name: "Preview-only vendor briefing",
+    });
+    expect(vendorCheckbox).toBeDisabled();
+    expect(vendorCheckbox).not.toBeChecked();
+  });
+
+  it.each([
+    "https://portal.vendor.test/articles/1",
+    "https://www.creditsights.com.vendor.test/articles/1",
+    "https://.www.creditsights.com/articles/1",
+    "https://news..www.creditsights.com/articles/1",
+    "https://user@www.creditsights.com/articles/1",
+    "https://@www.creditsights.com/articles/1",
+    "https://www.creditsights.com:8443/articles/1",
+    " https://www.creditsights.com/articles/1",
+    "https://www.creditsights.com/articles/1 ",
+  ])("rejects an unapproved vendor link (%s)", async (url) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(Response.json(makeState({ items: [makeItem({ display_only_url: url })] }))),
+      ),
+    );
+    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    const list = await screen.findByRole("list", { name: "Matched news archive items" });
+    expect(within(list).queryByRole("link")).toBeNull();
+    expect(within(list).queryByText("Vendor login")).toBeNull();
+  });
+
+  it("withholds a vendor excerpt when sharing permission is false", async () => {
+    const item = makeItem({ shared_excerpt_permitted: false, summary: "MUST_NOT_RENDER" });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(Response.json(makeState({ items: [item] })))),
+    );
+    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    expect(await screen.findByRole("checkbox", { name: item.title })).toBeVisible();
+    expect(screen.queryByText("MUST_NOT_RENDER")).toBeNull();
+  });
+
+  it("opens the default preview as soon as the draft and case date are present", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json(makeState())));
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(<PanelHarness sid="" issuer="northbridge" asOf="" hasNewsPack />);
+    expect(fetchMock).not.toHaveBeenCalled();
+    rerender(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-02-30" hasNewsPack />);
+    expect(fetchMock).not.toHaveBeenCalled();
+    rerender(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    expect(await screen.findByText(makeItem().title)).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the default selection when preview finishes while Review prepares", async () => {
+    let finishPreview!: (response: Response) => void;
+    const preview = new Promise<Response>((resolve) => {
+      finishPreview = resolve;
+    });
+    const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>((path) =>
+      path.endsWith("/preview") ? preview : Promise.resolve(Response.json(makeState())),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { result } = renderHook(() =>
+      useNewsPackController({
+        sid: "sub-1",
+        issuer: "northbridge",
+        asOf: "2026-10-31",
+        enabled: true,
+        generation: 0,
+        ensureDraft: () => Promise.resolve("sub-1"),
+        edit: (work) => work(),
+        onChanged: vi.fn(),
+      }),
+    );
+    const settleAtReviewClick = result.current.settle;
+    await act(async () => {
+      finishPreview(Response.json(makeState()));
+      await preview;
+    });
+    expect(result.current.state?.lookback_preset).toBe("1Y");
+    await act(() => settleAtReviewClick("sub-1", "northbridge"));
+    expect(fetchMock.mock.calls.map(([path]) => path.split("/").at(-1))).toEqual([
+      "preview",
+      "selection",
+    ]);
+    expect(parseJsonBody(fetchMock.mock.calls[1]?.[1]?.body)).toMatchObject({
+      lookback_preset: "1Y",
+      deselected_item_ids: [],
+    });
   });
 
   it("handles lookback controls including disabled vs enabled Since prior run", async () => {
@@ -209,7 +302,6 @@ describe("NewsPackPanel", () => {
       />,
     );
 
-    previewPanel();
     await screen.findByText(/Trailing 1Y/);
     expect(screen.getByRole("radio", { name: "1Y" })).toBeChecked();
     for (const name of ["3M", "6M", "1Y", "2Y"]) {
@@ -243,7 +335,7 @@ describe("NewsPackPanel", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     const lastBody = parseJsonBody(fetchMock.mock.calls.at(-1)?.[1]?.body);
     expect(lastBody).toMatchObject({
-      issuer: "northbridge",
+      issuer: { issuer_id: "northbridge" },
       as_of: "2026-10-31",
       lookback_preset: "since_prior_run",
       prior_as_of: "2026-06-30",
@@ -268,18 +360,27 @@ describe("NewsPackPanel", () => {
 
     render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
 
-    previewPanel();
     const note = await screen.findByRole("note");
     expect(note).toHaveTextContent("Signal archive unavailable");
     expect(note).toHaveTextContent("Signal archive database is missing at /data/signal.db.");
     expect(note).toHaveTextContent(
-      "Private run-local email drop below and public web/SEC search still work.",
+      "Private .eml/.json uploads and public web/SEC search still work.",
     );
     expect(screen.getByRole("button", { name: "Attach .eml or .json" })).toBeEnabled();
     expect(screen.queryByText(/No archived Signal stories matched/)).toBeNull();
   });
 
-  it("calls updateNewsPackSelection and onChanged when ticking/unticking a story", async () => {
+  it.each(["vendor_email", "filing"])("saves and toggles a %s story", async (sourceKind) => {
+    const item = makeItem({
+      source_kind: sourceKind,
+      ai_permitted: sourceKind === "vendor_email",
+    });
+    const issuer = {
+      issuer_id: "northbridge",
+      canonical_name: "Northbridge Holdings",
+      aliases: ["Northbridge Capital"],
+      tickers: ["NBH"],
+    };
     const onChanged = vi.fn();
     let currentDeselected: string[] = [];
     const fetchMock = vi.fn((path: string, init?: RequestInit) => {
@@ -287,7 +388,7 @@ describe("NewsPackPanel", () => {
         return Promise.resolve(
           Response.json(
             makeState({
-              items: [makeItem({ item_id: "np-1", selected: true })],
+              items: [item],
               deselected_item_ids: [],
             }),
           ),
@@ -299,7 +400,7 @@ describe("NewsPackPanel", () => {
         return Promise.resolve(
           Response.json(
             makeState({
-              items: [makeItem({ item_id: "np-1", selected: !currentDeselected.includes("np-1") })],
+              items: [{ ...item, selected: !currentDeselected.includes("np-1") }],
               deselected_item_ids: currentDeselected,
             }),
           ),
@@ -313,17 +414,21 @@ describe("NewsPackPanel", () => {
       <PanelHarness
         sid="sub-1"
         issuer="northbridge"
+        issuerName="Northbridge Holdings"
+        aliases={["Northbridge Capital"]}
+        ticker="NBH"
         asOf="2026-10-31"
         hasNewsPack
         onChanged={onChanged}
       />,
     );
 
-    previewPanel();
     const checkbox = await screen.findByRole("checkbox", {
       name: "Northbridge plans term loan repricing",
     });
     expect(checkbox).toBeChecked();
+    expect(checkbox).toBeEnabled();
+    expect(screen.queryByText("Will not be sent to the model.")).toBeNull();
 
     fireEvent.click(checkbox);
     await waitFor(() => {
@@ -338,6 +443,11 @@ describe("NewsPackPanel", () => {
     });
     expect(currentDeselected).toEqual([]);
     expect(onChanged).toHaveBeenCalledTimes(2);
+    const [firstPreview, firstSelection] = fetchMock.mock.calls;
+    expect(firstPreview?.[0]).toMatch(/\/preview$/);
+    expect(parseJsonBody(firstPreview?.[1]?.body)).toMatchObject({ issuer });
+    expect(firstSelection?.[0]).toMatch(/\/selection$/);
+    expect(parseJsonBody(firstSelection?.[1]?.body)).toMatchObject({ issuer });
   });
 
   it("rejects .msg and oversized files client-side, and uploads/removes .eml and .json run-local files", async () => {
@@ -357,7 +467,15 @@ describe("NewsPackPanel", () => {
         path === "/api/submissions/sub-1/news-pack/run-local?id=rl-1" &&
         init?.method === "DELETE"
       ) {
-        return Promise.resolve(Response.json(makeState({ run_local_attachments: [] })));
+        return Promise.resolve(
+          Response.json(
+            makeState({
+              items: [],
+              signal_db_available: false,
+              signal_db_warning: "Archive became unavailable.",
+            }),
+          ),
+        );
       }
       throw new Error(`Unexpected request ${path}`);
     });
@@ -373,7 +491,6 @@ describe("NewsPackPanel", () => {
       />,
     );
 
-    previewPanel();
     expect(
       await screen.findByText("Private to this run only — never written to shared Signal archive."),
     ).toBeVisible();
@@ -393,7 +510,7 @@ describe("NewsPackPanel", () => {
     const bigFile = new File(["big"], "huge.eml", { type: "message/rfc822" });
     Object.defineProperty(bigFile, "size", { value: 3 * 1024 * 1024 });
     fireEvent.change(input, { target: { files: [bigFile] } });
-    expect(await screen.findByRole("alert")).toHaveTextContent("exceeds the 2 MiB limit");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/exceeds the .* limit/);
 
     const emlFile = new File(["Subject: Test\n\nBody"], "desk-note.eml", {
       type: "message/rfc822",
@@ -419,20 +536,57 @@ describe("NewsPackPanel", () => {
       expect(screen.queryByRole("list", { name: "Private run-local emails attached" })).toBeNull();
     });
     expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("Archive became unavailable.")).toBeVisible();
+    expect(screen.queryByText(makeItem().title)).toBeNull();
   });
 
-  it("handles 404 preview endpoint cleanly without crashing", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => Promise.resolve(Response.json({ error: "not found" }, { status: 404 }))),
-    );
-    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+  it.each([404, 501, 503, "network"])(
+    "shows a request error for %s without an upload assurance",
+    async (failure) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(() =>
+          typeof failure === "number"
+            ? Promise.resolve(
+                Response.json({ error: "News pack request failed" }, { status: failure }),
+              )
+            : Promise.reject(new Error("Network disconnected")),
+        ),
+      );
+      render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+      const message = failure === "network" ? "Network disconnected." : "News pack request failed.";
+      expect((await screen.findByText(message)).closest('[role="status"]')).toBeVisible();
+      expect(screen.queryByText(/still work/)).toBeNull();
+      expect(screen.queryByRole("note")).toBeNull();
+    },
+  );
 
-    previewPanel();
-    expect(
-      await screen.findByText(/News pack archive preview is unavailable from this service/),
-    ).toBeVisible();
-    expect(screen.queryByRole("alert")).toBeNull();
+  it("rejects reserved filenames and enforces the exact .eml size limit on drop", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(Response.json(makeState())));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
+    await screen.findByText(makeItem().title);
+    const hint = screen.getByText(/Drop \.eml or import_envelope\/1 \.json files/);
+    const dropBox = hint.closest("div[class*='border-dashed']");
+    if (!dropBox) throw new Error("Missing run-local drop box");
+    const names = ["_NEWS_PACK.json", "news_pack_sealed.json", "news_pack_view.JSON"];
+    const oversized = new File([new Uint8Array(1_500_001)], "oversized.eml");
+    fireEvent.drop(dropBox, {
+      dataTransfer: { files: [...names.map((name) => new File(["{}"], name)), oversized] },
+    });
+    const alert = await screen.findByRole("alert");
+    for (const name of names) expect(alert).toHaveTextContent(`${name} is reserved`);
+    expect(alert).toHaveTextContent("oversized.eml exceeds the 1.5 MB limit");
+    expect(hint).toHaveTextContent("1.5 MB");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const boundary = new File([new Uint8Array(1_500_000)], "boundary.eml");
+    fireEvent.drop(dropBox, { dataTransfer: { files: [boundary] } });
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/submissions/sub-1/news-pack/run-local?name=boundary.eml",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
   });
 
   it("recovers via Try again after a 500 preview error and accepts drag-and-drop .json", async () => {
@@ -463,10 +617,8 @@ describe("NewsPackPanel", () => {
 
     render(<PanelHarness sid="sub-1" issuer="northbridge" asOf="2026-10-31" hasNewsPack />);
 
-    previewPanel();
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Signal preview failed.");
-    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Signal preview failed.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(
       await screen.findByText(
         "No archived Signal stories matched this issuer in the selected window.",
@@ -493,7 +645,12 @@ describe("StartRun News Pack wiring", () => {
   const caps = { credit_snapshot: "30", custom: "50" };
   const template = {
     run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
-    identity: { issuer_name: "", issuer_id: "" },
+    identity: {
+      issuer_name: "",
+      issuer_id: "",
+      aliases: ["Northbridge Capital"],
+      ticker: "NBH",
+    },
   };
   const docFile = new File(["annual report"], "annual.txt", { type: "text/plain" });
 
@@ -509,7 +666,12 @@ describe("StartRun News Pack wiring", () => {
         }
         if (path.startsWith("/api/issuers/")) {
           return Promise.resolve(
-            Response.json({ latest_run: "prior-1", runs: 1, latest_as_of: "2026-06-30" }),
+            Response.json({
+              latest_run: "prior-2",
+              runs: 2,
+              latest_as_of: "2026-11-30",
+              completed_as_of_dates: ["2026-06-30", "2026-11-30"],
+            }),
           );
         }
         if (path.startsWith("/api/reference-portfolios")) {
@@ -586,11 +748,14 @@ describe("StartRun News Pack wiring", () => {
         /_news_pack\.json is reserved for the server-generated News Pack/,
       );
 
-      fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: "Northbridge" } });
+      fireEvent.change(screen.getByLabelText("Issuer name"), {
+        target: { value: "Northbridge Holdings" },
+      });
       fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2026-10-31" } });
       fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
 
-      fireEvent.click(screen.getByRole("button", { name: "Preview news pack" }));
+      expect(await screen.findByText("Prior run as of 2026-06-30.")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Inspect documents" }));
       expect(
         await screen.findByRole("checkbox", { name: "Northbridge plans term loan repricing" }),
       ).toBeChecked();
@@ -601,6 +766,21 @@ describe("StartRun News Pack wiring", () => {
       await screen.findByRole("heading", { name: "More context" });
       fireEvent.click(screen.getByRole("button", { name: "Review run" }));
       const approve = await screen.findByRole("checkbox", { name: /^Approve:/ });
+      const firstPreview = fetchMock.mock.calls.find(([path]) => path.endsWith("/preview"));
+      const issuer = {
+        issuer_id: "northbridge-holdings",
+        canonical_name: "Northbridge Holdings",
+        aliases: ["Northbridge Capital"],
+        tickers: ["NBH"],
+      };
+      expect(parseJsonBody(firstPreview?.[1]?.body)).toMatchObject({ issuer });
+      const writes = fetchMock.mock.calls.filter(([path]) => /\/(selection|summary)$/.test(path));
+      expect(writes.map(([path]) => path.split("/").at(-1))).toEqual(["selection", "summary"]);
+      expect(parseJsonBody(writes[0]?.[1]?.body)).toMatchObject({
+        issuer,
+        lookback_preset: "1Y",
+        deselected_item_ids: [],
+      });
       fireEvent.click(approve);
       expect(approve).toBeChecked();
 

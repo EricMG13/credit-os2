@@ -23,6 +23,14 @@
   "path": "/api/submissions/sub-1/reading"
  },
  {
+  "method": "POST",
+  "path": "/api/submissions/sub-1/news-pack/preview",
+  "headers": {
+   "Content-Type": "application/json"
+  },
+  "body": "{\"issuer\":{\"issuer_id\":\"northbridge-synthetic-group\",\"canonical_name\":\"Northbridge Synthetic Group\",\"aliases\":[],\"tickers\":[],\"legal_borrower_names\":[]},\"as_of\":\"2025-03-31\",\"lookback_preset\":\"1Y\",\"prior_as_of\":null}"
+ },
+ {
   "method": "GET",
   "path": "/api/submissions/sub-1/reading"
  },
