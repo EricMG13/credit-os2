@@ -274,18 +274,27 @@ class CoverageService:
         )
         if len(entities) > 20 or len(metrics) > 6:
             raise ValueError("series: at most 20 entities and 6 metrics")
-        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
-        selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
-        points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
-        if "periods" not in payload:
-            observed = dict.fromkeys(period for line in points.values() for period in line)
-            known = [period for period in entry.payload.get("periods", ()) if period in observed]
-            periods = list(dict.fromkeys([*known, *observed]))
         if len(periods) > 40:
             raise ValueError("series: at most 40 periods")
-        data = project.transform(points, periods, payload, partial(self._register, entry, context))
-        return self._envelope(entry, data)
+        entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+        scope = context[0]
+        watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
+        rows = {row["key"]: row for row in self._rows(principal, entry, scope, watchlist)}
+        selected = {key: rows[key] for key in entities if key in rows}
+        cells = {
+            (key, m): project.series_cells(row, m)
+            for (key, row), m in product(selected.items(), metrics)
+        }
+        periods = project.series_periods(periods, payload, rows.values(), metrics)
+        data = project.transform(
+            cells,
+            periods,
+            payload,
+            partial(self._register, entry, context),
+            entry.payload.get("_trace_meta", {}),
+        )
+        warnings = project.series_history(data, entry.payload, payload, selected, watchlist)
+        return dict(self._envelope(entry, data), warnings=warnings)
 
     def compare(self, principal: Principal, payload: Row) -> Envelope:
         scope, ref = self._authorize(principal, payload)

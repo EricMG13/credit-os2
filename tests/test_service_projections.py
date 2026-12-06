@@ -116,7 +116,7 @@ def test_instrument_expansion_deltas_sector_validation_and_exact_rounding() -> N
     assert sp.sector_matches({"runSector": "Tech"}, {"kind": "sector", "values": ["Tech"]})
 
     res_t = sp.transform(
-        {("e", "m"): {"p0": Decimal(3), "p1": Decimal(1)}},
+        {("e", "m"): {"p0": {"value": Decimal(3)}, "p1": {"value": Decimal(1)}}},
         ["p0", "p1"],
         {"transform": "indexed_100"},
         lambda _: "t1",

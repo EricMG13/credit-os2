@@ -120,6 +120,8 @@ class PhysicalCell:
     currency: str | None
     scale: str | None
     note: str | None = None
+    source: str | None = None
+    basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +147,7 @@ class RatioValue:
     note: str | None
     gap_reason: str | None
     cohort_key: _Cohort | None
+    physical_cell: PhysicalCell | None = None
 
 
 @dataclass(frozen=True)
@@ -317,7 +320,7 @@ class StatementExtraction:
                 )
             cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
             cohort = _cohort(period, self._basis, unit, cell.currency)
-            return RatioValue(*key, value, unit, "stated", note, None, cohort)
+            return RatioValue(*key, value, unit, "stated", note, None, cohort, cell)
         if not numerator:
             return RatioValue(
                 *key, None, unit, "missing", None, "Revenue growth not supplied", None
@@ -424,6 +427,11 @@ def extract_statements(
                 if (v := fields.get(k, "").strip()) and v.casefold() not in _BLANK_NOTES
             ]
             note = "; ".join(dict.fromkeys(notes)) or None
+            source = fields.get("source") or "; ".join(
+                dict.fromkeys(
+                    filter(None, map(fields.get, ("numerator source", "denominator source")))
+                )
+            )
             ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
             for heading, written_period, raw, declaration in _observations(kind, fields, written):
                 label = match_label(written_period, ends) or written_period
@@ -432,7 +440,8 @@ def extract_statements(
                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
                 timing = period[1:] if (period := periods.get(label)) else (None, None, None, None)
                 data = row["line"], raw, value, gap, unit_raw
-                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit, note)
+                locators = note, source or None, fields.get("basis")
+                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit, *locators)
                 yield PhysicalCell(*args), note, declaration
 
     observations = [
