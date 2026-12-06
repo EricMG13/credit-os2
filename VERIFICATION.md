@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
+
+- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
+- **Reviews:**
+  - `mx-adversary` on #459: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
+- **Ledger:**
+  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
+- **Not verified:**
+  - No browser check (no UI change).
+  - Full and slow suites not run.
+  - Multi-process publisher/desk runs and clock-skew refusal not tested.
+
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
 - **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
