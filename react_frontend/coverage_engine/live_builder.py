@@ -303,11 +303,17 @@ def _issuer_row(
         handoffs.pop("CP-2G", None)
     lead = run.get("lead") or coverage._published_lead(workspace, run, key)
     eligibility = profiles.classify_run_state(dict(run, lead=lead), preview=preview)
-    passages = []
+    passages: list[str | None] = []
+    events: list[dict[str, str]] = []
+    withheld_events = 0
+    excluded_sources = 0
     for code, content in handoffs.items():
         view = profiles.extract_reader_projection(module_code=code, sections=content)
         passages += [view.bottom_line, *view.key_findings, *view.contrary_evidence]
         passages += [*view.limitations, *view.committee_challenge]
+        events.extend(map(dict, view.events))
+        withheld_events += view.withheld_event_count
+        excluded_sources += view.excluded_source_bearing_count
     row = dict(
         key=issuer,
         name=name,
@@ -330,6 +336,9 @@ def _issuer_row(
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
         qualitativeText="\n".join(text for text in passages if text),
+        events=events,
+        withheldEventCount=withheld_events,
+        excludedSourceBearingCount=excluded_sources,
         **_risks(handoffs, as_of),
     )
     return row, {

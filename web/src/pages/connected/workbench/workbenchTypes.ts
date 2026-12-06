@@ -119,6 +119,7 @@ export type QueryRow = {
   ratios?: Record<string, Ratios>;
   series?: Series;
   runState?: string;
+  pathway?: S;
   runSector?: S;
   currency?: S;
   assetClass?: S;
@@ -130,7 +131,11 @@ export type QueryRow = {
   ratings?: AgencyRating[];
   maturity?: { text?: S; value?: S } | S;
   rv?: Record<string, SN | undefined>;
-  runChanges?: { bottomLine?: S; keyFindings?: readonly string[] } | null;
+  runChanges?: {
+    bottomLine?: S;
+    keyFindings?: readonly string[];
+    limitations?: readonly string[];
+  } | null;
   storedDeltas?:
     | (Partial<
         Record<"dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf", SN>
@@ -150,6 +155,11 @@ export type QueryRow = {
   clearanceStatus?: string | null;
   postureStatus?: string | null;
   trendDirection?: string | null;
+  qualitativeText?: S;
+  scorecardGap?: S;
+  events?: readonly Record<string, string | null | undefined>[];
+  withheldEventCount?: number;
+  excludedSourceBearingCount?: number;
   covenants?: { tests?: CovTest[] };
   maturities?: {
     annual_bars: MatBar[];

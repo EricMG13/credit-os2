@@ -1,0 +1,246 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { CoverageWorkbench } from "./CoverageWorkbench";
+import { QualitativeLens } from "./QualitativeLens";
+import { matchSpans } from "./qualitativeModel";
+import { COVERAGE_META_ADDRESS } from "./workbenchApi";
+import type { QueryPayload } from "./workbenchTypes";
+
+const empty: never[] = [];
+const tax = { l1: empty, l2: empty, deskGroup: empty };
+const meta = {
+  totalCount: 2,
+  rvLoaded: true,
+  taxonomy: tax,
+  runSectors: empty,
+  runStates: empty,
+  portfolios: empty,
+  watchlists: empty,
+  periods: empty,
+  recReferences: empty,
+};
+const cp10 = {
+  key: "cp10",
+  name: "CP-10 Holdings",
+  runAsOf: "2025-03-31",
+  runSector: "Industrials",
+  runState: "Delivered",
+  postureStatus: "Modest Sizing",
+  clearanceStatus: "Restricted",
+  traceId: "trace-cp10",
+  qualitativeText: "CP-1 cash supports literal (test)+[a-z]*$ coverage.\nCP-4 buffer holds.",
+  runChanges: { bottomLine: "CP-8 notes stable margin." },
+  ratings: [{ agency: "S&P", symbol: "B+", date: "2025-02-14", watch: "*-" }],
+  covenants: { tests: [{ name: "Net leverage", test_date: "2025-03-15", waiver_status: "Ok" }] },
+  events: [
+    { "Event date": "2025-06-30", Event: "Refinancing", Status: "Scheduled" },
+    { "Event date": "Not supplied", Event: "Undated", Status: "Scheduled" },
+  ],
+  withheldEventCount: 1,
+  excludedSourceBearingCount: 2,
+};
+const beta = { key: "beta", name: "Beta Ltd", runAsOf: "2025-01-15", qualitativeText: "Ok." };
+const stories = {
+  cp10: {
+    name: "CP-10 Holdings",
+    count7d: 1,
+    stories: [{ id: 1, headline: "CP-2 watch", date: "2025-04-01" }],
+  },
+};
+const traceDoc = {
+  traceId: "trace-cp10",
+  formula: "Published handoffs",
+  totalOperands: 0,
+  offset: 0,
+  limit: 50,
+  operands: empty,
+};
+const qDoc = {
+  rows: [cp10, beta],
+  totalCount: 2,
+  excludedCounts: { unverified: 1, preview: 0, missing: 1 },
+  signalState: "ok",
+  signalStories: stories,
+};
+const reply = (d: unknown) =>
+  Promise.resolve(
+    Response.json({ schemaVersion: 2, snapshotRevision: "rev-1", warnings: empty, data: d }),
+  );
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function openQual() {
+  vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0]) => {
+    const u =
+      typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+    const body =
+      u === COVERAGE_META_ADDRESS
+        ? meta
+        : u.includes("/issuer/")
+          ? cp10
+          : u.includes("/trace/")
+            ? traceDoc
+            : qDoc;
+    return reply(body);
+  });
+  const { container } = render(<CoverageWorkbench />);
+  const nav = await screen.findByRole("navigation", { name: "Coverage lenses" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Qualitative" }));
+  await screen.findByRole("region", { name: "Structured research grid" });
+  return container;
+}
+
+it("scrubs CP-* methodology labels while keeping CP-10 and zero AI chrome", async () => {
+  const container = await openQual();
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  for (const s of [
+    "CP-10 Holdings",
+    "Financial foundation cash",
+    "Legal & covenants buffer",
+    "Changes since the last run",
+  ])
+    expect(within(grid).getByText(new RegExp(s))).toBeVisible();
+  expect(container.textContent).not.toMatch(/\bCP-[0-8][A-Z]?\b/);
+  expect(screen.queryByRole("button", { name: /ai|ask/i })).toBeNull();
+  expect(container.querySelectorAll("button[disabled]")).toHaveLength(0);
+});
+
+it("filters literally with maxLength=200, highlights <mark>, and handles regex metacharacters", async () => {
+  await openQual();
+  const input = screen.getByLabelText("Search passages");
+  expect(input).toHaveAttribute("maxLength", "200");
+  fireEvent.change(input, { target: { value: "(test)+[a-z]*$" } });
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  expect(within(grid).getByText("1 of 2 issuers · 1 literal match")).toBeVisible();
+  expect(within(grid).queryByText("Beta Ltd")).toBeNull();
+  expect(grid.querySelector("mark")).toHaveTextContent("(test)+[a-z]*$");
+  fireEvent.click(within(grid).getByRole("button", { name: "Clear search" }));
+  expect(within(grid).getByText("2 issuers · 4 passages")).toBeVisible();
+});
+
+it("renders chronological timeline and explicit issue 368 withheld disclosures", async () => {
+  await openQual();
+  const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
+  const alert = within(tl).getByRole("alert");
+  for (const m of [
+    "1 unverified, 0 preview, 1 missing",
+    "2 withheld, excluded",
+    "2 source-bearing",
+    "CP-10 Holdings (Restricted)",
+  ])
+    expect(alert).toHaveTextContent(m);
+  expect(Array.from(tl.querySelectorAll("time"), (t) => t.textContent).join(",")).toBe(
+    "2025-01-15,2025-02-14,2025-03-15,2025-03-31,2025-04-01,2025-06-30",
+  );
+  expect(tl.querySelector('time[datetime="2025-06-30"]')).not.toBeNull();
+  expect(within(tl).queryByText(/Undated/)).toBeNull();
+});
+
+it("opens WorkbenchTraceDrawer from Trace button and IssuerInspector from issuer name", async () => {
+  await openQual();
+  fireEvent.click(screen.getByRole("button", { name: "Trace CP-10 Holdings" }));
+  const trace = await screen.findByRole("dialog", { name: "Trace" });
+  expect(await within(trace).findByText("Published handoffs")).toBeVisible();
+  fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  fireEvent.click(within(grid).getByRole("button", { name: "CP-10 Holdings" }));
+  const dlg = await screen.findByRole("dialog", { name: "Issuer inspector" });
+  expect(await within(dlg).findByRole("heading", { name: "CP-10 Holdings" })).toBeVisible();
+});
+
+function renderLens(rows: QueryPayload["rows"], unverified = 0) {
+  const data: QueryPayload = {
+    portfolioSummary: null,
+    signalState: "ok",
+    totalCount: rows.length,
+    excludedCounts: { unverified, preview: 0, missing: 0 },
+    cohortStats: null,
+    cohortTraceId: null,
+    cohortQualifyingCount: 0,
+    cohortExcluded: empty,
+    rows,
+  };
+  render(<QualitativeLens data={data} showRec={false} onIssuer={vi.fn()} onTrace={vi.fn()} />);
+}
+
+it("folds Unicode case accurately and guards empty terms in matchSpans and search", () => {
+  expect(matchSpans("İSTANBUL liquidity", ["liquidity"])).toEqual([[9, 18]]);
+  expect(matchSpans("İA", ["İ"])).toEqual([[0, 1]]);
+  expect(matchSpans("Groß", ["gross"])).toEqual([[0, 4]]);
+  expect(matchSpans("abc", [""])).toEqual([]);
+  renderLens([
+    { key: "tr", name: "Tr Corp", qualitativeText: "İSTANBUL liquidity\nİA" },
+    { key: "de", name: "De Corp", qualitativeText: "Groß margin" },
+  ]);
+  const input = screen.getByLabelText("Search passages");
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  for (const [q, expected] of [
+    ["liquidity", /^liquidity$/],
+    ["İ", /^İ$/],
+    ["gross", /^Groß$/],
+  ] as const) {
+    fireEvent.change(input, { target: { value: q } });
+    expect(grid.querySelector("mark")).toHaveTextContent(expected);
+  }
+});
+
+it("handles unverified badges, issue 368 combined reasons, nullish event cells, and deduplicated withheld counts", () => {
+  renderLens(
+    [
+      {
+        key: "eta",
+        name: "Eta",
+        runState: "Unverified",
+        clearanceStatus: "Cleared",
+        runAsOf: "2025-05-01",
+        events: [
+          { "Event date": "2025-06-30", Event: "Refinancing", Status: null },
+          { "Event date": "2025-07-15", Event: "Secret swap", Status: "Withheld" },
+        ],
+        withheldEventCount: 1,
+      },
+      {
+        key: "zeta",
+        name: "Zeta",
+        runState: "Unverified",
+        clearanceStatus: "Restricted",
+        runAsOf: "2025-05-02",
+      },
+    ],
+    2,
+  );
+  const grid = screen.getByRole("region", { name: "Structured research grid" });
+  expect(within(grid).getAllByText("Unverified")).toHaveLength(2);
+  const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
+  const alert = within(tl).getByRole("alert");
+  for (const s of ["Eta (Unverified)", "Zeta (Unverified · Restricted)", "1 withheld, excluded"])
+    expect(alert).toHaveTextContent(s);
+  expect(alert).not.toHaveTextContent("Eta (Cleared)");
+  expect(within(tl).getByText("Refinancing")).toBeVisible();
+  expect(within(tl).queryByText(/Secret swap/)).toBeNull();
+});
+
+it("keeps live events with mid-sentence 'excluded' on the timeline", () => {
+  renderLens([
+    {
+      key: "x",
+      name: "X Corp",
+      runAsOf: "2026-12-01",
+      withheldEventCount: 0,
+      events: [
+        {
+          Event: "Restricted subsidiaries excluded from guarantor group",
+          Status: "Complete",
+          Published: "2026-12-01",
+        },
+      ],
+    },
+  ]);
+  const tl = screen.getByRole("region", { name: "Catalyst and decision timeline" });
+  expect(
+    within(tl).getByText("Restricted subsidiaries excluded from guarantor group · Complete"),
+  ).toBeVisible();
+  expect(within(tl).queryByRole("alert")).toBeNull();
+});
