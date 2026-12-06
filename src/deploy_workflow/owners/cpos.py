@@ -2750,10 +2750,14 @@ _COMPARISON_OPEN_FLAGS = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_NONBLO
 
 
 def _read_comparison_file(path: Path, directory_fd: int | None) -> bytes:
-    if directory_fd is None and not _is_plain_file(path):
-        raise ValueError("cp8_bundle_files: nonregular publication file")
-    target = path if directory_fd is None else path.name
-    fd = os.open(target, _COMPARISON_OPEN_FLAGS, dir_fd=directory_fd)
+    if directory_fd is None:
+        if os.name != "nt":
+            raise ValueError("cp8_bundle_files: descriptor-relative file access is required")
+        if not _is_plain_file(path):
+            raise ValueError("cp8_bundle_files: nonregular publication file")
+        fd = platform_io.regular_open(path, _COMPARISON_OPEN_FLAGS)
+    else:
+        fd = os.open(path.name, _COMPARISON_OPEN_FLAGS, dir_fd=directory_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError("cp8_bundle_files: nonregular publication file")
@@ -2766,10 +2770,17 @@ def _read_comparison_file(path: Path, directory_fd: int | None) -> bytes:
 def _comparison_directory(
     base: Path, path: Path, stack: contextlib.ExitStack, parent: int | None = None
 ) -> tuple[int | None, set[str]]:
-    if os.open not in os.supports_dir_fd or os.listdir not in os.supports_fd:
-        if not _is_plain_dir(base / path):
+    if os.name == "nt":
+        target = base / path
+        if not _is_plain_dir(target) or target.is_junction():
             raise ValueError("cp8_bundle_files: nonregular publication directory")
-        return None, set(os.listdir(base / path))
+        return None, set(os.listdir(target))
+    if (
+        os.open not in os.supports_dir_fd
+        or os.listdir not in os.supports_fd
+        or not (platform_io.flags("O_DIRECTORY") and platform_io.flags("O_NOFOLLOW"))
+    ):
+        raise ValueError("cp8_bundle_files: descriptor-relative directory access is unavailable")
     anchor = Path(path.anchor) if path.anchor else base
     flags = _COMPARISON_DIRECTORY_FLAGS
     fd = os.open(anchor.resolve(strict=True), flags) if parent is None else parent
@@ -2780,7 +2791,8 @@ def _comparison_directory(
             if fd != parent:
                 os.close(fd)
         fd = child
-    stack.callback(os.close, fd)
+    if fd != parent:
+        stack.callback(os.close, fd)
     return fd, set(os.listdir(fd))
 
 

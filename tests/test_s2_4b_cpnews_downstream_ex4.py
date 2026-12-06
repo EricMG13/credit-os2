@@ -140,24 +140,20 @@ class Pack:
     @property
     def handoff(self) -> bytes:
         finding = FINDINGS[self.authority.items[0].source_id - 1]
-        rows = "".join(
-            f"| {m} | Current handoff | `{_sha(_module_answer(m))}` |\n" for m in ("CP-0", "CP-1")
-        )
+        ids = ("CP-0", "CP-1")
+        rows = "".join(f"| {m} | Current handoff | `{_sha(_module_answer(m))}` |\n" for m in ids)
         return (
             f"## Request\n{ENT.canonical_name} · As-of: {self.as_of}\n\n## Sources\n"
             "| Source ID | Description | SHA-256 |\n|---|---|---|\n"
             f"| `news_pack_view.json` | Approved News Pack ({self.cite}) | {_sha(self.view)} |\n"
-            f"{rows}\n## Findings\n"
-            f"### Bottom line\n{finding}\nBasis: {self.cite}.\n\n"
+            f"{rows}\n## Findings\n### Bottom line\n{finding}\nBasis: {self.cite}.\n\n"
             "### Key findings\nThe assessment rests on a single vendor account.\n"
-            f"Basis: {self.cite}.\n\n"
-            "### Contrary evidence and what would change the view\n"
+            f"Basis: {self.cite}.\n\n### Contrary evidence and what would change the view\n"
             "A filing confirming revised maturities would clarify the refinancing outlook.\n\n"
             "### Limitations\nThe assessment covers one approved news item.\n\n"
             "### Events: Issuer news catalysts\n"
             "| Event date | Date precision | Published | Event | Status | "
-            "Source | Credit relevance |\n"
-            "|---|---|---|---|---|---|---|\n"
+            "Source | Credit relevance |\n|---|---|---|---|---|---|---|\n"
             f"| 2026-11-18 | day | 2026-11-18 | {finding} | Historical — Vendor report | "
             f"{self.cite} | Refinancing outlook |\n\n## Calculations\nNone.\n\n"
             "## Gaps\nIndependent corroboration is unavailable.\n\n## Next module\nCP-2.\n"
@@ -170,13 +166,9 @@ def store_root(tmp_path: Path) -> Path:
     policy = f"|{VE}|vendor-email://{{}}|approved|1|1|{P_IN}|"
     downgrade = "Northbridge ratings downgrade|Downgrade pressures refinancing."
     maturity = "Northbridge refinancing update|Lenders extend maturities."
-    _seed(
-        root,
-        [
-            f"a{policy.format('creditsights.com')}{downgrade}|{PORTAL}",
-            f"b{policy.format('spglobal.com')}{maturity}|{PORTAL}",
-        ],
-    )
+    first = f"a{policy.format('creditsights.com')}{downgrade}|{PORTAL}"
+    second = f"b{policy.format('spglobal.com')}{maturity}|{PORTAL}"
+    _seed(root, [first, second])
     return root
 
 
@@ -184,11 +176,9 @@ def _pack(root: Path, source: int, *, body: str = LENDER, as_of: date = AS_OF) -
     preview = np.preview_news_pack(root, ENT, as_of)
     selected = next(item for item in preview.items if item.source_id == source)
     email = _eml(fa=SENDER, subj=SUBJECT, body=body)
-    raw = np.build_sealed_news_pack(
-        preview,
-        deselected_item_ids=[item.id for item in preview.items if item.id != selected.id],
-        run_local_attachments=[np.parse_run_local_email(email, filename=PRIVATE_MAIL)],
-    )
+    omit = [item.id for item in preview.items if item.id != selected.id]
+    local = [np.parse_run_local_email(email, filename=PRIVATE_MAIL)]
+    raw = np.build_sealed_news_pack(preview, deselected_item_ids=omit, run_local_attachments=local)
     view = np.build_news_pack_model_view(raw, signal_root=root)
     admitted = view.admitted_signal
     assert [item.source_id for item in admitted.items] == [source]
@@ -237,15 +227,11 @@ class Recording:
     ) -> HandoffExecutor:
         inputs = self.root / f"transport-{out.name}"
         inputs.mkdir(exist_ok=True)
-        scripts = {
-            "model": SPEC.model,
-            "read": read,
-            "answers": {k: v.decode() for k, v in expected.items()},
-        }
+        answers = {k: v.decode() for k, v in expected.items()}
+        scripts = {"model": SPEC.model, "read": read, "answers": answers}
         runtime = inputs / "runtime"
-        runtime.write_text(
-            f"#!{sys.executable}\n{scripts=!r}\nlog_path={str(inputs / 'wire.jsonl')!r}\n{RUNTIME}"
-        )
+        wire = str(inputs / "wire.jsonl")
+        runtime.write_text(f"#!{sys.executable}\n{scripts=!r}\nlog_path={wire!r}\n{RUNTIME}")
         runtime.chmod(0o700)
 
         def check(task: hc.HandoffTask, raw: bytes) -> tuple[str, ...]:
@@ -284,37 +270,24 @@ def recording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Recording:
 
 
 def _sent_modules(packets: list[bytes]) -> list[str]:
-    return [
-        json.loads(msg["params"]["prompt"])["module_id"]
-        for msg in map(json.loads, packets)
-        if msg["method"] == "session.send"
-    ]
+    sends = (msg["params"] for msg in map(json.loads, packets) if msg["method"] == "session.send")
+    return [json.loads(params["prompt"])["module_id"] for params in sends]
 
 
 def _round_trip(recording: Recording, out: Path, module: str) -> tuple[dict, dict[str, str]]:
     packets = recording.packets(out)
     requests = [json.loads(raw) for raw in packets]
-    (send,) = (
-        msg["params"]
-        for msg in requests
-        if msg["method"] == "session.send"
-        and json.loads(msg["params"]["prompt"])["module_id"] == module
-    )
+    sends = (msg["params"] for msg in requests if msg["method"] == "session.send")
+    (send,) = (p for p in sends if json.loads(p["prompt"])["module_id"] == module)
     sid = send["sessionId"]
-    traffic = [
-        raw
-        for raw, msg in zip(packets, requests, strict=True)
-        if msg.get("params", {}).get("sessionId") == sid
-    ]
-    ctx = json.loads(send["prompt"])
-    retained = out / "live" / "modules" / sid
+    pairs = zip(packets, requests, strict=True)
+    traffic = [raw for raw, msg in pairs if msg.get("params", {}).get("sessionId") == sid]
+    ctx, retained = json.loads(send["prompt"]), out / "live" / "modules" / sid
     turns = ((retained / f"{i}.request.json").read_bytes() for i in (0, 1))
     _clean(*traffic, *turns, source_ids=ctx["sources"])
-    results = [
-        msg["params"]["result"]["textResultForLlm"]
-        for msg in map(json.loads, traffic)
-        if msg["method"] == "session.tools.handlePendingToolCall"
-    ]
+    replies = map(json.loads, traffic)
+    tools = (msg for msg in replies if msg["method"] == "session.tools.handlePendingToolCall")
+    results = [msg["params"]["result"]["textResultForLlm"] for msg in tools]
     (listing,) = (result for result in results if not result.startswith("<<<SOURCE "))
     listings = [line.split(": sha256 ", 1) for line in listing.splitlines()]
     assert {name for name, _ in listings} == set(ctx["sources"])
@@ -332,13 +305,10 @@ def _round_trip(recording: Recording, out: Path, module: str) -> tuple[dict, dic
 def _workflow(folder: Path, targets: tuple[str, ...], pack: Pack | None, *, custom=False):
     manifest = _manifest(folder, targets)
     raw = json.loads(manifest.read_bytes())
-    raw["run"].update(
-        run_id=folder.name,
-        as_of=(pack.as_of if pack else AS_OF).isoformat(),
-        issuer_id=ENT.issuer_id,
-        issuer_name=ENT.canonical_name,
-        pathway="custom" if custom else "credit_snapshot",
-    )
+    run = raw["run"]
+    run["run_id"], run["as_of"] = folder.name, (pack.as_of if pack else AS_OF).isoformat()
+    run["issuer_id"], run["issuer_name"] = ENT.issuer_id, ENT.canonical_name
+    run["pathway"] = "custom" if custom else "credit_snapshot"
     raw.update(execution="live-provider", provider_cap_usd=str(CAP))
     issuer = folder / "issuer"
     if pack is not None:
@@ -360,10 +330,8 @@ def _module_answer(module: str) -> bytes:
 
 
 def _answers(manifest: Path, pack: Pack | None) -> dict[str, bytes]:
-    return {
-        module: pack.handoff if module == "CP-NEWS" and pack else _module_answer(module)
-        for module in cpos.HandoffPlan.model_validate_json(manifest.read_bytes()).instructions
-    }
+    selected = cpos.HandoffPlan.model_validate_json(manifest.read_bytes()).instructions
+    return {m: pack.handoff if m == "CP-NEWS" and pack else _module_answer(m) for m in selected}
 
 
 def _run(manifest, out, executor, *, run=cpos.run_handoffs, **kwargs):
@@ -415,10 +383,9 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
         for key, suffix in (("response", "md"), ("review", "json"), ("signal_authority", "json")):
             file = response.with_name(f"1.{key}.{suffix}")
             pins[key] = _pin(out, f"resume/{file.name}", file.read_bytes()).model_dump()
-        pins.update(
-            source_hashes={name: ref["sha256"] for name, ref in request["sources"].items()},
-            upstream={name: _sha(data) for name, data in task.handoffs.items()},
-        )
+        source_hashes = {name: ref["sha256"] for name, ref in request["sources"].items()}
+        upstream = {name: _sha(data) for name, data in task.handoffs.items()}
+        pins.update(source_hashes=source_hashes, upstream=upstream)
         request["retained_handoffs"] = {"CP-NEWS": {**pins.pop("response"), **pins}}
         _toggle(store_root, permission, 0)
 
@@ -438,9 +405,8 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
         assert b"Downgrade pressures refinancing." not in rebuilt.view_bytes
 
     now = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
-    story = Entry(
-        "Northbridge", "", now, "New excerpt.", None, "fresh", PORTAL, fetch_eligible=False
-    )
+    excerpt = "New excerpt."
+    story = Entry("Northbridge", "", now, excerpt, None, "fresh", PORTAL, fetch_eligible=False)
     with closing(store.open_db(store_root)) as db:
         assert store.add_story(db, 1, story, now) == "new"
     fresh = _pack(store_root, 1)
@@ -457,8 +423,7 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
 
 @pytest.mark.parametrize("case", ["eligible", "revoked", "without-news"])
 def test_historical_cp8(tmp_path, store_root, recording, case):
-    prior_date = date(2026, 11, 30)
-    targets = ("CP-2",) if case == "without-news" else CP_NEWS
+    prior_date, targets = date(2026, 11, 30), ("CP-2",) if case == "without-news" else CP_NEWS
     prior_pack = _pack(store_root, 1, as_of=prior_date) if "CP-NEWS" in targets else None
     current_pack = _pack(store_root, 2) if prior_pack else None
     runs = tmp_path / "runs"
@@ -500,9 +465,8 @@ def test_historical_cp8(tmp_path, store_root, recording, case):
     request = json.loads(manifest.read_bytes())
     request["prior"] = earlier.prior.model_dump(mode="json")
     request["prior_runs"] = [pin.model_dump(mode="json") for pin in earlier.runs]
-    request["sources"].update(
-        {name: _pin(current, name, raw).model_dump() for name, raw in earlier.handoffs.items()}
-    )
+    pins = {n: _pin(current, n, data).model_dump() for n, data in earlier.handoffs.items()}
+    request["sources"].update(pins)
     manifest.write_bytes(_json(request))
     exe = recording.executor(current, store_root, _answers(manifest, current_pack), read=("CP-8",))
     if case == "revoked":
@@ -567,13 +531,39 @@ def test_comparison_bundle_directory_walk(tmp_path, store_root, monkeypatch):
     ]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX requires descriptor-relative access")
+@pytest.mark.parametrize("disabled", ["supports_fd", "supports_dir_fd"])
+def test_comparison_bundle_refuses_posix_fallback(tmp_path, store_root, monkeypatch, disabled):
+    spec = _bundle(tmp_path / "outer" / "inner", RUN, _pack(store_root, 1))
+    spec = spec.model_copy(update={"path": f"outer/{spec.path}"})
+    calls: list[str] = []
+    real_open, real_listdir = os.open, os.listdir
+
+    def traced_open(*args, **kwargs):
+        calls.append("open")
+        return real_open(*args, **kwargs)
+
+    def traced_listdir(*args, **kwargs):
+        calls.append("listdir")
+        return real_listdir(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", traced_open)
+        patch.setattr(os, "listdir", traced_listdir)
+        disabled_open = {traced_open} if disabled != "supports_dir_fd" else set()
+        disabled_listdir = {traced_listdir} if disabled != "supports_fd" else set()
+        patch.setattr(os, "supports_dir_fd", (os.supports_dir_fd - {real_open}) | disabled_open)
+        patch.setattr(os, "supports_fd", (os.supports_fd - {real_listdir}) | disabled_listdir)
+        with pytest.raises(ValueError, match=r"^cp8_bundle_files:"):
+            cpos._comparison_bundle(tmp_path, spec)
+    assert calls == []
+
+
+AUTHORITY_MISSING = (hc.SignalAuthorityRevoked, "signal_authority_missing")
 COMPARISON_FAILURES = {
     "prior-revoked": (hc.SignalAuthorityRevoked, "signal_ai_revoked"),
     "current-revoked": (hc.SignalAuthorityRevoked, "signal_ai_revoked"),
-    **{
-        name: (hc.SignalAuthorityRevoked, "signal_authority_missing")
-        for name in np.NEWS_PACK_RESERVED_NAMES
-    },
+    **dict.fromkeys(np.NEWS_PACK_RESERVED_NAMES, AUTHORITY_MISSING),
     **({"fifo-receipt": (ValueError, "cp8_bundle_files")} if hasattr(os, "mkfifo") else {}),
 }
 
@@ -583,19 +573,17 @@ def test_direct_comparison(tmp_path, store_root, recording, case):
     prior_day = date(2026, 11, 30)
     prior_pack = _pack(store_root, 1, as_of=prior_day, body=AMENDMENT)
     current_pack = _pack(store_root, 2, body=AMENDMENT)
-    run = RUN.model_copy(
-        update={
-            "run_id": "current",
-            "issuer_id": ENT.issuer_id,
-            "issuer_name": ENT.canonical_name,
-            "as_of": AS_OF,
-            "requested_modules": ("CP-8",),
-        }
-    )
+    update = {
+        "run_id": "current",
+        "issuer_id": ENT.issuer_id,
+        "issuer_name": ENT.canonical_name,
+        "as_of": AS_OF,
+        "requested_modules": ("CP-8",),
+    }
+    run = RUN.model_copy(update=update)
     prior_dir, current_dir = tmp_path / "prior", tmp_path / "current"
-    prior = _bundle(
-        prior_dir, run.model_copy(update={"run_id": "prior", "as_of": prior_day}), prior_pack
-    )
+    prior_run = run.model_copy(update={"run_id": "prior", "as_of": prior_day})
+    prior = _bundle(prior_dir, prior_run, prior_pack)
     missing = f"inputs/{case}" if case in np.NEWS_PACK_RESERVED_NAMES else None
     current = _bundle(current_dir, run, current_pack, missing=missing)
     if case == "fifo-receipt":
