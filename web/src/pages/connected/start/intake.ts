@@ -19,6 +19,7 @@ import {
 import type { ComparisonView } from "./referencePortfolio";
 import type { StandingView } from "./standingPortfoliosModel";
 import type { PublicFilingsView } from "./publicFilingsModel";
+import type { NewsPackView } from "./newsPackModel";
 import { readAssumptions, type AssumptionsForm, type PinKey } from "./assumptions";
 import { CONTEXT_ROW_KINDS, type Row, type RowKind } from "./rows";
 import {
@@ -324,6 +325,8 @@ export type IntakeView = {
   standing: StandingView;
   /** SEC filings fetched into the draft as documents, before Submit. */
   publicFilings: PublicFilingsView;
+  /** Pre-submit News Pack state and callbacks when the run includes Issuer news. */
+  newsPack?: NewsPackView;
   inspectDocuments: () => void;
   discardDocument: (name: string, file?: File) => void;
   changeIdentity: (

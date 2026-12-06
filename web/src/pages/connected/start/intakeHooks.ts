@@ -64,7 +64,11 @@ export function useLeaveWarning(holdsWork: boolean, submitted: RefObject<boolean
 
 /** A notice is for the ID still in the field; a late reply for a previous ID is ignored. */
 export function useIssuerNotice(issuerId: string, typedName: string) {
-  const [notice, setNotice] = useState<{ issuerId: string; text: string }>();
+  const [notice, setNotice] = useState<{
+    issuerId: string;
+    text: string;
+    latestAsOf: string | null;
+  }>();
   useEffect(() => {
     if (!issuerId) return;
     let current = true;
@@ -82,6 +86,7 @@ export function useIssuerNotice(issuerId: string, typedName: string) {
                 ? {
                     issuerId,
                     text: `This issuer has ${String(latest.runs)} ${latest.runs === 1 ? "run" : "runs"}; the latest is as of ${latest.latest_as_of}.${filed}`,
+                    latestAsOf: latest.latest_as_of || null,
                   }
                 : undefined,
             );
@@ -96,7 +101,9 @@ export function useIssuerNotice(issuerId: string, typedName: string) {
       window.clearTimeout(timer);
     };
   }, [issuerId, typedName]);
-  return notice?.issuerId === issuerId ? notice.text : "";
+  return notice?.issuerId === issuerId
+    ? { text: notice.text, latestAsOf: notice.latestAsOf }
+    : { text: "", latestAsOf: null };
 }
 
 export function useIntakeFocus(

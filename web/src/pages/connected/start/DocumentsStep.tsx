@@ -25,6 +25,7 @@ import { FAMILY_ORDER, documentFamily } from "./documentFamilies";
 import { ComparisonPortfolio } from "./ComparisonPortfolio";
 import { StandingPortfolios } from "./StandingPortfolios";
 import { PublicFilings } from "./PublicFilings";
+import { NewsPackPanel } from "./NewsPackPanel";
 
 /** The restart flag the local analyst-name sentence names. */
 const LOCAL_FLAG = '--local-user "First Last"';
@@ -647,6 +648,7 @@ export function DocumentFields({
       {view.missing !== undefined && (
         <MissingForModules missing={view.missing} pathway={view.run.pathway} />
       )}
+      {view.newsPack && <NewsPackPanel controller={view.newsPack} />}
       <OptionalPortfolios view={view} />
     </>
   );
