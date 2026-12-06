@@ -935,6 +935,41 @@ def _exact(operation: str, cells: Sequence[Cell]) -> Cell:
     return Cell(total, basis="CALCULATED")
 
 
+_KNOWN_VENDOR_PUBLISHERS = (
+    "creditsights",
+    "s&p",
+    "spglobal",
+    "moody",
+    "fitch",
+    "levfin",
+    "bloomberg",
+    "rbc",
+    "morgan stanley",
+    "ubs",
+    "bnp paribas",
+    "goldman",
+    "marquee",
+)
+_NEWS_PACK_SCHEMA_KEYS = frozenset(
+    {
+        "schema",
+        "window_label",
+        "omitted_counts",
+        "redacted_excerpt_counts",
+        "items",
+        "selected_items",
+        "source_kind",
+        "published_at",
+        "source",
+        "title",
+        "summary",
+        "run_local_email",
+        "vendor_email",
+    }
+)
+_QUOTED_JSON_STRING = re.compile(r'"((?:\\.|[^"\\]){6,})"')
+
+
 def _append_str_items(target: list[str], values: object) -> None:
     if isinstance(values, Sequence) and not isinstance(values, str | bytes):
         for item in values:
@@ -942,14 +977,34 @@ def _append_str_items(target: list[str], values: object) -> None:
                 target.append(cleaned)
 
 
+def _is_run_local_item(item: Mapping[str, Any], kind: str, source_val: str) -> bool:
+    item_id = str(item.get("id") or "").strip().lower()
+    return (
+        kind == "run_local_email"
+        or item_id.startswith("news_pack:rl-")
+        or source_val.startswith("Run-local email (")
+    )
+
+
+def _is_vendor_source(source_val: str) -> bool:
+    lower = source_val.casefold()
+    return any(tok in lower for tok in _KNOWN_VENDOR_PUBLISHERS)
+
+
 def _collect_news_pack_item(item: Mapping[str, Any], prose: list[str], files: list[str]) -> None:
+    source_val = str(item.get("source") or "").strip()
     kind = str(item.get("source_kind") or item.get("kind") or "").strip().lower()
-    if kind in ("vendor_email", "run_local_email"):
+    run_local = _is_run_local_item(item, kind, source_val)
+    if run_local or kind == "vendor_email" or _is_vendor_source(source_val):
         for key in ("title", "summary", "subject", "body_text"):
             val = item.get(key)
             if isinstance(val, str) and (cleaned := val.strip()):
                 prose.append(cleaned)
-    if kind == "run_local_email":
+    if run_local:
+        if source_val.startswith("Run-local email (") and source_val.endswith(")"):
+            inner = source_val[len("Run-local email (") : -1].strip()
+            if inner:
+                files.append(inner)
         for key in ("filename", "file_name", "name"):
             val = item.get(key)
             if isinstance(val, str) and (cleaned := val.strip()):
@@ -957,15 +1012,28 @@ def _collect_news_pack_item(item: Mapping[str, Any], prose: list[str], files: li
         _append_str_items(files, item.get("filenames"))
 
 
+def _protect_raw_news_pack_text(text: str, prose: list[str]) -> None:
+    for line in text.splitlines():
+        if cleaned := line.strip():
+            prose.append(cleaned)
+    for quoted in _QUOTED_JSON_STRING.findall(text):
+        cleaned = quoted.strip()
+        if cleaned and cleaned not in _NEWS_PACK_SCHEMA_KEYS:
+            prose.append(cleaned)
+
+
 def _collect_news_pack_json(
     raw: bytes, prose: list[str], files: list[str], aliases: list[str]
 ) -> None:
+    text = raw.decode("utf-8", errors="replace")
     try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+        doc = json.loads(text)
+    except ValueError as exc:
         log.warning("news_pack_view.json could not be parsed for leak protection: %s", exc)
+        _protect_raw_news_pack_text(text, prose)
         return
     if not isinstance(doc, Mapping):
+        _protect_raw_news_pack_text(text, prose)
         return
     for key in ("aliases", "issuer_aliases"):
         _append_str_items(aliases, doc.get(key))
@@ -983,7 +1051,7 @@ def _collect_news_pack_json(
             if isinstance(entry, str) and (cleaned := entry.strip()):
                 files.append(cleaned)
             elif isinstance(entry, Mapping):
-                _collect_news_pack_item({"source_kind": "run_local_email", **entry}, prose, files)
+                _collect_news_pack_item({**entry, "source_kind": "run_local_email"}, prose, files)
 
 
 def _extract_news_pack_protections(
@@ -1063,37 +1131,50 @@ _CPNEWS_PILLAR_BASE_WORDS = frozenset(
         "on",
     }
 )
-CPNEWS_PUBLIC_PILLAR_TERMS: frozenset[str] = _CPNEWS_PILLAR_BASE_WORDS | frozenset(
-    tok for pillar in CPNEWS_ALLOWED_PILLARS for tok in re.findall(r"[a-z0-9]+", pillar.lower())
+CPNEWS_PUBLIC_PILLAR_TERMS: frozenset[str] = (
+    _CPNEWS_PILLAR_BASE_WORDS
+    | frozenset({"merger", "mergers", "disposals"})
+    | frozenset(
+        tok
+        for pillar in CPNEWS_ALLOWED_PILLARS
+        for tok in re.findall(r"[a-z0-9]+", pillar.lower())
+        if len(tok) >= 2
+    )
 )
 _ISO_DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
+def _valid_iso_date(core: str, cutoff: date | None) -> bool:
+    try:
+        parsed = date.fromisoformat(core)
+    except ValueError:
+        return False
+    return cutoff is None or parsed <= cutoff
+
+
 def _classify_cpnews_token(
-    raw_token: str, declared_tokens: frozenset[str]
+    raw_token: str, declared_tokens: frozenset[str], *, cutoff: date | None = None
 ) -> tuple[bool, bool, str | None]:
     core = raw_token.strip(".,;:!?()[]{}\"'")
     if not core or core == "&":
         return True, False, None
-    if _ISO_DATE_TOKEN.fullmatch(core):
-        try:
-            date.fromisoformat(core)
-        except ValueError:
-            return False, False, None
+    if core.lower() == "m&a":
         return True, False, core
+    if _ISO_DATE_TOKEN.fullmatch(core):
+        return (_valid_iso_date(core, cutoff), False, core)
     parts = [p for p in re.split(r"[-/&]+", core) if p]
     if not parts:
         return False, False, None
     saw_declared = False
+    max_year = cutoff.year if cutoff is not None else 2100
     for part in parts:
         norm = _normalise_leak_text(part)
         if norm in declared_tokens:
             saw_declared = True
-        elif norm in CPNEWS_PUBLIC_PILLAR_TERMS or (
-            norm.isdigit() and len(norm) == 4 and 1900 <= int(norm) <= 2100
+        elif not (
+            norm in CPNEWS_PUBLIC_PILLAR_TERMS
+            or (norm.isdigit() and len(norm) == 4 and 1900 <= int(norm) <= max_year)
         ):
-            continue
-        else:
             return False, False, None
     return True, saw_declared, core
 
@@ -1115,7 +1196,7 @@ class ModuleTools:
         admitted_signal: AdmittedSignalSet | None = None,
         signal_authority_verifier: SignalAuthorityVerifier | None = None,
         on_admitted_signal: Callable[[AdmittedSignalSet], None] | None = None,
-        allow_signal_search: bool = True,
+        allow_signal_search: bool | None = None,
         extra_protected_prose: Sequence[str] = (),
         extra_protected_files: Sequence[str] = (),
         issuer_aliases: Sequence[str] = (),
@@ -1127,7 +1208,11 @@ class ModuleTools:
         self.events = events
         self.search_client = search_client
         self.depth_tracker = depth_tracker
-        self.allow_signal_search = allow_signal_search
+        self.allow_signal_search = (
+            getattr(task, "module_id", "") != "CP-NEWS"
+            if allow_signal_search is None
+            else allow_signal_search
+        )
         self._run_budget = run_budget
         prose, files, aliases = _extract_news_pack_protections(
             task, extra_protected_prose, extra_protected_files, issuer_aliases
@@ -1371,8 +1456,9 @@ class ModuleTools:
         )
         has_issuer = False
         approved: list[str] = []
+        cutoff = self.lookup._cutoff if self.lookup is not None else self.task.run.as_of
         for raw_tok in cleaned.split():
-            ok, is_declared, kept = _classify_cpnews_token(raw_tok, declared_tokens)
+            ok, is_declared, kept = _classify_cpnews_token(raw_tok, declared_tokens, cutoff=cutoff)
             if not ok:
                 return None
             has_issuer = has_issuer or is_declared
@@ -1523,9 +1609,15 @@ class ModuleTools:
         ):
             category: str | None = blocked[0]
         else:
-            category = check_outbound_text(
-                text, protected_prose=self._protected_prose_texts, allowed_terms=allowed_terms
-            )
+            category = None
+            for candidate_view in _outbound_text_views(text):
+                category = check_outbound_text(
+                    candidate_view,
+                    protected_prose=self._protected_prose_texts,
+                    allowed_terms=allowed_terms,
+                )
+                if category is not None:
+                    break
         if category is None:
             return None
         return self._blocked_leak_reply(tool, text, category)
@@ -2095,6 +2187,13 @@ def _strip_invisible_and_marks(text: str) -> str:
     )
 
 
+def _strip_invisible_to_space(text: str) -> str:
+    return "".join(
+        " " if unicodedata.category(ch)[0] in ("M", "C") and ch not in "\t\n\r" else ch
+        for ch in text
+    )
+
+
 def _normalise_leak_text(text: str) -> str:
     """Strip M*/C* (except tab/CR/LF), apply NFKC + casefold, and re-normalise to fixed point."""
     folded = _strip_invisible_and_marks(
@@ -2102,6 +2201,16 @@ def _normalise_leak_text(text: str) -> str:
     ).casefold()
     return _strip_invisible_and_marks(
         unicodedata.normalize("NFKC", _strip_invisible_and_marks(folded))
+    )
+
+
+def _normalise_leak_text_spaced(text: str) -> str:
+    """Replace M*/C* (except tab/CR/LF) with spaces, apply NFKC + casefold to fixed point."""
+    folded = _strip_invisible_to_space(
+        unicodedata.normalize("NFKC", _strip_invisible_to_space(text))
+    ).casefold()
+    return _strip_invisible_to_space(
+        unicodedata.normalize("NFKC", _strip_invisible_to_space(folded))
     )
 
 
@@ -2192,7 +2301,7 @@ def _private_figures(text: str, declared: Sequence[str] = ()) -> set[str]:
     return _standalone_figures(text) | _canonical_figures([*other, *grouped])
 
 
-def _query_variants(text: str) -> tuple[str, ...]:
+def _decoded_query_forms(text: str) -> list[str]:
     raw: list[str] = []
     for decoder in (unquote, unquote_plus):
         cur = text
@@ -2203,7 +2312,25 @@ def _query_variants(text: str) -> tuple[str, ...]:
                 break
             raw.append(nxt)
             cur = nxt
-    return tuple(dict.fromkeys(_normalise_leak_text(v) for v in raw))
+    return list(dict.fromkeys(raw))
+
+
+def _query_variants(text: str) -> tuple[str, ...]:
+    raw = _decoded_query_forms(text)
+    variants: list[str] = []
+    for item in raw:
+        variants.append(_normalise_leak_text(item))
+        variants.append(_normalise_leak_text_spaced(item))
+    return tuple(dict.fromkeys(variants))
+
+
+def _outbound_text_views(text: str) -> tuple[str, ...]:
+    views: list[str] = []
+    for item in _decoded_query_forms(text):
+        views.append(item)
+        views.append(" ".join(_normalise_leak_text_spaced(item).split()))
+        views.append(_normalise_leak_text(item))
+    return tuple(dict.fromkeys(v for v in views if v))
 
 
 _CONVERTED_JSONL_SUFFIXES = (".html.jsonl", ".htm.jsonl", ".docx.jsonl")
@@ -2469,6 +2596,30 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
     return handoff_reservation_usd(config, len(_request_bytes(seed)), max_output)
 
 
+def _prior_web_accounting(directory: Path) -> bool:
+    """Return True if prior run metadata or retained index indicates web search accounting began."""
+    if (directory / "web" / "index.jsonl").exists():
+        return True
+    loop_path = directory / "loop.json"
+    if not (loop_path.is_symlink() or loop_path.exists()):
+        return False
+    try:
+        doc = json.loads(loop_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(doc, Mapping):
+        return True
+    return bool(doc.get("host_web_search") or doc.get("web_search"))
+
+
+def _for_module_strings(
+    items: Mapping[str, Sequence[str]] | Sequence[str], module_id: str
+) -> Sequence[str]:
+    if isinstance(items, Mapping):
+        return items.get(module_id, ())
+    return items
+
+
 class HandoffExecutor:
     """One bounded module per call; no routing, delivery, or automatic provider retry.
 
@@ -2510,6 +2661,10 @@ class HandoffExecutor:
         lookup_runtime: Runtime | None = None,
         signal_authority_verifier: SignalAuthorityVerifier | None = None,
         planned_modules: Sequence[str] | None = None,
+        extra_protected_prose: Mapping[str, Sequence[str]] | Sequence[str] = (),
+        extra_protected_files: Mapping[str, Sequence[str]] | Sequence[str] = (),
+        issuer_aliases: Sequence[str] = (),
+        admitted_signal: AdmittedSignalSet | Mapping[str, AdmittedSignalSet] | None = None,
         _locked: bool = False,
     ) -> None:
         if (
@@ -2533,9 +2688,7 @@ class HandoffExecutor:
         # case kind first, so loop.json always records the answer. ``web_hosts`` is the case's own
         # investor-relations hosts, ``lookup_cutoff`` the run's research cutoff (the as-of date
         # of the first task when the caller gives none) and ``lookup_runtime`` the injected network
-        # for tests. The run keeps ONE WebLookup: its sec.gov pacing is per instance, and it has no
-        # lock, which holds because the tool loop makes one call at a time and one module alone
-        # (``WEB_LOOKUP_MODULES``) is offered it, so two modules in flight never share it.
+        # for tests.
         if web_lookup not in ("on", "off"):
             raise ValueError("web_lookup must be on or off: the caller resolves default first")
         if bad := [h for h in web_hosts if bare_host_problem(h)]:
@@ -2544,6 +2697,10 @@ class HandoffExecutor:
         self.web_hosts = tuple(h.lower() for h in web_hosts)
         self.lookup_cutoff, self.lookup_runtime = lookup_cutoff, lookup_runtime
         self.signal_authority_verifier = signal_authority_verifier
+        self._extra_protected_prose = extra_protected_prose
+        self._extra_protected_files = extra_protected_files
+        self._issuer_aliases = tuple(issuer_aliases)
+        self._initial_admitted_signal = admitted_signal
         self._run_budget = RunWebBudget(directory / "web")
         self._sec_pacer = SecPacer()
         self._lookups_lock = threading.Lock()
@@ -2554,13 +2711,8 @@ class HandoffExecutor:
             else None
         )
         self._search_counts_initialized = False
-        efforts = dict(effort_by_module or {})
-        known = {m.module_id for m in modules()}
-        allowed = MODEL_EFFORTS[self.config.model]
-        if bad := sorted(set(efforts) - known) or sorted(
-            f"{k}={v}" for k, v in efforts.items() if v not in allowed
-        ):
-            raise ValueError(f"effort_by_module refused for {self.config.model}: {bad}")
+        self._resumed_web_accounting = False
+        efforts = self._validate_efforts(effort_by_module)
         self.effort_by_module: Mapping[str, str] = MappingProxyType(efforts)
         self._module = threading.local()  # the ``_PerModule`` attributes of each thread
         self._gate = threading.Lock()  # guards the two below
@@ -2573,47 +2725,68 @@ class HandoffExecutor:
         self.max_turns, self.max_output_tokens = max_turns, max_output_tokens
         # the settled module runs whose session the adapter keeps until it is closed
         self._sessions: list[_Session] = []
-        directory.mkdir(parents=True, exist_ok=True)
-        with nullcontext() if _locked else _single_writer(directory):
-            already_started = (directory / "loop.json").exists() or (
-                directory / "web" / "index.jsonl"
+        self._init_run_folder(adapter, cap_usd, efforts, _locked)
+
+    def _validate_efforts(self, effort_by_module: Mapping[str, str] | None) -> dict[str, str]:
+        efforts = dict(effort_by_module or {})
+        known = {m.module_id for m in modules()}
+        allowed = MODEL_EFFORTS[self.config.model]
+        if bad := sorted(set(efforts) - known) or sorted(
+            f"{k}={v}" for k, v in efforts.items() if v not in allowed
+        ):
+            raise ValueError(f"effort_by_module refused for {self.config.model}: {bad}")
+        return efforts
+
+    def _init_run_folder(
+        self,
+        adapter: ModelAdapter,
+        cap_usd: Decimal,
+        efforts: Mapping[str, str],
+        _locked: bool,
+    ) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        with nullcontext() if _locked else _single_writer(self.directory):
+            already_started = (self.directory / "loop.json").exists() or (
+                self.directory / "web" / "index.jsonl"
             ).exists()
-            self.budget = Budget(cap_usd, directory)
-            self.log = CallLog(directory, self.redactor)
+            self._resumed_web_accounting = _prior_web_accounting(self.directory)
+            self.budget = Budget(cap_usd, self.directory)
+            self.log = CallLog(self.directory, self.redactor)
             self.handoff_transport = _handoff_transport(
-                directory, self.config.provider == "copilot"
+                self.directory, self.config.provider == "copilot"
             )
             _put(
-                directory / "loop.json",
-                dump_json(
-                    {
-                        "config": adapter.config_id,
-                        "cap": str(cap_usd),
-                        "max_turns": max_turns,
-                        "max_output_tokens": max_output_tokens,
-                        "execution": "live-provider" if adapter.ruling is not None else "offline",
-                        **(
-                            {"handoff_transport": self.handoff_transport}
-                            if self.handoff_transport is not None
-                            else {}
-                        ),
-                        **({"web_search": WEB_SEARCH_MODULE} if web_search else {}),
-                        **({"host_web_search": True} if host_web_search else {}),
-                        **({"web_lookup": True} if web_lookup == "on" else {}),
-                        **({"effort_by_module": efforts} if efforts else {}),
-                        **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
-                    }
-                ).encode(),
+                self.directory / "loop.json",
+                dump_json(self._build_loop_doc(adapter, cap_usd, efforts)).encode(),
             )
             self._init_run_search_counts(already_started)
+
+    def _build_loop_doc(
+        self, adapter: ModelAdapter, cap_usd: Decimal, efforts: Mapping[str, str]
+    ) -> dict[str, Any]:
+        return {
+            "config": adapter.config_id,
+            "cap": str(cap_usd),
+            "max_turns": self.max_turns,
+            "max_output_tokens": self.max_output_tokens,
+            "execution": "live-provider" if adapter.ruling is not None else "offline",
+            **(
+                {"handoff_transport": self.handoff_transport}
+                if self.handoff_transport is not None
+                else {}
+            ),
+            **({"web_search": WEB_SEARCH_MODULE} if self.web_search else {}),
+            **({"host_web_search": True} if self.host_web_search else {}),
+            **({"web_lookup": True} if self.web_lookup == "on" else {}),
+            **({"effort_by_module": dict(efforts)} if efforts else {}),
+            **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
+        }
 
     def _init_run_search_counts(self, already_started: bool) -> None:
         if not self._planned_lookup_modules:
             return
-        active = (
-            self.host_web_search
-            or self.web_search
-            or (self.web_lookup == "on" and self.lookup_runtime is not None)
+        active = self.web_search or (
+            self.web_lookup == "on" and (self.host_web_search or self.lookup_runtime is not None)
         )
         if not active:
             return
@@ -2785,8 +2958,12 @@ class HandoffExecutor:
         unreadable = False
         try:
             raw_known = known_pages(self.directory)
-            target_module = task.module_id.casefold()
-            own_rows = [row for row in raw_known.rows if row.module.casefold() == target_module]
+            own_rows = [
+                row
+                for row in raw_known.rows
+                if row.module == task.module_id
+                or (task.module_id == "CP-DR" and row.module == "cp-dr")
+            ]
             own_first: dict[str, Retained] = {}
             for row in own_rows:
                 own_first.setdefault(row.source_id, row)
@@ -2877,7 +3054,12 @@ class HandoffExecutor:
     def _run(self, task: HandoffTask) -> bytes:
         self._digest, self._last_call = None, 0
         self._starts, self._ended, self._reported = {}, set(), set()
-        self.admitted_signal_set = AdmittedSignalSet()
+        initial = (
+            self._initial_admitted_signal.get(task.module_id)
+            if isinstance(self._initial_admitted_signal, Mapping)
+            else self._initial_admitted_signal
+        )
+        self.admitted_signal_set = initial or AdmittedSignalSet()
         try:
             return self._run_module(task)
         except Exception as error:
@@ -2918,7 +3100,11 @@ class HandoffExecutor:
                         budget=self._run_budget,
                         allowed_modules=WEB_LOOKUP_MODULES,
                     )
-            elif self._search_counts_initialized or (web_dir / "index.jsonl").exists():
+            elif (
+                self._search_counts_initialized
+                or self._resumed_web_accounting
+                or (web_dir / "index.jsonl").exists()
+            ):
                 counts = read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
             else:
                 counts = init_search_counts(
@@ -2975,7 +3161,10 @@ class HandoffExecutor:
             admitted_signal=self.admitted_signal_set,
             signal_authority_verifier=self.signal_authority_verifier,
             on_admitted_signal=lambda admitted: setattr(self, "admitted_signal_set", admitted),
-            allow_signal_search=(task.module_id != "CP-NEWS"),
+            allow_signal_search=None,
+            extra_protected_prose=_for_module_strings(self._extra_protected_prose, task.module_id),
+            extra_protected_files=_for_module_strings(self._extra_protected_files, task.module_id),
+            issuer_aliases=self._issuer_aliases,
             run_budget=self._run_budget if looking else None,
         )
 
