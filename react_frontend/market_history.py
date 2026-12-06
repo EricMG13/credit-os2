@@ -130,14 +130,14 @@ def _quote(row: Mapping[str, RvValue]) -> str | None:
 
 
 def _rating(row: Mapping[str, RvValue]) -> tuple[str | None, int | None]:
-    from .coverage_market import _mapped, _row_ratings
+    from .coverage_market import _SYMBOL, _mapped, _row_ratings
 
     cell = _text(row, "Composite Rating") or _text(row, "Rating")
     rank = _RATINGS.get(cell.upper())
     if rank is None and "/" in cell and len(parts := agency_parts(cell)) == 2:
         label = _mapped(_row_ratings(RvValue(" / ".join(parts))))[2]
         return (label, _RATINGS[label]) if label in _RATINGS else (None, None)
-    return _LABELS.get(rank) if rank is not None else None, rank
+    return _SYMBOL.get(rank) if rank is not None else None, rank
 
 
 def _instruments(book: RvBookRead) -> list[_Observation]:
@@ -182,13 +182,6 @@ def _indices(book: RvBookRead) -> list[_Observation]:
     return result
 
 
-# Only a dated (point-in-time eligible) snapshot is history: an undated read, keyed by its UTC read
-# date, never blocks a correction and is never a reason to refuse an insert.
-_LATER_DATED = (
-    "SELECT 1 FROM rv_snapshots WHERE date_source != 'read_time' AND workbook_as_of_date > ?"
-)
-
-
 def _log_refusal(db: sqlite3.Connection, day: str, digest: str) -> None:
     """Say why a snapshot was not stored when a later dated snapshot is the reason."""
     later = db.execute(
@@ -208,6 +201,8 @@ def _log_refusal(db: sqlite3.Connection, day: str, digest: str) -> None:
         )
 
 
+# Only a dated (point-in-time eligible) snapshot is history: an undated read, keyed by its UTC read
+# date, never blocks a correction and is never a reason to refuse an insert.
 def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     day = (book.workbook_as_of_date or book.read_at.astimezone(UTC).date()).isoformat()
     stated = book.date_source in (rv_book.DATE_SOURCE_HEADER, "workbook_cell")
@@ -216,14 +211,18 @@ def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     # Hash the unresolved quote dates so the read date cannot alter the digest.
     digest = sha256(json.dumps((source, book.schema_version, payload)).encode()).hexdigest()
     changed = db.execute(
-        f"""INSERT INTO rv_snapshots SELECT ?, ?, ?, ?, ? WHERE (? != 'read_time' OR NOT COALESCE(
+        """INSERT INTO rv_snapshots SELECT ?, ?, ?, ?, ?
+        WHERE (? != 'read_time' OR NOT COALESCE(
             (SELECT date_source = 'read_time' AND content_sha256 = ? FROM rv_snapshots
-             ORDER BY read_at DESC LIMIT 1), FALSE)) AND NOT EXISTS ({_LATER_DATED})
+             ORDER BY read_at DESC LIMIT 1), FALSE))
+        AND NOT EXISTS (SELECT 1 FROM rv_snapshots WHERE date_source != 'read_time'
+            AND workbook_as_of_date > ?)
         ON CONFLICT (workbook_as_of_date) DO UPDATE SET date_source = excluded.date_source,
         content_sha256 = excluded.content_sha256, read_at = excluded.read_at,
         schema_version = excluded.schema_version WHERE content_sha256 != excluded.content_sha256
         AND NOT (rv_snapshots.date_source = 'workbook_cell' AND excluded.date_source = 'read_time')
-        AND NOT EXISTS ({_LATER_DATED})""",
+        AND NOT EXISTS (SELECT 1 FROM rv_snapshots WHERE date_source != 'read_time'
+            AND workbook_as_of_date > ?)""",
         (day, source, digest, book.read_at.isoformat(), book.schema_version, source, digest)
         + (day, day),
     ).rowcount

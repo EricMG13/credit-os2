@@ -70,3 +70,18 @@ def test_a_back_dated_insert_is_refused_and_logged(caplog: pytest.LogCaptureFixt
     assert set(_dms(db)) == {"2026-12-05"}
     assert db.execute("SELECT COUNT(*) FROM rv_snapshots").fetchone()[0] == 1
     assert any("2026-09-30" in r.getMessage() for r in caplog.records)
+
+
+def test_composite_rating_is_stored_on_the_sp_fitch_scale_in_both_forms() -> None:
+    db = _db()
+    rows = (
+        _row(3, "Alpha", "300", figi="BBG000ALPHA1", rating="Ba2"),
+        _row(4, "Beta", "310", figi="BBG000BETA001", rating="Ba2 / BB"),
+        _row(5, "Gamma", "320", figi="BBG000GAMMA01", rating="BB"),
+    )
+    assert market_history.record_snapshot(db, _book(date(2026, 12, 5), _at(12, 5, 9), rows))
+    stored = db.execute(
+        "SELECT borrower_name, composite_rating, composite_rank FROM rv_history_instruments"
+        " ORDER BY borrower_name"
+    ).fetchall()
+    assert stored == [("Alpha", "BB", 12), ("Beta", "BB", 12), ("Gamma", "BB", 12)]

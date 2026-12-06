@@ -168,3 +168,16 @@ def test_unstated_leverage_ratios_are_gaps_not_computed() -> None:
         ratio = result.ratio(metric, PERIOD)
         assert (ratio.origin, ratio.value) == ("missing", None), metric
         assert ratio.gap_reason, metric
+
+
+def test_billions_and_millions_operands_convert_exactly() -> None:
+    statement = """### T4.6 Balance sheet
+| Line item | FY2024 | Unit |
+| --- | --- | --- |
+| Total debt | 1.2 | USD bn |
+| Total equity | 1800 | USD m |
+"""
+    result = extract_statements(**RUN, markdown=DATES + statement)
+    ratio = result.ratio("debt_to_cap", PERIOD)
+    assert (ratio.value, ratio.origin, ratio.unit) == (Decimal(40), "computed", "%")
+    assert not result.canonical("total_debt", PERIOD).ambiguous

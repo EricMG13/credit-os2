@@ -75,7 +75,7 @@ _VALUE_UNIT = re.compile(r"(calculated value|value)\s*\(?(%|percent(?:age)?|frac
 _PRIMARY = {"T4.4", "T4.5", "T4.6", "Net debt data"}
 _SCALE = {"k": "thousands", "m": "millions", "mm": "millions", "mn": "millions", "bn": "billions"}
 _SCALE.update({name: name for name in ("thousands", "millions", "billions")})
-_POWERS = {"thousands": 3, "millions": 6}
+_POWERS = {"thousands": 3, "millions": 6, "billions": 9}
 _MONEY = re.compile(r"([A-Z]{1,3}\$?|[€£])\s*(thousands?|millions?|billions?|mm|mn|bn|m|k)?")
 _CURRENCY = {"US$": "USD", "C$": "CAD", "A$": "AUD", "€": "EUR", "£": "GBP"}
 _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+")
