@@ -149,11 +149,10 @@ describe("useVirtualRows & Screener live lens", () => {
     const rat = { ...n, unit: "x", origin: "computed", value: "6.53", cohort_key: ["k"] };
     const rv = { FIGI: "BBG0B" };
     const covenants = (headroom: string) => ({ tests: [t(true, "×", headroom)] });
-    const trend = ["5.2", null, "6.53"].map((value) => ({ value }));
     const cp1 = {
       ratio: { net_debt_to_ebitda: rat },
       ratios: {},
-      series: { net_debt_to_ebitda: trend },
+      series: { net_debt_to_ebitda: ["5.2", null, "6.53"].map((value) => ({ value })) },
     };
     const issuer = { key: "b", name: "Beta Corp", composite: "B2", ratingRank: 15, rv, cp1 };
     const rec = { status: "proposed", finalRecommendation: "Modest OW" };
@@ -170,9 +169,8 @@ describe("useVirtualRows & Screener live lens", () => {
     let hold = false;
     let rev = "r1";
     let inspectedIssuer = "";
-    const queries: string[] = [];
-    const exports: string[] = [];
-    const exportReplies = ["r2", null, null, "r3", "r4", "r5"];
+    const [queries, exports]: [string[], string[]] = [[], []];
+    const exportReplies: (string | number)[] = ["r2", "", "", 413, 500, "r3", "r4", "r5"];
     const queryData = { ...n, excludedCounts: z, cohortExcluded: e };
     const result = (rows: unknown[]) => {
       const cohortStats = rev === "r1" ? null : stats;
@@ -191,6 +189,10 @@ describe("useVirtualRows & Screener live lens", () => {
         exports.push(body);
         const next = exportReplies.shift();
         if (!next) return Promise.resolve(new Response("CSV"));
+        if (typeof next === "number") {
+          const error = next === 413 ? "export_too_large" : "internal";
+          return Promise.resolve(Response.json({ error }, { status: next }));
+        }
         rev = next;
         const error = { error: "snapshot_expired", currentRevision: rev };
         return Promise.resolve(Response.json(error, { status: 410 }));
@@ -205,7 +207,7 @@ describe("useVirtualRows & Screener live lens", () => {
     });
     const box = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` });
     const select = (name: string) => fireEvent.click(box(name));
-    const alert = (message: RegExp) => expect(screen.getByRole("alert")).toHaveTextContent(message);
+    const alert = (m: RegExp | string) => expect(screen.getByRole("alert")).toHaveTextContent(m);
     const { container } = render(h(CoverageWorkbench, { initialIssuerKey: "b" }));
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     clk("Screener");
@@ -276,10 +278,19 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
     expect(screen.getByText("0.00x")).toBeVisible();
+    await settle("Credit Overview");
+    await act(() => Promise.resolve(fireEvent.click(screen.getByLabelText("Issuer"))));
     select("Zeta Corp");
     await settle("Export selected CSV");
     expect(click).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(exports.at(-1) ?? "{}") as unknown).toMatchObject({
+      sort: [{ field: "run.sector", dir: "asc" }],
+    });
     expect(exports.at(-1)).toContain('"values":["z"]');
+    await settle("Export CSV");
+    alert("Export exceeds size or row limit — narrow filters and retry.");
+    await settle("Export CSV");
+    alert("CSV export failed — retry shortly.");
     await settle("Export CSV");
     alert(/snapshot expired/);
     expect(queries.at(-1)).toContain('"snapshotRevision":"r3"');
@@ -296,7 +307,7 @@ describe("useVirtualRows & Screener live lens", () => {
     await settle("Export selected CSV");
     alert(/re-select instruments/);
     expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
-    expect(exports).toHaveLength(6);
+    expect(exports).toHaveLength(8);
     expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
     select("Beta Tranche");
     select("Beta Senior");

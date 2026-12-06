@@ -56,7 +56,7 @@ export const toggleKey = (prev: Set<string>, key: string) => {
   return next;
 };
 
-function medianMark(
+export function medianMark(
   cell: NonNullable<NonNullable<QueryRow["cp1"]>["ratio"]>[string] | undefined,
   stats: QueryPayload["cohortStats"],
 ) {
