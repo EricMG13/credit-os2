@@ -10,6 +10,7 @@ no `gated:Tn` flag is asserted.
 from __future__ import annotations
 
 import pytest
+
 from deploy_workflow.coverage_vocabulary import (
     UnknownField,
     UnknownPeriod,
