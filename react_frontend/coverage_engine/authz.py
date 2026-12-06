@@ -203,8 +203,9 @@ class ScreenAccessPolicy:
     """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
     principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
     background alert runs only while `authorize_background_alert` does. An owner that cannot be
-    found is neither. A view whose selectors are non-private stays shareable whatever the owner's
-    account state (owner ruling, 2026-12-06); its background alert still pauses."""
+    found is neither. A view whose selectors are non-private stays shareable while its owner's
+    account exists, whatever its state (disabled, say; owner ruling, 2026-12-06); its background
+    alert still pauses."""
 
     def __init__(
         self,
@@ -220,12 +221,12 @@ class ScreenAccessPolicy:
         return "local_user" if owner == self._local_user_id else "account"
 
     def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
-        if non_private_selectors(scope, reference):
-            return True
         try:
             account = self._lookup(owner)
             if account is None:
                 return False
+            if non_private_selectors(scope, reference):
+                return True
             self._authorizer.authorize_share_view(
                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
             )

@@ -217,3 +217,17 @@ def test_a_screen_changed_while_access_was_judged_is_a_conflict(tmp_path: Path) 
 
 def test_the_share_message_is_defined_once() -> None:
     assert authz.SHARE_POLICY_MESSAGE is screens.SHARE_POLICY_MESSAGE
+
+
+def test_a_screen_whose_owner_account_is_missing_is_not_shareable(
+    tmp_path: Path, lists: watchlists.WatchlistStore
+) -> None:
+    accounts = {1: OWNER, 2: OTHER}
+    store = screens.Store(tmp_path, _policy(lists, accounts))
+    made = store.create(
+        1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2
+    )
+    del accounts[1]
+    assert store.listing_v2(2) == []
+    with pytest.raises(screens.Missing):
+        store.get(2, made["id"], schema=2)
