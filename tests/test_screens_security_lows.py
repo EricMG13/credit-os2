@@ -1,6 +1,7 @@
-"""Two Low findings of the Coverage Workbench pre-merge security review (spec 4.2, 4.4): a v1
-PUT on a v2-only screen is a 409 and the v1 listing counts the screens it omits; sharing and
-background alerts follow the access matrix under the screen owner's principal."""
+"""The three Low findings of the Coverage Workbench pre-merge security review (spec 4.2, 4.4): a
+desk-default change is a new revision; a v1 PUT on a v2-only screen is a 409 and the v1 listing
+counts the screens it omits; sharing and background alerts follow the access matrix under the
+screen owner's principal."""
 
 from __future__ import annotations
 
@@ -31,6 +32,42 @@ RUN_REF = {"kind": "run", "key": "fund", "runFolder": "ann-run"}
 
 def _v2(**changes: Any) -> dict[str, Any]:
     return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
+
+
+# ---------------------------------------------------------------- 1. desk default is a revision
+
+
+def test_a_desk_default_change_makes_a_stale_v2_write_conflict(tmp_path: Path) -> None:
+    store = screens.Store(tmp_path)
+    made = store.create(1, admin=False, record=_v2(shared=True), now=NOW, schema=2)
+    stale = store.get(1, made["id"], schema=2)
+    marked = store.update(
+        9, admin=True, screen_id=made["id"],
+        record=store.get(9, made["id"], schema=2) | {"deskDefault": True},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    assert marked["deskDefault"] is True and marked["revision"] == 2
+    with pytest.raises(screens.RevisionConflict):
+        store.update(
+            1, admin=True, screen_id=made["id"], record=stale | {"name": "Renamed"},
+            now=NOW, schema=2, expected_revision=1,
+        )  # fmt: skip
+    kept = store.get(1, made["id"], schema=2)
+    assert kept["deskDefault"] is True and kept["name"] == "Saved"
+
+
+def test_a_desk_default_change_keeps_the_baseline_and_a_no_op_keeps_the_revision(
+    tmp_path: Path,
+) -> None:
+    store = screens.Store(tmp_path)
+    body = screens.validate(LEGACY | {"shared": True, "notify": {"membership": True}})
+    key = store.create(1, admin=False, record=body, now=NOW)["id"]
+    store.to_evaluate()
+    assert store.record_evaluation(key, 1, {"members": ["a"]}, [], NOW)
+    store.update(1, admin=False, screen_id=key, record=body, now=NOW)  # unchanged: no revision
+    store.update(9, admin=True, screen_id=key, record=body | {"deskDefault": True}, now=NOW)
+    [entry] = store.to_evaluate()
+    assert entry["revision"] == 2 and entry["baseline"] == {"members": ["a"]}
 
 
 # ---------------------------------------------------------------- 2. v1 routes and v2-only screens

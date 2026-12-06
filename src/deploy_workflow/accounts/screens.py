@@ -552,10 +552,20 @@ class Store:
                 self._desk_only(stored, clean, admin=admin)
             desk = int(clean["deskDefault"] and clean["shared"])
             if not owns_screen or _content(clean) == _content(stored):
-                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
+                if desk != row["desk_default"]:
+                    self._set_desk(db, screen_id, desk)
             else:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
+
+    @staticmethod
+    def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:
+        """A desk-default change is a new revision, so a v2 write from an earlier read is refused
+        (409) instead of overwriting it. The content is unchanged, so the baseline moves with it."""
+        db.execute(
+            "UPDATE screens SET desk_default=?, revision=revision+1 WHERE id=?", (desk, screen_id)
+        )
+        db.execute("UPDATE baselines SET revision=revision+1 WHERE screen_id=?", (screen_id,))
 
     @staticmethod
     def _replace(
