@@ -167,7 +167,12 @@ export function MarketTable({ market, headline }: { market: SignalMarket; headli
         tabIndex={0}
         className={`overflow-x-auto rounded-ds-sm border border-border-hairline ${FOCUS}`}
       >
-        <table className="w-full min-w-max border-collapse text-small">
+        <table
+          className={cx(
+            "w-full border-collapse text-small",
+            labels.length > 3 ? "min-w-max" : "min-w-88",
+          )}
+        >
           <caption className="sr-only">
             Market series: each value with its own date, each change with the date it is measured
             from.

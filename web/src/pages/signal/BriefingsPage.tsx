@@ -1,0 +1,339 @@
+// Signal multi-horizon Briefings workspace: Pulse Discovery & Focused Research.
+// Live-wired to /signal/api/briefings; displays an offline notice in sample scenes.
+// Never renders a second MarketTable or ICE/FRED spread table (links to Feed instead).
+import { useCallback, useEffect, useState } from "react";
+import { Play, RefreshCw01, Share07 } from "@untitledui/icons";
+import { Alert } from "@/components/alert/Alert";
+import { EmptyState } from "@/components/application/empty-state/empty-state";
+import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { Segmented } from "@/components/kit/Segmented";
+import { cx } from "@/utils/cx";
+import { useSignalActions } from "./actions";
+import { BriefingComposer, PRIVATE_SCOPES, scopeLabel } from "./BriefingComposer";
+import { RunDetailBody, RunStatusPill } from "./BriefingRunView";
+import {
+  briefingErrorText,
+  getBriefing,
+  listBriefings,
+  runBriefing,
+  shareBriefing,
+  type BriefingDetail,
+  type BriefingMode,
+  type BriefingRecord,
+} from "./briefingsApi";
+import { FOCUS, LINK } from "./parts/classes";
+import { PageTitle } from "./parts/PageTitle";
+import { sceneHref } from "./SignalFrame";
+import type { SignalScene } from "./slice";
+
+export function BriefingsPage({ scene }: { scene: SignalScene }) {
+  const actions = useSignalActions();
+  const live = actions !== null;
+  const viewerName = scene.snapshot.viewer.name;
+  const isAdmin = scene.snapshot.viewer.profileType === "admin";
+
+  const [mode, setMode] = useState<BriefingMode>("pulse");
+  const [briefings, setBriefings] = useState<BriefingRecord[]>([]);
+  const [loadingList, setLoadingList] = useState(live);
+  const [listError, setListError] = useState<string | null>(null);
+  const [listReload, setListReload] = useState(0);
+
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<BriefingDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailReload, setDetailReload] = useState(0);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+
+  const refreshList = useCallback(() => {
+    setLoadingList(true);
+    setListError(null);
+    setListReload((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!live) return;
+    const controller = new AbortController();
+    void listBriefings(controller.signal)
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        setBriefings(rows);
+        setSelectedId((prev) => prev ?? rows[0]?.id ?? null);
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setListError(briefingErrorText(failure));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingList(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [live, listReload]);
+
+  useEffect(() => {
+    if (!live || selectedId === null) return;
+    const controller = new AbortController();
+    void getBriefing(selectedId, controller.signal)
+      .then((got) => {
+        if (!controller.signal.aborted) {
+          setDetail(got);
+          setActionError(null);
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) setActionError(briefingErrorText(failure));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingDetail(false);
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [live, selectedId, detailReload]);
+
+  const handleRun = () => {
+    if (!detail || busyAction) return;
+    setBusyAction(true);
+    setActionError(null);
+    void runBriefing(detail.id)
+      .then((run) => {
+        setDetail((prev) => (prev ? { ...prev, runs: [run, ...prev.runs] } : prev));
+      })
+      .catch((failure: unknown) => {
+        setActionError(briefingErrorText(failure));
+      })
+      .finally(() => {
+        setBusyAction(false);
+      });
+  };
+
+  const handleShareToggle = () => {
+    if (!detail || busyAction) return;
+    setBusyAction(true);
+    setActionError(null);
+    const nextShared = detail.visibility !== "shared";
+    void shareBriefing(detail.id, nextShared)
+      .then((updated) => {
+        setDetail((prev) => (prev ? { ...prev, ...updated } : prev));
+        setBriefings((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      })
+      .catch((failure: unknown) => {
+        setActionError(briefingErrorText(failure));
+      })
+      .finally(() => {
+        setBusyAction(false);
+      });
+  };
+
+  const latestRun = detail?.runs[0] ?? null;
+  const canToggleShare =
+    detail !== null &&
+    !PRIVATE_SCOPES.has(detail.scope_kind) &&
+    (detail.owner === viewerName || (isAdmin && detail.visibility === "shared"));
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-4">
+          <PageTitle>Briefings</PageTitle>
+          <Segmented
+            label="Briefing mode"
+            current={mode}
+            onSelect={(value) => {
+              setMode(value as BriefingMode);
+            }}
+            segments={[
+              { key: "pulse", label: "Pulse" },
+              { key: "focused", label: "Focused Research" },
+            ]}
+          />
+        </div>
+        <a href={sceneHref(scene, "feed/for-you")} className={LINK}>
+          View daily Market Backdrop in Feed
+        </a>
+      </div>
+
+      {!live ? (
+        <EmptyState className="rounded-ds-lg border border-border-subtle bg-surface-card py-12">
+          <EmptyState.Header>
+            <EmptyState.FeaturedIcon />
+          </EmptyState.Header>
+          <EmptyState.Content>
+            <EmptyState.Title>Briefings require a live Signal service</EmptyState.Title>
+            <EmptyState.Description>
+              Connect to the Signal service to run Pulse Discovery and Focused Research briefings.
+            </EmptyState.Description>
+          </EmptyState.Content>
+          <EmptyState.Footer>
+            <a href={sceneHref(scene, "feed/for-you")} className={`text-small ${LINK}`}>
+              Back to For you
+            </a>
+          </EmptyState.Footer>
+        </EmptyState>
+      ) : (
+        <>
+          <BriefingComposer
+            mode={mode}
+            onMode={setMode}
+            onCreated={(created) => {
+              setBriefings((prev) => [created, ...prev]);
+              setSelectedId(created.id);
+              setDetail({ ...created, runs: [] });
+            }}
+          />
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <section
+              aria-label="Saved briefings"
+              className="rounded-ds-lg border border-border-subtle bg-surface-card p-5 lg:col-span-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-h3 text-text-primary">Saved briefings</h2>
+                <Button size="sm" color="tertiary" iconLeading={RefreshCw01} onPress={refreshList}>
+                  Refresh
+                </Button>
+              </div>
+              {listError ? (
+                <div className="mt-3">
+                  <Alert tone="error" title={listError} />
+                </div>
+              ) : null}
+              {loadingList ? (
+                <p className="mt-3 text-small text-text-tertiary">Loading briefings...</p>
+              ) : briefings.length === 0 ? (
+                <p className="mt-3 text-small text-text-secondary">
+                  No briefings yet. Create one above to run Pulse Discovery or Focused Research.
+                </p>
+              ) : (
+                <ul className="mt-3 flex flex-col gap-2">
+                  {briefings.map((item) => {
+                    const active = item.id === selectedId;
+                    return (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.id !== selectedId) {
+                              setLoadingDetail(true);
+                              setSelectedId(item.id);
+                            }
+                          }}
+                          aria-pressed={active}
+                          className={cx(
+                            "flex w-full cursor-pointer flex-col items-start gap-1 rounded-ds-md border px-3 py-2.5 text-left transition duration-100",
+                            FOCUS,
+                            active
+                              ? "border-action bg-surface-selected"
+                              : "border-border-hairline bg-surface-card hover:bg-surface-subtle",
+                          )}
+                        >
+                          <span className="font-medium text-text-primary">{item.name}</span>
+                          <span className="flex flex-wrap items-center gap-1.5 text-caption text-text-tertiary">
+                            <Badge size="sm" color={item.mode === "pulse" ? "brand" : "gray"}>
+                              {item.mode === "pulse" ? "Pulse" : "Focused Research"}
+                            </Badge>
+                            <Badge size="sm" color={item.visibility === "shared" ? "sky" : "gray"}>
+                              {item.visibility === "shared" ? "Shared" : "Private"}
+                            </Badge>
+                            <span className="font-mono tabular-nums">{item.window_preset}</span>
+                            <span>· {scopeLabel(item.scope_kind)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+
+            <section
+              aria-label="Briefing run details"
+              className="rounded-ds-lg border border-border-subtle bg-surface-card p-5 sm:p-6 lg:col-span-8"
+            >
+              {!detail ? (
+                <p className="text-small text-text-secondary">
+                  {loadingDetail
+                    ? "Loading briefing details..."
+                    : "Select a briefing to inspect runs or trigger a new run."}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-hairline pb-4">
+                    <div>
+                      <h2 className="font-display text-h3 text-text-primary">{detail.name}</h2>
+                      <p className="mt-1 text-small text-text-secondary">
+                        {detail.mode === "pulse" ? "Pulse" : "Focused Research"} ·{" "}
+                        {scopeLabel(detail.scope_kind)}
+                        {detail.scope_ref ? ` (${detail.scope_ref})` : ""} ·{" "}
+                        <span className="font-mono tabular-nums">{detail.window_preset}</span>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        size="sm"
+                        color="primary"
+                        iconLeading={Play}
+                        isDisabled={busyAction}
+                        onPress={handleRun}
+                      >
+                        Run briefing
+                      </Button>
+                      {canToggleShare ? (
+                        <Button
+                          size="sm"
+                          color="secondary"
+                          iconLeading={Share07}
+                          isDisabled={busyAction}
+                          onPress={handleShareToggle}
+                        >
+                          {detail.visibility === "shared" ? "Make private" : "Share"}
+                        </Button>
+                      ) : null}
+                      <Button
+                        size="sm"
+                        color="tertiary"
+                        iconLeading={RefreshCw01}
+                        isDisabled={loadingDetail}
+                        onPress={() => {
+                          setLoadingDetail(true);
+                          setDetailReload((n) => n + 1);
+                        }}
+                      >
+                        Refresh
+                      </Button>
+                    </div>
+                  </div>
+
+                  {actionError ? <Alert tone="error" title={actionError} /> : null}
+
+                  {latestRun ? (
+                    <div className="flex flex-col gap-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <RunStatusPill status={latestRun.status} withheld={latestRun.withheld} />
+                          <span className="font-mono text-caption text-text-tertiary tabular-nums">
+                            {latestRun.created_at}
+                          </span>
+                        </div>
+                        <span className="text-caption text-text-tertiary">
+                          Triggered by {latestRun.triggered_by}
+                        </span>
+                      </div>
+                      <RunDetailBody run={latestRun} />
+                    </div>
+                  ) : (
+                    <p className="text-small text-text-secondary">
+                      No runs recorded yet. Press Run briefing to start one.
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
