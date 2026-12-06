@@ -13,6 +13,7 @@ from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
 from . import analytics as an
+from .risk_extractors import _unit as _risk_unit
 
 type Row = Mapping[str, Any]
 
@@ -32,6 +33,7 @@ _FIELDS = {
     "run.pathway": "pathway",
     "rating.rank": "ratingRank",
     "rating.bucket": "ratingBucket",
+    "rating.outlook_watch": "ratingOutlookWatch",
     "rating.moodys": "ratingMoodys",
     "rating.sp": "ratingSp",
     "rating.fitch": "ratingFitch",
@@ -46,6 +48,7 @@ _FIELDS = {
     "posture.status": "postureStatus",
     "maturity": "maturity",
 }
+_HEADROOM = {"covenant.headroom_x": "x", "covenant.headroom_pct": "%"}
 _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
 _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
 _RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
@@ -56,6 +59,7 @@ _RV_NUMERIC = (
     "Margin",
     "Coupon",
     "Mid",
+    "maturity_year",
     "Δ1D",
     "Δ1W",
     "Δ1M",
@@ -65,16 +69,17 @@ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
 NUMERIC_FIELDS = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
     f"rv.{name}" for name in _RV_NUMERIC
 }
+NUMERIC_FIELDS.update(_HEADROOM)
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
 _MISSING = (None, "", "Unclassified", "NR", "–")
-_ALIASES = {
+_ALIASES: dict[str, str] = {
     "deskGroup": "desk_group",
     "subGroup": "sub_group",
     "quote_date": "quoteDate",
     "zSpread": "z_spread",
-    "net_lev": "net_leverage",
+    "net_lev": "net_debt_to_ebitda",
     "gross_lev": "total_debt_to_ebitda",
     "int_cov": "ebitda_to_cash_interest",
     "bloomberg": "Bloomberg",
@@ -112,6 +117,8 @@ def _prefix(field: str) -> str:
 def _allowed(field: object) -> TypeGuard[str]:
     if not isinstance(field, str) or not field or field != field.strip():
         return False
+    if field in _HEADROOM:
+        return True
     prefix = _prefix(field)
     suffix = field[len(prefix) :]
     return field in _FIELDS or bool(
@@ -321,6 +328,8 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
     if op == "not":
         return not _matches(row, node["child"], period)
     field = node["field"]
+    if field in _HEADROOM:
+        return _matches_headroom(row, node, _HEADROOM[field])
     numeric = _is_numeric_field(field) and op != "contains_literal"
     value = _field(row, field, period)
     if numeric:
@@ -332,7 +341,23 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
         and node["unit"] != _field_unit(row, field, period)
     ):
         return False
+    if field == "rating.outlook_watch" and isinstance(value, (list, tuple)):
+        return any(_eval_leaf(node, op, item, numeric=False) for item in value or (None,))
     return _eval_leaf(node, op, value, numeric=numeric)
+
+
+def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
+    op = node["op"]
+    values = [
+        headroom
+        for test in (row.get("covenants") or {}).get("tests", ())
+        if test["applies"] is True
+        and _risk_unit(test["unit"]) == (unit, "")
+        and (headroom := _number(test["headroom"])) is not None
+    ]
+    if values and op == "between" and node.get("unit", unit) != unit:
+        return False
+    return any(_eval_leaf(node, op, value, numeric=True) for value in values or (None,))
 
 
 def _is_missing(value: object) -> bool:

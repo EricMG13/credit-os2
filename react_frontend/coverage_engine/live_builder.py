@@ -11,13 +11,13 @@ from pathlib import Path
 from threading import local
 from time import monotonic
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, coverage, library_cards, market
+from react_frontend import admission, coverage, coverage_market, library_cards, market
 
 from . import live_market, profiles, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
@@ -206,7 +206,26 @@ def _scorecard(sections: list[Row] | None) -> Row:
         score = profiles.extract_scorecard(sections=sections)
     except ScorecardError:
         return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
-    return {"factors": score.factors, "assessments": score.assessments}
+    credit = recommendation.credit_score(score.scorecard) if score.scorecard is not None else None
+    return {
+        "factors": score.factors,
+        "assessments": score.assessments,
+        "creditScore": credit.score if credit else None,
+    }
+
+
+def _run_ratings(entry: Row) -> Row:
+    entered = coverage._run_start(entry)
+    rated = coverage_market._issuer_rating([], entered)
+    return {
+        "ratingBucket": rated["bucket"],
+        "ratingRank": profiles.rating_rank("S&P", rated["composite"]),
+        "ratingOutlookWatch": tuple(
+            item["outlook"].strip().capitalize()
+            for item in entered
+            if item["scope"] == "issuer" and item["outlook"].strip()
+        ),
+    }
 
 
 def _issuer_row(
@@ -243,10 +262,15 @@ def _issuer_row(
         runState=eligibility.state,
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={"report": bool(handoffs), "forecast": forecast.eligible},
+        completeness={
+            "report": bool(handoffs),
+            "forecast": forecast.eligible,
+            "creditAssessment": "CP-2" in handoffs,
+        },
         cp1=cp1,
         ratios=cp1["ratios"],
         **_scorecard(handoffs.get("CP-2")),
+        **_run_ratings(entry),
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
@@ -291,7 +315,7 @@ def build_live_universe(
         row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
         row["completeness"].update(
             market=key in market_rows,
-            signal=bool(stories.get(key)),
+            signal=bool(stories.get(key, {}).get("count7d")),
             covenants=bool(row.get("covenants", {}).get("tests")),
         )
         row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))

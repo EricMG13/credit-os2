@@ -107,7 +107,7 @@ def test_instrument_expansion_deltas_sector_validation_and_exact_rounding() -> N
         "ratios": {"FY2025": {"net_leverage": Decimal("4.5")}},
         "units": {"cp1.ratio.net_leverage": "x"},
     }
-    assert sp.delta(r_unavail, r_unavail, "FY2025") == {"cp1.ratio.net_leverage": Decimal(0)}
+    assert sp.delta(r_unavail, r_unavail, "FY2025") == {"cp1.ratio.net_debt_to_ebitda": Decimal(0)}
 
     with pytest.raises(ValueError, match="sector"):
         sp.sector_matches({"runSector": "Tech"}, {"kind": "sector", "values": 123})
@@ -122,6 +122,17 @@ def test_instrument_expansion_deltas_sector_validation_and_exact_rounding() -> N
         lambda _: "t1",
     )
     assert res_t["series"][0]["transformedValues"] == ["100.00", "33.33"]
+
+
+def test_net_leverage_series_and_delta_aliases() -> None:
+    live, legacy = "net_debt_to_ebitda", "net_leverage"
+    metric, period = "cp1.ratio.net_lev", "FY2025"
+    for key in (live, legacy):
+        row = {"cp1": {"series": {key: [{"period": period, "value": "3.25"}]}}}
+        assert sp.series_points(row, metric) == {period: Decimal("3.25")}
+    short = {"cp1": {"ratio": {"net_lev": {"value": "3.25", "unit": "x"}}}}
+    older = {"cp1": {"ratio": {legacy: {"value": "2.50", "unit": "x"}}}}
+    assert sp.delta(short, older, None) == {f"cp1.ratio.{live}": Decimal("0.75")}
 
 
 def test_round3_measures_tuples_parent_rv_and_rec() -> None:

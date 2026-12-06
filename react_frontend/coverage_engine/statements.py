@@ -47,6 +47,7 @@ rd_pct|rd|revenue|%|r&d %|r&d / revenue|r&d % of revenue
 capex_pct|capex|revenue|%|capex %|capex / revenue|capex % of revenue
 fcf_margin|fcf|revenue|%|fcf margin|fcf / revenue
 fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow conversion
+revenue_growth|||%|revenue growth|revenue yoy growth|revenue year-over-year growth
 debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
 total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
 net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
@@ -57,6 +58,7 @@ _RATIOS = {
 }
 RATIO_METRICS = tuple(_RATIOS)
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
+_RATIO_BY_NAME["revenue growth yoy"] = "revenue_growth"
 _STATEMENTS = {
     "t4.4 income statement": "T4.4",
     "t4.5 cash flow statement": "T4.5",
@@ -313,6 +315,10 @@ class StatementExtraction:
             cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
             cohort = _cohort(period, self._basis, unit, cell.currency)
             return RatioValue(*key, value, unit, "stated", note, None, cohort)
+        if not numerator:
+            return RatioValue(
+                *key, None, unit, "missing", None, "Revenue growth not supplied", None
+            )
         left = self.canonical(numerator, period_label)
         right = self.canonical(denominator, period_label)
         currency = left.currency if left.currency == right.currency else None

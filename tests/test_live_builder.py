@@ -21,6 +21,7 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
 from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine import query_engine, statements
 from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
 from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
@@ -36,6 +37,8 @@ def _record(folder: str, **values: Any) -> runs.Record:
 
 
 def _publish(layout: Layout) -> bytes:
+    name = "Acme (ACME US)"
+    ratings = [{"agency": "Moody's", "label": "Baa2", "scope": "issuer"}]
     handoff = (
         "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
         "### Key findings\nLiquidity improved.\n\n"
@@ -49,7 +52,7 @@ def _publish(layout: Layout) -> bytes:
         "catalogue": {
             "real": [
                 {"id": "old", "name": "Acme (ACME US)", "date": "2025-06-30"},
-                {"id": "latest", "name": "Acme (ACME US)", "date": "2026-06-30"},
+                {"id": "latest", "name": name, "date": "2026-06-30", "ratings": ratings},
                 {"id": "queued", "name": "Hidden", "date": "2026-12-01"},
             ]
         },
@@ -96,7 +99,8 @@ def test_run_owner_lookup(tmp_path: Path) -> None:
     assert lookup("owned") is None
 
 
-def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("rating", "pair"), [("B3 / B-", ("B", 16)), ("NR", ("BBB and above", 9))])
+def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, int]) -> None:
     layout = Layout(tmp_path)
     library = hashlib.sha256(_publish(layout)).hexdigest()
     account = Account(7, "tenant", "oid", "A", "a@example.test", None, None, "analyst", NOW, False)
@@ -114,7 +118,8 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
     run_file = reference_portfolio.run_store(layout, "latest").save(stored)
     reference_portfolio.run_store(layout, "queued").save(stored)
     desk = Desk(tmp_path, lambda: NOW)
-    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx")), enabled=True))
+    book = build_rv_book(tmp_path / "rv.xlsx", edits={"telecoms": {(0, "Ratings"): rating}})
+    desk.configure(Options(str(book), enabled=True))
     desk.refresh_due()
     desk.set_aliases([])
     assert SignalProjectionPublisher(tmp_path).publish_candidate(
@@ -139,7 +144,7 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
         assert detail is not None
         row = detail["data"]
-        assert row["ratingBucket"] == "B" and row["rv"]["Size"] == "1055"
+        assert (row["ratingBucket"], row["ratingRank"]) == pair and row["rv"]["Size"] == "1055"
         trace = row["traceId"]
         assert trace == "issuer-acme"
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
@@ -263,3 +268,14 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert row["qualitativeText"] == "Cash conversion held up.\nLiquidity improved."
         assert data["signalState"] == "ok" and data["signalGeneration"] == 7
         assert data["signalStories"] == news and row["completeness"]["signal"]
+
+    handoff = Path(__file__).parent / "fixtures/live_2026_11_25/CP-1-replay-tdg.md"
+    cp1 = statements.extract_statements(
+        issuer_key="tdg", run_folder="case", run_as_of="2024-09-30", markdown=handoff.read_text()
+    )
+    projected = {"key": "tdg", "cp1": live._financials(cp1)}
+    legacy = {"key": "legacy", "cp1": {"ratio": {"net_leverage": "4.88"}}}
+    for ratio, value in {"net_lev": "4.88", "gross_lev": "6.53", "int_cov": "3.29"}.items():
+        node = {"field": f"cp1.ratio.{ratio}", "op": "eq", "value": value}
+        rows = query_engine.evaluate_query([projected, legacy], {"filter": node}).rows
+        assert rows == ((legacy, projected) if ratio == "net_lev" else (projected,))
