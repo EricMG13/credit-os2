@@ -365,6 +365,7 @@ const ReportPage = memo(function ReportPage({
           folder={run.folder}
           pathway={run.pathway}
           entries={view.entries}
+          newsPack={run.evidence.newsPack ?? null}
         >
           <ReportHeader
             issuer={issuer}

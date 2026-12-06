@@ -79,18 +79,14 @@ export type NewsModel = {
 };
 
 /** Valid YYYY-MM-DD calendar date check (prevents rollover dates like 2026-02-31). */
-export function isIsoDay(value: string | null | undefined): value is string {
+function isIsoDay(value: string | null | undefined): value is string {
   if (!value || !ISO_DAY.test(value)) return false;
   const timestamp = Date.parse(`${value}T00:00:00Z`);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value;
 }
 
 /** Strips opaque news_pack / web IDs, URLs, closing Bloomberg codes, and methodology codes. */
-export function cleanNewsText(
-  raw: string,
-  pathway?: string | null,
-  fallback = "See Evidence",
-): string {
+function cleanNewsText(raw: string, pathway?: string | null, fallback = "See Evidence"): string {
   const cleaned = stripOpaqueTokens(raw);
   const read = readerText(withoutInstrumentCode(cleaned), pathway).trim();
   if (!read) return fallback;
@@ -115,7 +111,7 @@ function stripOpaqueTokens(raw: string): string {
 }
 
 /** Cleans a narrative paragraph or lead line for non-Evidence reader views. */
-export function cleanNewsProse(raw: string, pathway?: string | null): string | null {
+function cleanNewsProse(raw: string, pathway?: string | null): string | null {
   const cleaned = stripOpaqueTokens(raw).replaceAll("**", "").replaceAll("`", "").trim();
   if (!cleaned) return null;
   const read = readerText(withoutInstrumentCode(cleaned), pathway).trim();

@@ -6,13 +6,18 @@ const unescaped = (text: string) => text.replaceAll("\\|", "|");
 const stripStrayBold = (text: string) => text.replaceAll("**", "");
 
 /** Draw marks and text in published handoffs; callers may supply a different name cleaner. */
-export function richParts(value: string, clean = plainModuleNames): ReactNode {
+export function richParts(
+  value: string,
+  clean = plainModuleNames,
+  renderText?: (text: string) => ReactNode,
+): ReactNode {
+  const draw = (text: string) => (renderText ? renderText(text) : text);
   return value.split(/(\*\*(?:(?!\*\*)[\s\S])+?\*\*|`[^`]+`)/g).map((part, index) => {
     if (part.startsWith("**") && part.endsWith("**") && part.length > 4)
-      return <strong key={index}>{clean(unescaped(part.slice(2, -2)))}</strong>;
+      return <strong key={index}>{draw(clean(unescaped(part.slice(2, -2))))}</strong>;
     if (part.startsWith("`") && part.endsWith("`"))
-      return <code key={index}>{clean(unescaped(part.slice(1, -1)))}</code>;
-    return clean(unescaped(stripStrayBold(part)));
+      return <code key={index}>{draw(clean(unescaped(part.slice(1, -1))))}</code>;
+    return draw(clean(unescaped(stripStrayBold(part))));
   });
 }
 

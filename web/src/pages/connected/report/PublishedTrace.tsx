@@ -11,7 +11,7 @@ import {
 } from "react";
 import { deskBands, ReportBands } from "@/utils/creditColour";
 import { TraceButton } from "@/pages/library/parts/TraceControl";
-import { TraceCitations, TraceMetadata } from "@/pages/library/parts/TraceCitations";
+import { TraceCitations, TraceMetadata, TraceNewsPack } from "@/pages/library/parts/TraceCitations";
 import { LocalTrace, TraceDrawer } from "@/pages/library/parts/TraceDrawer";
 import type { SourcedTrace } from "@/pages/library/parts/TraceParts";
 import { writtenEntry } from "../drawnNames";
@@ -21,8 +21,10 @@ import { citationsAt, lineTraceNotes } from "./traceCitations";
 import type { TreeNode } from "@/pages/library/slice";
 import {
   evidenceHref,
+  publishedRunForFolder,
   readerText,
   resolveEvidenceLocation,
+  type NewsPackEvidence,
   type OutputEntry,
   type Snapshot,
 } from "../publishedReport";
@@ -174,6 +176,7 @@ export function PublishedTraceProvider({
   pathway,
   entries,
   route,
+  newsPack,
   children,
 }: {
   snapshot: Snapshot;
@@ -181,8 +184,14 @@ export function PublishedTraceProvider({
   pathway?: string | null;
   entries: OutputEntry[];
   route: string;
+  newsPack?: NewsPackEvidence | null;
   children: ReactNode;
 }) {
+  const resolvedNewsPack = useMemo(() => {
+    if (newsPack !== undefined) return newsPack;
+    const runs = (snapshot as { workspace?: Snapshot["workspace"] }).workspace?.runs;
+    return runs ? (publishedRunForFolder(runs, folder)?.[1].evidence.newsPack ?? null) : null;
+  }, [newsPack, snapshot, folder]);
   const [selection, setSelection] = useState<{
     route: string;
     trace: SourcedTrace | null;
@@ -260,19 +269,21 @@ export function PublishedTraceProvider({
     <TraceContext.Provider value={open}>
       <TraceCitations.Provider value={citationsFor}>
         <TraceMetadata.Provider value={metadataFor}>
-          <span ref={hostRef} className="hidden" aria-hidden="true" />
-          <ReportBands value={bands}>{children}</ReportBands>
-          {active && (
-            <TraceDrawer
-              trace={active}
-              evidenceHref={evidenceHref(folder, active.evidenceItem)}
-              isOpen
-              cleanSheet={inCleanSheet}
-              onClose={() => {
-                setSelection({ route, trace: null });
-              }}
-            />
-          )}
+          <TraceNewsPack.Provider value={resolvedNewsPack}>
+            <span ref={hostRef} className="hidden" aria-hidden="true" />
+            <ReportBands value={bands}>{children}</ReportBands>
+            {active && (
+              <TraceDrawer
+                trace={active}
+                evidenceHref={evidenceHref(folder, active.evidenceItem)}
+                isOpen
+                cleanSheet={inCleanSheet}
+                onClose={() => {
+                  setSelection({ route, trace: null });
+                }}
+              />
+            )}
+          </TraceNewsPack.Provider>
         </TraceMetadata.Provider>
       </TraceCitations.Provider>
     </TraceContext.Provider>
