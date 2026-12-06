@@ -145,6 +145,7 @@ function actionsOn(line: Line, dispatch: Dispatch<Event>): SignalActions {
           }
           return answer;
         }
+        request.onAccepted?.();
         const read = await load(line, stop, dispatch, request.fresh !== true);
         return read ? answer : { ...answer, stale: true };
       }),

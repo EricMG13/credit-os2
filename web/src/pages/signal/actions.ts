@@ -9,6 +9,8 @@ export type SignalWrite = {
   body?: Record<string, unknown>;
   rawBody?: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
   contentType?: string;
+  /** Client callback after the write succeeds, before the snapshot reread. */
+  onAccepted?: () => void;
   /** The write changes who is reading, so nothing drawn before it is held across the re-read. */
   fresh?: true;
 };

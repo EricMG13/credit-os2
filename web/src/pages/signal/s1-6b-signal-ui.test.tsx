@@ -178,7 +178,8 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.getByRole("heading", { level: 2, name: "No matching stories" })).toBeVisible();
   });
 
-  it.each(["save", "redacted", "duplicate", "ratings"])("refreshes after %s", async (change) => {
+  const changes = ["save", "redacted", "duplicate", "ratings", "save-omitted", "ai-off"];
+  it.each(changes)("refreshes after %s", async (change) => {
     const baseSnapshot = currentWith((snap) => {
       snap.settings.ai.state = "on";
       snap.settings.ai.notice = null;
@@ -273,7 +274,7 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
               other_sources: 0,
               saved: false,
               topics: ["CLOs"],
-              issuers: [{ ...issuer, doubt: !revoked }],
+              issuers: [{ ...issuer, doubt: revoked || !ai ? undefined : issuer.doubt }],
             },
           ],
           next_before: null,
@@ -322,6 +323,46 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
         await Promise.resolve();
       });
       expect(screen.getByRole("button", { name: /Saved: Second page CLO/ })).toBeVisible();
+    } else if (change === "save-omitted") {
+      const button = () => screen.getByRole("button", { name: /Saved?: Second page CLO/ });
+      for (const saved of [true, false]) {
+        const reads = server.reads();
+        await act(() => Promise.resolve(fireEvent.click(button())));
+        expect(server.calls).toContain(`${saved ? "POST" : "DELETE"} /signal/api/stories/900/save`);
+        expect(server.reads()).toBe(reads + 1);
+        await lookAgain();
+        expect(button()).toHaveAttribute("aria-pressed", String(saved));
+        expect(screen.getByRole("heading", { name: pageTwoTitle })).toBeVisible();
+        expect(feedReads()).toEqual(pages);
+      }
+    } else if (change === "ai-off") {
+      expect(screen.getAllByText("Vendor AI.")).toHaveLength(2);
+      expect(screen.getByText("AI: may be another meaning")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Acme Corp" })).toBeVisible();
+      const off = currentWith().scenes[0].snapshot;
+      refreshed.scenes[0].snapshot.settings.ai = off.settings.ai;
+      channels.digests = off.channels.digests;
+      refreshed.scenes[0].snapshot.digests = off.digests;
+      for (const row of feed.stories) Object.assign(row, { ai: null, strength: null });
+      expect(readSlice(refreshed).kind).toBe("ok");
+      const replacement = pendingReply();
+      const reply = server.replies.get(moreRequest);
+      assert(reply, "expected page-two reply");
+      server.replies.set(feedRequest, () => replacement.promise);
+      await lookAgain();
+      expect.soft(screen.queryAllByText("Vendor AI.")).toHaveLength(0);
+      expect.soft(screen.queryByText("AI: may be another meaning")).toBeNull();
+      expect(feedReads()).toHaveLength(pages.length + 1);
+      ai = undefined;
+      await act(() => Promise.resolve(reply(undefined)).then(replacement.resolve));
+      expect(screen.getByRole("link", { name: "Acme Corp" })).toBeVisible();
+      expect(screen.getByText("Vendor excerpt.")).toBeVisible();
+      expect(screen.queryByText("Vendor AI.")).toBeNull();
+      expect(screen.queryByText("AI: may be another meaning")).toBeNull();
+      await lookAgain();
+      expect(feedReads()).toHaveLength(pages.length + 1);
+      expect(screen.getByRole("heading", { name: pageTwoTitle })).toBeVisible();
+      return;
     } else if (change === "redacted") {
       expect(screen.getByText("AI: may be another meaning")).toBeVisible();
       feed.stories.push({ ...secondStory, summary: null, ai: null });

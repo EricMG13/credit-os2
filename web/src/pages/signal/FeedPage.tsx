@@ -452,8 +452,9 @@ function useFeedView(
     scene.snapshot.settings.sources
       .filter(({ kind }) => kind === "Vendor email")
       .map((source) => [source.id, source.aiPermitted, source.sharedExcerptPermitted]);
+  const aiAvailable = scene.snapshot.settings.ai.state === "on";
   const requestKey = serverFiltered
-    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle, policy])
+    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle, policy, aiAvailable])
     : null;
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
   const moreAbort = useRef<AbortController | null>(null);
@@ -608,6 +609,17 @@ function useFeedView(
     });
   };
 
+  const saveAccepted = (id: string, saved: boolean) => {
+    setServerState((prev) => {
+      if (!prev || prev.key !== requestKey) return prev;
+      const entries = prev.entries.map((entry) =>
+        entry.kind === "story" && entry.story.id === id
+          ? { ...entry, story: { ...entry.story, saved } }
+          : entry,
+      );
+      return { ...prev, entries };
+    });
+  };
   return {
     inboundIssuer,
     header: { order, setOrder },
@@ -639,7 +651,7 @@ function useFeedView(
       revealed,
       olderShown,
     },
-    actions: { reveal, showOlder, loadMore, dismissInboundIssuer },
+    actions: { reveal, showOlder, loadMore, dismissInboundIssuer, saveAccepted },
     refs: { list, title },
   };
 }
@@ -785,6 +797,12 @@ export function FeedPage({
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
   const feed = useFeedView(scene, entries, startOn, issuerRoom, serverView);
+  const filteredSave: SignalSave = {
+    ...save,
+    toggle(story) {
+      save.toggle(story, feed.actions.saveAccepted.bind(null, story.id));
+    },
+  };
   const live = useSignalActions() !== null;
   const effectiveLoading = loading || feed.filter.serverLoading;
   const effectiveError = feed.filter.serverError ?? error;
@@ -848,7 +866,7 @@ export function FeedPage({
             entries={feed.listing.shown}
             scene={scene}
             writer={writer}
-            save={save}
+            save={feed.filter.serverFiltered ? filteredSave : save}
             onShared={() => {
               setShared(shared + 1);
             }}

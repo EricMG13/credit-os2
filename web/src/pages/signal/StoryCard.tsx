@@ -50,7 +50,7 @@ function openerIn(card: HTMLElement | null, label: string) {
 /** The saved choice by story id, kept above every list so a filter or a page change does not forget it; in memory only. */
 export type SignalSave = {
   on: (story: { id: string; saved: boolean }) => boolean;
-  toggle: (story: { id: string; saved: boolean }) => void;
+  toggle: (story: { id: string; saved: boolean }, onAccepted?: (saved: boolean) => void) => void;
 };
 
 /** `inGroup`: the card sits in a group view, where "Open thread" is the way in, so a writer's Comment and Share to group are left out. */

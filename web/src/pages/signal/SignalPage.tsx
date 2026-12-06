@@ -516,7 +516,10 @@ function SceneView({
     [actions, clear],
   );
   const sent = (request: (id: string, on: boolean) => SignalWrite) =>
-    actions === null ? null : (id: string, on: boolean) => actions.write(request(id, on));
+    actions === null
+      ? null
+      : (id: string, on: boolean, onAccepted?: () => void) =>
+          actions.write({ ...request(id, on), onAccepted });
   const topics = useChoices(sent(writes.follow), notice.refuse);
   const issuers = useChoices(sent(writes.followIssuer), notice.refuse);
   const saves = useChoices(sent(writes.save), notice.refuse);
@@ -530,9 +533,9 @@ function SceneView({
   const follows: SignalFollows = { topics: followOf(topics), issuers: followOf(issuers) };
   const save: SignalSave = {
     on: (story) => saves.on(story.id, story.saved),
-    toggle: (story) => {
+    toggle: (story, onAccepted) => {
       notice.clear();
-      saves.toggle(story.id, story.saved);
+      saves.toggle(story.id, story.saved, onAccepted);
     },
   };
   const [origin, setOrigin] = useState<{
