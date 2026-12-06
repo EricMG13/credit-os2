@@ -412,12 +412,14 @@ def _rows(sections: list[dict[str, Any]]) -> Iterator[native.Row]:
         if section["level"] == 2:
             findings = section["heading"].strip().lower().startswith("findings")
         for block in section["blocks"]:
+            if block["type"] == "tableError":
+                continue
             if block["type"] == "table":
                 head = block["headers"]
                 claim = native.is_claim_table(findings, section["heading"], head)
                 for row in block["rows"]:
                     yield native.Row(row["line"], row["cells"], head, claim)
-            else:
+            elif block["type"] == "text":
                 yield native.Row(block["line"], [block["text"]], [], False)
 
 
