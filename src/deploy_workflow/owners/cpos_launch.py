@@ -47,6 +47,7 @@ from deploy_workflow import (
     method_scripts,
     method_scripts_completeness,
     platform_io,
+    rv_history_pin,
 )
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.calc_checks import calc_issues
@@ -309,6 +310,7 @@ from deploy_workflow.run_expectations import (
     guess_kind,
     no_legal_documents,
 )
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -404,6 +406,7 @@ __all__ = [
     "method_sections",
     "methods_for",
     "pathway_method",
+    "pin_rv_history_for_plan",
     "trim_method",
     "without_notes",
 ]
@@ -1728,6 +1731,23 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     return max(later_hold, first_hold)
 
 
+def pin_rv_history_for_plan(
+    market_db: Path, run_dir: Path, plan: HandoffPlan, *, issuer_names: Sequence[str] = ()
+) -> tuple[RvSnapshotPin, ...]:
+    """Opt in to RV pins for the current run and its frozen history."""
+    admitted = plan.prior_runs or ((plan.prior,) if plan.prior is not None else ())
+    return rv_history_pin.pin_run_rv_snapshots(
+        market_db,
+        run_dir,
+        rv_history_pin.PinRequest(
+            current_folder=run_dir.name,
+            current_as_of=plan.run.as_of,
+            prior_runs=tuple((prior.folder, date.fromisoformat(prior.as_of)) for prior in admitted),
+            issuer_names=tuple(issuer_names) or (plan.run.issuer_name,),
+        ),
+    )
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
@@ -2177,6 +2197,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         publish_forecast=forecast,
         prior=prior,
         prior_runs=history.runs,
+        rv_snapshot_pins=history.rv_snapshot_pins,
         overflow_count=history.overflow_count,
         changes_note=note,
         selection=selection,
@@ -2351,6 +2372,7 @@ def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 def checker(layout: MarkdownLayout) -> Check:
     """Anchors and report selectors for one module's answer, so a defect is repaired inside the
     module's loop rather than found at delivery after every module was paid for."""
+    from deploy_workflow.owners.cpos_launch_tables import parser_parity_issues
 
     def check(task: HandoffTask, raw: bytes) -> tuple[str, ...]:
         text = raw.decode("utf-8")
@@ -2363,10 +2385,12 @@ def checker(layout: MarkdownLayout) -> Check:
         evidence = {_sha(v) for k, v in task.sources.items() if k != CONTEXT_SOURCE_ID}
         if not any(digest in text for digest in evidence):
             issues.append("List each issuer source relied on with its exact name and sha256.")
-        issues += prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()})
-        issues += figure_issues(text)
-        issues += calc_issues(text)
-        issues += _front_matter_score_issues(text)
+        issues += [
+            *prose_issues(text, {m: v.decode("utf-8") for m, v in task.accepted.items()}),
+            *figure_issues(text),
+            *calc_issues(text),
+            *_front_matter_score_issues(text),
+        ]
         if task.module_id == "CP-L10":
             issues += _key_figure_issues(task, text)
         if task.module_id == "CP-8":
@@ -2378,6 +2402,7 @@ def checker(layout: MarkdownLayout) -> Check:
             )
         routes = tuple(r for r in layout.routes if r.module_id == task.module_id)
         faults = table_faults(text)  # every malformed table, so one review names them all
+        refused = False
         try:
             if routes:
                 own = layout.model_copy(
@@ -2401,17 +2426,25 @@ def checker(layout: MarkdownLayout) -> Check:
             # its table error, listed below: the same text, or with the scan's hint after it
             listed = any(f in (str(error), str(error) + BLANK_SPLITS) for f in faults)
             if not listed:
+                refused = True
                 issues.append(f"The report adapter refused this handoff: {error}")
-        issues += faults
-        for route in routes:
-            if route.kind == "chart":
-                issues += chart_issues(text, route, money=money_unit(text))
-        issues += _owned_issues(task.module_id, routes, text, task.handoffs.get("CP-1"), task.run)
-        issues += posture_issues(task.module_id, text)
-        issues += screen_issues(task.module_id, text, task.run.pathway)
-        issues += scorecard_issues(task.module_id, text)
-        issues += _method_issues(task, text)
-        issues += _pinned_scenario_issues(task, text)
+        issues += [
+            *faults,
+            *[
+                issue
+                for route in routes
+                if route.kind == "chart"
+                for issue in chart_issues(text, route, money=money_unit(text))
+            ],
+            *_owned_issues(task.module_id, routes, text, task.handoffs.get("CP-1"), task.run),
+            *posture_issues(task.module_id, text),
+            *screen_issues(task.module_id, text, task.run.pathway),
+            *scorecard_issues(task.module_id, text),
+            *_method_issues(task, text),
+            *_pinned_scenario_issues(task, text),
+        ]
+        if not (_blocked_at_gate(text) or refused):
+            issues += parser_parity_issues(text, faults, issues)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
         forecast = _forecast_issues(

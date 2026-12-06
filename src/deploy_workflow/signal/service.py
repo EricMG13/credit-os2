@@ -116,6 +116,7 @@ class Loop:
         self.ai_error: str | None = None
         self.digest_error: str | None = None
         self.market_error: str | None = None
+        self.on_pass: Callable[[], object] | None = None
 
     def run_once(self, now: datetime) -> None:
         """One pass: each job on its own connection; a failing job is logged and recorded."""
@@ -139,17 +140,26 @@ class Loop:
 
     def _job(self, name: str, job: Callable[[sqlite3.Connection], object]) -> str | None:
         """Run `job`; None when it finished, else the text /api/status shows for its failure."""
-        try:
+
+        def run() -> None:
             db = store.open_db(self.root)
             try:
                 job(db)
             finally:
                 db.close()
+
+        return self._guarded(name, run)
+
+    def _guarded(self, name: str, work: Callable[[], object]) -> str | None:
+        """Run `work` under the loop's one documented fail-open (see `_job`)."""
+        try:
+            work()
         except Exception as error:
             # The one documented fail-open of the loop: whatever a job raises (a bug, a locked
             # store) must not end the service or stop the other job, so the traceback goes to the
-            # log, the failure is shown by /api/status (its type only, never the cause), and the
-            # next tick tries again. KeyboardInterrupt and SystemExit are not caught.
+            # log and the next tick tries again. The returned message reaches /api/status only for
+            # the jobs (`_job`); the projection pass's result is discarded, so its failure is only
+            # logged. KeyboardInterrupt and SystemExit are not caught.
             log.exception("%s pass failed", name)
             return f"the last {name} pass failed ({type(error).__name__}); see the log"
         return None
@@ -157,6 +167,8 @@ class Loop:
     def run_until(self, stop: threading.Event, tick: float) -> None:
         while True:
             self.run_once(datetime.now(UTC))
+            if self.on_pass is not None:
+                self._guarded("projection", self.on_pass)
             if stop.wait(tick):
                 return
 

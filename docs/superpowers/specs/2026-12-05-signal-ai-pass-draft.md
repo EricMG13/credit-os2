@@ -7,6 +7,8 @@ configs: copilot-luna-xhigh
 cap_usd: 25
 purposes: stories, digest, briefing
 
+This draft becomes operative only through a dated, owner-approved ruling in `docs/rulings/`.
+
 Amends `docs/rulings/2026-11-25-signal-ai-pass.md` (and its 2026-11-25 and 2026-11-27 amendments).
 
 Scope: adds Signal `Briefings` (`purpose = "briefing"` — `Pulse` Discovery and `Focused Research`)
@@ -57,7 +59,7 @@ month** cap per Signal store. Removing only this newer amendment leaves the lega
 withdrawing all Signal AI rulings disables all three purposes.
 
 Briefing quotas (checked atomically in `ai_usage` via one-time conditional `BriefingClaim` binding
-in `ai_ledger.reserve()` enforcing `owner == triggered_by` and `ai_usage_id IS NULL`, routed through
+in `ai_ledger.reserve()` enforcing the usage-ledger `owner == triggered_by` and `ai_usage_id IS NULL`, routed through
 `ai_call.call()`):
 - `ai_briefings_per_name`: default 5 paid calls per UTC day per account (owner-configurable 0..1,000);
 - `ai_briefings_per_day`: default 50 paid calls per UTC day service-wide (owner-configurable 0..1,000);

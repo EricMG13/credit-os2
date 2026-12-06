@@ -22,14 +22,18 @@ from deploy_workflow import credit_snapshot as snap
 from deploy_workflow import credit_snapshot_workbook as writer
 
 
-def saved(tmp_path, case_name, edit):
+def gathered_run(tmp_path, case_name, edit):
     case = cs.CASES[case_name]
     files = dict(case.handoffs)
     text = files["CP-1"].read_text(encoding="utf-8")
     files["CP-1"] = tmp_path / "CP-1.md"
     files["CP-1"].write_text(edit(text), encoding="utf-8")
     built = cs.build_case(tmp_path / "case", replace(case, handoffs=files))
-    gathered = snap.gather(snap.load_run(built.folder, built.stores.both()))
+    return snap.gather(snap.load_run(built.folder, built.stores.both()))
+
+
+def saved(tmp_path, case_name, edit):
+    gathered = gathered_run(tmp_path, case_name, edit)
     book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
     values = iter(book["Sources"].values)
     headings = next(values)
@@ -47,27 +51,41 @@ def source(rows, sheet, block, row, column):
 
 def drawn(book, rows, *where):
     """What the cell at (sheet, block, row, column) shows, following a mirror formula."""
-    value = book[where[0]][source(rows, *where)["Cell"]].value
+    entry = source(rows, *where)
+    value = book[where[0]][entry["Cell"]].value
+    if where[0] == "Model" and where[1] == "As reported" and where[3] == "Unit":
+        return entry["Handoff text"]
     while isinstance(value, str) and value.startswith("="):
         there, _, address = value[1:].partition("!")
         value = book[there.strip("'")][address.replace("$", "")].value
     return value
 
 
+def model_unit_for(rows, block, row):
+    """The written unit provenance recorded for `(Model, block, row)` on Sources, or None."""
+    found = [
+        r["Handoff text"]
+        for r in rows
+        if (r["Sheet"], r["Block"], r["Row"], r["Column"]) == ("Model", block, row, "Unit")
+    ]
+    assert len(found) <= 1
+    return found[0] if found else None
+
+
 def measure_caption(book, rows, row):
-    """The row name drawn on the same sheet row as the measure's FY2025 figure."""
-    figure = source(rows, "Snapshot", "EBITDA measures", row, "FY2025")["Cell"]
-    label = source(rows, "Snapshot", "EBITDA measures", row, "Row label")["Cell"]
-    assert book["Snapshot"][label].row == book["Snapshot"][figure].row
-    return book["Snapshot"][label].value
+    """The row name drawn on the Model sheet row for `row`."""
+    label = source(rows, "Model", "Income statement", row, "Row label")["Cell"]
+    return book["Model"][label].value
 
 
 @pytest.mark.parametrize("unit", ["USD thousands", "USD billions", "GBP millions"])
 def test_each_ebitda_measure_shows_the_unit_its_statement_row_writes(tmp_path, unit):
     book, rows = saved(tmp_path, "full", lambda t: t.replace("GBP millions", unit))
-    for row, figure in (("EBITDA (Reported)", 312.4), ("EBITDA (Adjusted)", 351.2)):
-        assert drawn(book, rows, "Snapshot", "EBITDA measures", row, "FY2025") == figure
-        assert measure_caption(book, rows, row) == f"{row} ({unit})"
+    corner = source(rows, "Model", "Header", "Unit", "Corner")["Cell"]
+    assert book["Model"][corner].value == unit
+    for row, figure in (("EBITDA", 312.4), ("Structuring EBITDA", 351.2)):
+        assert drawn(book, rows, "Model", "Income statement", row, "FY2025") == figure
+        assert measure_caption(book, rows, row) == row
 
 
 def test_a_measure_whose_row_writes_no_unit_shows_none_and_is_not_labelled_millions(tmp_path):
@@ -77,9 +95,18 @@ def test_a_measure_whose_row_writes_no_unit_shows_none_and_is_not_labelled_milli
         lines[15] = lines[15].replace("| GBP millions |", "|  |")
         return "\n".join(lines)
 
-    book, rows = saved(tmp_path, "full", blanked)
-    assert measure_caption(book, rows, "EBITDA (Adjusted)") == "EBITDA (Adjusted)"
-    assert measure_caption(book, rows, "EBITDA (Reported)") == "EBITDA (Reported) (GBP millions)"
+    gathered = gathered_run(tmp_path, "full", blanked)
+    blocks = writer._blocks(gathered)
+    legacy = {key: block for key, block in blocks.items() if key[0] == "Model"}
+    model = writer._model_sheet(gathered, legacy, writer._model_periods(blocks))
+    assert model.units[("Income statement", "EBITDA")].text == "GBP millions"
+    assert ("Income statement", "Structuring EBITDA") not in model.units
+    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
+    values = iter(book["Sources"].values)
+    heads = next(values)
+    rows = [dict(zip(heads, row, strict=True)) for row in values]
+    assert measure_caption(book, rows, "Structuring EBITDA") == "Structuring EBITDA"
+    assert model_unit_for(rows, "Income statement", "Structuring EBITDA") is None
 
 
 def test_two_lines_of_one_measure_in_different_units_each_show_their_own(tmp_path):
@@ -89,10 +116,16 @@ def test_two_lines_of_one_measure_in_different_units_each_show_their_own(tmp_pat
         lines.insert(15, lines[14].replace("| GBP millions |", "| GBP thousands |"))
         return "\n".join(lines)
 
-    book, rows = saved(tmp_path, "full", repeated)
-    assert measure_caption(book, rows, "EBITDA (Reported)") == "EBITDA (Reported) (GBP millions)"
-    second = "EBITDA (Reported) (2)"
-    assert measure_caption(book, rows, second) == f"{second} (GBP thousands)"
+    gathered = gathered_run(tmp_path, "full", repeated)
+    blocks = writer._blocks(gathered)
+    legacy = {key: block for key, block in blocks.items() if key[0] == "Model"}
+    model = writer._model_sheet(gathered, legacy, writer._model_periods(blocks))
+    assert model.units[("Income statement", "EBITDA")].text == "GBP millions"
+    book = load_workbook(BytesIO(writer.workbook_bytes(gathered)))
+    values = iter(book["Sources"].values)
+    heads = next(values)
+    rows = [dict(zip(heads, row, strict=True)) for row in values]
+    assert model_unit_for(rows, "As reported", "EBITDA (Reported) (2)") == "GBP thousands"
 
 
 def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
@@ -110,7 +143,7 @@ def test_a_repeated_statement_line_item_keeps_its_own_unit_on_model(tmp_path):
             ("Accounts payable (323)", "FY2024"),
             ("Accounts payable (305)", "FY2023"),
         ):
-            where = ("Model", "Source financials", row)
+            where = ("Model", "As reported", row)
             assert str(drawn(book, rows, *where, period)) == row.split("(")[1].rstrip(")")
             assert drawn(book, rows, *where, "Unit") == unit
             assert source(rows, *where, "Unit")["Line"] == 190
@@ -120,7 +153,7 @@ MILLIONS, THOUSANDS, BILLIONS = "USD millions", "USD thousands", "USD billions"
 
 
 def payables(tmp_path, edit):
-    """The figures and unit Model > Source financials draws on each `Accounts payable` row that
+    """The figures and unit Model > As reported draws on each `Accounts payable` row that
     holds a figure, as (row, column): (drawn text, handoff line)."""
 
     def edited(text):
@@ -134,17 +167,22 @@ def payables(tmp_path, edit):
     listed = [
         r
         for r in rows
-        if (r["Sheet"], r["Block"]) == ("Model", "Source financials")
+        if (r["Sheet"], r["Block"]) == ("Model", "As reported")
         and r["Row"].startswith("Accounts payable")
     ]
-    holding = {r["Row"] for r in listed if r["Column"].startswith("FY")}
+    holding = {
+        r["Row"] for r in listed if r["Column"] in ("FY2023", "FY2024") and r["Line"] is not None
+    }
     return {
         (r["Row"], r["Column"]): (
-            str(drawn(book, rows, "Model", "Source financials", r["Row"], r["Column"])),
+            str(drawn(book, rows, "Model", "As reported", r["Row"], r["Column"])),
             r["Line"],
         )
         for r in listed
-        if r["Row"] in holding and (r["Column"] == "Unit" or r["Column"].startswith("FY"))
+        if r["Row"] in holding
+        and (
+            r["Column"] == "Unit" or (r["Column"] in ("FY2023", "FY2024") and r["Line"] is not None)
+        )
     }
 
 
@@ -198,8 +236,10 @@ DEBT_NOTE = (
     "All money columns below are in the instrument's own currency unless the Reporting Currency "
     "Amount column says otherwise."
 )
-DEBT_COLUMNS = ("Principal", "Drawn")
-DEBT_VIEWS = (("Snapshot", "Capital structure"), ("Model", "Debt instruments"))
+DEBT_VIEWS = (
+    ("Snapshot", "Capital structure", ("Principal",)),
+    ("Model", "As reported", ("Principal", "Drawn")),
+)
 
 
 def debt_headings(tmp_path, note, currency=None):
@@ -220,15 +260,15 @@ def debt_headings(tmp_path, note, currency=None):
 
     book, rows = saved(tmp_path, "full", edit)
     found = {}
-    for sheet, block in DEBT_VIEWS:
-        for column in DEBT_COLUMNS:
+    for sheet, block, columns in DEBT_VIEWS:
+        for column in columns:
             figure = book[sheet][source(rows, sheet, block, "Term Loan B", column)["Cell"]]
             assert float(drawn(book, rows, sheet, block, "Term Loan B", column)) == 600.0
             (heading,) = [
                 r
                 for r in rows
                 if (r["Sheet"], r["Block"], r["Column"]) == (sheet, block, column)
-                and r["Row"].startswith("(header")
+                and (r["Row"].startswith("(header") or r["Row"] == "(Debt instruments header)")
             ]
             cell = book[sheet][heading["Cell"]]
             assert cell.column == figure.column and cell.row < figure.row
@@ -248,7 +288,9 @@ def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes
     tmp_path, note, unit
 ):
     assert debt_headings(tmp_path, note, unit[:3]) == {
-        (sheet, column): f"{column} ({unit})" for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
+        ("Snapshot", "Principal"): f"Outstanding ({unit})",
+        ("Model", "Principal"): f"Principal ({unit})",
+        ("Model", "Drawn"): f"Drawn ({unit})",
     }
 
 
@@ -263,7 +305,9 @@ def test_debt_principal_and_drawn_are_headed_with_the_unit_the_debt_table_writes
 )
 def test_debt_principal_and_drawn_get_no_unit_where_the_table_writes_no_scale(tmp_path, note):
     assert debt_headings(tmp_path, note) == {
-        (sheet, column): column for sheet, _ in DEBT_VIEWS for column in DEBT_COLUMNS
+        ("Snapshot", "Principal"): "Outstanding",
+        ("Model", "Principal"): "Principal",
+        ("Model", "Drawn"): "Drawn",
     }
 
 
@@ -271,17 +315,17 @@ NO_NET_DEBT_UNIT = "Net debt reporting unit unavailable"
 
 
 def equity_unit(tmp_path, edit):
-    """The workbook's Equity input unit cell, with what a cell its formula reads draws, and its
-    address."""
+    """The workbook's Equity input unit cell on Inputs, with what a cell its formula reads draws,
+    and its address."""
     book, rows = saved(tmp_path, "full", edit)
 
-    def at(block, row, column):
-        cell = book["Snapshot"][source(rows, "Snapshot", block, row, column)["Cell"]]
-        shown = drawn(book, rows, "Snapshot", block, row, column)
-        return shown, f"Snapshot!${cell.column_letter}${cell.row}"
+    def at(sheet, block, row, column):
+        cell = book[sheet][source(rows, sheet, block, row, column)["Cell"]]
+        shown = drawn(book, rows, sheet, block, row, column)
+        return shown, f"{sheet}!${cell.column_letter}${cell.row}"
 
-    return book["Snapshot"][
-        source(rows, "Snapshot", "Equity value", "Equity input unit", "Value")["Cell"]
+    return book["Inputs"][
+        source(rows, "Inputs", "Equity value", "Equity input unit", "Value")["Cell"]
     ].value, at
 
 
@@ -294,9 +338,9 @@ def without_net_debt(text):
 @pytest.mark.parametrize("unit", ["GBP millions", "USD thousands"])
 def test_an_enterprise_value_from_ebitda_alone_names_the_unit_ebitda_is_written_in(tmp_path, unit):
     value, at = equity_unit(tmp_path, lambda t: without_net_debt(t).replace("GBP millions", unit))
-    written, ebitda_unit = at("Financials", "EBITDA (Reported)", "Unit")
-    _, period = at("Equity value", "EV period", "Value")
-    _, equity = at("Equity value", "Equity value", "Value")
+    written, ebitda_unit = at("Model", "Header", "Unit", "Corner")
+    _, period = at("Inputs", "Equity value", "EV period", "Value")
+    _, equity = at("Inputs", "Equity value", "Equity value", "Value")
     assert written == unit
     named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{ebitda_unit})'
     assert value == (
@@ -312,13 +356,12 @@ def test_only_a_period_without_net_debt_names_the_ebitda_unit(tmp_path):
         return "\n".join(lines)
 
     value, at = equity_unit(tmp_path, edit)
-    _, ebitda_unit = at("Financials", "EBITDA (Reported)", "Unit")
-    _, period = at("Equity value", "EV period", "Value")
-    _, equity = at("Equity value", "Equity value", "Value")
-    _, net_debt_unit = at("Capital structure totals", "Net debt", "Unit")
-    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{ebitda_unit})'
+    _, corner_unit = at("Model", "Header", "Unit", "Corner")
+    _, period = at("Inputs", "Equity value", "EV period", "Value")
+    _, equity = at("Inputs", "Equity value", "Equity value", "Value")
+    named = f'IF(ISNUMBER({equity}),"{NO_NET_DEBT_UNIT}","EBITDA (Reported) unit: "&{corner_unit})'
     assert value == (
-        f'=IF({period}="FY2025",{net_debt_unit},'
+        f'=IF({period}="FY2025",{corner_unit},'
         f'IF({period}="FY2024",{named},"Select a net debt period"))'
     )
 

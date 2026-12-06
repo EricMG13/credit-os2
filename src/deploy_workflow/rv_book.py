@@ -53,7 +53,7 @@ PEER_REQUIRED_HEADERS = ("Group", "Company", "Bloomberg", "Ranking", "Rating", "
 UNIVERSE_REQUIRED_HEADERS = ("Company", "Borrower Name", "Ranking", "Rating", "Maturity")
 PRICING_HEADERS = ("Bid", "Ask", "Mid YTM", "Mid 3Y DM", "YTW", "OAS", "Z-Spread")
 INDEX_METRIC_HEADERS = ("Avg Price", "YTM", "3Y DM", "OAS", "Z-Spread")
-INDEX_EXTRA_COLUMNS = ("Currency", "OAS", "Z-Spread")
+INDEX_EXTRA_COLUMNS = ("Currency", "OAS", "Z-Spread", "Quote Date")
 
 ISSUER_HEADERS: tuple[str, ...] = (
     "Company",
@@ -129,10 +129,10 @@ _ALIASES: Mapping[str, str] = {
     "Size ($Mn)": "Size",
     **{f"Δ {span}": f"Δ{span}" for span in _SPANS},
 }
-_TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS)
+_TABLE_NAMES = (*ISSUER_HEADERS, *BICS_HEADERS, *INDEX_EXTRA_COLUMNS, "Composite Rating", "Mid")
 _DESK_COLUMNS = ("Group", "Industry", "Sector", "Desk Group", "Asset Class")
 _OTHER_COLUMNS = ("Coupon", "Next Call Date", "YTW")
-_ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *INDEX_EXTRA_COLUMNS, *_OTHER_COLUMNS)
+_ROW_COLUMNS = (*_TABLE_NAMES, *_DESK_COLUMNS, *_OTHER_COLUMNS)
 _CANONICAL: Mapping[str, str] = {
     **{
         workbook.folded(name): name
@@ -146,6 +146,7 @@ _NUMERIC = frozenset(
         "Size",
         "Margin",
         "Coupon",
+        "Mid",
         *PRICING_HEADERS,
         "# Issuers",
         "Market Value ($Bn)",
@@ -418,7 +419,7 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
         return _number(cell)
-    if name in {"Maturity", "Next Call Date"}:
+    if name in {"Maturity", "Next Call Date", "Quote Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None
         return RvValue(None, token=cell.text) if day is None else RvValue(day)

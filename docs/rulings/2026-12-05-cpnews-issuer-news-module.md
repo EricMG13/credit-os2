@@ -224,7 +224,7 @@ pause, and changes no pathway or custom spend cap rule.
    `CP-NEWS`) show a designed gap state on `News`.
 2. Zero module codes (`CP-NEWS`), register/row IDs, closing Bloomberg codes (`D216`), raw URLs, or
    email headers appear on `News`, `Overview`, `Calendar`, or Purpose Reports.
-3. **Trace-drawer & Evidence vendor-hyperlink exception (7th `AGENTS.md` delivery exception, following Coverage PR 0A `#433` on `main`, amending `2026-11-11-reader-and-issuer-report.md` for `CP-NEWS` provenance only):** Inside the Trace drawer and `Evidence`, Delivery resolves
+3. **Trace-drawer & Evidence vendor-hyperlink exception (8th `AGENTS.md` delivery exception, following Coverage PR 0A `#433` on `main`, amending `2026-11-11-reader-and-issuer-report.md` for `CP-NEWS` provenance only):** Inside the Trace drawer and `Evidence`, Delivery resolves
    opaque `news_pack:<id>` citations against `<run>/inputs/news_pack_sealed.json` to render the
    verified `display_only_url` (`https://`-only, approved portal host, tracking params stripped,
    `fetch_eligible=0`, badged `Vendor login`) as a clickable external link so colleagues open

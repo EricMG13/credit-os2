@@ -218,6 +218,7 @@ from deploy_workflow.credit_os.handoff_fields import (
     MONEY_UNIT,
     PAIR_KINDS,
     PLAIN_AMOUNT,
+    READER_STATED_GAP,
     READER_TABLES,
     ROW_CHARTS,
     STATED_GAP,
@@ -343,6 +344,7 @@ __all__ = [
     "QUARTER_DAYS",
     "QUARTER_HEADER",
     "QUARTER_LENGTH_SLACK",
+    "READER_STATED_GAP",
     "READER_TABLES",
     "REASON_PHRASES",
     "REGISTER_DATE",
@@ -901,6 +903,11 @@ def handoff_parts(
     fields = reader_fields(sections)
     fields.update(report_fields(sections, fields["summary"]))
     fields.update(confidence_fields(raw))
+    table_warnings = [
+        b["message"] for s in sections for b in s["blocks"] if b["type"] == "tableError"
+    ]
+    if table_warnings:
+        fields["tableWarnings"] = table_warnings
     return sections, problem, fields
 
 
@@ -917,7 +924,7 @@ class Handoffs:
         `digest` is the sha256 of `raw`, so inside a publication the parts are that hash's."""
         if digest not in self.parsed:
             sections, problem, fields = derived(
-                ("handoff", self.strict, digest), lambda: handoff_parts(raw, self.strict)
+                ("handoff", 2, self.strict, digest), lambda: handoff_parts(raw, self.strict)
             )
             self.parsed[digest] = sections, problem
             self.fields[digest] = fields
@@ -991,6 +998,8 @@ def collect_runs(
                 record.update(handoffs.fields[digest])
                 if record["issue"]:
                     issues.append(f"{output_id}: {record['issue']}")
+                if warnings := record.get("tableWarnings"):
+                    issues.extend(f"{output_id}: {warning}" for warning in warnings)
                 if problem:
                     record["parseError"] = problem
                     issues.append(f"{output_id}: shown unstructured ({problem})")

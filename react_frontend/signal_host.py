@@ -40,7 +40,7 @@ import re
 import sqlite3
 import threading
 import urllib.parse
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -53,6 +53,8 @@ from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.signal import ai_run, fetch, service, store
 from deploy_workflow.signal.routing import Incoming
+
+from .coverage_engine.signal_projection import SignalProjectionPublisher
 
 __all__ = [
     "AI_SWITCH",
@@ -105,10 +107,35 @@ class SignalHost:
 
     `environ` is the launching environment. Whether the loop's AI gate may read it is decided
     here, once (``ai_environ``): a process started without the switch stays off until it is
-    started again. Building a host opens nothing and starts nothing."""
+    started again. Building a host starts no jobs."""
 
-    def __init__(self, root: Path, *, environ: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        environ: Mapping[str, str],
+        library: Callable[[], Sequence[Any]] | None = None,
+    ) -> None:
         self.loop = service.Loop(root, ai=ai_run.Setup(environ=ai_environ(environ)))
+        self.loop.on_pass = lambda: self.publish_projection()
+        self.publisher = SignalProjectionPublisher(root)
+        self._library = library
+
+    def publish_projection(self, library: Sequence[Any] | None = None) -> int | None:
+        try:
+            if library is None and self._library is not None:
+                library = self._library()
+            return self.publisher.publish_from_store(library if library is not None else ())
+        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, store.StoreError) as error:
+            log.warning("Signal projection refresh failed (%s)", type(error).__name__)
+            return None
+        except Exception:
+            # Documented fail-open: the projection is derived from a store change that is already
+            # committed (the answer path) or from a loop pass that must go on, so a bug here is
+            # logged with its traceback, the caller keeps the committed result and the cached
+            # projection stays as published. KeyboardInterrupt and SystemExit are not caught.
+            log.exception("Signal projection refresh failed unexpectedly")
+            return None
 
     def answer(self, handler: http_base.Handler, url: urllib.parse.SplitResult) -> Reply:
         """The reply to one request under ``/signal/api/``; a refusal is raised as ``Reply``."""
@@ -131,7 +158,10 @@ class SignalHost:
                 (lambda: handler.sized_body(IMPORT_MAX_BODY)) if is_import else _unused_raw_body
             ),
         )
-        return service.answer(self.loop.root, self.loop, request)
+        reply = service.answer(self.loop.root, self.loop, request)
+        if handler.command in {"POST", "DELETE"} and 200 <= reply.status < 300:
+            self.publish_projection()
+        return reply
 
     def recover(self) -> None:
         """What a start does before the first pass: open the store once and settle what a stop or

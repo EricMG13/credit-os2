@@ -511,7 +511,8 @@
    "kind": "copied",
    "value": "4.64",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -531,7 +532,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -551,7 +553,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 59
+   "line": 59,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -571,7 +574,8 @@
    "kind": "copied",
    "value": "4.08",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -591,7 +595,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -611,7 +616,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 60
+   "line": 60,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -631,7 +637,8 @@
    "kind": "copied",
    "value": "5.10",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -651,7 +658,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -671,7 +679,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 61
+   "line": 61,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -691,7 +700,8 @@
    "kind": "copied",
    "value": "4.13",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -711,7 +721,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -731,7 +742,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 62
+   "line": 62,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -751,7 +763,8 @@
    "kind": "copied",
    "value": "3.63",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -771,7 +784,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -791,7 +805,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 63
+   "line": 63,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -811,7 +826,8 @@
    "kind": "copied",
    "value": "5.74",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -831,7 +847,8 @@
    "kind": "copied",
    "value": "GBP m",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -851,7 +868,8 @@
    "kind": "copied",
    "value": "GBP",
    "module": "CP-1",
-   "line": 64
+   "line": 64,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -871,7 +889,8 @@
    "kind": "copied",
    "value": "4.63",
    "module": "CP-1",
-   "line": 65
+   "line": 65,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -891,7 +910,8 @@
    "kind": "copied",
    "value": "4.13",
    "module": "CP-1",
-   "line": 66
+   "line": 66,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -911,7 +931,8 @@
    "kind": "copied",
    "value": "Not calculable: no FY2024 cash interest",
    "module": "CP-1",
-   "line": 67
+   "line": 67,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -931,7 +952,8 @@
    "kind": "copied",
    "value": "4.18",
    "module": "CP-1",
-   "line": 68
+   "line": 68,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -951,7 +973,8 @@
    "kind": "copied",
    "value": "3.73x",
    "module": "CP-1",
-   "line": 69
+   "line": 69,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -971,7 +994,8 @@
    "kind": "copied",
    "value": "Not calculable: no FY2024 cash interest",
    "module": "CP-1",
-   "line": 70
+   "line": 70,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1109,7 +1133,8 @@
    "row": "Gross debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1117,7 +1142,9 @@
    "row": "Gross debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1125,7 +1152,8 @@
    "row": "Cash",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1133,7 +1161,9 @@
    "row": "Cash",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1141,7 +1171,8 @@
    "row": "Net debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1149,7 +1180,9 @@
    "row": "Net debt",
    "column": "Unit",
    "kind": "gap",
-   "value": "unit not in handoff"
+   "value": "–",
+   "gather_text": "unit not in handoff",
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1179,7 +1212,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 11
+   "line": 11,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1209,7 +1243,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 13
+   "line": 13,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1219,7 +1254,8 @@
    "kind": "copied",
    "value": "312.4",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1229,7 +1265,8 @@
    "kind": "copied",
    "value": "298.12345678901234567",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1239,7 +1276,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 15
+   "line": 15,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1269,7 +1307,8 @@
    "kind": "copied",
    "value": "351.2",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1279,7 +1318,8 @@
    "kind": "copied",
    "value": "330.0",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1289,7 +1329,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 16
+   "line": 16,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1339,7 +1380,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 22
+   "line": 22,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1369,7 +1411,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 23
+   "line": 23,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1379,7 +1422,8 @@
    "kind": "copied",
    "value": "-85.2",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1389,7 +1433,8 @@
    "kind": "copied",
    "value": "-70.4",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1399,7 +1444,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 25
+   "line": 25,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1409,7 +1455,8 @@
    "kind": "copied",
    "value": "-102.5",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1419,7 +1466,8 @@
    "kind": "copied",
    "value": "(40.0)",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1429,7 +1477,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 26
+   "line": 26,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1439,7 +1488,8 @@
    "kind": "copied",
    "value": "0.0",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1449,7 +1499,8 @@
    "kind": "copied",
    "value": "0.0",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1459,7 +1510,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 27
+   "line": 27,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1489,7 +1541,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 28
+   "line": 28,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1499,7 +1552,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1509,7 +1563,8 @@
    "kind": "copied",
    "value": "62.0",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1519,7 +1574,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 29
+   "line": 29,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1529,7 +1585,8 @@
    "kind": "copied",
    "value": "174.3",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1539,7 +1596,8 @@
    "kind": "copied",
    "value": "150.0",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1549,7 +1607,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 30
+   "line": 30,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1579,7 +1638,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 31
+   "line": 31,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1609,7 +1669,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 37
+   "line": 37,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1619,7 +1680,8 @@
    "kind": "copied",
    "value": "2,980.0",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1629,7 +1691,8 @@
    "kind": "copied",
    "value": "2,850.0",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1639,7 +1702,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 38
+   "line": 38,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1649,7 +1713,8 @@
    "kind": "copied",
    "value": "1,980.0",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1659,7 +1724,8 @@
    "kind": "copied",
    "value": "1,890.0",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1669,7 +1735,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 39
+   "line": 39,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1679,7 +1746,8 @@
    "kind": "copied",
    "value": "1,000.0",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1689,7 +1757,8 @@
    "kind": "copied",
    "value": "960.0",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1699,7 +1768,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 40
+   "line": 40,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1729,7 +1799,8 @@
    "kind": "copied",
    "value": "GBP millions",
    "module": "CP-1",
-   "line": 41
+   "line": 41,
+   "model_only": true
   },
   {
    "sheet": "Snapshot",
@@ -1737,7 +1808,8 @@
    "row": "Senior debt",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1745,7 +1817,8 @@
    "row": "Unsecured debt",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1753,7 +1826,8 @@
    "row": "Senior leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1761,7 +1835,8 @@
    "row": "Unsecured leverage",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1769,7 +1844,8 @@
    "row": "Pro forma interest",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1777,7 +1853,8 @@
    "row": "Pro forma interest cover",
    "column": "Value",
    "kind": "gap",
-   "value": "not in handoff"
+   "value": "–",
+   "gather_text": "not in handoff"
   },
   {
    "sheet": "Snapshot",
@@ -1853,7 +1930,8 @@
    "row": "Restructuring costs",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -1891,7 +1969,8 @@
    "row": "Run-rate synergies",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -1929,7 +2008,8 @@
    "row": "Pro forma acquisition EBITDA",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -1967,7 +2047,8 @@
    "row": "Other adjustments",
    "column": "Classification",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2031,7 +2112,8 @@
    "row": "Less unrealised add-backs",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
@@ -2046,15 +2128,16 @@
   {
    "sheet": "Snapshot",
    "block": "EBITDA bridge",
-   "row": "House EBITDA",
+   "row": "Adj. EBITDA",
    "column": "Value",
    "kind": "gap",
-   "value": "needs add-back ids in the bridge"
+   "value": "–",
+   "gather_text": "needs add-back ids in the bridge"
   },
   {
    "sheet": "Snapshot",
    "block": "EBITDA bridge",
-   "row": "House EBITDA",
+   "row": "Adj. EBITDA",
    "column": "Reporting unit",
    "kind": "copied",
    "value": "GBP millions",
@@ -2152,7 +2235,7 @@
   {
    "sheet": "Snapshot",
    "block": "Header",
-   "row": "Issuer",
+   "row": "Company",
    "column": "Value",
    "kind": "copied",
    "value": "Northbridge Holdings plc",
@@ -2214,7 +2297,7 @@
    "line": 11
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Operating driver",
@@ -2224,7 +2307,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Measure",
@@ -2234,7 +2317,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Period",
@@ -2244,7 +2327,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Status",
@@ -2254,7 +2337,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Order backlog",
    "column": "Credit relevance",
@@ -2264,7 +2347,7 @@
    "line": 24
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Operating driver",
@@ -2274,7 +2357,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Measure",
@@ -2284,7 +2367,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Period",
@@ -2294,7 +2377,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Status",
@@ -2304,7 +2387,7 @@
    "line": 25
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Operating model",
    "row": "Aftermarket share of sales",
    "column": "Credit relevance",
@@ -2312,86 +2395,6 @@
    "value": "Aftermarket sales are steadier than new equipment.",
    "module": "CP-1A",
    "line": 25
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Owner / class",
-   "kind": "copied",
-   "value": "Northbridge Capital LP (sponsor)",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Control",
-   "kind": "copied",
-   "value": "Majority",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Economic interest",
-   "kind": "copied",
-   "value": "62.4%",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Northbridge Capital LP (sponsor)",
-   "column": "Credit relevance",
-   "kind": "copied",
-   "value": "The sponsor can direct financial policy.",
-   "module": "CP-1A",
-   "line": 17
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Owner / class",
-   "kind": "copied",
-   "value": "Public shareholders",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Control",
-   "kind": "copied",
-   "value": "None",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Economic interest",
-   "kind": "copied",
-   "value": "37.6%",
-   "module": "CP-1A",
-   "line": 18
-  },
-  {
-   "sheet": "Snapshot",
-   "block": "Shareholders",
-   "row": "Public shareholders",
-   "column": "Credit relevance",
-   "kind": "copied",
-   "value": "The free float limits the sponsor's room to add debt.",
-   "module": "CP-1A",
-   "line": 18
   },
   {
    "sheet": "Snapshot",
@@ -2589,7 +2592,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "no peers named"
+   "value": "Not available for this run.",
+   "gather_text": "no peers named"
   },
   {
    "sheet": "Snapshot",
@@ -2600,7 +2604,7 @@
    "value": ""
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Equity value",
    "row": "Equity value",
    "column": "Value",
@@ -2608,7 +2612,7 @@
    "value": ""
   },
   {
-   "sheet": "Snapshot",
+   "sheet": "Inputs",
    "block": "Equity value",
    "row": "EV multiple",
    "column": "Value",
@@ -2621,7 +2625,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "The credit scorecard is not in this run."
+   "value": "Not available for this run.",
+   "gather_text": "The credit scorecard is not in this run."
   },
   {
    "sheet": "Snapshot",
@@ -2629,7 +2634,8 @@
    "row": "Gap",
    "column": "Text",
    "kind": "gap",
-   "value": "Strengths and weaknesses are not in this run."
+   "value": "Not available for this run.",
+   "gather_text": "Strengths and weaknesses are not in this run."
   },
   {
    "sheet": "Inputs",
@@ -2665,83 +2671,342 @@
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Rating bucket",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "FIGI",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Level (bp)",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Facility rating",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "Price",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Bid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "1M move",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Ask",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: loans",
-   "row": "Index",
-   "column": "YTD move",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Term Loan B",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "FIGI",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Rating bucket",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Facility rating",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Level (bp)",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Bid",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "Price",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Ask",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "1M move",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Revolving Credit Facility",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "FIGI",
    "kind": "analyst",
    "value": ""
   },
   {
    "sheet": "Snapshot",
-   "block": "Relative value: bonds",
-   "row": "Index",
-   "column": "YTD move",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Facility rating",
    "kind": "analyst",
    "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "4.50% Senior Notes 2030",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Facility rating",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "6.25% Senior Notes 2032",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "FIGI",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Facility rating",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Bid",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Ask",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Receivables facility",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Header",
+   "row": "Issuer FIGI",
+   "column": "Value",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Shareholders",
+   "row": "Shareholders",
+   "column": "Value",
+   "kind": "copied",
+   "value": "Northbridge Capital LP (sponsor): 62.4%\nPublic shareholders: 37.6%",
+   "module": "CP-1A",
+   "line": 17,
+   "lines": [
+    17,
+    18
+   ]
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "Moody's",
+   "column": "Rating and outlook",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "S&P",
+   "column": "Rating and outlook",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Corporate ratings",
+   "row": "Fitch",
+   "column": "Rating and outlook",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Recommendation",
+   "row": "Analyst",
+   "column": "Name",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Recommendation",
+   "row": "Analyst",
+   "column": "Date",
+   "kind": "analyst",
+   "value": ""
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Key figures",
+   "row": "Value",
+   "column": "Valuation",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Structuring multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
+  },
+  {
+   "sheet": "Snapshot",
+   "block": "Capital structure",
+   "row": "Total debt",
+   "column": "Multiple",
+   "kind": "gap",
+   "value": "–",
+   "writer_only": true
   }
  ],
  "blank_cells": [],
@@ -2749,7 +3014,9 @@
   "Assessments",
   "Monitoring triggers",
   "New issue",
-  "Quotes as entered"
+  "Quotes as entered",
+  "Relative value: loans",
+  "Relative value: bonds"
  ],
  "absent_values": [
   "Revenues, net",
@@ -2787,5 +3054,56 @@
  "cross_check": {
   "sector": "Capital Goods",
   "issuer": "Northbridge Holdings plc"
- }
+ },
+ "gather_only": [
+  {
+   "block": "Capital structure",
+   "columns": [
+    "Type",
+    "Ranking",
+    "Drawn"
+   ],
+   "home": "Model"
+  },
+  {
+   "block": "Capital structure totals",
+   "columns": null,
+   "home": "Model"
+  },
+  {
+   "block": "EBITDA measures",
+   "columns": null,
+   "home": "Model"
+  },
+  {
+   "block": "Near-term events",
+   "columns": [
+    "Status"
+   ],
+   "home": "not drawn (CS-R10)"
+  },
+  {
+   "block": "Monitoring triggers",
+   "columns": [
+    "Why It Matters",
+    "Credit Impact"
+   ],
+   "home": "not drawn (CS-R10)"
+  },
+  {
+   "block": "Corporate ratings",
+   "columns": [
+    "As of"
+   ],
+   "home": "Sources context row"
+  },
+  {
+   "block": "EBITDA bridge",
+   "rows": [
+    "Adjusted EBITDA"
+   ],
+   "columns": null,
+   "home": "Model (Structuring EBITDA row)"
+  }
+ ]
 }

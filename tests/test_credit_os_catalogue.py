@@ -886,3 +886,292 @@ def test_cash_and_undrawn_keep_a_thousands_separator_like_revenue():
     metrics = handoff_metrics("x", {"path": "p.md", "sha256": "0" * 64}, text, {}, issues)
     assert metrics["cash"]["value"] == "6,261" and metrics["undrawn"]["value"] == "1,843"
     assert issues == []
+
+
+def _dated_row(
+    period: str,
+    value: str,
+    unit: str = "x",
+    basis: str = "Same basis.",
+    column: str = "Total debt / EBITDA",
+) -> dict[str, str]:
+    return {
+        "Period": period,
+        column: value,
+        "Reporting unit": unit,
+        "Basis and limitation": basis,
+    }
+
+
+def test_52_53_week_dated_fy_matches_shifted_prior_and_returns_verbatim_period(tmp_path):
+    rows = [
+        _dated_row("FY 2024 (2024-12-29)", "4.20"),
+        _dated_row("FY 2025 (2025-12-28)", "3.85"),
+    ]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") == (
+        {"value": "4.20", "period": "FY 2024 (2024-12-29)"},
+        "-0.35",
+    )
+    # Also verify end-to-end through handoff_metrics / catalogue.
+    metrics = lev_metrics(
+        tmp_path,
+        ["FY 2024 (2024-12-29) | 4.20 | x", "FY 2025 (2025-12-28) | 3.85 | x"],
+    )
+    leverage = metrics["leverage"]
+    assert leverage["period"] == "FY 2025 (2025-12-28)"
+    assert leverage["prior"] == {"value": "4.20", "period": "FY 2024 (2024-12-29)"}
+    assert leverage["change"] == "-0.35"
+
+
+def test_52_53_week_case_insensitive_signature_keeps_verbatim_period():
+    rows = [
+        _dated_row("fy 2024 (2024-12-29)", "100", unit="US$m", column="Cash"),
+        _dated_row("FY 2025 (2025-12-28)", "125", unit="US$m", column="Cash"),
+    ]
+    assert prior_metric(rows, rows[1], "Cash") == (
+        {"value": "100", "period": "fy 2024 (2024-12-29)"},
+        "25",
+    )
+
+
+def test_52_53_week_leap_day_matches_feb_28_and_within_seven_days():
+    rows_exact = [
+        _dated_row("FY 2023 (2023-02-28)", "5.1"),
+        _dated_row("FY 2024 (2024-02-29)", "4.9"),
+    ]
+    assert prior_metric(rows_exact, rows_exact[1], "Total debt / EBITDA") == (
+        {"value": "5.1", "period": "FY 2023 (2023-02-28)"},
+        "-0.2",
+    )
+    rows_shifted = [
+        _dated_row("FY 2023 (2023-02-26)", "5.1"),
+        _dated_row("FY 2024 (2024-02-29)", "4.9"),
+    ]
+    assert prior_metric(rows_shifted, rows_shifted[1], "Total debt / EBITDA") == (
+        {"value": "5.1", "period": "FY 2023 (2023-02-26)"},
+        "-0.2",
+    )
+    rows_into_leap = [
+        _dated_row("FY 2024 (2024-02-29)", "4.9"),
+        _dated_row("FY 2025 (2025-02-28)", "4.5"),
+    ]
+    assert prior_metric(rows_into_leap, rows_into_leap[1], "Total debt / EBITDA") == (
+        {"value": "4.9", "period": "FY 2024 (2024-02-29)"},
+        "-0.4",
+    )
+
+
+@pytest.mark.parametrize(
+    ("current_period", "prior_period"),
+    [
+        ("FY 2025 (2025-12-28)", "Q4 2024 (2024-12-29)"),
+        ("FY 2025 (2025-12-28)", "H2 2024 (2024-12-29)"),
+        ("FY 2025 (2025-12-28)", "Q4 FY2024 (2024-12-29)"),
+        ("FY 2025 (2025-12-28)", "2024-12-29"),
+        ("2025-12-28", "FY 2024 (2024-12-29)"),
+        ("FY 2025 (2025-12-28)", "LTM 2024-12-29"),
+        ("FY 2025 (2025-12-28)", "FY 2024E (2024-12-29)"),
+        ("Q1 2025 (2025-03-29)", "Q2 2024 (2024-03-30)"),
+        ("9M 2025 (2025-09-27)", "YTD 2024 (2024-09-28)"),
+        ("YTD 2025-09-27", "PYTD 2024-09-28"),
+        ("FY 2025 (2025-12-28)", "FY 2024"),
+    ],
+)
+def test_52_53_week_does_not_match_across_period_kinds(current_period, prior_period):
+    rows = [_dated_row(prior_period, "4.20"), _dated_row(current_period, "3.85")]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") is None
+
+
+@pytest.mark.parametrize(
+    ("current_period", "prior_period"),
+    [
+        ("2025-12-28", "2024-12-29"),
+        ("Q4 2025 (2025-12-28)", "Q4 2024 (2024-12-29)"),
+        ("H2 2025 (2025-12-28)", "H2 2024 (2024-12-29)"),
+        ("9M 2025 (2025-09-27)", "9M 2024 (2024-09-28)"),
+        ("LTM 2025-12-28", "LTM 2024-12-29"),
+        ("YTD 2025-09-27", "YTD 2024-09-28"),
+        ("PYTD 2025-09-27", "PYTD 2024-09-28"),
+        ("PF FY2025 (2025-12-28)", "PF FY2024 (2024-12-29)"),
+        ("FY 2025 (2026-01-03)", "FY 2024 (2025-01-04)"),
+    ],
+)
+def test_52_53_week_matches_same_period_kind_variants(current_period, prior_period):
+    rows = [_dated_row(prior_period, "4.20"), _dated_row(current_period, "3.85")]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") == (
+        {"value": "4.20", "period": prior_period},
+        "-0.35",
+    )
+
+
+def test_52_53_week_ambiguity_within_seven_days_returns_none():
+    rows = [
+        _dated_row("FY 2024 (2024-12-27)", "4.10"),
+        _dated_row("FY 2024 (2024-12-29)", "4.20"),
+        _dated_row("FY 2025 (2025-12-28)", "3.85"),
+    ]
+    assert prior_metric(rows, rows[2], "Total debt / EBITDA") is None
+
+
+@pytest.mark.parametrize("prior_date", ["2024-12-21", "2025-01-04"])
+def test_52_53_week_boundary_seven_days_matches(prior_date):
+    prior_period = f"FY 2024 ({prior_date})"
+    rows = [_dated_row(prior_period, "4.20"), _dated_row("FY 2025 (2025-12-28)", "3.85")]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") == (
+        {"value": "4.20", "period": prior_period},
+        "-0.35",
+    )
+
+
+@pytest.mark.parametrize("prior_date", ["2024-12-20", "2025-01-05"])
+def test_52_53_week_outside_seven_days_returns_none(prior_date):
+    rows = [
+        _dated_row(f"FY 2024 ({prior_date})", "4.20"),
+        _dated_row("FY 2025 (2025-12-28)", "3.85"),
+    ]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") is None
+
+
+def test_52_53_week_still_enforces_unit_quotability_and_definition_key():
+    diff_unit = [
+        _dated_row("FY 2024 (2024-12-29)", "4.20", unit="%"),
+        _dated_row("FY 2025 (2025-12-28)", "3.85", unit="x"),
+    ]
+    assert prior_metric(diff_unit, diff_unit[1], "Total debt / EBITDA") is None
+
+    diff_basis = [
+        _dated_row("FY 2024 (2024-12-29)", "4.20", basis="Reported EBITDA."),
+        _dated_row("FY 2025 (2025-12-28)", "3.85", basis="Pro forma adjusted EBITDA."),
+    ]
+    assert prior_metric(diff_basis, diff_basis[1], "Total debt / EBITDA") is None
+
+    unquotable = [
+        _dated_row("FY 2024 (2024-12-29)", "n.a."),
+        _dated_row("FY 2025 (2025-12-28)", "3.85"),
+    ]
+    assert prior_metric(unquotable, unquotable[1], "Total debt / EBITDA") is None
+
+    same_def_diff_locator = [
+        _dated_row("FY 2024 (2024-12-29)", "4.20", basis="Net of cash (page 12)."),
+        _dated_row("FY 2025 (2025-12-28)", "3.85", basis="Net of cash, p. 15."),
+    ]
+    assert prior_metric(same_def_diff_locator, same_def_diff_locator[1], "Total debt / EBITDA") == (
+        {"value": "4.20", "period": "FY 2024 (2024-12-29)"},
+        "-0.35",
+    )
+
+
+@pytest.mark.parametrize(
+    ("current_period", "prior_period"),
+    [
+        ("FY2025Q4 (2025-12-28)", "FY 2024 (2024-12-29)"),
+        ("2025Q1 (2025-03-29)", "2024 (2024-03-30)"),
+        ("2025Q1 (2025-03-29)", "2024Q4 (2024-03-30)"),
+        ("1H25 (2025-06-28)", "2H24 (2024-06-29)"),
+        ("1H26E (2026-06-27)", "2025E (2025-06-28)"),
+        ("LTM 4Q25 (2025-12-28)", "LTM 2024-12-29"),
+        ("PF 2025Q4 (2025-12-28)", "PF 2024 (2024-12-29)"),
+        ("FY2024-25Q4 (2025-12-28)", "FY2023-24 (2024-12-29)"),
+    ],
+)
+def test_52_53_week_glued_quarter_and_half_labels_do_not_drop_part(current_period, prior_period):
+    rows = [_dated_row(prior_period, "10"), _dated_row(current_period, "12")]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") is None
+
+
+@pytest.mark.parametrize(
+    ("current_period", "prior_period"),
+    [
+        ("4Q25 (2025-12-28)", "Q4 2024 (2024-12-29)"),
+        ("1H25 (2025-06-28)", "H1 2024 (2024-06-29)"),
+        ("FY2025Q4 (2025-12-28)", "Q4 FY2024 (2024-12-29)"),
+        ("FY Q4 25 (2025-12-28)", "Q4 FY 2024 (2024-12-29)"),
+    ],
+)
+def test_52_53_week_glued_quarter_and_half_labels_match_equivalent_part(
+    current_period, prior_period
+):
+    rows = [_dated_row(prior_period, "10"), _dated_row(current_period, "12")]
+    assert prior_metric(rows, rows[1], "Total debt / EBITDA") == (
+        {"value": "10", "period": prior_period},
+        "2",
+    )
+
+
+_SPAN_CURRENT = (
+    "Year ended 2025-12-28",
+    "Quarter ended 2025-12-28",
+    "Half ended 2025-12-28",
+    "Period ended 2025-12-28",
+    "As at 2025-12-28",
+    "At 2025-12-28",
+    "2025-12-28",
+)
+_SPAN_PRIOR = (
+    "Year ended 2024-12-29",
+    "Quarter ended 2024-12-29",
+    "Half ended 2024-12-29",
+    "Period ended 2024-12-29",
+    "As at 2024-12-29",
+    "At 2024-12-29",
+    "2024-12-29",
+)
+
+
+@pytest.mark.parametrize("current_idx", range(len(_SPAN_CURRENT)))
+@pytest.mark.parametrize("prior_idx", range(len(_SPAN_PRIOR)))
+def test_52_53_week_span_and_point_in_time_qualifiers_only_match_same_kind(current_idx, prior_idx):
+    current_period = _SPAN_CURRENT[current_idx]
+    prior_period = _SPAN_PRIOR[prior_idx]
+    rows = [_dated_row(prior_period, "10"), _dated_row(current_period, "12")]
+    result = prior_metric(rows, rows[1], "Total debt / EBITDA")
+    if current_idx == prior_idx:
+        assert result == ({"value": "10", "period": prior_period}, "2")
+    else:
+        assert result is None
+
+
+_BASIS_CURRENT = (
+    ("Adjusted 2025-12-28", "ADJUSTED"),
+    ("Adj. 2025-12-28", "ADJUSTED"),
+    ("Reported 2025-12-28", "REPORTED"),
+    ("Restated 2025-12-28", "RESTATED"),
+    ("2025-12-28", "NONE"),
+)
+_BASIS_PRIOR = (
+    ("Adjusted 2024-12-29", "ADJUSTED"),
+    ("Adj. 2024-12-29", "ADJUSTED"),
+    ("Reported 2024-12-29", "REPORTED"),
+    ("Restated 2024-12-29", "RESTATED"),
+    ("2024-12-29", "NONE"),
+)
+
+
+@pytest.mark.parametrize(("current_period", "current_basis"), _BASIS_CURRENT)
+@pytest.mark.parametrize(("prior_period", "prior_basis"), _BASIS_PRIOR)
+def test_52_53_week_basis_qualifiers_only_match_same_basis(
+    current_period, current_basis, prior_period, prior_basis
+):
+    rows = [_dated_row(prior_period, "10"), _dated_row(current_period, "12")]
+    result = prior_metric(rows, rows[1], "Total debt / EBITDA")
+    if current_basis == prior_basis:
+        assert result == ({"value": "10", "period": prior_period}, "2")
+    else:
+        assert result is None
+
+
+def test_52_53_week_basis_qualifiers_inside_fiscal_and_pro_forma_labels():
+    mismatched = [
+        _dated_row("FY 2024 restated (2024-12-29)", "10"),
+        _dated_row("FY 2025 (reported) (2025-12-28)", "12"),
+    ]
+    assert prior_metric(mismatched, mismatched[1], "Total debt / EBITDA") is None
+
+    matched = [
+        _dated_row("PF adjusted LTM 2024-12-29", "10"),
+        _dated_row("PF adj. LTM 2025-12-28", "12"),
+    ]
+    assert prior_metric(matched, matched[1], "Total debt / EBITDA") == (
+        {"value": "10", "period": "PF adjusted LTM 2024-12-29"},
+        "2",
+    )

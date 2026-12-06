@@ -1,0 +1,362 @@
+"""Build Coverage snapshots from admitted, locally published data."""
+
+import json
+import re
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
+from functools import partial
+from hashlib import sha256
+from pathlib import Path
+from threading import local
+from time import monotonic
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.cp2_scorecard import ScorecardError
+from deploy_workflow.inbox import runs
+from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
+from react_frontend import admission, coverage, library_cards, market
+from react_frontend.coverage_periods import NOT_GROUPED
+
+from . import live_market, profiles, risk_extractors, statements
+from .authz import CoverageAuthorizer, Principal
+from .live_market import Row, _has_symlink
+from .service import CoverageService
+from .service_projections import chronological
+from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
+from .snapshot_store import SnapshotKey, SnapshotRing
+
+type SignalRead = tuple[float, ProjectionReadResult]
+
+_PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class LiveDeps:
+    layout: Layout
+    market_desk: market.Desk | None = None
+    signal_root: Path | None = None
+    watchlist_store: WatchlistStore | None = None
+    preview: bool = False
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+
+def run_owner_lookup(layout: Layout) -> Callable[[str], int | None]:
+    def lookup(run_folder: str) -> int | None:
+        if not submissions._valid_run_id(run_folder) or _has_symlink(layout.state, layout.root):
+            return None
+        key = runs.name_key(run_folder)
+        files = [path for path in runs._record_files(layout) if runs.name_key(path.stem) == key]
+        if len(files) != 1 or files[0].is_symlink():
+            return None
+        with suppress(ValueError):
+            record = runs._load(files[0])
+            if isinstance(record.id, str) and runs.name_key(record.id) == key:
+                return record.account_id
+        return None
+
+    return lookup
+
+
+def _library_file(layout: Layout) -> Path | None:
+    path = layout.engine / "library" / "data.js"
+    if _has_symlink(path, layout.root) or _has_symlink(layout.state, layout.root):
+        return None
+    # Admission must not read a linked scheduler record to establish a run's status.
+    return None if any(p.is_symlink() for p in runs._record_files(layout)) else path
+
+
+def _valid_output(output: object) -> bool:
+    return isinstance(output, dict) and all(
+        isinstance(output.get(key), str) and output[key] for key in ("id", "sha256")
+    )
+
+
+def _publication(layout: Layout) -> Row:
+    if _library_file(layout) is None or (published := admission.published(layout)) is None:
+        return {"catalogue": {"real": []}, "workspace": {"runs": {}}}
+    workspace = published["workspace"]
+    outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
+    workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
+    return admission.admitted(dict(published, workspace=workspace), layout)
+
+
+def _digest(value: object) -> str:
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> SignalRead:
+    root = deps.signal_root
+    path = root if root and root.suffix == ".json" else projection_path(root or deps.layout.root)
+    return monotonic(), reader.read(path, enabled=root is not None)
+
+
+def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tuple[str, str], ...]]:
+    root = reference_portfolio.standing_root(layout)
+    if preview or _has_symlink(root, layout.root):
+        return "none", ()
+    standing = _digest(standing_portfolios.listing(layout)) if root.is_dir() else "none"
+    filename = f"{reference_portfolio.KEY}.json"
+    return standing, tuple(
+        (folder, sha256(raw).hexdigest())
+        for folder, store in live_market.run_stores(layout, _publication(layout)["workspace"])
+        if (raw := http_base.read_regular(store.root / filename)) is not None
+    )
+
+
+def build_snapshot_key(
+    deps: LiveDeps,
+    principal: Principal,
+    reader: SignalProjectionReader,
+    *,
+    signal_read: SignalRead | None = None,
+) -> SnapshotKey:
+    layout, desk = deps.layout, deps.market_desk
+    _, signal = signal_read if signal_read is not None else _signal(deps, reader)
+    path = _library_file(layout)
+    library = http_base.read_regular(path) if path is not None else None
+    snap = desk.snapshot() if desk is not None else None
+    generation = signal.projection.generation if signal.projection else 0
+    signal_revision = "disabled" if deps.signal_root is None else f"{signal.state}:{generation}"
+    store, account = deps.watchlist_store, principal.account
+    watchlist = "none"
+    preview = deps.preview or principal.mode == "preview"
+    if store is not None and account is not None and not preview:
+        watchlist = _digest(store.list_for(account))
+    standing_revision, revisions = _portfolio_revisions(layout, preview)
+    return SnapshotKey(
+        library_revision="none" if library is None else sha256(library).hexdigest(),
+        market_read_at=snap.read_at if snap else None,
+        market_catalog_version=snap.catalog_version if snap else 0,
+        market_history_revision=desk.history_revision() if desk is not None else 0,
+        standing_store_revision=standing_revision,
+        run_portfolio_revisions=revisions,
+        signal_store_revision=signal_revision,
+        utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
+        caller_watchlist_revision=watchlist,
+    )
+
+
+def _latest(pub: Row) -> dict[str, tuple[str, Row, Row]]:
+    by_folder = {row["folder"]: (key, row) for key, row in pub["workspace"]["runs"].items()}
+    newest: dict[str, tuple[str, Row, Row]] = {}
+    for entry in pub["catalogue"]["real"]:
+        if (pair := by_folder.get(entry["id"])) is None:
+            continue
+        key, run = pair
+        issuer = run.get("issuerKey") or run["folder"]
+        existing = newest.get(issuer)
+        when = entry.get("date") or run.get("asOf") or ""
+        if existing is None or when > (existing[2].get("date") or existing[1].get("asOf") or ""):
+            newest[issuer] = key, run, entry
+    return newest
+
+
+def _handoffs(workspace: Row, run: Row, key: str) -> tuple[dict[str, list[Row]], list[Row]]:
+    handoffs = workspace.get("handoffs", {})
+    sections, sources = {}, []
+    for code in run.get("modules", {}):
+        output = library_cards._designated_output(workspace, run, key, code)
+        if output is None or not _valid_output(output) or output.get("parseError"):
+            continue
+        digest, identifier = output.get("sha256"), output.get("id")
+        if (content := handoffs.get(digest)) and not library_cards._blocked(output, content):
+            sections[code] = content
+            sources.append({"module": code, "output": identifier, "sha256": digest})
+    return sections, sources
+
+
+def _financials(data: statements.StatementExtraction) -> Row:
+    """Ratios by (kind, end quarter). A pro forma label is never grouped into the reported period
+    and labels that share one period key are a conflict: both are listed in `periodGaps`."""
+    ratios: dict[str, Row] = {}
+    series: dict[str, list[Row]] = {metric: [] for metric in statements._RATIOS}
+    gaps: list[Row] = []
+    labels: dict[str, list[str]] = {}
+    for period in sorted(data.periods.values(), key=lambda item: item.period_end):
+        if period.period_kind in NOT_GROUPED or _PRO_FORMA.search(period.label):
+            kind = period.period_kind if period.period_kind in NOT_GROUPED else "Pro forma"
+            gaps.append({"period": period.label, "reason": f"{kind} periods are not grouped"})
+        else:
+            key = f"{period.period_kind}:{period.calendar_quarter}"
+            labels.setdefault(key, []).append(period.label)
+    for key, names in labels.items():
+        if len(names) > 1:
+            reason = f"Conflicting periods share one kind and end quarter: {', '.join(names)}"
+            gaps.append({"period": key, "labels": names, "reason": reason})
+            continue
+        values = ratios.setdefault(key, {})
+        for metric, points in series.items():
+            point = asdict(data.ratio(metric, names[0]))
+            values[metric] = point
+            points.append(dict(point, period=key))
+    latest = next(reversed(ratios.values()), {})
+    return {"ratio": latest, "ratios": ratios, "series": series, "periodGaps": gaps}
+
+
+def _as_date(value: str | None) -> date | None:
+    if isinstance(value, str) and len(value) == 10:
+        with suppress(ValueError):
+            dated = date.fromisoformat(value)
+            if dated.isoformat() == value:
+                return dated
+    return None
+
+
+def _risks(handoffs: dict[str, list[Row]], as_of: str | None) -> Row:
+    covenant = "CP-4A" if "CP-4A" in handoffs else "CP-4"
+    maturities = partial(risk_extractors.extract_maturities_and_liquidity, as_of=_as_date(as_of))
+    return {
+        field: asdict(extract(sections=handoffs[code]))
+        for field, code, extract in (
+            ("covenants", covenant, risk_extractors.extract_covenants),
+            ("recovery", "CP-4C", risk_extractors.extract_recovery),
+            ("downside", "CP-2A", risk_extractors.extract_downside_stress),
+            ("maturities", "CP-1", maturities),
+        )
+        if code in handoffs
+    }
+
+
+def _scorecard(sections: list[Row] | None) -> Row:
+    try:
+        score = profiles.extract_scorecard(sections=sections)
+    except ScorecardError:
+        return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
+    return {"factors": score.factors, "assessments": score.assessments}
+
+
+def _issuer_row(
+    workspace: Row, item: tuple[str, Row, Row], names: tuple[str, str], *, preview: bool
+) -> tuple[Row, Row]:
+    key, run, entry = item
+    issuer, name = names
+    handoffs, sources = _handoffs(workspace, run, key)
+    as_of = entry.get("date") or run.get("asOf")
+    data = statements.extract_statements(
+        issuer_key=issuer,
+        run_folder=run["folder"],
+        run_as_of=as_of or "",
+        sections=handoffs.get("CP-1"),
+    )
+    cp1 = _financials(data)
+    currencies = {cell.currency for cell in data.cells if cell.currency}
+    forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
+    if forecast.suppress_handoff_tables:
+        handoffs.pop("CP-2G", None)
+    lead = run.get("lead") or coverage._published_lead(workspace, run, key)
+    eligibility = profiles.classify_run_state(dict(run, lead=lead), preview=preview)
+    passages = []
+    for code, content in handoffs.items():
+        view = profiles.extract_reader_projection(module_code=code, sections=content)
+        passages += [view.bottom_line, *view.key_findings, *view.contrary_evidence]
+        passages += [*view.limitations, *view.committee_challenge]
+    row = dict(
+        key=issuer,
+        name=name,
+        runFolder=run["folder"],
+        runAsOf=as_of,
+        pathway=run.get("pathway"),
+        runState=eligibility.state,
+        runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
+        currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
+        completeness={"report": bool(handoffs), "forecast": forecast.eligible},
+        cp1=cp1,
+        ratios=cp1["ratios"],
+        **_scorecard(handoffs.get("CP-2")),
+        clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
+        postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
+        runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
+        qualitativeText="\n".join(text for text in passages if text),
+        **_risks(handoffs, as_of),
+    )
+    return row, {
+        "formula": "Published handoffs",
+        "scope": {"kind": "all"},
+        "recommendationReference": {"kind": "none"},
+        "operands": sources + [asdict(cell) for cell in data.cells],
+    }
+
+
+def build_live_universe(
+    deps: LiveDeps,
+    principal: Principal,
+    reader: SignalProjectionReader,
+    *,
+    signal_read: SignalRead | None = None,
+) -> Row:
+    started, signal = signal_read if signal_read is not None else _signal(deps, reader)
+    pub = _publication(deps.layout)
+    workspace = pub["workspace"]
+    projection = signal.projection
+    stories = dict(projection.news_by_library_key) if projection else {}
+    snap = deps.market_desk.snapshot() if deps.market_desk else None
+    budget = max(0.01, 0.22 - (monotonic() - started))
+    pins = (
+        live_market.pinned_identities(signal, deps.market_desk, budget) if deps.signal_root else ()
+    )
+    market_rows = live_market.market_fields(pub, snap, pins)
+    newest = _latest(pub)
+    raw = {
+        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
+        for k, (_, run, entry) in newest.items()
+    }
+    drawn = profiles.drawn_display_names(list(raw.values()))
+    rows, traces = [], {}
+    preview = deps.preview or principal.mode == "preview"
+    for key, item in newest.items():
+        row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
+        row["completeness"].update(
+            market=key in market_rows,
+            signal=bool(stories.get(key)),
+            covenants=bool(row.get("covenants", {}).get("tests")),
+        )
+        row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
+        traces[row["traceId"]] = trace
+        rows.append(row)
+    return {
+        "universe": rows,
+        "rvLoaded": bool(snap and snap.book),
+        "signalState": signal.state,
+        "signalStories": stories,
+        "signalGeneration": projection.generation if projection else 0,
+        "periods": sorted({period for row in rows for period in row["ratios"]}, key=chronological),
+        "traces": traces,
+        **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
+    }
+
+
+def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjectionReader]:
+    reader = SignalProjectionReader()
+    desk = deps.market_desk
+    handoff = local()
+
+    def key_for(principal: Principal) -> SnapshotKey:
+        signal_read = _signal(deps, reader)
+        handoff.signal_read = signal_read
+        return build_snapshot_key(deps, principal, reader, signal_read=signal_read)
+
+    def build_for(principal: Principal) -> Row:
+        signal_read = vars(handoff).pop("signal_read", None)
+        return build_live_universe(deps, principal, reader, signal_read=signal_read)
+
+    watchlist = None if deps.preview else deps.watchlist_store
+    owner = None if deps.preview else run_owner_lookup(deps.layout)
+    svc = CoverageService(
+        ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else None),
+        authorizer=CoverageAuthorizer(watchlist, owner),
+        key_builder=key_for,
+        universe_builder=build_for,
+        watchlist_store=watchlist,
+        clock=deps.clock,
+    )
+    if desk is not None:
+
+        def on_purge(revision: int) -> None:
+            svc.on_market_history_purged(revision)
+
+        desk.register_on_purge(on_purge)
+    return svc, reader
