@@ -2865,11 +2865,10 @@ def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     table, shock columns not found) gives no issue in any run: one WARNING, "CP-2A designation
     not checked: <reason>", a documented fail-open because a live run has one attempt (coordinator
     decision, brief 5). The pins' own check (`_pinned_scenario_issues`) stays fail-closed.
-    A T2DS.1 with no stressed row is left to the reader, and
-    no row is stressed when no shock cell reads as a Share above 0, so a table whose shocks are
-    all written in a form Python does not read (for example `20%`) is not checked. A table that
-    reads is checked closed: live runs allow one attempt, so the rules stay the ones the contract
-    states."""
+    A T2DS.1 with readable all-zero shocks is left to the reader. If no shock reads as positive
+    and an unread shock cell means stress cannot be determined, one WARNING records why the
+    designation check was not run. A table with a readable positive stress is checked closed:
+    live runs allow one attempt, so the rules stay the ones the contract states."""
     head = task.instructions.partition(METHOD_MARK.encode())[0]
     if task.module_id != "CP-2A" or f"\n\n{CP2A_DESIGNATION_CONTRACT}.".encode() not in head:
         return ()
@@ -2893,6 +2892,11 @@ def _designation_problem(text: str) -> str:
     rows = [row for row in table[1] if not _gap_row(row, columns)]  # a gap row is no scenario
     names = [cell.strip().casefold() for cell in header]
     if not any(_stressed(row) for row in shocks):
+        if any(_share_value(cell) is None for row in shocks for cell in row.values()):
+            log.warning(
+                "CP-2A designation not checked: T2DS.1 stress cannot be determined because one "
+                "or more shock cells are unreadable"
+            )
         return ""  # no stressed row: the reader reports the gap
     if "designation" not in names:
         return (
