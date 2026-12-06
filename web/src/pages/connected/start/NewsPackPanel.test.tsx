@@ -118,7 +118,8 @@ describe("NewsPackPanel", () => {
         makeItem({
           item_id: "np-https",
           title: "Approved https vendor story",
-          display_only_url: "https://www.creditsights.com/articles/nbh-tlb",
+          display_only_url:
+            "https://www.creditsights.com/articles/nbh-tlb?docid=42&ID=A_1&articleid=B-2",
           summary: "Non-empty summary text.",
           ai_permitted: true,
           selected: true,
@@ -162,7 +163,7 @@ describe("NewsPackPanel", () => {
     const vendorLink = within(httpsRow).getByRole("link", {
       name: /Open Approved https vendor story/,
     });
-    expect(vendorLink).toHaveAttribute("href", "https://www.creditsights.com/articles/nbh-tlb");
+    expect(vendorLink).toHaveAttribute("href", state.items[0]?.display_only_url);
     expect(vendorLink).toHaveAttribute("target", "_blank");
     expect(vendorLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(within(httpsRow).getByText("Non-empty summary text.")).toBeVisible();
@@ -194,6 +195,12 @@ describe("NewsPackPanel", () => {
     "https://www.creditsights.com:8443/articles/1",
     " https://www.creditsights.com/articles/1",
     "https://www.creditsights.com/articles/1 ",
+    "https://research.www.creditsights.com/articles/1",
+    "https://www.creditsights.com/articles/1?docid=42#details",
+    "https://www.creditsights.com/articles/1#",
+    "https://www.creditsights.com/articles/1?docid=42&utm_source=email",
+    "https://www.creditsights.com/articles/1?articleid=a%2Fb",
+    "https://www.creditsights.com/articles/1?id=",
   ])("rejects an unapproved vendor link (%s)", async (url) => {
     vi.stubGlobal(
       "fetch",
@@ -268,6 +275,104 @@ describe("NewsPackPanel", () => {
     });
   });
 
+  it.each(["date", "issuer", "refresh", "refresh and attach", "refresh and remove"])(
+    "settles saved selections after changing %s",
+    async (change) => {
+      const added = makeItem({ item_id: "np-2", title: "Newly available story" });
+      let refresh = false;
+      let sealedNewStory = false;
+      const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+        if (/\/news-pack\/(preview|selection)$/.test(path)) {
+          const body = parseJsonBody(init?.body);
+          if (body.as_of === "2026-11-30" || JSON.stringify(body.issuer).includes("other-issuer")) {
+            return Promise.resolve(
+              Response.json({ error: "Archive unavailable" }, { status: 503 }),
+            );
+          }
+          if (path.endsWith("/selection")) sealedNewStory = refresh;
+          return Promise.resolve(
+            Response.json(makeState({ items: refresh ? [makeItem(), added] : [makeItem()] })),
+          );
+        }
+        if (path.includes("/news-pack/run-local?")) {
+          return Promise.resolve(
+            Response.json(
+              makeState({ items: [makeItem(), { ...added, selected: sealedNewStory }] }),
+            ),
+          );
+        }
+        throw new Error(`Unexpected request ${path}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const initialProps = { issuer: "northbridge", asOf: "2026-10-31" };
+      const { result, rerender } = renderHook(
+        (context) =>
+          useNewsPackController({
+            ...context,
+            sid: "sub-1",
+            enabled: true,
+            generation: 0,
+            ensureDraft: () => Promise.resolve("sub-1"),
+            edit: (work) => work(),
+            onChanged: vi.fn(),
+          }),
+        { initialProps },
+      );
+      await waitFor(() => {
+        expect(result.current.state?.items).toHaveLength(1);
+      });
+      await act(() => result.current.settle("sub-1", initialProps.issuer));
+      if (change.startsWith("refresh")) {
+        refresh = true;
+        await act(() => result.current.startPreview());
+        await waitFor(() => {
+          expect(result.current.state?.items[1]).toEqual(added);
+        });
+        if (change === "refresh and attach") {
+          await act(() =>
+            result.current.attach([new File(["Subject: Desk note\n\nUpdate"], "note.eml")]),
+          );
+        }
+        if (change === "refresh and remove") {
+          await act(() => result.current.remove(makeLocalItem().item_id));
+        }
+        expect(result.current.editError).toBe("");
+        await act(() => result.current.settle("sub-1", initialProps.issuer));
+        const writes = fetchMock.mock.calls.filter(([path]) => path.endsWith("/selection"));
+        expect(writes).toHaveLength(2);
+        expect(parseJsonBody(writes[1]?.[1]?.body)).toMatchObject({ deselected_item_ids: [] });
+      } else {
+        const issuer = change === "issuer" ? "other-issuer" : initialProps.issuer;
+        rerender({ issuer, asOf: change === "date" ? "2026-11-30" : initialProps.asOf });
+        await waitFor(() => {
+          expect(result.current.error).toMatch(/Archive unavailable/);
+        });
+        await expect(result.current.settle("sub-1", issuer)).rejects.toThrow(/Archive unavailable/);
+      }
+    },
+  );
+
+  it.each(["northbridge-holdings", "t-mobile"])(
+    "queries both spellings of %s with a blank name",
+    async (issuer) => {
+      const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(() =>
+        Promise.resolve(Response.json(makeState())),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      render(
+        <PanelHarness sid="sub-1" issuer={issuer} issuerName=" " asOf="2026-10-31" hasNewsPack />,
+      );
+      await screen.findByRole("list", { name: "Matched news archive items" });
+      expect(parseJsonBody(fetchMock.mock.calls[0]?.[1]?.body)).toMatchObject({
+        issuer: {
+          issuer_id: issuer,
+          canonical_name: issuer.replaceAll("-", " "),
+          aliases: [issuer],
+        },
+      });
+    },
+  );
+
   it("handles lookback controls including disabled vs enabled Since prior run", async () => {
     const fetchMock = vi.fn((path: string, init?: RequestInit) => {
       if (/^\/api\/submissions\/sub-1\/news-pack\/(preview|selection)$/.test(path)) {
@@ -296,7 +401,7 @@ describe("NewsPackPanel", () => {
         sid="sub-1"
         issuer="northbridge"
         asOf="2026-10-31"
-        priorAsOf={null}
+        priorAsOf="2026-10-31"
         hasNewsPack
         onChanged={onChanged}
       />,
@@ -668,9 +773,9 @@ describe("StartRun News Pack wiring", () => {
           return Promise.resolve(
             Response.json({
               latest_run: "prior-2",
-              runs: 2,
+              runs: 3,
               latest_as_of: "2026-11-30",
-              completed_as_of_dates: ["2026-06-30", "2026-11-30"],
+              completed_as_of_dates: ["2026-06-30", "2026-10-31", "2026-11-30"],
             }),
           );
         }

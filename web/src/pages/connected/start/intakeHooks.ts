@@ -101,7 +101,7 @@ export function useIssuerNotice(issuerId: string, typedName: string, asOf: strin
     };
   }, [issuerId, typedName]);
   if (notice?.issuerId !== issuerId) return { text: "", priorAsOf: null };
-  const priorAsOf = notice.completedDates.filter((date) => date && date <= asOf).at(-1) ?? null;
+  const priorAsOf = notice.completedDates.filter((date) => date && date < asOf).at(-1) ?? null;
   return { text: notice.text, priorAsOf };
 }
 

@@ -71,18 +71,20 @@ const APPROVED_PORTAL_HOSTS = [
   "globalmarkets.bnpparibas.com",
   "marquee.gs.com",
 ];
+const PORTAL_ARTICLE_PARAMS = new Set(["docid", "id", "articleid"]);
 
 function approvedPortalUrl(raw: string | null | undefined) {
-  if (!raw?.startsWith("https://") || /[\s\\]/.test(raw)) return null;
+  if (!raw?.startsWith("https://") || /[\s\\#;]/.test(raw) || raw.length > 2048) return null;
   const authority = raw.slice(8).split(/[/?#]/, 1)[0];
   const url = URL.parse(raw);
   const dnsAuthority = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]+(?::443)?$/i;
   if (!url || !authority || !dnsAuthority.test(authority)) return null;
-  return APPROVED_PORTAL_HOSTS.some(
-    (host) => url.hostname === host || url.hostname.endsWith(`.${host}`),
-  )
-    ? raw
-    : null;
+  if (!APPROVED_PORTAL_HOSTS.includes(url.hostname)) return null;
+  for (const [name, value] of url.searchParams) {
+    if (!PORTAL_ARTICLE_PARAMS.has(name.toLowerCase()) || !/^[A-Za-z0-9_-]+$/.test(value))
+      return null;
+  }
+  return raw;
 }
 
 function ArchiveItemRow({

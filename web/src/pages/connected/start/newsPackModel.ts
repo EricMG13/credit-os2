@@ -89,12 +89,17 @@ export function useNewsPackController({
   const [reload, setReload] = useState(0);
   const [choice, setChoice] = useState<{ generation: number; value: NewsPackLookback }>();
   const [preview, setPreview] = useState<Preview>();
-  const [saved, setSaved] = useState<{ generation: number; key: string; state: NewsPackState }>();
+  const [saved, setSaved] = useState<{
+    generation: number;
+    key: string;
+    reload: number;
+    state: NewsPackState;
+  }>();
   const [editError, setEditError] = useState("");
   const pending = useRef<{ key: string; result: Promise<NewsPackState | undefined> } | undefined>(
     undefined,
   );
-  const prior = priorAsOf && validDate(priorAsOf) && priorAsOf <= asOf ? priorAsOf : null;
+  const prior = priorAsOf && validDate(priorAsOf) && priorAsOf < asOf ? priorAsOf : null;
   const picked = choice?.generation === generation ? choice.value : "1Y";
   const lookback = picked === "since_prior_run" && !prior ? "1Y" : picked;
   const contextReady = Boolean(issuer.trim()) && validDate(asOf);
@@ -113,11 +118,16 @@ export function useNewsPackController({
   const isBusy = busy || loading;
 
   function query(window: NewsPackLookback, issuerId = issuer): NewsPackPreviewRequest {
+    const slug = issuerId.trim();
+    const defaultName = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(slug)
+      ? slug.replace(/[-_]/g, " ")
+      : slug;
+    const name = issuerName.trim();
     return {
       issuer: {
         issuer_id: issuerId,
-        canonical_name: issuerName || issuer,
-        aliases,
+        canonical_name: name || defaultName,
+        aliases: !name && defaultName !== slug ? [...new Set([...aliases, slug])] : aliases,
         tickers: ticker ? [ticker] : [],
         legal_borrower_names: borrowerName ? [borrowerName] : [],
       },
@@ -177,7 +187,7 @@ export function useNewsPackController({
 
   function recordSaved(id: string, next: NewsPackState, issuerId = issuer) {
     const window = next.lookback_preset;
-    setSaved({ generation, key: selectionKey(id, window, issuerId), state: next });
+    setSaved({ generation, key: selectionKey(id, window, issuerId), reload, state: next });
     if (next.as_of === asOf && issuerId === issuer)
       setPreview({ generation, key: previewKey(id, window), state: next });
   }
@@ -216,6 +226,10 @@ export function useNewsPackController({
     });
   }
 
+  function savedForPreview(id: string) {
+    return savedPack?.key === selectionKey(id, lookback) && savedPack.reload === reload;
+  }
+
   async function attach(files: FileList | File[] | null) {
     await change(async () => {
       const incoming = Array.from(files ?? []);
@@ -225,7 +239,7 @@ export function useNewsPackController({
       if (valid.length > 0) {
         if (!contextReady) throw new Error("Enter an issuer ID and as-of date first.");
         const id = await ensureDraft();
-        if (!state || (savedPack && savedPack.key !== selectionKey(id, lookback))) {
+        if (!state || (savedPack && !savedForPreview(id))) {
           await saveSelection(id, lookback, deselectedIds);
           onChanged();
         }
@@ -241,8 +255,8 @@ export function useNewsPackController({
     if (!sid) return;
     await change(async () => {
       const next = await deleteNewsPackRunLocal(sid, itemId);
-      if (savedPack && savedPack.key !== selectionKey(sid, lookback)) {
-        // DELETE uses the stored selection, which can predate edits to this form.
+      if (savedPack && !savedForPreview(sid)) {
+        // DELETE preserves the stored selection, which can predate this preview.
         setSaved({ ...savedPack, state: next });
         setReload((count) => count + 1);
       } else {
@@ -254,15 +268,21 @@ export function useNewsPackController({
 
   async function settle(id: string, issuerId: string) {
     if (!enabled || !contextReady) return;
-    if (savedPack?.key === selectionKey(id, lookback, issuerId)) return;
+    const sameSelection = savedPack?.key === selectionKey(id, lookback, issuerId);
+    if (sameSelection && savedPack.reload === reload) return;
 
-    // Preserve the reviewed window and selection before computing the summary digest.
-    // A failed preview is reported in Documents and leaves ordinary document intake usable.
     const request = pending.current;
     const ready =
       state ??
       (request && request.key === previewKey(id, lookback) ? await request.result : undefined);
-    if (ready) await saveSelection(id, lookback, ready.deselected_item_ids, issuerId);
+    // A failed preview can leave document intake usable only if no stale pack would be reviewed.
+    if (ready || (savedPack && !sameSelection))
+      await saveSelection(
+        id,
+        lookback,
+        ready?.deselected_item_ids ?? savedPack?.state.deselected_item_ids ?? [],
+        issuerId,
+      );
   }
 
   return {
