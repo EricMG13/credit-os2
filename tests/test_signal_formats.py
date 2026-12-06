@@ -216,8 +216,12 @@ def test_format_two_delivers_the_market_table(db):
         "date": "24 Nov",
         "changes": [
             {"label": "Previous", "since": "20 Nov", "value": "+4 bp"},
-            {"label": "Week", "since": "17 Nov", "value": "-8 bp"},
-            {"label": "Month", "since": "23 Oct", "value": "+12 bp"},
+            {"label": "1W", "since": "17 Nov", "value": "-8 bp"},
+            {"label": "1M", "since": "23 Oct", "value": "+12 bp"},
+            {"label": "3M", "since": None, "value": None},
+            {"label": "6M", "since": None, "value": None},
+            {"label": "YTD", "since": None, "value": None},
+            {"label": "1Y", "since": None, "value": None},
         ],
         "source": "ICE Data Indices, LLC, via FRED",
         "note": None,
@@ -237,9 +241,8 @@ def test_format_two_delivers_the_market_table(db):
         "note": "Could not be read: server answered HTTP 500",
     }
     assert table["rows"][4]["changes"] == [
-        {"label": "Previous", "since": None, "value": None},
-        {"label": "Week", "since": None, "value": None},
-        {"label": "Month", "since": None, "value": None},
+        {"label": label, "since": None, "value": None}
+        for label in ("Previous", "1W", "1M", "3M", "6M", "YTD", "1Y")
     ]
 
 

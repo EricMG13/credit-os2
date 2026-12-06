@@ -553,7 +553,7 @@ const marketRow: Reader<SignalMarketRow> = (v, path) => {
     return bad(`${path}.note`, "the note saying why the series has no value");
   }
   const none = row.note !== null && row.changes.length === 0;
-  if (row.changes.length !== 3 && !none) {
+  if (row.changes.length !== 3 && row.changes.length !== 7 && !none) {
     return bad(
       `${path}.changes`,
       row.note === null ? "exactly three changes" : "three changes or none on a series with a note",

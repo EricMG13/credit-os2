@@ -179,15 +179,23 @@ def test_the_table_by_hand(db):
     hy, bb, two, ten, sofr = rows
     assert [(c.label, c.since, c.change) for c in hy.changes] == [
         ("Previous", date(2026, 11, 20), Decimal("0.04")),
-        ("Week", date(2026, 11, 17), Decimal("-0.08")),
-        ("Month", date(2026, 10, 23), Decimal("0.12")),
+        ("1W", date(2026, 11, 17), Decimal("-0.08")),
+        ("1M", date(2026, 10, 23), Decimal("0.12")),
+        ("3M", None, None),
+        ("6M", None, None),
+        ("YTD", None, None),
+        ("1Y", None, None),
     ]
     assert [(c.since, c.change) for c in ten.changes] == [
         (date(2026, 11, 20), Decimal("-0.035")),
         (date(2026, 10, 23), Decimal("-0.100")),
         (date(2026, 10, 23), Decimal("-0.100")),
+        (None, None),
+        (None, None),
+        (None, None),
+        (None, None),
     ]
-    assert [(c.since, c.change) for c in sofr.changes] == [(None, None)] * 3
+    assert [(c.since, c.change) for c in sofr.changes] == [(None, None)] * 7
     assert bb.problem == "Could not be read: the CSV's header is not observation_date,BAMLH0A1HYBB"
     assert two.problem == "Could not be read: server answered HTTP 500"
     assert ten.latest is not None and ten.latest.day == date(2026, 11, 23)  # its own date
@@ -232,7 +240,7 @@ def test_no_judgement_word_is_written():
 @given(
     days=st.lists(
         st.tuples(
-            st.integers(min_value=0, max_value=120),
+            st.integers(min_value=0, max_value=450),
             st.one_of(st.none(), st.decimals(min_value=-50, max_value=50, places=3)),
         ),
         min_size=1,
@@ -244,7 +252,7 @@ def test_every_comparison_is_the_latest_observation_on_or_before_its_day(days):
     """Against a plain search written here: the latest observation, then for each comparison
     the latest observation on or before its day, missing cells passed over; each change exactly
     latest minus earlier."""
-    start = date(2026, 7, 1)
+    start = date(2025, 11, 1)
     ordered = sorted(days)
     lines = ["observation_date,X"] + [
         f"{start + timedelta(days=n)},{'.' if v is None else format(v, 'f')}" for n, v in ordered
@@ -261,18 +269,24 @@ def test_every_comparison_is_the_latest_observation_on_or_before_its_day(days):
         held = [one for one in observed if one[0] <= limit]
         return held[-1] if held else None
 
-    def a_month_earlier(day: date) -> date:
-        """Written here, not taken from the code under test: step back one day at a time to the
-        month before, then on to the same day number, or that month's last day."""
-        back = day.replace(day=1) - timedelta(days=1)  # the last day of the month before
-        while back.day > day.day:
-            back -= timedelta(days=1)
-        return back
+    def months_earlier(day: date, count: int) -> date:
+        """Written here, not taken from the code under test: step back one month at a time."""
+        cur = day
+        for _ in range(count):
+            cur = cur.replace(day=1) - timedelta(days=1)
+        last = cur
+        while last.day > day.day:
+            last -= timedelta(days=1)
+        return last
 
     expected = [
         on_or_before(latest_day - timedelta(days=1)),
         on_or_before(latest_day - timedelta(days=7)),
-        on_or_before(a_month_earlier(latest_day)),
+        on_or_before(months_earlier(latest_day, 1)),
+        on_or_before(months_earlier(latest_day, 3)),
+        on_or_before(months_earlier(latest_day, 6)),
+        on_or_before(date(latest_day.year - 1, 12, 31)),
+        on_or_before(months_earlier(latest_day, 12)),
     ]
     for change, want in zip(row.changes, expected, strict=True):
         if want is None:
@@ -385,6 +399,7 @@ def test_propose_stores_the_market_source_with_the_default_series(db):
         "ECB:EST/B.EU000A2X2A25.WT",
         "ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y",
         "BOE:IUDSOIA",
+        "T10Y2Y",
     ]
     assert (
         market.series(db)[3].title

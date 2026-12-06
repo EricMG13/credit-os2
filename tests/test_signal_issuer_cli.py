@@ -130,11 +130,11 @@ def test_market_propose_series_hour_and_post(tmp_path, monkeypatch):
     code, out, _ = run(tmp_path, "market", "propose", "--by", "Ida Owner")
     assert (code, out) == (
         0,
-        "market source 1 proposed with 11 series; approve it with: signal sources approve 1\n",
+        "market source 1 proposed with 12 series; approve it with: signal sources approve 1\n",
     )
     code, out, _ = run(tmp_path, "market", "series", "list")
     lines = out.splitlines()
-    assert code == 0 and len(lines) == 11
+    assert code == 0 and len(lines) == 12
     assert lines[0] == (
         "BAMLH0A0HYM2  US HY  Percent  ICE BofA US High Yield Index Option-Adjusted Spread"
         "  (ICE Data Indices, LLC, via FRED)"
@@ -145,15 +145,15 @@ def test_market_propose_series_hour_and_post(tmp_path, monkeypatch):
         tmp_path, "market", "series", "add", "dgs5", "--title", "Five-year Treasury",
         "--unit", "Percent", "--short", "UST 5y", "--source", "FRB via FRED",
     )  # fmt: skip
-    assert (code, out) == (0, "series DGS5 added; the market post reads 9 series\n")
+    assert (code, out) == (0, "series DGS5 added; the market post reads 10 series\n")
     assert run(tmp_path, "market", "series", "remove", "DGS5")[1] == (
-        "series DGS5 removed; the market post reads 8 series\n"
+        "series DGS5 removed; the market post reads 9 series\n"
     )
     assert run(tmp_path, "market", "hour", "13")[1] == "the market post is made from 13:00 UTC\n"
     db = store.open_db(tmp_path)
     store.set_source_state(db, 1, "approved")
     db.close()
-    fred = Fred(BODIES)
+    fred = Fred({**BODIES, "T10Y2Y": b"observation_date,T10Y2Y\n2026-11-24,0.45\n"})
 
     def fetch(url: str, etag: str | None, modified: str | None) -> Fetched:
         return _backdrop(url) or fred(url, etag, modified)
@@ -166,7 +166,7 @@ def test_market_propose_series_hour_and_post(tmp_path, monkeypatch):
     assert out.endswith("series not read: US BB, UST 2y\n")
     code, out, err = run(tmp_path, "market", "post")
     assert code == 2 and err.startswith("error: today's market post is written already: story 1")
-    assert len(fred.calls) == 5
+    assert len(fred.calls) == 6
 
 
 def _approved_market(tmp_path: Path) -> None:
