@@ -16,6 +16,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Instruction budget:** `cp2a-budget`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. The two contracts add +943 characters to the Covenant & refinancing, Credit snapshot, Deep and Distressed pathways and +526 to Lite. Only Lite exceeded its ceiling, by 523 after the merge with #475, so only Lite rises, to 697,746 (`tests/test_cpos_launch.py`).
 - **Not verified:** live or paid CP-2A/CP-2G behaviour under the new prompt; branded Chrome/Edge; the purpose report's T2DS.1 exhibit (now shows the column); Impeccable critique; full suite; `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` (absent in cloud); `/security-review` (no sensitive code). Open Lows (owner aware): all-`20%` shocks unchecked; a gap-labelled row with `—` shocks counts as a scenario; `Downside` accepted on `0 | —`; 0/0 `Sensitivity` passes; designation words case-insensitive. Follow-up: #458's extractor reads `Designation` first.
 
+## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
+
+- **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
+- **Fix:** test-only. The bound is now 3.0 s, and a 0.75 s start stall proves it holds. No assertion changed.
+- **Ledger:** agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff ASYNC251 and E501 on the first gate run).
+- **Not verified:** CI timing on the runner, and the full suite. Two other wall-clock bounds in the file (lines ~893 and ~2594) have the same exposure.
+
 ## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
 
 - **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
@@ -979,15 +986,3 @@ Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored 
 - Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
 - CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
 - Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.
-
-## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
-
-`design/base` `1026f3ce4` → `0a147206b` (coordinator landing fix, C-S3-15). S3 found `check-render.cjs` scaling SVG text by
-`getScreenCTM().a`, which is 0 at 90°, so CP-3's rotated scatter y-axis title (13 px in Chrome) failed as "text at 0.0px" at
-every width and theme. Test first (`4183605bf`, failing at `1026f3ce4` with `text at 0.0px` for both cases): rotated 13 px text
-passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale by `Math.hypot(a, b)`; prettier on the tests
-(`0a147206b`). Gates: `npm --prefix web run test:scripts` 0 (102 pass); gitleaks 0. Tooling only; no web or Python change.
-
-- T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
-- CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
-- Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).

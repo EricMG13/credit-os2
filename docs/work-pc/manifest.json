@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "b6ef498acc0533bc41698878e6225ff97540a556",
+  "VERIFICATION.md": "e2fe21bb336ebd32fcf692eacae3169157b7ebbe",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -3300,7 +3300,7 @@
   "tests/model/conftest.py": "efd2f38b6a19763de1a9f7b3b1a41a5abc922914",
   "tests/model/test_adapter.py": "65ba7ffd5a5dd7e252132928bf07514a7b8f4b44",
   "tests/model/test_budget.py": "90358d9d2fc36fa54bde24d3613d12981fb5715f",
-  "tests/model/test_copilot_adapter.py": "dfa37221bdc45f79c05d571bd65601ee331fb1b1",
+  "tests/model/test_copilot_adapter.py": "61f4bad7afc552c0cdc98a73e5ad7974dd5b8594",
   "tests/model/test_copilot_live.py": "07fff95de4d0c61d4d3af70271242ad0bc919b7b",
   "tests/model/test_copilot_parse.py": "1d366ca3fdf13921e33b60534fa7cf18f36005f3",
   "tests/model/test_gate.py": "71ea0dabcee741e7d5705230f545d620b8b8454d",
@@ -6009,7 +6009,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "7a04db8b2fca541dc2bae89a2b0a9d7f0b61fa25",
- "head_date": "2026-12-06T12:28:56Z",
- "last_pack": 176
+ "head": "07a2695bc5fa7c176ae9d276c2ccd8db92862230",
+ "head_date": "2026-12-06T13:25:11Z",
+ "last_pack": 177
 }
