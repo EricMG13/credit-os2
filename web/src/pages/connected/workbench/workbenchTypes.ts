@@ -1,4 +1,4 @@
-import type { AgencyRating } from "../coverage/model";
+import type { AgencyRating } from "../coverage/AgencyMark";
 
 type PortfolioIdentity =
   | { portfolioScope: "standing"; key: string }

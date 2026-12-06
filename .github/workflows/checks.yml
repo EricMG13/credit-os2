@@ -109,7 +109,7 @@ jobs:
         run: |
           # Fallow's coverage-output ignore also matches the application's Coverage source.
           npx --yes fallow@"$FALLOW_VERSION" list --root web --files --format json --quiet \
-            | jq --exit-status '.files | index("src/pages/connected/coverage/model.ts") != null'
+            | jq --exit-status '.files | index("src/pages/connected/coverage/coverageMath.ts") != null'
           npx --yes fallow@"$FALLOW_VERSION" dead-code --root web
       - run: npm --prefix web run duplication
       - run: npm --prefix web run build
