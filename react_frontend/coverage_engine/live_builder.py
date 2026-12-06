@@ -94,6 +94,22 @@ def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> SignalRead:
     return monotonic(), reader.read(path, enabled=root is not None)
 
 
+def _pins_digest(desk: market.Desk | None) -> str:
+    """Digest of the desk's committed pins; `deadline_s=0.0` never waits on disk or a worker."""
+    if desk is None:
+        return "none"
+    pins = desk.pinned_signal_identities(deadline_s=0.0)
+    return _digest(sorted((p.key, p.name, p.cik, sorted(p.aliases)) for p in pins))[:16]
+
+
+def _signal_revision(deps: LiveDeps, signal: ProjectionReadResult) -> str:
+    if deps.signal_root is None:
+        return "disabled"
+    projection = signal.projection
+    epoch, generation = (projection.epoch, projection.generation) if projection else ("", 0)
+    return f"{signal.state}:{epoch}:{generation}:{_pins_digest(deps.market_desk)}"
+
+
 def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tuple[str, str], ...]]:
     root = reference_portfolio.standing_root(layout)
     if preview or _has_symlink(root, layout.root):
@@ -119,8 +135,7 @@ def build_snapshot_key(
     path = _library_file(layout)
     library = http_base.read_regular(path) if path is not None else None
     snap = desk.snapshot() if desk is not None else None
-    generation = signal.projection.generation if signal.projection else 0
-    signal_revision = "disabled" if deps.signal_root is None else f"{signal.state}:{generation}"
+    signal_revision = _signal_revision(deps, signal)
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
     preview = deps.preview or principal.mode == "preview"

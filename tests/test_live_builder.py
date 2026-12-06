@@ -132,10 +132,13 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
             0,
             _hash_json(standing_portfolios.listing(layout)),
             (("latest", hashlib.sha256(run_file.read_bytes()).hexdigest()),),
-            "empty:3",
+            key.signal_store_revision,
             "2026-12-05T12",
             _hash_json(watchlists.list_for(account)),
         )
+        state, epoch, generation, pins = key.signal_store_revision.split(":")
+        assert (state, generation, len(pins)) == ("empty", "3", 16)
+        assert epoch == signal._load_projection(signal.projection_path(tmp_path)).epoch
         rev_1 = svc.meta(principal)["snapshotRevision"]
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
         assert detail is not None
