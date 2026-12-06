@@ -671,7 +671,8 @@ def _change_counter(db: sqlite3.Connection) -> int | None:
             _COUNTER_WARNED.add(path)
             _LOGGER.warning(
                 "The market store's change counter cannot be read (%s); a write by another"
-                " version cannot be detected and every write is treated as owing a compaction.",
+                " version cannot be detected while it stays unreadable; compaction follows the"
+                " flag alone.",
                 type(error).__name__,
             )
         return None
@@ -706,11 +707,11 @@ def _stamp_commit(db: sqlite3.Connection, before: int | None, *, changed: bool =
     row = db.execute("SELECT stamp FROM store_compaction_mark WHERE id = 1").fetchone()
     if row is None:
         return
-    if not changed and before is not None and row[0] == before:
+    if before is None:
+        return  # cannot watch: the stamp is left alone and nothing is marked (flag-only)
+    if not changed and row[0] == before:
         return
-    foreign = int(before is None or row[0] not in (-1, before))
-    after = -1 if before is None else (before + 1) & _COUNTER_MASK
-    _mark(db, foreign, after)
+    _mark(db, int(row[0] not in (-1, before)), (before + 1) & _COUNTER_MASK)
 
 
 def _mark(db: sqlite3.Connection, owed: int, stamp: int) -> None:
@@ -1887,9 +1888,10 @@ class Desk:
         T0 reads the owed generation and the change counter; the VACUUM runs; T2 clears the flag
         only if the counter moved by exactly the VACUUM's own step (nobody wrote between) and
         the generation is the one T0 read, and in either case re-stamps the store. Returns DONE
-        when cleared, OWED when the store is still owed (a write or mark landed meanwhile, or
-        the counter cannot be read), FAILED when the VACUUM or its bookkeeping raised (logged at
-        WARNING; the flag stays set so a restart or another desk still sees it)."""
+        when cleared, OWED when the store is still owed (a write or mark landed meanwhile; with
+        the counter unreadable only the generation check applies), FAILED when the VACUUM or its
+        bookkeeping raised (logged at WARNING; the flag stays set so a restart or another desk
+        still sees it)."""
         try:
             _refuse_links(self._store)
             wait = _COMPACT_BUSY_MS / 1000
@@ -1936,7 +1938,12 @@ class Desk:
         """T2 of `_compact`: clear the flag if nothing but our VACUUM changed the file."""
         after = _change_counter(db)
         watching = _watching(db)
-        quiet = not watching or (before is not None and after == (before + 1) & _COUNTER_MASK)
+        # An unreadable counter at T0 or T2 cannot be compared: the generation check alone clears.
+        if before is None or after is None:
+            quiet = True
+        else:
+            quiet = after == (before + 1) & _COUNTER_MASK
+        quiet = quiet or not watching
         cleared = (
             quiet
             and db.execute(
@@ -1949,7 +1956,7 @@ class Desk:
         if watching:
             # A write that landed between the VACUUM and here (its counter step is not ours) may
             # have freed bytes the VACUUM did not see: re-stamping alone would hide it, so the
-            # store is marked owed again. An unreadable counter is treated the same way.
+            # store is marked owed again. An unreadable counter is not treated as a write.
             mark = int(not quiet)
             stamp = -1 if after is None else (after + 1) & _COUNTER_MASK
             _mark(db, mark, stamp)
@@ -2407,8 +2414,8 @@ class Desk:
             status["compactionFailed"] = True
             return (
                 f"The market store file could not be compacted after {busy} attempts because"
-                " another program kept it busy. Close other programs using the market store;"
-                " the desk keeps retrying every 15 minutes."
+                " the file stayed in use. The desk keeps retrying every 15 minutes; if this"
+                " persists, restart the desk when it is idle."
             )
         if failures < _COMPACT_ALERT_AFTER:
             return (

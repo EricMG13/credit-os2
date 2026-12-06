@@ -214,6 +214,30 @@ def test_a_restore_that_keeps_a_future_mtime_does_not_freeze_the_pins(tmp_path: 
             assert _follow(tmp_path, desk, reader) == [f"issuer{generation}"], generation
 
 
+def test_a_late_read_of_a_replaced_file_carries_no_stamp_so_it_cannot_pass_for_a_restore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, _body(5))
+    path = sp.projection_path(tmp_path)
+    real_loads = json.loads
+
+    def loads_then_publish(data: bytes) -> object:
+        parsed = real_loads(data)
+        _write(tmp_path, _body(6))  # the publisher replaces the file under the open reader
+        return parsed
+
+    # The replaced inode's change time is later than the new file's (unlink moves it).
+    monkeypatch.setattr(market, "stamp_time_ns", lambda _status, os_name=None: 5_000)
+    monkeypatch.setattr(sp, "json", SimpleNamespace(loads=loads_then_publish))
+    raw, stamp = sp._read_stamped(path)
+    monkeypatch.undo()
+    assert raw["generation"] == 5 and stamp == (0, 0)
+    with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
+        _put(desk, "k6", 6, (1_000, 11))
+        _put(desk, "k5", 5, stamp)
+        assert _keys(desk) == ["k6"]
+
+
 # --- L3: idle ticks and rollback --------------------------------------------------------------
 
 
@@ -262,9 +286,9 @@ def test_a_store_that_stays_busy_is_surfaced_after_three_deferrals(
         reader.execute("COMMIT")
     assert status["compactionFailed"] is True
     assert status["compactionNote"] == (
-        "The market store file could not be compacted after 3 attempts because another program"
-        " kept it busy. Close other programs using the market store; the desk keeps retrying"
-        " every 15 minutes."
+        "The market store file could not be compacted after 3 attempts because the file stayed"
+        " in use. The desk keeps retrying every 15 minutes; if this persists, restart the desk"
+        " when it is idle."
     )
     assert desk._compact() is market._Compaction.DONE  # the reader is gone
     assert desk._compact_busy == 0
@@ -280,6 +304,34 @@ def test_a_real_failure_takes_precedence_over_busy_deferrals(tmp_path: Path) -> 
     desk._compact_failures, desk._compact_last_error = 3, "OperationalError: disk I/O error"
     note = desk.admin_status()["compactionNote"]
     assert "disk I/O error" in note and "kept it busy" not in note
+
+
+def test_an_unreadable_change_counter_does_not_make_the_compaction_permanent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(_fd: int) -> bytes:
+        raise OSError("no header")
+
+    monkeypatch.setattr(market, "_read_header_counter", unreadable)
+    vacuums: list[int] = []
+    real_vacuum = market._vacuum_unless_busy
+
+    def counting(db: sqlite3.Connection) -> bool:
+        vacuums.append(1)
+        return real_vacuum(db)
+
+    monkeypatch.setattr(market, "_vacuum_unless_busy", counting)
+    with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
+        desk.set_retain_history(True)
+        with closing(sqlite3.connect(tmp_path / STORE, isolation_level=None)) as db:
+            db.execute("UPDATE store_compaction SET pending = 1")
+        assert desk._compact() is market._Compaction.DONE
+        assert desk._compaction_owed() is False
+        before = len(vacuums)
+        desk._compact_if_owed()
+        assert len(vacuums) == before  # no repeat VACUUM
+        desk.purge_history()  # a purge still marks owed and its compaction clears it
+        assert desk._compaction_owed() is False
 
 
 # --- L4: the descriptor registry --------------------------------------------------------------

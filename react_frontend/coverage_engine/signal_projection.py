@@ -86,7 +86,21 @@ def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
         return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
+    if not _still_names(path, status):
+        # The publisher replaced the file after it was opened. Unlinking the old inode moves its
+        # change time, so its stamp could look later than the new file's and pass a stale lower
+        # generation for a restore: the stamp is unknown and the generation orders it.
+        return raw, (0, 0)
     return raw, (market.stamp_time_ns(status), status.st_ino)
+
+
+def _still_names(path: Path, opened: os.stat_result) -> bool:
+    """Whether `path` still names the file that was opened (same device and inode)."""
+    try:
+        now = os.stat(path)
+    except FileNotFoundError:
+        return False
+    return (now.st_dev, now.st_ino) == (opened.st_dev, opened.st_ino)
 
 
 def _refuse_links(path: Path) -> None:
