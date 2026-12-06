@@ -10,6 +10,7 @@ import { WaterfallChart, type WaterfallStep } from "@/components/chart/Waterfall
 import { atPositions, periodPositions } from "@/components/chart/seriesData";
 import { writtenUnit } from "../publishedReport";
 import { STATED_GAP_CELL, statedGapWords } from "../statedGap";
+import { CELL_IN_EVIDENCE, readerCell } from "../report/leads/read";
 import {
   amount,
   bounds,
@@ -499,7 +500,12 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse:
 function thresholdGap(target: number | null, cell: string) {
   const gap = target === null ? statedGapWords(cell) : null;
   if (!gap || /^not supplied$/i.test(gap.words)) return undefined;
-  return `Threshold ${gap.words.toLowerCase()}: ${gap.reason}`;
+  // The reader rule as the bridge applies it: a citation stays in Evidence, only readable words stay.
+  const reason = readerCell(gap.reason);
+  const words = gap.words.toLowerCase();
+  return reason === CELL_IN_EVIDENCE
+    ? `Threshold ${words}; the reason is recorded in Evidence.`
+    : `Threshold ${words}: ${reason}`;
 }
 
 function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {

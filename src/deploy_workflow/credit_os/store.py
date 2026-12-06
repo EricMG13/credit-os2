@@ -1112,9 +1112,19 @@ def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, Any] | None:
-    """The assumption register of forecast.md. An unclosed `<!--` blanks every later line, so the
-    fault is named in `issues`; the register carries `warning` (the parser's fault message) only
-    when the fault block sits in the register's own section, the one place it can be truncated."""
+    """The assumption register of forecast.md (see forecast_register_read)."""
+    return forecast_register_read(folder, text, issues)[0]
+
+
+def forecast_register_read(
+    folder: str, text: str, issues: list[str]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The assumption register of forecast.md and the register fault. An unclosed `<!--` blanks
+    every later line, so the fault is named in `issues`; the register carries `warning` (the
+    parser's fault message) only when the fault block sits in the register's own section, the one
+    place it can be truncated. When the fault comes before any register section was found, the
+    register is None and the fault is the parser's message (the page cannot tell whether a
+    register existed under the blanked text); otherwise the fault is None."""
     sections = sections_of(text)
     register = register_of(sections)
     own = register_section(sections)
@@ -1137,8 +1147,8 @@ def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, An
         )
         if register is not None and section is own:
             register["warning"] = fault["message"]
-        break
-    return register
+        return register, fault["message"] if own is None else None
+    return register, None
 
 
 def source_location(root: Path, path: Any) -> Path | None:
@@ -1349,7 +1359,7 @@ def read_model(
         issuer_key = report_issuer_key(keys, identity.get("issuer_id"))
         sources, source_issues = sources_of(folder, delivery)
         issues.extend(source_issues)
-        register = handoff_text = None
+        register = handoff_text = register_fault = None
         files = delivery["files"]
         if "forecast.md" in files:
             handoff = listed_bytes(root / folder, delivery, "forecast.md")
@@ -1357,7 +1367,7 @@ def read_model(
                 issues.append(f"{folder}: forecast.md does not match its delivery record")
             else:
                 handoff_text = handoff.decode("utf-8-sig")
-                register = forecast_register(folder, handoff_text, issues)
+                register, register_fault = forecast_register_read(folder, handoff_text, issues)
         inputs = {
             name: listed_bytes(root / folder, delivery, name) if name in files else None
             for name in CASHFLOW_FILES
@@ -1387,6 +1397,8 @@ def read_model(
         ],
         "sources": sources,
         "register": register,
+        # Only when the register was lost before its own heading: the page names the gap.
+        **({"registerFault": register_fault} if register_fault else {}),
         "cashflow": cashflow,
     }
 

@@ -557,7 +557,24 @@ function AssumptionRegister({
   pathway?: string | null;
 }) {
   const register = model.register;
-  if (!register) return null;
+  if (!register) {
+    if (!model.registerFault) return null;
+    return (
+      <section
+        aria-label={`Assumption register: ${model.id}`}
+        className="cs-mod-well grid min-w-0 grid-cols-1 gap-3 rounded-ds-md border border-border-hairline p-4"
+      >
+        <p className="wrap-anywhere">Model {model.id}</p>
+        <div
+          role="note"
+          aria-label="Assumption register may be missing"
+          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+        >
+          <p className="font-medium text-warning-text">{model.registerFault}</p>
+        </div>
+      </section>
+    );
+  }
   const handoff = forecastHandoff(model, entries, folder);
   const lines = assumptionSourceLines(handoff, register);
   return (

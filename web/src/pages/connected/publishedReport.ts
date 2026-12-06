@@ -203,6 +203,8 @@ type Model = {
     /** The parser's fault message when the register may be truncated by an unclosed comment. */
     warning?: string;
   } | null;
+  /** The parser's fault message when an unclosed comment may have hidden the register (none was read). */
+  registerFault?: string;
   mode?: string;
   scope?: string | null;
   href: string;

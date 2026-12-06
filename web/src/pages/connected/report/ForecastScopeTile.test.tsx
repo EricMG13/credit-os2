@@ -151,3 +151,16 @@ it("states that the assumption register may be incomplete, in reader words, when
     "#evidence/record/notes",
   );
 });
+
+it("states that the assumption register may be missing, in reader words, when no register was read", () => {
+  const model = { id: MODEL, cashflow: { notes: [], limits: [] } } as never;
+  const fault = "An HTML comment opened at line 9 is never closed by -->";
+  const { rerender } = render(<ScopeTile model={model} register={false} />);
+  expect(screen.queryByRole("note", { name: "Assumption register may be missing" })).toBeNull();
+  rerender(<ScopeTile model={model} register={false} registerFault={fault} />);
+  const note = screen.getByRole("note", { name: "Assumption register may be missing" });
+  expect(note).toHaveTextContent(
+    "The assumption register may be missing: part of the model's handoff could not be read.",
+  );
+  expect(note).not.toHaveTextContent(/line 9|HTML comment/);
+});

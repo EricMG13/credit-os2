@@ -58,6 +58,13 @@ function bullet(threshold: string) {
   return container.querySelector("figure")?.textContent ?? "";
 }
 
+/** The threshold sentence the chart draws for the row whose threshold is a stated gap. */
+function thresholdLine(threshold: string) {
+  bullet(threshold);
+  const spans = [...document.querySelectorAll("figure span")];
+  return spans.find((span) => span.textContent.includes("Threshold"))?.textContent.trim() ?? "";
+}
+
 describe("a bullet row whose threshold is a stated gap", () => {
   it.each([
     [
@@ -70,6 +77,20 @@ describe("a bullet row whose threshold is a stated gap", () => {
     const text = bullet(cell);
     expect(text).toContain(expected);
     expect(text).not.toContain("Threshold not supplied");
+  });
+
+  it("draws a cited reason without its citation", () => {
+    const text = thresholdLine(
+      "Not applicable: no maintenance covenant (Facility agreement, page 112)",
+    );
+    expect(text.endsWith("Threshold not applicable: no maintenance covenant")).toBe(true);
+  });
+
+  it("says the reason is in Evidence when the reason is only a citation", () => {
+    const text = thresholdLine("Not calculable: credit_agreement.pdf page 112");
+    expect(text.endsWith("Threshold not calculable; the reason is recorded in Evidence.")).toBe(
+      true,
+    );
   });
 
   it("keeps Not supplied: as Threshold not supplied", () => {

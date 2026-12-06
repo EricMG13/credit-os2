@@ -3507,3 +3507,22 @@ def test_two_register_sections_warn_only_the_one_holding_the_fault():
     assert len(issues) == 1
     assert register is not None and register["rows"] == [["1", "2"]]
     assert "warning" not in register
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        ("## A\n\n<!-- open\n\n" + REGISTER, True),
+        (REGISTER + "<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n", False),
+    ],
+    ids=["before", "inside", "after", "no-fault"],
+)
+def test_a_register_lost_before_its_heading_carries_a_page_visible_fault(text, flagged):
+    register, fault = store.forecast_register_read("runs/r/deliveries/d", text, [])
+    if flagged:
+        line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        assert register is None and fault == store.unclosed_comment_message(line)
+    else:
+        assert fault is None

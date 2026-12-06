@@ -1053,3 +1053,37 @@ it("passes the register's parser warning to the scope tile as a stated gap in re
   );
   expect(scope.queryByText(/line 9|HTML comment/)).toBeNull();
 });
+
+it("passes a register fault to the scope tile as a may-be-missing note in reader words", () => {
+  const { view, model } = fixture();
+  Object.assign(model, {
+    register: null,
+    registerFault: "An HTML comment opened at line 9 is never closed by -->",
+  });
+  render(<Forecast view={view} run={run} />);
+  const scope = within(screen.getByRole("region", { name: "Scope and limits" }));
+  expect(scope.getByRole("note", { name: "Assumption register may be missing" })).toHaveTextContent(
+    "The assumption register may be missing: part of the model's handoff could not be read.",
+  );
+  expect(scope.queryByText(/line 9|HTML comment/)).toBeNull();
+});
+
+it("draws the parser's fault on Evidence where no assumption register was read", () => {
+  const { view, model } = fixture();
+  const registerFault = "An HTML comment opened at line 9 is never closed by -->";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
+  render(
+    <ReportEvidence
+      snapshot={snapshot}
+      run={run}
+      entries={view.entries}
+      target="record"
+      mode="synthetic"
+      models={[{ ...model, register: null, registerFault }]}
+    />,
+  );
+  const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
+  expect(
+    region.getByRole("note", { name: "Assumption register may be missing" }),
+  ).toHaveTextContent(registerFault);
+});

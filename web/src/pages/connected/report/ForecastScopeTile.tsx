@@ -134,6 +134,7 @@ export function ScopeTile({
   note,
   register,
   registerWarning,
+  registerFault,
   limitations = [],
   limitationHref,
 }: {
@@ -143,6 +144,8 @@ export function ScopeTile({
   register: boolean;
   /** The parser's fault message when the recorded register may be truncated. */
   registerWarning?: string;
+  /** The parser's fault message when no register was read and part of the handoff was unreadable. */
+  registerFault?: string;
   /** The forward model's own Limitations passage, every item, as written. */
   limitations?: Limitation[];
   limitationHref?: (line: number) => string;
@@ -187,6 +190,14 @@ export function ScopeTile({
         <div role="note" aria-label="Assumption register may be incomplete">
           <GapNote>
             The assumption register may be incomplete: part of the model&apos;s handoff could not be
+            read.
+          </GapNote>
+        </div>
+      )}
+      {registerFault && !register && (
+        <div role="note" aria-label="Assumption register may be missing">
+          <GapNote>
+            The assumption register may be missing: part of the model&apos;s handoff could not be
             read.
           </GapNote>
         </div>
