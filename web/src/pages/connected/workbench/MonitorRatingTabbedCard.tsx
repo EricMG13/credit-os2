@@ -67,7 +67,7 @@ function avgCell(g: readonly QueryRow[], p: string | null, s: string) {
     const v = raw == null ? null : dec(String(raw).trim().replace(/%$/, ""));
     return v === null ? [] : [{ v, u, c: SC.rowCcy(r), k: null }];
   });
-  return SC.cohortMedian(items, u, p).display;
+  return SC.cohortMedian(items, u).display;
 }
 function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
   const vs = pts.flatMap((p) => [p.medianRank, showW ? p.weightedRank : null]).filter(ok);
@@ -154,7 +154,7 @@ export function MonitorRatingTabbedCard(
   const sorted = [...(tr?.trendPoints ?? [])].sort((a, b) => a.date.localeCompare(b.date));
   const last = Date.parse(sorted.at(-1)?.date ?? "");
   const day = WIN_DAYS[win] * 86_4e5;
-  const cut = selWin && selWin !== tr?.window && !Number.isNaN(last) ? last - day : -Infinity;
+  const cut = win !== tr?.window && !Number.isNaN(last) ? last - day : -Infinity;
   const pts = sorted.filter((pt) => !(Date.parse(pt.date) < cut));
   const hasChart =
     hasTr &&

@@ -29,7 +29,7 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
   for (const row of rows.filter(isEligibleRun)) {
     const [r, sd] = [row.rv, row.storedDeltas];
     if (mode === "changes") {
-      const s = row.runChanges?.bottomLine || row.runChanges?.keyFindings?.[0] || "";
+      const s = row.runChanges?.bottomLine?.trim() || row.runChanges?.keyFindings?.[0] || "";
       const [d, ao, m] = [sd?.dmSinceAsOf, row.runAsOf?.trim(), mag(sd?.dmSinceAsOf)];
       if (!s && m === null) continue;
       const v = m !== null ? fmtGrid(d, "bps") : sd?.gapReason ? serviceText(sd.gapReason) : "–";
@@ -64,7 +64,7 @@ export function MonitorMoversCard(p: {
       <th scope="row" className={WRAP}>
         <Button
           size="sm"
-          color="link-color"
+          color="link-gray"
           className="min-h-8 min-w-8 whitespace-normal! text-left"
           onPress={p.onIssuer?.bind(null, r.key)}
         >

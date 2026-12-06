@@ -32,20 +32,20 @@ const shift2 = (d: string) => {
   return dec(`${s}${w}${f.padEnd(2, "0").slice(0, 2)}${f.slice(2) ? `.${f.slice(2)}` : ""}`);
 };
 export function readRatio(r: QueryRow, p: string | null, ks: readonly string[], exp: "x" | "%") {
-  const src = p ? (r.ratios?.[p] ?? r.cp1?.ratios[p]) : r.cp1?.ratio;
+  const src = p ? (r.ratios?.[p] ?? r.cp1?.ratios?.[p]) : r.cp1?.ratio;
   const c = ks.map((k) => src?.[k]).find((x) => x?.value);
   if (!c?.value) return null;
-  const [raw, u] = [c.value.trim(), c.unit.trim().toLowerCase()];
+  const [raw, u] = [c.value.trim(), (c.unit ?? "").trim().toLowerCase()];
   const f = exp === "%" && fractionUnit(u);
   const d = dec(f || u === "%" ? raw.replace(/%$/, "") : raw);
   const v = d === null ? null : f ? shift2(d) : !u || u === exp ? d : null;
   const k = c.cohort_key ? Object.entries(c.cohort_key).sort().join("|") || null : null;
-  return { v, u: f ? "%" : u || exp, c: rowCcy(r), k };
+  return { v, u: f ? "%" : u || exp, c: (r.currency ?? "").trim().toUpperCase(), k };
 }
-export function cohortMedian(xs: readonly Item[], u: string, pk: string | null) {
-  const uq = (fn: (x: Item) => string | null) => new Set(xs.map(fn).filter(Boolean)).size > 1;
+export function cohortMedian(xs: readonly Item[], u: string) {
+  const uq = (fn: (x: Item) => string | null) => new Set(xs.map(fn)).size > 1;
   const ks = xs.flatMap((x) => (x.k ? [x.k] : []));
-  const mixK = new Set(ks).size > 1 || (pk == null && ks.length > 0 && ks.length < xs.length);
+  const mixK = new Set(ks).size > 1 || (ks.length > 0 && ks.length < xs.length);
   const bad = xs.length < 3 || uq((x) => x.u) || uq((x) => x.c) || mixK || xs.some((x) => !x.v);
   const m = bad ? null : median(xs.flatMap((x) => (x.v ? [x.v] : [])));
   return { count: xs.length, median: m, display: m ? displayNumber(m, u, "grid") : "–" };
@@ -143,7 +143,7 @@ export function MonitorSectorChartCard(
   }
   const items = [...g.entries()]
     .sort(([a], [b]) => (a === "Unclassified" ? 1 : b === "Unclassified" ? -1 : a.localeCompare(b)))
-    .map(([sector, values]) => ({ sector, ...cohortMedian(values, unit, p.periodKey) }));
+    .map(([sector, values]) => ({ sector, ...cohortMedian(values, unit) }));
   const noSec = !p.rows.some((r) => r.taxonomy?.l1?.trim() || r.runSector?.trim());
   const hasId = (id: ModeId) => eligible.some((r) => readItem(r, p.periodKey, id)?.v != null);
   if ((noSec && items.every((i) => !i.median)) || !modes.some(([id]) => hasId(id))) return null;

@@ -4,7 +4,7 @@ import { MonitorLens } from "./MonitorLens";
 import type { QueryPayload } from "./workbenchTypes";
 
 afterEach(cleanup);
-const cv = (v: string, unit: string, ck?: string[]) => ({ value: v, unit, cohort_key: ck });
+const cv = (v: string, unit: string, ck?: string[] | null) => ({ value: v, unit, cohort_key: ck });
 const cp = (l: string, m: string, u0 = "%", k?: string[], lu = "x") => ({
   ratio: { net_debt_to_ebitda: cv(l, lu), ebitda_margin: cv(m, u0, k) },
 });
@@ -45,16 +45,10 @@ const rows = [
 type SR = string | RegExp;
 const reg = (n: string) => within(screen.getByRole("region", { name: n }));
 type R = ReturnType<typeof reg>;
-const vis = (r: R, ...ts: SR[]) => {
-  for (const t of ts) expect(r.getByText(t)).toBeVisible();
-};
-const non = (r: R, ...ts: SR[]) => {
-  for (const t of ts) expect(r.queryByText(t)).toBeNull();
-};
+const vis = (r: R, ...ts: SR[]) => ts.map((t) => expect(r.getByText(t)).toBeVisible());
+const non = (r: R, ...ts: SR[]) => ts.map((t) => expect(r.queryByText(t)).not.toBeInTheDocument());
 const tc = (e: Element | null, s: SR) => expect(e).toHaveTextContent(s);
-const qb = (r: R, n: SR) => {
-  expect(r.queryByRole("button", { name: n })).toBeNull();
-};
+const qb = (r: R, n: SR) => expect(r.queryByRole("button", { name: n })).not.toBeInTheDocument();
 const exp = (r: R, n: string) =>
   expect(r.getByRole("button", { name: `Expand ${n}` })).toBeVisible();
 const go = (r: R, role: "button" | "tab", n: SR, ...ts: SR[]) => {
@@ -63,8 +57,7 @@ const go = (r: R, role: "button" | "tab", n: SR, ...ts: SR[]) => {
 };
 const z = <V,>(s: string, v: V) => Object.fromEntries(s.split(" ").map((k) => [k, v]));
 const tr0 = { ...z("upgrades unchanged matched", 0), downgrades: 3, total: 3 };
-const g0 = "No RV snapshot";
-const tr1 = { priorMedianRank: 15, latestMedianRank: 16, gapReason: g0 };
+const tr1 = { priorMedianRank: 15, latestMedianRank: 16, gapReason: "No RV snapshot" };
 const tr = (o?: object) => ({ ...tr0, ...tr1, ...o });
 const mA = { rated: 7, medianRank: 21, cappedCount: 0, medianDm: null, medianChange: null };
 const mB = z("hasCovenants hasDownside rvLoaded", false);
@@ -73,13 +66,12 @@ const x0 = { unverified: 1, preview: 1, missing: 0 };
 const d0 = { signalState: "ok", signalStories: {}, excludedCounts: x0 };
 const bA = { showRec: false, canStart: false, activeCell: null, onSelectCell: () => {} };
 const mkLens =
-  (onI: () => void) =>
-  (r: unknown[], mon?: object, portfolioSummary: unknown = null) => {
-    const q = { ...d0, rows: r, totalCount: r.length, portfolioSummary };
+  (onIssuer: () => void) =>
+  (r: unknown[], mon?: object, pS: unknown = null, periodKey: string | null = null) => {
+    const q = { ...d0, rows: r, totalCount: r.length, portfolioSummary: pS };
     return (
       <MonitorLens
-        {...bA}
-        onIssuer={onI}
+        {...{ ...bA, onIssuer, periodKey }}
         heatmapRows={r as QueryPayload["rows"]}
         data={{ ...q, monitor: { ...m0, ...mon } } as unknown as QueryPayload}
         children={<span />}
@@ -103,7 +95,7 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   const m1 = { ...m1A, indexStatistics: idx, ratingTransitions: wTr };
   const { rerender, container } = render(lens(rows, m1, fund));
   const [sec, rat] = [reg("Sector fundamentals"), reg("Ratings & index")];
-  const li = (t: string) => sec.getByText(t).closest("li");
+  const li = (t: string) => reg("Sector fundamentals").getByText(t).closest("li");
   const goTab = (n: string, ...ts: SR[]) => {
     go(rat, "tab", n, ...ts);
     qb(rat, /Expand/);
@@ -161,4 +153,15 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   rerender(lens([{ key: "empty", taxonomy: { l1: "Tech" }, composite: "B" }], { rvLoaded: true }));
   expect(screen.queryByRole("region", { name: "Sector fundamentals" })).toBeNull();
   go(rat, "tab", "Transitions", "Retain RV history is off — no stored rating history");
+  const [fk, fp] = ["FY,2024-Q4,reported,multiple,USD".split(","), "FY:2024-Q4"];
+  const dm = (i: number) => ({ mid_3y_dm: String(330 + i * 10), currency: i < 3 ? "USD" : u });
+  const rt = (i: number) => ({ [fp]: { net_debt_to_ebitda: cv("4", "x", i < 3 ? fk : null) } });
+  const bR = m3("b", (i) => ({ composite: "B", rv: dm(i) }));
+  const kR = m3("k", (i) => ({ taxonomy: { l1: T1 }, currency: "USD", ratios: rt(i) }));
+  rerender(lens([...bR, ...kR], { rvLoaded: true }, null, fp));
+  go(reg("Sector fundamentals"), "button", /Net Leverage/);
+  tc(li(T1), /^Technology–n = 3$/);
+  goTab("Rating Averages");
+  rr(/^B\b/, "B3–––––");
+  non(rat, /350/);
 });
