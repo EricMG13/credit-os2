@@ -2898,8 +2898,10 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
     """The block's `downside_shock` must be one of CP-2A's stated scenarios (owner ruling
     2026-11-13), and the Downside row where the instructions carry `CP2G_DOWNSIDE_COPY_CONTRACT`
     and T2DS.1 designates exactly one (owner, 2026-12-06). Documented fail-open, logged at WARNING
-    with its reason (`_cp2a_scenarios`): when CP-2A is not sent, or Python did not read the whole
-    of its T2DS.1 table, nothing is checked and the block is not sent back."""
+    with its reason (`_cp2a_scenarios`), and only where the designated Downside row is not used:
+    no marker, no `Designation` column, not exactly one Downside, an unreadable Downside row, or
+    one that is not stressed. On that path, when CP-2A is not sent or Python did not read the
+    whole of T2DS.1, nothing is checked and the block is not sent back."""
     stated = inputs.downside_shock
     if stated is None:
         return ()
@@ -2907,7 +2909,6 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
         log.warning("CP-2A scenarios not checked against downside_shock: CP-2A is not sent")
         return ()
     cp2a = task.handoffs["CP-2A"].decode("utf-8")
-    scenarios = _cp2a_scenarios(cp2a)
     pair = (Decimal(stated.ebitda_decline), Decimal(stated.rate_increase))
     downside = _designated_downside(cp2a)
     if downside is not None:  # only now are the instructions asked for their marker
@@ -2925,6 +2926,7 @@ def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tu
             "`downside_shock` to null."
         )
         return (issue,)
+    scenarios = _cp2a_scenarios(cp2a)
     if not scenarios or pair in {(Decimal(s), Decimal(k)) for s, k in scenarios}:
         return ()
     shown = scenarios[:_MAX_LISTED_SCENARIOS]

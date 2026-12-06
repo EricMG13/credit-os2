@@ -161,3 +161,14 @@ def test_retained_real_block_keeps_its_verdict_without_a_designation() -> None:
         assert "(0.2 / 0.0184) is not a CP-2A scenario" in issues[0]
         assert "0.2000 / 0.3000" in issues[0]
     assert _issues(_inputs("0.3000", "0.2000"), cp2a) == ()
+
+
+def test_a_readable_downside_row_with_another_unreadable_row_logs_no_fail_open(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cp2a = DESIGNATED.replace("0.10 | 0.30", "n/a | n/a")
+    with caplog.at_level(logging.WARNING):
+        issues = _issues(_inputs("0.30", "0.40"), cp2a)
+    assert len(issues) == 1
+    assert "is not CP-2A's Downside row" in issues[0]
+    assert not [r for r in caplog.records if "not checked against downside_shock" in r.getMessage()]
