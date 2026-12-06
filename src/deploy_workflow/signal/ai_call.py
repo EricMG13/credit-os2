@@ -186,7 +186,7 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
     config_id: str,
     usd: Decimal,
     owner: str | None,
-    claim: ai_ledger.DigestClaim | None,
+    claim: ai_ledger.DigestClaim | ai_ledger.BriefingClaim | None,
     prompt: Prompt,
     verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
@@ -290,7 +290,7 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
     prompt: Prompt,
     *,
     owner: str | None = None,
-    claim: ai_ledger.DigestClaim | None = None,
+    claim: ai_ledger.DigestClaim | ai_ledger.BriefingClaim | None = None,
     verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> Answer:
     """Check the gate, reserve, make one call, settle. ai_ledger.Refused when no call may be made

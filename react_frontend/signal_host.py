@@ -52,15 +52,19 @@ from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Protocol, TypeVar, cast
+from typing import Any, Protocol, TypedDict, TypeVar, Unpack, cast
 from uuid import uuid4
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, reference_portfolios
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.signal import ai_run, fetch, service, store
+from deploy_workflow.signal import ai_run, briefings, fetch, service, store
+from deploy_workflow.signal.briefings import ScopePrincipal
 from deploy_workflow.signal.routing import Incoming
+from react_frontend.coverage_engine.authz import AuthzDenied, CoverageAuthorizer, Principal
 
 __all__ = [
     "AI_SWITCH",
@@ -68,6 +72,7 @@ __all__ = [
     "IMPORT_MAX_BODY",
     "PAGE_PATHS",
     "REPLY_HEADERS",
+    "CoverageScopeProvider",
     "FreshnessCheck",
     "ProjectionResult",
     "SignalHost",
@@ -344,6 +349,88 @@ class _DaemonPool:
                 thread.join()
 
 
+def _coverage_scope(scope_kind: str, scope_ref: str) -> dict[str, object] | None:
+    if scope_kind in briefings.PUBLIC_SCOPES:
+        return {"kind": "all"}
+    if scope_kind in ("shared_watchlist", "private_watchlist"):
+        return {"kind": "watchlist", "watchlistId": scope_ref}
+    if scope_kind == "shared_portfolio":
+        return {"kind": "portfolio", "key": scope_ref, "portfolioScope": "standing"}
+    if scope_kind == "private_fund" and (p := briefings.parse_private_fund_ref(scope_ref)):
+        return {"kind": "portfolio", "key": p[1], "portfolioScope": "run", "runFolder": p[0]}
+    return None
+
+
+class CoverageScopeProvider:
+    """ScopeProvider delegating to the real Coverage PR 2D CoverageAuthorizer."""
+
+    def __init__(
+        self,
+        wl: watchlists.WatchlistStore | None,
+        pf: reference_portfolios.Store | None,
+        owners: Callable[[str], int | None] | None = None,
+    ) -> None:
+        self._authorizer, self._wl, self._pf = CoverageAuthorizer(wl, owners), wl, pf
+
+    def _get_wl(self, p: ScopePrincipal, ref: str) -> dict[str, Any] | None:
+        if not self._wl or p.account is None or p.mode == "preview" or not ref:
+            return None
+        try:
+            return self._wl.get(p.account, ref)
+        except (watchlists.Missing, watchlists.Forbidden):
+            return None
+        except account_store.StoreError as error:
+            log.warning("watchlist read failed for %s: %s", ref, error)
+            return None
+
+    def can_read(self, principal: ScopePrincipal, scope_kind: str, scope_ref: str) -> bool:
+        cov = _coverage_scope(scope_kind, scope_ref)
+        if not briefings.principal_active(principal) or cov is None:
+            return False
+        try:
+            self._authorizer.authorize_scope(Principal(principal.account, principal.mode), cov)
+        except AuthzDenied:
+            return False
+        if scope_kind in briefings.PUBLIC_SCOPES:
+            return briefings.valid_public_ref(scope_kind, scope_ref)
+        if scope_kind == "shared_watchlist":
+            wl = self._get_wl(principal, scope_ref)
+            return wl is not None and wl["shared"] is True
+        if scope_kind == "private_watchlist":
+            wl, acct = self._get_wl(principal, scope_ref), principal.account
+            return wl is not None and acct is not None and wl["ownerId"] == acct.id
+        return scope_kind != "shared_portfolio" or (
+            self._pf is not None and bool(scope_ref) and scope_ref in set(self._pf.keys())
+        )
+
+    def resolve_issuers(
+        self, principal: ScopePrincipal, scope_kind: str, scope_ref: str
+    ) -> tuple[str, ...] | None:
+        if not self.can_read(principal, scope_kind, scope_ref):
+            return None
+        if scope_kind in ("desk_all", "market", "private_fund"):
+            return ()
+        if scope_kind == "public_issuer":
+            return (scope_ref,)
+        if scope_kind in ("shared_watchlist", "private_watchlist"):
+            wl = self._get_wl(principal, scope_ref)
+            return None if wl is None else tuple(str(i) for i in wl["items"])
+        try:
+            pos = () if self._pf is None else self._pf.load(scope_ref).positions
+            return tuple(dict.fromkeys(p.borrower for p in pos if p.borrower))
+        except reference_portfolios.StoreError as error:
+            if not isinstance(error, reference_portfolios.NotStored):
+                log.warning("portfolio read failed for %s: %s", scope_ref, error)
+            return ()
+
+
+class _HostOptions(TypedDict, total=False):
+    publish_vendor_to_coverage: bool
+    watchlist_store: watchlists.WatchlistStore | None
+    portfolio_store: reference_portfolios.Store | None
+    run_owner_lookup: Callable[[str], int | None] | None
+
+
 class SignalHost:
     """Signal as the application hosts it: the one background loop, over the store under `root`
     (``loop.root``).
@@ -358,11 +445,16 @@ class SignalHost:
         *,
         environ: Mapping[str, str],
         projection_path: Path | None = None,
-        publish_vendor_to_coverage: bool = False,
+        **options: Unpack[_HostOptions],
     ) -> None:
         self.loop = service.Loop(root, ai=ai_run.Setup(environ=ai_environ(environ)))
         self.projection_path = projection_path
-        self.publish_vendor_to_coverage = publish_vendor_to_coverage
+        self.publish_vendor_to_coverage = options.get("publish_vendor_to_coverage", False)
+        self.scope_provider = CoverageScopeProvider(
+            options.get("watchlist_store"),
+            options.get("portfolio_store"),
+            options.get("run_owner_lookup"),
+        )
         self._publish_lock = threading.Lock()
         self._executor_lock = threading.Lock()
         self._freshness_executor: _DaemonPool | None = None
@@ -551,6 +643,7 @@ class SignalHost:
             body=lambda: _json_object(data, required=True),
             optional_body=lambda: _json_object(data, required=False),
             raw_body=raw_body,
+            scope_provider=self.scope_provider,
         )
         return service.answer(self.loop.root, self.loop, request)
 

@@ -55,6 +55,7 @@ from deploy_workflow.signal import (
     ai_gate,
     ai_run,
     api_admin,
+    api_briefings,
     api_groups,
     api_issuers,
     api_logos,
@@ -337,6 +338,7 @@ _ROUTES: tuple[_Route, ...] = (
     *api_settings.ROUTES,
     *api_issuers.ROUTES,
     *api_logos.ROUTES,
+    *api_briefings.ROUTES,
 )
 
 
@@ -393,6 +395,8 @@ def answer(root: Path, loop: LoopState | None, request: _Incoming) -> _Reply:
                 loop=loop,
                 optional_body=request.optional_body,
                 raw_body=request.raw_body,
+                account=request.account,
+                scope_provider=request.scope_provider,
             )
         )
     finally:

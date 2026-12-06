@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.signal import ai_gate, identity
+from deploy_workflow.signal.briefings import ScopeProvider
 
 NEEDS_NAME = "sign in first"
 ID = "([0-9]{1,18})"  # ASCII digits only (a str pattern's \d also matches other scripts)
@@ -50,6 +51,8 @@ class Req:
     # The body when the request carries one, else {} (a route whose body is optional).
     optional_body: Callable[[], dict[str, Any]] = dict
     raw_body: Callable[[], bytes] = _no_raw_body
+    account: Account | None = None
+    scope_provider: ScopeProvider | None = None
 
     @property
     def person(self) -> identity.User:
@@ -74,6 +77,7 @@ class Incoming:
     body: Callable[[], dict[str, Any]]  # the required JSON object, or the transport's refusal
     optional_body: Callable[[], dict[str, Any]]  # the same, {} when the request carries none
     raw_body: Callable[[], bytes] = _no_raw_body
+    scope_provider: ScopeProvider | None = None
 
 
 @dataclass(frozen=True)

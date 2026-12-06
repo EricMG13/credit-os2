@@ -66,6 +66,8 @@ CALL_BOUND = timedelta(seconds=OVERALL_S) + timedelta(minutes=1)
 MAX_CAP = Decimal(100000)
 DIGESTS_PER_DAY = 50  # the digest writer's calls a UTC day for the whole service, until set
 DIGESTS_PER_NAME = 5  # the digest writer's calls a UTC day for one name's digests, until set
+BRIEFINGS_PER_DAY = 50  # briefing calls a UTC day for the whole service, until set
+BRIEFINGS_PER_NAME = 5  # briefing calls a UTC day for one user's briefings, until set
 MAX_DIGESTS_PER_DAY = 1000  # the most either limit may be set to
 NOT_SENT_KEPT = timedelta(days=1)
 PRUNE_SPAN = timedelta(days=30)
@@ -74,6 +76,8 @@ _CAP = "ai_cap_usd"
 _OFF = "ai_switched_off"
 _PER_DAY = "ai_digests_per_day"
 _PER_NAME = "ai_digests_per_name"
+_BRIEFINGS_PER_DAY = "ai_briefings_per_day"
+_BRIEFINGS_PER_NAME = "ai_briefings_per_name"
 _NOT_SENT = "not_sent:%"  # the outcome of a call the adapter established was not sent
 
 _STORE_ID = re.compile(r"[0-9a-f]{16}", re.ASCII)
@@ -176,6 +180,13 @@ class ClaimLost(Refused):
 @dataclass(frozen=True)
 class DigestClaim:
     digest_id: int
+    claimed_at: str
+
+
+@dataclass(frozen=True)
+class BriefingClaim:
+    run_id: int
+    triggered_by: str
     claimed_at: str
 
 
@@ -324,18 +335,40 @@ def _day_span(at: datetime) -> tuple[str, str]:
     return f"{day:%Y-%m-%d}", f"{day + timedelta(days=1):%Y-%m-%d}"
 
 
-def digest_calls_on(db: sqlite3.Connection, at: datetime, owner: str | None = None) -> int:
+def briefings_per_day(db: sqlite3.Connection) -> int:
+    return _stored_count(db, _BRIEFINGS_PER_DAY, BRIEFINGS_PER_DAY)
+
+
+def set_briefings_per_day(db: sqlite3.Connection, count: int, now: datetime) -> None:
+    _set_count(db, _BRIEFINGS_PER_DAY, _parse_count(str(count), "briefing calls a day", 50), now)
+
+
+def briefings_per_name(db: sqlite3.Connection) -> int:
+    return _stored_count(db, _BRIEFINGS_PER_NAME, BRIEFINGS_PER_NAME)
+
+
+def set_briefings_per_name(db: sqlite3.Connection, count: int, now: datetime) -> None:
+    _set_count(db, _BRIEFINGS_PER_NAME, _parse_count(str(count), "briefings a name/day", 5), now)
+
+
+def digest_calls_on(
+    db: sqlite3.Connection, at: datetime, owner: str | None = None, *, purpose: Purpose = "digest"
+) -> int:
     """The digest-writer calls reserved in `at`'s UTC day (for `owner`'s digests, when given),
     whatever became of them, except calls the adapter established were not sent."""
     start, end = _day_span(at)
     sql = (
-        "SELECT COUNT(*) FROM ai_usage WHERE purpose='digest' AND reserved_at >= ?"
+        "SELECT COUNT(*) FROM ai_usage WHERE purpose=? AND reserved_at >= ?"
         " AND reserved_at < ? AND outcome NOT LIKE ?"
     )
-    params: tuple[str, ...] = (start, end, _NOT_SENT)
+    params: tuple[str, ...] = (purpose, start, end, _NOT_SENT)
     if owner is not None:
         sql, params = sql + " AND owner=?", (*params, owner)
     return int(db.execute(sql, params).fetchone()[0])
+
+
+def briefing_calls_on(db: sqlite3.Connection, at: datetime, owner: str | None = None) -> int:
+    return digest_calls_on(db, at, owner, purpose="briefing")
 
 
 def name_calls_on(db: sqlite3.Connection, owner: str, at: datetime) -> int:
@@ -343,18 +376,18 @@ def name_calls_on(db: sqlite3.Connection, owner: str, at: datetime) -> int:
     return digest_calls_on(db, at, owner)
 
 
-def day_full(count: int) -> str:
+def day_full(count: int, what: str = "digests") -> str:
     """Why a digest call is refused once the day's calls are made."""
     return (
-        f"the digests have made today's {count} model calls, the most a day allows;"
+        f"the {what} have made today's {count} model calls, the most a day allows;"
         " the others wait until 00:00 UTC"
     )
 
 
-def name_full(count: int) -> str:
+def name_full(count: int, what: str = "digests") -> str:
     """Why a digest call is refused once a name's digests have made the day's calls."""
     return (
-        f"this name's digests have made today's {count} model calls, the most a name may make"
+        f"this name's {what} have made today's {count} model calls, the most a name may make"
         " a day; they wait until 00:00 UTC"
     )
 
@@ -443,16 +476,51 @@ def _prune(db: sqlite3.Connection, now: datetime) -> None:
     )
 
 
+_CLAIM_MSG = "the briefing claim is no longer held by this run"
+
+
 def _claim_refusal(
-    db: sqlite3.Connection, owner: str | None, claim: DigestClaim | None
+    db: sqlite3.Connection, owner: str | None, claim: DigestClaim | BriefingClaim | None
 ) -> ClaimLost | None:
     if claim is None:
         return None
+    if isinstance(claim, BriefingClaim):
+        row = db.execute(
+            "SELECT 1 FROM briefing_runs WHERE id=? AND triggered_by=? AND claimed_at=?"
+            " AND status='claimed' AND ai_usage_id IS NULL",
+            (claim.run_id, claim.triggered_by, claim.claimed_at),
+        ).fetchone()
+        return ClaimLost(_CLAIM_MSG) if row is None else None
     row = db.execute(
         "SELECT 1 FROM digests WHERE id=? AND owner=? AND claimed_at=?",
         (claim.digest_id, owner, claim.claimed_at),
     ).fetchone()
     return ClaimLost("the digest claim is no longer held by this run") if row is None else None
+
+
+def _validate_reservation(
+    purpose: Purpose,
+    usd: Decimal,
+    ruled_cap: Decimal,
+    owner: str | None,
+    claim: DigestClaim | BriefingClaim | None,
+) -> None:
+    if not isinstance(usd, Decimal) or not usd.is_finite() or usd <= 0:
+        raise StoreError("a reservation is a positive Decimal amount")
+    if not isinstance(ruled_cap, Decimal) or not ruled_cap.is_finite() or ruled_cap <= 0:
+        raise StoreError("the ruled cap is a positive Decimal amount")
+    needs_owner = purpose in ("digest", "briefing")
+    valid_owner = isinstance(owner, str) and bool(owner.strip())
+    if needs_owner != (owner is not None) or (needs_owner and not valid_owner):
+        raise StoreError(
+            "a digest or briefing call names a non-empty owner, and only those calls do"
+        )
+    if isinstance(claim, DigestClaim) and purpose != "digest":
+        raise StoreError("a digest claim requires purpose='digest'")
+    if purpose == "briefing" and not isinstance(claim, BriefingClaim):
+        raise StoreError("a briefing call requires a BriefingClaim")
+    if isinstance(claim, BriefingClaim) and (purpose != "briefing" or owner != claim.triggered_by):
+        raise StoreError("a briefing claim requires purpose='briefing' and matching owner")
 
 
 def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold, time) and its cap
@@ -464,7 +532,7 @@ def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold
     *,
     ruled_cap: Decimal,
     owner: str | None = None,
-    claim: DigestClaim | None = None,
+    claim: DigestClaim | BriefingClaim | None = None,
     verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
     """Hold `usd` for one call and return the call's id; Refused when no call may be made.
@@ -474,13 +542,9 @@ def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold
     the very next call. A digest call names `owner`, its digest's owner, for the per-name limit
     (StoreError without one); a story call names none. The checks and the hold are one write
     transaction."""
-    if not isinstance(usd, Decimal) or not usd.is_finite() or usd <= 0:
-        raise StoreError("a reservation is a positive Decimal amount")
-    if not isinstance(ruled_cap, Decimal) or not ruled_cap.is_finite() or ruled_cap <= 0:
-        raise StoreError("the ruled cap is a positive Decimal amount")
-    if (purpose in ("digest", "briefing")) != isinstance(owner, str):
-        raise StoreError("a digest or briefing call names its owner, and only those calls do")
+    _validate_reservation(purpose, usd, ruled_cap, owner, claim)
     month = month_of(now)
+    usage_id = 0
     with _write_transaction(db):
         _expire(db, now)  # committed whether or not the call is refused
         _prune(db, now)
@@ -497,10 +561,19 @@ def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold
                 " outcome, reserved_at) VALUES(?, ?, ?, ?, ?, 'open', 'in progress', ?)",
                 (purpose, owner, config_id, month, money_text(usd), _utc_text(now)),
             )
+            assert cur.lastrowid is not None
+            usage_id = cur.lastrowid
+            if isinstance(claim, BriefingClaim):
+                bound = db.execute(
+                    "UPDATE briefing_runs SET ai_usage_id = ? WHERE id = ? AND triggered_by = ?"
+                    " AND claimed_at = ? AND status = 'claimed' AND ai_usage_id IS NULL",
+                    (usage_id, claim.run_id, claim.triggered_by, claim.claimed_at),
+                )
+                if bound.rowcount != 1:
+                    raise ClaimLost(_CLAIM_MSG)
     if refusal is not None:
         raise refusal
-    assert cur.lastrowid is not None
-    return cur.lastrowid
+    return usage_id
 
 
 def _refusal(  # noqa: PLR0913 -- the call's purpose, hold, time, ruled cap and owner
@@ -518,12 +591,15 @@ def _refusal(  # noqa: PLR0913 -- the call's purpose, hold, time, ruled cap and 
     if stored is None:
         return Refused("no monthly cap is set")
     limit = min(stored, ruled_cap)
-    if purpose == "digest":
-        per_day, per_name = digests_per_day(db), digests_per_name(db)
-        if digest_calls_on(db, now) >= per_day:
-            return Refused(day_full(per_day))
-        if owner is not None and digest_calls_on(db, now, owner) >= per_name:
-            return NameFull(name_full(per_name))
+    if purpose in ("digest", "briefing"):
+        what = "digests" if purpose == "digest" else "briefings"
+        per_day = digests_per_day(db) if purpose == "digest" else briefings_per_day(db)
+        per_name = digests_per_name(db) if purpose == "digest" else briefings_per_name(db)
+        calls_on = digest_calls_on if purpose == "digest" else briefing_calls_on
+        if calls_on(db, now) >= per_day:
+            return Refused(day_full(per_day, what))
+        if owner is not None and calls_on(db, now, owner) >= per_name:
+            return NameFull(name_full(per_name, what))
     if exact_sum((totals(db, month_of(now)).total, usd)) > limit:
         return Refused(f"the call would pass the monthly cap of {CURRENCY} {money_text(limit)}")
     return None
@@ -569,17 +645,25 @@ def relabel(db: sqlite3.Connection, call_id: int, outcome: str) -> None:
 
 
 __all__ = [
+    "BRIEFINGS_PER_DAY",
+    "BRIEFINGS_PER_NAME",
     "CALL_BOUND",
     "CURRENCY",
     "DIGESTS_PER_DAY",
     "DIGESTS_PER_NAME",
     "OUTCOME_MAX",
     "STALE_AFTER",
+    "BriefingClaim",
+    "ClaimLost",
+    "DigestClaim",
     "Month",
     "NameFull",
     "Purpose",
     "Refused",
     "SourceRevoked",
+    "briefing_calls_on",
+    "briefings_per_day",
+    "briefings_per_name",
     "cap",
     "clear",
     "day_full",
@@ -595,6 +679,8 @@ __all__ = [
     "parse_per_name",
     "relabel",
     "reserve",
+    "set_briefings_per_day",
+    "set_briefings_per_name",
     "set_cap",
     "set_digests_per_day",
     "set_digests_per_name",
