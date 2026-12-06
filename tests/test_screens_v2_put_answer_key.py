@@ -86,7 +86,7 @@ class _Handler(SimpleNamespace):
         return self.body
 
 
-def _call(
+def _call(  # noqa: PLR0913 - one request: store, caller, method, target, body, headers
     store: screens.Store,
     account: Account,
     command: str,
@@ -100,7 +100,7 @@ def _call(
     return result
 
 
-def _put(
+def _put(  # noqa: PLR0913 - _call's arguments, defaulting the v2 query
     store: screens.Store,
     account: Account,
     screen_id: str,
@@ -139,15 +139,17 @@ def test_the_schema_header_selects_v2_too(tmp_path: Path, lists: watchlists.Watc
     made = _fund(store, lists)
     body = {k: v for k, v in made.items() if k not in ("id", "revision")}
     done = _put(
-        store, OWNER, made["id"], body | {"revision": 1}, query="",
+        store, OWNER, made["id"], body | {"name": "Header", "revision": 1}, query="",
         headers={"X-Coverage-Schema": "2"},
     )  # fmt: skip
     assert done.status == 200
-    assert done.body["revision"] == 2
+    assert done.body["revision"] == 2  # an unchanged PUT is a no-op, so the body renames
     both = _put(
-        store, OWNER, made["id"], body | {"revision": 2}, headers={"X-Coverage-Schema": "2"}
-    )
+        store, OWNER, made["id"], body | {"name": "Both", "revision": 2},
+        headers={"X-Coverage-Schema": "2"},
+    )  # fmt: skip
     assert both.status == 200
+    assert store.get(1, made["id"], schema=2)["name"] == "Both"
 
 
 # 3
