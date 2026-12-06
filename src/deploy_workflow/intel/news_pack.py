@@ -12,7 +12,7 @@ import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
@@ -22,6 +22,12 @@ from deploy_workflow.intel.windows import DateWindow, in_window, resolve_window
 
 log = logging.getLogger(__name__)
 NEWS_PACK_FILENAME, NEWS_PACK_SCHEMA = "_news_pack.json", "news_pack/1"
+NEWS_PACK_SEALED_NAME, NEWS_PACK_VIEW_NAME = "news_pack_sealed.json", "news_pack_view.json"
+NEWS_PACK_RESERVED_NAMES = frozenset(
+    {NEWS_PACK_FILENAME, NEWS_PACK_SEALED_NAME, NEWS_PACK_VIEW_NAME}
+)
+_RESERVED_FOLDED = frozenset(name.casefold() for name in NEWS_PACK_RESERVED_NAMES)
+_SEALED_FOLDED = frozenset({NEWS_PACK_FILENAME.casefold(), NEWS_PACK_SEALED_NAME.casefold()})
 NEWS_PACK_VIEW_SCHEMA, DEFAULT_LOOKBACK_PRESET = "news_pack_model_view/1", "1Y"
 LOOKBACK_PRESETS = ("3M", "6M", "1Y", "2Y", "since_prior_run")
 MAX_RUN_LOCAL_EMAIL_BYTES = _san.MAX_RAW_EML_BYTES
@@ -331,6 +337,44 @@ def parse_run_local_email(raw: bytes, *, filename: str) -> RunLocalEmailItem:
     prose = "\n".join(p for p in (subj, san.body_text) if p)
     sm = _scrub_urls(san.summary)[: _san.SUMMARY_LIMIT]
     return RunLocalEmailItem(f"rl-{sha[:12]}", sha, fn, san.date_utc, subj, sm, prose)
+
+
+def is_news_pack_reserved(name: str) -> bool:
+    """Return True when the basename of ``name`` is a reserved News Pack filename."""
+    base = PurePosixPath(name.replace("\\", "/")).name
+    return base.casefold() in _RESERVED_FOLDED
+
+
+def module_sources[T](
+    sources: Mapping[str, T],
+    module_id: str,
+    *,
+    news_pack_view: T | None = None,
+) -> dict[str, T]:
+    """Filter ``sources`` by module boundary, isolating News Pack artifacts to CP-NEWS."""
+    if module_id != "CP-NEWS":
+        return {k: v for k, v in sources.items() if not is_news_pack_reserved(k)}
+    if news_pack_view is not None:
+        out = {k: v for k, v in sources.items() if not is_news_pack_reserved(k)}
+        out[NEWS_PACK_VIEW_NAME] = news_pack_view
+        return out
+    if NEWS_PACK_VIEW_NAME in sources:
+        return {
+            k: v
+            for k, v in sources.items()
+            if PurePosixPath(k.replace("\\", "/")).name.casefold() not in _SEALED_FOLDED
+        }
+    return dict(sources)
+
+
+def update_sealed_run_local_attachments(
+    sealed_raw: bytes, attachments: Iterable[RunLocalEmailItem]
+) -> bytes:
+    """Replace ``run_local_attachments`` on an existing sealed pack without re-querying Signal."""
+    sealed = load_sealed_news_pack(sealed_raw)
+    dedup = {(a.id, a.sha256): a for a in attachments}
+    loc_d = [asdict(dedup[k]) for k in sorted(dedup)]
+    return _cjson({**sealed, "run_local_attachments": loc_d})
 
 
 def build_sealed_news_pack(
