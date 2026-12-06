@@ -115,7 +115,7 @@ it("applies scope, reference and period independently and clears all selections"
   fireEvent.click(screen.getByRole("option", { name: "Standing · CLO" }));
   await choose(/Period\*?$/, "Q3 2024 · 9M");
   await choose(/Period\*?$/, "Q4 2024 · FY");
-  expect(within(screen.getByRole("row", issuerRow)).getAllByText("–")).toHaveLength(3);
+  expect(within(screen.getByRole("row", issuerRow)).getAllByText("–")).toHaveLength(7);
   expect(query()).toMatchObject({
     scope: { kind: "sector", values: ["Industrials"] },
     recommendationReference: { kind: "standing", key: "clo" },

@@ -3,13 +3,26 @@ import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { displayNumber } from "@/utils/displayNumber";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
+import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
 import { filterAst } from "./FilterDrawer";
 import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
+import {
+  LinkBtn,
+  MonitorLens,
+  ratio,
+  rvText,
+  SUMMARY_COLS,
+  SUMMARY_GROUPS,
+  type SummaryProps,
+  toggleKey,
+  written,
+} from "./MonitorLens";
 import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import {
   CoverageHttpError,
@@ -17,7 +30,7 @@ import {
   issuerWithRevisionRecovery,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
-import type { CoverageEnvelope, MetaPayload, QueryPayload, QueryRow } from "./workbenchTypes";
+import type { CoverageEnvelope, MetaPayload } from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
   if (error instanceof CoverageHttpError) return error;
@@ -54,86 +67,117 @@ function Pending({
   );
 }
 
-function leverage(row: QueryRow, periodKey: string | null) {
-  const ratios = periodKey
-    ? (row.ratios?.[periodKey] ?? row.cp1?.ratios?.[periodKey])
-    : row.cp1?.ratio;
-  const cell = ratios?.net_debt_to_ebitda ?? ratios?.net_leverage;
-  if (cell?.value == null || cell.value === "") return "–";
-  return `${cell.value}${cell.unit ?? ""}${cell.origin === "computed" ? " · computed" : ""}`;
-}
-
-function PreviewTable({
-  data,
-  issuer,
-  periodKey,
-  showRec,
-  onIssuer,
-  onTrace,
-}: {
-  data: QueryPayload;
-  issuer?: string | null;
-  periodKey: string | null;
-  showRec: boolean;
-  onIssuer: (key: string) => void;
-  onTrace: (id: string) => void;
-}) {
-  const headers = ["Issuer", "As of", "Net leverage"];
-  if (showRec) headers.push("Proposed recommendation");
-  const { unverified, preview, missing } = data.excludedCounts;
+function MonitorSummary(p: SummaryProps) {
+  const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
+  const [collapsed, setCollapsed] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
+  const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
+  const toggleRow = (k: string) => {
+    setSelected((s) => toggleKey(s, k));
+  };
   return (
     <section className="cs-cov-card min-w-0" aria-label="Scope summary">
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 aria-live="polite" className="text-base font-semibold text-text-primary tabular-nums">
           {data.totalCount} {data.totalCount === 1 ? "issuer" : "issuers"} in scope
         </h3>
         <p className="text-small text-text-secondary tabular-nums">
-          Showing {data.rows.length} · Excluded {unverified} unverified, {preview} preview,{" "}
-          {missing} missing
+          Showing {data.rows.length} · Excluded {ex.unverified} unverified, {ex.preview} preview,{" "}
+          {ex.missing} missing
         </p>
-        {data.cohortTraceId && (
-          <Button size="sm" color="tertiary" onPress={onTrace.bind(null, data.cohortTraceId)}>
+        {selected.size > 0 && (
+          <span className="inline-flex items-center gap-2 text-small text-text-secondary tabular-nums">
+            {selected.size} selected
+            <Button size="sm" color="tertiary" onPress={setSelected.bind(null, new Set())}>
+              Clear selection
+            </Button>
+          </span>
+        )}
+        {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full Screener →</LinkBtn>}
+        <Button
+          size="sm"
+          color="tertiary"
+          aria-expanded={!collapsed}
+          onPress={setCollapsed.bind(null, !collapsed)}
+        >
+          {collapsed ? "Show table" : "Hide table"}
+        </Button>
+        {traceId && (
+          <Button size="sm" color="tertiary" onPress={onTrace.bind(null, traceId)}>
             Cohort trace
           </Button>
         )}
       </div>
-      <table className="cs-cov-table table-fixed tabular-nums" aria-label="Issuer preview">
-        <thead>
-          <tr>
-            {headers.map((header) => (
-              <th key={header} scope="col">
-                {header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {data.rows.map((row) => (
-            <tr
-              key={row.key}
-              className={row.key === issuer ? "bg-surface-selected" : undefined}
-              aria-current={row.key === issuer || undefined}
-            >
-              <th scope="row" className="wrap-anywhere whitespace-normal">
-                <Button
-                  color="link-gray"
-                  className="min-h-8"
-                  onPress={onIssuer.bind(null, row.key)}
-                >
-                  {serviceText(row.name || "–")}
-                </Button>
-              </th>
-              <td>{row.runAsOf || "–"}</td>
-              <td>{leverage(row, periodKey)}</td>
-              {showRec && (
-                <td>
-                  {serviceText(row.status === "proposed" ? row.finalRecommendation || "–" : "–")}
-                </td>
-              )}
+      <div
+        className="cs-cov-table-wrap"
+        {...scrollRegion(true, "Scope summary table")}
+        hidden={collapsed}
+      >
+        <table className="cs-cov-table tabular-nums" aria-label="Monitor Summary Table">
+          <thead>
+            <tr>
+              {SUMMARY_GROUPS.map(([t, s]) => (
+                <th key={t} scope="colgroup" colSpan={s}>
+                  {t}
+                </th>
+              ))}
+              {showRec && <th scope="colgroup">Recommendation</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+            <tr>
+              {cols.map((h) => (
+                <th key={h} scope="col">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {data.rows.slice(0, 15).map((row) => (
+              <tr
+                key={row.key}
+                className={row.key === issuer ? "bg-surface-selected" : undefined}
+                aria-current={row.key === issuer || undefined}
+              >
+                <td>
+                  <input
+                    aria-label={`Select ${written(row.name)}`}
+                    type="checkbox"
+                    className="size-4 accent-current"
+                    checked={selected.has(row.key)}
+                    onChange={toggleRow.bind(null, row.key)}
+                  />
+                </td>
+                <th scope="row" className="wrap-anywhere whitespace-normal">
+                  <LinkBtn onPress={onIssuer.bind(null, row.key)}>{written(row.name)}</LinkBtn>
+                </th>
+                <td>{serviceText(row.runAsOf || "–")}</td>
+                <td>{written(row.composite === "NR" ? null : row.composite)}</td>
+                <td>{ratio(row, periodKey, "netLeverage", stats)}</td>
+                <td>{ratio(row, periodKey, "interestCover")}</td>
+                <td>{rvText(row.rv?.mid_3y_dm, "bps")}</td>
+                <td>{rvText(row.rv?.["Δ1M"], "pts")}</td>
+                {showRec && (
+                  <td>
+                    {serviceText(row.status === "proposed" ? row.finalRecommendation || "–" : "–")}
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+          {stats && stats.count >= 3 && (
+            <tfoot className="border-t border-border-hairline">
+              <tr>
+                <th scope="row" colSpan={4}>
+                  Cohort median · computed · n = {stats.count}
+                </th>
+                <td>{serviceText(displayNumber(stats.median, "x", "grid"))}</td>
+                <td colSpan={showRec ? 4 : 3} />
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
     </section>
   );
 }
@@ -224,6 +268,8 @@ function Monitor({
     },
     [inspector, snapshotRevision, scope, recRef, refreshRevision, retry],
   );
+  const showRec = recRef.kind !== "none";
+  const linked = issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null;
   const onRetry = () => {
     autoRecovered.current = null;
     if (!failure && !error && revision.current === snapshotRevision) return false;
@@ -242,7 +288,7 @@ function Monitor({
   const dw = {
     load: loadIssuer,
     periodKey,
-    showRec: recRef.kind !== "none",
+    showRec,
     peers: rows,
     onClose: () => {
       autoRecovered.current = null;
@@ -264,7 +310,8 @@ function Monitor({
       ))}
       {!data ? (
         <Pending value={failure} error={error} retry={retry} />
-      ) : data.rows.length === 0 ? (
+      ) : data.rows.length === 0 &&
+        (!data.portfolioSummary || selection.filters.leaves.length > 0) ? (
         <CleanEmptyState
           title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
           description={
@@ -276,14 +323,22 @@ function Monitor({
           icon={BarChartSquare02}
         />
       ) : (
-        <PreviewTable
-          data={data}
-          issuer={issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null}
-          periodKey={periodKey}
-          showRec={recRef.kind !== "none"}
-          onIssuer={setInspector}
-          onTrace={setTrace}
-        />
+        <MonitorLens data={data} showRec={showRec} canStart={canStart}>
+          {data.rows.length > 0 && (
+            <MonitorSummary
+              data={data}
+              issuer={linked}
+              periodKey={periodKey}
+              showRec={showRec}
+              onIssuer={(key) => {
+                setInspector(key);
+              }}
+              onTrace={(id) => {
+                setTrace(id);
+              }}
+            />
+          )}
+        </MonitorLens>
       )}
       {inspector ? <IssuerInspector {...dw} /> : drawer}
     </>
