@@ -1913,6 +1913,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                     env=environment,
                     signal_search=make_signal_story_search(signal_root),
                 ),
+                signal_authority_verifier=make_signal_authority_verifier(signal_root),
             )
             result = run_handoffs(
                 manifest,
