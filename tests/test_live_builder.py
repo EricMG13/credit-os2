@@ -249,6 +249,8 @@ def test_issuer_collision_and_malformed_scorecard(tmp_path: Path) -> None:
         clo = next(item for item in result["portfolios"] if item["key"] == "clo")
         assert clo["ambiguousPositions"] == 1
         assert result["portfolioMembers"]["standing", "", "clo"] == []
+        summary = result["portfolioSummaries"]["standing", "", "clo"]
+        assert (summary["heldPositions"], summary["matchedPositions"]) == (1, 0)
         assert good["qualitativeText"].startswith("Cash conversion")
         assert bad["factors"] == bad["assessments"] == {} and bad["runSector"] is None
         assert bad["scorecardGap"] == "Malformed CP-2 scorecard."
@@ -328,3 +330,33 @@ def test_trace_units_and_notes() -> None:
     assert eby[("Capex / revenue", "FY2024", "0.02")]["unit"] == ""
     assert eby[("Net debt / EBITDA", "FY2024", "4.88")]["unit"] == "x"
     assert eby[("NET SALES", "FY2024", "7940")]["unit"] == "USD millions"
+
+
+def test_live_rv_book_populates_monitor_medians_without_units_dict(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    _publish(layout)
+    data_js = layout.engine / "library" / "data.js"
+    pub = json.loads(data_js.read_text().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    issuers = [
+        ("field", "Amber Field Lux Sarl"),
+        ("point", "Amber Point Holdings Inc"),
+        ("aurvear", "Aurvear Lux Sarl"),
+    ]
+    pub["catalogue"]["real"] = [{"id": k, "name": n, "date": "2026-06-30"} for k, n in issuers]
+    pub["workspace"]["runs"] = {
+        k: {"folder": k, "issuerKey": k, "publicationVerified": True, "assessmentScope": "standard"}
+        for k, _ in issuers
+    }
+    data_js.write_text(f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8")
+    desk = Desk(tmp_path, lambda: NOW)
+    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx")), enabled=True))
+    desk.refresh_due()
+    desk.set_aliases([])
+    SignalProjectionPublisher(tmp_path).publish_candidate(
+        1, {"identities": [{"library_key": k, "name": n} for k, n in issuers]}
+    )
+    deps = live.LiveDeps(layout, desk, tmp_path, clock=lambda: NOW)
+    svc, reader = live.make_coverage_service(deps)
+    with closing(desk), closing(reader):
+        monitor = svc.query(LOCAL, {})["data"]["monitor"]
+        assert monitor["medianDm"] == "503" and monitor["medianChange"] == "0.3125"
