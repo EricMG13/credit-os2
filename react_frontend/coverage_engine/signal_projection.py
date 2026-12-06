@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import CancelledError as _Cancel
 from concurrent.futures import ThreadPoolExecutor
@@ -58,6 +59,7 @@ class SignalProjection:
     news_by_library_key: Mapping[str, Any]
     linked_identities: tuple[PinnedSignalIdentity, ...]
     story_count: int
+    epoch: str = ""
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,10 @@ def _load_projection(path: Path) -> SignalProjection | None:
         for i in raw.get("identities", ())
     )
     count = sum(i.get("count7d", 0) for i in news.values())
-    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count)
+    epoch = raw.get("epoch", "")
+    if not isinstance(epoch, str):
+        raise TypeError("Invalid Signal projection epoch")
+    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch)
 
 
 class SignalProjectionPublisher:
@@ -121,7 +126,10 @@ class SignalProjectionPublisher:
                 return False
             stamp = published_at or datetime.now(UTC).isoformat()
             data = {"news": payload.get("news", {}), "identities": payload.get("identities", [])}
+            # A lost or absent file starts a new epoch; consumers treat it as a reset.
+            epoch = _read_json(self._path).get("epoch")
             data.update(generation=candidate_generation, publishedAt=stamp)
+            data["epoch"] = epoch if isinstance(epoch, str) and epoch else uuid.uuid4().hex
             self._path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".cov-sig-", suffix=".tmp")
             try:
@@ -216,8 +224,13 @@ class SignalProjectionReader:
                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
         with self._lock:
             if proj is not None:
-                if self._last_good is not None and proj.generation < self._last_good.generation:
-                    proj = self._last_good
+                last = self._last_good
+                if (
+                    last is not None
+                    and proj.generation < last.generation
+                    and proj.epoch == last.epoch
+                ):
+                    proj = last
                 self._last_good = proj
                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
             return _result(state, self._last_good, t0)
@@ -262,7 +275,9 @@ def issuer_identities_with_pin(
                 for i in proj.linked_identities
             )
             if desk is not None:
-                desk.update_pinned_signal_identities(pinned, generation=proj.generation)
+                desk.update_pinned_signal_identities(
+                    pinned, generation=proj.generation, epoch=proj.epoch
+                )
     if desk is not None:
         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
         pinned = desk.pinned_signal_identities(deadline_s=remaining)

@@ -357,8 +357,7 @@ _STORE_TABLES = (
         book_seq INTEGER NOT NULL DEFAULT 0, check_started TEXT, check_seen TEXT,
         schema_version TEXT NOT NULL DEFAULT 'legacy_multitab_v1', workbook_as_of_date TEXT,
         date_source TEXT NOT NULL DEFAULT 'read_time',
-        book_notices_json TEXT NOT NULL DEFAULT '[]',
-        pinned_signal_generation INTEGER NOT NULL DEFAULT 0)""",
+        book_notices_json TEXT NOT NULL DEFAULT '[]')""",
     """CREATE TABLE IF NOT EXISTS tabs (
         position INTEGER PRIMARY KEY, tab TEXT NOT NULL UNIQUE, result TEXT NOT NULL,
         kept INTEGER NOT NULL, rows_read_at TEXT, headers_json TEXT NOT NULL,
@@ -385,6 +384,11 @@ _STORE_TABLES = (
         library_key TEXT NOT NULL, name TEXT NOT NULL, cik TEXT NOT NULL,
         aliases_json TEXT NOT NULL, updated_at TEXT NOT NULL, generation INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (library_key, name, cik))""",
+    # A side table, so `state` keeps main's columns and main can reopen this store (it ignores
+    # extra tables). `epoch` names the projection file's lifetime: a new epoch is a reset.
+    """CREATE TABLE IF NOT EXISTS pinned_signal_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
+        epoch TEXT NOT NULL DEFAULT '')""",
     *market_history.HISTORY_TABLES,
 )
 
@@ -446,12 +450,20 @@ def _shape_current(db: sqlite3.Connection) -> bool:
     return all(_found_columns(db, name) == want for name, want in _expected_columns().items())
 
 
+_LEGACY_PIN_COLUMN = ("pinned_signal_generation", "INTEGER", 1, "0", 0)
+
+
 def _bring_to_shape(db: sqlite3.Connection) -> None:
     """Inside a write transaction: create the missing tables and add the columns an older shape
     lacks. A table already there must hold a leading run of its columns (the older shapes of
-    this store grew only at the end); any other table is refused (no silent adoption)."""
+    this store grew only at the end); any other table is refused (no silent adoption). A `state`
+    that also carries the one trailing `pinned_signal_generation` column (the earlier shape of
+    this change) is moved to `pinned_signal_state` and the column dropped."""
     expected = _expected_columns()
     before = {name: _found_columns(db, name) for name in expected}
+    legacy_pin = before["state"] == (*expected["state"], _LEGACY_PIN_COLUMN)
+    if legacy_pin:
+        before["state"] = expected["state"]
     for name, found in before.items():
         if found != expected[name][: len(found)]:
             raise sqlite3.DatabaseError("The market store has a table of another shape.")
@@ -476,6 +488,13 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
     if ("state", "attempt_seq") in added:
         db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
     market_history.ensure_history_schema(db)
+    db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
+    if legacy_pin:
+        db.execute(
+            "UPDATE pinned_signal_state SET generation = MAX(generation,"
+            " COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0))"
+        )
+        db.execute("ALTER TABLE state DROP COLUMN pinned_signal_generation")
 
 
 def _migrate(db: sqlite3.Connection) -> None:
@@ -1511,12 +1530,24 @@ class Desk:
             market_history.require_meta(db.execute(sql, (enabled,)).fetchone())
 
     def purge_history(self) -> int:
-        with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-            revision = market_history.purge_history_rows(db, self._clock())
-            hooks = tuple(self._purge_hooks)
+        compact_error: sqlite3.Error | None = None
+        with self._lock, closing(self._connect()) as db:
+            db.execute("PRAGMA secure_delete = ON")  # freed pages are zeroed, not left readable
+            with _transaction(db, "BEGIN IMMEDIATE"):
+                revision = market_history.purge_history_rows(db, self._clock())
+                hooks = tuple(self._purge_hooks)
+            try:  # also drops bytes freed earlier (a same-day snapshot replaced)
+                db.execute("VACUUM")
+            except sqlite3.Error as error:
+                compact_error = error
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:
             hook(revision)
+        if compact_error is not None:
+            _LOGGER.warning("RV history compaction failed (%s).", type(compact_error).__name__)
+            raise MarketFileError(
+                "RV history was purged, but the store file could not be compacted; purge again."
+            ) from compact_error
         return revision
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
@@ -1610,30 +1641,40 @@ class Desk:
         return self._refresh_pins(epoch, timeout=5.0)
 
     def update_pinned_signal_identities(
-        self, identities: Sequence[MarketIssuer], *, generation: int | None = None
+        self,
+        identities: Sequence[MarketIssuer],
+        *,
+        generation: int | None = None,
+        epoch: str | None = None,
     ) -> None:
+        """Replace the pins from a projection. A projection of another epoch (its file was lost
+        and republished) replaces the pins whatever its generation; otherwise an older generation
+        than the stored one is refused."""
+        epoch = epoch or None
         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
         with self._lock:
             if generation is None and not pins and not self._store.exists():
                 return
             with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-                sql = """SELECT MAX(pinned_signal_generation,
-                    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
-                    FROM state WHERE id = 1"""
+                sql = """SELECT MAX(generation,
+                    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities)), epoch
+                    FROM pinned_signal_state WHERE id = 1"""
                 if (row := db.execute(sql).fetchone()) is None:
-                    raise sqlite3.DatabaseError("The market store has no state row.")
-                stored = row[0]
+                    raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
+                stored, stored_epoch = row
+                reset = epoch is not None and epoch != stored_epoch
                 gen = stored if generation is None else generation
-                if gen < stored:
+                if gen < stored and not reset:
                     snapshot = _pinned_issuers(db.execute(_PINS_SQL).fetchall())
                 else:
                     rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
-                    if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINS_SQL)}:
+                    same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
+                    if gen != stored or reset or not same:
                         # The generation survives a projection with no explicit links.
-                        up = "UPDATE state SET pinned_signal_generation = ? WHERE id = 1"
+                        up = "UPDATE pinned_signal_state SET generation = ?, epoch = ? WHERE id = 1"
                         ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
                         at = self._clock().isoformat()
-                        db.execute(up, (gen,))
+                        db.execute(up, (gen, stored_epoch if epoch is None else epoch))
                         db.execute("DELETE FROM pinned_signal_identities")
                         db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
                     snapshot = tuple(pins[key] for key in sorted(pins))
