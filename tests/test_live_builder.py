@@ -4,7 +4,7 @@ import hashlib
 import json
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -120,8 +120,9 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
     run_file = reference_portfolio.run_store(layout, "latest").save(stored)
     reference_portfolio.run_store(layout, "queued").save(stored)
     desk = Desk(tmp_path, lambda: NOW)
-    book = build_rv_book(tmp_path / "rv.xlsx", edits={"telecoms": {(0, "Ratings"): rating}})
-    desk.configure(Options(str(book), enabled=True))
+    maturity = "03" + " " * 40 + "May 2030" if rating == "NR" else date(2029, 11, 5)
+    edits = {"telecoms": {(0, "Ratings"): rating, (0, "Maturity"): maturity}}
+    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx", edits=edits)), enabled=True))
     desk.refresh_due()
     desk.set_aliases([])
     assert SignalProjectionPublisher(tmp_path).publish_candidate(
@@ -143,9 +144,14 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
             _hash_json(watchlists.list_for(account)),
         )
         rev_1 = svc.meta(principal)["snapshotRevision"]
+        assert svc.query(principal, {})["data"]["excludedCounts"]["marketOnly"] > 0
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
         assert detail is not None
         row = detail["data"]
+        assert (
+            row["tranches"][0]["maturity"]["value"] == (None if rating == "NR" else "2029-11-05")
+            and row["rv"]["size_unit"] == "$Mn"
+        )
         assert (row["ratingBucket"], row["ratingRank"]) == pair and row["rv"]["Size"] == "1055"
         exp = [("Moody's", "Baa2")] if rating == "NR" else [("Moody's", "B3"), ("S&P", "B-")]
         assert row["composite"] == ("BBB" if rating == "NR" else "B-")
@@ -157,10 +163,8 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
         assert desk.pinned_signal_identities()
         signal.projection_path(tmp_path).unlink()
-        outage = svc.issuer(principal, "acme")["data"]
-        assert outage["tranches"] == row["tranches"]
-        assert desk.purge_history() == 1
-        assert not svc._traces
+        assert svc.issuer(principal, "acme")["data"]["tranches"] == row["tranches"]
+        assert desk.purge_history() == 1 and not svc._traces
         with pytest.raises(SnapshotExpired):
             svc.trace(principal, trace, requested_revision=rev_1)
         assert live.build_snapshot_key(deps, principal, reader).market_history_revision == 1

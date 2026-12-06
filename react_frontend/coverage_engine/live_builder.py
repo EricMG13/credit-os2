@@ -428,7 +428,7 @@ def build_live_universe(
     pins = (
         live_market.pinned_identities(signal, deps.market_desk, budget) if deps.signal_root else ()
     )
-    market_rows = live_market.market_fields(pub, snap, pins)
+    market_rows, market_only = live_market.market_fields(pub, snap, pins)
     newest = _latest(pub)
     raw = {
         k: entry.get("name") or run.get("issuerName") or run.get("issuer") or ""
@@ -455,6 +455,7 @@ def build_live_universe(
         rows.append(row)
     return {
         "universe": rows,
+        "marketOnlyCount": market_only,
         "publicationLoaded": pub["publicationLoaded"],
         "rvLoaded": bool(snap and snap.book),
         "signalState": signal.state,

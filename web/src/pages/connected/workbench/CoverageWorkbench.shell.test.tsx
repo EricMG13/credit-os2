@@ -4,7 +4,7 @@ import { askAhead } from "../ahead";
 import { Coverage } from "../Coverage";
 import { PreviewReport } from "../startAction";
 import { COVERAGE_META_ADDRESS } from "./workbenchApi";
-import type { QuerySpec } from "./workbenchTypes";
+import type { CompareRequest, QuerySpec } from "./workbenchTypes";
 const meta = {
   totalCount: 8,
   rvLoaded: true,
@@ -205,4 +205,53 @@ it("clears a scope with zero matches", async () => {
   fireEvent.click(within(empty).getByRole("button", { name: "Clear all" }));
   await screen.findByRole("rowheader", { name: issuer });
   expect(query().filter).toBeNull();
+});
+const compareSpec = (init?: RequestInit) =>
+  JSON.parse(typeof init?.body === "string" ? init.body : "{}") as CompareRequest;
+it("refreshes tranche names before pinning and traces exact deltas", async () => {
+  const tranches = ["EUR", "GBP"].map((key, i) => {
+    return { key, currency: "USD", rv: { Currency: key, zSpread: 100 + i * 10 } };
+  });
+  const reloads: (AbortSignal | null | undefined)[] = [];
+  const calls = () => fetcher.mock.calls.filter(([url]) => url === "/connected/coverage/compare");
+  fetcher.mockImplementation((url, init) => {
+    if (url === COVERAGE_META_ADDRESS) return Promise.resolve(envelope(meta));
+    const spec = compareSpec(init);
+    const old = spec.snapshotRevision === "rev-1";
+    const row = { ...issuerData, tranches, name: old ? issuer : "" };
+    if (url === "/connected/coverage/query") {
+      const response = result(spec.snapshotRevision, [row]);
+      if (old) return Promise.resolve(response);
+      reloads.push(init?.signal);
+      return new Promise((resolve) => setTimeout(resolve, 120, response));
+    }
+    if (old) return Promise.resolve(expired());
+    const columns = tranches.map((r, i) => {
+      const rv = spec.benchmarkId ? { ...r.rv, Currency: "EUR" } : r.rv;
+      const deltas = { "rec.credit_score": "1", "rv.z_spread": "10" };
+      const isBenchmark = r.key === spec.benchmarkId;
+      return { ...r, rv, isBenchmark, creditScore: i + 1, deltaVsBenchmark: i ? deltas : {} };
+    });
+    return Promise.resolve(envelope({ columns }, "rev-2"));
+  });
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const set = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  render(<Coverage />);
+  await screen.findByRole("rowheader", { name: issuer });
+  click("Charts & Compare");
+  fireEvent.click(screen.getByRole("tab", { name: "Side-by-Side Compare" }));
+  set("Entity type", "instruments");
+  for (const { key } of tranches) set("Add entity", key);
+  expect(await screen.findByRole("row", { name: "Currency EUR GBP" })).toBeVisible();
+  expect(calls().map(([, init]) => compareSpec(init).snapshotRevision)).toEqual(["rev-1", "rev-2"]);
+  expect(reloads.map((signal) => signal?.aborted)).toEqual([false]);
+  fireEvent.click(screen.getByLabelText("Benchmark Unnamed issuer · Tranche 1"));
+  expect(calls().at(-1)?.[1]?.body).toMatch(/"snapshotRevision":"rev-2".*"benchmarkId":"EUR"/);
+  const traces = { "Credit score": "2 − 1 = 1", "Z-Spread": "110 bps − 100 bps = 10 bps" };
+  for (const [field, equation] of Object.entries(traces)) {
+    const row = await screen.findByRole("row", { name: new RegExp(field) });
+    fireEvent.click(within(row).getByText("Delta Trace"));
+    expect(within(row).getByText(equation)).toBeVisible();
+  }
 });

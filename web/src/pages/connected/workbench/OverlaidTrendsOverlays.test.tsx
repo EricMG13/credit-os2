@@ -51,6 +51,9 @@ function openTrends(
       cohortRevision="R1"
       getRevision={() => "R1"}
       reloadRevision={() => false}
+      periodKey={null}
+      onIssuer={vi.fn()}
+      onTrace={vi.fn()}
     />,
   );
   return () => bodyOf(fetch.mock.lastCall?.[1]);

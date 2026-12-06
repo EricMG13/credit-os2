@@ -219,13 +219,14 @@ export function drawnCoefficient(rounded: Dec, exact: string): string {
   return exact.startsWith("-") ? "–<0.01" : "<0.01";
 }
 
+type FitUnit = "bps" | "percent";
 /**
  * Least-squares line of y on x over five or more points, in exact integer arithmetic; rounding
  * happens once, at the end. `yUnit` says what y is written in: "bps" gives distances as they are,
  * "percent" gives them times 100 (as bps) and reads a y written with one trailing "%". Null under five
  * points, any non-figure, or every x equal.
  */
-export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
+export function fitLine(points: readonly FitPoint[], yUnit: FitUnit, trace = false): Fit | null {
   if (points.length < 5) return null;
   const xs = parseAll(points.map((p) => p.x));
   const ys = parseAll(
@@ -252,7 +253,7 @@ export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): 
     const num = ((Y[i] as bigint) * n * b - a * (X[i] as bigint) * n - sy * b + a * sx) * times;
     const den = n * b * unit;
     const distance = roundedRatio(num, den, 0);
-    const exact = distance === "0" ? fractionText(num, den) : undefined;
+    const exact = trace || distance === "0" ? fractionText(num, den) : undefined;
     return {
       key: p.key,
       distance,

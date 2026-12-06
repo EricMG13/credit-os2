@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { createElement as h, type ButtonHTMLAttributes, type ReactNode } from "react";
 import * as P from "./screenerPacks";
 import type { ScreenerMode } from "./screenerPacks";
 
@@ -6,6 +6,11 @@ export const FOCUS = "outline-focus focus-visible:outline-2 focus-visible:outlin
 export const BTN = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
 export const pill = (on: boolean) =>
   `${BTN} ${on ? "border-border-strong bg-surface-selected text-text-primary" : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle"}`;
+type PillAttrs = ButtonHTMLAttributes<HTMLButtonElement> & { key?: string };
+export function pillButton(label: string, attrs: PillAttrs) {
+  const className = pill(attrs["aria-pressed"] === true);
+  return h("button", { type: "button", className, ...attrs }, label);
+}
 const chooser = `flex min-h-8 min-w-8 items-center ${FOCUS}`;
 
 export function ScreenerControls(p: {

@@ -444,6 +444,8 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
     cells = _mapping(_mapping(row.get("ratios")).get(period, dated))
     fields = set(row) | {f"rv.{k}" for k in _mapping(row.get("rv"))}
     fields.update(f"cp1.ratio.{key}" for key in cells)
+    fields.update(f"cp2.factor.{key}" for key in _mapping(row.get("factors")))
+    fields.update(("rec.credit_score", "rec.valuation_score"))
     result = {"rating.rank": "rating.rank"}
     for field in sorted(fields, reverse=True):
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
@@ -507,6 +509,9 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
             scale = min(value.as_tuple().exponent, base.as_tuple().exponent)
             ctx.prec = max(1, max(value.adjusted(), base.adjusted()) - int(scale) + 2)
             deltas[field] = value - base
+        if field.startswith(("cp2.factor.", "rec.")):
+            score = field.rsplit(".", 1)[1].removesuffix("_score")
+            deltas[f"cp2.scores.{score}"] = deltas[field]
     return deltas
 
 
