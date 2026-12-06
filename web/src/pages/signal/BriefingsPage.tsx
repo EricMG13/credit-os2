@@ -41,6 +41,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  const detailSeqRef = useRef(0);
   const [detail, setDetail] = useState<BriefingDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailReload, setDetailReload] = useState(0);
@@ -81,21 +82,26 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
   useEffect(() => {
     if (!live || selectedId === null) return;
     const controller = new AbortController();
+    const seq = ++detailSeqRef.current;
+    const isCurrent = () =>
+      !controller.signal.aborted &&
+      seq === detailSeqRef.current &&
+      selectedIdRef.current === selectedId;
     void getBriefing(selectedId, controller.signal)
       .then((got) => {
-        if (!controller.signal.aborted) {
+        if (isCurrent()) {
           setDetail(got);
           setActionError(null);
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) {
+        if (isCurrent()) {
           setDetail(null);
           setActionError(briefingErrorText(failure));
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoadingDetail(false);
+        if (isCurrent()) setLoadingDetail(false);
       });
     return () => {
       controller.abort();
@@ -112,6 +118,8 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
     void runBriefing(targetId)
       .then((run) => {
         if (selectedIdRef.current !== targetId) return;
+        detailSeqRef.current++;
+        setLoadingDetail(false);
         setDetail((prev) =>
           prev && prev.id === targetId ? { ...prev, runs: [run, ...prev.runs] } : prev,
         );
@@ -135,6 +143,8 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
       .then((updated) => {
         setBriefings((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
         if (selectedIdRef.current !== targetId) return;
+        detailSeqRef.current++;
+        setLoadingDetail(false);
         setDetail((prev) => (prev && prev.id === targetId ? { ...prev, ...updated } : prev));
       })
       .catch((failure: unknown) => {

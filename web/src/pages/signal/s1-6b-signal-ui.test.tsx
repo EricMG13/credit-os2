@@ -5,7 +5,7 @@ import { MarketTable } from "./parts/MarketTable";
 import { readSlice, type SignalMarket, type SignalStory } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
 import { show } from "./test-helpers";
-import { currentWith, serve, showLive } from "./live/test-helpers";
+import { currentWith, lookAgain, serve, showLive } from "./live/test-helpers";
 
 const NOOP_SAVE: SignalSave = { on: () => false, toggle: () => undefined };
 
@@ -178,7 +178,7 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.getByRole("heading", { level: 2, name: "No matching stories" })).toBeVisible();
   });
 
-  it("queries /signal/api/feed with view, window, market, suppresses stale snapshot AI fields, hides Top|Latest, and loads next page via before", async () => {
+  it.each(["save", "revocation"])("keeps filtered pages through %s", async (change) => {
     const baseSnapshot = currentWith((snap) => {
       snap.settings.ai.state = "on";
       snap.settings.ai.notice = null;
@@ -216,7 +216,8 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
             id: staleNumericId,
             title: "CLO AAA spreads tighten 12 bps",
             link: "",
-            summary: "",
+            summary: "Vendor excerpt.",
+            ai: { line: "Vendor AI." },
             source: "Morgan Stanley",
             kind: "vendor_email",
             published_at: "2026-03-10T12:00:00Z",
@@ -241,10 +242,11 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
             {
               id: 900,
               title: "Second page CLO equity tranche widens",
-              link: "https://example.com/clo-900",
-              summary: "Second page summary.",
+              link: "",
+              summary: "Vendor excerpt.",
+              ai: { line: "Vendor AI." },
               source: "Harbour Wire",
-              kind: "news",
+              kind: "vendor_email",
               published_at: "2026-03-09T12:00:00Z",
               other_sources: 0,
               saved: false,
@@ -287,25 +289,39 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     ).toBe(true);
 
     const refreshed = structuredClone(baseSnapshot);
-    refreshed.scenes[0].snapshot.feed.stories.push(
-      makeStory({ id: "98765", headline: "Snapshot refresh marker" }),
-    );
+    const { channels, feed, settings } = refreshed.scenes[0].snapshot;
+    const feedReads = () => server.calls.filter((call) => call.startsWith("GET /signal/api/feed?"));
+    const pages = feedReads();
     server.snapshot = refreshed;
-    const readsBefore = server.reads();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: /Save: Second page CLO/ }));
-      await waitFor(() => {
-        expect(server.reads()).toBeGreaterThan(readsBefore);
+    if (change === "save") {
+      const story = { ...staleStory, headline: "Second page CLO equity tranche widens" };
+      feed.stories.push({ ...story, id: "900", saved: true, threadRef: null, commentCount: null });
+      for (const ids of [feed.views.saved.top, feed.views.saved.latest]) ids.push("900");
+      channels.savedCount = "2";
+      expect(readSlice(refreshed)).toMatchObject({ kind: "ok" });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Save: Second page CLO/ }));
+        await Promise.resolve();
       });
-    });
+      expect(screen.getByRole("button", { name: /Saved: Second page CLO/ })).toBeVisible();
+    } else {
+      const vendorText = ["Vendor AI.", "Vendor excerpt."];
+      for (const text of vendorText) expect(screen.getAllByText(text)).toHaveLength(2);
+      assert(feed.stories[0] && settings.sources[0], "fixture needs a story and source");
+      Object.assign(feed.stories[0], { summary: "", ai: undefined });
+      Object.assign(settings.sources[0], {
+        name: "Harbour Wire",
+        kind: "Vendor email",
+        aiPermitted: false,
+        sharedExcerptPermitted: false,
+      });
+      await lookAgain();
+      for (const text of vendorText) expect.soft(screen.queryAllByText(text)).toHaveLength(0);
+    }
     expect(
       screen.getByRole("heading", { name: "Second page CLO equity tranche widens" }),
     ).toBeVisible();
-    expect(
-      server.calls.filter(
-        (call) => call === "GET /signal/api/feed?view=foryou&window=1Y&market=CLOs",
-      ),
-    ).toHaveLength(1);
+    expect(feedReads()).toEqual(pages);
   });
 
   it("renders 7-column MarketTable, issuers, and live AI on server-filtered cards absent from snapshot", async () => {
@@ -702,9 +718,8 @@ describe("BriefingsPage workspace", () => {
     };
     server.replies.set("GET /signal/api/briefings", () => Response.json({ briefings: [] }));
     server.replies.set("POST /signal/api/briefings", () => Response.json(created));
-    server.replies.set("GET /signal/api/briefings/21", () =>
-      Response.json({ ...created, runs: [] }),
-    );
+    const initialDetail = pendingReply();
+    server.replies.set("GET /signal/api/briefings/21", () => initialDetail.promise);
     server.replies.set("POST /signal/api/briefings/21/run", () =>
       Response.json({
         id: "201",
@@ -755,6 +770,9 @@ describe("BriefingsPage workspace", () => {
     await screen.findByRole("heading", { level: 2, name: "HY Covenant Focus" });
     fireEvent.click(screen.getByRole("button", { name: "Run briefing" }));
     await screen.findByText("Queued");
+    initialDetail.resolve(Response.json({ ...created, runs: [] }));
+    await act(() => initialDetail.promise);
+    expect(screen.getByText("Queued")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
     await screen.findByRole("button", { name: "Make private" });

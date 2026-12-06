@@ -774,6 +774,14 @@ def _source(
         "id": str(row["id"]),
         "name": row["name"],
         "kind": _KINDS[row["kind"]],
+        **(
+            {
+                "aiPermitted": bool(row["ai_permitted"]),
+                "sharedExcerptPermitted": bool(row["shared_excerpt_permitted"]),
+            }
+            if row["kind"] == VENDOR_EMAIL
+            else {}
+        ),
         "state": state,
         "health": shown,
         "reason": reason,

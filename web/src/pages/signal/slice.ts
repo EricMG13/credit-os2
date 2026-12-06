@@ -300,6 +300,8 @@ export type SignalSource = {
   id: string;
   name: string;
   kind: string;
+  aiPermitted?: boolean;
+  sharedExcerptPermitted?: boolean;
   state: "Proposed" | "Approved" | "Paused";
   health: "Healthy" | "Quiet" | "Failing" | null;
   reason: string | null;
@@ -595,8 +597,9 @@ const marketTable: Reader<SignalMarket> = (v, path) => {
         "the labels the table's first series gives its changes",
       );
 };
+const storyAi = shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) });
 const storyDetails = {
-  ai: orNull(shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) })),
+  ai: optional(storyAi, null),
   strength: orNull(shape({ marks, word: str })),
   stage: orNull(
     shape({
@@ -1230,6 +1233,8 @@ const sourceBase = shape<SignalSource>({
   weeks: list(sourceWeek),
   sort: shape({ name: rank, state: rank, health: rank }),
   logo: optional(bool, false),
+  aiPermitted: optional(bool, undefined),
+  sharedExcerptPermitted: optional(bool, undefined),
 });
 /** A reason goes with Failing and only with it; a proposed source is not checked, so has no health. */
 const source: Reader<SignalSource> = (v, path) => {

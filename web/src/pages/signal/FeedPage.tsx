@@ -32,6 +32,7 @@ import { Pill } from "./parts/Pill";
 import { Tags } from "./parts/Tags";
 import { sceneHref } from "./SignalFrame";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
+import type { SignalSource } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
 import { writes } from "./writes";
 
@@ -402,11 +403,24 @@ function useFeedFocus(revealed: boolean, olderShown: boolean) {
 type ServerFilterState = {
   key: string;
   entries: FeedEntry[];
+  snapshotStories: SignalStory[];
   meta: FeedFilterMeta | null;
   nextBefore: string | null;
   loadingMore: boolean;
   error: "unreachable" | "request" | "unreadable" | null;
 };
+
+function redactVendorStory(story: SignalStory, sources: SignalSource[]): SignalStory {
+  if (story.kind !== "vendor_email") return story;
+  const { id, name } = story.source;
+  const source = sources.find((row) => (id === null ? row.name === name : row.id === id));
+  const excerptOff = source?.sharedExcerptPermitted === false;
+  // Cached AI has no excerpt provenance.
+  if (!excerptOff && source?.aiPermitted !== false) return story;
+  const summary = excerptOff ? "" : story.summary;
+  const tags = story.tags.filter((tag) => !story.ai?.tags.includes(tag));
+  return { ...story, summary, ai: null, strength: null, stage: null, ratingMoves: [], tags };
+}
 
 function useFeedView(
   scene: SignalScene,
@@ -436,12 +450,12 @@ function useFeedView(
   const { waiting } = entries;
   const needle = query.trim();
 
-  const existingByIdRef = useRef<ReadonlyMap<string, SignalStory>>(new Map());
+  const snapshotStories = scene.snapshot.feed.stories;
+  const snapshotRef = useRef({ snapshotStories, existingById: new Map<string, SignalStory>() });
   useLayoutEffect(() => {
-    existingByIdRef.current = new Map(
-      scene.snapshot.feed.stories.map((story) => [story.id, story]),
-    );
-  }, [scene.snapshot.feed.stories]);
+    const existingById = new Map(snapshotStories.map((story) => [story.id, story]));
+    snapshotRef.current = { snapshotStories, existingById };
+  }, [snapshotStories]);
   const serverFiltered =
     actions !== null &&
     serverView !== undefined &&
@@ -451,12 +465,26 @@ function useFeedView(
     : null;
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
   const moreAbort = useRef<AbortController | null>(null);
+  if (serverState && serverState.snapshotStories !== snapshotStories) {
+    const fresh = new Map(snapshotStories.map((story) => [story.id, story]));
+    const sources = scene.snapshot.settings.sources;
+    setServerState({
+      ...serverState,
+      snapshotStories,
+      entries: serverState.entries.map((entry) => {
+        if (entry.kind !== "story") return entry;
+        const story = fresh.get(entry.story.id) ?? redactVendorStory(entry.story, sources);
+        return { kind: "story", story };
+      }),
+    });
+  }
 
   useEffect(() => {
     moreAbort.current?.abort();
     moreAbort.current = null;
     if (requestKey === null || serverView === undefined) return;
     const controller = new AbortController();
+    const started = snapshotRef.current;
     void readFilteredFeed(
       controller.signal,
       {
@@ -466,12 +494,13 @@ function useFeedView(
         kind: kind === "all" ? undefined : kind,
         q: needle || undefined,
       },
-      existingByIdRef.current,
+      started.existingById,
     ).then((result) => {
       if (controller.signal.aborted) return;
       if (result.ok) {
         setServerState({
           key: requestKey,
+          snapshotStories: started.snapshotStories,
           entries: result.cards.map((story) => ({ kind: "story", story })),
           meta: {
             totalMatching: result.totalMatching,
@@ -485,6 +514,7 @@ function useFeedView(
       } else {
         setServerState({
           key: requestKey,
+          snapshotStories: started.snapshotStories,
           entries: [],
           meta: null,
           nextBefore: null,
@@ -552,7 +582,7 @@ function useFeedView(
         q: needle || undefined,
         before: cursor,
       },
-      existingByIdRef.current,
+      snapshotRef.current.existingById,
     ).then((result) => {
       if (controller.signal.aborted) return;
       setServerState((prev) => {
@@ -566,6 +596,7 @@ function useFeedView(
           .map((story) => ({ kind: "story", story }));
         return {
           ...prev,
+          snapshotStories,
           entries: [...prev.entries, ...added],
           meta: {
             totalMatching: result.totalMatching,

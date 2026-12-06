@@ -84,8 +84,8 @@ def _insert_story(
     )
     assert cur.lastrowid is not None
     story_id = int(cur.lastrowid)
-    for market in markets:
-        db.execute("INSERT INTO story_markets(story_id, market) VALUES(?, ?)", (story_id, market))
+    for name in markets:
+        db.execute("INSERT INTO story_markets(story_id, market) VALUES(?, ?)", (story_id, name))
     return story_id
 
 
