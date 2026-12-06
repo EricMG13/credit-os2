@@ -46,7 +46,7 @@ export const LinkBtn = ({
   onPress: (e: { target: Element }) => void;
   children: string;
 }) => (
-  <Button size="sm" color="link-gray" className="min-h-8" onPress={onPress}>
+  <Button size="sm" color="link-gray" className="min-h-8 min-w-8" onPress={onPress}>
     {children}
   </Button>
 );

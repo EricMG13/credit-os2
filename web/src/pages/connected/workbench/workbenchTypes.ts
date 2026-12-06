@@ -13,20 +13,23 @@ export type RecRefSelector =
   | { kind: "standing"; key: string }
   | { kind: "watchlist"; watchlistId: string }
   | { kind: "run"; key: string; runFolder: string };
-export type PeriodSelector = { kind: "latest" } | { kind: "group"; key: string };
+export type PeriodSelector =
+  | { kind: "latest" }
+  | { kind: "group"; key: string }
+  | { kind: "range"; start: string; end: string };
 type Scalar = string | number | boolean | null;
-type FilterNode =
+export type FilterNode =
   | { op: "and" | "or"; children: FilterNode[] }
   | { op: "not"; child: FilterNode }
-  | { op: "eq"; field: string; value: Scalar }
+  | { op: "eq"; field: string; value: Scalar; includeMissing?: boolean }
   | { op: "gt" | "gte" | "lt" | "lte"; field: string; value: string | number }
   | { op: "in"; field: string; values: Scalar[] }
   | {
       op: "between";
       field: string;
-      min: string | null;
-      max: string | null;
-      includeMissing: boolean;
+      min: string | number | null;
+      max: string | number | null;
+      includeMissing?: boolean;
       unit?: string;
     }
   | { op: "contains_literal"; field: string; value: string }
@@ -66,6 +69,28 @@ type Watchlist = Record<"id" | "name" | "createdAt" | "updatedAt", string> &
     kind: "issuers" | "instruments";
     items: string[];
   };
+type SavedViewNotify = Record<"membership" | "news", boolean> & {
+  levels: { field: string; op: "above" | "below"; level: string }[];
+};
+export type SavedViewV2 = Record<"id" | "name" | "subView", string> &
+  Record<"owner" | "revision", number> &
+  Record<"shared" | "deskDefault", boolean> & {
+    schemaVersion: 2;
+    lens: "monitor" | "screener" | "charts_compare" | "credit_risk" | "qualitative";
+    scope: Exclude<ScopeSelector, { kind: "sector" }> | { kind: "sector"; sector: string };
+    recommendationReference: RecRefSelector;
+    period:
+      | { mode: "latest" }
+      | { mode: "group"; groupId: string }
+      | { mode: "range"; start: string; end: string };
+    columns: string[];
+    sort: SortSpec[];
+    filter: FilterNode;
+    instrumentMatchMode: "same_tranche" | "any_tranche";
+    notify?: SavedViewNotify;
+    trend?: Record<"field" | "span" | "word", string>;
+  };
+export type SavedViewWritePayload = Omit<SavedViewV2, "id" | "owner" | "revision">;
 export type QuerySpec = {
   snapshotRevision?: string;
   scope?: ScopeSelector;

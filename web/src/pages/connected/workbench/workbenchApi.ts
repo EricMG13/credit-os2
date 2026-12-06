@@ -10,12 +10,36 @@ import type {
   QueryRow,
   QuerySpec,
   RecRefSelector,
+  SavedViewV2,
+  SavedViewWritePayload,
   ScopeSelector,
   SeriesPayload,
   SeriesRequest,
   TracePage,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
+const schemaHeaders = { "X-Coverage-Schema": "2" };
+const screens = "/connected/screens";
+const screenUrl = (id?: string) => `${screens}${id ? `/${encodeURIComponent(id)}` : ""}?schema=2`;
+export async function listViews(signal?: AbortSignal) {
+  const res = await fetch(screenUrl(), { headers: schemaHeaders, signal, cache: "no-store" });
+  if (res.status === 404) return null;
+  const { screens: views } = await readJson<{ screens: SavedViewV2[] }>(res, signal);
+  if (!Array.isArray(views)) throw new Error("Invalid saved views response.");
+  return views;
+}
+export async function saveView(view: SavedViewWritePayload, edit?: SavedViewV2) {
+  const res = await fetch(screenUrl(edit?.id), {
+    method: edit ? "PUT" : "POST",
+    headers: { ...schemaHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify(edit ? { ...view, revision: edit.revision } : view),
+  });
+  return readJson<SavedViewV2>(res);
+}
+export async function deleteView(id: string) {
+  const res = await fetch(screenUrl(id), { method: "DELETE", headers: schemaHeaders });
+  return readJson<{ deleted: string }>(res);
+}
 export const isEligibleRun = (row: QueryRow) =>
   !["Unverified", "Test preview"].includes(row.runState ?? "");
 export class CoverageHttpError extends Error {
@@ -53,11 +77,12 @@ async function readError(response: Response): Promise<never> {
     response.headers.get("Retry-After") ?? undefined,
   );
 }
-async function read<T>(response: Response, signal?: AbortSignal): Promise<CoverageEnvelope<T>> {
+async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
-  if (response.ok) return (await response.json()) as CoverageEnvelope<T>;
+  if (response.ok) return (await response.json()) as T;
   return readError(response);
 }
+const read = <T>(res: Response, signal?: AbortSignal) => readJson<CoverageEnvelope<T>>(res, signal);
 export async function fetchCoverageMeta(signal = new AbortController().signal) {
   signal.throwIfAborted();
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);

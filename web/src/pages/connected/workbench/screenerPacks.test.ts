@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import * as P from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
-import type { QueryRow } from "./workbenchTypes";
+import type { QueryRow, SortSpec } from "./workbenchTypes";
 
 afterEach(() => {
   cleanup();
@@ -34,12 +34,34 @@ const sort = (vals: (string | number | null)[], id: string, d: P.SortDirection =
     ratingRank: typeof v === "number" ? v : null,
     ...f("composite,maturity,runSector,creditScore", typeof v === "string" ? v : null),
   }));
-  return P.sortScreenerRows(rows, col(id), d, null)
+  return P.sortScreenerRows(rows, [{ field: id, dir: d }], null)
     .map((r) => vals[Number(r.key)] ?? "")
     .join(",");
 };
 
 describe("screenerPacks", () => {
+  it("sorts saved fields by type with missing values last", () => {
+    const forecasts = [true, false, null, "Yes"];
+    const rows = [10, 2, "Beta", NaN, true, null].map((tag, i) => ({
+      key: "abcdef".charAt(i),
+      runSector: "Tech",
+      completeness: { report: true, forecast: forecasts[i] },
+      taxonomy: { l1: i < 2 ? ["Zulu", "Alpha"][i] : null },
+      rv: { ...f("tag", tag), ask: ["2", "10"][i] ?? null },
+      maturity: ["2029-01-01", "2026-01-01"][i] ?? null,
+    }));
+    const forecast = "completeness.forecast";
+    const keys = (input: QueryRow[], sort: SortSpec[]) =>
+      Array.from(P.sortScreenerRows(input, sort, null), (r) => r.key).join("");
+    const secondary = ["run.sector", "taxonomy.l1"].map(
+      (field) => ({ field, dir: "asc" }) as const,
+    );
+    expect(keys(rows.slice(0, 3), secondary)).toBe("bac");
+    const sorts = (dir: P.SortDirection) =>
+      [forecast, "rv.tag", "rv.ask", "maturity"].map((field) => keys(rows, [{ field, dir }]));
+    expect(sorts("asc")).toEqual(["dabcef", "bacdef", "abcdef", "bacdef"]);
+    expect(sorts("desc")).toEqual(["dabcef", "cabdef", "bacdef", "abcdef"]);
+  });
   it("packs, instrumentsOnly, >=1 col, rv.Size/covenants/ratings, and sorts", () => {
     const { SCREENER_PACKS: pks, packColumns: pack, availableColumnsForMode: avail } = P;
     const tog = P.toggleCustomColumn;
@@ -179,6 +201,7 @@ describe("useVirtualRows & Screener live lens", () => {
     };
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.stubGlobal("fetch", (u: string, init?: RequestInit) => {
+      if (u.startsWith("/connected/screens")) return new Response(null, { status: 404 });
       if (u.endsWith("/meta")) return Promise.resolve(env(m));
       if (u.includes("/issuer/")) {
         inspectedIssuer = u;

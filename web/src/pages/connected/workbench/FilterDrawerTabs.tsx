@@ -12,7 +12,9 @@ type Node = NonNullable<QuerySpec["filter"]>;
 type Leaf = Extract<Node, { op: "eq" | "in" | "between" }>;
 type Range = Extract<Leaf, { op: "between" }>;
 type Choice = { value: string; label: string };
-export type FilterSet = { leaves: Leaf[]; completeness: "and" | "or"; heatmap?: HeatmapCell };
+export type FilterSet = { leaves: Leaf[]; completeness: "and" | "or"; heatmap?: HeatmapCell } & {
+  extra?: Node[];
+};
 
 const completeness = {
   "completeness.creditAssessment": "Has Credit Assessment",
@@ -21,6 +23,11 @@ const completeness = {
   "completeness.market": "Has RV Book Match",
   "completeness.signal": "Has Signal 7d",
 };
+export const isCompletenessFlag = (node: Node) =>
+  node.op === "eq" &&
+  node.value === true &&
+  !node.includeMissing &&
+  Object.hasOwn(completeness, node.field);
 const financials = {
   "cp1.ratio.net_lev": "Net leverage (×)",
   "cp1.ratio.gross_lev": "Gross leverage (×)",
@@ -83,7 +90,12 @@ export function filterLabel(leaf: Leaf) {
     return `${label} · ${leaf.values.map((value) => choiceLabel(leaf.field, String(value))).join(", ")}`;
   if (leaf.op === "between") {
     const { min, max, includeMissing } = leaf;
-    const bounds = min == null ? `≤ ${max ?? ""}` : max == null ? `≥ ${min}` : `${min}–${max}`;
+    const bounds =
+      min == null
+        ? `≤ ${String(max ?? "")}`
+        : max == null
+          ? `≥ ${String(min)}`
+          : `${String(min)}–${String(max)}`;
     return `${label} ${bounds}${includeMissing ? " + missing" : ""}`;
   }
   return label;
@@ -102,8 +114,8 @@ function decimal(raw: string) {
 }
 
 export function rangeIssue(range: Range) {
-  const min = range.min ?? "";
-  const max = range.max ?? "";
+  const min = String(range.min ?? "");
+  const max = String(range.max ?? "");
   const low = decimal(min);
   const high = decimal(max);
   if (!min && !max) return "Enter a minimum or maximum.";
@@ -188,7 +200,7 @@ function RangeField({ field, leaf, onChange }: Control) {
             inputMode="decimal"
             maxLength={maxDecimalLength}
             isInvalid={Boolean(issue)}
-            value={range[bound] ?? ""}
+            value={String(range[bound] ?? "")}
             onChange={(value) => {
               update({ [bound]: value.trim() || null });
             }}

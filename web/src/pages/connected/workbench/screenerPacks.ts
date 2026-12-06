@@ -2,7 +2,7 @@ import { temperatureMark } from "@/utils/creditColour";
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import type { QueryRow } from "./workbenchTypes";
+import type { QueryRow, SortSpec } from "./workbenchTypes";
 
 export type ScreenerMode = "issuers" | "instruments";
 export type ScreenerPackId =
@@ -102,9 +102,14 @@ const isoOf = (v: Scalar) => {
   const m = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:T.*)?$/.exec(v == null ? "" : String(v).trim());
   return m?.[1] ? `${m[1]}-${m[2] ?? "12"}-${m[3] ?? "31"}` : null;
 };
-const normOf = (v: Scalar) => {
-  const s = v == null ? "" : String(v).trim().toLowerCase();
+const textKey = (v: Scalar): number | string | null => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  const s = typeof v === "string" ? v.trim().toLowerCase() : "";
   return s && !MISSING.has(s) ? s : null;
+};
+const cmpText = (a: number | string, b: number | string) => {
+  if (typeof a === "number") return typeof b === "number" ? a - b : -1;
+  return typeof b === "string" ? strCmp(a, b) : 1;
 };
 const SCI = /^([+\-−–]?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/;
 const decOf = (v: Scalar) => {
@@ -122,7 +127,7 @@ const compareRatingRank = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
 const compareIsoMaturity = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
   bottomNull(isoOf(a), isoOf(b), d, strCmp);
 const compareTextBottomNull = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
-  bottomNull(normOf(a), normOf(b), d, strCmp);
+  bottomNull(textKey(a), textKey(b), d, cmpText);
 const compareNumericBottomNull = (a: Scalar, b: Scalar, d: SortDirection = "asc") =>
   bottomNull(decOf(a), decOf(b), d, compareDecimal);
 const ALIAS: Record<string, readonly string[]> = {
@@ -134,11 +139,16 @@ export function compareDelta(deltas: Record<string, string>, id: string) {
   if (!id.startsWith("cp1.ratio.") || deltas[id] !== undefined) return deltas[id];
   return (ALIAS[id.slice(10)] ?? []).map((key) => deltas[`cp1.ratio.${key}`]).find(Boolean);
 }
-const DIRECT = new Map(
-  "issuer.name:name,run.sector:runSector,run.state:runState,currency:currency,asset_class:assetClass,rec.credit_score:creditScore,rec.valuation_score:valuationScore,clearance.status:clearanceStatus,posture.status:postureStatus,trend.direction:trendDirection"
-    .split(",")
-    .map((p) => p.split(":") as [string, keyof QueryRow]),
+const fieldMap = (pairs: string) =>
+  new Map(pairs.split(",").map((p) => p.split(":") as [string, string]));
+const DIRECT = fieldMap(
+  "issuer.name:name,issuer.ticker:ticker,issuer.country:country,issuer.domicile:domicile,run.caseKind:caseKind,run.pathway:pathway,run.sector:runSector,run.state:runState,currency:currency,run.asOf:runAsOf,rating.bucket:ratingBucket,rating.outlook_watch:ratingOutlookWatch,rating.moodys:ratingMoodys,rating.sp:ratingSp,rating.fitch:ratingFitch,qualitative.text:qualitativeText,asset_class:assetClass,rec.credit_score:creditScore,rec.valuation_score:valuationScore,clearance.status:clearanceStatus,posture.status:postureStatus,trend.direction:trendDirection",
 );
+const ALIASES = fieldMap(
+  "deskGroup:desk_group,subGroup:sub_group,quote_date:quoteDate,zSpread:z_spread,bloomberg:Bloomberg,figi:FIGI,size:Size",
+);
+const NUMERIC =
+  /^(?:cp1\.ratio\.|cp2\.factor\.|rv\.(?:bid|ask|mid_ytm|mid_3y_dm|ytw|oas|z_spread|zSpread|Size|size|Margin|Coupon|Mid|maturity_year|Δ1D|Δ1W|Δ1M|ΔYTD)$)/;
 const covU = (u?: string) =>
   ({ "×": "x", pp: "%" })[u?.trim().toLowerCase() ?? ""] ?? u?.trim().toLowerCase();
 const ISO_CCY = new Set(Intl.supportedValuesOf("currency"));
@@ -178,8 +188,7 @@ export const sizeUnit = (row: QueryRow, defaultScale = "millions") => {
     return `${code} ${magnitude}`;
 };
 export function readScreenerField(row: QueryRow, field: string, pk: string | null): Scalar {
-  const prop = DIRECT.get(field);
-  if (prop) return row[prop] as Scalar;
+  if (field === "issuer.key") return row.key;
   if (field === "rating.rank") return row.composite === "NR" ? null : row.composite;
   if (field === "rec.final")
     return row.status === "blank" || row.status === "na" ? null : row.finalRecommendation;
@@ -192,13 +201,17 @@ export function readScreenerField(row: QueryRow, field: string, pk: string | nul
       .map((t) => t.headroom);
     return vals.sort((a, b) => compareNumericBottomNull(a, b, "asc"))[0];
   }
-  if (!field.startsWith("rv.")) return null;
-  const k = field.slice(3);
-  if (k === "Maturity") {
+  if (field === "rv.Maturity" || field === "maturity") {
     const m = row.maturity;
     return (typeof m === "string" ? m : m?.text) ?? row.rv?.Maturity;
   }
-  return readRv(row.rv, k);
+  const [group = "", key = ""] = field.split(".");
+  if (group === "rv") return readRv(row.rv, key) ?? readRv(row.rv, ALIASES.get(key) ?? key);
+  const fields: Record<string, unknown> = row;
+  const nested = fields[group] as Record<string, unknown> | undefined;
+  const value =
+    fields[DIRECT.get(field) ?? field] ?? nested?.[key] ?? nested?.[ALIASES.get(key) ?? key];
+  return typeof value === "string" || typeof value === "number" ? value : null;
 }
 export function screenerUnit(row: QueryRow, col: ScreenerColumn, period: string | null) {
   if (col.id === "rv.Size" || col.id === "rv.size") return sizeUnit(row);
@@ -252,22 +265,27 @@ export function screenerSeries(row: QueryRow, col: ScreenerColumn): (number | nu
     return Number.isFinite(n) ? n : null;
   });
 }
-export function sortScreenerRows(
-  rows: readonly QueryRow[],
-  col: ScreenerColumn | undefined,
-  dir: SortDirection,
-  pk: string | null,
-) {
-  if (!col) return [...rows];
+function rowComparator(col: ScreenerColumn, dir: SortDirection, pk: string | null) {
   const fn =
-    col.id === "rv.Maturity"
+    col.id === "rv.Maturity" || col.id === "maturity" || col.id === "run.asOf"
       ? compareIsoMaturity
-      : col.align === "right"
+      : col.align === "right" || NUMERIC.test(col.field)
         ? compareNumericBottomNull
         : compareTextBottomNull;
-  const cmp = (a: QueryRow, b: QueryRow) =>
+  return (a: QueryRow, b: QueryRow) =>
     col.id === "rating.rank"
       ? compareRatingRank(a.ratingRank ?? a.composite, b.ratingRank ?? b.composite, dir)
       : fn(readScreenerField(a, col.field, pk), readScreenerField(b, col.field, pk), dir);
-  return [...rows].sort((a, b) => cmp(a, b) || a.key.localeCompare(b.key));
+}
+export function sortScreenerRows(rows: readonly QueryRow[], sort: SortSpec[], pk: string | null) {
+  const comparators = sort.map(({ field, dir }) =>
+    rowComparator(BY_ID.get(field) ?? colDef(field), dir, pk),
+  );
+  return [...rows].sort((a, b) => {
+    for (const compare of comparators) {
+      const order = compare(a, b);
+      if (order) return order;
+    }
+    return (a.issuerKey ?? a.key).localeCompare(b.issuerKey ?? b.key) || a.key.localeCompare(b.key);
+  });
 }

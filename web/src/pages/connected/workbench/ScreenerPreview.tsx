@@ -88,16 +88,17 @@ export function ScreenerLens(
     cohortStats?: QueryPayload["cohortStats"];
     loading?: boolean;
     mode: ScreenerMode;
-    sort: SortSpec;
+    columns: string[] | null;
+    sort: SortSpec[];
     selectedIssuer?: string | null;
     onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
     onModeChange: (m: ScreenerMode) => void;
-    onSortChange: (s: SortSpec) => void;
+    onViewStateChange: (columns: string[], sort: SortSpec[]) => void;
     onIssuer: (k: string, e: { target: Element }) => void;
   },
 ) {
   const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
-  const [customIds, setCustomIds] = useState<string[] | null>(null);
+  const [customIds, setCustomIds] = useState(p.columns);
   const [flags, setFlags] = useState({ spark: false, pastel: false });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<Pending | null>(null);
@@ -105,7 +106,7 @@ export function ScreenerLens(
   const [prevRev, setPrevRev] = useState(p.snapshotRevision);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ReturnType<typeof A.exportAlertInfo> | null>(null);
-  const { onSortChange, sort } = p;
+  const { sort, onViewStateChange } = p;
   if (p.snapshotRevision !== prevRev) {
     setPrevRev(p.snapshotRevision);
     setSelectedIds(new Set());
@@ -120,17 +121,18 @@ export function ScreenerLens(
   const off = Boolean(p.loading) || pending !== null;
   const cols = P.resolveColumns(customIds, packId, p.mode);
   const activeIds = cols.map((c) => c.id);
-  const sortCol = cols.find((c) => c.id === sort.field) ?? cols[0];
-  const sId = sortCol?.id ?? "issuer.name";
-  const sDir = sId === sort.field ? sort.dir : "asc";
+  const { field: sId, dir: sDir } = sort[0] ?? { field: "issuer.key", dir: "asc" };
   const periodKey = p.periodKey ?? null;
-  const sorted = P.sortScreenerRows(p.rows, sortCol, sDir, periodKey);
+  const sorted = P.sortScreenerRows(p.rows, sort, periodKey);
   const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
     useVirtualRows({ count: sorted.length, rowHeight: 46 });
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
     setPackId(pack);
     setCustomIds(custom);
-    if (!ids.includes(sort.field)) onSortChange({ field: ids[0] ?? "issuer.name", dir: "asc" });
+    onViewStateChange(
+      [...ids],
+      ids.includes(sId) ? sort : [{ field: ids[0] ?? "issuer.name", dir: "asc" }],
+    );
     scrollToIndex(0);
   };
   const switchMode = (m: ScreenerMode) => {
@@ -181,7 +183,7 @@ export function ScreenerLens(
       periodKey,
       filter,
       mode: p.mode,
-      sort: [{ field: sId, dir: sDir }],
+      sort,
       columns: activeIds,
     };
     void A.exportCoverageCsv(spec, undefined, p.onRevisionRefresh, sub)
@@ -327,11 +329,13 @@ export function ScreenerLens(
                   {chk("Select all visible rows", allChecked, rowKeys)}
                 </th>
                 {cols.map((c) => {
-                  const on = sortCol?.id === c.id;
+                  const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
-                    p.onSortChange({ field: c.id, dir: on && sDir === "asc" ? "desc" : "asc" });
+                    onViewStateChange(activeIds, [
+                      { field: c.id, dir: on && sDir === "asc" ? "desc" : "asc" },
+                    ]);
                     scrollToIndex(0);
                   };
                   return (
