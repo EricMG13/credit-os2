@@ -93,7 +93,7 @@ failure is 500 ``{"error": "the service failed; see its log"}`` (its cause goes 
     200 ``{"run", "status", "resumed_from", "retained_modules", "cap"}``. Repeating it with the
     same ``digest`` returns the same run.
 ``GET /api/issuers/<issuer id>`` (``[a-z0-9-]{1,40}``)
-    200 ``prior.issuer``: ``{"runs", "latest_as_of", "latest_run", "issuer_name"}``.
+    200 ``prior.issuer``: run count, latest run, issuer name and completed as-of dates.
 ``POST /api/submissions/<id>/carry``
     Body ``{"run": "<run id>", "leave_out": ["<file name>", ...]}`` (``leave_out`` may be left
     out: none). 200 ``{"carried": [...], "kept": [...]}``: the run's stored files copied into the

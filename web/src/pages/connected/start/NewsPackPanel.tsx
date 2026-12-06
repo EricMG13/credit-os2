@@ -50,6 +50,41 @@ function LookbackControls({ controller }: { controller: NewsPackView }) {
   );
 }
 
+// Keep this list aligned with deploy_workflow.intel.sanitize.APPROVED_PORTAL_HOSTS.
+const APPROVED_PORTAL_HOSTS = [
+  "app.creditsights.com",
+  "www.creditsights.com",
+  "levfininsights.com",
+  "www.capitaliq.spglobal.com",
+  "www.spglobal.com",
+  "www.moodys.com",
+  "ratings.moodys.com",
+  "www.fitchratings.com",
+  "www.fitchsolutions.com",
+  "blinks.bloomberg.com",
+  "www.bloomberg.com",
+  "www.rbccm.com",
+  "ny.matrix.ms.com",
+  "www.morganstanley.com",
+  "neo.ubs.com",
+  "www.ubs.com",
+  "globalmarkets.bnpparibas.com",
+  "marquee.gs.com",
+];
+
+function approvedPortalUrl(raw: string | null | undefined) {
+  if (!raw?.startsWith("https://") || /[\s\\]/.test(raw)) return null;
+  const authority = raw.slice(8).split(/[/?#]/, 1)[0];
+  const url = URL.parse(raw);
+  const dnsAuthority = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]+(?::443)?$/i;
+  if (!url || !authority || !dnsAuthority.test(authority)) return null;
+  return APPROVED_PORTAL_HOSTS.some(
+    (host) => url.hostname === host || url.hostname.endsWith(`.${host}`),
+  )
+    ? raw
+    : null;
+}
+
 function ArchiveItemRow({
   item,
   disabled,
@@ -59,9 +94,12 @@ function ArchiveItemRow({
   disabled: boolean;
   onToggle: (itemId: string, selected: boolean) => void;
 }) {
-  const vendorUrl = item.display_only_url?.startsWith("https://") ? item.display_only_url : null;
+  const vendorUrl = approvedPortalUrl(item.display_only_url);
+  const isVendor = item.source_kind === "vendor_email";
+  const previewOnly = isVendor && !item.ai_permitted;
   const metadata = [item.source_name, item.published_at].filter(Boolean).join(" · ");
-  const hasSummary = item.summary.trim() !== "";
+  const hasSummary =
+    (!isVendor || item.shared_excerpt_permitted === true) && item.summary.trim() !== "";
   return (
     <li className="grid gap-1.5 py-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -70,8 +108,8 @@ function ArchiveItemRow({
             type="checkbox"
             className="mt-1 size-4 shrink-0 accent-action"
             aria-label={item.title}
-            checked={item.selected}
-            disabled={disabled || !item.ai_permitted}
+            checked={item.selected && !previewOnly}
+            disabled={disabled || previewOnly}
             onChange={(event) => {
               onToggle(item.item_id, event.target.checked);
             }}
@@ -86,7 +124,7 @@ function ArchiveItemRow({
           </span>
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          {!item.ai_permitted && (
+          {previewOnly && (
             <Badge size="sm" color="warning">
               AI off — preview only
             </Badge>
@@ -112,7 +150,7 @@ function ArchiveItemRow({
           )}
         </div>
       </div>
-      {!item.ai_permitted && (
+      {previewOnly && (
         <p className="pl-6 text-caption text-text-secondary">Will not be sent to the model.</p>
       )}
       {hasSummary && (
@@ -223,16 +261,9 @@ export function NewsPackPanel({ controller }: { controller: NewsPackView }) {
           </p>
         )}
 
-        {controller.unavailable && (
-          <p role="status" className="text-small text-text-secondary">
-            News pack archive preview is unavailable from this service. Private run-local email
-            attachments and public web/SEC search still work.
-          </p>
-        )}
-
         {controller.error && (
           <div
-            role="alert"
+            role="status"
             className={cx(ALERT, "flex flex-wrap items-center justify-between gap-2")}
           >
             <span>{controller.error}</span>
@@ -250,19 +281,17 @@ export function NewsPackPanel({ controller }: { controller: NewsPackView }) {
           </div>
         )}
 
-        {state && (!state.signal_db_available || state.signal_db_warning !== null) && (
+        {state?.signal_db_available === false && (
           <Callout title="Signal archive unavailable">
             <p>
               {state.signal_db_warning ??
                 "The shared Signal news archive database is not available on this host."}
             </p>
-            {!state.signal_db_available && (
-              <p className="mt-1 text-small">
-                Check that signal/signal.db is present and readable in the workflow workspace.
-              </p>
-            )}
             <p className="mt-1 text-small">
-              Private run-local email drop below and public web/SEC search still work.
+              Check that signal/signal.db is present and readable in the workflow workspace.
+            </p>
+            <p className="mt-1 text-small">
+              Private .eml/.json uploads and public web/SEC search still work.
             </p>
           </Callout>
         )}
@@ -274,6 +303,9 @@ export function NewsPackPanel({ controller }: { controller: NewsPackView }) {
               {windowRange ? ` · ${windowRange}` : ""}
               {state.as_of ? ` (≤ ${state.as_of})` : ""}
             </p>
+            {state.window_disclosure && (
+              <p className="text-small text-text-secondary">{state.window_disclosure}</p>
+            )}
             {state.items.length > 0 ? (
               <ul
                 aria-label="Matched news archive items"
@@ -346,8 +378,8 @@ export function NewsPackPanel({ controller }: { controller: NewsPackView }) {
             <div className="flex min-w-0 items-center gap-3">
               <UploadCloud02 aria-hidden="true" className="size-5 shrink-0 text-text-tertiary" />
               <p className="text-small text-text-secondary">
-                Drop .eml or import_envelope/1 .json files (up to 2 MiB). Outlook .msg files are not
-                supported.
+                Drop .eml or import_envelope/1 .json files (.eml up to 1.5 MB, .json up to 2 MiB).
+                Outlook .msg files are not supported.
               </p>
             </div>
             <Button

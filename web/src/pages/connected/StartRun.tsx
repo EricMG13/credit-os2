@@ -619,13 +619,11 @@ function IntakeForm({
       chosen: modules,
       effort,
     });
-  const { text: issuerNotice, latestAsOf: issuerLatestAsOf } = useIssuerNotice(
+  const { text: issuerNotice, priorAsOf } = useIssuerNotice(
     issuerId,
     identity.issuer_name,
+    run.as_of,
   );
-  const carriedPriorAsOf =
-    copy?.prior.issuer_id === issuerId ? copy.prior.context?.run.as_of : undefined;
-  const priorAsOf = carriedPriorAsOf || issuerLatestAsOf;
   const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
   const comparison = useComparisonPortfolio(() => {
     clearProblem("reference_portfolio");
@@ -641,12 +639,12 @@ function IntakeForm({
     sid: draftId,
     issuer: issuerId,
     issuerName: identity.issuer_name.trim(),
+    aliases: identity.aliases,
     borrowerName: identity.borrower_name?.trim(),
     ticker: identity.ticker?.trim(),
     asOf: run.as_of,
     priorAsOf,
     enabled: hasNewsPack,
-    visible: step === "documents",
     generation: newsPackResetKey,
     busy: busy !== undefined,
     ensureDraft: async () => (await openDraft()).id,

@@ -508,9 +508,13 @@ export const removeDocument = (id: string, name: string) =>
 export const getPriorInputs = (run: string) =>
   request<PriorInputs>(`/api/runs/${encodeURIComponent(run)}/inputs`, undefined, true);
 export const getLatestIssuerRun = (issuer: string) =>
-  request<{ latest_run: string; runs: number; latest_as_of: string; issuer_name?: string }>(
-    `/api/issuers/${encodeURIComponent(issuer)}`,
-  );
+  request<{
+    latest_run: string;
+    runs: number;
+    latest_as_of: string;
+    issuer_name?: string;
+    completed_as_of_dates?: string[];
+  }>(`/api/issuers/${encodeURIComponent(issuer)}`);
 /** Copies the earlier run's files; `leaveOut` names files not to copy (sent only when not empty).
  * `same_content` maps an earlier file the service did not copy to the upload with its bytes. */
 export const carryDocuments = (id: string, run: string, leaveOut: string[] = []) =>
@@ -672,6 +676,7 @@ export type NewsPackState = {
   window_label: string;
   window_from: string;
   window_to: string;
+  window_disclosure?: string;
   lookback_preset: NewsPackLookback;
   as_of: string;
   items: NewsPackPreviewItem[];
@@ -681,7 +686,13 @@ export type NewsPackState = {
 };
 
 export type NewsPackPreviewRequest = {
-  issuer: string;
+  issuer: {
+    issuer_id: string;
+    canonical_name: string;
+    aliases: string[];
+    tickers: string[];
+    legal_borrower_names: string[];
+  };
   as_of: string;
   lookback_preset: NewsPackLookback;
   prior_as_of?: string | null;
@@ -689,13 +700,10 @@ export type NewsPackPreviewRequest = {
 
 type NewsPackSelectionRequest = NewsPackPreviewRequest & { deselected_item_ids: string[] };
 
-// S2.1b originally shipped structured issuer grounding and "id" in its response.
-// Keep the pinned string request first, and retry only its pre-write issuer validation refusal.
-type NewsPackIssuer = { canonical_name: string; borrower_name: string; ticker: string };
 type NewsPackWireState = Omit<NewsPackState, "items" | "run_local_attachments"> & {
   items: (
     | NewsPackPreviewItem
-    | (Omit<NewsPackPreviewItem, "item_id" | "selected" | "shared_excerpt_permitted"> & {
+    | (Omit<NewsPackPreviewItem, "item_id" | "selected"> & {
         id: string;
       })
   )[];
@@ -715,12 +723,11 @@ async function newsPackState(path: string, init: RequestInit): Promise<NewsPackS
     items: state.items.map((item) => {
       if ("item_id" in item) return item;
       // The sibling service admits public filing metadata without an AI entitlement.
-      const aiPermitted = item.ai_permitted || item.source_kind === "filing";
+      const selectable = item.ai_permitted || item.source_kind === "filing";
       return {
         ...item,
         item_id: item.id,
-        ai_permitted: aiPermitted,
-        selected: aiPermitted && !deselected.has(item.id),
+        selected: selectable && !deselected.has(item.id),
       };
     }),
     run_local_attachments: state.run_local_attachments.map((item) =>
@@ -729,40 +736,14 @@ async function newsPackState(path: string, init: RequestInit): Promise<NewsPackS
   };
 }
 
-async function queryNewsPack(
-  path: string,
-  payload: NewsPackPreviewRequest | NewsPackSelectionRequest,
-  entity?: NewsPackIssuer,
-  signal?: AbortSignal,
-): Promise<NewsPackState> {
-  try {
-    return await newsPackState(path, { ...postJson(payload), signal });
-  } catch (failure) {
-    if (
-      !entity ||
-      !(failure instanceof RequestError) ||
-      failure.status !== 400 ||
-      failure.message !== "issuer must be an object"
-    ) {
-      throw failure;
-    }
-    const issuer = { issuer_id: payload.issuer, ...entity };
-    return newsPackState(path, { ...postJson({ ...payload, issuer }), signal });
-  }
-}
-
 export const previewNewsPack = (
   id: string,
   payload: NewsPackPreviewRequest,
-  entity?: NewsPackIssuer,
   signal?: AbortSignal,
-) => queryNewsPack(`${newsPack(id)}/preview`, payload, entity, signal);
+) => newsPackState(`${newsPack(id)}/preview`, { ...postJson(payload), signal });
 
-export const updateNewsPackSelection = (
-  id: string,
-  payload: NewsPackSelectionRequest,
-  entity?: NewsPackIssuer,
-) => queryNewsPack(`${newsPack(id)}/selection`, payload, entity);
+export const updateNewsPackSelection = (id: string, payload: NewsPackSelectionRequest) =>
+  newsPackState(`${newsPack(id)}/selection`, postJson(payload));
 
 export const uploadNewsPackRunLocal = (id: string, file: File) =>
   newsPackState(`${newsPack(id)}/run-local?name=${encodeURIComponent(file.name)}`, {

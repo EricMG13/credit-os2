@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   deleteNewsPackRunLocal,
   previewNewsPack,
-  RequestError,
   updateNewsPackSelection,
   uploadNewsPackRunLocal,
   type NewsPackLookback,
@@ -12,7 +11,13 @@ import {
 import { asSentence, errorText } from "../useResource";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const RUN_LOCAL_MAX_BYTES = 2 * 1024 * 1024;
+const MAX_EML_BYTES = 1_500_000;
+const MAX_ENVELOPE_BYTES = 2_097_152;
+const RESERVED_PACK_NAMES = new Set([
+  "_news_pack.json",
+  "news_pack_sealed.json",
+  "news_pack_view.json",
+]);
 
 export const LOOKBACK_OPTIONS = [
   { key: "3M", label: "3M" },
@@ -26,12 +31,12 @@ type NewsPackOptions = {
   sid?: string;
   issuer: string;
   issuerName?: string;
+  aliases?: string[];
   borrowerName?: string;
   ticker?: string;
   asOf: string;
   priorAsOf?: string | null;
   enabled: boolean;
-  visible: boolean;
   generation: number;
   busy?: boolean;
   ensureDraft: () => Promise<string>;
@@ -43,69 +48,63 @@ type Preview = {
   generation: number;
   key: string;
   state?: NewsPackState;
-  unavailable?: boolean;
   error?: string;
 };
 
 function localFileProblem(file: File): string | undefined {
   const name = file.name.toLowerCase();
+  if (RESERVED_PACK_NAMES.has(name))
+    return `${file.name} is reserved for the server-generated News Pack.`;
   if (name.endsWith(".msg"))
     return `${file.name} is an Outlook .msg file. Export it as .eml or import_envelope/1 .json and try again.`;
   if (!name.endsWith(".eml") && !name.endsWith(".json"))
     return `${file.name} is not supported. Choose a .eml or .json file.`;
-  if (file.size > RUN_LOCAL_MAX_BYTES)
-    return `${file.name} exceeds the 2 MiB limit for run-local emails.`;
+  const eml = name.endsWith(".eml");
+  if (file.size > (eml ? MAX_EML_BYTES : MAX_ENVELOPE_BYTES))
+    return `${file.name} exceeds the ${eml ? "1.5 MB" : "2 MiB"} limit for run-local emails.`;
 }
 
-function previewUnavailable(failure: unknown) {
-  // Older deployments can lack this optional preview. Leave document intake usable.
-  return failure instanceof RequestError && [404, 501, 503].includes(failure.status);
+function validDate(value: string) {
+  if (!DATE_RE.test(value) || value.startsWith("0000")) return false;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
 }
 
 export function useNewsPackController({
   sid,
   issuer,
   issuerName = "",
+  aliases = [],
   borrowerName = "",
   ticker = "",
   asOf,
   priorAsOf,
   enabled,
-  visible,
   generation,
   busy,
   ensureDraft,
   edit,
   onChanged,
 }: NewsPackOptions) {
-  const [started, setStarted] = useState<number>();
   const [reload, setReload] = useState(0);
   const [choice, setChoice] = useState<{ generation: number; value: NewsPackLookback }>();
   const [preview, setPreview] = useState<Preview>();
   const [saved, setSaved] = useState<{ generation: number; key: string; state: NewsPackState }>();
   const [editError, setEditError] = useState("");
-  const prior = priorAsOf && DATE_RE.test(priorAsOf) && priorAsOf < asOf ? priorAsOf : null;
+  const pending = useRef<{ key: string; result: Promise<NewsPackState | undefined> } | undefined>(
+    undefined,
+  );
+  const prior = priorAsOf && validDate(priorAsOf) && priorAsOf <= asOf ? priorAsOf : null;
   const picked = choice?.generation === generation ? choice.value : "1Y";
   const lookback = picked === "since_prior_run" && !prior ? "1Y" : picked;
-  const priorInQuery = lookback === "since_prior_run" ? prior : null;
-  const contextReady = Boolean(issuer.trim()) && DATE_RE.test(asOf);
-  const keyFor = (id: string, window: NewsPackLookback) =>
-    JSON.stringify([
-      generation,
-      id,
-      issuer,
-      issuerName,
-      borrowerName,
-      ticker,
-      asOf,
-      window,
-      window === "since_prior_run" ? prior : null,
-      reload,
-    ]);
-  const key = sid && enabled && contextReady ? keyFor(sid, lookback) : "";
+  const contextReady = Boolean(issuer.trim()) && validDate(asOf);
+  const selectionKey = (id: string, window: NewsPackLookback, issuerId = issuer) =>
+    JSON.stringify([generation, id, query(window, issuerId)]);
+  const previewKey = (id: string, window: NewsPackLookback) =>
+    JSON.stringify([selectionKey(id, window), reload]);
+  const key = sid && enabled && contextReady ? previewKey(sid, lookback) : "";
   const current = preview?.key === key ? preview : undefined;
-  const pendingKey = visible && started === generation ? key : "";
-  const loading = Boolean(pendingKey && !current);
+  const loading = Boolean(key && !current);
   const state = current?.state;
   const savedPack = saved?.generation === generation ? saved : undefined;
   const previousState = preview?.generation === generation ? preview.state : undefined;
@@ -115,53 +114,44 @@ export function useNewsPackController({
 
   function query(window: NewsPackLookback, issuerId = issuer): NewsPackPreviewRequest {
     return {
-      issuer: issuerId,
+      issuer: {
+        issuer_id: issuerId,
+        canonical_name: issuerName || issuer,
+        aliases,
+        tickers: ticker ? [ticker] : [],
+        legal_borrower_names: borrowerName ? [borrowerName] : [],
+      },
       as_of: asOf,
       lookback_preset: window,
       prior_as_of: window === "since_prior_run" ? prior : null,
     };
   }
 
-  function entity() {
-    return { canonical_name: issuerName || issuer, borrower_name: borrowerName, ticker };
-  }
+  const readPreview = useEffectEvent((id: string, signal: AbortSignal) =>
+    previewNewsPack(id, query(lookback), signal),
+  );
 
   useEffect(() => {
     if (!loading || !sid) return;
     const controller = new AbortController();
-    void previewNewsPack(
-      sid,
-      { issuer, as_of: asOf, lookback_preset: lookback, prior_as_of: priorInQuery },
-      { canonical_name: issuerName || issuer, borrower_name: borrowerName, ticker },
-      controller.signal,
-    ).then(
+    const result = readPreview(sid, controller.signal).then(
       (next) => {
-        if (!controller.signal.aborted) setPreview({ generation, key: pendingKey, state: next });
+        if (controller.signal.aborted) return;
+        setPreview({ generation, key, state: next });
+        return next;
       },
       (failure: unknown) => {
         if (controller.signal.aborted) return;
-        const outcome = previewUnavailable(failure)
-          ? { unavailable: true }
-          : { error: asSentence(errorText(failure)) };
-        setPreview({ generation, key: pendingKey, ...outcome });
+        setPreview({ generation, key, error: asSentence(errorText(failure)) });
+        return undefined;
       },
     );
+    // Review may have started with an earlier render and still need this settled result.
+    pending.current = { key, result };
     return () => {
       controller.abort();
     };
-  }, [
-    loading,
-    generation,
-    pendingKey,
-    sid,
-    issuer,
-    issuerName,
-    borrowerName,
-    ticker,
-    asOf,
-    lookback,
-    priorInQuery,
-  ]);
+  }, [loading, generation, key, sid]);
 
   async function change(work: () => Promise<void>) {
     if (isBusy) return;
@@ -180,16 +170,16 @@ export function useNewsPackController({
   async function startPreview() {
     await change(async () => {
       if (!contextReady) throw new Error("Enter an issuer ID and as-of date first.");
-      await ensureDraft();
-      setStarted(generation);
-      setReload((count) => count + 1);
+      if (sid) setReload((count) => count + 1);
+      else await ensureDraft();
     });
   }
 
-  function recordSaved(id: string, next: NewsPackState) {
-    const nextKey = keyFor(id, next.lookback_preset);
-    setSaved({ generation, key: nextKey, state: next });
-    if (next.as_of === asOf) setPreview({ generation, key: nextKey, state: next });
+  function recordSaved(id: string, next: NewsPackState, issuerId = issuer) {
+    const window = next.lookback_preset;
+    setSaved({ generation, key: selectionKey(id, window, issuerId), state: next });
+    if (next.as_of === asOf && issuerId === issuer)
+      setPreview({ generation, key: previewKey(id, window), state: next });
   }
 
   async function saveSelection(
@@ -198,12 +188,11 @@ export function useNewsPackController({
     deselected: string[],
     issuerId = issuer,
   ) {
-    const next = await updateNewsPackSelection(
-      id,
-      { ...query(window, issuerId), deselected_item_ids: deselected },
-      entity(),
-    );
-    recordSaved(id, next);
+    const next = await updateNewsPackSelection(id, {
+      ...query(window, issuerId),
+      deselected_item_ids: deselected,
+    });
+    recordSaved(id, next, issuerId);
   }
 
   async function selectLookback(window: NewsPackLookback) {
@@ -211,7 +200,6 @@ export function useNewsPackController({
     await change(async () => {
       const id = await ensureDraft();
       await saveSelection(id, window, deselectedIds);
-      setStarted(generation);
       setChoice({ generation, value: window });
       onChanged();
     });
@@ -237,7 +225,7 @@ export function useNewsPackController({
       if (valid.length > 0) {
         if (!contextReady) throw new Error("Enter an issuer ID and as-of date first.");
         const id = await ensureDraft();
-        if (!state || (savedPack && savedPack.key !== key)) {
+        if (!state || (savedPack && savedPack.key !== selectionKey(id, lookback))) {
           await saveSelection(id, lookback, deselectedIds);
           onChanged();
         }
@@ -245,7 +233,6 @@ export function useNewsPackController({
           recordSaved(id, await uploadNewsPackRunLocal(id, file));
           onChanged();
         }
-        setStarted(generation);
       }
     });
   }
@@ -254,29 +241,28 @@ export function useNewsPackController({
     if (!sid) return;
     await change(async () => {
       const next = await deleteNewsPackRunLocal(sid, itemId);
-      setSaved({ generation, key: savedPack?.key ?? key, state: next });
-      if (state) {
-        setPreview({
-          generation,
-          key,
-          state: { ...state, run_local_attachments: next.run_local_attachments },
-        });
+      if (savedPack && savedPack.key !== selectionKey(sid, lookback)) {
+        // DELETE uses the stored selection, which can predate edits to this form.
+        setSaved({ ...savedPack, state: next });
+        setReload((count) => count + 1);
+      } else {
+        recordSaved(sid, next);
       }
       onChanged();
     });
   }
 
   async function settle(id: string, issuerId: string) {
-    // A preview is read-only. Before requesting a summary, persist the window and selection
-    // the analyst reviewed. An unvisited or unavailable optional preview leaves intake usable.
-    if (
-      enabled &&
-      contextReady &&
-      held &&
-      (savedPack?.key !== keyFor(id, lookback) || issuerId !== issuer)
-    ) {
-      await saveSelection(id, lookback, deselectedIds, issuerId);
-    }
+    if (!enabled || !contextReady) return;
+    if (savedPack?.key === selectionKey(id, lookback, issuerId)) return;
+
+    // Preserve the reviewed window and selection before computing the summary digest.
+    // A failed preview is reported in Documents and leaves ordinary document intake usable.
+    const request = pending.current;
+    const ready =
+      state ??
+      (request && request.key === previewKey(id, lookback) ? await request.result : undefined);
+    if (ready) await saveSelection(id, lookback, ready.deselected_item_ids, issuerId);
   }
 
   return {
@@ -288,7 +274,6 @@ export function useNewsPackController({
     contextReady,
     settle,
     attachments: held?.run_local_attachments ?? [],
-    unavailable: current?.unavailable,
     error: current?.error,
     editError,
     startPreview,
