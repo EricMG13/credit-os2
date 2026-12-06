@@ -130,11 +130,12 @@ const ISO_CCY =
   typeof Intl.supportedValuesOf === "function" ? new Set(Intl.supportedValuesOf("currency")) : null;
 const ratioCell = (row: QueryRow, field: string, pk: string | null) => {
   const k = field.slice(10);
-  const r = pk ? (row.ratios?.[pk] ?? row.cp1?.ratios[pk]) : row.cp1?.ratio;
+  const r = pk ? (row.ratios?.[pk] ?? row.cp1?.ratios?.[pk]) : row.cp1?.ratio;
   return [k, ...(ALIAS[k] ?? [])].map((n) => r?.[n]).find(Boolean);
 };
 const sizeUnit = (row: QueryRow) => {
-  const raw = row.rv?.size_currency ?? row.rv?.sizeCurrency ?? row.currency ?? "";
+  const c0 = row.rv?.size_currency ?? row.rv?.sizeCurrency;
+  const raw = c0 ?? row.size_currency ?? row.sizeCurrency ?? row.currency ?? "";
   const c = String(raw).trim().toUpperCase();
   return (ISO_CCY ? ISO_CCY.has(c) : /^[A-Z]{3}$/.test(c)) ? `${c} millions` : undefined;
 };

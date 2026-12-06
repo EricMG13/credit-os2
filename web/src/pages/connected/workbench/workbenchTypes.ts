@@ -91,6 +91,8 @@ export type QueryRow = {
   name?: string | null;
   runAsOf?: string | null;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
+  size_currency?: S;
+  sizeCurrency?: S;
   ratios?: Record<string, Ratios>;
   runState?: string;
   runSector?: S;
