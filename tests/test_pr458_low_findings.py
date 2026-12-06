@@ -369,3 +369,14 @@ def test_main_advanced_generation_survives_the_return_to_this_store(tmp_path: Pa
     again = market.Desk(tmp_path)
     again.update_pinned_signal_identities((MarketIssuer("k1", "Old"),), generation=11, epoch="A")
     assert _pins(tmp_path) == ()
+
+
+def test_default_ring_ignores_the_backwards_store_reset() -> None:
+    ring = ss.SnapshotRing()
+    ring.on_market_history_purged(5)
+    key = _key(market_history_revision=5)
+    built: list[int] = []
+    ring.get_or_build(key, lambda: built.append(1) or {"v": 1})
+    assert ring._purged_revision == 5
+    ring.get_or_build(key, lambda: built.append(2) or {"v": 2})
+    assert built == [1]

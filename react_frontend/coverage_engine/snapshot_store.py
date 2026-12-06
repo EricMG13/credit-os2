@@ -56,7 +56,7 @@ class SnapshotRing:
         ttl_seconds: float = 900.0,
         *,
         clock: Callable[[], float] = time.monotonic,
-        history_revision_fn: Callable[[], int] = lambda: 0,
+        history_revision_fn: Callable[[], int] | None = None,
         max_responses: int = 128,
     ) -> None:
         self._max_entries, self._max_responses = max_entries, max_responses
@@ -78,6 +78,8 @@ class SnapshotRing:
         return len(revisions)
 
     def _current_history(self) -> int:
+        if self._history_revision_fn is None:  # no store to compare: only purge calls move it
+            return self._purged_revision
         stored = int(self._history_revision_fn())
         if stored < self._purged_revision:
             # The purge hook runs after its commit and the stored revision is read under the
