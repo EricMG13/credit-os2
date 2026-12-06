@@ -73,7 +73,7 @@ from deploy_workflow.model import budget, run_lock
 from deploy_workflow.model.handoff import (
     WEB_LOOKUP_MODULES,
     settled_web_lookup,
-    web_lookup_offered,
+    web_lookup_modules,
     web_search_offered,
     web_source_issues,
 )
@@ -2005,10 +2005,9 @@ def _verify_live_state(
             raise Refused("The earlier run's live loop.json could not be read.") from err
         if not isinstance(loop_data, dict):
             raise Refused("The earlier run's live loop.json is invalid.")
-        accounting = loop_data.get("web_search_accounting")
-        if accounting is not None and accounting != "search_counts/1":
+        require_search_counts = "web_search_accounting" in loop_data
+        if require_search_counts and loop_data["web_search_accounting"] != "search_counts/1":
             raise Refused("The earlier run's web search accounting version is invalid.")
-        require_search_counts = accounting == "search_counts/1"
         recorded_lookup = "on" if loop_data.get("web_lookup") is True else "off"
         if (
             loop_data.get("config") != config
@@ -2047,60 +2046,64 @@ def _verify_live_state(
     )
 
 
-def _read_web_dir_hashes(web_dir: Path) -> tuple[dict[str, str], bytes] | None:
+def _read_web_dir_hashes(
+    web_dir: Path,
+) -> tuple[dict[str, tuple[str, int]], dict[str, bytes]] | None:
     if web_dir.is_symlink():
         raise Refused("The earlier run's web artifacts contain a symbolic link.")
     if not web_dir.is_dir():
         return None
-    web_files: dict[str, str] = {}
-    index_raw = b""
+    web_files: dict[str, tuple[str, int]] = {}
+    raw_files: dict[str, bytes] = {}
     for entry in web_dir.iterdir():
         if entry.is_symlink():
             raise Refused("The earlier run's web artifacts contain a symbolic link.")
         if entry.is_dir() or not entry.is_file():
             return None
         raw = _read_regular_bytes(entry)
-        web_files[entry.name] = _sha256_bytes(raw)
-        if entry.name == "index.jsonl":
-            index_raw = raw
-    return web_files, index_raw
+        web_files[entry.name] = (_sha256_bytes(raw), len(raw))
+        if entry.name in ("index.jsonl", weblookup.SEARCH_COUNTS_FILE) or entry.name.endswith(
+            (".pdf", ".pdf.txt")
+        ):
+            raw_files[entry.name] = raw
+    return web_files, raw_files
 
 
 def _verify_pdf_sidecar(
-    web_dir: Path, row: weblookup.Retained, web_files: Mapping[str, str]
+    row: weblookup.Retained,
+    web_files: Mapping[str, tuple[str, int]],
+    raw_files: Mapping[str, bytes],
 ) -> str | None:
     sidecar = f"{row.sha256}.pdf.txt"
-    sidecar_sha = web_files.get(sidecar)
+    sidecar_meta = web_files.get(sidecar)
     if row.pdf_text_sha256 is not None:
-        if sidecar_sha != row.pdf_text_sha256:
+        if sidecar_meta is None or sidecar_meta[0] != row.pdf_text_sha256:
             raise ResearchError("Missing or altered PDF text sidecar")
-    elif sidecar_sha is not None:
-        body = _read_regular_bytes(web_dir / f"{row.sha256}.pdf")
-        if _sha256_bytes(body) != row.sha256:
-            raise ResearchError("Altered PDF body")
-        expected = weblookup.legacy_pdf_sidecar_bytes(body)
-        actual = _read_regular_bytes(web_dir / sidecar)
-        if actual != expected or _sha256_bytes(actual) != sidecar_sha:
+    elif sidecar_meta is not None:
+        expected = weblookup.legacy_pdf_sidecar_bytes(raw_files[f"{row.sha256}.pdf"])
+        if raw_files[sidecar] != expected:
             raise ResearchError("Altered legacy PDF text sidecar")
-    return sidecar if sidecar_sha is not None else None
+    return sidecar if sidecar_meta is not None else None
 
 
-def _verified_web_pages(live_dir: Path, web_files: Mapping[str, str]) -> set[str]:
+def _verified_web_pages(
+    web_files: Mapping[str, tuple[str, int]], raw_files: Mapping[str, bytes]
+) -> set[str]:
     names = {"index.jsonl"}
-    for row in weblookup.retained_rows(live_dir):
+    for row in weblookup.parse_retained_rows_bytes(raw_files["index.jsonl"]):
         body = weblookup._body_name(row.sha256, row.content_type)
-        if web_files.get(body) != row.sha256:
+        if web_files.get(body) != (row.sha256, row.bytes):
             raise ResearchError("Missing or altered web body")
         names.add(body)
         if body.endswith(".pdf"):
-            sidecar = _verify_pdf_sidecar(live_dir / "web", row, web_files)
+            sidecar = _verify_pdf_sidecar(row, web_files, raw_files)
             if sidecar is not None:
                 names.add(sidecar)
     return names
 
 
 def _verify_live_web_folder(
-    live_dir: Path, *, require_search_counts: bool = False
+    live_dir: Path, *, require_search_counts: bool = False, required_modules: Collection[str] = ()
 ) -> tuple[tuple[str, str], ...] | None:
     web_dir = live_dir / "web"
     if not os.path.lexists(web_dir):
@@ -2108,22 +2111,26 @@ def _verify_live_web_folder(
     scanned = _read_web_dir_hashes(web_dir)
     if scanned is None:
         return None
-    web_files, index_raw = scanned
-    counter = weblookup.SEARCH_COUNTS_FILE
+    web_files, raw_files = scanned
+    counts_raw = raw_files.get(weblookup.SEARCH_COUNTS_FILE)
+    if require_search_counts and counts_raw is None:
+        return None
     allowed: set[str] = set()
     try:
-        if require_search_counts or counter in web_files:
-            if counter not in web_files:
-                return None
-            weblookup.read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
-            allowed.add(counter)
-        if "index.jsonl" in web_files and index_raw.endswith(b"\n"):
-            allowed.update(_verified_web_pages(live_dir, web_files))
+        if counts_raw is not None:
+            counts = weblookup.parse_search_counts_bytes(
+                counts_raw, allowed_modules=WEB_LOOKUP_MODULES
+            )
+            if require_search_counts and not set(required_modules).issubset(counts):
+                raise ResearchError("Missing planned web search counter")
+            allowed.add(weblookup.SEARCH_COUNTS_FILE)
+        if raw_files.get("index.jsonl", b"").endswith(b"\n"):
+            allowed.update(_verified_web_pages(web_files, raw_files))
     except (ResearchError, OSError, ValueError):
         return None
     if not allowed or web_files.keys() != allowed:
         return None
-    return tuple(sorted(web_files.items()))
+    return tuple(sorted((name, sha) for name, (sha, _) in web_files.items()))
 
 
 def _verify_module_web_citations(
@@ -2661,12 +2668,18 @@ def _build_resume_plan(
     )
     accepted_list = _collect_accepted_prefix(old_run_dir, prepared, exp_search, layout=layout)
     live_web_files: tuple[tuple[str, str], ...] = ()
-    if require_search_counts or any(
-        web_lookup_offered(exp_lookup, module, prepared.plan.run.case_kind)
-        for module in prepared.ordered
+    live_dir = old_run_dir / "live"
+    lookup_modules = web_lookup_modules(prepared.ordered, exp_lookup, prepared.plan.run.case_kind)
+    if (
+        require_search_counts
+        or lookup_modules
+        or (
+            any(module in WEB_LOOKUP_MODULES for module in prepared.ordered)
+            and os.path.lexists(live_dir / "web")
+        )
     ):
         verified = _verify_live_web_folder(
-            old_run_dir / "live", require_search_counts=require_search_counts
+            live_dir, require_search_counts=require_search_counts, required_modules=lookup_modules
         )
         if verified is None:
             raise Refused(

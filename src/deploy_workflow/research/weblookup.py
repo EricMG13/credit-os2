@@ -715,17 +715,23 @@ def _check_regular_file(path: Path) -> None:
         raise _IndexDamaged(_INDEX_DAMAGED_MSG)
 
 
-def _read_index(path: Path) -> list[dict[str, Any]]:
-    """The retained rows, each a line that ends with a newline. An unterminated last line (a crash
-    mid-append) is ignored; other damage raises."""
+def _read_index_bytes(path: Path) -> bytes:
     _check_web_dir(path.parent)
     _check_regular_file(path)
     if not path.exists():
-        return []
+        return b""
     try:
-        raw = path.read_bytes()
+        return path.read_bytes()
     except OSError:
         raise _IndexDamaged(_INDEX_DAMAGED_MSG) from None
+
+
+def _read_index(path: Path) -> list[dict[str, Any]]:
+    return _parse_index_bytes(_read_index_bytes(path))
+
+
+def _parse_index_bytes(raw: bytes) -> list[dict[str, Any]]:
+    """Read newline-terminated rows, ignoring a torn last line after a crash."""
     lines = raw.split(b"\n")
     last = len(lines) - 1  # the text after the final newline: empty unless the last line is torn
     rows: list[dict[str, Any]] = []
@@ -991,10 +997,19 @@ def read_search_counts(
     if path.is_symlink() or not path.is_file():
         raise ResearchError(f"{SEARCH_COUNTS_FILE} is missing or not a regular file")
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicate_keys)
-    except ResearchError:
-        raise
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} is damaged: {type(error).__name__}") from None
+    return parse_search_counts_bytes(raw, allowed_modules=allowed_modules)
+
+
+def parse_search_counts_bytes(
+    raw: bytes, *, allowed_modules: Container[str] | None = None
+) -> dict[str, int]:
+    """Strictly validate search counters from an already-read file."""
+    try:
+        loaded = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+    except ValueError as error:
         raise ResearchError(f"{SEARCH_COUNTS_FILE} is damaged: {type(error).__name__}") from None
     if not isinstance(loaded, dict):
         raise ResearchError(f"{SEARCH_COUNTS_FILE} must be a JSON object")
@@ -2059,13 +2074,18 @@ def _retained_row(row: dict[str, Any]) -> Retained:
     return item
 
 
+def parse_retained_rows_bytes(raw: bytes) -> list[Retained]:
+    """Validate retained index rows from an already-read file."""
+    return [_retained_row(row) for row in _parse_index_bytes(raw)]
+
+
 def retained_rows(run_dir: Path, *, module: str | None = None) -> list[Retained]:
     """Every row of ``run_dir/web/index.jsonl``, in retention order (two URLs that serve the same
     bytes are two rows with one ``source_id``).
 
     When ``module`` is given, returns only rows whose ``module`` equals ``module``.
     Raises ``ResearchError`` when the index is damaged: the lookups refuse the same way."""
-    rows = [_retained_row(row) for row in _read_index(run_dir / "web" / "index.jsonl")]
+    rows = parse_retained_rows_bytes(_read_index_bytes(run_dir / "web" / "index.jsonl"))
     if module is not None:
         return [item for item in rows if item.module == module]
     return rows
@@ -2183,6 +2203,10 @@ class KnownPages(dict[str, tuple[Retained, str]]):
         self.rows = tuple(rows)
 
 
+def module_matches_row(row_module: str, module: str) -> bool:
+    return row_module == module or (module == "CP-DR" and row_module == "cp-dr")
+
+
 def known_pages(run_dir: Path, *, module: str | None = None) -> KnownPages:
     """The pages retained under ``run_dir/web`` as the handoff checks read them, built the way a
     module's tools register them: each id once (its first readable row) with its extracted text,
@@ -2193,7 +2217,9 @@ def known_pages(run_dir: Path, *, module: str | None = None) -> KnownPages:
     Raises ``ResearchError`` when the index is damaged and ``OSError`` when it cannot be read."""
     pages: dict[str, tuple[Retained, str]] = {}
     rows: list[Retained] = []
-    for item in retained_rows(run_dir, module=module):
+    for item in retained_rows(run_dir):
+        if module is not None and not module_matches_row(item.module, module):
+            continue
         if item.source_id not in pages:
             try:
                 text = "".join(_page_text(run_dir / "web", item))

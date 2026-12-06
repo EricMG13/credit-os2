@@ -124,6 +124,7 @@ from deploy_workflow.research.weblookup import (
     bare_host_problem,
     init_search_counts,
     known_pages,
+    module_matches_row,
     names_web_source,
     neutralise,
     read_search_counts,
@@ -3024,10 +3025,7 @@ class HandoffExecutor:
         try:
             raw_known = known_pages(self.directory)
             own_rows = [
-                row
-                for row in raw_known.rows
-                if row.module == task.module_id
-                or (task.module_id == "CP-DR" and row.module == "cp-dr")
+                row for row in raw_known.rows if module_matches_row(row.module, task.module_id)
             ]
             own_first: dict[str, Retained] = {}
             for row in own_rows:

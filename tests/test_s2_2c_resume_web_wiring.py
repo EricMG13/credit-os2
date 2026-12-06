@@ -222,7 +222,8 @@ def stopped_public_run(
 ):
     from test_run_fault_resume import _upload_and_submit, _write_test_launcher
 
-    searches = getattr(request, "param", 0)
+    case_kind = "synthetic" if getattr(request, "param", 0) == "synthetic" else "public"
+    searches = getattr(request, "param", 0) if case_kind == "public" else 0
     monkeypatch.setenv(
         "RESUME_TEST_PLAN",
         json.dumps({"fail_on": "CP-DR", "billed_usd": "0", "searches_before_failure": searches}),
@@ -230,7 +231,7 @@ def stopped_public_run(
     launcher = _write_test_launcher(root)
     scheduler = Scheduler(settings(root, launcher=(sys.executable, launcher)))
     _upload_and_submit(
-        scheduler, root, tmp_path, pathway="lite_credit_assessment", case_kind="public"
+        scheduler, root, tmp_path, pathway="lite_credit_assessment", case_kind=case_kind
     )
     pump(scheduler, lambda: status(root) == ["failed"], limit=120)
     lay = layout(root)
@@ -273,12 +274,28 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
     _, staged, _ = submissions.stage_resume_files(lay, plan, f"resumed-{count}")
     assert (staged / "live/web" / COUNTER).read_bytes() == raw
     assert not (staged / "live/web" / INDEX).exists()
-    resumed_tools = _search_tools(staged / "live")
-    for _ in range(16 - count):
-        assert resumed_tools.web_search("TransDigm issuer filing").startswith("<<<SEARCH ")
-    assert resumed_tools.web_search("TransDigm issuer filing").startswith(
-        "ERROR: web search limit of 16 reached"
+    network = FakeNet(handler=lambda _host, _path: _brave_hits(("Public filing", SEC_URL)))
+    executor = handoff.HandoffExecutor(
+        staged / "live",
+        adapter=CopilotFakeAdapter(),
+        cap_usd=plan.cap,
+        check=check,
+        web_lookup="on",
+        host_web_search=True,
+        lookup_runtime=_runtime(network, env={SEARCH_API_KEY_ENV: BRAVE_KEY}),
+        planned_modules=plan.ordered,
     )
+    workflow = cpos.HandoffPlan.model_validate_json((live.parent / "workflow.json").read_bytes())
+    researching = replace(task(), run=workflow.run, module_id=plan.remaining[0])
+    with executor.shared_budget():
+        resumed_tools = executor._init_module_tools(researching, staged / "live")
+        query = {"query": "TransDigm issuer filing"}
+        for _ in range(16 - count):
+            assert resumed_tools.call("web_search", query).startswith("<<<SEARCH ")
+        assert resumed_tools.call("web_search", query) == (
+            "ERROR: the run's search budget of 16 web searches is spent"
+        )
+    assert len(network.requests) == 16 - count
     assert weblookup.read_search_counts(staged / "live/web") == {"CP-DR": 16}
 
     (web / COUNTER).write_text('{"CP-DR": 16}\n')
@@ -290,13 +307,40 @@ def test_registered_resume_binds_unaccepted_searches(stopped_public_run) -> None
     with pytest.raises(submissions.Refused, match=ASSET_ERROR):
         submissions.inspect_resume(lay, old_id)
     metadata = json.loads(loop.read_bytes())
-    for invalid in ("search_counts/2", True, 1, []):
+    for invalid in (None, "search_counts/2", True, 1, []):
         loop.write_text(json.dumps({**metadata, "web_search_accounting": invalid}))
         with pytest.raises(submissions.Refused, match="accounting version"):
             submissions.inspect_resume(lay, old_id)
     metadata.pop("web_search_accounting")
     loop.write_text(json.dumps(metadata))
     assert submissions.inspect_resume(lay, old_id).live_web_files == ()
+
+
+def test_marked_resume_requires_planned_counter(stopped_public_run) -> None:
+    lay, old_id, live, _ = stopped_public_run
+    for counts in ({}, {"CP-NEWS": 5}):
+        (live / "web" / COUNTER).write_text(json.dumps(counts))
+        with pytest.raises(submissions.Refused, match=ASSET_ERROR):
+            submissions.inspect_resume(lay, old_id)
+
+
+@pytest.mark.parametrize("stopped_public_run", ["synthetic"], indirect=True)
+def test_lookup_off_resume_binds_existing_web_files(stopped_public_run) -> None:
+    lay, old_id, live, _ = stopped_public_run
+    metadata = json.loads((live / "loop.json").read_bytes())
+    assert metadata.get("web_lookup", False) is False
+    assert "web_search_accounting" not in metadata
+    web = live / "web"
+    web.mkdir(exist_ok=True)
+    raw = b'{"CP-DR": 4}'
+    (web / COUNTER).write_bytes(raw)
+    plan = submissions.inspect_resume(lay, old_id)
+    assert plan.live_web_files == ((COUNTER, hashlib.sha256(raw).hexdigest()),)
+    (web / COUNTER).write_bytes(b'{"CP-DR": 5}')
+    assert submissions.inspect_resume(lay, old_id).digest != plan.digest
+    (web / COUNTER).write_bytes(b"invalid")
+    with pytest.raises(submissions.Refused, match=ASSET_ERROR):
+        submissions.inspect_resume(lay, old_id)
 
 
 def _write_pdf(web: Path, body: bytes, sidecar: bytes, *, legacy: bool = False) -> str:
@@ -466,6 +510,40 @@ def test_web_links_refused(tmp_path: Path, leaf: str) -> None:
         submissions._verify_live_web_folder(tmp_path)
 
 
+@pytest.mark.parametrize("leaf", [COUNTER, INDEX, ".pdf", ".pdf.txt"])
+def test_web_validation_uses_hashed_bytes(tmp_path: Path, monkeypatch, leaf: str) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / COUNTER).write_text('{"CP-DR": 15}')
+    body = _build_synthetic_pdf(["Leverage 2.1x"])
+    sha = _write_pdf(web, body, b"Leverage 2.1x", legacy=True)
+    target = web / (sha + leaf if leaf.startswith(".") else leaf)
+    expected = tuple(
+        sorted((p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in web.iterdir())
+    )
+    read = submissions._read_regular_bytes
+
+    def read_then_change(path: Path) -> bytes:
+        raw = read(path)
+        if path == target:
+            path.write_bytes(b"invalid\n")
+        return raw
+
+    monkeypatch.setattr(submissions, "_read_regular_bytes", read_then_change)
+    assert submissions._verify_live_web_folder(tmp_path, require_search_counts=True) == expected
+
+
+def test_web_body_size_must_match_index(tmp_path: Path) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    _write_pdf(web, _build_synthetic_pdf(["Leverage 2.1x"]), b"Leverage 2.1x")
+    index = web / INDEX
+    row = json.loads(index.read_bytes())
+    row["bytes"] = 1
+    index.write_text(json.dumps(row) + "\n")
+    assert submissions._verify_live_web_folder(tmp_path) is None
+
+
 def test_counter_with_unindexed_body_refused(tmp_path: Path) -> None:
     web = tmp_path / "web"
     web.mkdir()
@@ -475,16 +553,24 @@ def test_counter_with_unindexed_body_refused(tmp_path: Path) -> None:
     assert submissions._verify_live_web_folder(tmp_path) is None
 
 
-def test_cross_module_citation_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("module", ["CP-DR", "cp-dr"])
+def test_cross_module_citation_refused(tmp_path: Path, module: str) -> None:
     web = tmp_path / "web"
     web.mkdir()
     sha = _write_pdf(web, _build_synthetic_pdf(["Leverage 2.1x"]), b"Leverage 2.1x")
+    index = web / INDEX
+    row = json.loads(index.read_bytes())
+    index.write_text(json.dumps({**row, "module": module}) + "\n")
     sid = f"web-{sha[:12]}"
     response = _handoff_doc(
         source_rows=f"| {sid} | {SEC_URL} | SEC | 2024-09-29 | Issuer filing |",
         findings="Issuer filing reviewed.",
         gaps="None.",
     ).encode()
+    executor = handoff.HandoffExecutor(
+        tmp_path, adapter=CopilotFakeAdapter(), cap_usd=Decimal(10), check=check, web_lookup="on"
+    )
+    assert executor.web_issues(replace(task(), module_id="CP-DR"), response) == ()
     assert submissions._verify_module_web_citations(
         tmp_path, "CP-DR", response, hosted_search=False
     )
