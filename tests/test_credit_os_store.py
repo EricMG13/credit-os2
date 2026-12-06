@@ -3360,6 +3360,33 @@ UNCLOSED_COMMENT = (
 )
 
 
+def test_text_cell_saying_not_applicable_counts_as_stated_in_an_event_row_and_an_edge_map():
+    from deploy_workflow.credit_os import handoff_fields as fields
+
+    headers = ["Event date", "Date precision", "Published", "Event"]
+    headers += ["Status", "Source", "Credit relevance"]
+    row = ["2026-01-05", "day", "2026-01-06", "Call", "Historical \u2014 done", "Notice"]
+    row.append("Not applicable: no direct creditor impact")
+    section = {
+        "heading": "Events: Lane",
+        "blocks": [{"type": "table", "line": 3, "headers": headers, "rows": [{"cells": row}]}],
+    }
+    assert fields._event_lane(section) == {"lane": "Lane", "table": 3, "gap": None}
+    assert fields._row_cell_ok("Not applicable: reason", 0, (), {}) is True
+    edge = {
+        "heading": "Map: ownership and control",
+        "blocks": [
+            {
+                "type": "table",
+                "line": 2,
+                "headers": fields.MAP_HEADERS,
+                "rows": [{"cells": ["A", "Not applicable: none", "Ownership", "B", "Doc"]}],
+            }
+        ],
+    }
+    assert fields._edge_map(edge) == {"name": "ownership and control", "table": 2, "gap": None}
+
+
 def test_unclosed_html_comment_is_a_parse_fault_not_a_silent_drop():
     with pytest.raises(ValueError, match="comment.*line 5"):
         store.parse_source(UNCLOSED_COMMENT)

@@ -229,7 +229,7 @@ def _row_cell_ok(cell: str, column: int, numeric: tuple[int, ...], words: dict[i
         return bool(cell)
     if column in words:
         return cell in words[column]
-    return bool(cell and not READER_STATED_GAP.match(cell))
+    return bool(cell and not STATED_GAP.match(cell))
 
 
 def _ranks_in_order(rows: list[dict[str, Any]], column: int) -> bool:
@@ -444,7 +444,7 @@ def _event_row_ok(cells: list[str]) -> bool:
     when, precision, published = cells[:3]
     shape = EVENT_SHAPES.get(precision)
     dated = valid_date(when) if precision == "day" else bool(shape and shape.fullmatch(when))
-    stated = all(c and not READER_STATED_GAP.match(c) for i, c in enumerate(cells) if i != 2)
+    stated = all(c and not STATED_GAP.match(c) for i, c in enumerate(cells) if i != 2)
     kind = EVENT_STATUS.match(cells[4])
     # Published is a date, a legacy dash, or a stated gap (the document cited states no date).
     published_ok = (
@@ -484,7 +484,7 @@ def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
     drawn = {"name": name, "table": tables[0]["line"]}
     if rows and all(READER_STATED_GAP.match(c) for cells in rows for c in cells):
         return {**drawn, "gap": _gap_reasons([c for cells in rows for c in cells])}
-    stated = all(c and not READER_STATED_GAP.match(c) for cells in rows for c in cells)
+    stated = all(c and not STATED_GAP.match(c) for cells in rows for c in cells)
     stated = stated and all(cells[4] not in _schemas.DASHES for cells in rows)
     legal = stated and all(cells[2] in MAP_EDGES[name] for cells in rows)
     return {**drawn, "gap": None} if rows and legal else None
