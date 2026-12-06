@@ -55,6 +55,7 @@ _RATIOS = {
     metric: (numerator, denominator, unit, names)
     for metric, numerator, denominator, unit, *names in (row.split("|") for row in _RATIO_ROWS)
 }
+RATIO_METRICS = tuple(_RATIOS)
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
 _STATEMENTS = {
     "t4.4 income statement": "T4.4",

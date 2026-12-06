@@ -13,7 +13,7 @@ _VIEWS = {
     "scatter": ("charts_compare", "scatter"),
 }
 _LEGACY_VIEWS = {pair: view for view, pair in _VIEWS.items()}
-_FIELDS = {
+V1_FIELD_ALIASES = {
     "cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
     "cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
     "cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
@@ -21,9 +21,10 @@ _FIELDS = {
     "yield": "rv.mid_ytm",
 }
 _COLUMNS = {
-    ("mkt:" if key in ("dm", "yield") else "fact:") + key: val for key, val in _FIELDS.items()
+    ("mkt:" if key in ("dm", "yield") else "fact:") + key: val
+    for key, val in V1_FIELD_ALIASES.items()
 }
-_LEGACY_FIELDS = {val: key for key, val in _FIELDS.items()}
+_LEGACY_FIELDS = {val: key for key, val in V1_FIELD_ALIASES.items()}
 _LEGACY_COLUMNS = {val: key for key, val in _COLUMNS.items()}
 _LEGACY = "legacy:"
 _TIE_BREAK = {"field": "issuer.key", "dir": "asc"}
@@ -60,7 +61,7 @@ _REFERENCES = {"none": (), "standing": ("key",), "run": ("key", "runFolder"), "w
 
 def _field(field: str, *, column: bool = False) -> str:
     # Escape alternate spellings, unknown IDs and spread (distinct from OAS and Z-spread).
-    return (_COLUMNS if column else _FIELDS).get(field, _LEGACY + field)
+    return (_COLUMNS if column else V1_FIELD_ALIASES).get(field, _LEGACY + field)
 
 
 def _legacy_field(field: str, *, column: bool = False) -> str:

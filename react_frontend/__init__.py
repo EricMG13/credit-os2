@@ -57,7 +57,7 @@ from . import (
     sources,
 )
 from .coverage_engine import http_routes, live_builder, watchlist_routes
-from .coverage_engine.authz import Principal
+from .coverage_engine.authz import CoverageAuthorizer, Principal
 from .coverage_engine.service import CoverageService
 from .library_cards import (
     calendar_payload,
@@ -605,9 +605,22 @@ def _library_issuers(layout: Layout) -> list[Any]:
     )
 
 
+def _request_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
+    mode: Literal["preview", "local_user", "account"] = "preview"
+    if not preview:
+        mode = "local_user" if handler.local_user_id is not None else "account"
+    return Principal(handler.account, mode)
+
+
 def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     signal_root = routes.signal.loop.root if routes.signal is not None else None
-    reply = screens.reply(handler, url, routes.screens, handler.account)
+    principal = _request_principal(handler, preview=routes.preview)
+    authorizer = (
+        routes.coverage_v2.authorizer
+        if routes.coverage_v2 is not None
+        else CoverageAuthorizer(routes.watchlists)
+    )
+    reply = screens.reply(handler, url, routes.screens, principal, authorizer)
     if reply is None:
         reply = screens.links_reply(
             handler,

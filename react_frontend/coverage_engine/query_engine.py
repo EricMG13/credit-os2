@@ -62,7 +62,7 @@ _RV_NUMERIC = (
     "ΔYTD",
 )
 _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
-_NUMERIC = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
+NUMERIC_FIELDS = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
     f"rv.{name}" for name in _RV_NUMERIC
 }
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
@@ -109,7 +109,7 @@ def _allowed(field: object) -> TypeGuard[str]:
 
 
 def _is_numeric_field(field: str) -> bool:
-    return field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES)
+    return field in NUMERIC_FIELDS or field.startswith(_NUMERIC_PREFIXES)
 
 
 def _number(value: object) -> Decimal | None:
