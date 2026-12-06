@@ -198,9 +198,16 @@ export function OverlaidTrendsView(p: Props) {
     const buckets = [...cohorts].flatMap(([p, c]) => (c.bucket ? [[p, c.bucket] as const] : []));
     const bands = new Map(buckets);
     const notes = Array.from(cohorts, ([period, cohort]) => renderCohort(period, cohort));
+    const hasPoints = lines.some((l) => l.values.some((v) => v != null)) || bands.size > 0;
     const chart = mixed
       ? h("p", null, caption + " · Mixed units. See Data Table.")
-      : h(TrendPlot, { caption, periods: domain, lines, bands, showForecast });
+      : !hasPoints
+        ? h(
+            "p",
+            { className: "text-small text-text-small-strong" },
+            caption + " · No observations for this selection.",
+          )
+        : h(TrendPlot, { caption, periods: domain, lines, bands, showForecast });
     return h("div", { key: metric }, chart, notes);
   };
   const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];

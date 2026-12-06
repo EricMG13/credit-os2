@@ -181,6 +181,7 @@ class CoverageService:
         payload = entry.payload
         data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
+        data["creditBands"] = payload.get("creditBands")
         data.update(project.metadata(payload, principal, self.authorizer))
         store, account = self.watchlist_store, principal.account
         data["watchlists"] = (
@@ -223,6 +224,7 @@ class CoverageService:
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded
+        data["creditBands"] = entry.payload.get("creditBands")
         self.ring.put_response(entry.revision, owner, "query", key, data)
         return self._envelope(entry, data)
 

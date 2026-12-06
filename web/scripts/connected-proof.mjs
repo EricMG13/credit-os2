@@ -2267,38 +2267,33 @@ async function checkBrowserRun(context, service, workspace, channel, brand) {
   };
 }
 
-/**
- * The current Coverage page once a run is published: no View group (the page is one bento grid), the
- * region "Coverage grid" shows an issuer row, and opening a row's panel shows that issuer's level-3
- * heading in the card "Quartiles and peers".
- */
-export async function checkCoverageDashboard(page) {
-  const views = await page.getByRole("group", { name: "View", exact: true }).count();
-  assert.equal(views, 0, "the page offers no View group");
-  const rows = await page
-    .getByRole("region", { name: "Coverage grid", exact: true })
-    .locator("tbody tr")
-    .count();
-  assert.ok(rows >= 1, "the grid shows at least one issuer row");
-  const opener = page.locator("[data-open-panel]").first();
-  const label = await opener.getAttribute("aria-label");
-  const panel = /^Open (.+) panel$/u.exec(label ?? "")?.[1];
-  assert.ok(panel, `a row's open button names its issuer (${String(label)})`);
+export async function checkCoverageWorkbench(page, workbench) {
+  const table = workbench.getByRole("table", { name: "Monitor Summary Table", exact: true });
+  await table.locator("tbody tr").first().waitFor();
+  const rows = await table.locator("tbody tr").count();
+  const opener = table.getByRole("rowheader").first().getByRole("button");
+  const [issuer] = await opener.allTextContents();
+  assert.ok(issuer?.trim(), "the first summary row names its issuer");
   await opener.click();
   await page
-    .getByRole("region", { name: "Quartiles and peers", exact: true })
-    .getByRole("heading", { level: 3, name: panel })
+    .getByRole("dialog", { name: "Issuer inspector", exact: true })
+    .getByRole("heading", { name: issuer.trim(), exact: true })
     .waitFor();
-  return { rows, panel };
+  return { rows, issuer: issuer.trim() };
 }
 
 async function checkCoveragePage(page, endpoint, channel) {
-  const loaded = response(page, /\/connected\/coverage$/u, "GET");
-  await page.goto(new URL("/coverage", endpoint).href);
+  const [metaResult, queryResult] = await Promise.all([
+    response(page, /\/connected\/coverage\/meta$/u, "GET"),
+    response(page, /\/connected\/coverage\/query$/u, "POST"),
+    page.goto(new URL("/coverage", endpoint).href),
+  ]);
   await page.getByRole("heading", { name: "Coverage", exact: true }).waitFor();
-  const result = await loaded;
-  assert.equal(result.status(), 200, "the connected Coverage endpoint responds successfully");
-  const data = await result.json();
+  const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
+  assert.equal(metaResult.status(), 200, "Coverage metadata responds successfully");
+  assert.equal(queryResult.status(), 200, "Coverage query responds successfully");
+  const { data: meta } = await metaResult.json();
+  const { data } = await queryResult.json();
   const manifestResponse = await page.request.get(
     new URL("/connected-assets/source-provenance.json", endpoint).href,
   );
@@ -2310,17 +2305,19 @@ async function checkCoveragePage(page, endpoint, channel) {
   assert.equal(manifest.git_tree, provenance.source_git_tree);
   assert.ok(Object.keys(manifest.built_bundles).some((bundle) => bundle.endsWith(".js")));
   const outcome = {
-    issuers: data?.issuers?.length ?? 0,
+    issuers: meta.totalCount,
     source_manifest: manifest,
   };
-  if (outcome.issuers === 0) {
-    await page.getByText("No published runs yet", { exact: true }).waitFor();
+  if (data.rows.length === 0) {
+    const empty =
+      meta.totalCount === 0 ? "No published runs yet" : "No issuers match current filters";
+    await workbench.getByText(empty, { exact: true }).waitFor();
     outcome.state = "empty";
   } else {
-    const { rows, panel } = await checkCoverageDashboard(page);
-    outcome.grid_rows = rows;
-    outcome.panel_heading = panel;
-    outcome.state = "dashboard";
+    const { rows, issuer } = await checkCoverageWorkbench(page, workbench);
+    outcome.monitor_rows = rows;
+    outcome.inspector_heading = issuer;
+    outcome.state = "workbench";
   }
   await page.screenshot({ path: path.join(artifacts, `${channel}-coverage.png`), fullPage: true });
   return outcome;

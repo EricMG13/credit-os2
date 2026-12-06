@@ -1,4 +1,6 @@
 import json
+from contextlib import closing
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,13 +11,43 @@ from test_coverage_statements_answer_key import _tdg_text
 from test_live_builder import LOCAL
 
 from deploy_workflow.inbox.layout import Layout
+from react_frontend import market
 from react_frontend.coverage_engine import http_routes, live_builder, statements
-from react_frontend.coverage_engine.authz import CoverageAuthorizer
+from react_frontend.coverage_engine.authz import CoverageAuthorizer, Principal
 from react_frontend.coverage_engine.service import CoverageService
 from react_frontend.coverage_engine.snapshot_store import SnapshotKey, SnapshotRing
 
 FY24, REV, FCF = "FY:2024-Q3", "revenue", "free_cash_flow"
 LEV, MARGIN = "net_debt_to_ebitda", "ebitda_margin"
+
+
+def test_admin_bands_are_pinned_to_the_workbench_revision(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    with closing(market.Desk(tmp_path)) as desk:
+        desk.configure(market.Options(bands={**market.DEFAULT_BANDS, "leverage": (3.0, 4.0)}))
+        svc, reader = live_builder.make_coverage_service(
+            live_builder.LiveDeps(layout, desk, clock=lambda: datetime(2026, 6, 30, tzinfo=UTC))
+        )
+        with closing(reader):
+            first = svc.meta(LOCAL)
+            old = first["snapshotRevision"]
+            assert first["data"]["creditBands"]["leverage"] == [3.0, 4.0]
+            assert (
+                svc.query(LOCAL, {"snapshotRevision": old})["data"]["creditBands"]
+                == first["data"]["creditBands"]
+            )
+            preview = Principal(None, "preview")
+            assert svc.meta(preview)["data"]["creditBands"] is None
+            assert svc.query(preview, {})["data"]["creditBands"] is None
+
+            desk.configure(market.Options(bands={**market.DEFAULT_BANDS, "leverage": (5.5, 7.0)}))
+            second = svc.meta(LOCAL)
+            new = second["snapshotRevision"]
+            assert new != old
+            assert second["data"]["creditBands"]["leverage"] == [5.5, 7.0]
+            for revision, expected in [(old, [3.0, 4.0]), (new, [5.5, 7.0])]:
+                query = svc.query(LOCAL, {"snapshotRevision": revision})
+                assert query["data"]["creditBands"]["leverage"] == expected
 
 
 def _service(rows, store=None, **extra) -> CoverageService:

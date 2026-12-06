@@ -55,10 +55,7 @@ export function ScopedSignalStrip({
               key={`${key}:${String(id ?? idx)}`}
               className="flex flex-wrap items-baseline gap-x-3 py-2"
             >
-              <a
-                className={linkCls}
-                href={`/coverage?workbench=1&issuer=${encodeURIComponent(key)}`}
-              >
+              <a className={linkCls} href={`/coverage?issuer=${encodeURIComponent(key)}`}>
                 {serviceText(name || "–")}
               </a>
               <span>{serviceText(headline || title || "–")}</span>

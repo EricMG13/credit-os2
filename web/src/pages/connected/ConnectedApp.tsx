@@ -21,7 +21,6 @@ import { PageNotFound, SessionExpiredRecovery } from "../../clean-sheet/Recovery
 import { askAhead, LIBRARY_ADDRESS, snapshotAddress } from "./ahead";
 import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
 import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
-import { COVERAGE_ADDRESS } from "./coverageData";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
@@ -179,13 +178,7 @@ export function preloadPage(path: string, readOnly: boolean, signal = false): Pr
   if (route.kind === "library") return ReportLibrary.ask().then(reads(LIBRARY_ADDRESS), unloaded);
   if (route.kind === "report")
     return ReportReader.ask().then(reads(snapshotAddress(route.id)), unloaded);
-  if (route.kind === "coverage") {
-    const workbench = new URLSearchParams(window.location.search).get("workbench") === "1";
-    return Coverage.ask().then(
-      reads(workbench ? COVERAGE_META_ADDRESS : COVERAGE_ADDRESS),
-      unloaded,
-    );
-  }
+  if (route.kind === "coverage") return Coverage.ask().then(reads(COVERAGE_META_ADDRESS), unloaded);
   if (route.kind === "settings") return AccountSettings.ask().catch(unloaded);
   if (route.kind === "help") return HelpPage.ask().catch(unloaded);
   if (readOnly) return Promise.resolve();

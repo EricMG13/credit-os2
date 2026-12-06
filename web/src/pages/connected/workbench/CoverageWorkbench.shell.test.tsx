@@ -51,7 +51,7 @@ const query = (index = -1) => {
   return JSON.parse(body) as QuerySpec;
 };
 beforeEach(() => {
-  window.history.replaceState(null, "", "/coverage?workbench=1");
+  window.history.replaceState(null, "", "/coverage");
   fetcher.mockReset();
   fetcher.mockImplementation((url) =>
     Promise.resolve(url === COVERAGE_META_ADDRESS ? envelope(meta) : result()),
@@ -76,15 +76,8 @@ async function choose(label: RegExp, option: string) {
   fireEvent.click(await screen.findByRole("option", { name: option }));
   await screen.findByRole("rowheader", { name: issuer });
 }
-it("keeps the legacy route on its existing endpoint", async () => {
-  window.history.replaceState(null, "", "/coverage?issuer=a");
-  fetcher.mockResolvedValue(Response.json({ issuers: [] }));
-  render(<Coverage />);
-  await screen.findByText("No published runs yet");
-  expect(fetcher.mock.calls.map(([address]) => address)).toEqual(["/connected/coverage"]);
-});
 it("takes the preloaded metadata, highlights the linked issuer and draws reader-facing figures", async () => {
-  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=%20a%2Fb%20");
+  window.history.replaceState(null, "", "/coverage?issuer=%20a%2Fb%20");
   askAhead(COVERAGE_META_ADDRESS);
   const { container } = render(<Coverage />);
   await closeLinkedInspector();
@@ -106,7 +99,7 @@ it("takes the preloaded metadata, highlights the linked issuer and draws reader-
   expect(query().filter).toBeNull();
 });
 it("applies scope, reference and period independently and clears all selections", async () => {
-  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=a%2Fb");
+  window.history.replaceState(null, "", "/coverage?issuer=a%2Fb");
   render(<Coverage />);
   await closeLinkedInspector();
   await screen.findByRole("rowheader", { name: issuer });
@@ -159,7 +152,7 @@ it("surfaces another expiry and stops the automatic retry", async () => {
   expect(fetcher.mock.calls).toHaveLength(3);
 });
 it("offers a retry after a busy response", async () => {
-  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=%20%20");
+  window.history.replaceState(null, "", "/coverage?issuer=%20%20");
   fetcher
     .mockResolvedValueOnce(envelope(meta))
     .mockResolvedValueOnce(
@@ -199,7 +192,7 @@ it.each([
   expect(report).toHaveBeenLastCalledWith(preview);
 });
 it("clears a scope with zero matches", async () => {
-  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=unmatched");
+  window.history.replaceState(null, "", "/coverage?issuer=unmatched");
   fetcher.mockResolvedValueOnce(envelope(meta)).mockResolvedValueOnce(result("rev-1", []));
   render(<Coverage />);
   await closeLinkedInspector();

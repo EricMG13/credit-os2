@@ -1,13 +1,13 @@
 // D-WCV-001: the temperature bands an admin saves reach the report pages. The report reply carries
 // them as `creditBands`; the expected marks and band words are worked by hand from the pairs here.
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deskBands, ReportBands, temperatureMark } from "@/utils/creditColour";
 import { Coverage } from "./Coverage";
-import { build, fact, NET } from "./coverage/replyFixture";
 import { markdownHandoff } from "./report/leads/lead.fixture";
 import { ReportReader } from "./ReportLibrary";
 import { section, table } from "./report/overview/rows.fixture";
+import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { ForecastStatement } from "./visuals/ForecastStatement";
 
 const SHA1 = "1".repeat(64);
@@ -135,6 +135,43 @@ function snapshot() {
   };
 }
 
+function mockCoverageBands(value: string) {
+  const creditBands = { leverage: [3, 4] };
+  const rows = [
+    {
+      key: "acme",
+      name: "Acme",
+      runFolder: "2026-06-30",
+      runState: "Delivered",
+      cp1: { ratio: { net_debt_to_ebitda: { value, unit: "x" } } },
+    },
+  ];
+  const fetcher = vi.fn<typeof fetch>((address, init) => {
+    if (address === "/connected/coverage/meta")
+      return Promise.resolve(envelope({ ...workbenchMeta, totalCount: 1, creditBands }));
+    if (address !== "/connected/coverage/query" || typeof init?.body !== "string")
+      throw new Error("Expected a Coverage query with a JSON body");
+    const updated = init.body.includes('"snapshotRevision":"updated"');
+    const data = {
+      rows,
+      totalCount: 1,
+      excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+      creditBands: updated ? { leverage: [5.5, 7] } : creditBands,
+    };
+    return Promise.resolve(
+      Response.json({
+        schemaVersion: 2,
+        snapshotRevision: updated ? "updated" : "fixture",
+        warnings: [],
+        data,
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  window.history.replaceState(null, "", "/coverage");
+  return fetcher;
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -180,20 +217,79 @@ describe("ql F-WCV-040", () => {
       const mark = (await gridMark())?.getAttribute("data-temperature") ?? null;
       expect([hash, mark]).toEqual([hash, "warm"]);
     }
-    // Coverage, from its own reply's bands.
-    cleanup();
-    const coverage = build(["a"], [fact("a", NET, "3.50", "x")]);
-    if (!coverage.market) throw new Error("no market");
-    coverage.market.bands = { leverage: [3, 4] };
-    serve("/connected/coverage", coverage);
-    window.history.replaceState(null, "", "/coverage");
-    render(<Coverage />);
-    await waitFor(() => {
-      expect(document.querySelector("[data-band]")).toHaveAttribute(
-        "data-band",
-        "3.0x–4.0x warm band",
-      );
+  });
+
+  it("shows edited bands with the first rendered Monitor and Screener rows", async () => {
+    mockCoverageBands("3.50");
+    render(<Coverage readOnly />);
+    const monitorRow = await screen.findByRole("row", { name: /Acme/ });
+    const band = { name: "warm: 3.0x to 4.0x band" };
+    expect(within(monitorRow).getByRole("button", band)).toHaveAttribute(
+      "data-band",
+      "3.0x–4.0x warm band",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Screener" }));
+    const screener = await screen.findByRole("table", { name: "Screener table" });
+    const screenerRow = await within(screener).findByRole("row", { name: /Acme/ });
+    expect(within(screenerRow).getByRole("button", band)).toHaveAttribute(
+      "data-band",
+      "3.0x–4.0x warm band",
+    );
+  });
+
+  it("updates Screener's dot and tooltip on the first reply after an inline 410 revision hint", async () => {
+    const fetcher = mockCoverageBands("6.0");
+    render(<Coverage readOnly />);
+    const monitorRow = await screen.findByRole("row", { name: /Acme/ });
+    expect(within(monitorRow).getByRole("button", { name: /^hot:/ })).toHaveAttribute(
+      "data-band",
+      "4.0x and above: hot band",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Screener" }));
+    const screener = within(await screen.findByRole("table", { name: "Screener table" }));
+    const hot = await screener.findByRole("button", { name: /^hot:/ });
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => {
+      hot.focus();
     });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("4.0x and above: hot band");
+    expect(hot.querySelector(".bg-pastel-red-ink")).toBeVisible();
+
+    fetcher.mockClear();
+    fetcher.mockImplementationOnce(() =>
+      Promise.resolve(
+        Response.json({ error: "snapshot_expired", currentRevision: "updated" }, { status: 410 }),
+      ),
+    );
+    fireEvent.click(screener.getByRole("button", { name: "Net leverage" }));
+    await screen.findByText("Coverage snapshot refreshed");
+    const warm = screener.getByRole("button", { name: "warm: 5.5x to 7.0x band" });
+    expect(warm).toHaveAttribute("data-band", "5.5x–7.0x warm band");
+    expect(warm.querySelector(".bg-pastel-amber-ink")).toBeVisible();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => {
+      warm.focus();
+    });
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("5.5x–7.0x warm band");
+    expect(
+      fetcher.mock.calls.map(([address, init]) => [address, init?.method, init?.body]),
+    ).toEqual([
+      [
+        "/connected/coverage/query",
+        "POST",
+        expect.stringContaining('"snapshotRevision":"fixture"'),
+      ],
+      [
+        "/connected/coverage/query",
+        "POST",
+        expect.stringContaining('"snapshotRevision":"updated"'),
+      ],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Monitor" }));
+    const monitor = await screen.findByRole("row", { name: /Acme/ });
+    expect(within(monitor).getByRole("button", { name: "warm: 5.5x to 7.0x band" })).toBeVisible();
   });
 
   it("marks the forecast grid by the open report's bands", () => {

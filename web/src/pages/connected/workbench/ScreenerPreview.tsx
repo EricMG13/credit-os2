@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
+import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { TemperatureDot } from "../coverage/TemperatureDot";
@@ -97,6 +98,7 @@ export function ScreenerLens(
     onIssuer: (k: string, e: { target: Element }) => void;
   },
 ) {
+  const bands = useContext(ReportBands);
   const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
   const [customIds, setCustomIds] = useState(p.columns);
   const [flags, setFlags] = useState({ spark: false, pastel: false });
@@ -215,7 +217,7 @@ export function ScreenerLens(
     );
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn) => {
-    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey);
+    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
     const series = flags.spark ? P.screenerSeries(r, c) : [];
     const comparable =
       c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
@@ -225,12 +227,19 @@ export function ScreenerLens(
     const go: Tap = (e) => {
       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
     };
+    const rawTag = p.mode === "instruments" ? r.rv?.["Loan Type"] || r.rv?.Ranking || "" : "";
+    const trancheTag = rawTag ? serviceText(String(rawTag)) : "";
     return (
       <td key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
-          <button type="button" className={LNK} disabled={off} onClick={go}>
-            {text}
-          </button>
+          <span className="inline-flex flex-wrap items-baseline gap-1.5">
+            <button type="button" className={LNK} disabled={off} onClick={go}>
+              {text}
+            </button>
+            {trancheTag && (
+              <span className="text-caption text-text-small-strong">{trancheTag}</span>
+            )}
+          </span>
         ) : c.id === "rating.rank" ? (
           <span className="inline-flex flex-wrap items-baseline gap-2">
             <span className="font-medium">{text}</span>
@@ -331,7 +340,7 @@ export function ScreenerLens(
                 {cols.map((c) => {
                   const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
-                  const help = P.screenerColumnHelp(c);
+                  const help = P.screenerColumnHelp(c, bands);
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
                     onViewStateChange(activeIds, [

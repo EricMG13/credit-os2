@@ -294,7 +294,7 @@ export type MarketGroup = {
 };
 
 /** True where a currency is stated: not null, not empty, not blank (3.10). */
-export const statesCurrency = (currency: string | null): currency is string =>
+const statesCurrency = (currency: string | null): currency is string =>
   currency !== null && currency.trim() !== "";
 
 /**

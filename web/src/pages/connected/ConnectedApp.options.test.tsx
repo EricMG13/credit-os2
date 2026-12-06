@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ConnectedApp } from "./ConnectedApp";
+import { ConnectedApp, preloadPage } from "./ConnectedApp";
+import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { moduleName, pathwayModules } from "./api";
 import { chooseControl } from "./start/testControls";
 import {
@@ -1055,18 +1056,44 @@ Basis: ${filing}, page 7.`,
   });
 
   it("hides the bar's Start run on a test preview, as the page hides its own", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() =>
-        Promise.resolve(Response.json({ issuers: [], preview: { reason: "Retained preview." } })),
-      ),
-    );
+    const fetcher = vi.fn<typeof fetch>((address) => {
+      if (address === "/connected/coverage/meta")
+        return Promise.resolve(
+          envelope({ ...workbenchMeta, totalCount: 1, runStates: ["Test preview"] }),
+        );
+      if (address === "/connected/coverage/query")
+        return Promise.resolve(
+          envelope({
+            rows: [
+              {
+                key: "acme",
+                name: "Acme",
+                runFolder: "2026-06-30",
+                runState: "Test preview",
+                ratios: {
+                  "FY:2026-Q2": { net_debt_to_ebitda: { value: "3.50", unit: "x" } },
+                },
+              },
+            ],
+            totalCount: 1,
+            excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+          }),
+        );
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    await preloadPage("/coverage", false);
     render(<ConnectedApp path="/coverage" mode="synthetic" />);
-    expect(await screen.findByText("No published runs yet")).toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: "Acme" })).toBeVisible();
+    expect(screen.getByText("Test preview")).toBeVisible();
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     });
     expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
+    expect(fetcher.mock.calls.map(([address, init]) => [init?.method ?? "GET", address])).toEqual([
+      ["GET", "/connected/coverage/meta"],
+      ["POST", "/connected/coverage/query"],
+    ]);
   });
 
   it("offers only the Library on an unknown address when the page is read-only", () => {

@@ -3,6 +3,7 @@ import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
+import { deskBands, ReportBands } from "@/utils/creditColour";
 import { displayNumber } from "@/utils/displayNumber";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
@@ -74,7 +75,7 @@ function Pending({
 
 type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
 function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
-  const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
+  const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener, bands } = p;
   const [selected, setSelected] = p.checked;
   const [collapsed, setCollapsed] = useState(false);
   const rows = data.rows.slice(0, 15);
@@ -162,8 +163,8 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                 </th>
                 <td>{serviceText(row.runAsOf || "–")}</td>
                 <td>{written(row.composite === "NR" ? null : row.composite)}</td>
-                <td>{ratio(row, periodKey, "netLeverage", stats)}</td>
-                <td>{ratio(row, periodKey, "interestCover")}</td>
+                <td>{ratio(row, periodKey, "netLeverage", bands, stats)}</td>
+                <td>{ratio(row, periodKey, "interestCover", bands)}</td>
                 <td>{rvText(row.rv?.mid_3y_dm, "bps")}</td>
                 <td>{rvText(row.rv?.["Δ1M"], "pts")}</td>
                 {showRec && (
@@ -304,6 +305,7 @@ function Monitor({
     : { label: "Open the Library", href: "/" };
   const { data, snapshotRevision, warnings = [] } = result ?? {};
   const rows = data?.rows ?? [];
+  const bands = deskBands(data?.creditBands ?? meta.data.creditBands ?? undefined);
   const failure = value instanceof CoverageHttpError ? value : undefined;
   const scope = selection.scope.selector;
   const recRef = selection.reference.selector;
@@ -374,25 +376,27 @@ function Monitor({
       {unsupported ? (
         <Alert tone="info" title={unsupported} />
       ) : showScreener ? (
-        <ScreenerLens
-          rows={data?.rows ?? []}
-          totalCount={data?.totalCount ?? 0}
-          cohortStats={data?.cohortStats ?? null}
-          loading={updating}
-          snapshotRevision={meta.snapshotRevision}
-          scope={scope}
-          recommendationReference={recRef}
-          periodKey={periodKey}
-          filter={filterAst(selection.filters)}
-          mode={screenerMode}
-          key={view.seq}
-          {...view.screener}
-          selectedIssuer={linked}
-          onRevisionRefresh={reloadRevision}
-          onIssuer={(key) => {
-            setInspector(key);
-          }}
-        />
+        <ReportBands value={bands}>
+          <ScreenerLens
+            rows={data?.rows ?? []}
+            totalCount={data?.totalCount ?? 0}
+            cohortStats={data?.cohortStats ?? null}
+            loading={updating}
+            snapshotRevision={meta.snapshotRevision}
+            scope={scope}
+            recommendationReference={recRef}
+            periodKey={periodKey}
+            filter={filterAst(selection.filters)}
+            mode={screenerMode}
+            key={view.seq}
+            {...view.screener}
+            selectedIssuer={linked}
+            onRevisionRefresh={reloadRevision}
+            onIssuer={(key) => {
+              setInspector(key);
+            }}
+          />
+        </ReportBands>
       ) : !data ? (
         <Pending value={failure} error={error} retry={retry} />
       ) : data.rows.length === 0 && (!data.portfolioSummary || filterAst(selection.filters)) ? (
@@ -463,6 +467,7 @@ function Monitor({
               issuer={linked}
               periodKey={periodKey}
               showRec={showRec}
+              bands={bands}
               onIssuer={(key) => {
                 setInspector(key);
               }}
