@@ -4,6 +4,50 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
+
+- **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
+  `X-Coverage-Schema: 2`, which the owner approved on 2026-12-06 ("yes, add a v2 PUT route"). PUT only; no v2
+  GET or POST. The owner also chose, on 2026-12-06, that the v2 409 carries `currentRevision` (an int).
+  The Lows:
+  - a failed share check answers 503, a disabled or invalid owner 403, and a private selector 400;
+  - the hidden desk-default clear takes only `{"deskDefault": false}`;
+  - `update` judges the view once;
+  - a non-owner deleting a hidden screen gets 404;
+  - the alert pass remembers a failed owner lookup.
+- **Answer keys:** `tests/test_screens_review478_answer_key.py`, `tests/test_screens_v2_put_answer_key.py`,
+  `..._round1_...` and `..._round2_...`. Each key was committed before its fix. The coordinator amended its own
+  keys three times:
+  - `3e5bbd56`: the header case renames the screen, because an unchanged PUT is a store no-op. This is pinned
+    elsewhere; the pre-merge review judged it sound.
+  - `9cd1dd7a`: the handler double now uses a real `HTTPMessage`.
+  - `388fbf16`: the stale-409 test expects `currentRevision`.
+
+  `tests/test_screens_v2_store_answer_key.py` is untouched.
+- **Reviews:**
+  - `/advisor` on the plan.
+  - `mx-precise`: pass, Lows only.
+  - `mx-adversary`: 2 Medium, fixed in round 1. The rounds 1–2 re-review found no High or Medium.
+  - `mx-architect` pre-merge: 2 Medium, fixed in rounds 1 and 2.
+  - `/security-review`: no findings.
+  - `/code-review`: nits only.
+- **Checks:** targeted screens, watchlists and repo-rule tests: 501 passed. `tools/quality_gate.py`: 0 findings.
+- **Ledger:**
+  - #478 Lows 1–5: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort=medium cost=subscription.
+  - v2 PUT route: agent=mx-feature fix-rounds=2 gates-first-pass=y (round 1 Medium: v2 skipped the v1 level rule,
+    and errors lacked the spec envelope; round 2: `currentRevision`, from the owner's ruling on that Medium).
+    model=sonnet effort=medium cost=subscription.
+- **Not verified:**
+  - No browser check: there is no UI change, and no shipped client calls PUT. Full and slow suites not run.
+  - Absent skills, skipped: `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer`.
+  - Accepted Lows:
+    - An Admin can tell a hidden desk default exists from a 409.
+    - In a race, an Admin can read the revision of a screen that has just become hidden.
+    - Refusals made before the store (malformed id, unparseable body, bad selector) keep the v1 body.
+    - A missing revision answers 409, not 400.
+    - The header is ignored on GET and POST.
+    - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
+
 ## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
 
 - **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
@@ -943,46 +987,3 @@ Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored 
 - Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
 - CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
 - Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.
-
-## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
-
-`design/base` `1026f3ce4` → `0a147206b` (coordinator landing fix, C-S3-15). S3 found `check-render.cjs` scaling SVG text by
-`getScreenCTM().a`, which is 0 at 90°, so CP-3's rotated scatter y-axis title (13 px in Chrome) failed as "text at 0.0px" at
-every width and theme. Test first (`4183605bf`, failing at `1026f3ce4` with `text at 0.0px` for both cases): rotated 13 px text
-passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale by `Math.hypot(a, b)`; prettier on the tests
-(`0a147206b`). Gates: `npm --prefix web run test:scripts` 0 (102 pass); gitleaks 0. Tooling only; no web or Python change.
-
-- T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
-- CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
-- Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).
-
-## 2026-12-02 — Design grill L-S2d: Overview gauges read CP-1 through the module page's reader (`a3b891f10`)
-
-`design/base` `6e7caa9ad` → `a3b891f10`. S2 (5): `aee90ec2` (key), `ad8a4e50`, `0780d890` (controller key amendment:
-MetricTile draws "<period> · <basis>" in one span, so the exact "Adjusted"/"Reported" texts become anchored
-`/^\S+ · Adjusted$/`-style matches, basis still exact), `ea3b940f`, `8f0d5b77`; `web/` equals `design/s2-display-kit`. No code
-commit edits a key. Item T (C-S2-T): the Overview credit-gauge strip reads CP-1 through `foundationGaugeReading` (typed
-Coverage data first, chart table second) with that source's basis tag and written net pro forma; the change on both pages
-comes from one `gaugeChange` → `changeBetween`, so a gap year, a half-year against a year, or ends not a year apart draw
-no badge on either page. On the proof handoff only the trace drawer's basis text changes ("Leverage table"). Gates: `npm
---prefix web run gates` 1 on two load-sensitive tests (`ConnectedApp.test.tsx`, `CustomRun.test.tsx`; 266/266 alone), the
-remaining steps 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 6e7caa9ad` 0; `--checks security` 0;
-Fallow 0; gitleaks 0. S2's planned landings are complete.
-
-- S2-itemT: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n (round 0 High, the Overview badge without the period check; round 1 Medium, end dates dropped; round 2 approve). model=sonnet effort=low+medium/unverified cost=subscription.
-- CI: `checks.yml` run 46875113282 on `1026f3ce4`: first attempt failed on two `ConnectedApp.test.tsx` timeouts at 5,000 ms (the file took 490 s; load-sensitive); rerun of the failed job success.
-
-## 2026-12-02 — Design grill D-6: one direction rule for `tone()` and Coverage's Trend (`3b0b48ae1`)
-
-`design/base` `63313a49b` → `3b0b48ae1` (docs only; `mx-architect`, Fable). Owner approved C-D5-2 (c) ("4. yes"). §1.9.2 gains
-"The direction rule": one 15-row table gives each measure its better direction, endpoint rule, `tone()` keys and Coverage
-fields. The three multiples (both leverage rows and EBITDA / cash interest) have a direction only when both endpoints are
-read and neither is below zero, and a zero endpoint is judged. C-D6 (coordinator, financial meaning, reported to the owner):
-a negative cover gets no direction in the badge or in Trend. –0.70x → –0.20x can be interest rising from 100 to 350, so
-judging it by the change would be wrong; Coverage's code moves to `DESIGN.md`'s "a negative multiple" row. `DESIGN.md`: the
-leverage row reads "zero or positive multiples only", a gross debt row is added (S2 item A), and a pointer to §1.9.2.
-`01` records C-D5-2 (c) and C-D6. Checks: the §1.9 compare is identical (530 lines each side); `test_repo_rules.py` 32
-passed. The code change is T15 (brief written, gitignored), which lands after L-S3b and L-S6b.
-
-- D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
-- Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
