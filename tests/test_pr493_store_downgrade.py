@@ -43,7 +43,7 @@ def _keys(desk: market.Desk) -> list[str]:
 
 
 def _main_shape(root: Path) -> None:
-    """Rebuild main's two tables with main's DDL, keeping their values; drop any other build's extra."""
+    """Rebuild main's two tables with main's DDL, keeping values; drop any other build's extra."""
     with closing(sqlite3.connect(root / STORE)) as db:
         pending = db.execute("SELECT pending FROM store_compaction").fetchone()[0]
         gen, epoch = db.execute("SELECT generation, epoch FROM pinned_signal_state").fetchone()

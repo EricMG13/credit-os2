@@ -334,18 +334,33 @@ def admin_reply(
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
-_UNMIGRATED = (
-    "no such table: state",
-    "no such column: pinned_signal_generation",
-    "no such column: file_ctime_ns",
-    "no such column: restored",
-)
+_UNMIGRATED = ("no such table: state", "no such column: pinned_signal_generation")
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
-_PINS_GENERATION_SQL = """SELECT MAX(generation,
+_PINS_GENERATION_SQL = """SELECT MAX(s.generation,
     (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
-    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch,
-    file_ctime_ns, file_ino, restored
-    FROM pinned_signal_state WHERE id = 1"""
+    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), s.epoch,
+    f.generation, f.epoch, f.stamp_ns, f.restored
+    FROM pinned_signal_state s LEFT JOIN pinned_signal_file f ON f.id = s.id WHERE s.id = 1"""
+
+
+def _pin_file(row: Sequence[Any]) -> tuple[int, str, FileStamp, bool]:
+    """(generation, epoch, stamp, restored) of a `_PINS_GENERATION_SQL` row. The side row counts
+    only while it describes the stored generation and epoch: a pin write by a build that does not
+    keep `pinned_signal_file` leaves it describing other pins, so the stamp is unknown."""
+    gen, epoch, f_gen, f_epoch, f_stamp, f_restored = row
+    if (f_gen, f_epoch) != (gen, epoch):
+        return gen, epoch, (0, 0), False
+    return gen, epoch, (int(f_stamp), 0), bool(f_restored)
+
+
+def _put_pin_file(
+    db: sqlite3.Connection, gen: int, epoch: str, stamp: FileStamp, restored: bool
+) -> None:
+    db.execute(
+        "INSERT OR REPLACE INTO pinned_signal_file (id, generation, epoch, stamp_ns, restored)"
+        " VALUES (1, ?, ?, ?, ?)",
+        (gen, epoch, _int64(stamp[0]), int(restored)),
+    )
 
 
 def mint_epoch() -> str:
@@ -353,7 +368,9 @@ def mint_epoch() -> str:
     return uuid.uuid4().hex
 
 
-type FileStamp = tuple[int, int]  # (stamp time ns, inode) of an open projection file; see below
+# (stamp time ns, inode) of an open projection file. Only the time is stored (`stamp_ns`) and
+# compared; the inode, which may exceed SQLite's 64 bits, is kept in memory and never persisted.
+type FileStamp = tuple[int, int]
 
 
 def stamp_time_ns(status: os.stat_result | Any, os_name: str | None = None) -> int:
@@ -363,8 +380,13 @@ def stamp_time_ns(status: os.stat_result | Any, os_name: str | None = None) -> i
     time, so a copied restore (new creation time, kept modification time) would look old; there
     the later of creation and modification time is used."""
     if (os_name or os.name) == "nt":
-        return int(max(status.st_ctime_ns, status.st_mtime_ns))
-    return int(status.st_ctime_ns)
+        return _int64(max(status.st_ctime_ns, status.st_mtime_ns))
+    return _int64(status.st_ctime_ns)
+
+
+def _int64(value: int) -> int:
+    """`value` clamped to SQLite's INTEGER range, so a far-future time cannot fail a pin write."""
+    return max(-(2**63), min(2**63 - 1, int(value)))
 
 
 _StoredPins = tuple[int, str, FileStamp, bool, dict[tuple[str, str, str], str], list[sqlite3.Row]]
@@ -484,20 +506,30 @@ _STORE_TABLES = (
     # A side table holds the projection epoch; `state` keeps main's columns, including
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
-    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` (the stamp
-    # time, `stamp_time_ns`) and `file_ino` stamp the file the pins came from, so a restored older
-    # file can be told from a stale late result;
-    # `restored` is set when the pins came from such a restore and cleared by a higher generation.
+    # projection file's lifetime: a different epoch is a reset. Main's tables keep main's exact
+    # columns (its `_bring_to_shape` refuses a table with extra ones); what only this build keeps
+    # lives in side tables main ignores. `pinned_signal_file` stamps the file the pins came from
+    # (`stamp_ns`, `stamp_time_ns`) so a restored older file can be told from a stale late result,
+    # and `restored` is set when they came from such a restore. Its row counts only while its
+    # generation and epoch are the stored ones: a pin write by a build that does not keep it
+    # voids it.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
-        epoch TEXT NOT NULL DEFAULT '', file_ctime_ns INTEGER NOT NULL DEFAULT 0,
-        file_ino INTEGER NOT NULL DEFAULT 0, restored INTEGER NOT NULL DEFAULT 0)""",
+        epoch TEXT NOT NULL DEFAULT '')""",
+    """CREATE TABLE IF NOT EXISTS pinned_signal_file (
+        id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL,
+        epoch TEXT NOT NULL, stamp_ns INTEGER NOT NULL DEFAULT 0,
+        restored INTEGER NOT NULL DEFAULT 0)""",
     # The owed-compaction flag is a side table, not a column of `rv_history_meta`: main's
     # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
     # downgrade, while main ignores extra tables.
+    # `store_compaction_mark` (a side table main ignores) holds the mark generation and the change
+    # counter stamp of `_stamp_commit` / `_compact`.
     """CREATE TABLE IF NOT EXISTS store_compaction (
-        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0,
-        generation INTEGER NOT NULL DEFAULT 0, stamp INTEGER NOT NULL DEFAULT -1)""",
+        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0)""",
+    """CREATE TABLE IF NOT EXISTS store_compaction_mark (
+        id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
+        stamp INTEGER NOT NULL DEFAULT -1)""",
     *market_history.HISTORY_TABLES,
 )
 
@@ -517,7 +549,7 @@ def _owed_mark(db: sqlite3.Connection) -> tuple[int, int | None]:
     refuses new readers) while it waits."""
     db.execute("BEGIN IMMEDIATE")
     try:
-        row = db.execute("SELECT generation FROM store_compaction WHERE id = 1").fetchone()
+        row = db.execute("SELECT generation FROM store_compaction_mark WHERE id = 1").fetchone()
         return int(row[0]), _change_counter(db)
     finally:
         db.execute("ROLLBACK")
@@ -667,19 +699,26 @@ def _stamp_commit(db: sqlite3.Connection, before: int | None, *, changed: bool =
     extra compaction, never a missed one. A store with no `store_compaction` yet is skipped. A
     transaction that changed nothing (`changed` False) over a stamp already equal to `before`
     writes nothing, so an idle tick leaves the file, and the change counter, alone."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'store_compaction'").fetchone():
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = 'store_compaction_mark'"
+    ).fetchone():
         return
-    row = db.execute("SELECT stamp FROM store_compaction WHERE id = 1").fetchone()
+    row = db.execute("SELECT stamp FROM store_compaction_mark WHERE id = 1").fetchone()
     if row is None:
         return
     if not changed and before is not None and row[0] == before:
         return
     foreign = int(before is None or row[0] not in (-1, before))
     after = -1 if before is None else (before + 1) & _COUNTER_MASK
+    _mark(db, foreign, after)
+
+
+def _mark(db: sqlite3.Connection, owed: int, stamp: int) -> None:
+    if owed:
+        db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
     db.execute(
-        "UPDATE store_compaction SET pending = pending | ?, generation = generation + ?,"
-        " stamp = ? WHERE id = 1",
-        (foreign, foreign, after),
+        "UPDATE store_compaction_mark SET generation = generation + ?, stamp = ? WHERE id = 1",
+        (owed, stamp),
     )
 
 
@@ -772,10 +811,9 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
     # secure_delete, so it owes one compaction; a new store owes none.
     legacy = any(found for name, found in before.items() if name != "store_compaction")
     db.execute("INSERT OR IGNORE INTO store_compaction (id, pending) VALUES (1, ?)", (int(legacy),))
-    if ("store_compaction", "stamp") in added:
-        # an earlier build of this table left no stamp, so a write by the version before it
-        # cannot be ruled out: the store owes one compaction
+    if legacy and not before["store_compaction_mark"]:
         db.execute("UPDATE store_compaction SET pending = 1")
+    db.execute("INSERT OR IGNORE INTO store_compaction_mark (id) VALUES (1)")
     db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
     db.execute(
         "UPDATE pinned_signal_state SET generation = MAX(generation,"
@@ -1833,9 +1871,8 @@ class Desk:
         retried by the worker, not an error."""
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             revision = market_history.purge_history_rows(db, self._clock())
-            db.execute(
-                "UPDATE store_compaction SET pending = 1, generation = generation + 1 WHERE id = 1"
-            )
+            db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
+            db.execute("UPDATE store_compaction_mark SET generation = generation + 1 WHERE id = 1")
             hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
@@ -1903,7 +1940,8 @@ class Desk:
         cleared = (
             quiet
             and db.execute(
-                "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
+                "UPDATE store_compaction SET pending = 0 WHERE id = 1"
+                " AND (SELECT generation FROM store_compaction_mark WHERE id = 1) = ?",
                 (generation,),
             ).rowcount
             == 1
@@ -1914,11 +1952,7 @@ class Desk:
             # store is marked owed again. An unreadable counter is treated the same way.
             mark = int(not quiet)
             stamp = -1 if after is None else (after + 1) & _COUNTER_MASK
-            db.execute(
-                "UPDATE store_compaction SET pending = pending | ?, generation = generation + ?,"
-                " stamp = ? WHERE id = 1",
-                (mark, mark, stamp),
-            )
+            _mark(db, mark, stamp)
         return bool(cleared)
 
     def _compaction_owed(self) -> bool:
@@ -1936,7 +1970,8 @@ class Desk:
             for _ in range(_COUNTER_TRIES):
                 first = _change_counter(db)
                 row = db.execute(
-                    "SELECT pending, stamp FROM store_compaction WHERE id = 1"
+                    "SELECT c.pending, COALESCE(m.stamp, -1) FROM store_compaction c"
+                    " LEFT JOIN store_compaction_mark m ON m.id = c.id WHERE c.id = 1"
                 ).fetchone()
                 if row is None:
                     return False
@@ -1981,6 +2016,7 @@ class Desk:
             missing = (
                 "no such table: pinned_signal_identities",
                 "no such table: pinned_signal_state",
+                "no such table: pinned_signal_file",
             )
             try:
                 return fn(db)
@@ -2124,7 +2160,7 @@ class Desk:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             return None
         found = db.execute(_PINS_SQL).fetchall()
-        return row[0], row[1], (row[2], row[3]), bool(row[4]), {r[:3]: r[3] for r in found}, found
+        return (*_pin_file(row), {r[:3]: r[3] for r in found}, found)
 
     @staticmethod
     def _unchanged(
@@ -2199,31 +2235,26 @@ class Desk:
     ) -> tuple[MarketIssuer, ...]:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
-        stored, stored_epoch, *stored_stamp, was_restored = row
+        stored, stored_epoch, known, was_restored = _pin_file(row)
         reset = epoch is not None and epoch != stored_epoch
         gen = stored if generation is None else generation
-        known = (stored_stamp[0], stored_stamp[1])
         if not reset and stale_same_epoch(gen, file_stamp, stored, known, bool(was_restored)):
             return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
         rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
         if file_stamp and same and gen == stored and not reset and _newer_stamp(file_stamp, known):
             # nothing else changed: record the fresher file, so a later stale result meets a stamp
-            db.execute(
-                "UPDATE pinned_signal_state SET file_ctime_ns = ?, file_ino = ? WHERE id = 1",
-                file_stamp,
-            )
+            _put_pin_file(db, stored, stored_epoch, file_stamp, was_restored)
         if gen != stored or reset or not same:
             # The generation survives a projection with no explicit links.
-            up = (
-                "UPDATE pinned_signal_state SET generation = ?, epoch = ?,"
-                " file_ctime_ns = ?, file_ino = ?, restored = ? WHERE id = 1"
-            )
+            up = "UPDATE pinned_signal_state SET generation = ?, epoch = ? WHERE id = 1"
             ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
             at = self._clock().isoformat()
-            stamp = stored_stamp if file_stamp is None else list(file_stamp)
-            restored = False if reset else gen < stored or (bool(was_restored) and gen == stored)
-            db.execute(up, (gen, stored_epoch if epoch is None else epoch, *stamp, int(restored)))
+            stamp = known if file_stamp is None else file_stamp
+            restored = False if reset else gen < stored or (was_restored and gen == stored)
+            new_epoch = stored_epoch if epoch is None else epoch
+            db.execute(up, (gen, new_epoch))
+            _put_pin_file(db, gen, new_epoch, stamp, restored)
             db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
             db.execute("DELETE FROM pinned_signal_identities")
             db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))

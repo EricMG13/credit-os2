@@ -129,20 +129,21 @@ def test_the_stored_restored_flag_is_a_column_of_the_side_table(tmp_path: Path) 
         _put(desk, "k6", 6, (1_000, 11))
         _put(desk, "k5", 5, (2_000, 12))
     with closing(sqlite3.connect(tmp_path / STORE)) as db:
-        assert db.execute("SELECT restored FROM pinned_signal_state").fetchone() == (1,)
+        assert db.execute("SELECT restored FROM pinned_signal_file").fetchone() == (1,)
 
 
-def test_a_store_without_the_restored_column_is_brought_to_shape(tmp_path: Path) -> None:
+def test_a_store_without_pinned_signal_file_is_brought_to_shape(tmp_path: Path) -> None:
     with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
         _put(desk, "k6", 6, (1_000, 11))
     with closing(sqlite3.connect(tmp_path / STORE)) as db:
-        db.execute("ALTER TABLE pinned_signal_state DROP COLUMN restored")
+        db.execute("DROP TABLE pinned_signal_file")
         db.commit()
     with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
         _put(desk, "k7", 7, (2_000, 12))
         assert _keys(desk) == ["k7"]
     with closing(sqlite3.connect(tmp_path / STORE)) as db:
-        assert db.execute("SELECT restored FROM pinned_signal_state").fetchone() == (0,)
+        row = db.execute("SELECT generation, epoch, restored FROM pinned_signal_file").fetchone()
+        assert tuple(row) == (7, EPOCH, 0)
 
 
 def test_the_stamp_time_is_the_change_time_on_posix_so_a_kept_mtime_cannot_set_it(

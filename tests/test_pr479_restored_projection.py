@@ -129,15 +129,13 @@ def test_a_lower_generation_without_a_stamp_is_refused(tmp_path: Path) -> None:
         assert [i.key for i in desk.pinned_signal_identities()] == ["new"]
 
 
-def test_a_store_without_the_stamp_columns_is_brought_to_shape(tmp_path: Path) -> None:
+def test_a_store_without_pinned_signal_file_is_brought_to_shape(tmp_path: Path) -> None:
     with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
         desk.update_pinned_signal_identities(
             (MarketIssuer("a", "A"),), generation=7, epoch=EPOCH, file_stamp=(9, 3)
         )
     with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
-        db.execute("ALTER TABLE pinned_signal_state DROP COLUMN restored")
-        db.execute("ALTER TABLE pinned_signal_state DROP COLUMN file_ctime_ns")
-        db.execute("ALTER TABLE pinned_signal_state DROP COLUMN file_ino")
+        db.execute("DROP TABLE pinned_signal_file")
         db.commit()
     with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
         assert [i.key for i in desk.pinned_signal_identities()] == ["a"]
@@ -146,7 +144,7 @@ def test_a_store_without_the_stamp_columns_is_brought_to_shape(tmp_path: Path) -
         )
         assert [i.key for i in desk.pinned_signal_identities()] == ["b"]
     with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
-        row = db.execute(
-            "SELECT generation, epoch, file_ctime_ns, file_ino FROM pinned_signal_state"
-        ).fetchone()
-    assert tuple(row) == (8, EPOCH, 10, 3)
+        row = db.execute("SELECT generation, epoch, stamp_ns FROM pinned_signal_file").fetchone()
+        columns = [r[1] for r in db.execute("PRAGMA table_info(pinned_signal_state)")]
+    assert tuple(row) == (8, EPOCH, 10)
+    assert columns == ["id", "generation", "epoch"]

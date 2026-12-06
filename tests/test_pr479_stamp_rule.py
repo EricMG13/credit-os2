@@ -27,10 +27,9 @@ def _keys(desk: market.Desk) -> list[str]:
     return [i.key for i in desk.pinned_signal_identities()]
 
 
-def _stored_stamp(root: Path) -> tuple[int, int]:
+def _stored_stamp(root: Path) -> int:
     with closing(sqlite3.connect(root / "_engine" / "market.sqlite")) as db:
-        row = db.execute("SELECT file_ctime_ns, file_ino FROM pinned_signal_state").fetchone()
-    return (row[0], row[1])
+        return int(db.execute("SELECT stamp_ns FROM pinned_signal_file").fetchone()[0])
 
 
 def test_a_late_higher_generation_from_an_older_file_does_not_overwrite_a_restore(
@@ -80,9 +79,9 @@ def test_the_reader_breaks_a_ctime_tie_by_generation() -> None:
 def test_a_fresh_read_of_an_unstamped_store_records_its_stamp(tmp_path: Path) -> None:
     with closing(market.Desk(tmp_path, lambda: NOW)) as desk:
         _put(desk, "k6", 6, None)  # stored before stamps existed: (0, 0)
-        assert _stored_stamp(tmp_path) == (0, 0)
+        assert _stored_stamp(tmp_path) == 0
         _put(desk, "k6", 6, (9_000, 30))  # same generation, same pins, a real stamp
-        assert _stored_stamp(tmp_path) == (9_000, 30)
+        assert _stored_stamp(tmp_path) == 9_000
         _put(desk, "k5", 5, (8_000, 29))  # a stale result from an older file
         assert _keys(desk) == ["k6"]
 

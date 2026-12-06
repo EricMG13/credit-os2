@@ -84,12 +84,12 @@ def test_a_legacy_store_is_compacted_with_retain_off_and_no_admin_action(
     restarted.start()
     try:
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and _residual(tmp_path, MARK):
+        while time.monotonic() < deadline and "compactionPending" in restarted.admin_status():
             time.sleep(0.05)
-        assert _residual(tmp_path, MARK) == 0
         assert "compactionPending" not in restarted.admin_status()
     finally:
         restarted.close()
+    assert _residual(tmp_path, MARK) == 0
 
 
 def test_a_failing_compaction_is_retried_at_most_every_fifteen_minutes(
@@ -282,22 +282,20 @@ def test_reading_the_change_counter_keeps_this_transactions_lock(tmp_path: Path)
 
 
 @pytest.mark.parametrize("pending", [0, 1])
-def test_an_earlier_two_column_flag_is_brought_to_shape_as_owed(
+def test_a_store_without_store_compaction_mark_is_brought_to_shape_as_owed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pending: int
 ) -> None:
     _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
     with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
-        db.execute("DROP TABLE store_compaction")
-        db.execute(
-            "CREATE TABLE store_compaction (id INTEGER PRIMARY KEY CHECK (id = 1),"
-            " pending INTEGER NOT NULL DEFAULT 0)"
-        )
-        db.execute("INSERT INTO store_compaction (id, pending) VALUES (1, ?)", (pending,))
+        db.execute("DROP TABLE store_compaction_mark")
+        db.execute("UPDATE store_compaction SET pending = ?", (pending,))
         db.commit()
     assert market.Desk(tmp_path).admin_status().get("compactionPending") is True
     with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
-        row = db.execute("SELECT pending, generation FROM store_compaction").fetchone()
-    assert row[0] == 1  # an earlier build left no stamp, so a downgrade cannot be ruled out
+        pending_now = db.execute("SELECT pending FROM store_compaction").fetchone()[0]
+        mark = db.execute("SELECT id FROM store_compaction_mark").fetchone()
+    assert pending_now == 1  # a build without the mark left no stamp, so a downgrade is possible
+    assert mark == (1,)
 
 
 def test_a_compacted_store_is_not_vacuumed_again(
