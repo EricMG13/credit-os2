@@ -80,6 +80,12 @@ def main(argv: list[str]) -> int:
             with calls_log.open("a", encoding="utf-8") as handle:
                 handle.write(f"{{module_id}}\\n")
         if fail_on and module_id == fail_on:
+            if searches := plan.get("searches_before_failure", 0):
+                from test_s2_2c_resume_web_wiring import _search_tools
+
+                tools = _search_tools(out / "live")
+                for _ in range(searches):
+                    assert tools.web_search("TransDigm issuer filing").startswith("<<<SEARCH ")
             raise RuntimeError(f"simulated outage on {{module_id}}")
         manifest = cpos.HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
         routes = list(manifest.layout.routes)
@@ -980,6 +986,7 @@ def test_cpdr_live_web_carryover_and_loop_json_checks(
     assert dict(plan_good.live_web_files) == {
         f"{body_sha}.html": body_sha,
         "index.jsonl": hashlib.sha256(good_index).hexdigest(),
+        "search_counts.json": hashlib.sha256(b'{"CP-DR": 0}\n').hexdigest(),
     }
 
     # Verify staging copies live/web files cleanly
@@ -989,18 +996,16 @@ def test_cpdr_live_web_carryover_and_loop_json_checks(
     assert (staged_web / "index.jsonl").read_bytes() == good_index
     assert (staged_web / f"{body_sha}.html").read_bytes() == body
 
-    # Torn index.jsonl (missing trailing \n) stops prefix before CP-DR
+    # A torn index cannot be staged with a resume.
     (web_dir / "index.jsonl").write_bytes(good_index.rstrip(b"\n"))
-    plan_torn = submissions.inspect_resume(lay, old.id)
-    assert "CP-DR" not in [h.module_id for h in plan_torn.accepted]
-    assert plan_torn.remaining[0] == "CP-DR"
+    with pytest.raises(submissions.Refused, match="web lookup artifacts"):
+        submissions.inspect_resume(lay, old.id)
     (web_dir / "index.jsonl").write_bytes(good_index)
 
-    # Mismatched body SHA-256 stops prefix before CP-DR
+    # The resume also refuses a retained body whose bytes no longer match its hash.
     (web_dir / f"{body_sha}.html").write_bytes(b"corrupt")
-    plan_bad_body = submissions.inspect_resume(lay, old.id)
-    assert "CP-DR" not in [h.module_id for h in plan_bad_body.accepted]
-    assert plan_bad_body.remaining[0] == "CP-DR"
+    with pytest.raises(submissions.Refused, match="web lookup artifacts"):
+        submissions.inspect_resume(lay, old.id)
 
     # Symlink in live/web -> Refused
     (web_dir / f"{body_sha}.html").unlink()
