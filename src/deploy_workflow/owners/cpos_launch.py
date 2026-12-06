@@ -86,7 +86,6 @@ from deploy_workflow.handoff_delivery import (
     table_faults,
 )
 from deploy_workflow.html_text import convert_html
-from deploy_workflow.intel.grounding import issuer_key
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_FILENAME,
     NEWS_PACK_SEALED_NAME,
@@ -647,13 +646,7 @@ def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
 
 def _validate_news_pack_for_run(raw: bytes, run: Run) -> None:
     pack = load_sealed_news_pack(raw)
-    pack_id, run_id = issuer_key(pack["issuer_id"]), issuer_key(run.issuer_id)
-    matches = (
-        pack_id == run_id
-        if pack_id and run_id
-        else issuer_key(pack["issuer_name"]) in {run_id, issuer_key(run.issuer_name)} - {""}
-    )
-    if not matches:
+    if pack["issuer_id"].strip().casefold() != run.issuer_id.strip().casefold():
         raise LaunchRefused("--sources: the news pack was prepared for a different issuer")
     if date.fromisoformat(pack["as_of"]) > run.as_of:
         raise LaunchRefused("--sources: the news pack as-of date is later than the run as-of date")

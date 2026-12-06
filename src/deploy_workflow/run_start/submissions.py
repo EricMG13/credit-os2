@@ -3233,6 +3233,7 @@ def _parse_str_list(raw: object, field: str) -> tuple[str, ...]:
 
 
 def _parse_issuer_entity(raw: object, siblings: Mapping[str, object] | None = None) -> IssuerEntity:
+    slug_aliases: tuple[str, ...] = ()
     if isinstance(raw, str):
         typed_name = raw.strip()
         if not typed_name:
@@ -3243,9 +3244,11 @@ def _parse_issuer_entity(raw: object, siblings: Mapping[str, object] | None = No
             if re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)+", typed_name)
             else typed_name
         )
+        if default_name != typed_name:
+            slug_aliases = (typed_name, default_name)
         raw = {
-            **fields,
             "issuer_id": issuer_slug(typed_name) or issuer_key(typed_name),
+            **fields,
             "canonical_name": fields.get("canonical_name")
             or fields.get("issuer_name")
             or default_name,
@@ -3267,10 +3270,13 @@ def _parse_issuer_entity(raw: object, siblings: Mapping[str, object] | None = No
     cik_raw = raw.get("cik")
     if cik_raw is not None and not isinstance(cik_raw, str):
         raise Refused("issuer.cik must be text or null")
+    aliases = _parse_str_list(raw.get("aliases"), "aliases")
+    known_names = {value.strip().casefold() for value in (name, *aliases)}
+    aliases += tuple(alias for alias in slug_aliases if alias.strip().casefold() not in known_names)
     return IssuerEntity(
         issuer_id=iid.strip(),
         canonical_name=name.strip(),
-        aliases=_parse_str_list(raw.get("aliases"), "aliases"),
+        aliases=aliases,
         legal_borrower_names=tuple(dict.fromkeys(borrowers)),
         tickers=tuple(dict.fromkeys(tickers)),
         cik=cik_raw.strip() or None if isinstance(cik_raw, str) else None,
@@ -3456,16 +3462,23 @@ def _preview_from_sealed(layout: Layout, sealed: Mapping[str, Any]) -> NewsPackP
 def _state_from_sealed(
     layout: Layout, sealed: Mapping[str, Any], folder_digest_val: str
 ) -> dict[str, Any]:
+    live_preview = _preview_from_sealed(layout, sealed)
     state = _state_from_preview(
-        _preview_from_sealed(layout, sealed),
+        live_preview,
         sealed["deselected_item_ids"],
         sealed["run_local_attachments"],
         folder_digest_val,
     )
+    same_store = (
+        bool(live_preview.signal_store_id)
+        and sealed.get("signal_store_id") == live_preview.signal_store_id
+    )
     sealed_selected_ids = {item["id"] for item in sealed["selected_items"]}
     for item in state["items"]:
-        item["selected"] = item["item_id"] in sealed_selected_ids and (
-            item["ai_permitted"] or item["source_kind"] == "filing"
+        item["selected"] = (
+            same_store
+            and item["item_id"] in sealed_selected_ids
+            and (item["ai_permitted"] or item["source_kind"] == "filing")
         )
     return state
 

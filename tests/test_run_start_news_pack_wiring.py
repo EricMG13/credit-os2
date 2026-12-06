@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
 import socket
 import sqlite3
 import tempfile
@@ -22,6 +23,7 @@ import pytest
 from inbox_fixtures import CONTEXT, layout, pump, settings
 from test_run_start_news_pack import AS_OF, ENT, P_FRAC, P_IN, PORTAL, VE, _eml, _env, _seed
 
+from deploy_vii.contracts import Run
 from deploy_vii.registry import dependencies
 from deploy_workflow.http_base import Reply
 from deploy_workflow.inbox.layout import ensure_layout
@@ -498,6 +500,75 @@ def test_preview_grounds_string_issuer(
     (story,) = json.loads(raw)["items"]
     assert story["title"] == title
     assert story["matched_fields"] == expected_fields
+
+
+def test_selection_preserves_sibling_issuer_id(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    sid = svc.new()
+    status, raw = svc.call(
+        "POST",
+        f"/api/submissions/{sid}/news-pack/selection",
+        {"issuer": "Northbridge Holdings Ltd", "issuer_id": "nbh", "as_of": AS_OF.isoformat()},
+    )
+    assert status == 200, raw
+    sealed = (submissions.files_folder(layout(svc.root), sid) / "_news_pack.json").read_bytes()
+    pack = json.loads(sealed)
+    assert pack["issuer_id"] == pack["issuer_entity"]["issuer_id"] == "nbh"
+    run = Run(
+        run_id="r1",
+        issuer_id="nbh",
+        issuer_name="Northbridge Holdings Ltd",
+        as_of=AS_OF,
+        case_kind="public",
+    )
+    cpos_launch._validate_news_pack_for_run(sealed, run)
+
+
+def test_preview_matches_both_slug_spellings(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    titles = (
+        "T-Mobile announces results",
+        "T Mobile announces results",
+        "Northbridge Holdings launches TLB",
+    )
+    _seed(
+        svc.root,
+        [
+            f"n{i}|news|https://ft.com/{i}|approved|1|1|{P_IN}|{title}|Open summary|"
+            for i, title in enumerate(titles)
+        ],
+    )
+    url = f"/api/submissions/{svc.new()}/news-pack/preview"
+    for issuer, expected in (
+        ("t-mobile", {titles[0]: ["aliases"], titles[1]: ["canonical_name"]}),
+        ("northbridge-holdings", {titles[2]: ["canonical_name"]}),
+    ):
+        status, raw = svc.call("POST", url, {"issuer": issuer, "as_of": AS_OF.isoformat()})
+        assert status == 200, raw
+        assert {
+            item["title"]: item["matched_fields"] for item in json.loads(raw)["items"]
+        } == expected
+
+
+def test_attachment_rejects_replacement_store_selection(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    row = f"n1|news|https://ft.com/rss|approved|1|1|{P_IN}"
+    _, original_store = _seed(svc.root, [f"{row}|NBH original|Open summary|"])
+    sid = svc.new()
+    (original,) = _save_sel(svc, sid)["items"]
+    assert original["selected"] is True
+
+    replacement = svc.root / "replacement"
+    _, replacement_store = _seed(replacement, [f"{row}|NBH replacement|Open summary|"])
+    assert original_store != replacement_store
+    shutil.rmtree(svc.root / "signal")
+    (replacement / "signal").rename(svc.root / "signal")
+
+    status, raw = svc.call("POST", f"/api/submissions/{sid}/news-pack/run-local?name=a.eml", _eml())
+    assert status == 200, raw
+    (item,) = json.loads(raw)["items"]
+    assert item["title"] == "NBH replacement" and item["item_id"] == original["item_id"]
+    assert item["selected"] is False
 
 
 def test_attachment_state_respects_sealed_selection(handler_svc: _Svc) -> None:

@@ -426,6 +426,20 @@ def test_prepare_refuses_foreign_pack_with_run_issuer_alias(tmp_path: Path) -> N
         _prepare_with_pack(tmp_path, tmp_path / "signal_root", sealed)
 
 
+def test_launch_rejects_punctuation_collision() -> None:
+    entity = np.IssuerEntity("a-b", "Alpha Bank")
+    sealed = np.build_sealed_news_pack(np.preview_news_pack(None, entity, AS_OF))
+    run = Run(
+        run_id="r1", issuer_id="A-B", issuer_name="Alpha Bank", as_of=AS_OF, case_kind="public"
+    )
+    cpos_launch._validate_news_pack_for_run(sealed, run)
+    other = Run(
+        run_id="r2", issuer_id="ab", issuer_name="Arc Brokerage", as_of=AS_OF, case_kind="public"
+    )
+    with pytest.raises(cpos_launch.LaunchRefused, match="different issuer"):
+        cpos_launch._validate_news_pack_for_run(sealed, other)
+
+
 @pytest.mark.parametrize("same_inode", [False, True])
 def test_read_documents_refuses_pack_symlink_alias(tmp_path: Path, same_inode: bool) -> None:
     import os
