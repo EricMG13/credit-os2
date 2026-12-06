@@ -40,11 +40,18 @@ def db(tmp_path: Path) -> Iterator[sqlite3.Connection]:
 
 
 def _source(db: sqlite3.Connection, kind: str) -> int:
+    ai_ok = 1 if kind in store.KINDS else 0
     with db:
         cur = db.execute(
-            "INSERT INTO sources(name, kind, url, state, proposed_by, created_at)"
-            " VALUES(?, ?, ?, 'approved', 'x', ?)",
-            (f"{kind.title()} source", kind, f"https://{kind}.example/feed", NOW.isoformat()),
+            "INSERT INTO sources(name, kind, url, state, proposed_by, created_at,"
+            " shared_excerpt_permitted, ai_permitted) VALUES(?, ?, ?, 'approved', 'x', ?, 1, ?)",
+            (
+                f"{kind.title()} source",
+                kind,
+                f"https://{kind}.example/feed",
+                NOW.isoformat(),
+                ai_ok,
+            ),
         )
     assert cur.lastrowid is not None
     return cur.lastrowid

@@ -24,7 +24,7 @@ from signal_ai_fakes import (
 from deploy_workflow.signal import ai_ledger
 from deploy_workflow.signal.cli import main
 from deploy_workflow.signal.feeds import Entry
-from deploy_workflow.signal.store import add_story, open_db, propose_source
+from deploy_workflow.signal.store import add_story, open_db, propose_source, set_source_state
 
 RULED = Decimal(100000)  # a ruled cap above every stored one: the stored cap binds
 
@@ -122,6 +122,7 @@ def test_a_manual_pass_runs_only_while_the_pass_is_on(tmp_path):
     root = tmp_path / "store"
     db = open_db(root)
     source = propose_source(db, "Wire", "news", "https://wire.example/f", "x")
+    set_source_state(db, source, "approved")
     now = datetime.now(UTC)
     add_story(
         db,
