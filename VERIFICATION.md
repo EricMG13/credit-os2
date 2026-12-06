@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Renderer Handoffs H3: `tableId`-First React Reader & `tableWarnings` (`feat/handoffs-h3-react-reader`)
+
+- **Scope & base:** Stacked on `feat/handoffs-h1-parser` (13 files, +493/-43). Added `tableId`-first table lookup in `read.ts` / `Downside` / `cp2a` / `stressData` and surfaced `tableWarnings` exclusively in Evidence/Record (zero leakage on Findings).
+- **Gates & reviews:** Connected Vitest 182/182 files (`2,421/2,421` passed), `tsc`/`eslint`/`prettier`/`knip`/`build`/`test:scripts`/`test:file:gates`/`npm audit --omit=dev` (0), duplication `2.94%`, `gitleaks_pr_history.sh` (0); real Chrome 158 & Edge 158 `proof:connected` 2/2 PASS (`proof-artifacts/run-Km5Cmn`, Impeccable visual check pass); `mx-precise` PASS (0H/0M/0L/0I), `mx-architect` whole-branch PASS (0H/0M/1L/1I).
+- **Ledger:** `renderer-handoffs-H3`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
+- **Not verified:** Full non-connected web suite; live LLM runs.
+
 ## 2026-12-06 — Renderer Handoffs H1: Parser Hardening & Per-Table Fault Isolation (`feat/handoffs-h1-parser`)
 
 - **Scope & base:** Base `origin/main` `99519612c` (10 files, +637/-119). Escaped pipe (`\|`) & comment-aware Markdown table parsing in `source.py`, per-table `tableError` fault isolation, `tableId` propagation, `READER_STATED_GAP` vs strict `STATED_GAP`, and `tableWarnings` emission.
