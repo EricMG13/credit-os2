@@ -37,6 +37,7 @@ import {
 } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import { PublishedSource } from "../PublishedTrace";
+import { hasRiskScores, RiskScoreGauges, riskScoreSectionLines } from "../RiskScoreGauges";
 import type { LeadProps, ModuleSlot } from "./types";
 
 const LEDGER_HEADER = [
@@ -789,8 +790,12 @@ function rankedSlot(lead: LeadProps) {
     : findingBlocks(lead.entry.sections, lead.entry)
         .filter(({ heading }) => heading === LEDGER)
         .flatMap(({ blocks }) => blocks.filter((block) => block.type === "text"));
+  const scoreLines = hasRiskScores(lead.entry) ? riskScoreSectionLines(lead.entry) : [];
   return {
-    sectionLines: slotSections(lead.entry, [...selected, ...fallback.map(({ line }) => line)]),
+    sectionLines: [
+      ...slotSections(lead.entry, [...selected, ...fallback.map(({ line }) => line)]),
+      ...scoreLines,
+    ],
     indicator: selected.length ? undefined : ("gap" as const),
     unshownRows: ledger && unshown.length ? [{ ...ledger.table, rows: unshown }] : undefined,
     content: (
@@ -802,6 +807,15 @@ function rankedSlot(lead: LeadProps) {
         {fallback.map((block) => (
           <CreditPassage key={block.line} lead={lead} block={block} heading="Unranked findings" />
         ))}
+        {scoreLines.length > 0 && (
+          <section
+            aria-label="Risk score gauges"
+            className="grid gap-3 border-t border-border-hairline pt-4"
+          >
+            <h4 className="text-small font-medium text-text-primary">Risk score gauges</h4>
+            <RiskScoreGauges lead={lead} />
+          </section>
+        )}
       </div>
     ),
   };
