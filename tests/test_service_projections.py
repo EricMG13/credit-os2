@@ -350,3 +350,16 @@ def test_series_period_text_is_converted_or_must_be_carried() -> None:
     with pytest.raises(qe.QueryError) as error:
         sp.series_period("FY2025", carried)
     assert (error.value.code, error.value.detail) == ("unknown_period", "FY2025")
+
+
+def test_compare_delta_needs_one_currency_when_neither_row_states_a_unit() -> None:
+    """Pins `_field_unit`'s currency-free fallback for market figures: same currency, delta."""
+
+    def row(key: str, currency: str | None, dm: int) -> dict[str, object]:
+        base: dict[str, object] = {"key": key, "rv": {"mid_3y_dm": Decimal(dm)}}
+        return base | ({"currency": currency} if currency else {})
+
+    same = sp.delta(row("a", "USD", 300), row("b", "USD", 250), None)
+    assert same == {"rv.mid_3y_dm": Decimal(50)}
+    assert sp.delta(row("a", "USD", 300), row("b", "EUR", 250), None) == {}
+    assert sp.delta(row("a", None, 300), row("b", None, 250), None) == {}

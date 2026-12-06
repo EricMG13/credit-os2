@@ -211,6 +211,8 @@ def _check_filter(
         raise QueryError("invalid_filter")
     if op in ("not", "and", "or"):
         children = (node.get("child"),) if op == "not" else node.get("children")
+        if depth == 1 and op == "and" and isinstance(children, (list, tuple)) and not children:
+            return {"op": "and", "children": []}, remaining  # an unfiltered screen: match all
         if (
             not isinstance(children, (list, tuple))
             or not children

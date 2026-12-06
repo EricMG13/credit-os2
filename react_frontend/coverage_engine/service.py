@@ -12,6 +12,7 @@ from itertools import product
 from threading import Lock
 from typing import Any, cast
 
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 
 from . import csv_export
@@ -180,8 +181,8 @@ class CoverageService:
     def query(self, principal: Principal, payload: Row) -> Envelope:
         context = self._authorize(principal, payload)
         scope, ref = context
-        normalized = self._validated(payload)
         instruments = project.instrument_mode(payload)
+        normalized = self._validated(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         owner = entry.payload["_coveragePrincipal"]
         watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
@@ -266,12 +267,12 @@ class CoverageService:
             known = [period for period in entry.payload.get("periods", ()) if period in observed]
             periods = project.default_periods([*known, *observed])
         else:
-            periods = [project.series_period(p, carried) for p in periods]
+            periods = list(dict.fromkeys(project.series_period(p, carried) for p in periods))
         if len(periods) > 40:
             raise ValueError("series: at most 40 periods")
-        if (anchor := payload.get("anchorPeriod")) is not None:
-            if not isinstance(anchor, str):
-                raise qe.QueryError("unknown_period", detail=str(anchor))
+        if not isinstance(anchor := payload.get("anchorPeriod"), (str, type(None))):
+            raise qe.QueryError("invalid_period")
+        if anchor:  # empty means absent, as `periodKey` does
             payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
         data = project.transform(points, periods, payload, partial(self._register, entry, context))
         return self._envelope(entry, data)
@@ -325,8 +326,13 @@ class CoverageService:
         for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
             if not qe._allowed(name):
                 continue
+            legacy = name.startswith(vocab.LEGACY)
             if (spec := qe._registered(name)) is None:
+                if legacy:
+                    continue  # a v1 column with no v2 counterpart is dropped, as before
                 raise qe.QueryError("unknown_field", detail=name)
+            if legacy and spec.supply != vocab.LIVE:
+                continue  # a v1 column live rows do not carry is dropped, as before
             project.require_supplied([spec.id])
             if spec.export and (instruments or "issuers" in spec.modes):
                 columns.append(name)

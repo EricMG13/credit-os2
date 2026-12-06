@@ -278,3 +278,79 @@ def test_query_refuses_a_gated_child_smuggled_beside_children(tmp_path: object) 
     with pytest.raises(qe.QueryError) as error:
         svc.query(ctx["p_a"], {"page": {"offset": 0, "limit": 5}, "cohortMetric": 5})
     assert error.value.code == "unknown_field"
+
+
+# --- T2 round 2: export legacy columns, empty root and, series and check order ------------
+
+# The v1 default columns (columnChooser.ts DEFAULT_COLUMN_KEYS) as screens_v2 migrates them.
+_MIGRATED_V1_DEFAULTS = [
+    "legacy:issuer",
+    "legacy:rv:bics",
+    "legacy:rating",
+    "rv.mid_3y_dm",
+    "legacy:rv:delta-1m",
+    "rv.mid_ytm",
+    "legacy:cp-1/coverage-data/net-leverage",
+    "legacy:cp-1/coverage-data/gross-leverage",
+    "legacy:cp-1/coverage-data/secured-leverage",
+    "legacy:cp-1/coverage-data/interest-cover",
+    "legacy:news",
+]
+
+
+def test_export_drops_legacy_columns_that_do_not_resolve_or_are_not_supplied(
+    tmp_path: object,
+) -> None:
+    full = _csv_header(_MIGRATED_V1_DEFAULTS, "issuers", tmp_path)
+    assert full == [
+        "rv.mid_3y_dm",
+        "rv.mid_ytm",
+        "legacy:cp-1/coverage-data/net-leverage",
+        "legacy:cp-1/coverage-data/gross-leverage",
+        "legacy:cp-1/coverage-data/interest-cover",
+    ]
+    mixed = ["issuer.name", "legacy:mkt:spread", "legacy:nope", "rv.mid_3y_dm"]
+    assert _csv_header(mixed, "issuers", tmp_path) == ["issuer.name", "rv.mid_3y_dm"]
+    with pytest.raises(qe.QueryError) as error:
+        _csv_header(["issuer.name", "cp1.ratio.nope"], "issuers", tmp_path)
+    assert error.value.code == "unknown_field"
+
+
+def test_empty_root_and_matches_all_rows_but_a_nested_one_is_refused() -> None:
+    rows = [{"key": "a", "name": "A"}, {"key": "b", "name": "B"}]
+    spec = {"filter": {"op": "and", "children": []}, "page": {"offset": 0, "limit": 5}}
+    assert qe.evaluate_query(rows, qe.validate_query_spec(spec)).total_count == 2
+    for nested in (
+        {"op": "and", "children": [{"op": "and", "children": []}]},
+        {"op": "or", "children": []},
+        {"op": "not", "child": {"op": "and", "children": []}},
+    ):
+        with pytest.raises(qe.QueryError) as error:
+            qe.validate_query_spec({"filter": nested})
+        assert error.value.code == "invalid_filter", nested
+
+
+def test_service_series_dedupes_periods_and_treats_empty_anchor_as_absent(
+    tmp_path: object,
+) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    base = {"entities": ["iss-01"], "metrics": ["net_leverage"]}
+    both = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4", "FY/2024-Q4"]})["data"]
+    assert both["periods"] == ["FY:2024-Q4"]
+    plain = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4"]})["data"]
+    blank = svc.series(ctx["p_a"], base | {"periods": ["FY:2024-Q4"], "anchorPeriod": ""})["data"]
+    assert blank == plain
+    with pytest.raises(qe.QueryError) as error:
+        svc.series(ctx["p_a"], base | {"anchorPeriod": 5})
+    assert error.value.code == "invalid_period"
+
+
+def test_service_query_checks_the_mode_before_the_fields(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    leaf = {"field": "tranche.key", "op": "eq", "value": "x"}
+    with pytest.raises(ValueError, match="invalid mode"):
+        svc.query(ctx["p_a"], {"mode": "bogus", "filter": leaf, "page": {"limit": 5}})
