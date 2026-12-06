@@ -55,6 +55,10 @@ _RATIOS = {
     metric: (numerator, denominator, unit, names)
     for metric, numerator, denominator, unit, *names in (row.split("|") for row in _RATIO_ROWS)
 }
+# Owner ruling 2026-12-06: leverage and coverage multiples are read only as stated in T4.9;
+# when unstated they are an explicit gap, never computed from statement lines.
+_STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_to_cash_interest"})
+_STATED_ONLY_GAP = "Not stated in the calculation register"
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
 _STATEMENTS = {
     "t4.4 income statement": "T4.4",
@@ -312,6 +316,8 @@ class StatementExtraction:
             cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
             cohort = _cohort(period, self._basis, unit, cell.currency)
             return RatioValue(*key, value, unit, "stated", note, None, cohort)
+        if metric in _STATED_ONLY:
+            return RatioValue(*key, None, unit, "missing", None, _STATED_ONLY_GAP, None)
         left = self.canonical(numerator, period_label)
         right = self.canonical(denominator, period_label)
         currency = left.currency if left.currency == right.currency else None
@@ -342,7 +348,7 @@ def _cohort(p: ResolvedPeriod | None, basis: str, unit: str, ccy: str | None) ->
     return None
 
 
-def _stated(cell: PhysicalCell, wording: str) -> tuple[str, Decimal] | None:
+def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, Decimal] | None:
     name = _name(cell.written_heading)
     alias = re.sub(r"\s+\(?fraction\b\)?", "", name)
     metric = _RATIO_BY_NAME.get(alias) or _RATIO_BY_NAME.get(re.sub(r"\s+(?:%|\(%\))$", "", alias))
@@ -352,7 +358,11 @@ def _stated(cell: PhysicalCell, wording: str) -> tuple[str, Decimal] | None:
     unit = _RATIOS[metric][2]
     raw = cell.raw_text.strip()
     wording = _NEGATED.sub("", wording.casefold())
-    percent = cell.unit_kind == "percent" or raw.endswith("%") or re.search(_PERCENT, wording)
+    # Percent comes only from the unit (cell or "Value (%)" column) or the written value, never
+    # from free prose: a "%" in a limitation ("tariff of 10%") says nothing about how this cell
+    # is written. An unclear unit with no fraction declaration stays a gap (missing, never 0).
+    declared = re.fullmatch(_PERCENT, column_unit.strip().casefold()) is not None
+    percent = cell.unit_kind == "percent" or raw.endswith("%") or declared
     multiple = cell.unit_kind == "multiple" or raw.endswith(("x", "×"))
     if (unit == "%" and multiple) or (unit == "x" and (percent or name.endswith(("%", "(%)")))):
         return None
@@ -434,7 +444,7 @@ def extract_statements(
         if (
             cell.statement_kind in _RATIO_COLUMNS
             and cell.consolidation_basis == consolidation_basis
-            and (parsed := _stated(cell, f"{declaration}; {note or ''}"))
+            and (parsed := _stated(cell, f"{declaration}; {note or ''}", declaration))
         ):
             metric, value = parsed
             reporting = currencies[label, True] or currencies[label, False]
