@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
-from test_pr458_low_findings import _book, _row, _VacuumFails
+from test_pr458_low_findings import _book, _row
 
 from deploy_workflow import rv_book
 from react_frontend import market

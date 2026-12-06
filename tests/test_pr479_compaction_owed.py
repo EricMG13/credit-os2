@@ -1,10 +1,11 @@
-"""M2: a purge whose VACUUM fails still leaves no purged RV bytes, and the owed compaction is kept in the store."""
+"""M2: a purge whose VACUUM fails leaves no purged RV bytes; the owed compaction is stored."""
+
 from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import UTC, datetime, timedelta
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,21 +20,29 @@ MARK = "ZEBRAREPLACEDSNAPSHOT"
 
 def _vacuum_fails(monkeypatch: pytest.MonkeyPatch) -> Any:
     real = sqlite3.connect
-    monkeypatch.setattr(market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails))
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails)
+    )
     return real
 
 
-def test_deleted_rv_rows_are_overwritten_when_compaction_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_deleted_rv_rows_are_overwritten_when_compaction_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     desk = _replaced_desk(tmp_path, monkeypatch, MARK)
     assert _residual(tmp_path, MARK) == 0  # the replaced same-day snapshot and book are overwritten
     real = _vacuum_fails(monkeypatch)
     desk.purge_history()
     monkeypatch.setattr(market.sqlite3, "connect", real)
     assert _residual(tmp_path, MARK) == 0
-    assert sorted(p.name for p in (tmp_path / "_engine").glob("market.sqlite*")) == ["market.sqlite"]
+    assert sorted(p.name for p in (tmp_path / "_engine").glob("market.sqlite*")) == [
+        "market.sqlite"
+    ]
 
 
-def test_an_owed_compaction_survives_a_restart_and_shows_in_another_desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_owed_compaction_survives_a_restart_and_shows_in_another_desk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     desk = _replaced_desk(tmp_path, monkeypatch, MARK)
     other = market.Desk(tmp_path)  # a second process on the same store
     real = _vacuum_fails(monkeypatch)
@@ -43,10 +52,14 @@ def test_an_owed_compaction_survives_a_restart_and_shows_in_another_desk(tmp_pat
     assert market.Desk(tmp_path).admin_status().get("compactionPending") is True  # after a restart
 
 
-def test_a_legacy_store_is_compacted_with_retain_off_and_no_admin_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_legacy_store_is_compacted_with_retain_off_and_no_admin_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     real_connect = market.Desk._connect
 
-    def insecure(self: market.Desk, **k: Any) -> sqlite3.Connection:  # a store written before the fix
+    def insecure(
+        self: market.Desk, **k: Any
+    ) -> sqlite3.Connection:  # a store written before the fix
         db = real_connect(self, **k)
         db.execute("PRAGMA secure_delete = OFF")
         return db

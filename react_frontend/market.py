@@ -1563,11 +1563,10 @@ class Desk:
         """Delete the stored RV history. Once committed (and the hooks have run) the purge is a
         success: a compaction that fails is logged and stays owed in the store (`store_compaction`),
         retried by the worker, not an error."""
-        with self._lock, closing(self._connect()) as db:
-            with _transaction(db, "BEGIN IMMEDIATE"):
-                revision = market_history.purge_history_rows(db, self._clock())
-                db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
-                hooks = tuple(self._purge_hooks)
+        with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
+            revision = market_history.purge_history_rows(db, self._clock())
+            db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
+            hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
             hook(revision)
