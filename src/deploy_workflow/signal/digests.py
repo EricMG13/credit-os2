@@ -81,7 +81,10 @@ from typing import Any, Literal, Protocol
 
 from deploy_workflow.signal import ai_call, ai_ledger, groups, schedule
 from deploy_workflow.signal.store import (
-    KINDS,
+    AI_KINDS,
+    FILING,
+    MARKET,
+    VENDOR_EMAIL,
     Conflict,
     Missing,
     StoreError,
@@ -128,9 +131,9 @@ WRITTEN = "written"  # the kind of an issue the AI pass wrote, with its points
 CHANGED = "the digest changed while its issue was being written; run it again"
 NOT_WRITTEN = "no issue was written: "  # a writer's failure; the run leaves the period as it was
 ISSUE_KINDS = (NOTHING, WRITTEN)
-# A digest's scope, whatever it covers, holds stories of the four feed kinds only: no filing and
-# no market post reaches a run, its model call or an issue drawn from it.
-SCOPE_CONDITION = kind_condition(KINDS) or "1"
+# A digest's scope holds AI-eligible stories only: no filing and no market post reaches a run,
+# its model call or an issue drawn from it.
+SCOPE_CONDITION = kind_condition(AI_KINDS) or "1"
 
 Outcome = Literal["nothing", "skipped", "written"]
 Trigger = Literal["schedule", "manual"]
@@ -185,6 +188,13 @@ class ScopedStory:
     published_at: datetime
     why: str | None = None  # the AI line, when the pass wrote one
     signal: int | None = None
+    source_id: int = 0
+    source_kind: str = "news"
+    source_url: str = ""
+    shared_excerpt_permitted: bool = True
+    ai_epoch: int = 1
+    excerpt_epoch: int = 1
+    used_vendor_excerpt: bool = False
 
 
 @dataclass(frozen=True)
@@ -677,14 +687,45 @@ def _look_back(digest: Digest, start: datetime, end: datetime) -> datetime:
     return start - max(end - start, own)
 
 
+def _scope_sql(db: sqlite3.Connection, parts: list[str]) -> str:
+    m12 = any(r["name"] == "ai_permitted" for r in db.execute("PRAGMA main.table_info(sources)"))
+    ex_off = f"src.kind='{VENDOR_EMAIL}' AND src.shared_excerpt_permitted=0"
+    ai_off = f"{ex_off} AND COALESCE(a.used_vendor_excerpt,0)=1"
+    sig = f"CASE WHEN {ai_off} THEN NULL ELSE a.signal END" if m12 else "a.signal"
+    cols = (
+        f"CASE WHEN {ex_off} THEN '' ELSE substr(s.summary,1,300) END AS summary,"
+        f" CASE WHEN src.kind='{VENDOR_EMAIL}' THEN '' ELSE s.link END AS link,"
+        f" CASE WHEN {ai_off} THEN NULL ELSE a.why END AS why, {sig} AS signal,"
+        " src.id AS source_id, src.kind AS source_kind, src.url AS source_url,"
+        " src.shared_excerpt_permitted, src.ai_epoch, src.excerpt_epoch,"
+        " COALESCE(a.used_vendor_excerpt,0) AS used_vendor_excerpt"
+        if m12
+        else "s.summary, s.link, a.why, a.signal, 0 AS source_id, 'news' AS source_kind,"
+        " '' AS source_url, 1 AS shared_excerpt_permitted, 1 AS ai_epoch,"
+        " 1 AS excerpt_epoch, 0 AS used_vendor_excerpt"
+    )
+    filt = ""
+    if m12:
+        filt = (
+            f" AND src.state='approved' AND src.kind NOT IN ('{FILING}','{MARKET}')"
+            " AND src.ai_permitted=1"
+        )
+    return (
+        f"SELECT s.id, s.title, s.published_at, src.name AS source, {cols}"
+        " FROM stories s JOIN sources src ON src.id = s.source_id"
+        " LEFT JOIN story_ai a ON a.story_id = s.id AND a.outcome = 'written'"
+        f" WHERE s.id IN ({' UNION '.join(parts)}) AND {SCOPE_CONDITION}{filt}"
+        f" ORDER BY COALESCE({sig}, 0) DESC, s.published_at DESC, s.id DESC LIMIT ?"
+    )
+
+
 def _scope_stories(
     db: sqlite3.Connection, digest: Digest, start: datetime, end: datetime, upto: int
 ) -> tuple[ScopedStory, ...]:
     """The stories in scope for the period (start, end]: ids above the digest's mark up to `upto`,
     published after the look-back (``_look_back``), and the stories shared in a covered group in
     the period (and those a topic posted into a covered group, by the mark as the topics' are);
-    highest signal then newest first, at most `SCOPE_CAP`; stories of the four feed
-    kinds only (``SCOPE_CONDITION``)."""
+    highest signal then newest first, at most `SCOPE_CAP`; AI-eligible stories only."""
     span = [_utc_text(start), _utc_text(end)]
     fresh = [digest.story_mark, upto, _utc_text(_look_back(digest, start, end))]
     spec = digest.spec
@@ -725,14 +766,7 @@ def _scope_stories(
         params += [*seen, *fresh]
     if not parts:
         return ()
-    rows = db.execute(
-        "SELECT s.id, s.title, s.summary, s.link, s.published_at, src.name AS source,"
-        " a.why, a.signal FROM stories s JOIN sources src ON src.id = s.source_id"
-        " LEFT JOIN story_ai a ON a.story_id = s.id AND a.outcome = 'written'"
-        f" WHERE s.id IN ({' UNION '.join(parts)}) AND {SCOPE_CONDITION}"
-        " ORDER BY COALESCE(a.signal, 0) DESC, s.published_at DESC, s.id DESC LIMIT ?",
-        [*params, SCOPE_CAP],
-    ).fetchall()
+    rows = db.execute(_scope_sql(db, parts), [*params, SCOPE_CAP]).fetchall()
     return tuple(
         ScopedStory(
             row["id"],
@@ -743,6 +777,8 @@ def _scope_stories(
             datetime.fromisoformat(row["published_at"]),
             row["why"],
             row["signal"],
+            *ai_ledger.story_policy_fields(row),
+            bool(row["used_vendor_excerpt"]),
         )
         for row in rows
     )
@@ -905,7 +941,7 @@ def _storing_paid_draft(scope: Scope) -> Iterator[None]:
     try:
         with _holding(scope):
             yield
-    except _ClaimHeld:
+    except (_ClaimHeld, ai_ledger.SourceRevoked):
         raise
     except Exception as error:  # the caller records the specific failure after rollback
         raise _PaidStoreFault(type(error).__name__) from error
@@ -967,15 +1003,19 @@ def _write(
                 return None  # the digest changed: its claim is cleared, nothing is left due
             raise _RetryLater(str(failed), fault=failed.fault, stories=count) from None
         return _record_failed_write(db, scope, failed, trigger, now)
-    with _storing_paid_draft(scope), _write_transaction(db):
-        if not _owns_claim(db, scope):
-            return None
-        if not _unchanged(db, scope):
-            log.warning("digest %s changed while its issue was written; dropped", scope.digest.id)
-            _unclaim(db, scope.digest.id)
-            return None
-        run = Run("written", writer.store(db, scope, draft, now), count, "written by the AI pass")
-        _close(db, scope, run, trigger, now)
+    run: Run | None = None
+    try:
+        with _storing_paid_draft(scope), _write_transaction(db):
+            if _owns_claim(db, scope):
+                if _unchanged(db, scope):
+                    issue = writer.store(db, scope, draft, now)
+                    run = Run("written", issue, count, "written by the AI pass")
+                    _close(db, scope, run, trigger, now)
+                else:
+                    log.warning("digest %s changed while written; dropped", scope.digest.id)
+                    _unclaim(db, scope.digest.id)
+    except ai_ledger.SourceRevoked as revoked:
+        return _record_failed_write(db, scope, WriterFailed(str(revoked)), trigger, now)
     return run
 
 

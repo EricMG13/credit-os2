@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from deploy_workflow.signal import digests, schedule, threadrank
+from deploy_workflow.signal import digests, schedule, store, threadrank
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.texts import day, monogram, plural, utc
 
@@ -50,6 +50,7 @@ log = logging.getLogger(__name__)
 WRITTEN_STRENGTH = 2  # a written issue ranks in Top as a story of strength 2; "nothing" as none
 
 PAUSED = "No new digest is written while AI is off or at its cap. Earlier digests stay readable."
+WITHHELD = "Withheld — a source's sharing or AI permission was revoked"
 NO_COVER = (
     "What this digest covered was removed, so no digest is written."
     " Edit it to choose what it covers."
@@ -161,6 +162,7 @@ class Written:
     stories: int
     covers: str
     points: tuple[tuple[int, str, str, tuple[Json, ...], int], ...]
+    withheld: bool = False
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,8 @@ def _short_summary(found: Written) -> str:
 
 def _written_issue(issue: digests.Issue, drawing: Drawing) -> Json:
     found = drawing.written[issue.id]
+    if found.withheld:
+        return {"ai": False, "summary": None, "nothing": WITHHELD, "points": []}
     if not drawing.full:
         return {"ai": True, "summary": _short_summary(found), "nothing": None, "points": []}
     stories = plural(found.stories, "story", "stories")
@@ -220,6 +224,8 @@ def _written_issue(issue: digests.Issue, drawing: Drawing) -> Json:
 
 def _written_card(issue: digests.Issue, drawing: Drawing) -> Json:
     found = drawing.written[issue.id]
+    if found.withheld:
+        return {"ai": False, "summary": None, "nothing": WITHHELD, "points": []}
     return {
         "ai": True,
         "points": [{"number": str(n), "lead": lead} for n, lead, _, _, _ in found.points],
@@ -249,7 +255,11 @@ def _point_story(row: sqlite3.Row, now: datetime) -> Json:
     if len(title) > POINT_HEADLINE:
         title = title[:POINT_HEADLINE].rstrip() + "\u2026"
     link = str(row["link"])
-    web = link.lower().startswith(("http://", "https://")) and len(link) <= POINT_LINK
+    web = (
+        row["kind"] != store.VENDOR_EMAIL
+        and link.lower().startswith(("http://", "https://"))
+        and len(link) <= POINT_LINK
+    )
     return {
         "headline": title,
         "url": link if web else None,
@@ -258,13 +268,42 @@ def _point_story(row: sqlite3.Row, now: datetime) -> Json:
     }
 
 
+def _withheld_issue_ids(
+    db: sqlite3.Connection, ids: list[int], *, include_vendor: bool = True
+) -> set[int]:
+    """Issue ids among `ids` whose `digest_issue_vendor_refs` fail live policy validation (or
+    any vendor-derived issue when `include_vendor` is False)."""
+    refs: dict[int, list[store.VendorRef]] = {}
+    sql = (
+        "SELECT issue_id, signal_store_id, source_id, source_url, used_excerpt,"
+        " ai_epoch, excerpt_epoch FROM digest_issue_vendor_refs"
+        " WHERE issue_id IN (SELECT value FROM json_each(?))"
+    )
+    for row in db.execute(sql, (json.dumps(ids),)).fetchall():
+        ref = store.VendorRef(row[1], row[2], row[3], bool(row[4]), row[5], row[6])
+        refs.setdefault(int(row[0]), []).append(ref)
+    if not include_vendor:
+        return set(refs)
+    return {iid for iid, items in refs.items() if not store.vendor_refs_valid(db, items)}
+
+
 def _written(
-    db: sqlite3.Connection, digest: digests.Digest, issues: list[digests.Issue], now: datetime
+    db: sqlite3.Connection,
+    digest: digests.Digest,
+    issues: list[digests.Issue],
+    now: datetime,
+    *,
+    include_vendor: bool = True,
 ) -> dict[int, Written]:
     """The written issues among `issues`, with their points and the stories behind them."""
     ids = [one.id for one in issues if one.kind == digests.WRITTEN]
     if not ids:
         return {}
+    withheld_ids = _withheld_issue_ids(db, ids, include_vendor=include_vendor)
+    withheld = {n: Written(0, "", (), withheld=True) for n in ids if n in withheld_ids}
+    ids = [n for n in ids if n not in withheld_ids]
+    if not ids:
+        return withheld
     marks = ", ".join("?" * len(ids))
     held = {
         int(row["issue_id"]): (int(row["stories"]), str(row["covers"]))
@@ -280,8 +319,8 @@ def _written(
     stories = {
         int(row["id"]): _point_story(row, now)
         for row in db.execute(
-            "SELECT s.id, s.title, s.link, s.published_at, src.name AS source FROM stories s"
-            " JOIN sources src ON src.id = s.source_id"
+            "SELECT s.id, s.title, s.link, s.published_at, src.name AS source, src.kind"
+            " FROM stories s JOIN sources src ON src.id = s.source_id"
             " WHERE s.id IN (SELECT value FROM json_each(?))"
             f" AND {digests.SCOPE_CONDITION}",  # an issue an earlier build wrote never shows one
             (json.dumps(named),),
@@ -295,8 +334,9 @@ def _written(
             (row["number"], row["lead"], row["body"], shown, len(behind))
         )
     return {
-        n: Written(*held.get(n, (0, "")), tuple(points[n])) for n in ids if points[n]
-    }  # each issue says what it covered when it was written
+        **withheld,
+        **{n: Written(*held.get(n, (0, "")), tuple(points[n])) for n in ids if points[n]},
+    }
 
 
 # The form
@@ -468,12 +508,14 @@ def build(
     now: datetime,
     *,
     ai_on: bool,
-    issuers: bool = False,
+    fmt: int = 2,
 ) -> Built:
-    """The digest parts for `user`; `ai_on` says whether ``settings.ai.state`` is "on", `issuers`
-    whether the form offers issuers. An issue of a kind this build does not draw (a later build
-    wrote it) is left out, logged once. A digest's own saved covers keep an issuer cover either
-    way, so an edit posted back from a page that does not show issuers never drops it."""
+    """The digest parts for `user`; `ai_on` says whether ``settings.ai.state`` is "on", and `fmt`
+    (1 or 2) controls whether the form offers issuers and vendor-derived issues render.
+    An issue of a kind this build does not draw (a later build wrote it) is left out, logged once.
+    A digest's own saved covers keep an issuer cover either way, so an edit posted back from a
+    page that does not show issuers never drops it."""
+    issuers = include_vendor = fmt == 2
     paused = not ai_on
     owner = user.name if user is not None else None
     built = Built(_form(db, owner, issuers=issuers), named=user is not None)
@@ -482,7 +524,7 @@ def build(
     left_out = 0
     for digest in digests.list_digests(db, user.name):
         stored = digests.recent_issues(db, digest.id, ISSUES_SHOWN)
-        written = _written(db, digest, stored, now)
+        written = _written(db, digest, stored, now, include_vendor=include_vendor)
         issues = _drawable(stored, written)
         left_out += len(stored) - len(issues)
         kept = digests.recent_issues(db, digest.id, digests.KEEP_ISSUES)

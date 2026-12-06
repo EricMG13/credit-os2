@@ -218,7 +218,7 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
         channels, settings = _lists(read, listed, checked, ai)
         if on and user is not None:
             _strong_counts(read, channels)
-        drawn = digestview.build(db, user, now, ai_on=on, issuers=fmt == 2)
+        drawn = digestview.build(db, user, now, ai_on=on, fmt=fmt)
         rest = group_view.encoded_size([channels, settings]) + drawn.size
         rest += view_reserve(len(channels.get("issuers", [])))
         stories, views = _stories_and_views(held, listed, parts, (_focused(focus, fmt), rest))

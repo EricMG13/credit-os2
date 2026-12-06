@@ -22,13 +22,14 @@ import logging
 import secrets
 import sqlite3
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from deploy_workflow.signal import ai_call, ai_labels, ai_ledger, digests
+from deploy_workflow.signal import ai_call, ai_labels, ai_ledger, digests, store
+from deploy_workflow.signal.store import VENDOR_EMAIL
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,8 @@ class Draft:
     """A checked issue: its points as (lead, body, story ids), in order."""
 
     points: tuple[tuple[str, str, tuple[int, ...]], ...]
+    signal_store_id: str | None = None
+    admitted_sources: tuple[ai_ledger.AdmittedSource, ...] = ()
 
 
 def read(text: str, scope: digests.Scope) -> Draft | None:
@@ -123,10 +126,14 @@ def prompt(scope: digests.Scope, nonce: str) -> ai_call.Prompt:
             {
                 "id": str(story.id),
                 "title": story.title[:500],
-                "why": story.why,
+                "why": None
+                if story.source_kind == VENDOR_EMAIL
+                and not story.shared_excerpt_permitted
+                and story.used_vendor_excerpt
+                else story.why,
                 "source": story.source,
                 "published": f"{story.published_at:%Y-%m-%d}",
-                "link": story.link[:500],
+                "link": "" if story.source_kind == VENDOR_EMAIL else story.link[:500],
             }
         )
         for story in scope.stories
@@ -146,6 +153,71 @@ def prompt(scope: digests.Scope, nonce: str) -> ai_call.Prompt:
         f"BEGIN STORIES {nonce}\n" + "\n".join(lines) + f"\nEND STORIES {nonce}"
     )
     return ai_call.Prompt(SYSTEM, user, MAX_OUTPUT)
+
+
+_REVOKED = "source sharing or AI permission revoked"
+
+
+def _refreshed_story(story: digests.ScopedStory, row: sqlite3.Row) -> digests.ScopedStory:
+    """Validate live `row` against `story` and return a sanitized `ScopedStory`."""
+    is_ven, ex_ok = str(row["source_kind"]) == VENDOR_EMAIL, bool(row["shared_excerpt_permitted"])
+    pol = ai_ledger.story_policy_fields(row)
+    old = (story.source_id, story.source_kind, story.source_url, story.ai_epoch)
+    same = not story.source_id or (pol[0], pol[1], pol[2], pol[4]) == old
+    rev_ex = is_ven and story.shared_excerpt_permitted and not ex_ok
+    ex_drift = (
+        bool(story.source_id)
+        and (story.used_vendor_excerpt or (is_ven and story.shared_excerpt_permitted))
+        and pol[5] != story.excerpt_epoch
+    )
+    if not ai_ledger.row_ai_ok(row) or not same or rev_ex or ex_drift:
+        raise digests.WriterFailed(_REVOKED, again=True, fault=False)
+    used_ex = bool(row["used_vendor_excerpt"])
+    blank_ai = is_ven and not ex_ok and used_ex
+    why, sig = (None, None) if blank_ai else (row["ai_why"], row["ai_signal"])
+    summary = "" if (is_ven and not ex_ok) else str(row["summary"])[:300]
+    link = "" if is_ven else str(row["link"])
+    return digests.ScopedStory(
+        story.id,
+        str(row["title"]),
+        summary,
+        link,
+        str(row["source"]),
+        story.published_at,
+        why,
+        sig,
+        *pol,
+        used_ex,
+    )
+
+
+def _live_scope(
+    db: sqlite3.Connection, scope: digests.Scope
+) -> tuple[str | None, digests.Scope, tuple[ai_ledger.AdmittedSource, ...]]:
+    """Re-query live sources for `scope.stories` before prompt assembly."""
+    if not (live_store_id := store.get_meta(db, "store_id")):
+        raise digests.WriterFailed(_REVOKED, again=True, fault=False)
+    if not scope.stories:
+        return live_store_id, scope, ()
+    rows = ai_ledger.live_story_rows(db, [story.id for story in scope.stories])
+    refreshed: list[digests.ScopedStory] = []
+    by_src: dict[int, ai_ledger.AdmittedSource] = {}
+    for story in scope.stories:
+        if (row := rows.get(story.id)) is None:
+            raise digests.WriterFailed(_REVOKED, again=True, fault=False)
+        clean = _refreshed_story(story, row)
+        refreshed.append(clean)
+        has_text = clean.why is not None or bool(clean.summary.strip())
+        ex = clean.source_kind == VENDOR_EMAIL and (
+            clean.used_vendor_excerpt or (clean.shared_excerpt_permitted and has_text)
+        )
+        prev = by_src.get(clean.source_id)
+        used = ex if prev is None else (prev.used_excerpt or ex)
+        src = (clean.source_id, clean.source_kind, clean.source_url, used)
+        by_src[clean.source_id] = ai_ledger.AdmittedSource(
+            *src, clean.ai_epoch, clean.excerpt_epoch
+        )
+    return live_store_id, replace(scope, stories=tuple(refreshed)), tuple(by_src.values())
 
 
 class Writer:
@@ -188,22 +260,38 @@ class Writer:
         self.full.add(owner)
         return digests.WriterFailed(ai_ledger.name_full(self.per_name), again=True)
 
+    def _prepare_scope(
+        self, scope: digests.Scope
+    ) -> tuple[str | None, digests.Scope, tuple[ai_ledger.AdmittedSource, ...]]:
+        try:
+            return _live_scope(self.db, scope)
+        except sqlite3.OperationalError as busy:
+            if not ai_ledger.is_busy(busy):
+                raise
+            raise self._stop(f"the store was busy before the call: {busy}", fault=True) from None
+
     def draft(self, scope: digests.Scope) -> object:
         owner = scope.digest.owner
         if scope.claim is None:
             raise ai_ledger.ClaimLost("a digest draft requires a claim")
+        live_store_id, live_scope, admitted = self._prepare_scope(scope)
         try:
             answer = ai_call.call(
                 self.db,
                 self.model,
                 self.guard,
                 "digest",
-                prompt(scope, self.nonce()),
+                prompt(live_scope, self.nonce()),
                 owner=owner,
                 claim=ai_ledger.DigestClaim(scope.digest.id, scope.claim),
+                verify_entitlements=lambda conn: ai_ledger.verify_sources(
+                    conn, live_store_id, admitted
+                ),
             )
         except ai_ledger.ClaimLost:
             raise
+        except ai_ledger.SourceRevoked as revoked:
+            raise digests.WriterFailed(str(revoked), again=True, fault=False) from None
         except ai_ledger.NameFull as refused:
             self.full.add(owner)
             raise digests.WriterFailed(str(refused), again=True) from None
@@ -224,7 +312,7 @@ class Writer:
             if answer.not_sent:
                 raise self._stop(failed, fault=True)
             raise digests.WriterFailed(failed)
-        draft = read(answer.text, scope)
+        draft = read(answer.text, live_scope)
         if draft is None:
             try:
                 ai_ledger.relabel(self.db, answer.call_id, "result failed its check")
@@ -232,12 +320,13 @@ class Writer:
                 log.exception("Signal digest call %s: could not record validation", answer.call_id)
             log.warning("Signal digest call %s: the result failed its check", answer.call_id)
             raise digests.WriterFailed("the model's result failed its check")
-        return draft
+        return Draft(draft.points, live_store_id, admitted)
 
     def store(
         self, db: sqlite3.Connection, scope: digests.Scope, draft: object, now: datetime
     ) -> int:
         assert isinstance(draft, Draft)
+        ai_ledger.verify_sources(db, draft.signal_store_id, draft.admitted_sources)
         issue = digests.add_issue(db, scope, digests.WRITTEN, now)
         db.execute(
             "INSERT INTO digest_issue_ai(issue_id, stories, config_id, covers) VALUES(?, ?, ?, ?)",
@@ -256,4 +345,11 @@ class Writer:
                 for number, (lead, body, ids) in enumerate(draft.points, start=1)
             ],
         )
+        if vendor_refs := [s for s in draft.admitted_sources if s.source_kind == VENDOR_EMAIL]:
+            sid = draft.signal_store_id or ""
+            db.executemany(
+                "INSERT INTO digest_issue_vendor_refs(issue_id, signal_store_id, source_id,"
+                " source_url, used_excerpt, ai_epoch, excerpt_epoch) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                [src.vendor_row(issue, sid) for src in vendor_refs],
+            )
         return issue
