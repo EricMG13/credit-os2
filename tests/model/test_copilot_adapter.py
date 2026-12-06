@@ -800,6 +800,13 @@ class HangingClient(FakeClient):
         await asyncio.Event().wait()
 
 
+class SlowStartClient(HangingClient):
+    # 0.75 s: the largest generation-2 collection measured in this suite
+    async def create_session(self, **options: Any) -> FakeSession:
+        time.sleep(0.75)  # noqa: ASYNC251 - the blocking stall is the point: it mimics a GC pause
+        return await super().create_session(**options)
+
+
 @pytest.fixture
 def small_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("_DISCONNECT_S", "_STOP_S", "_FORCE_S"):
@@ -898,9 +905,11 @@ def test_slow_teardown_does_not_lose_the_reply(rig: Rig, monkeypatch: pytest.Mon
 
 
 def test_outer_timeout_keeps_usage(rig: Rig, small_bounds: None) -> None:
-    rig.client = HangingClient([])
+    rig.client = SlowStartClient([])
     script: list[Step] = [said("part"), usage(copilotUsage={"totalNanoAiu": 5000})]
-    adapter = rig.make(script, idle_s=30.0, overall_s=0.3)
+    # the overall bound must outlast a full garbage collection of the suite's heap
+    # (0.38–0.73 s measured)
+    adapter = rig.make(script, idle_s=30.0, overall_s=3.0)
     reply = call(adapter, request())
     assert reply.kind == "sent_usage" and reply.usage is not None
     assert reply.error_class == "OverallTimeout" and rig.session.aborted == 1
