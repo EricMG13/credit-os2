@@ -366,6 +366,7 @@ _DECODE_ERRORS = (
     OverflowError,
 )
 _COMPACT_RETRY = timedelta(minutes=15)
+_COMPACT_ALERT_AFTER = 3  # consecutive failed compactions before the admin page says so
 _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS options (
         id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)""",
@@ -538,7 +539,9 @@ def _stamp_commit(db: sqlite3.Connection, before: int | None) -> None:
 
 
 @contextmanager
-def _transaction(db: sqlite3.Connection, begin: str = "BEGIN", *, stamp: bool = True) -> Iterator[None]:
+def _transaction(
+    db: sqlite3.Connection, begin: str = "BEGIN", *, stamp: bool = True
+) -> Iterator[None]:
     """A transaction. `BEGIN IMMEDIATE` ones (every write) also stamp the store with the file
     change counter (`_stamp_commit`); `stamp=False` leaves that to the caller."""
     db.execute(begin)
@@ -1555,6 +1558,11 @@ class Desk:
         self._pinned_loaded: bool = False
         self._pin_epoch = 0
         self._compact_retry_at: float | None = None  # a `monotonic()` time
+        # consecutive failed compactions and the last error, kept in memory because a full or
+        # read-only disk cannot record them in the store; a restart resets them, and another
+        # process on the store shows only its own
+        self._compact_failures = 0
+        self._compact_last_error = ""
         self._pin_inflight: threading.Event | None = None
         self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
@@ -1704,11 +1712,16 @@ class Desk:
                 db.execute("VACUUM")
                 with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
                     cleared = self._clear_if_unchanged(db, generation, before)
-        except sqlite3.Error as error:
+        except (sqlite3.Error, OSError) as error:
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
             )
+            with self._lock:
+                self._compact_failures += 1
+                self._compact_last_error = f"{type(error).__name__}: {error}"
             return _Compaction.FAILED
+        with self._lock:
+            self._compact_failures, self._compact_last_error = 0, ""
         return _Compaction.DONE if cleared else _Compaction.OWED
 
     @staticmethod
@@ -1716,13 +1729,15 @@ class Desk:
         """T2 of `_compact`: clear the flag if nothing but our VACUUM changed the file."""
         after = _change_counter(db)
         watching = _watching(db)
-        quiet = not watching or (
-            before is not None and after == (before + 1) & _COUNTER_MASK
+        quiet = not watching or (before is not None and after == (before + 1) & _COUNTER_MASK)
+        cleared = (
+            quiet
+            and db.execute(
+                "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
+                (generation,),
+            ).rowcount
+            == 1
         )
-        cleared = quiet and db.execute(
-            "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
-            (generation,),
-        ).rowcount == 1
         if watching and after is not None:
             db.execute("UPDATE store_compaction SET stamp = ?", ((after + 1) & _COUNTER_MASK,))
         return bool(cleared)
@@ -2126,11 +2141,26 @@ class Desk:
         status["bindings"] = _bindings(matched, issuers)
         if self._compaction_owed():
             status["compactionPending"] = True
-            status["compactionNote"] = (
+            status["compactionNote"] = self._compaction_note(status)
+        return status
+
+    def _compaction_note(self, status: dict[str, Any]) -> str:
+        """The admin note for an owed compaction; after `_COMPACT_ALERT_AFTER` consecutive failures
+        it names them and the last error (and `status` gets `compactionFailed`)."""
+        with self._lock:
+            failures, error = self._compact_failures, self._compact_last_error
+        if failures < _COMPACT_ALERT_AFTER:
+            return (
                 "The market store file is waiting to be compacted."
                 " The desk retries automatically every 15 minutes; no action is needed."
             )
-        return status
+        status["compactionFailed"] = True
+        status["compactionFailures"] = failures
+        return (
+            f"The market store file could not be compacted after {failures} attempts ({error})."
+            " Check that the disk has free space and the store file is writable;"
+            " the desk keeps retrying every 15 minutes."
+        )
 
     def _begin_check(self, matched: _Matched) -> threading.Event:
         """Mark a check running (in the store, so for every desk on it) if the desk is open, the

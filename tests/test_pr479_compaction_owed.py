@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from datetime import UTC, date, datetime, timedelta
@@ -30,12 +31,12 @@ def _vacuum_fails(monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_deleted_rv_rows_are_overwritten_when_compaction_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
-    assert _residual(tmp_path, MARK) == 0  # the replaced same-day snapshot and book are overwritten
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    assert _residual(tmp_path, MARK) > 0  # an earlier day's history still holds the marker
     real = _vacuum_fails(monkeypatch)
     desk.purge_history()
     monkeypatch.setattr(market.sqlite3, "connect", real)
-    assert _residual(tmp_path, MARK) == 0
+    assert _residual(tmp_path, MARK) == 0  # overwritten by the purge itself, not by a VACUUM
     assert sorted(p.name for p in (tmp_path / "_engine").glob("market.sqlite*")) == [
         "market.sqlite"
     ]
@@ -272,9 +273,11 @@ def test_reading_the_change_counter_keeps_this_transactions_lock(tmp_path: Path)
         holder.execute("BEGIN IMMEDIATE")
         counter = market._change_counter(holder)
         assert isinstance(counter, int)
-        with closing(sqlite3.connect(path, isolation_level=None, timeout=0.1)) as other:
-            with pytest.raises(sqlite3.OperationalError, match="locked"):
-                other.execute("BEGIN IMMEDIATE")  # the helper did not drop the lock
+        with (
+            closing(sqlite3.connect(path, isolation_level=None, timeout=0.1)) as other,
+            pytest.raises(sqlite3.OperationalError, match="locked"),
+        ):
+            other.execute("BEGIN IMMEDIATE")  # the helper did not drop the lock
         holder.execute("ROLLBACK")
 
 
@@ -317,3 +320,73 @@ def test_a_compacted_store_is_not_vacuumed_again(
     desk._compact_if_owed()
     desk._compact_if_owed()
     assert len(vacuums) == 1  # the clear and the re-stamp left nothing owed
+
+
+_NOTE_WAITING = (
+    "The market store file is waiting to be compacted."
+    " The desk retries automatically every 15 minutes; no action is needed."
+)
+
+
+def _three_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[market.Desk, list[float], Any]:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    real = _vacuum_fails(monkeypatch)
+    desk.purge_history()  # this desk's own attempt fails; `other` counts its own
+    other = market.Desk(tmp_path)
+    return other, [1000.0], real
+
+
+def test_a_permanently_failing_compaction_is_surfaced_after_three_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other, mono, real = _three_failures(tmp_path, monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", lambda: mono[0])
+        other._compact_if_owed()
+        mono[0] += 16 * 60
+        other._compact_if_owed()
+        status = other.admin_status()
+        assert status["compactionNote"] == _NOTE_WAITING  # two attempts: unchanged
+        assert "compactionFailed" not in status
+        mono[0] += 16 * 60
+        other._compact_if_owed()
+        status = other.admin_status()
+    assert status["compactionFailed"] is True and status["compactionFailures"] == 3
+    assert status["compactionNote"] == (
+        "The market store file could not be compacted after 3 attempts"
+        " (OperationalError: disk I/O error). Check that the disk has free space and the store"
+        " file is writable; the desk keeps retrying every 15 minutes."
+    )
+    monkeypatch.setattr(market.sqlite3, "connect", real)  # the disk recovers
+    other._compact_retry_at = None
+    other._compact_if_owed()
+    status = other.admin_status()
+    assert "compactionPending" not in status and "compactionFailed" not in status
+    assert other._compact_failures == 0 and other._compact_last_error == ""
+
+
+def test_a_still_owed_compaction_is_not_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    desk.purge_history()
+    other = market.Desk(tmp_path)
+    other._compact = lambda: None  # type: ignore[method-assign,assignment]  # it only marks
+    real = sqlite3.connect
+    fired = [False]
+
+    class Interleaved(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            result = super().execute(sql, *args)
+            if sql.strip().upper().startswith("VACUUM") and not fired[0]:
+                fired[0] = True
+                other.purge_history()
+            return result
+
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Interleaved)
+    )
+    assert desk._compact() is market._Compaction.OWED
+    assert desk._compact_failures == 0
