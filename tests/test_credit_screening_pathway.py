@@ -151,15 +151,16 @@ PATHWAY = "credit_screening"
 OTHER_PATHWAYS = sorted(set(PATHWAY_MODULES) - {PATHWAY})
 HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # Whole-instruction pins for the Lite modules that Credit Screening also uses.
-# R07 recaptured both after the shared transport wording changed. Each method
-# block matches the immediate R07 base byte for byte. The preceding pins were
-# from before the R06 metadata and Coverage contracts.
+# R07 recaptured both after the shared transport wording changed, and D-03 (H5)
+# recaptured both after `_VOICE_HEAD` added the `\|` escaping and `table-id`
+# placement sentence. Each method block matches the immediate R07 base byte for
+# byte. The preceding pins were from before the R06 metadata and Coverage contracts.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (74875, "016171d3f097d20eb1bc196c3a665c1c636f59a39b32d53b5d82315ab9ccf7f1"),
+    "CP-0": (75050, "09b58212e507d6ffd8aad42fda67af5fded2eae51aab2ef920e10d9877146bf8"),
     "CP-1": (
-        65613,
-        "b24ad3fd226638a873d18a6ed23310cb104d5b3a1142a9b713abddf9447ae9c8",
-    ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12)
+        65788,
+        "2e367c6312e2bbc75cbac04096683851d77b41ca866c863f69fb8942002641d1",
+    ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); D-03 (H5)
 }
 
 
