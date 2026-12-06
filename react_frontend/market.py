@@ -331,6 +331,7 @@ def admin_reply(
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
+_UNMIGRATED = ("no such table: state", "no such column: pinned_signal_generation")
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _PINS_GENERATION_SQL = """SELECT MAX(generation,
     (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
@@ -1718,15 +1719,15 @@ class Desk:
     def _compare_stored_pins(self, wait: float) -> _StoredPins | None:
         """The stored pins without the write lock. A store that another connection holds locked
         past `wait` is a `_PinWriteTimeout`, as for the write (the caller logs one warning and
-        keeps its pins). A store not yet migrated (no `state` table) has nothing stored, so the
-        write path migrates it. Any other error is raised."""
+        keeps its pins). A store not yet migrated (no `state` table, or a `state` table before the
+        pin generation column) has nothing to compare, so the write path migrates it. Any other error is raised."""
         try:
             return self.query_history(self._stored_pins, timeout=wait)
         except sqlite3.OperationalError as error:
             text = str(error)
             if "locked" in text or "busy" in text:
                 raise _PinWriteTimeout("the store is locked") from error
-            if text == "no such table: state":
+            if text in _UNMIGRATED:
                 return None
             raise
 
