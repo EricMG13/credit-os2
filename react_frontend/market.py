@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import enum
 import functools
 import json
 import logging
+import os
 import sqlite3
 import stat
 import threading
@@ -423,6 +425,14 @@ _STORE_TABLES = (
 )
 
 
+class _Compaction(enum.Enum):
+    """What `Desk._compact` did: cleared the owed flag, left the store still owed, or failed."""
+
+    DONE = "done"
+    OWED = "owed"
+    FAILED = "failed"
+
+
 class _BookUndecodable(sqlite3.DatabaseError):
     """A stored value the desk cannot decode (it is a DatabaseError so `coverage._market` logs
     "market data unavailable" for it, R15-28)."""
@@ -441,11 +451,103 @@ def _decoding(what: str) -> Iterator[None]:
         raise _BookUndecodable(f"{what} could not be decoded.") from error
 
 
+_COUNTER_MASK = 0xFFFFFFFF
+_COUNTER_FDS: dict[str, int] = {}
+_COUNTER_LOCK = threading.Lock()
+_COUNTER_WARNED: set[str] = set()
+
+
+def _main_file(db: sqlite3.Connection) -> str:
+    """The path of the connection's main database file ('' for a memory or temporary one)."""
+    for _seq, name, file in db.execute("PRAGMA database_list"):
+        if name == "main":
+            return str(file)
+    return ""
+
+
+def _counter_fd(path: str) -> int:
+    """A read-only descriptor on the store file, opened once per file and never closed. POSIX
+    record locks belong to the process and the file, and closing ANY descriptor on the file
+    drops every lock the process holds on it (this transaction's RESERVED lock and other
+    threads' locks), so production code never opens and closes `market.sqlite` to read it. If
+    the file was replaced (another inode) a new descriptor is opened and the old one stays open:
+    the leak is one descriptor per replaced store file for the life of the process."""
+    resolved = str(Path(path).resolve())
+    wanted = os.stat(resolved)
+    with _COUNTER_LOCK:
+        fd = _COUNTER_FDS.get(resolved)
+        if fd is not None:
+            held = os.fstat(fd)
+            if (held.st_ino, held.st_dev) == (wanted.st_ino, wanted.st_dev):
+                return fd
+        fd = os.open(resolved, os.O_RDONLY)
+        _COUNTER_FDS[resolved] = fd
+        return fd
+
+
+def _change_counter(db: sqlite3.Connection) -> int | None:
+    """SQLite's file change counter (database header bytes 24..27, big-endian), or None when it
+    cannot be read. In rollback-journal mode every committing write transaction raises it; read
+    inside a transaction that holds a lock it is the last committed value."""
+    path = _main_file(db)
+    try:
+        data = os.pread(_counter_fd(path), 4, 24)
+    except OSError as error:
+        if path not in _COUNTER_WARNED:
+            _COUNTER_WARNED.add(path)
+            _LOGGER.warning(
+                "The market store's change counter cannot be read (%s); a write by another"
+                " version cannot be detected and every write is treated as owing a compaction.",
+                type(error).__name__,
+            )
+        return None
+    if not data:  # a database not yet written has no header: its counter is 0
+        return 0
+    return int.from_bytes(data, "big") if len(data) == 4 else None
+
+
+def _watching(db: sqlite3.Connection) -> bool:
+    """True when the change counter can detect a foreign writer: a file database in rollback-
+    journal mode. In WAL mode the counter does not move per transaction, so the stamp cannot
+    detect an older writer there (nothing sets WAL today) and is not used, which keeps every
+    write from marking the store owed."""
+    return bool(_main_file(db)) and db.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
+
+
+def _stamp_commit(db: sqlite3.Connection, before: int | None) -> None:
+    """Inside a BEGIN IMMEDIATE transaction, before COMMIT: `before` is the change counter read
+    right after BEGIN IMMEDIATE (the last committed value; None if unreadable). The version
+    before this one has no `secure_delete` and cannot write a stamp, so a store stamped with a
+    counter other than `before` was written by someone else since our last commit: it is marked
+    owed (`pending = 1`, `generation + 1`). Then the stamp becomes `before + 1`, the counter our
+    own commit will leave. A stamp of -1 (a new row, or one added by a migration) never marks
+    owed. Over-detection (an unreadable header, a counter step we did not count) only costs an
+    extra compaction, never a missed one. A store with no `store_compaction` yet is skipped."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'store_compaction'").fetchone():
+        return
+    row = db.execute("SELECT stamp FROM store_compaction WHERE id = 1").fetchone()
+    if row is None:
+        return
+    foreign = int(before is None or row[0] not in (-1, before))
+    after = -1 if before is None else (before + 1) & _COUNTER_MASK
+    db.execute(
+        "UPDATE store_compaction SET pending = pending | ?, generation = generation + ?,"
+        " stamp = ? WHERE id = 1",
+        (foreign, foreign, after),
+    )
+
+
 @contextmanager
-def _transaction(db: sqlite3.Connection, begin: str = "BEGIN") -> Iterator[None]:
+def _transaction(db: sqlite3.Connection, begin: str = "BEGIN", *, stamp: bool = True) -> Iterator[None]:
+    """A transaction. `BEGIN IMMEDIATE` ones (every write) also stamp the store with the file
+    change counter (`_stamp_commit`); `stamp=False` leaves that to the caller."""
     db.execute(begin)
     try:
+        stamping = stamp and begin == "BEGIN IMMEDIATE" and _watching(db)
+        before = _change_counter(db) if stamping else None
         yield
+        if stamping:
+            _stamp_commit(db, before)
     except BaseException:
         db.execute("ROLLBACK")
         raise
@@ -515,6 +617,10 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
     # secure_delete, so it owes one compaction; a new store owes none.
     legacy = any(found for name, found in before.items() if name != "store_compaction")
     db.execute("INSERT OR IGNORE INTO store_compaction (id, pending) VALUES (1, ?)", (int(legacy),))
+    if ("store_compaction", "stamp") in added:
+        # an earlier build of this table left no stamp, so a write by the version before it
+        # cannot be ruled out: the store owes one compaction
+        db.execute("UPDATE store_compaction SET pending = 1")
     db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
     db.execute(
         "UPDATE pinned_signal_state SET generation = MAX(generation,"
@@ -1576,37 +1682,62 @@ class Desk:
         self._compact()  # at once; if it fails the store still owes it
         return revision
 
-    def _compact(self) -> bool:
+    def _compact(self) -> _Compaction:
         """VACUUM on its own connection with `_lock` released (it takes SQLite's own exclusive
         lock), so other desk calls are not held for the whole compaction. It also drops bytes
-        freed earlier. On success the store's owed flag is cleared and True returned. A failure
-        is logged at WARNING, the flag stays set (so a restart or another desk still sees it)
-        and False is returned."""
+        freed earlier. The protocol (the VACUUM must not clear a mark made after it started):
+        T0 reads the owed generation and the change counter; the VACUUM runs; T2 clears the flag
+        only if the counter moved by exactly the VACUUM's own step (nobody wrote between) and
+        the generation is the one T0 read, and in either case re-stamps the store. Returns DONE
+        when cleared, OWED when the store is still owed (a write or mark landed meanwhile, or
+        the counter cannot be read), FAILED when the VACUUM or its bookkeeping raised (logged at
+        WARNING; the flag stays set so a restart or another desk still sees it)."""
         try:
             _refuse_links(self._store)
             with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
                 db.execute("PRAGMA secure_delete = ON")
-                generation = db.execute(
-                    "SELECT generation FROM store_compaction WHERE id = 1"
-                ).fetchone()[0]
+                with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
+                    generation = db.execute(
+                        "SELECT generation FROM store_compaction WHERE id = 1"
+                    ).fetchone()[0]
+                    before = _change_counter(db)
                 db.execute("VACUUM")
-                db.execute(
-                    "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
-                    (generation,),
-                )
+                with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
+                    cleared = self._clear_if_unchanged(db, generation, before)
         except sqlite3.Error as error:
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
             )
-            return False
-        return True
+            return _Compaction.FAILED
+        return _Compaction.DONE if cleared else _Compaction.OWED
+
+    @staticmethod
+    def _clear_if_unchanged(db: sqlite3.Connection, generation: int, before: int | None) -> bool:
+        """T2 of `_compact`: clear the flag if nothing but our VACUUM changed the file."""
+        after = _change_counter(db)
+        watching = _watching(db)
+        quiet = not watching or (
+            before is not None and after == (before + 1) & _COUNTER_MASK
+        )
+        cleared = quiet and db.execute(
+            "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
+            (generation,),
+        ).rowcount == 1
+        if watching and after is not None:
+            db.execute("UPDATE store_compaction SET stamp = ?", ((after + 1) & _COUNTER_MASK,))
+        return bool(cleared)
 
     def _compaction_owed(self) -> bool:
+        """Owed when the flag is set, or when the stamp no longer matches the file change counter
+        (a write by a version that cannot stamp). Both are read in one read transaction."""
         if not self._store.exists():
             return False
-        with self._lock, closing(self._connect()) as db:
-            row = db.execute("SELECT pending FROM store_compaction WHERE id = 1").fetchone()
-        return row is not None and bool(row[0])
+        with self._lock, closing(self._connect()) as db, _transaction(db):
+            row = db.execute("SELECT pending, stamp FROM store_compaction WHERE id = 1").fetchone()
+            if row is None:
+                return False
+            counter = _change_counter(db) if _watching(db) else None
+        return bool(row[0]) or (counter is not None and row[1] not in (-1, counter))
 
     def _compact_if_owed(self) -> None:
         """The worker's retry of an owed compaction, at most once per `_COMPACT_RETRY` after a
@@ -1616,7 +1747,7 @@ class Desk:
             return
         if not self._compaction_owed():
             return
-        if not self._compact():
+        if self._compact() is not _Compaction.DONE:
             self._compact_retry_at = monotonic() + _COMPACT_RETRY.total_seconds()
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
