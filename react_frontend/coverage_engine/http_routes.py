@@ -1,19 +1,16 @@
 """HTTP adapter for Coverage v2 reads and complete-before-send CSV exports."""
 
-from __future__ import annotations
-
 import json
 import re
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from decimal import Decimal, InvalidOperation
 from itertools import chain
-from typing import Any, Never
+from typing import Any
 from urllib.parse import SplitResult, parse_qsl, unquote
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import StoreError
-from deploy_workflow.http_base import AdmissionBusy as _Busy
 from deploy_workflow.http_base import AdmissionGate, check_deadline
 
 from .authz import AuthzDenied, Principal
@@ -22,8 +19,6 @@ from .query_engine import MAX_SAFE_INT, MAX_TRACE_LIMIT
 from .service import CoverageService, Envelope
 from .snapshot_store import SnapshotExpired
 
-PREFIX = "/connected/coverage"
-META_PATH = "/connected/coverage/meta"
 QUERY_PATH = "/connected/coverage/query"
 SERIES_PATH = "/connected/coverage/series"
 COMPARE_PATH = "/connected/coverage/compare"
@@ -31,39 +26,19 @@ EXPORT_PATH = "/connected/coverage/export"
 ISSUER_RE = re.compile(r"/connected/coverage/issuer/([0-9A-Za-z._~!*()':%-]{1,3072})")
 TRACE_RE = re.compile(r"/connected/coverage/trace/([0-9A-Za-z._~!*()':%-]{1,3072})")
 MAX_BODY = 64 * 1024
-MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
 
-_POST_PATHS = {QUERY_PATH, SERIES_PATH, COMPARE_PATH, EXPORT_PATH}
-_SCOPE_FIELDS = {
-    "scopeKind": "kind",
-    "scopeKey": "key",
-    "watchlistId": "watchlistId",
-    "portfolioScope": "portfolioScope",
-    "runFolder": "runFolder",
-}
-_REFERENCE_FIELDS = {
-    "recRefKind": "kind",
-    "recRefKey": "key",
-    "recRefRunFolder": "runFolder",
-    "recRefWatchlistId": "watchlistId",
-}
-_REVISION = "snapshotRevision"
+_K = ("watchlistId", "portfolioScope", "runFolder")
+_SCOPE = {"scopeKind": "kind", "scopeKey": "key"} | {k: k for k in _K}
+_REF = {f"recRef{k[0].upper()}{k[1:]}": k for k in ("kind", "key", "runFolder", "watchlistId")}
 _BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
 _NO_STORE = {"Cache-Control": "no-store"}
-_SELECTOR_FIELDS = {
-    "sector": ("key",),
-    "watchlist": ("watchlistId",),
-    "portfolio": ("key", "portfolioScope", "runFolder"),
-    "standing": ("key",),
-    "run": ("key", "runFolder"),
-}
-
-
+_S = {"sector": ("key",), "standing": ("key",), "watchlist": ("watchlistId",)}
+_SELECTOR_FIELDS = _S | {"portfolio": ("key", *_K[1:]), "run": ("key", _K[2])}
 _FALLBACK_GATE = _DEFAULT_GATE = AdmissionGate()
 
 
 def is_coverage_v2_path(path: str) -> bool:
-    return path.startswith(PREFIX + "/")
+    return path.startswith("/connected/coverage/")
 
 
 def _error(
@@ -73,31 +48,24 @@ def _error(
 
 
 def _decode_segment(raw: str) -> str:
-    message = "Invalid path identifier."
-    if _BAD_ESCAPE.search(raw):
-        raise ValueError(message)
     try:
-        key = unquote(raw, errors="strict")
+        key = "" if _BAD_ESCAPE.search(raw) else unquote(raw, errors="strict")
     except UnicodeDecodeError:
-        raise ValueError(message) from None
+        key = ""
     if not 0 < len(key) <= 256 or key in {".", ".."} or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key):
-        raise ValueError(message)
+        raise ValueError("Invalid path identifier.")
     return key
 
 
 def _route(path: str) -> tuple[str, str, str]:
-    if path in _POST_PATHS:
+    if path in {QUERY_PATH, SERIES_PATH, COMPARE_PATH, EXPORT_PATH}:
         return "POST", path, ""
-    if path == META_PATH:
+    if path == "/connected/coverage/meta":
         return "GET", "meta", ""
     for endpoint, pattern in (("issuer", ISSUER_RE), ("trace", TRACE_RE)):
         if match := pattern.fullmatch(path):
             return "GET", endpoint, _decode_segment(match[1])
     raise _error(404, "not_found", "Unknown Coverage route.")
-
-
-def _invalid_constant(value: str) -> Never:
-    raise ValueError("Non-finite JSON number.")
 
 
 def _read_json(handler: http_base.Handler) -> dict[str, Any]:
@@ -107,9 +75,7 @@ def _read_json(handler: http_base.Handler) -> dict[str, Any]:
         codes = {400: "invalid_request", 411: "length_required", 413: "body_too_large"}
         raise _error(reply.status, codes[reply.status], reply.body["error"]) from None
     try:
-        body = json.loads(
-            raw.decode("utf-8"), parse_float=Decimal, parse_constant=_invalid_constant
-        )
+        body = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=int)
     except (ValueError, RecursionError, InvalidOperation):
         raise ValueError("The request body is not valid JSON.") from None
     if not isinstance(body, dict):
@@ -121,13 +87,7 @@ def _params(query: str, allowed: set[str]) -> dict[str, str]:
     if _BAD_ESCAPE.search(query):
         raise ValueError("Malformed query parameter encoding.")
     try:
-        pairs = parse_qsl(
-            query,
-            strict_parsing=True,
-            keep_blank_values=True,
-            errors="strict",
-            max_num_fields=len(allowed),
-        )
+        pairs = parse_qsl(query, True, True, errors="strict", max_num_fields=len(allowed))
     except ValueError:
         raise ValueError("Malformed query parameters.") from None
     params = dict(pairs)
@@ -140,9 +100,8 @@ def _params(query: str, allowed: set[str]) -> dict[str, str]:
 
 def _page_integer(raw: str, minimum: int, maximum: int) -> int:
     digits = raw.lstrip("0") or "0"
-    if not raw.isascii() or not raw.isdecimal() or len(digits) > len(str(maximum)):
-        raise ValueError("Invalid trace page.")
-    value = int(digits)
+    ok = raw.isascii() and raw.isdecimal() and len(digits) <= len(str(maximum))
+    value = int(digits) if ok else -1
     if not minimum <= value <= maximum:
         raise ValueError("Invalid trace page.")
     return value
@@ -161,60 +120,52 @@ def _selector(params: dict[str, str], fields: dict[str, str]) -> dict[str, str] 
 
 
 def _get_request(query: str, endpoint: str) -> dict[str, Any]:
-    extra = {
-        "issuer": _SCOPE_FIELDS.keys() | _REFERENCE_FIELDS.keys(),
-        "trace": {"offset", "limit"},
-    }
-    params = _params(query, {_REVISION} | extra.get(endpoint, set()))
-    result: dict[str, Any] = {"requested_revision": params.get(_REVISION)}
+    extra = {"issuer": _SCOPE.keys() | _REF.keys(), "trace": {"offset", "limit"}}
+    params = _params(query, {"snapshotRevision"} | extra.get(endpoint, set()))
+    result: dict[str, Any] = {"requested_revision": params.get("snapshotRevision")}
     if endpoint == "trace":
-        if _REVISION not in params:
+        if "snapshotRevision" not in params:
             raise ValueError("snapshotRevision is required for trace requests.")
         result.update(
             offset=_page_integer(params.get("offset", "0"), 0, MAX_SAFE_INT),
             limit=_page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
         )
     if endpoint == "issuer":
-        scope = _selector(params, _SCOPE_FIELDS)
+        scope = _selector(params, _SCOPE)
         if scope and scope["kind"] == "sector" and "key" in scope:
             scope["value"] = scope.pop("key")
-        result.update(scope=scope, rec_ref=_selector(params, _REFERENCE_FIELDS))
+        result.update(scope=scope, rec_ref=_selector(params, _REF))
     return result
 
 
 def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
     """Size a JSON response in UTF-8 without encoding a large string in one allocation."""
-    remaining = MAX_JSON_RESPONSE_BYTES
-    end = object()
+    remaining, end, enc = 4 * 1024 * 1024, object(), encoder.encode
     stack: list[Iterator[Any]] = [iter((value,))]
     while stack and remaining >= 0:
         check_deadline()
-        item = next(stack[-1], end)
-        if item is end:
+        if (item := next(stack[-1], end)) is end:
             stack.pop()
         elif isinstance(item, (dict, list, tuple)):
             size = len(item)
             remaining -= 2 + max(0, size - 1) * len(encoder.item_separator)
             if isinstance(item, dict):
                 remaining -= size * len(encoder.key_separator)
-                pairs = (
-                    (k if isinstance(k, str) else encoder.encode(k), v) for k, v in item.items()
-                )
+                pairs = ((k if isinstance(k, str) else enc(k), v) for k, v in item.items())
                 stack.append(chain.from_iterable(pairs))
             else:
                 stack.append(iter(item))
         elif isinstance(item, str):
-            remaining -= 2  # Opening and closing quotes.
+            remaining -= 2
             if len(item) > remaining:
                 return False
-            step = 64 * 1024
-            for start in range(0, len(item), step):
+            for start in range(0, len(item), 65536):
                 check_deadline()
-                remaining -= len(encoder.encode(item[start : start + step]).encode("utf-8")) - 2
-                if remaining < 0:
+                part = enc(item[start : start + 65536]).encode("utf-8")
+                if (remaining := remaining - (len(part) - 2)) < 0:
                     return False
         else:
-            remaining -= len(encoder.encode(item).encode("utf-8"))
+            remaining -= len(enc(item).encode("utf-8"))
     return remaining >= 0
 
 
@@ -241,11 +192,9 @@ def _dispatch(
         return _json_reply(getter(principal, key, **data))
     if endpoint == EXPORT_PATH:
         content, filename = service.export_csv(principal, data)
-        headers = _NO_STORE | {
-            "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        }
-        return http_base.Reply(200, content, headers)
+        cd = f'attachment; filename="{filename}"'
+        hdrs = _NO_STORE | {"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": cd}
+        return http_base.Reply(200, content, hdrs)
     method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
     return _json_reply(method[endpoint](principal, data))
 
@@ -264,7 +213,6 @@ def _prepare_request(
     data = _read_json(handler) if is_post else _get_request(url.query, endpoint)
 
     def respond() -> http_base.Reply:
-        check_deadline()
         try:
             return _dispatch(service, principal, endpoint, key, data)
         except SnapshotExpired as error:
@@ -275,8 +223,8 @@ def _prepare_request(
                     break
                 with suppress(SnapshotExpired):
                     current = service.meta(principal)["snapshotRevision"]
-            message = "Coverage snapshot expired. Refresh to continue."
-            response = _error(410, "snapshot_expired", message)
+            msg = "Coverage snapshot expired. Refresh to continue."
+            response = _error(410, "snapshot_expired", msg)
             response.body["currentRevision"] = current
             return response
 
@@ -299,9 +247,9 @@ def reply(
         result = selected.run(_prepare_request(handler, url, service, principal))
     except http_base.Reply as response:
         result = response
-    except _Busy:
-        message = "Coverage service is busy. Retry shortly."
-        result = _error(503, "service_busy", message, headers={"Retry-After": "1"})
+    except http_base.AdmissionBusy:
+        msg = "Coverage service is busy. Retry shortly."
+        result = _error(503, "service_busy", msg, headers={"Retry-After": "1"})
     except AuthzDenied as error:
         code = "forbidden" if error.status == 403 else "not_found"
         result = _error(error.status, code, error.message)

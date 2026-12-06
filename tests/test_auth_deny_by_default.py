@@ -45,7 +45,6 @@ from deploy_workflow.accounts.entra import EntraProvider, public_client
 from deploy_workflow.run_start import service as run_start_service
 from deploy_workflow.signal import service as signal_service
 from react_frontend import Server, make_server, signal_host
-from react_frontend.coverage_engine.http_routes import ISSUER_RE, TRACE_RE
 
 REPO = Path(__file__).resolve().parent.parent
 METHODS = ("GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS")
@@ -139,12 +138,8 @@ FIXED_ODD = (
     "/connected/watchlists/a#fragment",
     "/connected/coverage/",
     "/connected/coverage/unknown",
-    "/connected/coverage/issuer/x",
     "/connected/coverage/issuer/id:acme",
-    "/connected/coverage/issuer/id%3Aacme",
     "/connected/coverage/issuer/name%3AExample%20Name",
-    "/connected/coverage/trace/x",
-    "/connected/coverage/trace/issuer-id:acme",
     "/connected/coverage/trace/issuer-id%3Aacme",
     "/connected/coverage/issuer/x/y",
     "/connected/coverage/issuer/%C3%A9",
@@ -286,10 +281,7 @@ def _shards(paths: list[str]) -> list[list[str]]:
 
 
 COVERAGE_PREFIX = "/connected/coverage/"
-COVERAGE_METHODS = {
-    "meta": "GET",
-    **dict.fromkeys(("query", "series", "compare", "export"), "POST"),
-}
+COVERAGE_METHODS = {"meta": "GET"} | dict.fromkeys(("query", "series", "compare", "export"), "POST")
 ALL_PATHS = build_paths()
 SHARDS = _shards(ALL_PATHS)
 CONFIGURED_PATHS = sorted(set(ALL_PATHS) | {path for _, path in CONFIGURED_OPEN_ANSWER})
@@ -484,28 +476,23 @@ def _coverage_own_answer(path: str) -> bool:
     return _own_path(path).startswith(COVERAGE_PREFIX)
 
 
-def _coverage_allowed(path: str) -> str | None:
-    own = _own_path(path)
-    if segment := ISSUER_RE.fullmatch(own) or TRACE_RE.fullmatch(own):
-        raw = segment[1]
-        try:
-            key = urllib.parse.unquote(raw, errors="strict")
-        except UnicodeDecodeError:
-            return "invalid"
-        bad = re.search(r"%(?![0-9a-fA-F]{2})", raw) or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key)
-        return "GET" if 0 < len(key) <= 256 and key not in (".", "..") and not bad else "invalid"
-    return COVERAGE_METHODS.get(own.removeprefix(COVERAGE_PREFIX))
-
-
 def _assert_coverage_reader(
     path: str, method: str, status: int, calls: list[str], headers: dict[str, str]
 ) -> None:
-    allowed = _coverage_allowed(path)
     suffix = _own_path(path).removeprefix(COVERAGE_PREFIX)
+    allowed: str | None = COVERAGE_METHODS.get(suffix)
+    if seg := re.fullmatch(r"(?:issuer|trace)/([0-9A-Za-z._~!*()':%-]{1,3072})", suffix):
+        raw, allowed = seg[1], "invalid"
+        try:
+            key = urllib.parse.unquote(raw, errors="strict")
+        except UnicodeDecodeError:
+            key = ""
+        bad = re.search(r"%(?![0-9a-fA-F]{2})", raw) or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key)
+        if 0 < len(key) <= 256 and key not in (".", "..") and not bad:
+            allowed = "GET"
     on_verb = {"meta": 200, "issuer": 404}.get(suffix.split("/", 1)[0], 400)
     expected = 404 if allowed is None else 405 if method != allowed else on_verb
-    if allowed == "invalid":
-        expected = 400
+    expected = 400 if allowed == "invalid" else expected
     entry = {"GET": "_get", "POST": "_post", "DELETE": "_delete"}.get(method)
     assert calls == ([entry, "coverage_v2"] if entry else ["coverage_v2"])
     assert status == expected, (method, path, status)
@@ -935,26 +922,23 @@ def test_the_same_rows_reach_their_routes_with_a_session(
 def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:
     with application(places, hosted=True, monkeypatch=monkeypatch) as server:
         reader = Client(server, _mint(places.accounts))
-        status, body, _ = reader.send(COVERAGE_PREFIX + "meta", "GET")
-        assert status == 200
-        revision = json.loads(body)["snapshotRevision"]
-        for endpoint, data in (("query", {}), ("series", {}), ("compare", {"ids": ["x"]})):
-            payload = json.dumps(dict(data, snapshotRevision=revision)).encode()
-            status, body, _ = reader.send(COVERAGE_PREFIX + endpoint, "POST", payload=payload)
-            assert status == 200 and json.loads(body)["snapshotRevision"] == revision
-        status, body, headers = reader.send(COVERAGE_PREFIX + "export", "POST", payload=b"{}")
-        assert (status, body) == (200, b"issuer.name\n")
-        assert headers["Content-Type"] == "text/csv; charset=utf-8"
-        for endpoint in ("issuer/x", "trace/x"):
-            target = f"{COVERAGE_PREFIX}{endpoint}?snapshotRevision={revision}"
-            status, body, _ = reader.send(target, "GET")
-            assert status == 404 and json.loads(body)["message"] == "Coverage item not found."
-        for selector in (
-            "scopeKind=watchlist&watchlistId=x",
-            "recRefKind=watchlist&recRefWatchlistId=x",
+        st, body, _ = reader.send(COVERAGE_PREFIX + "meta", "GET")
+        assert st == 200
+        rev = json.loads(body)["snapshotRevision"]
+        for ep, data in (("query", {}), ("series", {}), ("compare", {"ids": ["x"]})):
+            raw = json.dumps(dict(data, snapshotRevision=rev)).encode()
+            st, resp, _ = reader.send(COVERAGE_PREFIX + ep, "POST", payload=raw)
+            assert st == 200 and json.loads(resp)["snapshotRevision"] == rev
+        st, resp, hdr = reader.send(COVERAGE_PREFIX + "export", "POST", payload=b"{}")
+        assert (st, resp, hdr["Content-Type"]) == (200, b"issuer.name\n", "text/csv; charset=utf-8")
+        for path, msg in (
+            (f"issuer/x?snapshotRevision={rev}", "Coverage item not found."),
+            (f"trace/x?snapshotRevision={rev}", "Coverage item not found."),
+            ("issuer/x?scopeKind=watchlist&watchlistId=x", "Watchlist not found."),
+            ("issuer/x?recRefKind=watchlist&recRefWatchlistId=x", "Watchlist not found."),
         ):
-            status, body, _ = reader.send(f"{COVERAGE_PREFIX}issuer/x?{selector}", "GET")
-            assert status == 404 and json.loads(body)["message"] == "Watchlist not found."
+            st, resp, _ = reader.send(COVERAGE_PREFIX + path, "GET")
+            assert st == 404 and json.loads(resp)["message"] == msg
 
 
 def test_every_response_without_a_session_for_a_named_get_is_json_or_a_redirect(

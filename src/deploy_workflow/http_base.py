@@ -121,14 +121,11 @@ class AdmissionGate:
     def __init__(
         self, max_active: int = 8, max_queued: int = 16, timeout_seconds: float = 5.0
     ) -> None:
-        self.max_active = max_active
-        self.max_queued = max_queued
-        self.timeout_seconds = timeout_seconds
-        self.active = 0
+        self.max_active, self.max_queued = max_active, max_queued
+        self.timeout_seconds, self.active, self._closed = timeout_seconds, 0, False
         self._condition = threading.Condition()
         self._queue: deque[object] = deque()
         self._pool: ThreadPoolExecutor | None = None
-        self._closed = False
 
     def _admit(self, deadline: float) -> None:
         if self._closed or self.max_active <= 0:
@@ -152,7 +149,7 @@ class AdmissionGate:
 
     def run[T](self, fn: Callable[[], T]) -> T:
         deadline, cancel = monotonic() + self.timeout_seconds, threading.Event()
-        released = False
+        released = True
 
         def release() -> None:
             nonlocal released
@@ -177,8 +174,12 @@ class AdmissionGate:
             self._admit(deadline)
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=self.max_active)
-            future = self._pool.submit(work)
-            self.active += 1
+            try:
+                future = self._pool.submit(work)
+            except BaseException:
+                cancel.set()
+                raise
+            self.active, released = self.active + 1, False
             future.add_done_callback(lambda job: release() if job.cancelled() else None)
         done, _ = wait({future}, timeout=max(0, deadline - monotonic()))
         if not done or future.cancelled():

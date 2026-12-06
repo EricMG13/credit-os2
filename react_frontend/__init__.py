@@ -13,7 +13,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
@@ -646,22 +646,18 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
         raise reply
 
 
-def _coverage_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
-    if preview:
-        return Principal(handler.account, "preview")
-    return Principal(
-        handler.account, "local_user" if handler.local_user_id is not None else "account"
-    )
-
-
 def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     if not http_routes.is_coverage_v2_path(url.path):
         return
     if not routes.preview and handler.account is None:
         body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
         raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
-    principal = _coverage_principal(handler, preview=routes.preview)
-    reply = http_routes.reply(handler, url, routes.coverage_v2, principal, routes.coverage_gate)
+    mode: Literal["preview", "local_user", "account"] = "preview"
+    if not routes.preview:
+        mode = "local_user" if handler.local_user_id is not None else "account"
+    reply = http_routes.reply(
+        handler, url, routes.coverage_v2, Principal(handler.account, mode), routes.coverage_gate
+    )
     if reply is not None:
         raise reply
 
@@ -1033,13 +1029,11 @@ def _coverage_resources(
 ) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
     desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
     watchlists = WatchlistStore(accounts) if accounts is not None else None
-    signal_root = hosted.loop.root if hosted is not None else None
-    coverage_service, reader = live_builder.make_coverage_service(
-        live_builder.LiveDeps(layout, desk, signal_root, watchlists, preview)
-    )
+    root = hosted.loop.root if hosted else None
+    deps = live_builder.LiveDeps(layout, desk, root, watchlists, preview)
+    cov, reader = live_builder.make_coverage_service(deps)
     resources.callback(reader.close)
-    gate = resources.enter_context(closing(http_base.AdmissionGate()))
-    return desk, watchlists, coverage_service, gate
+    return desk, watchlists, cov, resources.enter_context(closing(http_base.AdmissionGate()))
 
 
 @contextmanager

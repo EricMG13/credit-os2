@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Any, cast
 
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+from deploy_workflow.http_base import check_deadline
 
 from . import csv_export
 from . import query_engine as qe
@@ -23,6 +24,14 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row]
+
+
+def _checked[T](items: Iterable[T]) -> Iterable[T]:
+    check_deadline()
+    for item in items:
+        check_deadline()
+        yield item
+        check_deadline()
 
 
 def _principal_key(principal: Principal) -> str:
@@ -95,6 +104,7 @@ class CoverageService:
 
         def build() -> Row:
             payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
+            check_deadline()
             traces = payload.pop("traces", None) or {}
             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
             return payload
@@ -115,11 +125,13 @@ class CoverageService:
         return entry
 
     def _check_live(self, entry: SnapshotEntry) -> None:
+        check_deadline()
         live = self._live(entry.revision)
         if live is None or live.created_at != entry.created_at:
             raise self._expired(entry.payload["_coveragePrincipal"], entry.revision)
 
     def _envelope(self, entry: SnapshotEntry, data: Any) -> Envelope:
+        check_deadline()
         header = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
         result = dict(header, generatedAt=self.clock().isoformat(), data=project.json_safe(data))
         self._check_live(entry)
@@ -143,7 +155,7 @@ class CoverageService:
     def _rows(
         self, p: Principal, entry: SnapshotEntry, scope: Row, watchlist: Row | None = None
     ) -> Iterable[Row]:
-        rows: Iterable[Row] = entry.payload.get("universe", ())
+        rows: Iterable[Row] = _checked(entry.payload.get("universe", ()))
         kind = scope["kind"]
         if kind == "sector":
             project.sector_matches({}, scope)
@@ -153,6 +165,7 @@ class CoverageService:
         return project.portfolio_rows(rows, entry, scope) if kind == "portfolio" else rows
 
     def _register(self, entry: SnapshotEntry, context: Context, record: Row) -> str:
+        check_deadline()
         auth = json.dumps(context, sort_keys=True, default=str)
         generation = entry.revision, entry.created_at
         owner = entry.payload["_coveragePrincipal"]
@@ -188,7 +201,9 @@ class CoverageService:
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
         rows = self._rows(principal, entry, scope, watchlist=watchlist)
-        result = qe.evaluate_query(tuple(project.project_rows(rows, ref, instruments)), normalized)
+        projected = _checked(project.project_rows(rows, ref, instruments))
+        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized)
+        check_deadline()
         tid = result.cohort_trace_id
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
