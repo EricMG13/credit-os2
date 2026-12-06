@@ -38,6 +38,8 @@ it("containsReference catches news_pack:<id>, retained web IDs, and raw URLs", (
   expect(containsReference("See news_pack:np-002 for details.")).toBe(true);
   expect(containsReference("news_pack:np-001")).toBe(true);
   expect(containsReference("ref_news_pack:np-002")).toBe(true);
+  expect(containsReference("news_pack:")).toBe(true);
+  expect(containsReference("news_pack: np-002")).toBe(true);
   expect(containsReference("news_pack:-")).toBe(true);
   expect(containsReference("news_pack:..")).toBe(true);
   expect(containsReference("Corroborated by web-4b753bc16daf.")).toBe(true);
@@ -47,6 +49,15 @@ it("containsReference catches news_pack:<id>, retained web IDs, and raw URLs", (
   expect(containsReference("http://evil.example/x")).toBe(true);
   expect(containsReference("See url_www.evil.example/x")).toBe(true);
   expect(containsReference("app.creditsights.com/articles/42")).toBe(true);
+  expect(containsReference("app.creditsights.com")).toBe(true);
+  expect(containsReference("app.creditsights.com?docid=42")).toBe(true);
+  expect(containsReference("ny.matrix.ms.com/articles/42")).toBe(true);
+  expect(containsReference("ny.matrix.ms.com")).toBe(true);
+  expect(containsReference("levfininsights.com")).toBe(true);
+  expect(containsReference("marquee.gs.com")).toBe(true);
+  expect(
+    containsReference("eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fcreditsights.com"),
+  ).toBe(true);
   expect(containsReference("javascript:alert(1)")).toBe(true);
   expect(containsReference("vbscript:msgbox(1)")).toBe(true);
   expect(containsReference("data:text/html,<script>alert(1)</script>")).toBe(true);
@@ -209,6 +220,30 @@ it("strips or masks raw news_pack:<id>, web-<hex>, and URLs from non-Evidence ca
         "Wall",
       ],
     },
+    {
+      line: 55,
+      cells: [
+        "2026-12-29",
+        "day",
+        "2026-11-30",
+        "Matrix update (ny.matrix.ms.com/articles/42)",
+        "Scheduled — app.creditsights.com",
+        "ny.matrix.ms.com",
+        "Wall",
+      ],
+    },
+    {
+      line: 56,
+      cells: [
+        "2026-12-30",
+        "day",
+        "2026-11-30",
+        "Data payload data:text/html,<img src=x onerror=alert(1)>",
+        "Scheduled — news_pack: np-008",
+        "news_pack:",
+        "Wall",
+      ],
+    },
   ]);
 
   render(<Calendar calendar={buildCalendar([entry], "nb-run")} asOf="2026-12-01" />);
@@ -219,11 +254,11 @@ it("strips or masks raw news_pack:<id>, web-<hex>, and URLs from non-Evidence ca
   expect(table.getByRole("rowheader", { name: "Refinancing notice" })).toBeInTheDocument();
   expect(table.getByRole("rowheader", { name: "Extension vote" })).toBeInTheDocument();
   expect(table.getByRole("rowheader", { name: "Portal notice" })).toBeInTheDocument();
-  expect(table.getByRole("rowheader", { name: "Malicious link" })).toBeInTheDocument();
-  expect(table.getByRole("rowheader", { name: "See Evidence" })).toBeInTheDocument();
-  expect(table.getAllByText("Scheduled — See Evidence")).toHaveLength(3);
+  expect(table.getByRole("rowheader", { name: "Matrix update" })).toBeInTheDocument();
+  expect(table.getAllByRole("rowheader", { name: "See Evidence" })).toHaveLength(3);
+  expect(table.getAllByText("Scheduled — See Evidence")).toHaveLength(5);
   expect(document.body.textContent).not.toMatch(
-    /news_pack:|web-4b753b|https?:\/\/|javascript:|creditsights\.com|\[\s*\]|\(\s*;\s*\)|\/b\)/i,
+    /news_pack:|web-4b753b|https?:\/\/|javascript:|data:text\/html|onerror=|creditsights\.com|ny\.matrix\.ms\.com|\[\s*\]|\(\s*;\s*\)|\/b\)/i,
   );
 });
 

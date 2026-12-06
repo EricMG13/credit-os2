@@ -223,8 +223,16 @@ _FILE_REFERENCE = re.compile(
     rf"(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:{_FILE_EXTENSIONS})\b", re.IGNORECASE | re.ASCII
 )
 _LONG_HASH = re.compile(r"\b(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b", _FLAGS)
+_PORTAL_HOST_PATTERN = (
+    r"(?<![A-Za-z0-9])(?:[a-z0-9-]+\.)*(?:creditsights\.com|levfininsights\.com|"
+    r"spglobal\.com|moodys\.com|fitchratings\.com|fitchsolutions\.com|bloomberg\.com|"
+    r"rbccm\.com|ny\.matrix\.ms\.com|morganstanley\.com|ubs\.com|bnpparibas\.com|"
+    r"marquee\.gs\.com|safelinks\.protection\.outlook\.com)(?:[/?#]\S*)?(?![A-Za-z0-9-])"
+)
 _ADDRESS_REFERENCE = re.compile(
-    r"(?:\b[a-z][a-z0-9+.-]*://|[a-z]:/\S|\bwww\.|"
+    rf"(?:(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*://|[a-z]:/\S|(?<![A-Za-z0-9])www\.|"
+    rf"(?<![A-Za-z0-9])(?:(?:javascript|vbscript|mailto|blob):\s*\S|data:\S)|"
+    rf"{_PORTAL_HOST_PATTERN}|"
     r"(?:^|[\s(`\"':])(?:(?:~|\.{1,2})/\S|/{1,2}[^\s/]+/\S|[a-z]:\\\S|\\\\\S))",
     _FLAGS,
 )
@@ -237,7 +245,9 @@ _REGISTER_CODE_IN_TEXT = re.compile(
     r"\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\bcalculations? R\d+\b|\bscenario S\d{2}\b",
     re.ASCII,
 )
-_NEWS_PACK_ID = re.compile(r"(?<![A-Za-z0-9])news_pack:[^\s,;|)\]]+", re.IGNORECASE | re.ASCII)
+_NEWS_PACK_ID = re.compile(
+    r"(?<![A-Za-z0-9])news_pack:(?:\s*[^\s,;|)\]]+)?", re.IGNORECASE | re.ASCII
+)
 _WEB_SOURCE_ID = re.compile(
     r"(?<![A-Za-z0-9])web-[0-9a-f]{6,}(?![A-Za-z0-9])", re.IGNORECASE | re.ASCII
 )

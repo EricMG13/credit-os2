@@ -436,13 +436,33 @@ def test_news_pack_evidence_rejects_dup_json_keys_bad_ids_dups_and_deselected(
 
 
 def test_credit_snapshot_contains_reference_parity_for_cp_news() -> None:
-    assert credit_snapshot.contains_reference("See news_pack:np-002 for details.") is True
-    assert credit_snapshot.contains_reference("ref_news_pack:np-002") is True
-    assert credit_snapshot.contains_reference("Corroborated by web-4b753bc16daf.") is True
-    assert credit_snapshot.contains_reference("web-4b753b") is True
-    assert (
-        credit_snapshot.contains_reference("Web-based refinancing analysis stays clean.") is False
-    )
+    for ref in (
+        "See news_pack:np-002 for details.",
+        "ref_news_pack:np-002",
+        "news_pack:",
+        "news_pack: np-002",
+        "Corroborated by web-4b753bc16daf.",
+        "web-4b753b",
+        "See url_www.evil.example/x",
+        "app.creditsights.com/articles/42",
+        "app.creditsights.com",
+        "ny.matrix.ms.com/articles/42",
+        "ny.matrix.ms.com",
+        "levfininsights.com",
+        "marquee.gs.com",
+        "eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.creditsights.com%2Fa",
+        "javascript:alert(1)",
+        "vbscript:msgbox(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "mailto:desk@creditsights.com",
+        "blob:foo",
+    ):
+        assert credit_snapshot.contains_reference(ref) is True, ref
+    for clean in (
+        "Web-based refinancing analysis stays clean.",
+        "Chart data: debt maturities",
+    ):
+        assert credit_snapshot.contains_reference(clean) is False, clean
 
 
 def test_handoff_fields_parses_golden_cp_news_and_stated_gap_variant() -> None:

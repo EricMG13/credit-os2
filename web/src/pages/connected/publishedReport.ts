@@ -791,8 +791,12 @@ const FILE_REFERENCE = new RegExp(
 const LONG_HASH = /\b(?=[0-9a-f]*[a-f])[0-9a-f]{32,}\b/i;
 // A drive, `file:` or other scheme written with one slash (`C:/x`, `file:/x`) is an address: a
 // letter, a colon and a slash with no space. A share written with forward slashes is `//host/path`.
-const ADDRESS_REFERENCE =
-  /(?:(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*:\/\/|[a-z]:\/\S|(?<![A-Za-z0-9])www\.|(?<![A-Za-z0-9])(?:(?:javascript|vbscript|mailto|blob):\s*\S|data:\S)|(?<![A-Za-z0-9])(?:[a-z0-9-]+\.)*(?:creditsights\.com|spglobal\.com|moodys\.com|fitchratings\.com|fitchsolutions\.com|levfininsights\.com|bloomberg\.com|rbccm\.com|morganstanley\.com|ubs\.com|bnpparibas\.com|marquee\.gs\.com)\/\S*|(?:^|[\s(`"':])(?:(?:~|\.{1,2})\/\S|\/{1,2}[^\s/]+\/\S|[a-z]:\\\S|\\\\\S))/i;
+const PORTAL_HOST_PATTERN = String.raw`(?<![A-Za-z0-9])(?:[a-z0-9-]+\.)*(?:creditsights\.com|levfininsights\.com|spglobal\.com|moodys\.com|fitchratings\.com|fitchsolutions\.com|bloomberg\.com|rbccm\.com|ny\.matrix\.ms\.com|morganstanley\.com|ubs\.com|bnpparibas\.com|marquee\.gs\.com|safelinks\.protection\.outlook\.com)(?:[/?#]\S*)?(?![A-Za-z0-9-])`;
+const ADDRESS_REFERENCE = new RegExp(
+  String.raw`(?:(?<![A-Za-z0-9])[a-z][a-z0-9+.-]*:\/\/|[a-z]:\/\S|(?<![A-Za-z0-9])www\.|(?<![A-Za-z0-9])(?:(?:javascript|vbscript|mailto|blob):\s*\S|data:\S)|${PORTAL_HOST_PATTERN}|(?:^|[\s(` +
+    "`\"':])(?:(?:~|\\.{1,2})\\/\\S|\\/{1,2}[^\\s/]+\\/\\S|[a-z]:\\\\\\S|\\\\\\\\\\S))",
+  "i",
+);
 const REGISTER_ID = /\bCP-[A-Z0-9]+-(?:GAP|MON|FACT|CALC|EVID|SRC|ASSUMPTION)-[A-Z0-9-]+\b/i;
 
 // A gap id as the modules spell a gap, the report-wide id after the empty-set mark ("∅ G12",
@@ -807,7 +811,7 @@ const RUN_CODE = /\b\d{8}-\d{6}-\d{2}\b/;
 // "(calculation R9)", "the Downside scenario S02"): machinery, drawn only in Evidence.
 const REGISTER_CODE_IN_TEXT =
   /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\b[Cc]alculations? [KR]\d+\b|\bscenario S\d{2}\b/;
-const NEWS_PACK_ID = /(?<![A-Za-z0-9])news_pack:[^\s,;|)\]]+/i;
+const NEWS_PACK_ID = /(?<![A-Za-z0-9])news_pack:(?:\s*[^\s,;|)\]]+)?/i;
 const WEB_SOURCE_ID = /(?<![A-Za-z0-9])web-[0-9a-f]{6,}(?![A-Za-z0-9])/i;
 const HTTP_URL = /(?<![A-Za-z0-9])https?:\/\/\S+/i;
 
