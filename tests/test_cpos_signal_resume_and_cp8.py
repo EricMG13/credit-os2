@@ -12,6 +12,7 @@ from test_cpos_signal_authority_runtime import _seed, _upd
 from test_run_fault_resume import _make_stopped_run
 
 from deploy_workflow import handoff_contract
+from deploy_workflow.owners import cpos
 from deploy_workflow.run_start import submissions
 
 hc = handoff_contract
@@ -115,3 +116,20 @@ def test_resume_canonical_9tuple_digest_and_revocation_checks(
     (fp_old / "1.signal_authority.json").unlink()
     with pytest.raises(submissions.Refused):
         scheduler.issue_resume_preview(old.id)
+
+
+def test_staged_legacy_cash_bridge_resume_digest_roundtrip(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler, old = _make_stopped_run(root, tmp_path, monkeypatch, fail_on="CP-1")
+    lay = layout(root)
+    fp_old = next((lay.runs / old.id / "requests" / "CP-0").iterdir())
+    rev_obj = json.loads((fp_old / "1.review.json").read_text())
+    rev_obj.pop("signal_authority_sha256", None)
+    (fp_old / "1.review.json").write_bytes(json.dumps(rev_obj, sort_keys=True, indent=2).encode())
+    (fp_old / "1.signal_authority.json").unlink(missing_ok=True)
+    (fp_old / f"1{cpos.CASH_BRIDGE_NOTE}").write_bytes(json.dumps({"legacy": True}).encode())
+    prev = scheduler.issue_resume_preview(old.id)
+    rec2 = scheduler.resume(old.id, str(prev["digest"]), submitted_by="Alex M")
+    assert submissions.resume_digest_for_staged(lay, rec2, lay.drops / rec2.id) == prev["digest"]
+    assert scheduler._approval_digest(rec2, lay.drops / rec2.id) == prev["digest"]

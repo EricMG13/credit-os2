@@ -204,14 +204,16 @@ def test_run_comparison_signal_case_kind_and_sidecar_stripping(tmp_path: Path) -
     (base / "cmp_ck.json").write_text(
         plan_cmp.model_copy(update={"current": bad_ck}).model_dump_json()
     )
+    ck_calls: list[str] = []
     with pytest.raises(ValueError, match="cp8_case_kind"):
         cpos.run_comparison(
             base / "cmp_ck.json",
             base / "o_ck",
-            execute=lambda _t: cp8_answer(ALL_DIMENSIONS),
+            execute=lambda _t: (ck_calls.append("x"), cp8_answer(ALL_DIMENSIONS))[1],
             check=lambda _t, _r: (),
             signal_authority_verifier=ver,
         )
+    assert ck_calls == []
 
     _make_bundle(base / "news", run_c, admitted, strip_sig=True)
     deliv_n = json.loads((base / "news" / "delivery.json").read_bytes())
@@ -234,15 +236,29 @@ def test_run_comparison_signal_case_kind_and_sidecar_stripping(tmp_path: Path) -
         )
 
     _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
-    calls: list[str] = []
-    with pytest.raises(hc.SignalAuthorityRevoked):
-        cpos.run_comparison(
-            cmp_man,
-            base / "o_rv",
-            execute=lambda _t: (calls.append("x"), cp8_answer(ALL_DIMENSIONS))[1],
-            check=lambda _t, _r: (),
-            signal_authority_verifier=ver,
-        )
-    assert (
-        calls == [] and _snapshot(base / "prior") == snap_p and _snapshot(base / "curr") == snap_c
+    _assert_revoked_comparisons(base, plan_cmp, run_c, ver)
+    assert _snapshot(base / "prior") == snap_p and _snapshot(base / "curr") == snap_c
+
+
+def _assert_revoked_comparisons(
+    base: Path, plan_cmp: cpos.ComparisonPlan, run_c: Run, ver: hc.SignalAuthorityVerifier
+) -> None:
+    clean_b = _make_bundle(base / "clean_ok", run_c, hc.AdmittedSignalSet())
+    cases = (
+        ("cmp_rev_p.json", plan_cmp.model_copy(update={"current": clean_b}), "o_rv_p"),
+        ("cmp_rev_c.json", plan_cmp.model_copy(update={"prior": clean_b}), "o_rv_c"),
+        ("cmp.json", None, "o_rv"),
     )
+    for fname, updated_plan, out_name in cases:
+        if updated_plan is not None:
+            (base / fname).write_text(updated_plan.model_dump_json())
+        calls: list[str] = []
+        with pytest.raises(hc.SignalAuthorityRevoked):
+            cpos.run_comparison(
+                base / fname,
+                base / out_name,
+                execute=lambda _t, out=calls: (out.append("x"), cp8_answer(ALL_DIMENSIONS))[1],
+                check=lambda _t, _r: (),
+                signal_authority_verifier=ver,
+            )
+        assert calls == []
