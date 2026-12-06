@@ -2682,7 +2682,7 @@ def _cp2a_scenarios(cp2a: str) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
-def _written_shocks(text: str) -> list[dict[str, str]] | str:
+def _written_shocks(text: str, *, skip_gaps: bool = False) -> list[dict[str, str]] | str:
     """T2DS.1's rows as `pins` compares them, or why they are not read. The columns are found by
     `_t2ds_columns`, the second also as `interest rate increase`. A cell `_share` does not read is
     passed on as typed: a plain decimal equal to the pin (`0.20000`) is accepted, anything else
@@ -2691,6 +2691,8 @@ def _written_shocks(text: str) -> list[dict[str, str]] | str:
     if isinstance(table, str):
         return table
     header, rows = table
+    if skip_gaps:
+        rows = [row for row in rows if not _gap_row(row)]
     columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
     if columns is None:
         return "the header lacks exactly one EBITDA decline and one interest increase column"
@@ -2741,10 +2743,32 @@ _DESIGNATIONS = ("control", "downside", "sensitivity")
 _DESIGNATION_PREFIX = "Downside designation (CP-2A table T2DS.1): "
 
 
+def _gap_cell(cell: str) -> bool:
+    """A cell that opens with one of the method's gap words, or is blank."""
+    text = re.sub(r"[*_`\s]+", " ", cell).strip().casefold()
+    return not text or text.startswith(method_scripts.GAP_WORDS)
+
+
+def _gap_row(row: list[str]) -> bool:
+    """A data row that states a gap: its first filled cell opens with a gap word."""
+    filled = [c for c in row if c.strip(" *_`")]
+    return not filled or _gap_cell(filled[0])
+
+
 def _not_supplied(text: str) -> bool:
-    """The T2DS.1 register, up to the next table tag, is the method's `Not supplied:` gap."""
-    tail = text.partition("T2DS.1")[2].partition("<!-- table-id:")[0]
-    return re.search(r"(?im)^[|\s*`_-]*not supplied\b", tail) is not None
+    """T2DS.1 is the method's gap: its table's data rows are all gap rows (`method_scripts.
+    GAP_WORDS` or blank). A table that cannot be parsed counts when every filled cell on its pipe
+    lines, header and separator apart, is gap wording. Nothing outside the table is read."""
+    table = method_scripts.register_table(text, "T2DS.1")
+    if not isinstance(table, str):
+        return all(_gap_row(row) for row in table[1])
+    cells = [
+        c
+        for line in method_scripts.register_table_lines(text, "T2DS.1")[2:]
+        for c in line.strip().strip("|").split("|")
+        if c.strip()
+    ]
+    return bool(cells) and all(_gap_cell(c) for c in cells)
 
 
 def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) -> list[str]:
@@ -2789,12 +2813,13 @@ def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 
 def _designation_problem(text: str, pinned: bool) -> str:
     """What is wrong with the designations of the written T2DS.1, or an empty string."""
-    shocks = _written_shocks(text)
+    shocks = _written_shocks(text, skip_gaps=True)
     table = method_scripts.register_table(text, "T2DS.1")
     if isinstance(shocks, str) or isinstance(table, str):
         why = shocks if isinstance(shocks, str) else table
         return "" if pinned else f"the table cannot be read ({why}). Write it as the method says."
-    header, rows = table
+    header = table[0]
+    rows = [row for row in table[1] if not _gap_row(row)]  # a gap row is no scenario
     names = [cell.strip().casefold() for cell in header]
     if all(_is_control(row) for row in shocks):
         return ""  # no stressed row: the reader reports the gap

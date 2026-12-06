@@ -152,6 +152,64 @@ def test_a_not_supplied_gap_is_left_to_the_reader(prepared: Prepared) -> None:
     assert _issues(prepared, text) == ()
 
 
+def test_a_gap_after_a_prose_basis_line_does_not_silence_a_readable_table(
+    prepared: Prepared,
+) -> None:
+    """(1) A `Basis: T2DS.1.` line and a `Not supplied:` bullet precede the tagged table."""
+    text = (
+        "## Findings\n\nBasis: T2DS.1.\n- Not supplied: a covenant\n\n"
+        "<!-- table-id: T2DS.1 -->\n"
+        "| Scenario ID | Name | EBITDA decline s | Cash-interest increase k |\n|---|---|---|---|\n"
+        "| s00 | Control | 0 | 0 |\n| s01 | Mild | 0.10 | 0 |\n"
+    )
+    issues = _issues(prepared, text)
+    assert len(issues) == 1
+    assert "no `Designation` column" in issues[0]
+
+
+def test_a_later_gaps_bullet_does_not_silence_an_untagged_register(prepared: Prepared) -> None:
+    """(2) T2DS.1 is a heading register; a `## Gaps` bullet follows it."""
+    text = (
+        "## Findings\n\n### T2DS.1 Downside scenarios\n\n"
+        "| Scenario ID | Name | EBITDA decline s | Cash-interest increase k |\n|---|---|---|---|\n"
+        "| s00 | Control | 0 | 0 |\n| s01 | Mild | 0.10 | 0 |\n\n"
+        "## Gaps\n\n- Not supplied: a covenant\n"
+    )
+    issues = _issues(prepared, text)
+    assert len(issues) == 1
+    assert "no `Designation` column" in issues[0]
+
+
+@pytest.mark.parametrize(
+    "gap", ["[Insufficient Information]", "Not provided: no source", "Not available"]
+)
+def test_other_gap_words_in_the_register_are_left_to_the_reader(
+    prepared: Prepared, gap: str
+) -> None:
+    """(a) `GAP_WORDS` other than `Not supplied`, with and without the pins."""
+    assert _issues(prepared, _table(gap, header="Item")) == ()
+
+
+def test_a_gap_row_under_the_shock_header_is_not_a_stressed_scenario(prepared: Prepared) -> None:
+    """(b) The gap row never counts as stressed, so the table has no stressed row."""
+    header = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k"
+    gap = "Not supplied: no source | | |"
+    assert _issues(prepared, _table(gap, header=header)) == ()
+    control = "s00 | Control | 0 | 0"
+    assert _issues(prepared, _table(control, gap, header=header)) == ()
+    stressed = "s02 | Severe | 0.20 | 0.05"
+    issues = _issues(prepared, _table(gap, stressed, header=header))
+    assert len(issues) == 1
+    assert "no `Designation` column" in issues[0]
+
+
+def test_an_unreadable_table_holding_only_gap_wording_is_a_gap(prepared: Prepared) -> None:
+    text = _table(
+        "[Insufficient Information] | Not supplied: y", "Not supplied: no source", header="Item"
+    )
+    assert _issues(prepared, text) == ()
+
+
 def test_no_t2ds_1_and_a_gate_block_without_one_ask_nothing(prepared: Prepared) -> None:
     assert _issues(prepared, "## Findings\n\nnothing\n") == ()
     blocked = "---\nmodule_status: Blocked\n---\n## Gate\n\nsources missing\n"
