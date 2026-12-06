@@ -187,6 +187,21 @@ function EvidenceLocation({
                   evidence
                   pathway={pathway}
                 />
+              ) : block.type === "tableError" ? (
+                <div
+                  role="note"
+                  aria-label={`Table parse diagnostic at line ${String(block.line)}`}
+                  className="grid min-w-0 gap-2 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+                >
+                  <p className="font-medium text-warning-text">
+                    Line {block.line}: {readerText(block.message, pathway)}
+                  </p>
+                  {block.raw && (
+                    <pre className="max-h-60 overflow-auto rounded-ds-xs bg-surface-subtle p-2 text-caption whitespace-pre-wrap wrap-anywhere text-text-secondary">
+                      {block.raw}
+                    </pre>
+                  )}
+                </div>
               ) : section.heading === FORECAST_INPUTS ? (
                 <pre className="max-h-100 overflow-auto rounded-ds-sm bg-surface-subtle p-3 text-caption whitespace-pre-wrap wrap-anywhere">
                   {withoutMarkdown(block.text).trim()}

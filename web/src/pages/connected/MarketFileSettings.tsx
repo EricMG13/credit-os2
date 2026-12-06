@@ -78,6 +78,8 @@ type Status = {
   sector_notes: { tab: string; line: number; l1: string; l2: string; reason: string }[];
   openfigi: OpenFigi;
   bindings: Binding[];
+  compactionPending?: boolean;
+  compactionNote?: string;
   rv_history?: {
     retain: boolean;
     snapshot_count: number;
@@ -999,6 +1001,11 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
         </Modal>
       </ModalOverlay>
       {(message || error) && <Feedback message={message} error={error} />}
+      {status.compactionPending && status.compactionNote && (
+        <p role="status" className="text-small text-text-secondary">
+          {status.compactionNote}
+        </p>
+      )}
     </section>
   );
 }

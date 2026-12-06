@@ -21,7 +21,8 @@ def test_snapshot_revision_changes_for_each_input() -> None:
 
 def test_snapshot_copies_expiry_and_purge_floor() -> None:
     clock = Mock(return_value=0.0)
-    ring = ss.SnapshotRing(ttl_seconds=10, clock=clock)
+    stored = [0]  # the committed revision a purge raises before its hook runs
+    ring = ss.SnapshotRing(ttl_seconds=10, clock=clock, history_revision_fn=lambda: stored[0])
     payload: dict[str, list[int]] = {"rows": [1]}
     older = ring.get_or_build(_key(), lambda: payload)
     clock.return_value = 1.0
@@ -40,6 +41,7 @@ def test_snapshot_copies_expiry_and_purge_floor() -> None:
     with pytest.raises(ss.SnapshotExpired) as expired:
         ring.get(older.revision)
     assert expired.value.current_revision == newer.revision
+    stored[0] = 1
     ring.on_market_history_purged(1)
     with pytest.raises(ss.SnapshotExpired):
         ring.get_or_build(_key(), lambda: pytest.fail("pre-purge builder ran"))

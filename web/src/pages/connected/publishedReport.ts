@@ -10,9 +10,19 @@ import { withUnit } from "./moneyUnits";
 export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
 
 export type Row = { line: number; cells: string[] };
-export type Table = { type: "table"; line: number; headers: string[]; rows: Row[] };
+export type Table = {
+  type: "table";
+  line: number;
+  headers: string[];
+  rows: Row[];
+  tableId?: string;
+};
 type Paragraph = { type: "text"; line: number; end: number; text: string };
-export type Block = Table | Paragraph | { type: "equity"; line: number; text?: string };
+export type Block =
+  | Table
+  | Paragraph
+  | { type: "equity"; line: number; text?: string }
+  | { type: "tableError"; line: number; message: string; raw: string };
 export type Section = {
   heading: string;
   level: number;
@@ -72,6 +82,7 @@ type Output = {
   sha256: string;
   issue?: string | null;
   parseError?: string;
+  tableWarnings?: string[];
   summary?: { bottomLine: string; confidence: string; limitation: string; line: number } | null;
   state?: { established: boolean | null; declared: string | null };
   charts?: FigureRef[];
