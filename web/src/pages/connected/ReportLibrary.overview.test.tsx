@@ -296,6 +296,7 @@ it("draws the sections as page tabs, Calendar included and current where open", 
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     "#overview",
     "#changes",
+    "#news",
     "#modules",
     "#forecast",
     "#evidence",

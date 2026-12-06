@@ -258,12 +258,12 @@ describe("report wayfinding", () => {
     expect(document.activeElement).toBe(screen.getByRole("main"));
   });
 
-  it("keeps all seven report tabs at least 44px tall on a phone", async () => {
+  it("keeps all eight report tabs at least 44px tall on a phone", async () => {
     useSnapshot();
     open("");
     const nav = await screen.findByRole("navigation", { name: "Report sections" });
     const links = within(nav).getAllByRole("link");
-    expect(links).toHaveLength(7);
+    expect(links).toHaveLength(8);
     for (const link of links) expect(link).toHaveClass("max-[480px]:min-h-11");
   });
 
@@ -305,6 +305,7 @@ describe("report wayfinding", () => {
     for (const name of [
       "Overview",
       "Changes",
+      "News",
       "Modules",
       "Forecast",
       "Evidence",
