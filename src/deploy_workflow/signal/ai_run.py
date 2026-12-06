@@ -19,9 +19,19 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from deploy_workflow.model.adapter import LIVE_RULINGS_ROOT
-from deploy_workflow.signal import ai_call, ai_digest, ai_gate, ai_ledger, ai_pass, digests
+from deploy_workflow.signal import (
+    ai_briefing,
+    ai_call,
+    ai_digest,
+    ai_gate,
+    ai_ledger,
+    ai_pass,
+    briefings,
+    digests,
+)
 from deploy_workflow.signal.store import _utc_text, _write_transaction
 
 
@@ -53,8 +63,10 @@ class Setup:
         return ai_call.Guard(self.environ, self.rulings_root, self.clock)
 
 
-def status(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_gate.Status:
-    return ai_gate.status(db, now, setup.environ, setup.rulings_root)
+def status(
+    db: sqlite3.Connection, now: datetime, setup: Setup, purpose: str | None = None
+) -> ai_gate.Status:
+    return ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose=purpose)
 
 
 def shown_status(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_gate.Status:
@@ -71,12 +83,14 @@ class Job:
 
 
 @contextmanager
-def session(db: sqlite3.Connection, now: datetime, setup: Setup) -> Iterator[Job | None]:
+def session(
+    db: sqlite3.Connection, now: datetime, setup: Setup, purpose: str = "stories"
+) -> Iterator[Job | None]:
     """The model for one job while the pass is on, else None. When the job ends the model is
     closed (the adapter's exchanges are torn down) and the exchange homes its calls caused are
     removed (``ai_call.remove_homes``)."""
     ai_ledger.expire(db, setup.clock())
-    held = status(db, now, setup)
+    held = status(db, now, setup, purpose=purpose)
     if held.state != "on" or held.gate.config_id is None or held.gate.ruling is None:
         yield None
         return
@@ -180,7 +194,7 @@ def digest_pass(
 ) -> list[tuple[int, digests.Run]]:
     """The due digests, with the AI pass's writer while it is on. DigestsLeftDue when the pass
     left any due for the next tick or holds any claim, so the loop's digest error says so."""
-    with session(db, now, setup) as job:
+    with session(db, now, setup, purpose="digest") as job:
         writer = None if job is None else ai_digest.Writer(db, job.model, job.guard, now)
         ran = digests.run_due(db, now, writer, recovery_at=setup.clock())
     said = []
@@ -191,3 +205,40 @@ def digest_pass(
     if said:
         raise DigestsLeftDue("; ".join(said))
     return list(ran)
+
+
+class BriefingOptions(TypedDict, total=False):
+    principal_lookup: ai_briefing.PrincipalLookup | None
+    scope_provider: briefings.ScopeProvider | None
+    web_search: object | None
+    nonce: Callable[[], str] | None
+
+
+def briefing_pass(
+    db: sqlite3.Connection,
+    now: datetime,
+    setup: Setup,
+    **options: Unpack[BriefingOptions],
+) -> list[ai_briefing.RunResult]:
+    """Run queued briefings when the briefing gate is on and a principal lookup is supplied."""
+    principal_lookup = options.get("principal_lookup")
+    if principal_lookup is None:
+        return []
+    held = ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose="briefing")
+    now_clk = setup.clock()
+    recover_briefing_claims(db, now_clk - ai_ledger.CALL_BOUND, now_clk)
+    if held.state != "on":
+        return []
+    with session(db, now, setup, purpose="briefing") as job:
+        if job is None:
+            return []
+        return ai_briefing.run_queued(
+            db,
+            job.model,
+            job.guard,
+            now,
+            principal_lookup=principal_lookup,
+            scope_provider=options.get("scope_provider"),
+            web_search=options.get("web_search"),
+            nonce=options.get("nonce"),
+        )

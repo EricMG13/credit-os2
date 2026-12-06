@@ -48,10 +48,12 @@ import urllib.parse
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
 from deploy_workflow.http_base import Reply as _Reply
 from deploy_workflow.http_base import refuse as _refuse
 from deploy_workflow.signal import (
+    ai_briefing,
     ai_gate,
     ai_run,
     api_admin,
@@ -60,6 +62,7 @@ from deploy_workflow.signal import (
     api_issuers,
     api_logos,
     api_settings,
+    briefings,
     feedview,
     fetch,
     identity,
@@ -90,6 +93,12 @@ def _fetch_logo(url: str) -> fetch.Fetched:
     return fetch.fetch(url, None, None, limit=logos.MAX_BYTES, accept=logos.ACCEPT)
 
 
+class LoopOptions(TypedDict, total=False):
+    principal_lookup: ai_briefing.PrincipalLookup | None
+    scope_provider: briefings.ScopeProvider | None
+    web_search: Any | None
+
+
 class Loop:
     """The background loop: one pass per tick, the ingest of the approved sources that are due,
     then the approved sources' logos that are due (``logos.run_due``), then the AI pass over the
@@ -107,6 +116,7 @@ class Loop:
         fetch_fn: FetchFn | None = None,
         ai: ai_run.Setup | None = None,
         logo_fetch: logos.LogoFetch | None = None,
+        **options: Unpack[LoopOptions],
     ) -> None:
         self.root = root
         self.fetch_fn = fetch_fn
@@ -116,7 +126,11 @@ class Loop:
         self.last_error: str | None = None  # the ingest job's
         self.ai_error: str | None = None
         self.digest_error: str | None = None
+        self.briefing_error: str | None = None
         self.market_error: str | None = None
+        self.principal_lookup = options.get("principal_lookup")
+        self.scope_provider = options.get("scope_provider")
+        self.web_search = options.get("web_search")
 
     def run_once(self, now: datetime) -> None:
         """One pass: each job on its own connection; a failing job is logged and recorded."""
@@ -124,6 +138,21 @@ class Loop:
         self.logo_error = self._job("logos", lambda db: logos.run_due(db, now, self.logo_fetch))
         self.ai_error = self._job("AI", lambda db: ai_run.story_pass(db, now, self.ai))
         self.digest_error = self._job("digest", lambda db: ai_run.digest_pass(db, now, self.ai))
+        self.briefing_error = (
+            None
+            if self.principal_lookup is None
+            else self._job(
+                "briefing",
+                lambda db: ai_run.briefing_pass(
+                    db,
+                    now,
+                    self.ai,
+                    principal_lookup=self.principal_lookup,
+                    scope_provider=self.scope_provider,
+                    web_search=self.web_search,
+                ),
+            )
+        )
         self.market_error = self._job("market", lambda db: market.run_due(db, now, self._fetch))
 
     def _fetch(self, url: str, etag: str | None, modified: str | None) -> fetch.Fetched:
@@ -273,6 +302,7 @@ def _loop_error(loop: LoopState | None) -> str | None:
         loop.last_error
         or loop.ai_error
         or loop.digest_error
+        or getattr(loop, "briefing_error", None)
         or loop.market_error
         or loop.logo_error
     )
