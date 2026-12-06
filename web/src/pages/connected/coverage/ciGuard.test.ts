@@ -10,6 +10,6 @@ it("the Fallow guard in checks.yml names a Coverage source file that exists (R16
   const named = [...workflow.matchAll(/index\("(src\/pages\/connected\/coverage\/[^"]+)"\)/gu)].map(
     (match) => match[1] ?? "",
   );
-  expect(named).toEqual(["src/pages/connected/coverage/model.ts"]);
+  expect(named).toEqual(["src/pages/connected/coverage/coverageMath.ts"]);
   for (const file of named) expect(existsSync(path.join(repo, "web", file))).toBe(true);
 });

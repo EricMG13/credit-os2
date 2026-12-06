@@ -29,6 +29,7 @@ import {
 import { commonest, groupStats, type GroupEntry, type GroupStats } from "./cohort";
 import { changeTrend as trendOf, type Trend } from "./direction";
 import { deskState, rvCellOf, RV_UNITS, sectorOf } from "./rvReply";
+import { dateText, type AgencyRating } from "./AgencyMark";
 
 /** The reply's own parts, read off `Coverage` (coverageData.ts holds them unexported). */
 export type Market = NonNullable<Coverage["market"]>;
@@ -275,14 +276,6 @@ export const ratingOf = (data: Reply, issuer: string): IssuerRating | undefined 
 /** The market file's `entered at run start` label for a rating the run's context supplied (R15-6). */
 export const RUN_START = "entered at run start";
 
-/** One agency's rating as written: the symbol, its watch mark (R15-27) kept apart, and its date as written. */
-export type AgencyRating = {
-  agency: string;
-  symbol: string;
-  watch: string | null;
-  date: string | null;
-};
-
 /** The symbol of a rating as written: the watch mark, which `watch` records separately, removed. */
 function agencyRating(item: IssuerRating["agencies"][number]): AgencyRating {
   const written = item.rating.trim();
@@ -302,31 +295,6 @@ export function agencyOf(
   basis: keyof typeof AGENCY,
 ): AgencyRating | null {
   return agenciesOf(rating).find((item) => AGENCY[basis].test(item.agency)) ?? null;
-}
-
-const MONTHS = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-] as const;
-
-/** A date drawn as `30 Sep 2024` where it is written as `2024-09-30`; any other writing stays as written. */
-export function dateText(written: string): string {
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(written.trim());
-  const month = iso ? Number(iso[2]) : 0;
-  const day = iso ? Number(iso[3]) : 0;
-  return iso && month >= 1 && month <= 12 && day >= 1 && day <= 31
-    ? `${String(day)} ${MONTHS[month - 1] ?? ""} ${iso[1] ?? ""}`
-    : written.trim();
 }
 
 /** The rating as one agency wrote it, or null; for `composite` the computed composite (`NR` if none). */
