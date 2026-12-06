@@ -182,6 +182,8 @@ class _Probe:
             self.during()
         return True
 
+    may_share = shareable
+
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool:
@@ -231,3 +233,20 @@ def test_a_screen_whose_owner_account_is_missing_is_not_shareable(
     assert store.listing_v2(2) == []
     with pytest.raises(screens.Missing):
         store.get(2, made["id"], schema=2)
+
+
+@pytest.mark.parametrize("bad", [{"disabled": True}, {"profile_type": "intruder"}])
+def test_a_disabled_or_invalid_account_cannot_mark_a_screen_shared(
+    tmp_path: Path, lists: watchlists.WatchlistStore, bad: dict[str, Any]
+) -> None:
+    accounts = {1: OWNER, 2: OTHER}
+    store = screens.Store(tmp_path, _policy(lists, accounts))
+    private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
+    accounts[1] = dataclasses.replace(OWNER, **bad)
+    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
+        store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
+    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
+        store.update(
+            1, admin=False, screen_id=private["id"], record=private | {"shared": True},
+            now=NOW, schema=2, expected_revision=1,
+        )  # fmt: skip

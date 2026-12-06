@@ -221,11 +221,23 @@ class ScreenAccessPolicy:
         return "local_user" if owner == self._local_user_id else "account"
 
     def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        """May another account still see the screen? Non-private selectors skip the owner's
+        account-state check, not the owner's existence."""
+        return self._judge(owner, scope, reference, viewing=True)
+
+    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        """May the owner mark the screen shared? The full check: a disabled account, or one with
+        an invalid role, cannot share, whatever the selectors."""
+        return self._judge(owner, scope, reference, viewing=False)
+
+    def _judge(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
+    ) -> bool:
         try:
             account = self._lookup(owner)
             if account is None:
                 return False
-            if non_private_selectors(scope, reference):
+            if viewing and non_private_selectors(scope, reference):
                 return True
             self._authorizer.authorize_share_view(
                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference

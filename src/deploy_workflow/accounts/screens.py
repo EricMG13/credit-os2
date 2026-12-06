@@ -72,9 +72,14 @@ class V2SchemaRequired(ValueError):
 class ScreenAccess(Protocol):
     """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
     screen's owner: `shareable` is False when either is private or no longer the owner's,
-    `alert_allowed` is False when the owner can no longer read either."""
+    `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
+    check on the acting owner, run when a screen is marked shared."""
 
     def shareable(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool: ...
+
+    def may_share(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool: ...
 
@@ -479,7 +484,7 @@ class Store:
     def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
         if self._access is None or not clean["shared"]:
             return
-        if not self._access.shareable(owner, *_selectors(clean)):
+        if not self._access.may_share(owner, *_selectors(clean)):
             raise ScreenError(SHARE_POLICY_MESSAGE)
 
     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
