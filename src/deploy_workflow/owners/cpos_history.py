@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import Field, model_validator
 
 from deploy_vii.contracts import Contract, Run
+from deploy_workflow import rv_history_pin
 from deploy_workflow.changes import (
     COMPARED_AWAY,
     PRIOR_PREFIX,
@@ -21,6 +22,7 @@ from deploy_workflow.changes import (
     prior_sources,
 )
 from deploy_workflow.library_index import json_object, read_pinned, report_completion
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 if TYPE_CHECKING:
@@ -75,6 +77,7 @@ class EarlierInputs(Contract):
     runs: tuple[HistoryPin, ...] = Field(default=(), max_length=25)
     overflow_count: int = Field(default=0, ge=0)
     handoffs: dict[str, bytes] = Field(default_factory=dict)
+    rv_snapshot_pins: tuple[RvSnapshotPin, ...] = Field(default=(), exclude_if=lambda v: not v)
 
 
 def comparison_builder(
@@ -116,6 +119,8 @@ def selected(
 
 
 def from_plan(directory: Path, plan: HandoffPlan) -> EarlierInputs:
+    if plan.rv_snapshot_pins:
+        rv_history_pin.verify_pinned_rv_snapshots(directory, plan.rv_snapshot_pins)
     copies: dict[str, bytes] = {}
     for name in prior_sources(plan.prior) if plan.prior else ():
         try:
@@ -131,6 +136,7 @@ def from_plan(directory: Path, plan: HandoffPlan) -> EarlierInputs:
         runs=plan.prior_runs,
         overflow_count=plan.overflow_count,
         handoffs=copies,
+        rv_snapshot_pins=plan.rv_snapshot_pins,
     )
 
 
@@ -149,9 +155,10 @@ def store_approved(workspace: Path, directory: Path, plan: HandoffPlan, context_
     if plan.prior is None and plan.changes_note == describe(None):
         return "none"
     inputs = from_plan(directory, plan)
+    # A comparison approval may launch into another directory. RV paths belong to this run.
     raw = Approval(
         context_sha256=context_sha,
-        inputs=inputs.model_copy(update={"handoffs": {}}),
+        inputs=inputs.model_copy(update={"handoffs": {}, "rv_snapshot_pins": ()}),
         handoff_sha256={name: plan.sources[name].sha256 for name in inputs.handoffs},
     ).model_dump_json()
     encoded = raw.encode()

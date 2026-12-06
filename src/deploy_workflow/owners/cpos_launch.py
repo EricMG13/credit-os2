@@ -47,6 +47,7 @@ from deploy_workflow import (
     method_scripts,
     method_scripts_completeness,
     platform_io,
+    rv_history_pin,
 )
 from deploy_workflow import sector_rv_refresh as srv
 from deploy_workflow.calc_checks import calc_issues
@@ -309,6 +310,7 @@ from deploy_workflow.run_expectations import (
     guess_kind,
     no_legal_documents,
 )
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 log = logging.getLogger(__name__)
@@ -404,6 +406,7 @@ __all__ = [
     "method_sections",
     "methods_for",
     "pathway_method",
+    "pin_rv_history_for_plan",
     "trim_method",
     "without_notes",
 ]
@@ -1728,6 +1731,23 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
     return max(later_hold, first_hold)
 
 
+def pin_rv_history_for_plan(
+    market_db: Path, run_dir: Path, plan: HandoffPlan, *, issuer_names: Sequence[str] = ()
+) -> tuple[RvSnapshotPin, ...]:
+    """Opt in to RV pins for the current run and its frozen history."""
+    admitted = plan.prior_runs or ((plan.prior,) if plan.prior is not None else ())
+    return rv_history_pin.pin_run_rv_snapshots(
+        market_db,
+        run_dir,
+        rv_history_pin.PinRequest(
+            current_folder=run_dir.name,
+            current_as_of=plan.run.as_of,
+            prior_runs=tuple((prior.folder, date.fromisoformat(prior.as_of)) for prior in admitted),
+            issuer_names=tuple(issuer_names) or (plan.run.issuer_name,),
+        ),
+    )
+
+
 def prepare(  # noqa: PLR0913 - one keyword per run setting
     context: Path,
     sources: Path,
@@ -2177,6 +2197,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         publish_forecast=forecast,
         prior=prior,
         prior_runs=history.runs,
+        rv_snapshot_pins=history.rv_snapshot_pins,
         overflow_count=history.overflow_count,
         changes_note=note,
         selection=selection,
