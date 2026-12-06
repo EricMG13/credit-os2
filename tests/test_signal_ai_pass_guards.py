@@ -200,13 +200,38 @@ def test_mixed_vendor_excerpt_and_blank_batches_and_briefing_prune(tmp_path: Pat
         rows = db.execute("SELECT story_id, used_vendor_excerpt FROM story_ai").fetchall()
         assert [tuple(row) for row in rows] == [(st_blank, 0)]
     with closing(_db(tmp_path / "brief")) as db:
-        cfg, amt = "copilot-luna-xhigh", Decimal("0.1")
+        cfg, amt, stamp = "copilot-luna-xhigh", Decimal("0.1"), NOW.isoformat()
+        with store._write_transaction(db):
+            db.execute(
+                "INSERT INTO briefings(id,owner,name,mode,visibility,scope_kind,scope_ref,"
+                "window_preset,created_at,updated_at) VALUES(1,'Mara L','B','pulse','private',"
+                "'desk_all','','1M',?,?)",
+                (stamp, stamp),
+            )
+            for rid in (1, 2, 3):
+                db.execute(
+                    "INSERT INTO briefing_runs(id,briefing_id,triggered_by,status,claimed_by,"
+                    "claimed_at,created_at) VALUES(?,1,'Mara L','claimed','w',?,?)",
+                    (rid, stamp, stamp),
+                )
         kw: dict[str, Any] = {"ruled_cap": Decimal(15), "owner": "Mara L"}
         with pytest.raises(store.StoreError, match="owner"):
             ai_ledger.reserve(db, "briefing", cfg, amt, NOW, ruled_cap=Decimal(15))
-        paid = ai_ledger.reserve(db, "briefing", cfg, amt, NOW, **kw)
+        paid = ai_ledger.reserve(
+            db, "briefing", cfg, amt, NOW, claim=ai_ledger.BriefingClaim(1, "Mara L", stamp), **kw
+        )
         ai_ledger.settle(db, paid, Decimal("0.01"), "ok", NOW)
-        unsent = ai_ledger.reserve(db, "briefing", cfg, amt, NOW, **kw)
+        unsent = ai_ledger.reserve(
+            db, "briefing", cfg, amt, NOW, claim=ai_ledger.BriefingClaim(2, "Mara L", stamp), **kw
+        )
         ai_ledger.settle(db, unsent, Decimal(0), "not_sent: KeyMissing", NOW)
-        kept = ai_ledger.reserve(db, "briefing", cfg, amt, NOW + timedelta(days=2), **kw)
+        kept = ai_ledger.reserve(
+            db,
+            "briefing",
+            cfg,
+            amt,
+            NOW + timedelta(days=2),
+            claim=ai_ledger.BriefingClaim(3, "Mara L", stamp),
+            **kw,
+        )
         assert [row[0] for row in db.execute("SELECT id FROM ai_usage ORDER BY id")] == [paid, kept]
