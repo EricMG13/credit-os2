@@ -102,6 +102,31 @@ def _with_level(field: str) -> dict[str, Any]:
     return V2 | {"notify": {"levels": [{"field": field, "op": "above", "level": "3"}]}}
 
 
+def test_v1_compatible_v2_level_can_be_read_and_updated_as_v1(send: Send) -> None:
+    body = _with_level("cp1.ratio.net_lev") | {"shared": True}
+    status, made = send(OWNER, "POST", "?schema=2", body)
+    assert status == 200
+    path = f"/{made['id']}"
+
+    status, listed = send(READER, "GET")
+    assert status == 200 and [screen["id"] for screen in listed["screens"]] == [made["id"]]
+    assert "omittedV2Only" not in listed
+
+    status, owner_view = send(OWNER, "GET", path)
+    assert status == 200
+    assert owner_view["notify"]["levels"] == [
+        {"field": "cp-1/coverage-data/net-leverage", "op": "above", "level": "3"}
+    ]
+    status, reader_view = send(READER, "GET", path)
+    assert status == 200 and reader_view["id"] == made["id"] and "notify" not in reader_view
+
+    edit = V1 | {"name": "Renamed", "shared": True, "notify": owner_view["notify"]}
+    assert send(OWNER, "PUT", path, edit)[0] == 200
+    status, saved = send(OWNER, "GET", path + "?schema=2")
+    assert status == 200 and saved["name"] == "Renamed"
+    assert saved["notify"]["levels"] == body["notify"]["levels"]
+
+
 @pytest.mark.parametrize(
     "field", ["rv.mid_ytm", "rv.mid_3y_dm", "rv.oas", "cp2.factor.Leverage", "rating.rank"]
 )
