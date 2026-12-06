@@ -228,6 +228,30 @@ def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None
         assert original in GOLDEN_CP_NEWS_HANDOFF
         changed = GOLDEN_CP_NEWS_HANDOFF.replace(original, replacement)
         assert any(expected in issue for issue in checker(layout)(task, changed.encode()))
+    unassessable = GOLDEN_CP_NEWS_HANDOFF.replace(
+        "\nCredit trajectory has weakened", "\nNot assessable: Credit trajectory has weakened", 1
+    ).replace("### Source coverage and gaps", "### Coverage")
+    assert checker(layout)(task, unassessable.encode()) == ()
+    blocked_invented = unassessable.replace(
+        "Basis: news_pack:np-001; news_pack:np-002.", "Basis: news_pack:np-777.", 1
+    )
+    issuer_only = replace(
+        task, sources=MappingProxyType({"clearance.html": WEB_PAGE_BODY.encode()})
+    )
+    without_pack = re.sub(r"news_pack:np-00[12]", "clearance.html", GOLDEN_CP_NEWS_HANDOFF)
+    without_pack = without_pack.replace(NEWS_PACK_VIEW_SHA256, WEB_PAGE_SHA256).replace(
+        "news_pack_view.json", "clearance.html"
+    )
+    assert checker(layout)(issuer_only, without_pack.encode()) == ()
+    invented = without_pack.replace(
+        "Basis: clearance.html; clearance.html.", "Basis: news_pack:np-777.", 1
+    )
+    assert "news_pack:np-777" in blocked_invented and "news_pack:np-777" in invented
+    issues = (
+        checker(layout)(task, blocked_invented.encode()),
+        checker(layout)(issuer_only, invented.encode()),
+    )
+    assert all(any("news_pack:np-777" in issue for issue in result) for result in issues), issues
     assert prose_issues(GOLDEN_CP_NEWS_HANDOFF) == ()
     assert lead_issues("CP-NEWS", GOLDEN_CP_NEWS_HANDOFF) == ()
     assert figure_issues(GOLDEN_CP_NEWS_HANDOFF) == ()

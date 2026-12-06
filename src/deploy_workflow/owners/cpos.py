@@ -79,6 +79,7 @@ from deploy_workflow.handoff_delivery import (
     with_receipt,
 )
 from deploy_workflow.intel.news_pack import (
+    _PORTAL_HOST_RE,
     NEWS_PACK_SEALED_NAME,
     NEWS_PACK_VIEW_NAME,
     NewsPackModelViewResult,
@@ -3016,7 +3017,10 @@ def _sanitize_comparison_file(name: str, raw: bytes) -> bytes | None:
             log.warning("Unsafe or unreadable JSON excluded from comparison file %s", name)
             return None
     folded = raw.lower()
-    return None if any(marker in folded for marker in _PRIVATE_COMPARISON_MARKERS) else raw
+    excluded = any(marker in folded for marker in _PRIVATE_COMPARISON_MARKERS) or (
+        _PORTAL_HOST_RE.search(raw.decode("utf-8", errors="replace")) is not None
+    )
+    return None if excluded else raw
 
 
 def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:

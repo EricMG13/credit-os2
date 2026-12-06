@@ -613,6 +613,21 @@ def test_preview_marks_attached_email_after_as_of(handler_svc: _Svc) -> None:
     assert "excluded_reason" not in eligible
 
 
+@pytest.mark.parametrize("date_header", [b"", b"Date: not-a-real-date\r\n"])
+def test_preview_marks_undated_email(handler_svc: _Svc, date_header: bytes) -> None:
+    sid = handler_svc.new()
+    base = f"/api/submissions/{sid}/news-pack"
+    _save_sel(handler_svc, sid)
+    eml = _eml().replace(b"Date: Tue, 01 Dec 2026 10:00:00 +0000\r\n", date_header)
+    status, raw = handler_svc.call("POST", f"{base}/run-local?name=undated.eml", eml)
+    assert status == 200, raw
+
+    status, raw = handler_svc.call("POST", f"{base}/preview", _query())
+    assert status == 200, raw
+    (attachment,) = json.loads(raw)["run_local_attachments"]
+    assert attachment["excluded_reason"] == "run_local_undated"
+
+
 def test_wire_contract_and_live_attachment_state(handler_svc: _Svc) -> None:
     svc = handler_svc
     ids, _ = _seed_two_stories(svc.root)

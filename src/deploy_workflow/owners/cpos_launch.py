@@ -2485,7 +2485,7 @@ def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     Output blocked message and STOP."), by the forecast's own rule. Live run 2026-11-16: CP-4
     concluded covenant headroom from a 10-K's summary in a run that declared no legal documents."""
     if task.module_id == "CP-NEWS":
-        return _cpnews_structure_issues(task, text)
+        return (*_cpnews_structure_issues(text), *_cpnews_citation_issues(task, text))
     if task.module_id != "CP-4" or _blocked_at_gate(text):
         return ()
     if no_legal_documents(load_context(task.sources[CONTEXT_SOURCE_ID])):
@@ -2496,7 +2496,7 @@ def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
 _CPNEWS_CITATION = re.compile(r"(?<![A-Za-z0-9_.:-])news_pack:[A-Za-z0-9._-]+")
 
 
-def _cpnews_structure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+def _cpnews_structure_issues(text: str) -> tuple[str, ...]:
     if _blocked_at_gate(text):
         return ()
     try:
@@ -2516,17 +2516,24 @@ def _cpnews_structure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     ]
     if headings.isdisjoint({"### Source coverage and gaps", "### Source coverage & gaps"}):
         issues.append("Include the required CP-NEWS heading `### Source coverage and gaps`.")
-    if (raw := task.sources.get(NEWS_PACK_VIEW_NAME)) is not None:
-        ids = {
+    return tuple(issues)
+
+
+def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    raw = task.sources.get(NEWS_PACK_VIEW_NAME)
+    ids = (
+        frozenset(
             "news_pack:" + item["id"].removeprefix("news_pack:")
             for item in json.loads(raw)["items"]
-        }
-        for citation in sorted(set(_CPNEWS_CITATION.findall(text))):
-            if citation not in ids and citation.rstrip(".") not in ids:
-                issues.append(
-                    f"Resolve `{citation.rstrip('.')}` against the admitted News Pack items."
-                )
-    return tuple(issues)
+        )
+        if raw is not None
+        else frozenset()
+    )
+    return tuple(
+        f"Resolve `{citation.rstrip('.')}` against the admitted News Pack items."
+        for citation in sorted(set(_CPNEWS_CITATION.findall(text)))
+        if citation not in ids and citation.rstrip(".") not in ids
+    )
 
 
 def checker(layout: MarkdownLayout) -> Check:

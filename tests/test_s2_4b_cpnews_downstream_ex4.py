@@ -181,7 +181,9 @@ def store_root(tmp_path: Path) -> Path:
 def _pack(root: Path, source: int, *, body: str = LENDER, as_of: date = AS_OF) -> Pack:
     preview = np.preview_news_pack(root, ENT, as_of)
     selected = next(item for item in preview.items if item.source_id == source)
-    email = _eml(fa=SENDER, subj=SUBJECT, body=body)
+    email = _eml(fa=SENDER, subj=SUBJECT, body=body).replace(
+        b"Tue, 01 Dec 2026", b"Mon, 30 Nov 2026"
+    )
     omit = [item.id for item in preview.items if item.id != selected.id]
     local = [np.parse_run_local_email(email, filename=PRIVATE_MAIL)]
     raw = np.build_sealed_news_pack(preview, deselected_item_ids=omit, run_local_attachments=local)

@@ -159,7 +159,9 @@ def _parse_utc(raw: object) -> datetime | None:
 
 def run_local_exclusion(date_utc: object, as_of: date) -> str | None:
     published = _parse_utc(date_utc)
-    return "run_local_after_as_of" if published is not None and published.date() > as_of else None
+    if published is None:
+        return "run_local_undated"
+    return "run_local_after_as_of" if published.date() > as_of else None
 
 
 def _seal_local_attachments(
@@ -418,9 +420,14 @@ def build_sealed_news_pack(
 ) -> bytes:
     """Serialize canonical sorted-key UTF-8 news_pack/1 JSON bytes."""
     desel = {str(x).strip() for x in deselected_item_ids if str(x).strip()}
-    desel.update(
-        it.id for it in preview.items if not it.ai_permitted and it.source_kind != "filing"
-    )
+    excluded_counts: dict[str, int] = {}
+    for item in preview.items:
+        if not item.ai_permitted and item.source_kind != "filing":
+            desel.add(item.id)
+            reason = (
+                "vendor_ai_disabled" if item.source_kind == "vendor_email" else "signal_ai_disabled"
+            )
+            excluded_counts[reason] = excluded_counts.get(reason, 0) + 1
     sel = sorted(
         (it for it in preview.items if it.id not in desel),
         key=lambda it: (_parse_utc(it.published_at) or datetime.min.replace(tzinfo=UTC), it.id),
@@ -436,6 +443,7 @@ def build_sealed_news_pack(
         {
             "as_of": preview.as_of.isoformat(),
             "deselected_item_ids": sorted(desel),
+            "excluded_counts": excluded_counts,
             "issuer_id": preview.issuer_id,
             "issuer_name": preview.issuer_name,
             **({"issuer_entity": asdict(preview.entity)} if preview.entity is not None else {}),
@@ -526,6 +534,12 @@ def load_sealed_news_pack(raw: bytes) -> dict[str, Any]:
         raise ValueError("Malformed sealed news pack JSON") from exc
     if not isinstance(obj, dict) or obj.get("schema") != NEWS_PACK_SCHEMA:
         raise ValueError("Unsupported or missing news_pack schema")
+    excluded_counts = obj.get("excluded_counts", {})
+    if not isinstance(excluded_counts, dict) or not all(
+        isinstance(reason, str) and type(count) is int and count >= 0
+        for reason, count in excluded_counts.items()
+    ):
+        raise ValueError("excluded_counts must map strings to non-negative integers")
     _chk(obj, _TOP_K, (), ())
     if obj["lookback_preset"] not in LOOKBACK_PRESETS:
         raise ValueError("Invalid lookback_preset")
@@ -548,7 +562,12 @@ def load_sealed_news_pack(raw: bytes) -> dict[str, Any]:
         raise ValueError("Duplicate item id in sealed news pack")
     if (selected and sid is None) or ({x.strip() for x in des} & seen_ids):
         raise ValueError("Invalid signal_store_id or overlapping deselected_item_ids")
-    return {**obj, "selected_items": selected, "run_local_attachments": local_atts}
+    return {
+        **obj,
+        "excluded_counts": excluded_counts,
+        "selected_items": selected,
+        "run_local_attachments": local_atts,
+    }
 
 
 def _is_vendor(item: Mapping[str, Any]) -> bool:
@@ -677,7 +696,8 @@ def build_news_pack_model_view(
 ) -> NewsPackModelViewResult:
     """Build store-verified news_pack_view.json, AdmittedSignalSet, and protected prose."""
     sealed = load_sealed_news_pack(sealed_raw)
-    selected, sealed_sid, acc = sealed["selected_items"], sealed["signal_store_id"], _Acc()
+    selected, sealed_sid = sealed["selected_items"], sealed["signal_store_id"]
+    acc = _Acc(omitted=dict(sealed.get("excluded_counts", {})))
     if selected:
         src_ids = sorted({int(i["source_id"]) for i in selected})
         st_ids = sorted({int(i["story_id"]) for i in selected})

@@ -667,9 +667,16 @@ def test_dispatch_seeds_private_prose_for_sec_preflight(
     )
 
 
-@pytest.mark.parametrize("display_value", [None, PORTAL])
+@pytest.mark.parametrize(
+    ("metadata", "excluded"),
+    [
+        (b'{"outer": {"displayOnlyUrl": null, "ok": 1}}', False),
+        (json.dumps({"outer": {"displayOnlyUrl": PORTAL, "ok": 1}}).encode(), False),
+        (b"Article link: https://www.creditsights.com/articles/42?docid=42\n", True),
+    ],
+)
 def test_hash_listed_metadata_txt_is_sanitized_before_cp8_page_reads(
-    tmp_path: Path, display_value: str | None
+    tmp_path: Path, metadata: bytes, excluded: bool
 ) -> None:
     from deploy_workflow.handoff_delivery import with_receipt
     from deploy_workflow.model.handoff import ModuleTools
@@ -689,9 +696,7 @@ def test_hash_listed_metadata_txt_is_sanitized_before_cp8_page_reads(
     _make_bundle(prior_folder, prior, AdmittedSignalSet(), strip_sig=True)
     files = {path.name: path.read_bytes() for path in prior_folder.iterdir()}
     receipt = json.loads(files.pop("delivery.json"))
-    files["metadata.txt"] = json.dumps(
-        {"outer": {"displayOnlyUrl": display_value, "ok": 1}}
-    ).encode()
+    files["metadata.txt"] = metadata
     for name, raw in with_receipt(files, receipt).items():
         (prior_folder / name).write_bytes(raw)
     (tmp_path / "cp8.md").write_bytes(b"Compare.\n")
@@ -710,9 +715,15 @@ def test_hash_listed_metadata_txt_is_sanitized_before_cp8_page_reads(
 
     def execute(task: cpos.HandoffTask) -> bytes:
         tools = ModuleTools(task, tmp_path, lambda _t, _r: (), None)
-        page = tools.read_pages("prior/metadata.txt", 1, 1)
-        assert '"ok": 1' in page
-        assert "displayOnlyUrl" not in page and PORTAL not in page
+        source_id = "prior/metadata.txt"
+        if excluded:
+            assert source_id not in task.sources
+            with pytest.raises(KeyError, match=source_id):
+                tools.read_pages(source_id, 1, 1)
+        else:
+            page = tools.read_pages(source_id, 1, 1)
+            assert '"ok": 1' in page
+            assert "displayOnlyUrl" not in page and PORTAL not in page
         return cp8_answer(ALL_DIMENSIONS)
 
     cpos.run_comparison(manifest, tmp_path / "out", execute=execute, check=lambda _t, _r: ())

@@ -309,6 +309,10 @@ def test_symlinks_stories_tampering_url_scrub_and_null_cols(tmp_path: Path) -> N
         mut(lambda d: d["run_local_attachments"][0].__setitem__("filename", "../../etc/passwd")),
         mut(lambda d: d["run_local_attachments"][0].__setitem__("filename", "C:a.eml")),
         mut(lambda d: d.__setitem__("deselected_item_ids", [f" {bt['NBH cut'].id} "])),
+        mut(lambda d: d.__setitem__("excluded_counts", [])),
+        mut(lambda d: d.__setitem__("excluded_counts", {"vendor_ai_disabled": True})),
+        mut(lambda d: d.__setitem__("excluded_counts", {"vendor_ai_disabled": -1})),
+        mut(lambda d: d.__setitem__("excluded_counts", {"vendor_ai_disabled": 1.5})),
         mut(lambda d: d["selected_items"].append(dict(d["selected_items"][0]))),
         (b"[" * 2500) + (b"]" * 2500),
     ]
@@ -380,10 +384,20 @@ def _preview_without_vendor_ai(root: Path) -> tuple[int, np.NewsPackPreview]:
 
 
 def test_seal_excludes_vendor_previewed_without_ai_consent(tmp_path: Path) -> None:
-    _, preview = _preview_without_vendor_ai(tmp_path)
-    sealed = np.load_sealed_news_pack(np.build_sealed_news_pack(preview))
+    source_id, preview = _preview_without_vendor_ai(tmp_path)
+    raw = np.build_sealed_news_pack(preview)
+    sealed = np.load_sealed_news_pack(raw)
     assert sealed["selected_items"] == []
     assert sealed["deselected_item_ids"] == [preview.items[0].id]
+    before = np.build_news_pack_model_view(raw, signal_root=tmp_path)
+    with closing(sqlite3.connect(tmp_path / "signal" / "signal.db")) as db, db:
+        db.execute("UPDATE sources SET ai_permitted=1 WHERE id=?", (source_id,))
+        assert db.execute("SELECT ai_permitted FROM sources").fetchone() == (1,)
+    after = np.build_news_pack_model_view(raw, signal_root=tmp_path)
+    assert sealed["excluded_counts"] == {"vendor_ai_disabled": 1}
+    for result in (before, after):
+        assert result.view["items"] == []
+        assert result.omitted_counts == {"vendor_ai_disabled": 1}
 
 
 def test_legacy_disabled_vendor_stays_out_after_same_epoch_ai_enable(tmp_path: Path) -> None:
@@ -391,6 +405,7 @@ def test_legacy_disabled_vendor_stays_out_after_same_epoch_ai_enable(tmp_path: P
     item = preview.items[0]
     assert item.ai_epoch == 1
     legacy = json.loads(np.build_sealed_news_pack(preview))
+    legacy.pop("excluded_counts", None)
     legacy.update(
         selected_items=[asdict(item)],
         deselected_item_ids=[],
@@ -399,7 +414,9 @@ def test_legacy_disabled_vendor_stays_out_after_same_epoch_ai_enable(tmp_path: P
     with closing(sqlite3.connect(tmp_path / "signal" / "signal.db")) as db, db:
         db.execute("UPDATE sources SET ai_permitted=1 WHERE id=? AND ai_epoch=1", (source_id,))
         assert db.execute("SELECT ai_permitted, ai_epoch FROM sources").fetchone() == (1, 1)
-    result = np.build_news_pack_model_view(json.dumps(legacy).encode(), signal_root=tmp_path)
+    legacy_raw = json.dumps(legacy).encode()
+    assert np.load_sealed_news_pack(legacy_raw)["excluded_counts"] == {}
+    result = np.build_news_pack_model_view(legacy_raw, signal_root=tmp_path)
     assert result.view["items"] == []
     assert result.omitted_counts == {"vendor_ai_disabled": 1}
 
@@ -426,3 +443,20 @@ def test_run_local_email_respects_utc_as_of_and_keeps_leak_protection() -> None:
     }
     assert attachments[excluded.id]["excluded_reason"] == "run_local_after_as_of"
     assert "excluded_reason" not in attachments[included.id]
+
+
+@pytest.mark.parametrize("date_header", [b"", b"Date: not-a-real-date\r\n"])
+def test_undated_run_local_email_is_omitted_and_keeps_leak_protection(date_header: bytes) -> None:
+    raw = _eml(body="Private amendment discussion").replace(
+        b"Date: Tue, 01 Dec 2026 10:00:00 +0000\r\n", date_header
+    )
+    email = np.parse_run_local_email(raw, filename="undated.eml")
+    preview = np.preview_news_pack(None, ENT, AS_OF)
+    sealed = np.build_sealed_news_pack(preview, run_local_attachments=[email])
+    (attachment,) = np.load_sealed_news_pack(sealed)["run_local_attachments"]
+    result = np.build_news_pack_model_view(sealed, signal_root=None)
+    assert attachment["excluded_reason"] == "run_local_undated"
+    assert result.view["items"] == []
+    assert result.omitted_counts == {"run_local_undated": 1}
+    assert {email.subject, email.summary, email.protected_prose} <= set(result.protected_prose)
+    assert result.run_local_filenames == (email.filename,)
