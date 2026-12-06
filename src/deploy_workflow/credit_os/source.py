@@ -109,10 +109,12 @@ def equity_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
 # pulls in the engine's contracts and pydantic.
 TABLE_ROW = re.compile(r" {0,3}(\|.*?)\s*")
 SEPARATOR_ROW = re.compile(r"\|[\s:|\-]+\|")
-SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
+# Only equivalent to `\|[\s:|-]*-[\s:|-]*` under `fullmatch`; the lookahead keeps it linear.
+SEPARATOR_LIKE = re.compile(r"\|(?=[^-]*-)[\s:|-]*")
 SEPARATOR_CELL = re.compile(r":?-+:?")
 TABLE_ID_TAG = re.compile(r"^\s*<!--\s*table-id\s*:\s*([\w.:-]+?)\s*-->\s*$", re.IGNORECASE)
-_PIPE_ESCAPE = re.compile(r"(\\+)\||\|")
+# A match always ends on `|`; group 1 is the (possibly empty) backslash run before it.
+_PIPE_ESCAPE = re.compile(r"(?<!\\)(\\*)\|")
 _UNESCAPED_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|\Z")
 
 
@@ -133,7 +135,7 @@ def source_table_cells(value: str) -> list[str]:
     # the pinned Python (pyproject: >=3.13,<3.14); on 3.12 they would be immortal.
     for match in _PIPE_ESCAPE.finditer(inner):
         parts.append(inner[pos : match.start()])
-        slashes = len(match[1] or "")
+        slashes = len(match[1])
         parts.append("\\" * (slashes // 2))
         pos = match.end()
         if slashes % 2:
