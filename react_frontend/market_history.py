@@ -201,12 +201,28 @@ def _log_refusal(db: sqlite3.Connection, day: str, digest: str) -> None:
         )
 
 
+# A dated book may carry the next business day's date (a Friday read of a Monday banner, or a
+# holiday), so up to four calendar days past the read's UTC date is accepted. Later is a typo: it
+# would otherwise block every later snapshot through the "never backfilled" guard.
+_MAX_DATE_LEAD = timedelta(days=4)
+
+
 # Only a dated (point-in-time eligible) snapshot is history: an undated read, keyed by its UTC read
 # date, never blocks a correction and is never a reason to refuse an insert.
 def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     day = (book.workbook_as_of_date or book.read_at.astimezone(UTC).date()).isoformat()
     stated = book.date_source in (rv_book.DATE_SOURCE_HEADER, "workbook_cell")
     source = "workbook_cell" if book.workbook_as_of_date and stated else "read_time"
+    read_day = book.read_at.astimezone(UTC).date()
+    stated_day = book.workbook_as_of_date
+    if source == "workbook_cell" and stated_day and stated_day - read_day > _MAX_DATE_LEAD:
+        _LOGGER.warning(
+            "An RV book dated %s was not stored: it is more than %d days after the read date %s.",
+            day,
+            _MAX_DATE_LEAD.days,
+            read_day.isoformat(),
+        )
+        return False
     payload = (_instruments(book), _indices(book))
     # Hash the unresolved quote dates so the read date cannot alter the digest.
     digest = sha256(json.dumps((source, book.schema_version, payload)).encode()).hexdigest()

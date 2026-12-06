@@ -1432,10 +1432,12 @@ class Desk:
         self._check_marker: str | None = None  # the stamp this desk put in `state.check_started`
         self._check_thread: threading.Thread | None = None
 
-    def _connect(self) -> sqlite3.Connection:
+    def _connect(self, *, busy_wait: float = 5.0) -> sqlite3.Connection:
+        """Open the store and migrate it; `busy_wait` bounds SQLite's lock wait from the first
+        statement, so a caller with a deadline also bounds the migration."""
         _refuse_links(self._store)
         self._store.parent.mkdir(parents=True, exist_ok=True)
-        db = sqlite3.connect(self._store, isolation_level=None)
+        db = sqlite3.connect(self._store, isolation_level=None, timeout=busy_wait)
         try:
             db.row_factory = sqlite3.Row
             _migrate(db)
@@ -1646,9 +1648,7 @@ class Desk:
                 epoch = self._pin_epoch
             read_wait = left()
             stored = (
-                self.query_history(
-                    self._stored_pins, timeout=5.0 if read_wait is None else read_wait
-                )
+                self._compare_stored_pins(5.0 if read_wait is None else read_wait)
                 if exists
                 else None
             )
@@ -1661,6 +1661,21 @@ class Desk:
             self._write_pins(pins, generation, left)
         except _PinWriteTimeout as error:
             _LOGGER.warning("Pinned Signal identities were not updated: %s", error)
+
+    def _compare_stored_pins(self, wait: float) -> _StoredPins | None:
+        """The stored pins without the write lock. A store that another connection holds locked
+        past `wait` is a `_PinWriteTimeout`, as for the write (the caller logs one warning and
+        keeps its pins). A store not yet migrated (no `state` table) has nothing stored, so the
+        write path migrates it. Any other error is raised."""
+        try:
+            return self.query_history(self._stored_pins, timeout=wait)
+        except sqlite3.OperationalError as error:
+            text = str(error)
+            if "locked" in text or "busy" in text:
+                raise _PinWriteTimeout("the store is locked") from error
+            if text == "no such table: state":
+                return None
+            raise
 
     @staticmethod
     def _stored_pins(db: sqlite3.Connection) -> _StoredPins | None:
@@ -1710,11 +1725,11 @@ class Desk:
         timeout: float | None,
     ) -> tuple[MarketIssuer, ...]:
         try:
-            with closing(self._connect()) as db:
-                if timeout is not None:
-                    db.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
-                with _transaction(db, "BEGIN IMMEDIATE"):
-                    return self._replace_pins(db, pins, generation)
+            with (
+                closing(self._connect(busy_wait=5.0 if timeout is None else timeout)) as db,
+                _transaction(db, "BEGIN IMMEDIATE"),
+            ):
+                return self._replace_pins(db, pins, generation)
         except sqlite3.OperationalError as error:
             if timeout is not None and ("locked" in str(error) or "busy" in str(error)):
                 raise _PinWriteTimeout("the store is write-locked") from error
