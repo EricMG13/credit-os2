@@ -43,6 +43,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - PM fix code-review statements/query/history/B608: agent=mx-feature fix-rounds=0 gates-first-pass=n.
   - PM fix code-review watchlist admin flags: agent=mx-feature fix-rounds=0 gates-first-pass=y.
   - PM fix screens v2 evaluator skip: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - PM fix delta_period LTM/FY tie (final re-review M1): agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - **Not verified:**
   - The `confidence-review`, `rewrite-tournament`, `/sweep` and Impeccable skills are absent in the cloud.
   - Coverage engine HTTP is not wired (latent code), so there is no end-to-end HTTP or browser test of it.
