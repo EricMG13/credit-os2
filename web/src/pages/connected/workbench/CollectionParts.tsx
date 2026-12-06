@@ -3,8 +3,14 @@ import { Button } from "@/components/base/buttons/button";
 import { Badge } from "@/components/base/badges/badges";
 import { FOCUS } from "./ScreenerControls";
 const ACTION = `min-h-8 min-w-8 rounded-ds-xs px-2 text-small font-medium hover:bg-surface-subtle disabled:opacity-50 ${FOCUS}`;
+const SUBMIT = `min-h-8 min-w-8 rounded-ds-sm border border-border-control bg-surface-subtle px-3 text-small font-medium text-text-primary hover:bg-surface-selected disabled:opacity-50 ${FOCUS}`;
 export const action = (label: string, busy: boolean, onPress?: () => void) => (
-  <button className={ACTION} type={onPress ? "button" : "submit"} disabled={busy} onClick={onPress}>
+  <button
+    className={onPress ? ACTION : SUBMIT}
+    type={onPress ? "button" : "submit"}
+    disabled={busy}
+    onClick={onPress}
+  >
     {label}
   </button>
 );

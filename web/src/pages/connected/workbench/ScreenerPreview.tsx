@@ -227,12 +227,19 @@ export function ScreenerLens(
     const go: Tap = (e) => {
       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
     };
+    const rawTag = p.mode === "instruments" ? r.rv?.["Loan Type"] || r.rv?.Ranking || "" : "";
+    const trancheTag = rawTag ? serviceText(String(rawTag)) : "";
     return (
       <td key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
-          <button type="button" className={LNK} disabled={off} onClick={go}>
-            {text}
-          </button>
+          <span className="inline-flex flex-wrap items-baseline gap-1.5">
+            <button type="button" className={LNK} disabled={off} onClick={go}>
+              {text}
+            </button>
+            {trancheTag && (
+              <span className="text-caption text-text-small-strong">{trancheTag}</span>
+            )}
+          </span>
         ) : c.id === "rating.rank" ? (
           <span className="inline-flex flex-wrap items-baseline gap-2">
             <span className="font-medium">{text}</span>

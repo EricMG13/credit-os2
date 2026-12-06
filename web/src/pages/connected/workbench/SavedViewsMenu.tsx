@@ -20,7 +20,13 @@ import type { MetaPayload, SavedViewV2, SavedViewWritePayload, SortSpec } from "
 const POP =
   "right-0 z-40 w-96 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";
 const TARGET = `min-h-8 min-w-8 rounded-ds-xs px-2 text-small font-medium ${FOCUS}`;
-const NAME_INPUT = { name: "name", maxLength: 80, className: TARGET, required: true };
+const NAME_INPUT = {
+  name: "name",
+  maxLength: 80,
+  placeholder: "Saved view name",
+  className: `min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2.5 py-1.5 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`,
+  required: true,
+};
 type Snapshot = Omit<SavedViewWritePayload, "name" | "shared" | "deskDefault">;
 type MenuProps = { snapshot: Snapshot; onApplyView: (v: SavedViewV2) => void };
 function SavedViewsMenu(p: MenuProps) {

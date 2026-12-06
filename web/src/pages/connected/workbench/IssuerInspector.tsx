@@ -86,7 +86,7 @@ function Drawer(p: DP) {
       isKeyboardDismissDisabled={Boolean(overlay)}
       onOpenChange={close}
       dialogRef={dialog}
-      className="max-w-[520px] motion-reduce:animate-none"
+      className="max-w-[580px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
       dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums"
     >
