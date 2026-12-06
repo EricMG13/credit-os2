@@ -15,7 +15,7 @@ _VII = "src/deploy_vii/methods/"
 _SCORE = "docs/reuse/selected-methods/CANON_SHARED.md § CP_CONFIDENCE_SCORE.md"
 # Owner, 2026-11-13 (T4, ruling 2026-11-13-appendix-and-routing-scope.md) and 2026-11-28 (OD-01):
 # the registers a module no longer writes (or explicit zero-cut scope), one `## <module>` section
-# each, sent last in the module's method block for the fifteen scoped modules.
+# each, sent last in the module's method block for the sixteen scoped modules.
 REGISTER_SCOPE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
 REGISTER_SCOPE_MODULES = (
     *(

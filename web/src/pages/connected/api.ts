@@ -691,7 +691,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
     label: "Lite credit assessment",
     // Owner, 2026-11-25: every credit assessment runs all of layer 1 (CP-1, 1A, 1B, 1C, 1D), and
     // Lite runs CP-DR too, so CP-1C has its public peers.
-    modules: ["CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-1A",
+      "CP-1B",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-1C",
+      "CP-1D",
+      "CP-2",
+      "CP-2A",
+    ],
   },
   credit_snapshot: {
     label: "Full credit assessment",
@@ -747,7 +758,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
   earnings_update: {
     label: "Earnings Update",
     // Owner, 2026-11-16: CP-1A joins (docs/rulings/2026-11-16-earnings-update-cp1a.md).
-    modules: ["CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-1D", "CP-DR", "CP-NEWS", "CP-2E", "CP-5"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-MODEL",
+      "CP-1A",
+      "CP-1B",
+      "CP-1D",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-2E",
+      "CP-5",
+    ],
   },
   relative_value: {
     label: "Relative Value",
@@ -807,7 +829,18 @@ export const PATHWAYS: Readonly<Record<string, { label: string; modules: string[
   },
   portfolio_decision: {
     label: "Portfolio Decision",
-    modules: ["CP-0", "CP-1", "CP-MODEL", "CP-DR", "CP-NEWS", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"],
+    modules: [
+      "CP-0",
+      "CP-1",
+      "CP-MODEL",
+      "CP-DR",
+      "CP-NEWS",
+      "CP-2",
+      "CP-2E",
+      "CP-3",
+      "CP-5",
+      "CP-6",
+    ],
   },
   custom: {
     label: "Custom selection",

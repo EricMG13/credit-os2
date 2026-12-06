@@ -36,7 +36,7 @@ pytest_plugins = ["inbox_fixtures"]
 
 SOURCE_REASON = "Every run needs the source register and the financial base."
 CP8_REASON = "Compares this run with the earlier run named in this summary."
-PAGE_ONLY = {"CP-0", "CP-DR", "CP-2E", "CP-5"}
+PAGE_ONLY = {"CP-0", "CP-DR", "CP-NEWS", "CP-2E", "CP-5"}
 # Pinned on `main` (8dcb3c0b): folder_digest and bound for the preset inputs of `_pinned_inputs`.
 MAIN_PRESET_DIGEST = "f00b3c0aefe401c806fa101cdd41834c67528bcd7757eed473e9aadd74253cbf"
 MAIN_PRESET_BOUND = "c6373f7c63ea5025e070b50d533f23c9d45614e6a7e3df48c393ce6d5990fdce"

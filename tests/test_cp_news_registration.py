@@ -169,15 +169,9 @@ GOLDEN_CP_NEWS_HANDOFF = (
 )
 
 
-def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None:
+def test_golden_cp_news_handoff_passes_all_real_checkers() -> None:
     assert hashlib.sha256(NEWS_PACK_VIEW_BYTES).hexdigest() == NEWS_PACK_VIEW_SHA256
     assert hashlib.sha256(WEB_PAGE_BODY.encode("utf-8")).hexdigest() == WEB_PAGE_SHA256
-
-    run_dir = tmp_path / "run"
-    (run_dir / "web").mkdir(parents=True)
-    (run_dir / "web" / "search_counts.json").write_text(
-        json.dumps({"CP-NEWS": 1}), encoding="utf-8"
-    )
 
     run = Run(
         run_id="northbridge-2026-12-01-credit_snapshot",

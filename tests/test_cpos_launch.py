@@ -1982,7 +1982,7 @@ INSTRUCTION_BUDGET = {
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
     "lite_credit_assessment": 723_070,
-    "credit_snapshot": 1_673_903,
+    "credit_snapshot": 1_679_845,
     "covenant_refinancing": 1_172_813,
     "distressed_restructuring": 1_207_397,
     "earnings_update": 686_284,
@@ -2735,9 +2735,9 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
 # Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
-# R07 adds the covenant Coverage and basket rules
 # and shortens the shared transport wording before METHOD_MARK. S2.3a adds Issuer news
-# (CP-NEWS) to READER_METADATA_PIN before METHOD_MARK. The constant keeps its name.
+# (CP-NEWS) to the plain-name list in READER_METADATA_PIN before METHOD_MARK.
+# The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
     "31f0cd8398654b2319b4c2e9d05247df21c0df110cdcee0a3d1b83264b445671"
 )

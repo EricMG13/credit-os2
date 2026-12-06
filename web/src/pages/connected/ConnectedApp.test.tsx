@@ -137,7 +137,7 @@ describe("connected run start", () => {
         exact: true,
       }),
     ).toBeVisible();
-    expect(screen.getByText("20 base modules", { exact: true })).toBeVisible();
+    expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     chooseControl("Run form level", "advanced");
     advanceToContext();
     expect(screen.queryByRole("checkbox", { name: "Cash flow model" })).toBeNull();

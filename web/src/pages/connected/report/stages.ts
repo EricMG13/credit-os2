@@ -4,7 +4,7 @@ const STAGES = [
   { name: "Financials", modules: ["CP-1", "CP-1B", "CP-1C", "CP-1D", "CP-MODEL", "CP-L10"] },
   {
     name: "Credit",
-    modules: ["CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-2H"],
+    modules: ["CP-1A", "CP-DR", "CP-NEWS", "CP-2", "CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-2H"],
   },
   { name: "Structure and market", modules: ["CP-3", "CP-3C", "CP-3D", "CP-4", "CP-4C"] },
   { name: "Validation and decision", modules: ["CP-5", "CP-6", "CP-8"] },

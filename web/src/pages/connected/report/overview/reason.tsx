@@ -12,7 +12,7 @@ export const METHODOLOGY_CODES: ReadonlySet<string> = new Set([
   ...["CP-2C", "CP-2D", "CP-2E", "CP-2F", "CP-2G", "CP-2H", "CP-3", "CP-3A", "CP-3B", "CP-3C"],
   ...["CP-3D", "CP-4", "CP-4A", "CP-4B", "CP-4C", "CP-4D", "CP-5", "CP-5A", "CP-6", "CP-6A"],
   ...["CP-8", "CP-DR", "CP-L10", "CP-L20", "CP-L23", "CP-L30", "CP-L40", "CP-MEMO", "CP-MODEL"],
-  ...["CP-OS", "CP-PARSE"],
+  ...["CP-NEWS", "CP-OS", "CP-PARSE"],
 ]);
 
 /** A register table or row id: "T4.18", "T2DS.6", "TL3.2"; never a money amount ("T1.5 billion"). */

@@ -51,6 +51,7 @@ function service({
     "CP-MODEL",
     "CP-1A",
     "CP-DR",
+    "CP-NEWS",
     "CP-2",
     "CP-3",
     "CP-4",
