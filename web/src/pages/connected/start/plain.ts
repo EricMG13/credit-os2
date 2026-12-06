@@ -195,8 +195,7 @@ export function lookupSentence(line: string) {
     const reason = recorded
       ? "as recorded when this run folder was started"
       : "because it was set that way for this run";
-    const services = scope.replace(/(?<= )CP-DR(?= |$)/g, "External research");
-    return serviceText(`${ON_OFF(setting)}${services}, ${reason}.${rest}`);
+    return serviceText(`${ON_OFF(setting)}${scope}, ${reason}.${rest}`);
   }
   const allowed =
     /^on: (\S+(?: and \S+)*) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(

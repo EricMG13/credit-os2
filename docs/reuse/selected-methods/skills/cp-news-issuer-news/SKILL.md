@@ -11,7 +11,7 @@ Synthesises issuer credit news, credit event timeline, and forward catalysts ove
 
 1. Read `<run>/inputs/news_pack_view.json` first. Record its exact filename, `Approved News Pack` source type, date (`as_of`), and SHA-256 in `## Sources`, noting any `omitted_counts` or `redacted_excerpt_counts` in plain words.
 2. Then run bounded public web and SEC EDGAR search (`web_search`, `sec_company_search`, `sec_efts_search`, `sec_filing_list`, `sec_concept_facts`, `fetch_page`, `read_pages`, `search_source`) up to 12 searches, strictly respecting the `<= as_of` cutoff. `signal_search` and `write_research_plan` are not offered.
-3. **Never dump verbatim raw email bodies, raw email headers, `display_only_url`, or raw vendor portal URLs** into prose, tables, or `## Sources`. Synthesise derived analytical findings in reader voice and cite admitted News Pack items exclusively by opaque `news_pack:<id>` Basis citations (for example, `Basis: news_pack:np-001; news_pack:np-002.`) and `Source` cells (`news_pack:np-001`).
+3. **Never dump verbatim raw email bodies, raw email headers, display-only links, or raw vendor portal URLs** into prose, tables, or `## Sources`. Synthesise derived analytical findings in reader voice and cite admitted News Pack items exclusively by opaque `news_pack:<id>` Basis citations (for example, `Basis: news_pack:np-001; news_pack:np-002.`) and `Source` cells (`news_pack:np-001`).
 4. Cite each retained public web/SEC page by its `web-<12 hex>` ID in `## Sources` (with one closed-list `Source type`: `Issuer filing`, `Peer filing`, `Regulator or official`, `Rating agency`, `Industry body`, `Financial press`, or `Other`) and on `Basis:` lines / table `Source` cells, never inside narrative sentences.
 
 ## Required Handoff Structure

@@ -789,6 +789,22 @@ def test_registered_parallel_news_and_research_share_sec_pacing_and_retention(
     _assert_accepted(prepared)
 
 
+_DISPLAY_URL_FIELDS = ("display_only_url", "displayOnlyUrl")
+
+
+def _assert_no_display_url_fields(value: object) -> None:
+    if isinstance(value, dict):
+        for key, child in value.items():
+            _assert_no_display_url_fields(key)
+            _assert_no_display_url_fields(child)
+    elif isinstance(value, list):
+        for child in value:
+            _assert_no_display_url_fields(child)
+    elif isinstance(value, str):
+        for field in _DISPLAY_URL_FIELDS:
+            assert field not in value
+
+
 def test_registered_news_outbound_serialized_payload(tmp_path, monkeypatch):
     private_name = "Northbridge Private Watchlist"
     accounts = tmp_path / "accounts"
@@ -847,7 +863,13 @@ def test_registered_news_outbound_serialized_payload(tmp_path, monkeypatch):
     monkeypatch.setattr(adapter, "complete", capture)
     assert _execute(prepared, adapter, _runtime(FakeNet())).is_file()
     session = rig.session
-    sdk_payload = json.dumps([session.options["system_message"], session.sent, session.results])
+    tools = [
+        {"name": tool.name, "description": tool.description, "parameters": tool.parameters}
+        for tool in session.options["tools"]
+    ]
+    assert NEWS_READ.name in {tool["name"] for tool in tools}
+    sdk_data = [session.options["system_message"], session.sent, session.results, tools]
+    sdk_payload = json.dumps(sdk_data)
     wire = b"\n".join([*payloads, sdk_payload.encode()])
     result = session.results[NEWS_READ.call_id]
     items = json.loads(result[result.index("{") : result.rindex("}") + 1])["items"]
@@ -856,8 +878,8 @@ def test_registered_news_outbound_serialized_payload(tmp_path, monkeypatch):
     excerpt = by_title[VENDOR_HEADLINE]["summary"]
     assert len(LONG_SUMMARY) == 500 and 0 < len(excerpt) <= 300
     assert excerpt.startswith(VENDOR_SUMMARY)
-    assert r"\"display_only_url\"" not in sdk_payload
-    assert all("display_only_url" not in item for item in items)
+    _assert_no_display_url_fields(sdk_data)
+    _assert_no_display_url_fields(items)
     for admitted in (
         VENDOR_HEADLINE,
         VENDOR_SUMMARY,
@@ -866,6 +888,7 @@ def test_registered_news_outbound_serialized_payload(tmp_path, monkeypatch):
     ):
         assert admitted.encode() in wire
     for blocked in (
+        *_DISPLAY_URL_FIELDS,
         CREDITSIGHTS_URL,
         PORTAL,
         DENIED_VENDOR,

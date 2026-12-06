@@ -59,7 +59,11 @@ const LOOKUP_LINES: [string, string][] = [
   ],
   [
     "Lookup:   on for CP-DR and CP-NEWS (as recorded when this run folder was started)",
-    "On for External research and Issuer news, as recorded when this run folder was started.",
+    "On for Research questions and Issuer news, as recorded when this run folder was started.",
+  ],
+  [
+    "Lookup:   on for CP-DR and CP-NEWS (forced by --web-lookup on)",
+    "On for Research questions and Issuer news, because it was set that way for this run.",
   ],
   ["Lookup:   on (forced by --web-lookup on)", "On, because it was set that way for this run."],
   ["Lookup:   off (forced by --web-lookup off)", "Off, because it was set that way for this run."],

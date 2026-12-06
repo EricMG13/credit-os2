@@ -1191,7 +1191,7 @@
       "consumed_path": "skills/cp-news-issuer-news/SKILL.md",
       "archive_path": "docs/reuse/selected-methods/skills/cp-news-issuer-news/SKILL.md",
       "exact_copy_found_at": null,
-      "sha256": "1404b966de0e1611e594a6e91787d9cab3f614d9ad282f70bcd1e0d15f7f7423",
+      "sha256": "4602c55acaf35b842be87c2f7fe8d3384ba7f2e25d52976cf62d9d20148bd381",
       "source": "this repository",
       "source_revision": "this repository",
       "use": "project-written CP-NEWS Issuer news skill, sent to CP-NEWS"
