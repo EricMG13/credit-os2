@@ -1089,9 +1089,12 @@ def _signed_in(account: account_store.Account | None) -> account_store.Account:
     return account
 
 
-def _guard(call: Callable[[], Any]) -> Any:
+def _guard(call: Callable[[], Any], context: str) -> Any:
     try:
         return call()
+    except store_mod.AccessUnavailable:
+        _LOGGER.warning("screen access check unavailable: %s", context)
+        raise http_base.refuse(503, "Screen access could not be checked; try again.") from None
     except store_mod.ScreenError as error:
         raise http_base.refuse(400, str(error)) from None
     except store_mod.Forbidden as error:
@@ -1122,7 +1125,7 @@ def level_fields() -> frozenset[str]:
 
 def _check_levels(body: Any) -> None:
     """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
-    levels = _guard(lambda: store_mod.validate(body))["notify"]["levels"]
+    levels = _guard(lambda: store_mod.validate(body), "validate screen")["notify"]["levels"]
     allowed = level_fields()
     for level in levels:
         if level["field"] not in allowed:
@@ -1143,7 +1146,10 @@ def _screens_reply(
         if handler.command == "POST":
             body = handler.json_body(_MAX_BODY)
             _check_levels(body)
-            made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
+            made = _guard(
+                lambda: store.create(account.id, admin=admin, record=body, now=_now()),
+                "POST screens",
+            )
             return http_base.Reply(200, made)
         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
     screen_id = path[len(PREFIX) + 1 :]
@@ -1155,11 +1161,12 @@ def _screens_reply(
         done = _guard(
             lambda: store.update(
                 account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
-            )
+            ),
+            f"PUT screens/{screen_id}",
         )
         return http_base.Reply(200, done)
     if handler.command == "DELETE":
-        _guard(lambda: store.delete(account.id, screen_id))
+        _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
         return http_base.Reply(200, {"deleted": screen_id})
     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
 

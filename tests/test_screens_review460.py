@@ -184,13 +184,15 @@ class _Probe:
     def view_state(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> screens.ViewState:
-        return "shareable" if self.may_share(owner, scope, reference) else "denied"
+        return "shareable" if self.may_share(owner, scope, reference) == "shareable" else "denied"
 
-    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+    def may_share(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> screens.ShareVerdict:
         self.locked.append(self._held())
         if self.during is not None:
             self.during()
-        return True
+        return "shareable"
 
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
@@ -249,9 +251,9 @@ def test_a_disabled_or_invalid_account_cannot_mark_a_screen_shared(
     store = screens.Store(tmp_path, _policy(lists, accounts))
     private = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
     accounts[1] = dataclasses.replace(OWNER, **bad)
-    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
+    with pytest.raises(screens.Forbidden):
         store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
-    with pytest.raises(screens.ScreenError, match=screens.SHARE_POLICY_MESSAGE):
+    with pytest.raises(screens.Forbidden):
         store.update(
             1, admin=False, screen_id=private["id"], record=private | {"shared": True},
             now=NOW, schema=2, expected_revision=1,

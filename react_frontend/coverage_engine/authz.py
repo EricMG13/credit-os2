@@ -8,9 +8,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ViewState
+from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ShareVerdict, ViewState
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
-from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+from deploy_workflow.accounts.watchlists import Forbidden, Missing, WatchlistStore
 
 _LOG = logging.getLogger(__name__)
 # What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
@@ -54,6 +54,14 @@ def _check_principal(principal: Principal) -> None:
         raise AuthzDenied(403, "Account required.")
     if account.profile_type not in PROFILE_TYPES:
         raise AuthzDenied(403, "Invalid account role.")
+
+
+def _principal_refused(principal: Principal) -> bool:
+    try:
+        _check_principal(principal)
+    except AuthzDenied:
+        return True
+    return False
 
 
 def _require_portfolio_key(key: object, message: str) -> None:
@@ -203,11 +211,12 @@ def non_private_selectors(scope: Mapping[str, Any], reference: Mapping[str, Any]
 
 class ScreenAccessPolicy:
     """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
-    principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
-    background alert runs only while `authorize_background_alert` does. An owner that cannot be
-    found is neither. A view whose selectors are non-private stays shareable while its owner's
-    account exists, whatever its state (disabled, say; owner ruling, 2026-12-06); its background
-    alert still pauses."""
+    principal (spec 4.2): a screen may be marked shared only when the owner's account is sound
+    and `authorize_share_view` passes ("account" and "policy" refusals, "unknown" for a failed
+    lookup), and a background alert runs only while `authorize_background_alert` does. An owner
+    that cannot be found is neither. A view whose selectors are non-private stays shareable
+    while its owner's account exists, whatever its state (disabled, say; owner ruling,
+    2026-12-06); its background alert still pauses."""
 
     def __init__(
         self,
@@ -227,27 +236,35 @@ class ScreenAccessPolicy:
     ) -> ViewState:
         """May another account still see the screen? Non-private selectors skip the owner's
         account-state check, not the owner's existence. "unknown" is a failed lookup."""
-        return self._judge(owner, scope, reference, viewing=True)
+        verdict = self._verdict(owner, scope, reference, viewing=True)
+        if verdict == "shareable" or verdict == "unknown":
+            return verdict
+        return "denied"
 
-    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
-        """May the owner mark the screen shared? The full check: a disabled account, or one with
-        an invalid role, cannot share, whatever the selectors. A failed lookup refuses."""
-        return self._judge(owner, scope, reference, viewing=False) == "shareable"
+    def may_share(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> ShareVerdict:
+        """May the owner mark the screen shared? The full check: "account" when the owner is
+        missing, disabled or has an invalid role, whatever the selectors; "policy" when a selector
+        is private or the flag is not the owner's to set; "unknown" when a lookup failed."""
+        return self._verdict(owner, scope, reference, viewing=False)
 
-    def _judge(
+    def _verdict(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
-    ) -> ViewState:
+    ) -> ShareVerdict:
         try:
             account = self._lookup(owner)
             if account is None:
-                return "denied"
+                return "account"
             if viewing and non_private_selectors(scope, reference):
                 return "shareable"
-            self._authorizer.authorize_share_view(
-                Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
-            )
-        except (AuthzDenied, SharePolicyError):
-            return "denied"
+            principal = Principal(account, self._mode(owner))
+            if not viewing and _principal_refused(principal):
+                return "account"
+            self._authorizer.authorize_share_view(principal, scope=scope, rec_ref=reference)
+        except (Forbidden, AuthzDenied, SharePolicyError) as error:
+            # The owner's account refused (watchlists.Forbidden) is a verdict, not a fault.
+            return "account" if isinstance(error, Forbidden) else "policy"
         except _LOOKUP_ERRORS as error:
             _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
             return "unknown"
@@ -260,13 +277,21 @@ class ScreenAccessPolicy:
 
     def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
         """`alert_allowed` for one evaluator pass: each owner's account is read once, however
-        many screens the owner has. A failing lookup pauses the alert."""
+        many screens the owner has. A failing owner lookup pauses every alert of that owner for
+        the pass, logged once; a failing watchlist or run read pauses only its own screen."""
         accounts: dict[int, Account | None] = {}
+        failed: set[int] = set()
 
         def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+            if owner in failed:
+                return False
             try:
                 if owner not in accounts:
-                    accounts[owner] = self._lookup(owner)
+                    try:
+                        accounts[owner] = self._lookup(owner)
+                    except _LOOKUP_ERRORS:
+                        failed.add(owner)
+                        raise
                 account = accounts[owner]
                 if account is None:
                     return False
