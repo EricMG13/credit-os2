@@ -508,8 +508,8 @@ def from_v1(field: str, *, column: bool = False) -> str:
 def to_v1(field: str, *, column: bool = False) -> str:
     """The exact inverse of `from_v1`.
 
-    A `legacy:` id is returned as written, unchecked: this module is standard library only and
-    cannot raise `ScreenError`, so the caller (`screens_v2._legacy_field`) keeps its text check.
+    A `legacy:` id is returned as written, unchecked: a caller that must refuse bad text
+    validates it itself (as `screens_v2._legacy_field` does).
     """
     if field.startswith(LEGACY):
         return field.removeprefix(LEGACY)

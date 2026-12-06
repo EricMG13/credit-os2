@@ -7,15 +7,17 @@ that makes live rows carry a value flips its own `gated:Tn` entries here.
 
 from __future__ import annotations
 
-import inspect
 import re
 from collections.abc import Mapping
+from datetime import date
 
 import pytest
 
+from deploy_vii.inputs import portfolio_export as workbook
 from deploy_workflow import coverage_vocabulary as cv
 from deploy_workflow import cp2_scorecard, rv_book
 from deploy_workflow.accounts import screens_v2
+from deploy_workflow.accounts.screens import ScreenError
 from deploy_workflow.coverage_vocabulary import (
     FieldSpec,
     UnknownField,
@@ -441,12 +443,12 @@ def test_bench_unit_is_its_measures_unit(measure: str) -> None:
 
 
 def test_date_kinds_equal_rv_book_dates() -> None:
-    source = inspect.getsource(rv_book)
-    found = re.search(r"if name in (\{[^}]*\}):", source)
-    assert found is not None
-    dates = {_rv_key(h) for h in eval(found.group(1))}
-    assert {s.row_keys[0] for s in fields() if s.row_path == "rv" and s.kind == "date"} == dates
-    assert {"Maturity", "Next Call Date", "quoteDate"} == dates
+    cell = workbook.Cell("2024-01-31")
+    read = {h for h in rv_book._ROW_COLUMNS if isinstance(rv_book._value(h, cell).value, date)}
+    assert {_rv_key(h) for h in read} == {
+        s.row_keys[0] for s in fields() if s.row_path == "rv" and s.kind == "date"
+    }
+    assert read == {"Maturity", "Next Call Date", "Quote Date"}
 
 
 def test_index_build_leaks_no_loop_variables() -> None:
@@ -476,9 +478,14 @@ def test_to_v1_leaves_text_validation_to_the_caller() -> None:
     # screens_v2._legacy_field refuses an empty or over-long legacy id; this module is
     # standard-library only and cannot raise ScreenError, so the caller keeps that check.
     assert to_v1("legacy:") == ""
-    with pytest.raises(Exception, match="printable"):
+    with pytest.raises(ScreenError, match="printable"):
         screens_v2._legacy_field("legacy:")
 
 
-def test_docstring_names_the_retired_row_fallback() -> None:
-    assert "retired" in (cv.row_record.__doc__ or "")
+def test_unregistered_field_is_refused_not_read_from_the_row() -> None:
+    with pytest.raises(UnknownField):
+        resolve("rating.not_a_field")
+
+
+def test_computed_field_is_not_read_from_a_row_group() -> None:
+    assert row_record({"bench": {"oas": 3}}, resolve("bench.oas"), None) is None
