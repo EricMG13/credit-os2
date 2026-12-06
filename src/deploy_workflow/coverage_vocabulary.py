@@ -217,8 +217,8 @@ def _build() -> tuple[FieldSpec, ...]:
         ("l1", ("l1",), "sectorL1"),
         ("l2", ("l2",), "sectorL2"),
         ("l3", ("l3",), None),
-        ("subGroup", ("subGroup", "sub_group"), None),
-        ("deskGroup", ("deskGroup", "desk_group"), None),
+        ("subGroup", ("sub_group", "subGroup"), None),
+        ("deskGroup", ("desk_group", "deskGroup"), None),
     ):
         add(
             _spec(
@@ -282,17 +282,25 @@ def _build() -> tuple[FieldSpec, ...]:
     )
     add(_spec("portfolio.weight", NUMBER, "%", source="portfolio", supply="gated:T7"))
     add(
-        _spec("rv.bid_ask", NUMBER, "pts", source="computed", tranche_bound=True, supply="gated:T9")
+        _spec(
+            "rv.bid_ask",
+            NUMBER,
+            "pts",
+            display_places=2,
+            source="computed",
+            tranche_bound=True,
+            supply="gated:T9",
+        )
     )
     for measure in _BENCH_MEASURES:
-        unit = "%" if measure in ("mid_ytm", "ytw") else "bps"
         add(
             _spec(
                 f"bench.{measure}",
                 NUMBER,
-                unit,
+                "bps",
                 display_places=1,
                 source="computed",
+                tranche_bound=True,
                 supply="gated:T9",
             )
         )
@@ -302,6 +310,7 @@ def _build() -> tuple[FieldSpec, ...]:
                 f"hist.as_of_{measure}",
                 NUMBER,
                 _RV_UNITS[measure],
+                display_places=1 if _RV_UNITS[measure] == "bps" else 2,
                 source="computed",
                 tranche_bound=True,
                 supply="gated:T10",
@@ -312,6 +321,7 @@ def _build() -> tuple[FieldSpec, ...]:
             f"{LEGACY}spread",
             STRING,
             source="v1",
+            aliases=(f"{LEGACY}mkt:spread",),
             supply=(
                 "not_supplied:the RV book states OAS and Z-Spread separately and v1 spread "
                 "never carried a value"
@@ -455,7 +465,10 @@ def _indexes(
             index[name] = spec
         # v1 field ids and the older chart ids that carry the same measure: many-to-one.
         column = spec.v1_column.partition(":")[2] if spec.v1_column else None
-        for old in (column, spec.v1_same_measure):
+        same = spec.v1_same_measure
+        # The column form of an older chart id is `fact:<id>`; a codec id's column form is the
+        # codec's, so only the same-measure ids gain one here.
+        for old in (column, same, f"fact:{same}" if same else None):
             if old is None:
                 continue
             if old in legacy:
@@ -480,6 +493,8 @@ def fields() -> tuple[FieldSpec, ...]:
 
 def resolve(field: str) -> FieldSpec:
     """The spec for a canonical id, an alias or `legacy:<registered v1 id>`."""
+    if not isinstance(field, str):
+        raise UnknownField(str(field))
     spec = _INDEX.get(field)
     if spec is None and field.startswith(LEGACY):
         spec = _LEGACY_INDEX.get(field.removeprefix(LEGACY))
@@ -490,6 +505,8 @@ def resolve(field: str) -> FieldSpec:
 
 def resolve_metric(name: str) -> FieldSpec:
     """As `resolve`, with a bare name read as `cp1.ratio.<name>`; only a CP-1 ratio is accepted."""
+    if not isinstance(name, str):
+        raise UnknownField(str(name))
     spec: FieldSpec | None
     try:
         spec = resolve(name)

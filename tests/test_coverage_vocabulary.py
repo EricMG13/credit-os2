@@ -7,6 +7,7 @@ that makes live rows carry a value flips its own `gated:Tn` entries here.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Mapping
 from datetime import date
@@ -31,6 +32,7 @@ from deploy_workflow.coverage_vocabulary import (
     row_record,
     to_v1,
 )
+from deploy_workflow.sector_taxonomy import TaxonomyClassification
 from react_frontend import screens as v1_screens
 from react_frontend.coverage_engine import query_engine, statements
 from react_frontend.coverage_typed import OLDER_CHART_TO_TYPED
@@ -438,8 +440,54 @@ def test_resolve_metric_still_refuses_non_ratios(name: str) -> None:
 
 
 @pytest.mark.parametrize("measure", ["mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw"])
-def test_bench_unit_is_its_measures_unit(measure: str) -> None:
-    assert resolve(f"bench.{measure}").unit == resolve(f"rv.{measure}").unit
+def test_bench_is_bps_one_place_and_tranche_bound(measure: str) -> None:
+    spec = resolve(f"bench.{measure}")
+    assert (spec.unit, spec.display_places, spec.tranche_bound) == ("bps", 1, True)
+
+
+def test_computed_places_follow_ruling_1_7() -> None:
+    assert resolve("rv.bid_ask").display_places == 2
+    places = {
+        "mid_3y_dm": 1,
+        "oas": 1,
+        "z_spread": 1,
+        "mid_ytm": 2,
+        "bid": 2,
+    }
+    for measure, expected in places.items():
+        assert resolve(f"hist.as_of_{measure}").display_places == expected, measure
+
+
+def test_legacy_column_forms_are_registered_not_cross_family() -> None:
+    assert resolve("legacy:fact:cp-1/leverage/net-debt-ebitda").id == "cp1.ratio.net_lev"
+    assert resolve("legacy:mkt:spread").id == "legacy:spread"
+    for bad in ("legacy:fact:dm", "legacy:mkt:cp-1/leverage/net-debt-ebitda", "legacy:fact:spread"):
+        with pytest.raises(UnknownField):
+            resolve(bad)
+
+
+def test_codec_tables_are_still_the_five_ids() -> None:
+    assert from_v1("fact:cp-1/leverage/net-debt-ebitda", column=True) == (
+        "legacy:fact:cp-1/leverage/net-debt-ebitda"
+    )
+    assert from_v1("mkt:spread", column=True) == "legacy:mkt:spread"
+
+
+@pytest.mark.parametrize("bad", [None, 7, ("a",)])
+def test_resolve_refuses_non_text(bad: object) -> None:
+    for fn in (resolve, resolve_metric):
+        with pytest.raises(UnknownField) as caught:
+            fn(bad)  # type: ignore[arg-type]
+        assert str(caught.value) == str(bad)
+
+
+def test_taxonomy_first_row_keys_are_classification_fields() -> None:
+    names = {f.name for f in dataclasses.fields(TaxonomyClassification)}
+    for spec in fields():
+        if spec.row_path == "taxonomy":
+            assert spec.row_keys[0] in names, spec.id
+    assert resolve("taxonomy.subGroup").row_keys == ("sub_group", "subGroup")
+    assert resolve("taxonomy.deskGroup").row_keys == ("desk_group", "deskGroup")
 
 
 def test_date_kinds_equal_rv_book_dates() -> None:
