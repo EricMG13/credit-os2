@@ -196,6 +196,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP2_PROSE_SCOPE_BLOCK,
     CP2A_DESIGNATION_CONTRACT,
     CP2A_SCENARIOS_PIN,
+    CP2G_DOWNSIDE_COPY_CONTRACT,
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
     CP3_MODE_LABELS,
@@ -2691,11 +2692,11 @@ def _written_shocks(text: str, *, skip_gaps: bool = False) -> list[dict[str, str
     if isinstance(table, str):
         return table
     header, rows = table
-    if skip_gaps:
-        rows = [row for row in rows if not _gap_row(row)]
-    columns = _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
+    columns = _shock_columns(header)
     if columns is None:
         return "the header lacks exactly one EBITDA decline and one interest increase column"
+    if skip_gaps:
+        rows = [row for row in table[1] if not _gap_row(row, columns)]
     keys = ("ebitda_decline", "interest_increase")
     return [
         {k: _share(row[at]) or row[at] for k, at in zip(keys, columns, strict=True)} for row in rows
@@ -2749,10 +2750,20 @@ def _gap_cell(cell: str) -> bool:
     return not text or text.startswith(method_scripts.GAP_WORDS)
 
 
-def _gap_row(row: list[str]) -> bool:
-    """A data row that states a gap: its first filled cell opens with a gap word."""
+def _shock_columns(header: list[str]) -> tuple[int, int] | None:
+    """The EBITDA decline and interest increase columns of a T2DS.1 header, as `pins` finds them
+    (`interest rate increase` also reads)."""
+    return _t2ds_columns([c.lower().replace("interest rate", "interest") for c in header])
+
+
+def _gap_row(row: list[str], columns: tuple[int, int] | None = None) -> bool:
+    """A data row that states a gap: its first filled cell opens with a gap word and, where the
+    header's shock `columns` are known, its shock cells are gap wording or blank, so a row that
+    states a shock is never a gap."""
     filled = [c for c in row if c.strip(" *_`")]
-    return not filled or _gap_cell(filled[0])
+    if filled and not _gap_cell(filled[0]):
+        return False
+    return columns is None or all(_gap_cell(row[at]) for at in columns if at < len(row))
 
 
 def _not_supplied(text: str) -> bool:
@@ -2761,10 +2772,15 @@ def _not_supplied(text: str) -> bool:
     lines, header and separator apart, is gap wording. Nothing outside the table is read."""
     table = method_scripts.register_table(text, "T2DS.1")
     if not isinstance(table, str):
-        return all(_gap_row(row) for row in table[1])
+        columns = _shock_columns(table[0])
+        return all(_gap_row(row, columns) for row in table[1])
+    lines = method_scripts.register_table_lines(text, "T2DS.1")
+    divided = len(lines) > 1 and all(
+        re.fullmatch(r"[-: ]*", c.strip()) for c in lines[1].strip().strip("|").split("|")
+    )
     cells = [
         c
-        for line in method_scripts.register_table_lines(text, "T2DS.1")[2:]
+        for line in (lines[2:] if divided else lines)
         for c in line.strip().strip("|").split("|")
         if c.strip()
     ]
@@ -2819,7 +2835,8 @@ def _designation_problem(text: str, pinned: bool) -> str:
         why = shocks if isinstance(shocks, str) else table
         return "" if pinned else f"the table cannot be read ({why}). Write it as the method says."
     header = table[0]
-    rows = [row for row in table[1] if not _gap_row(row)]  # a gap row is no scenario
+    columns = _shock_columns(header)
+    rows = [row for row in table[1] if not _gap_row(row, columns)]  # a gap row is no scenario
     names = [cell.strip().casefold() for cell in header]
     if all(_is_control(row) for row in shocks):
         return ""  # no stressed row: the reader reports the gap
@@ -2836,19 +2853,62 @@ def _designation_problem(text: str, pinned: bool) -> str:
     return f"{'; '.join(broken)}. Use `Control`, `Downside` or `Sensitivity`."
 
 
+def _designated_downside(cp2a: str) -> tuple[str, str] | None:
+    """The (EBITDA decline, cash-interest increase) Shares, as written, of the one T2DS.1 row
+    whose `Designation` is `Downside`, read with `_written_shocks`; None unless the table has a
+    `Designation` column, exactly one such row, and both its shocks read as Shares."""
+    table = method_scripts.register_table(cp2a, "T2DS.1")
+    shocks = _written_shocks(cp2a, skip_gaps=True)
+    if isinstance(table, str) or isinstance(shocks, str):
+        return None
+    names = [cell.strip().casefold() for cell in table[0]]
+    if "designation" not in names:
+        return None
+    at = names.index("designation")
+    columns = _shock_columns(table[0])
+    rows = [row for row in table[1] if not _gap_row(row, columns)]
+    flagged = [row[at].strip().casefold() == "downside" if at < len(row) else False for row in rows]
+    if len(rows) != len(shocks) or flagged.count(True) != 1:
+        return None
+    row = shocks[flagged.index(True)]
+    if _share(row["ebitda_decline"]) != row["ebitda_decline"] or (
+        _share(row["interest_increase"]) != row["interest_increase"]
+    ):
+        return None
+    return row["ebitda_decline"], row["interest_increase"]
+
+
 def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
     """The block's `downside_shock` must be one of CP-2A's stated scenarios (owner ruling
-    2026-11-13). Documented fail-open, logged at WARNING with its reason (`_cp2a_scenarios`): when
-    CP-2A is not sent, or Python did not read the whole of its T2DS.1 table, nothing is checked
-    and the block is not sent back."""
+    2026-11-13), and the Downside row where the instructions carry `CP2G_DOWNSIDE_COPY_CONTRACT`
+    and T2DS.1 designates exactly one (owner, 2026-12-06). Documented fail-open, logged at WARNING
+    with its reason (`_cp2a_scenarios`): when CP-2A is not sent, or Python did not read the whole
+    of its T2DS.1 table, nothing is checked and the block is not sent back."""
     stated = inputs.downside_shock
     if stated is None:
         return ()
     if "CP-2A" not in task.handoffs:
         log.warning("CP-2A scenarios not checked against downside_shock: CP-2A is not sent")
         return ()
-    scenarios = _cp2a_scenarios(task.handoffs["CP-2A"].decode("utf-8"))
+    cp2a = task.handoffs["CP-2A"].decode("utf-8")
+    scenarios = _cp2a_scenarios(cp2a)
     pair = (Decimal(stated.ebitda_decline), Decimal(stated.rate_increase))
+    downside = _designated_downside(cp2a)
+    if downside is not None:  # only now are the instructions asked for their marker
+        head = task.instructions.partition(METHOD_MARK.encode())[0]
+        if f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}.".encode() not in head:
+            downside = None
+    if downside is not None:
+        if pair == (Decimal(downside[0]), Decimal(downside[1])):
+            return ()
+        issue = (
+            f"Forecast inputs: `downside_shock` ({stated.ebitda_decline} / "
+            f"{stated.rate_increase}) is not CP-2A's Downside row. Copy the row of CP-2A's table "
+            f"T2DS.1 whose `Designation` is `Downside` unchanged (EBITDA decline / cash-interest "
+            f"increase: {downside[0]} / {downside[1]}), or set "
+            "`downside_shock` to null."
+        )
+        return (issue,)
     if not scenarios or pair in {(Decimal(s), Decimal(k)) for s, k in scenarios}:
         return ()
     shown = scenarios[:_MAX_LISTED_SCENARIOS]

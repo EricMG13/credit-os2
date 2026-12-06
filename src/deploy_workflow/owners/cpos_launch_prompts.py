@@ -444,6 +444,13 @@ ZERO_YEAR_RULE = (
     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
     "`limitation` says so; repeat no one-off payment."
 )
+CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
+DOWNSIDE_COPY_RULE = (
+    f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
+    "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Only when T2DS.1 has no "
+    "`Designation` column (an older handoff) copy one scenario row, as above. `downside_shock` "
+    "stays null when no shock was supplied or the row cannot be copied."
+)
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
     "This is a list with exactly one entry per fiscal year of each case used: `REFERENCE` "
@@ -579,7 +586,10 @@ FORECAST_BLOCK = (
     "`Analyst Interpretation`, anchored to a stated figure (the midpoint of a guidance range, "
     "CP-1's latest-year ratio carried forward, a scheduled maturity or a declared payment): name "
     "the anchor in `rationale` and what the judgment leaves out in `limitation`. A judgment is "
-    "an input to a mechanical forecast, not a finding. " + DRIVER_NULL_RULE + FORECAST_LINES_RULE
+    "an input to a mechanical forecast, not a finding. "
+    + DRIVER_NULL_RULE
+    + FORECAST_LINES_RULE
+    + DOWNSIDE_COPY_RULE
 )
 # Goes into CP-1's instructions whenever a forecast is wanted, with or without CP-2G: the period
 # table lets Python date-check the last twelve months. CP-1 states no new figure in it.

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from deploy_workflow import method_scripts
 from deploy_workflow.method_specs import METHOD_MARK
 from deploy_workflow.owners import cpos_launch_prompts as prompts
 from deploy_workflow.owners.cpos import HandoffTask
@@ -186,7 +187,7 @@ def test_a_later_gaps_bullet_does_not_silence_an_untagged_register(prepared: Pre
 def test_other_gap_words_in_the_register_are_left_to_the_reader(
     prepared: Prepared, gap: str
 ) -> None:
-    """(a) `GAP_WORDS` other than `Not supplied`, with and without the pins."""
+    """(a) `GAP_WORDS` other than `Not supplied`, in a table that reads."""
     assert _issues(prepared, _table(gap, header="Item")) == ()
 
 
@@ -204,10 +205,49 @@ def test_a_gap_row_under_the_shock_header_is_not_a_stressed_scenario(prepared: P
 
 
 def test_an_unreadable_table_holding_only_gap_wording_is_a_gap(prepared: Prepared) -> None:
+    """The third row has three cells under two columns, so `register_table` refuses the table
+    and the fallback reads its cells: all of them are gap wording."""
     text = _table(
-        "[Insufficient Information] | Not supplied: y", "Not supplied: no source", header="Item"
+        "Not supplied: no source | Not supplied: y",
+        "[Insufficient Information] | Not supplied: y | Not available",
+        header="Item | Note",
     )
+    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
     assert _issues(prepared, text) == ()
+
+
+def test_an_unreadable_table_with_a_filled_cell_is_not_a_gap(prepared: Prepared) -> None:
+    text = _table(
+        "Not supplied: no source | 0.20 | 0.05 | x",
+        header="Item | EBITDA decline s | Cash-interest increase k",
+    )
+    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
+    issues = _issues(prepared, text)
+    assert len(issues) == 1
+    assert "cannot be read" in issues[0]
+
+
+def test_an_unreadable_table_with_no_separator_keeps_its_first_line(prepared: Prepared) -> None:
+    """(L1) With no separator the second line is a data line, not a divider to skip."""
+    text = "## Findings\n\n<!-- table-id: T2DS.1 -->\n| Not supplied: a |\n| Not supplied: b |\n"
+    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
+    assert _issues(prepared, text) == ()
+    filled = text.replace("Not supplied: b", "s01 | 0.1 | 0")
+    assert len(_issues(prepared, filled)) == 1
+
+
+def test_a_row_with_shocks_is_not_a_gap_row_whatever_its_first_cell_says(
+    prepared: Prepared,
+) -> None:
+    """(L2) The row's first filled cell opens with a gap word but its shock cells hold shocks."""
+    header = "Scenario ID | EBITDA decline s | Cash-interest increase k"
+    control = "s00 | 0 | 0"
+    row = "Not supplied: label | 0.20 | 0.05"
+    issues = _issues(prepared, _table(control, row, header=header))
+    assert len(issues) == 1
+    assert "no `Designation` column" in issues[0]
+    blank = "Not supplied: label | | "
+    assert _issues(prepared, _table(control, blank, header=header)) == ()
 
 
 def test_no_t2ds_1_and_a_gate_block_without_one_ask_nothing(prepared: Prepared) -> None:
