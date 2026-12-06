@@ -237,6 +237,10 @@ _REGISTER_CODE_IN_TEXT = re.compile(
     r"\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\bcalculations? R\d+\b|\bscenario S\d{2}\b",
     re.ASCII,
 )
+_NEWS_PACK_ID = re.compile(r"(?<![A-Za-z0-9])news_pack:[^\s,;|)\]]+", re.IGNORECASE | re.ASCII)
+_WEB_SOURCE_ID = re.compile(
+    r"(?<![A-Za-z0-9])web-[0-9a-f]{6,}(?![A-Za-z0-9])", re.IGNORECASE | re.ASCII
+)
 _LETTER = r"[^\W\d_]"  # JavaScript's \p{L}
 _PAREN_GAP = re.compile(r"\(G\d+\)", _FLAGS)
 _NAMED_LABEL = re.compile(
@@ -298,6 +302,8 @@ def contains_reference(text: str) -> bool:
         or bool(_REGISTER_CODE_IN_TEXT.search(text))
         or _page_citation(text)
         or bool(_RUN_CODE.search(text))
+        or bool(_NEWS_PACK_ID.search(text))
+        or bool(_WEB_SOURCE_ID.search(text))
     )
 
 

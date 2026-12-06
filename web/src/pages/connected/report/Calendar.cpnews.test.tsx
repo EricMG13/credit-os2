@@ -37,9 +37,22 @@ function cpNewsEntry(
 it("containsReference catches news_pack:<id>, retained web IDs, and raw URLs", () => {
   expect(containsReference("See news_pack:np-002 for details.")).toBe(true);
   expect(containsReference("news_pack:np-001")).toBe(true);
+  expect(containsReference("ref_news_pack:np-002")).toBe(true);
+  expect(containsReference("news_pack:-")).toBe(true);
+  expect(containsReference("news_pack:..")).toBe(true);
   expect(containsReference("Corroborated by web-4b753bc16daf.")).toBe(true);
+  expect(containsReference("src_web-4b753bc16daf")).toBe(true);
+  expect(containsReference("web-4b753b")).toBe(true);
   expect(containsReference("https://www.creditsights.com/articles/42")).toBe(true);
   expect(containsReference("http://evil.example/x")).toBe(true);
+  expect(containsReference("See url_www.evil.example/x")).toBe(true);
+  expect(containsReference("app.creditsights.com/articles/42")).toBe(true);
+  expect(containsReference("javascript:alert(1)")).toBe(true);
+  expect(containsReference("vbscript:msgbox(1)")).toBe(true);
+  expect(containsReference("data:text/html,<script>alert(1)</script>")).toBe(true);
+  expect(containsReference("mailto:desk@creditsights.com")).toBe(true);
+  expect(containsReference("blob:https://www.creditsights.com/123")).toBe(true);
+  expect(containsReference("Chart data: debt maturities")).toBe(false);
   expect(containsReference("Web-based refinancing analysis remains valid.")).toBe(false);
 });
 
@@ -136,6 +149,66 @@ it("strips or masks raw news_pack:<id>, web-<hex>, and URLs from non-Evidence ca
         "Cost",
       ],
     },
+    {
+      line: 50,
+      cells: [
+        "2026-12-23",
+        "day",
+        "2026-11-26",
+        "Refinancing notice [news_pack:np-004]",
+        "Scheduled — Notice",
+        "news_pack:np-004",
+        "Wall",
+      ],
+    },
+    {
+      line: 51,
+      cells: [
+        "2026-12-24",
+        "day",
+        "2026-11-27",
+        "Extension vote (news_pack:np-005; web-4b753b)",
+        "Scheduled — Vote",
+        "news_pack:np-005",
+        "Wall",
+      ],
+    },
+    {
+      line: 52,
+      cells: [
+        "2026-12-26",
+        "day",
+        "2026-11-28",
+        "Portal notice (https://www.creditsights.com/a(1)/b)",
+        "Scheduled — javascript:alert(1)",
+        "app.creditsights.com/articles/42",
+        "Wall",
+      ],
+    },
+    {
+      line: 53,
+      cells: [
+        "2026-12-27",
+        "day",
+        "2026-11-29",
+        "Malicious link javascript:alert(1)",
+        "Scheduled — ref_news_pack:np-006",
+        "src_web-4b753bc16daf",
+        "Wall",
+      ],
+    },
+    {
+      line: 54,
+      cells: [
+        "2026-12-28",
+        "day",
+        "2026-11-30",
+        "Unbalanced note (unbalanced per news_pack:np-007",
+        "Scheduled — Note",
+        "news_pack:np-007",
+        "Wall",
+      ],
+    },
   ]);
 
   render(<Calendar calendar={buildCalendar([entry], "nb-run")} asOf="2026-12-01" />);
@@ -143,11 +216,36 @@ it("strips or masks raw news_pack:<id>, web-<hex>, and URLs from non-Evidence ca
   expect(table.getByRole("rowheader", { name: "TLB extension deadline" })).toBeInTheDocument();
   expect(table.getByRole("rowheader", { name: "CMA clearance" })).toBeInTheDocument();
   expect(table.getByRole("rowheader", { name: "Coupon reset notice" })).toBeInTheDocument();
-  expect(table.getByText("Scheduled — See Evidence")).toBeInTheDocument();
-  expect(document.body.textContent).not.toMatch(/news_pack:|web-4b753bc16daf|https?:\/\//i);
+  expect(table.getByRole("rowheader", { name: "Refinancing notice" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "Extension vote" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "Portal notice" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "Malicious link" })).toBeInTheDocument();
+  expect(table.getByRole("rowheader", { name: "See Evidence" })).toBeInTheDocument();
+  expect(table.getAllByText("Scheduled — See Evidence")).toHaveLength(3);
+  expect(document.body.textContent).not.toMatch(
+    /news_pack:|web-4b753b|https?:\/\/|javascript:|creditsights\.com|\[\s*\]|\(\s*;\s*\)|\/b\)/i,
+  );
 });
 
 it("enforces identifiesEachRow on CP-NEWS catalyst rows (refuses duplicate or non-positive row lines)", () => {
+  const nonPositiveLine = cpNewsEntry([
+    {
+      line: 0,
+      cells: [
+        "2026-12-18",
+        "day",
+        "2026-11-24",
+        "Zero-line catalyst",
+        "Scheduled — Deadline",
+        "news_pack:np-002",
+        "Wall",
+      ],
+    },
+  ]);
+  const nonPositiveCal = buildCalendar([nonPositiveLine], "nb-run");
+  expect(nonPositiveCal.rows).toEqual([]);
+  expect(nonPositiveCal.gaps[0]?.reason).toBe("The event table does not identify each event row.");
+
   const duplicateLines = cpNewsEntry([
     {
       line: 47,

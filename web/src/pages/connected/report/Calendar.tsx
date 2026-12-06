@@ -57,12 +57,30 @@ const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
 const UNREADABLE_REASON = "An event row could not be read.";
 const UNREADABLE_ROW = "This row could not be read";
 
-const EVENT_INLINE_CITATION =
-  /(?:news_pack:[A-Za-z0-9._-]+|web-[0-9a-f]{8,}|https?:\/\/[^\s)>\]]+)/i;
+const EVENT_INLINE_PORTAL_HOSTS =
+  "(?:creditsights|spglobal|moodys|fitchratings|fitchsolutions|levfininsights|bloomberg|rbccm|morganstanley|ubs|bnpparibas|marquee\\.gs)\\.com";
+const EVENT_INLINE_URI = String.raw`(?:https?:\/\/|www\.|(?:javascript|vbscript|mailto|blob):\s*|data:|(?:[a-z0-9-]+\.)*${EVENT_INLINE_PORTAL_HOSTS}\/)[^\s()>\]]*(?:\([^\s()]*\)[^\s()>\]]*)*`;
+const EVENT_INLINE_CITATION = new RegExp(
+  String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:[^\s,;|)\]]+|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
+  "i",
+);
 const EVENT_INLINE_REFERENCE = new RegExp(
-  String.raw`(?:\s+(?:per|from|in|see)\s+)?(?:\(\s*(?:(?:per|from|in|see)\s+)?${EVENT_INLINE_CITATION.source}\s*\)|${EVENT_INLINE_CITATION.source}|[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  String.raw`(?:\s+(?:per|from|in|see)\s+)?(?:${EVENT_INLINE_CITATION.source}|[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
   "gi",
 );
+
+function hasBalancedDelimiters(text: string) {
+  let parens = 0;
+  let brackets = 0;
+  for (const ch of text) {
+    if (ch === "(") parens += 1;
+    else if (ch === ")") parens -= 1;
+    else if (ch === "[") brackets += 1;
+    else if (ch === "]") brackets -= 1;
+    if (parens < 0 || brackets < 0) return false;
+  }
+  return parens === 0 && brackets === 0;
+}
 
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
 function eventDisplay(cells: string[]) {
@@ -85,10 +103,15 @@ function eventDisplay(cells: string[]) {
     if (index === 3) {
       const name = text
         .replace(EVENT_INLINE_REFERENCE, "")
-        .replace(/\(\s*\)/g, "")
+        .replace(
+          /\(\s*(?:(?:per|from|in|see)\b|[;,\s])*\)|\[\s*(?:(?:per|from|in|see)\b|[;,\s])*\]/gi,
+          "",
+        )
         .trim()
-        .replace(/[\s,;:(]+$/, "");
-      return name && !containsReference(name) ? readerText(name) : "See Evidence";
+        .replace(/[\s,;:([]+$/, "");
+      return name && hasBalancedDelimiters(name) && !containsReference(name)
+        ? readerText(name)
+        : "See Evidence";
     }
     return "See Evidence";
   });

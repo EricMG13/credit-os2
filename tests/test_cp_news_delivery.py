@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 
 from library_fixtures import make_run
 
+from deploy_workflow import credit_snapshot
 from deploy_workflow.credit_os import evidence, handoff_fields, source, store
 from tests.test_cp_news_registration import GOLDEN_CP_NEWS_HANDOFF
 
@@ -85,8 +87,6 @@ def _catalogue_row(run_dir: Path) -> dict:
     (delivery,) = (run_dir / "deliveries").iterdir()
     folder = f"runs/{run_dir.name}/deliveries/{delivery.name}"
     (report,) = delivery.glob("report.html")
-    import hashlib
-
     digest = hashlib.sha256(report.read_bytes()).hexdigest()
     return {
         "id": run_dir.name,
@@ -118,6 +118,8 @@ def test_workspace_store_resolves_news_pack_evidence_and_excludes_pack_files(
             "_news_pack.json",
             "news_pack_view.json",
             "news_pack_sealed.json",
+            "inputs/news_pack_sealed.json",
+            "submission/files/_news_pack.json",
         ),
     )
     inputs_dir = run_dir / "inputs"
@@ -293,6 +295,154 @@ def test_news_pack_evidence_fails_closed_on_symlinks_corrupt_and_oversize(tmp_pa
     issues_big: list[str] = []
     assert evidence.news_pack_evidence(run_big, issues_big) is None
     assert len(issues_big) == 1
+
+
+def test_news_pack_evidence_fails_closed_on_symlink_run_dir_dirfile_and_dangling(
+    tmp_path: Path,
+) -> None:
+    outside_run = tmp_path / "outside-run"
+    (outside_run / "inputs").mkdir(parents=True)
+    (outside_run / "inputs" / "news_pack_sealed.json").write_text(
+        json.dumps(_valid_sealed_pack()), encoding="utf-8"
+    )
+    sym_run = tmp_path / "runs" / "run-sym-root"
+    sym_run.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(outside_run, sym_run, target_is_directory=True)
+    issues_sym_root: list[str] = []
+    assert evidence.news_pack_evidence(sym_run, issues_sym_root) is None
+    assert len(issues_sym_root) == 1
+
+    # Directory or dangling symlink at news_pack_sealed.json
+    run_dirfile = tmp_path / "runs" / "run-dirfile"
+    (run_dirfile / "inputs" / "news_pack_sealed.json").mkdir(parents=True)
+    issues_dirfile: list[str] = []
+    assert evidence.news_pack_evidence(run_dirfile, issues_dirfile) is None
+    assert len(issues_dirfile) == 1
+
+    run_dangle = tmp_path / "runs" / "run-dangle"
+    (run_dangle / "inputs").mkdir(parents=True)
+    os.symlink(outside_run / "missing.json", run_dangle / "inputs" / "news_pack_sealed.json")
+    issues_dangle: list[str] = []
+    assert evidence.news_pack_evidence(run_dangle, issues_dangle) is None
+    assert len(issues_dangle) == 1
+
+
+def test_news_pack_evidence_prevents_inputs_dir_toctou_swap(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "inputs").mkdir(parents=True)
+    (outside / "inputs" / "news_pack_sealed.json").write_text(
+        json.dumps(_valid_sealed_pack()), encoding="utf-8"
+    )
+    run_toctou = tmp_path / "runs" / "run-toctou"
+    (run_toctou / "inputs").mkdir(parents=True)
+
+    orig_leaves = evidence.leaves_run
+
+    def swap_inputs(folder: Path, rdir: Path) -> bool:
+        res = orig_leaves(folder, rdir)
+        if folder == run_toctou / "inputs" and not res:
+            folder.rmdir()
+            os.symlink(outside / "inputs", folder, target_is_directory=True)
+        return res
+
+    evidence.leaves_run = swap_inputs
+    try:
+        issues: list[str] = []
+        assert evidence.news_pack_evidence(run_toctou, issues) is None
+        assert len(issues) == 1
+    finally:
+        evidence.leaves_run = orig_leaves
+
+
+def test_news_pack_evidence_rejects_dup_json_keys_bad_ids_dups_and_deselected(
+    tmp_path: Path,
+) -> None:
+    # 1. Duplicate JSON keys
+    run_dup_json = tmp_path / "runs" / "run-dup-json"
+    (run_dup_json / "inputs").mkdir(parents=True)
+    dup_json = (
+        '{"schema":"evil/0","schema":"news_pack/1","window_label":"Trailing 1Y",'
+        '"selected_items":[{"id":"np-002","item_kind":"signal_vendor_email",'
+        '"source_kind":"vendor_email","display_only_url":"https://www.creditsights.com/a"}]}'
+    )
+    (run_dup_json / "inputs" / "news_pack_sealed.json").write_text(dup_json, encoding="utf-8")
+    issues_dup_json: list[str] = []
+    assert evidence.news_pack_evidence(run_dup_json, issues_dup_json) is None
+    assert len(issues_dup_json) == 1
+
+    # 2. Bad item IDs
+    for idx, bad_id in enumerate(
+        (
+            "NEWS_PACK:np-upper",
+            "../../etc/passwd",
+            "np-ctrl\n\x00",
+            "np-space https://evil.example",
+            "-",
+            "..",
+            " np-002 ",
+            "np..bad",
+        )
+    ):
+        run_bad = tmp_path / "runs" / f"run-bad-id-{idx}"
+        (run_bad / "inputs").mkdir(parents=True)
+        pack = _valid_sealed_pack(
+            extra_selected=[
+                {
+                    "id": bad_id,
+                    "item_kind": "signal_vendor_email",
+                    "source_kind": "vendor_email",
+                    "display_only_url": "https://www.creditsights.com/a",
+                }
+            ]
+        )
+        (run_bad / "inputs" / "news_pack_sealed.json").write_text(
+            json.dumps(pack), encoding="utf-8"
+        )
+        issues_bad: list[str] = []
+        assert evidence.news_pack_evidence(run_bad, issues_bad) is None, bad_id
+        assert len(issues_bad) == 1
+
+    # 3. Duplicate citation IDs across selected_items
+    run_dup_id = tmp_path / "runs" / "run-dup-id"
+    (run_dup_id / "inputs").mkdir(parents=True)
+    dup_pack = _valid_sealed_pack(
+        extra_selected=[
+            {
+                "id": "np-002",
+                "item_kind": "signal_vendor_email",
+                "source_kind": "vendor_email",
+                "display_only_url": "https://www.moodys.com/other",
+            }
+        ]
+    )
+    (run_dup_id / "inputs" / "news_pack_sealed.json").write_text(
+        json.dumps(dup_pack), encoding="utf-8"
+    )
+    issues_dup_id: list[str] = []
+    assert evidence.news_pack_evidence(run_dup_id, issues_dup_id) is None
+    assert len(issues_dup_id) == 1
+
+    # 4. Overlap with deselected_item_ids
+    run_desel = tmp_path / "runs" / "run-desel"
+    (run_desel / "inputs").mkdir(parents=True)
+    desel_pack = _valid_sealed_pack()
+    desel_pack["deselected_item_ids"] = ["np-002"]
+    (run_desel / "inputs" / "news_pack_sealed.json").write_text(
+        json.dumps(desel_pack), encoding="utf-8"
+    )
+    issues_desel: list[str] = []
+    assert evidence.news_pack_evidence(run_desel, issues_desel) is None
+    assert len(issues_desel) == 1
+
+
+def test_credit_snapshot_contains_reference_parity_for_cp_news() -> None:
+    assert credit_snapshot.contains_reference("See news_pack:np-002 for details.") is True
+    assert credit_snapshot.contains_reference("ref_news_pack:np-002") is True
+    assert credit_snapshot.contains_reference("Corroborated by web-4b753bc16daf.") is True
+    assert credit_snapshot.contains_reference("web-4b753b") is True
+    assert (
+        credit_snapshot.contains_reference("Web-based refinancing analysis stays clean.") is False
+    )
 
 
 def test_handoff_fields_parses_golden_cp_news_and_stated_gap_variant() -> None:
