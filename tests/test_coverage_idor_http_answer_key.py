@@ -35,6 +35,8 @@ COV = "/connected/coverage"
 PRIV_PF = {"kind": "portfolio", "portfolioScope": "run", "key": "custom", "runFolder": "run-a-priv"}
 PRIV_REF = {"kind": "run", "key": "custom", "runFolder": "run-a-priv"}
 UNOWNED_PF = {**PRIV_PF, "runFolder": "run-unowned"}
+ABS_PF = {"kind": "portfolio", "portfolioScope": "run", "key": "c", "runFolder": "x"}
+ABS_REF = {"kind": "run", "key": "c", "runFolder": "x"}
 CLO_PF = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
 CLO_REF = {"kind": "standing", "key": "clo"}
 SER_OPTS = {"entities": ["id:alpha"], "metrics": ["net_debt_to_ebitda"]}
@@ -245,6 +247,21 @@ def _assert_404_parity(
         assert secret not in text
 
 
+def _absent_run_controls(
+    cli: _Client, run_folder: str | None = "x"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    extra = {} if run_folder is None else {"runFolder": run_folder}
+    st_pf, abs_pf = cli.post(
+        "query", {"scope": {"kind": "portfolio", "portfolioScope": "run", "key": "c", **extra}}
+    )
+    st_ref, abs_ref = cli.post(
+        "query", {"recommendationReference": {"kind": "run", "key": "c", **extra}}
+    )
+    assert st_pf == 404 and st_ref == 404
+    assert abs_pf["error"] == "not_found" and abs_ref["error"] == "not_found"
+    return abs_pf, abs_ref
+
+
 def _assert_meta_privacy(cli: _Client, *, shared_wl_id: str, priv_wl_id: str) -> None:
     st, body = cli.get("meta")
     assert st == 200
@@ -387,14 +404,7 @@ def test_run_portfolio_idor_standing_and_local_user_vs_unauth(env: tuple[Path, P
         )
         sh_body = {"name": "Shared", "kind": "issuers", "items": ["id:alpha"], "shared": True}
         shared_id = a_cli.send("POST", "/connected/watchlists", sh_body)[1]["id"]
-        abs_pf = b_cli.post(
-            "query",
-            {"scope": {"kind": "portfolio", "portfolioScope": "run", "key": "c", "runFolder": "x"}},
-        )[1]
-        abs_ref = b_cli.post(
-            "query", {"recommendationReference": {"kind": "run", "key": "c", "runFolder": "x"}}
-        )[1]
-        assert abs_pf["error"] == "not_found" and abs_ref["error"] == "not_found"
+        abs_pf, abs_ref = _absent_run_controls(b_cli)
         for intruder in (b_cli, r_cli, adm_cli):
             _assert_run_pf_denied(intruder, shared_id, abs_pf, abs_ref)
 
@@ -425,9 +435,12 @@ def test_run_portfolio_idor_standing_and_local_user_vs_unauth(env: tuple[Path, P
         assert st_lu == 200 and [r["key"] for r in q_lu["data"]["rows"]] == ["id:gamma"]
         unowned_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-unowned"
         assert l_cli.get(f"issuer/id%3Agamma?{unowned_qs}")[0] == 200
-        assert l_cli.post("query", {"scope": PRIV_PF})[0] == 404
-        assert l_cli.post("query", {"recommendationReference": PRIV_REF})[0] == 404
-        assert l_cli.get(f"issuer/id%3Aalpha?{ref_qs}")[0] == 404
+        l_abs_pf, l_abs_ref = _absent_run_controls(l_cli, run_folder=None)
+        _assert_404_parity(l_cli, "POST", "query", l_abs_pf, {"scope": PRIV_PF})
+        _assert_404_parity(l_cli, "POST", "query", l_abs_ref, {"recommendationReference": PRIV_REF})
+        st_lget, l_abs_get = l_cli.get("issuer/id%3Aalpha?recRefKind=run&recRefKey=custom")
+        assert st_lget == 404
+        _assert_404_parity(l_cli, "GET", f"issuer/id%3Aalpha?{ref_qs}", l_abs_get)
 
     with _serving(root, web, sign_in=False, local_user=None, read_only=False) as no_auth_srv:
         na_cli = _Client(no_auth_srv)
@@ -439,9 +452,12 @@ def test_cross_principal_trace_and_obrien_pagination(env: tuple[Path, Path, Path
     with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
         users = _mint_accounts(accounts)
         cp2_sha, cp1_ob_sha = _seed_workspace(root, analyst_a_id=users["a"][0].id)
-        a_cli, b_cli, adm_cli = (_Client(server, users[k][1]) for k in ("a", "b", "admin"))
+        a_cli, b_cli, r_cli, adm_cli = (
+            _Client(server, users[k][1]) for k in ("a", "b", "reader", "admin")
+        )
         rev_a = a_cli.get("meta")[1]["snapshotRevision"]
         rev_b = b_cli.get("meta")[1]["snapshotRevision"]
+        rev_r = r_cli.get("meta")[1]["snapshotRevision"]
         rev_adm = adm_cli.get("meta")[1]["snapshotRevision"]
 
         st_ob, ob_body = a_cli.get("issuer/name%3AO'Brien")
@@ -455,7 +471,7 @@ def test_cross_principal_trace_and_obrien_pagination(env: tuple[Path, Path, Path
         st_p2, p2 = a_cli.get(f"{trace_path}&offset=50&limit=50")
         assert st_p1 == 200 and st_p2 == 200
         assert p1["data"]["totalOperands"] == 53 and p1["data"]["offset"] == 0
-        assert p2["data"]["offset"] == 50
+        assert p2["data"]["totalOperands"] == 53 and p2["data"]["offset"] == 50
         ops1, ops2 = p1["data"]["operands"], p2["data"]["operands"]
         assert len(ops1) == 50 and len(ops2) == 3
         joined = ops1 + ops2
@@ -475,7 +491,7 @@ def test_cross_principal_trace_and_obrien_pagination(env: tuple[Path, Path, Path
         assert priv_ser[0] == 200
         priv_tid = priv_ser[1]["data"]["series"][0]["traceId"]
         assert a_cli.get(f"trace/{quote(priv_tid, safe='')}?snapshotRevision={rev_a}")[0] == 200
-        for intruder, rev_own in ((b_cli, rev_b), (adm_cli, rev_adm)):
+        for intruder, rev_own in ((b_cli, rev_b), (r_cli, rev_r), (adm_cli, rev_adm)):
             for tid in (ob_tid, priv_tid):
                 st_x, body_x, raw_x = intruder.send(
                     "GET", f"{COV}/trace/{quote(tid, safe='')}?snapshotRevision={rev_a}"
@@ -505,21 +521,29 @@ def test_preview_csrf_and_csv_safety(
         meta_p = p_cli.get("meta")[1]["data"]
         assert meta_p["watchlists"] == [] and meta_p["portfolios"] == []
         assert meta_p["recReferences"] == []
-        for bad in (
-            {"scope": {"kind": "watchlist", "watchlistId": prev_wl_id}},
-            {"scope": PRIV_PF},
-            {"scope": CLO_PF},
-            {"recommendationReference": {"kind": "watchlist", "watchlistId": prev_wl_id}},
-            {"recommendationReference": PRIV_REF},
-            {"recommendationReference": CLO_REF},
+        abs_wl = {"kind": "watchlist", "watchlistId": "wl-absent"}
+        prev_wl_sel = {"kind": "watchlist", "watchlistId": prev_wl_id}
+        abs_stand_ref = {**CLO_REF, "key": "absent"}
+        for bad, ctrl in (
+            ({"scope": prev_wl_sel}, {"scope": abs_wl}),
+            ({"scope": PRIV_PF}, {"scope": ABS_PF}),
+            ({"scope": CLO_PF}, {"scope": {**CLO_PF, "key": "absent"}}),
+            ({"recommendationReference": prev_wl_sel}, {"recommendationReference": abs_wl}),
+            ({"recommendationReference": PRIV_REF}, {"recommendationReference": ABS_REF}),
+            ({"recommendationReference": CLO_REF}, {"recommendationReference": abs_stand_ref}),
         ):
-            assert p_cli.post("query", bad)[0] == 404
-        for q in (
-            f"scopeKind=watchlist&watchlistId={prev_wl_id}",
-            "scopeKind=portfolio&portfolioScope=standing&scopeKey=clo",
-            "recRefKind=standing&recRefKey=clo",
+            st_c, abs_c = p_cli.post("query", ctrl)
+            assert st_c == 404
+            _assert_404_parity(p_cli, "POST", "query", abs_c, bad)
+        stand_qs = "scopeKind=portfolio&portfolioScope=standing&scopeKey="
+        for bad_q, ctrl_q in (
+            (f"scopeKind=watchlist&watchlistId={prev_wl_id}", "scopeKind=watchlist&watchlistId=x"),
+            (f"{stand_qs}clo", f"{stand_qs}absent"),
+            ("recRefKind=standing&recRefKey=clo", "recRefKind=standing&recRefKey=absent"),
         ):
-            assert p_cli.get(f"issuer/id%3Aalpha?{q}")[0] == 404
+            st_c, abs_c = p_cli.get(f"issuer/id%3Aalpha?{ctrl_q}")
+            assert st_c == 404
+            _assert_404_parity(p_cli, "GET", f"issuer/id%3Aalpha?{bad_q}", abs_c)
         for ep, extra in (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS)):
             assert p_cli.post(ep, {"scope": {"kind": "all"}, **extra})[0] == 200
         st_csv, _, hdr_csv = p_cli.export({"scope": {"kind": "all"}, **EXP_OPTS})
