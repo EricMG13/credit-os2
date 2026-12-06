@@ -10,7 +10,8 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   `ScreenAccess` share/visibility/alert checks), `react_frontend/screens.py` (v1 409s, `omittedV2Only` when
   non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
   2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
-  shared screens; amended `test_screens_v2_store_answer_key.py:177` (revision 2 → 3).
+  shared screens (later ruled visible when non-private; see the #478 entry); amended
+  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478.
 - **Gates:** each new test in `test_screens_security_lows.py` failed first; targeted `env -i` pytest 580
   passed; quality gate 0 findings; CI 16/16 green on `34eb13b49`.
 - **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
