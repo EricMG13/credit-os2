@@ -123,10 +123,10 @@ function EvidenceLocation({
             ? moduleName(entry.output.module, pathway)
             : richParts(readerText(section.heading, pathway))}
         </h3>
-        {section.blocks.map((block) => {
+        {section.blocks.map((block, index) => {
           if (block.type === "equity")
             return block.text ? (
-              <pre key={block.line} className="whitespace-pre-wrap">
+              <pre key={`equity-${String(block.line)}`} className="whitespace-pre-wrap">
                 {block.text}
               </pre>
             ) : null;
@@ -177,8 +177,13 @@ function EvidenceLocation({
           return (
             <div
               className="grid gap-2"
-              key={block.line}
-              id={`evidence-${evidenceToken(entry, block.line)}`}
+              key={`${block.type}-${String(block.line)}`}
+              // Only the first block at a line is the anchor: a fault shares its paragraph's line.
+              id={
+                section.blocks.findIndex((item) => item.line === block.line) === index
+                  ? `evidence-${evidenceToken(entry, block.line)}`
+                  : undefined
+              }
             >
               {block.type === "table" ? (
                 <PublishedTable
@@ -233,7 +238,7 @@ function EvidenceLocation({
                   ))}
                 </ul>
               )}
-              {block.type !== "table" && chips.length > 0 && (
+              {block.type !== "table" && block.type !== "tableError" && chips.length > 0 && (
                 <ul className="grid gap-2">
                   {chips.map((chip, chipIndex) => (
                     <EvidenceCitation
