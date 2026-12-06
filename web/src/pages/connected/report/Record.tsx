@@ -51,7 +51,11 @@ function moduleGroups(run: PublishedRun, entries: OutputEntry[]) {
   for (const item of run.evidence.record.instructions)
     groupFor(item.module).instructions.push(item);
   for (const entry of entries) {
-    if (entry.output.parseError || entry.output.issue)
+    if (
+      entry.output.parseError ||
+      entry.output.issue ||
+      Boolean(entry.output.tableWarnings?.length)
+    )
       groupFor(entry.output.module).issues.push(entry);
   }
   return groups;
@@ -296,6 +300,9 @@ function ModuleRecord({
           {output.parseError && <p>{readerText(output.parseError, pathway)}</p>}
           {output.issue?.split("; ").map((issue, i) => (
             <p key={i}>{readerText(issue, pathway)}</p>
+          ))}
+          {output.tableWarnings?.map((warning, i) => (
+            <p key={`tw-${String(i)}`}>{readerText(warning, pathway)}</p>
           ))}
         </div>
       ))}

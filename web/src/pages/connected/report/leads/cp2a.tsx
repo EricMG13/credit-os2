@@ -7,7 +7,7 @@ import { edgeMap } from "../../visuals/EdgeMap";
 import { Bento } from "../overview/Tile";
 import { withDraws } from "./draws";
 import { edgeTable, LeadFigure, LeadGap, RowsNotDrawn, Trace, WrittenSections } from "./parts";
-import { drawsNothing, leadHref, mapOf, type MapRead } from "./read";
+import { drawsNothing, leadHref, mapOf, registerCandidates, type MapRead } from "./read";
 import { slotSections } from "./foundation/financialSlots";
 import type { LeadProps, ModuleSlot } from "./types";
 
@@ -18,11 +18,9 @@ const LANE = "Stress paths";
 
 /** Find the handoff address even when the page could not bind the old register's shape. */
 function registerLine(entry: OutputEntry, id: string) {
-  const opens = new RegExp(`^[*\`]*${id.replace(".", "\\.")}(?![\\w.])`, "i");
-  return entry.sections
-    .filter((section) => opens.test(section.heading.trim()))
-    .flatMap(({ blocks }) => blocks)
-    .find((block) => block.type === "table")?.line;
+  const { source, tables } = registerCandidates(entry, id);
+  if (source === "id") return tables.length === 1 ? tables[0]?.line : undefined;
+  return tables[0]?.line;
 }
 
 function scenarioSlot(props: LeadProps) {

@@ -9,16 +9,17 @@ state is left empty or absent, never filled in.
 
 from __future__ import annotations
 
+import calendar
 import os
 import re
 from collections.abc import Iterable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path, PurePath
 from typing import Any
 from urllib.parse import quote
 
-from deploy_vii.period_order import PeriodClass, parse_period, period_key
+from deploy_vii.period_order import ParsedPeriod, PeriodClass, parse_period, period_key
 from deploy_workflow.context import CONTEXT_SOURCE_ID, ContextRefused, RunContext, load_context
 from deploy_workflow.library_index import (
     FORECAST_FIGURES,
@@ -172,6 +173,58 @@ def chart_row(
 
 
 _YEAR = re.compile(r"(?<!\d)\d{4}(?!\d)")
+_DATED_WINDOW_DAYS = 7
+_PERIOD_PUNCT = re.compile(r"['’(),.:]")
+_PERIOD_ISO_DATE = re.compile(r"(?<![0-9])[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])")
+_PERIOD_CLASS_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("PF", re.compile(r"(?<![A-Z])(?:PF|PRO[ -]?FORMA)(?![A-Z])")),
+    ("LTM", re.compile(r"(?<![A-Z])(?:LTM|TTM)(?![A-Z])")),
+    ("PYTD", re.compile(r"(?<![A-Z])PYTD(?![A-Z])")),
+    ("YTD", re.compile(r"(?<![A-Z])YTD(?![A-Z])")),
+    ("NTM", re.compile(r"(?<![A-Z])NTM(?![A-Z])")),
+)
+_PERIOD_COUNT = re.compile(r"(?<![0-9A-Z])([369])M(?![A-Z])")
+_PERIOD_MONTH = re.compile(
+    r"(?:(?<![0-9])(?:0?[1-9]|[12][0-9]|3[01])[ -])?"
+    r"(?<![A-Z])(?:JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUNE?|JULY?|AUG(?:UST)?"
+    r"|SEP(?:T|TEMBER)?|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)(?![A-Z])"
+    r"(?:[ -](?:0?[1-9]|[12][0-9]|3[01])(?=[ -][0-9]{4}(?![0-9])))?"
+)
+_PERIOD_PREFIX = r"(?:(?<![A-Z])(FYE|FY|CY) ?)?(?<![0-9])"
+_PERIOD_SUFFIX = r"(?![0-9])(?: ?[AEFBP](?![0-9A-Z]))?"
+_PERIOD_CENTURY_YEAR = r"(?:19[0-9]{2}|2[01][0-9]{2})"
+_PERIOD_SPLIT_YEAR = re.compile(
+    rf"{_PERIOD_PREFIX}{_PERIOD_CENTURY_YEAR}[/-](?:[0-9]{{4}}|[0-9]{{2}})(?![0-9])"
+)
+_PERIOD_FOUR_DIGITS = re.compile(rf"{_PERIOD_PREFIX}{_PERIOD_CENTURY_YEAR}{_PERIOD_SUFFIX}")
+_PERIOD_TWO_DIGITS = re.compile(rf"{_PERIOD_PREFIX}[0-9]{{2}}{_PERIOD_SUFFIX}")
+_PERIOD_LONE_PREFIX = re.compile(r"(?<![A-Z])(FYE|FY|CY)(?![0-9A-Z])")
+_PERIOD_PART = re.compile(r"(?<![0-9A-Z])(?:Q([1-4])|([1-4])Q|H([12])|([12])H)(?![0-9A-Z])")
+_PERIOD_SPAN_QUALIFIERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("YEAR", re.compile(r"(?<![A-Z])YEAR(?![A-Z])")),
+    ("QUARTER", re.compile(r"(?<![A-Z])QUARTER(?![A-Z])")),
+    ("HALF", re.compile(r"(?<![A-Z])HALF(?![A-Z])")),
+    ("PERIOD", re.compile(r"(?<![A-Z])PERIOD(?![A-Z])")),
+    ("AS", re.compile(r"(?<![A-Z])AS(?![A-Z])")),
+    ("AT", re.compile(r"(?<![A-Z])AT(?![A-Z])")),
+)
+_PERIOD_BASIS_QUALIFIERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("ADJUSTED", re.compile(r"(?<![A-Z])(?:ADJUSTED|ADJ)(?![A-Z])")),
+    ("REPORTED", re.compile(r"(?<![A-Z])REPORTED(?![A-Z])")),
+    ("RESTATED", re.compile(r"(?<![A-Z])RESTATED(?![A-Z])")),
+)
+
+type _PeriodSignature = tuple[
+    PeriodClass,
+    bool,
+    tuple[str, ...],
+    str | None,
+    str | None,
+    str | None,
+    bool,
+    tuple[str, ...],
+    tuple[str, ...],
+]
 
 
 _LOCATOR = re.compile(
@@ -201,29 +254,149 @@ def definition_key(text: str | None) -> str | None:
     return " ".join(re.sub(r"[^\w\s]|_|\d", " ", bare).split())
 
 
+def _cut_span(text: str, match: re.Match[str]) -> str:
+    return f"{text[: match.start()]} {text[match.end() :]}"
+
+
+def _take_fiscal_year(text: str, match: re.Match[str]) -> tuple[str | None, bool, str]:
+    rest = _cut_span(text, match)
+    lone = None if match[1] else _PERIOD_LONE_PREFIX.search(rest)
+    prefix = match[1] or (lone[1] if lone is not None else None)
+    return prefix, True, (_cut_span(rest, lone) if lone is not None else rest)
+
+
+def _extract_fiscal_prefix(text: str) -> tuple[str | None, bool, str]:
+    """Return `(fiscal_prefix, has_year, rest)` with any matched year and prefix cut out."""
+    for pattern in (_PERIOD_SPLIT_YEAR, _PERIOD_FOUR_DIGITS):
+        match = pattern.search(text)
+        if match is not None:
+            return _take_fiscal_year(text, match)
+    two_digits = list(_PERIOD_TWO_DIGITS.finditer(text))
+    if two_digits:
+        return _take_fiscal_year(text, two_digits[-1])
+    lone = _PERIOD_LONE_PREFIX.search(text)
+    if lone is not None:
+        return lone[1], False, _cut_span(text, lone)
+    return None, False, text
+
+
+def _extract_tokens(
+    text: str, patterns: tuple[tuple[str, re.Pattern[str]], ...]
+) -> tuple[tuple[str, ...], str]:
+    found: list[str] = []
+    for token, pattern in patterns:
+        text, hits = pattern.subn(" ", text)
+        if hits:
+            found.append(token)
+    return tuple(found), text
+
+
+def _extract_part(text: str) -> str | None:
+    match = _PERIOD_PART.search(text)
+    if match is None:
+        return None
+    if match[1] or match[2]:
+        return f"Q{match[1] or match[2]}"
+    return f"H{match[3] or match[4]}"
+
+
+def _period_kind_signature(label: str, parsed: ParsedPeriod) -> _PeriodSignature:
+    """Case-insensitive structural signature of a dated period label."""
+    text = " ".join(_PERIOD_PUNCT.sub(" ", label.upper()).replace("\ufeff", " ").split())
+    text = _PERIOD_ISO_DATE.sub(" ", text)
+    markers, text = _extract_tokens(text, _PERIOD_CLASS_MARKERS)
+    count_match = _PERIOD_COUNT.search(text)
+    count = f"{count_match[1]}M" if count_match is not None else None
+    text = _PERIOD_COUNT.sub(" ", text, count=1)
+    text, month_hits = _PERIOD_MONTH.subn(" ", text, count=1)
+    has_month = month_hits > 0
+    fiscal, has_year, rest = _extract_fiscal_prefix(text)
+    part = _extract_part(rest)
+    span_qualifiers, rest = _extract_tokens(rest, _PERIOD_SPAN_QUALIFIERS)
+    basis_qualifiers, _ = _extract_tokens(rest, _PERIOD_BASIS_QUALIFIERS)
+    bare_year = (
+        has_year
+        and fiscal is None
+        and part is None
+        and count is None
+        and not has_month
+        and not markers
+    )
+    return (
+        parsed.period_class,
+        parsed.prior_ytd,
+        markers,
+        "YEAR" if bare_year else fiscal,
+        part,
+        count,
+        has_month,
+        span_qualifiers,
+        basis_qualifiers,
+    )
+
+
+def _prior_calendar_date(year: int, month: int, day: int) -> date | None:
+    """One year before `(year, month, day)`, clamping Feb 29 to Feb 28 in non-leap years."""
+    if year <= 1:
+        return None
+    prior_year = year - 1
+    prior_day = 28 if month == 2 and day == 29 and not calendar.isleap(prior_year) else day
+    return date(prior_year, month, prior_day)
+
+
+def _dated_prior_row(rows: list[dict[str, str]], label: str) -> dict[str, str] | None:
+    """Unique row with the same period-kind signature within +-7 days of one year before `label`."""
+    parsed = parse_period(label)
+    if parsed is None or parsed.span != "date" or parsed.end is None:
+        return None
+    target = _prior_calendar_date(*parsed.end)
+    if target is None:
+        return None
+    signature = _period_kind_signature(label, parsed)
+    matches: list[dict[str, str]] = []
+    for other in rows:
+        cand_label = other.get("Period", "")
+        cand = parse_period(cand_label)
+        if cand is None or cand.span != "date" or cand.end is None:
+            continue
+        if _period_kind_signature(cand_label, cand) != signature:
+            continue
+        if abs((date(*cand.end) - target).days) <= _DATED_WINDOW_DAYS:
+            matches.append(other)
+    return matches[0] if len(matches) == 1 else None
+
+
 def prior_metric(
     rows: list[dict[str, str]], row: dict[str, str], column: str, number: re.Pattern[str] = _NUMBER
 ) -> tuple[dict[str, str], str] | None:
     """The same column a year earlier and the exact change, or None.
 
-    The prior row is the one row whose Period is ``row``'s with every 4-digit year lowered by one;
-    its cell must be a quotable number, its Reporting unit the current row's and its Basis and
-    limitation the same definition under ``definition_key`` (the cross-run rule)."""
+    The prior row is the one row whose Period is ``row``'s with every 4-digit year lowered by one,
+    or, for a dated 52/53-week period when no exact match exists, the unique dated row of the same
+    period kind within +-7 calendar days of a year earlier (with Feb 29 clamped to Feb 28 in
+    non-leap years); its cell must be a quotable number, its Reporting unit the current row's and
+    its Basis and limitation the same definition under ``definition_key`` (the cross-run rule)."""
     label = row.get("Period", "")
     years = _YEAR.findall(label)
     if not years or any(int(year) < 1 for year in years):
         return None
     earlier = _YEAR.sub(lambda year: f"{int(year[0]) - 1:04d}", label)
     found = [other for other in rows if other.get("Period") == earlier]
-    if len(found) != 1:
+    if len(found) > 1:
         return None
-    prior_value = found[0].get(column, "")
+    matched = found[0] if found else _dated_prior_row(rows, label)
+    if matched is None:
+        return None
+    prior_value = matched.get(column, "")
     unit = row.get("Reporting unit", "")
-    if not (number.fullmatch(prior_value) and found[0].get("Reporting unit", "") == unit):
+    if not (number.fullmatch(prior_value) and matched.get("Reporting unit", "") == unit):
         return None
-    if definition_key(row.get(BASIS)) != definition_key(found[0].get(BASIS)):
+    if definition_key(row.get(BASIS)) != definition_key(matched.get(BASIS)):
         return None
-    return {"value": prior_value, "period": earlier}, _exact_change(row[column], prior_value)
+    return (
+        {"value": prior_value, "period": matched.get("Period", "")},
+        _exact_change(row[column], prior_value),
+    )
 
 
 def _exact_change(current: str, prior: str) -> str:

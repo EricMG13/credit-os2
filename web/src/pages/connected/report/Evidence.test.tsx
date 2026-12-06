@@ -518,3 +518,57 @@ it("shows the service's comparison note in full on the Record tab", () => {
   expect(screen.getByText(note)).toBeVisible();
   vi.unstubAllGlobals();
 });
+
+it("renders a tableError block diagnostic with its message and line number in Evidence without crashing", () => {
+  const entry = evidenceEntry("CP-2A", "out", true, []);
+  entry.sections = [
+    {
+      heading: "Findings",
+      level: 2,
+      line: 1,
+      blocks: [],
+    },
+    {
+      heading: "T2DS.1 Scenarios",
+      level: 3,
+      line: 10,
+      blocks: [
+        {
+          type: "tableError",
+          line: 12,
+          message: "Malformed table separator at line 13",
+          raw: "| Scenario ID | Name |\n| --- |",
+        },
+      ],
+    },
+  ];
+  renderEvidence([entry], `out~${"a".repeat(64)}-12`);
+  const diagnostic = within(
+    screen.getByRole("note", { name: "Table parse diagnostic at line 12" }),
+  );
+  expect(diagnostic.getByText(/Malformed table separator at line 13/)).toBeVisible();
+  expect(diagnostic.getByText(/Line 12/)).toBeVisible();
+  expect(diagnostic.getByText(/\| Scenario ID \| Name \|/)).toBeVisible();
+  cleanup();
+
+  // Also works in whole-handoff view and inside FORECAST_INPUTS without accessing block.text.
+  const forecastEntry = evidenceEntry("CP-2G", "out-2g", true, []);
+  forecastEntry.sections = [
+    { heading: "Findings", level: 2, line: 1, blocks: [] },
+    {
+      heading: "Forecast inputs (machine-readable)",
+      level: 3,
+      line: 4,
+      blocks: [
+        {
+          type: "tableError",
+          line: 6,
+          message: "Malformed table at line 7",
+          raw: "| Field | Value |\n| Broken |",
+        },
+      ],
+    },
+  ];
+  renderEvidence([forecastEntry], `out-2g~${"a".repeat(64)}-6`);
+  expect(screen.getByText(/Line 6: Malformed table at line 7/)).toBeVisible();
+});
