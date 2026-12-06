@@ -165,8 +165,12 @@ def _open_readonly_db(db_path: Path) -> sqlite3.Connection | None:
     if not db_path.is_file():
         return None
     db = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True, timeout=0.2)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA query_only = ON")
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only = ON")
+    except Exception:
+        db.close()
+        raise
     return db
 
 
@@ -190,11 +194,12 @@ def _read_meta_freshness(db_path: Path) -> tuple[str | None, int | None, int | N
     )
 
 
-def _fresh_keys(projection: Mapping[str, Any]) -> tuple[str, int] | None:
+def _fresh_keys(projection: Mapping[str, Any]) -> tuple[str, int, int] | None:
     store_id = projection.get("storeId")
     policy_epoch = _strict_int(projection.get("policyEpoch"))
-    if isinstance(store_id, str) and policy_epoch is not None:
-        return store_id, policy_epoch
+    signal_generation = _strict_int(projection.get("signalGeneration"))
+    if isinstance(store_id, str) and policy_epoch is not None and signal_generation is not None:
+        return store_id, policy_epoch, signal_generation
     return None
 
 
@@ -202,10 +207,9 @@ def _project_story(row: sqlite3.Row) -> dict[str, Any]:
     kind = str(row["source_kind"])
     is_vendor = kind == store.VENDOR_EMAIL
     excerpt_permitted = bool(row["shared_excerpt_permitted"])
+    ai_permitted = bool(row["ai_permitted"])
     disallowed_excerpt = is_vendor and bool(row["used_vendor_excerpt"]) and not excerpt_permitted
-    ai_ok = (
-        row["ai_outcome"] == "written" and row["ai_why"] is not None and bool(row["ai_permitted"])
-    )
+    ai_ok = row["ai_outcome"] == "written" and row["ai_why"] is not None and ai_permitted
     why = (
         str(row["ai_why"])
         if (ai_ok and (kind in store.KINDS or is_vendor) and not disallowed_excerpt)
@@ -217,7 +221,11 @@ def _project_story(row: sqlite3.Row) -> dict[str, Any]:
         "sourceName": str(row["source_name"]),
         "kind": kind,
         "title": str(row["title"]),
-        "summary": "" if (is_vendor and not excerpt_permitted) else str(row["summary"]),
+        "summary": (
+            ""
+            if (is_vendor and (not excerpt_permitted or not ai_permitted))
+            else str(row["summary"])
+        ),
         "why": why,
         "link": "" if is_vendor else str(row["link"]),
         "displayOnlyUrl": row["display_only_url"],
@@ -260,7 +268,7 @@ def _existing_projection_current(
             and existing.get("hasVendorEmail") is candidate["hasVendorEmail"]
             and _has_vendor_rows(existing) == candidate["hasVendorEmail"]
             and existing_epoch == policy_epoch
-            and existing_gen >= signal_generation
+            and existing_gen == signal_generation
         ):
             return existing
     except (OSError, ValueError, TypeError) as exc:
@@ -362,6 +370,14 @@ class SignalHost:
                 self._freshness_executor = _DaemonPool(max_workers=2, prefix="sig")
             return self._freshness_executor
 
+    def close(self) -> None:
+        """Shut down the freshness worker pool if started."""
+        with self._executor_lock:
+            executor = self._freshness_executor
+            self._freshness_executor = None
+        if executor is not None:
+            executor.shutdown(wait=True)
+
     def publish_coverage_projection(self) -> dict[str, Any] | None:
         """Atomically publish Signal's Coverage projection JSON under `_publish_lock`."""
         projection_path = self.projection_path
@@ -411,9 +427,14 @@ class SignalHost:
             return candidate
 
     def verify_projection_freshness(
-        self, store_id: str, policy_epoch: int, *, timeout_ms: float = 200.0
+        self,
+        store_id: str,
+        policy_epoch: int,
+        signal_generation: int | None = None,
+        *,
+        timeout_ms: float = 200.0,
     ) -> FreshnessCheck:
-        """Verify `(store_id, policy_epoch)` against live Signal `meta` inside `timeout_ms`."""
+        """Verify `(store_id, policy_epoch, signal_generation)` against live Signal `meta`."""
         db_path = self.loop.root / "signal" / "signal.db"
         future = self._executor().submit(_read_meta_freshness, db_path)
         result: tuple[str | None, int | None, int | None] | None = None
@@ -428,7 +449,12 @@ class SignalHost:
             log.warning("Signal freshness check failed closed: %s", exc)
         if result is None:
             return FreshnessCheck(False, None, None, None, timed_out=timed_out)
-        return FreshnessCheck(result[0] == store_id and result[1] == policy_epoch, *result)
+        fresh = (
+            result[0] == store_id
+            and result[1] == policy_epoch
+            and (signal_generation is None or result[2] == signal_generation)
+        )
+        return FreshnessCheck(fresh, *result)
 
     def _republish_bounded(self, deadline: float) -> dict[str, Any] | None:
         remaining_seconds = deadline - time.monotonic()
@@ -464,9 +490,11 @@ class SignalHost:
         keys = _fresh_keys(projection)
         if keys is None:
             return ProjectionResult("stale", strip_vendor_email_rows(projection))
-        store_id, policy_epoch = keys
+        store_id, policy_epoch, signal_generation = keys
         disallowed = self._projection_disallowed(projection)
-        check = self.verify_projection_freshness(store_id, policy_epoch, timeout_ms=timeout_ms)
+        check = self.verify_projection_freshness(
+            store_id, policy_epoch, signal_generation, timeout_ms=timeout_ms
+        )
         if not disallowed and check.fresh:
             return ProjectionResult("ok", dict(projection))
         if (
@@ -672,15 +700,18 @@ def running(host: SignalHost | None, tick: float = TICK) -> Iterator[None]:
         target=host.loop.run_until, args=(stop, tick), name="signal-loop", daemon=True
     )
     with _loop_log(host.loop.root, worker):
-        host.recover()
-        worker.start()
         try:
-            yield
+            host.recover()
+            worker.start()
+            try:
+                yield
+            finally:
+                stop.set()
+                worker.join(timeout=STOP_SECONDS)
+                if worker.is_alive():
+                    log.warning(
+                        "a Signal pass was still running at shutdown; "
+                        "it was left to end with the process"
+                    )
         finally:
-            stop.set()
-            worker.join(timeout=STOP_SECONDS)
-            if worker.is_alive():
-                log.warning(
-                    "a Signal pass was still running at shutdown; "
-                    "it was left to end with the process"
-                )
+            host.close()

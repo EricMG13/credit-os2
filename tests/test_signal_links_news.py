@@ -97,11 +97,12 @@ def _story(
 ) -> int:
     source = db.execute("SELECT id FROM sources WHERE kind=?", (kind,)).fetchone()
     if source is None:
+        ai_ok = 1 if kind in store.KINDS else 0
         with db:
             cur = db.execute(
-                "INSERT INTO sources(name, kind, url, state, proposed_by, created_at)"
-                " VALUES(?, ?, ?, 'approved', 'x', ?)",
-                (f"S {kind}", kind, f"https://{kind}.example/", NOW.isoformat()),
+                "INSERT INTO sources(name, kind, url, state, proposed_by, created_at, ai_permitted)"
+                " VALUES(?, ?, ?, 'approved', 'x', ?, ?)",
+                (f"S {kind}", kind, f"https://{kind}.example/", NOW.isoformat(), ai_ok),
             )
         source_id = int(cur.lastrowid or 0)
     else:

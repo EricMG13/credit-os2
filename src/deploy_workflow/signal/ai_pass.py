@@ -296,6 +296,8 @@ def store(
                 written += 1
                 if verdicts and (matched := verdicts.get(story_id)):
                     issuer_ai.store(db, story_id, matched, config_id, _utc_text(now))
+        if written or invalid:
+            signal_store.bump_signal_generation(db)
     return written, invalid
 
 

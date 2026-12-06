@@ -288,10 +288,10 @@ describe("readSlice", () => {
       "scenes[2].snapshot.feed.stories[0].strength.marks: expected 1, 2 or 3",
     ],
     [
-      "a story kind outside the six",
+      "a story kind outside the seven",
       ["snapshot", "feed", "stories", 0, "kind"],
       "regulatory",
-      "scenes[2].snapshot.feed.stories[0].kind: expected regulator, news, ratings, research, filing or market",
+      "scenes[2].snapshot.feed.stories[0].kind: expected regulator, news, ratings, research, filing, market or vendor_email",
     ],
     [
       "a story whose time is missing",
@@ -448,6 +448,37 @@ describe("readSlice", () => {
       kind: "invalid",
       reason: 'scenes: expected a scene with id "main"',
     });
+  });
+
+  it("accepts a vendor_email story with url null and https displayOnlyUrl, and rejects invalid url or displayOnlyUrl", () => {
+    const vendorStory = (url: string | null, displayOnlyUrl?: string | null) => {
+      const copy = structuredClone(fixture.slice);
+      const story = copy.scenes[2]?.snapshot.feed.stories[0];
+      if (story === undefined) throw new Error("missing story");
+      Object.assign(story, {
+        kind: "vendor_email",
+        url,
+        ...(displayOnlyUrl === undefined ? {} : { displayOnlyUrl }),
+      });
+      return copy;
+    };
+    const ok = readSlice(vendorStory(null, "https://www.spglobal.com/ratings/1"));
+    expect(ok.kind).toBe("ok");
+    if (ok.kind === "ok") {
+      expect(ok.data.scenes[2]?.snapshot.feed.stories[0]?.displayOnlyUrl).toBe(
+        "https://www.spglobal.com/ratings/1",
+      );
+    }
+    expect(readSlice(vendorStory("https://www.spglobal.com/ratings/1", null))).toEqual({
+      kind: "invalid",
+      reason: "scenes[2].snapshot.feed.stories[0].url: expected null on a vendor_email story",
+    });
+    for (const badUrl of ["http://www.spglobal.com/ratings/1", "javascript:alert(1)"]) {
+      expect(readSlice(vendorStory(null, badUrl))).toEqual({
+        kind: "invalid",
+        reason: "scenes[2].snapshot.feed.stories[0].displayOnlyUrl: expected an https URL or null",
+      });
+    }
   });
 });
 

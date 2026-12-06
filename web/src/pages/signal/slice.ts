@@ -56,7 +56,7 @@ export type SignalMarketRow = {
 export type SignalMarket = { asOf: string; rows: SignalMarketRow[]; notices: string[] };
 export type SignalStory = {
   id: string;
-  kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market";
+  kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market" | "vendor_email";
   kindLabel: string;
   headline: string;
   url: string | null;
@@ -99,6 +99,8 @@ export type SignalStory = {
   issuers: { id: string; name: string; doubt?: boolean }[];
   /** A market post's table (the reader checks: on a story of kind market, and only there). Optional as delivered: absent reads as null. */
   market: SignalMarket | null;
+  /** Approved-portal display-only URL for a vendor_email story (format 2); absent on other kinds. */
+  displayOnlyUrl?: string | null;
 };
 /** A digest card in the feed; with `nothing` set it is the one-sentence card and holds no points. */
 export type SignalDigestCard = {
@@ -429,6 +431,11 @@ const issuerMatchCounts: Reader<{ checked: number; doubted: number }> = (v, path
 };
 const strOrNull: Reader<string | null> = (v, path) =>
   typeof v === "string" || v === null ? good(v) : bad(path, "a string or null");
+const httpsOrNull: Reader<string | null> = (v, path) => {
+  if (v === null) return good(null);
+  if (typeof v !== "string") return bad(path, "an https URL or null");
+  return /^https:\/\/\S+$/i.test(v) ? good(v) : bad(path, "an https URL or null");
+};
 
 /** A reader for a value that is one of the listed words (`null` may be one of them). */
 function oneOf<T extends string | null>(words: readonly T[], expected: string): Reader<T> {
@@ -591,8 +598,8 @@ const marketTable: Reader<SignalMarket> = (v, path) => {
 const storyShape = shape<SignalStory>({
   id,
   kind: oneOf(
-    ["regulator", "news", "ratings", "research", "filing", "market"],
-    "regulator, news, ratings, research, filing or market",
+    ["regulator", "news", "ratings", "research", "filing", "market", "vendor_email"],
+    "regulator, news, ratings, research, filing, market or vendor_email",
   ),
   kindLabel: str,
   headline: str,
@@ -631,10 +638,12 @@ const storyShape = shape<SignalStory>({
   ratingMoves: list(shape({ from: str, to: str, word: str })),
   issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
   market: optional(orNull(marketTable), null),
+  displayOnlyUrl: optional(httpsOrNull, undefined),
 });
 /**
- * What only some kinds carry: a market post has its table and no other story has one; no model
- * writes for a filing or a market post, so neither carries an AI line or a signal strength.
+ * What only some kinds carry: a market post has its table and no other story has one; a
+ * vendor_email story carries no direct web link; no model writes for a filing or a market post,
+ * so neither carries an AI line or a signal strength.
  */
 function kindProblem(one: SignalStory, path: string): Got<never> | null {
   if ((one.kind === "market") !== (one.market !== null)) {
@@ -644,6 +653,9 @@ function kindProblem(one: SignalStory, path: string): Got<never> | null {
         ? "the table of a market post"
         : "null on a story that is no market post",
     );
+  }
+  if (one.kind === "vendor_email" && one.url !== null) {
+    return bad(`${path}.url`, "null on a vendor_email story");
   }
   if (one.kind !== "filing" && one.kind !== "market") return null;
   if (one.ai !== null) return bad(`${path}.ai`, `null on a ${one.kind} story`);

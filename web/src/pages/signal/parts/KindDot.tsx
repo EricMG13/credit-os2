@@ -11,7 +11,7 @@ import { KIND_TABS } from "../FeedControls";
 import type { SignalStory } from "../slice";
 
 type Kind = SignalStory["kind"];
-type Dotted = Exclude<Kind, "market">;
+type Dotted = Exclude<Kind, "market" | "vendor_email">;
 type Slot = `category-${3 | 4 | 5 | 6 | 8}`;
 
 const SLOT: Record<Dotted, Slot> = {
@@ -24,7 +24,7 @@ const SLOT: Record<Dotted, Slot> = {
 
 // A kind the table lacks is a fault in the slice reader, not a kind to draw in a default colour.
 function slotOf(kind: Kind): Slot | null {
-  if (kind === "market") return null;
+  if (kind === "market" || kind === "vendor_email") return null;
   const slot = (SLOT as Partial<Record<string, Slot>>)[kind];
   if (slot === undefined) throw new Error(`the slice reader let through an unknown kind "${kind}"`);
   return slot;

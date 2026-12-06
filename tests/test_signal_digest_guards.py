@@ -16,7 +16,7 @@ import pytest
 import signal_ai_fakes as fakes
 
 from deploy_workflow.signal import ai_digest, ai_ledger, ai_pass, digests, snapshot, store
-from deploy_workflow.signal.digestview import WITHHELD
+from deploy_workflow.signal.digestview import FMT1_VENDOR_NOTE, WITHHELD
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.issuers import Form, add_issuer
@@ -223,7 +223,7 @@ def test_fmt1_withholds_vendor_digest_prose_while_permitted(tmp_path: Path) -> N
             "VEN-PROSE-LEAD" not in dump1 and "VEN-PROSE-BODY" not in dump1 and "PUB-LEAD" in dump1
         )
         rec1 = next(row for row in fmt1["digests"] if row["name"] == "VenD")["issues"][0]
-        assert rec1["nothing"] == WITHHELD and rec1["points"] == [] and "PUB-BODY" in dump1
+        assert rec1["nothing"] == FMT1_VENDOR_NOTE and rec1["points"] == [] and "PUB-BODY" in dump1
         fmt2 = snapshot.build(db, USER, NOW, fmt=2, service=svc)["scenes"][0]["snapshot"]
         dump2 = json.dumps([fmt2["digests"], fmt2["feed"]["digests"]])
         assert "VEN-PROSE-LEAD" in dump2 and "VEN-PROSE-BODY" in dump2

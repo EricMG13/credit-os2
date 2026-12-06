@@ -48,6 +48,7 @@ from deploy_workflow.signal.store import (
     StoreError,
     _utc_text,
     _write_transaction,
+    bump_signal_generation,
     canonical_url,
     fresh_id,
     fts_phrase,
@@ -283,10 +284,12 @@ def _let_go(db: sqlite3.Connection, source_id: int | None) -> str | None:
     ).fetchone()
     if never is None:
         db.execute("UPDATE sources SET state='paused' WHERE id=?", (source_id,))
+        bump_signal_generation(db, policy=True)
         return "paused"
     retire_id(db, "sources", source_id)  # a number the owner was told to approve is not reused
     db.execute("DELETE FROM source_logos WHERE source_id=?", (source_id,))  # its icon, if any
     db.execute("DELETE FROM sources WHERE id=?", (source_id,))
+    bump_signal_generation(db, policy=True)
     return "deleted"
 
 
@@ -365,6 +368,7 @@ def add_issuer(db: sqlite3.Connection, form: Form, created_by: str) -> int:
             ),
         )
         _rematch(db, get(db, issuer_id))
+        bump_signal_generation(db)
     return issuer_id
 
 
@@ -434,6 +438,8 @@ def edit_issuer(
         new = get(db, issuer_id)
         if (new.phrases, new.source_id) != (old.phrases, old.source_id):
             _rematch(db, new)
+        if gone is None:
+            bump_signal_generation(db)
     return gone
 
 
@@ -445,7 +451,10 @@ def remove_issuer(db: sqlite3.Connection, issuer_id: int) -> str | None:
         old = get(db, issuer_id)
         retire_id(db, "issuers", issuer_id)
         db.execute("DELETE FROM issuers WHERE id=?", (issuer_id,))
-        return _let_go(db, old.source_id)
+        gone = _let_go(db, old.source_id)
+        if gone is None:
+            bump_signal_generation(db)
+        return gone
 
 
 def follow(db: sqlite3.Connection, user_name: str, issuer_id: int) -> None:

@@ -51,6 +51,7 @@ WRITTEN_STRENGTH = 2  # a written issue ranks in Top as a story of strength 2; "
 
 PAUSED = "No new digest is written while AI is off or at its cap. Earlier digests stay readable."
 WITHHELD = "Withheld — a source's sharing or AI permission was revoked"
+FMT1_VENDOR_NOTE = "Not shown in this view — open the full Signal feed to read this digest."
 NO_COVER = (
     "What this digest covered was removed, so no digest is written."
     " Edit it to choose what it covers."
@@ -162,7 +163,7 @@ class Written:
     stories: int
     covers: str
     points: tuple[tuple[int, str, str, tuple[Json, ...], int], ...]
-    withheld: bool = False
+    withheld_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -196,8 +197,8 @@ def _short_summary(found: Written) -> str:
 
 def _written_issue(issue: digests.Issue, drawing: Drawing) -> Json:
     found = drawing.written[issue.id]
-    if found.withheld:
-        return {"ai": False, "summary": None, "nothing": WITHHELD, "points": []}
+    if found.withheld_note is not None:
+        return {"ai": False, "summary": None, "nothing": found.withheld_note, "points": []}
     if not drawing.full:
         return {"ai": True, "summary": _short_summary(found), "nothing": None, "points": []}
     stories = plural(found.stories, "story", "stories")
@@ -224,8 +225,8 @@ def _written_issue(issue: digests.Issue, drawing: Drawing) -> Json:
 
 def _written_card(issue: digests.Issue, drawing: Drawing) -> Json:
     found = drawing.written[issue.id]
-    if found.withheld:
-        return {"ai": False, "summary": None, "nothing": WITHHELD, "points": []}
+    if found.withheld_note is not None:
+        return {"ai": False, "summary": None, "nothing": found.withheld_note, "points": []}
     return {
         "ai": True,
         "points": [{"number": str(n), "lead": lead} for n, lead, _, _, _ in found.points],
@@ -268,11 +269,11 @@ def _point_story(row: sqlite3.Row, now: datetime) -> Json:
     }
 
 
-def _withheld_issue_ids(
+def _withheld_issue_notes(
     db: sqlite3.Connection, ids: list[int], *, include_vendor: bool = True
-) -> set[int]:
-    """Issue ids among `ids` whose `digest_issue_vendor_refs` fail live policy validation (or
-    any vendor-derived issue when `include_vendor` is False)."""
+) -> dict[int, str]:
+    """Map withheld issue ids among `ids` to their notice (`WITHHELD` if revoked, else
+    `FMT1_VENDOR_NOTE` when `include_vendor` is False)."""
     refs: dict[int, list[store.VendorRef]] = {}
     sql = (
         "SELECT issue_id, signal_store_id, source_id, source_url, used_excerpt,"
@@ -282,9 +283,13 @@ def _withheld_issue_ids(
     for row in db.execute(sql, (json.dumps(ids),)).fetchall():
         ref = store.VendorRef(row[1], row[2], row[3], bool(row[4]), row[5], row[6])
         refs.setdefault(int(row[0]), []).append(ref)
-    if not include_vendor:
-        return set(refs)
-    return {iid for iid, items in refs.items() if not store.vendor_refs_valid(db, items)}
+    notes: dict[int, str] = {}
+    for iid, items in refs.items():
+        if not store.vendor_refs_valid(db, items):
+            notes[iid] = WITHHELD
+        elif not include_vendor:
+            notes[iid] = FMT1_VENDOR_NOTE
+    return notes
 
 
 def _written(
@@ -299,9 +304,11 @@ def _written(
     ids = [one.id for one in issues if one.kind == digests.WRITTEN]
     if not ids:
         return {}
-    withheld_ids = _withheld_issue_ids(db, ids, include_vendor=include_vendor)
-    withheld = {n: Written(0, "", (), withheld=True) for n in ids if n in withheld_ids}
-    ids = [n for n in ids if n not in withheld_ids]
+    withheld_notes = _withheld_issue_notes(db, ids, include_vendor=include_vendor)
+    withheld = {
+        n: Written(0, "", (), withheld_note=withheld_notes[n]) for n in ids if n in withheld_notes
+    }
+    ids = [n for n in ids if n not in withheld_notes]
     if not ids:
         return withheld
     marks = ", ".join("?" * len(ids))

@@ -1257,6 +1257,14 @@ def set_source_state(db: sqlite3.Connection, source_id: int, state: str) -> None
 
 
 def _clear_story_ai(db: sqlite3.Connection, source_id: int, *, excerpt_only: bool) -> None:
+    issuer_ai_sql = (
+        "DELETE FROM issuer_story_ai WHERE story_id IN ("
+        "SELECT a.story_id FROM story_ai a JOIN stories s ON s.id = a.story_id"
+        " WHERE s.source_id = ? AND a.used_vendor_excerpt = 1)"
+        if excerpt_only
+        else "DELETE FROM issuer_story_ai"
+        " WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
+    )
     story_ai_sql = (
         "DELETE FROM story_ai WHERE used_vendor_excerpt = 1"
         " AND story_id IN (SELECT id FROM stories WHERE source_id = ?)"
@@ -1266,10 +1274,7 @@ def _clear_story_ai(db: sqlite3.Connection, source_id: int, *, excerpt_only: boo
     tries_sql = (
         "DELETE FROM story_ai_tries WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
     )
-    issuer_ai_sql = (
-        "DELETE FROM issuer_story_ai WHERE story_id IN (SELECT id FROM stories WHERE source_id = ?)"
-    )
-    for statement in (story_ai_sql, tries_sql, issuer_ai_sql):
+    for statement in (issuer_ai_sql, story_ai_sql, tries_sql):
         db.execute(statement, (source_id,))
 
 
