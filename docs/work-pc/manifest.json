@@ -1,12 +1,12 @@
 {
  "files": {
-  ".agents/agents/mx-adversary.md": "ab45d224e643f7da99186edb60f19fa01e5b2953",
-  ".agents/agents/mx-advisor.md": "2ade0e1ea2ff474741619c0d679201ec29b7fb6f",
-  ".agents/agents/mx-architect.md": "d1c51158ca65e996e909bbdb505851b5e6973361",
-  ".agents/agents/mx-autonomous.md": "d8b933d5ea3e025b86f4500aaa894c3a23fca83f",
-  ".agents/agents/mx-feature.md": "17665b30d9353304704fbca6dcc76565c083bd01",
-  ".agents/agents/mx-invariants.md": "8fafede8716dc85f867b75cf0202a628c19ba55f",
-  ".agents/agents/mx-precise.md": "ffcea46518c4d4608a07a057ac02306a02f0a259",
+  ".agents/agents/mx-adversary.md": "62b5b0a5bab4b5e7b92e3bd30101f43e22958250",
+  ".agents/agents/mx-advisor.md": "75c405860b61b09fbdf6615ac8bfe5e66ec7afa3",
+  ".agents/agents/mx-architect.md": "48f9a45fedbe3cadac8ef6cdaf4f0ffdd94b296e",
+  ".agents/agents/mx-autonomous.md": "05798822d47b894043f1a975fbb29588683ac1d3",
+  ".agents/agents/mx-feature.md": "364296feacb079a158d85231adf4be44f1beb3f1",
+  ".agents/agents/mx-invariants.md": "a7c76bd8418107bc07d0ae65af8be44f5b4e26eb",
+  ".agents/agents/mx-precise.md": "2424a2a9da172c45f076851bc79c5c6e12c9c4ed",
   ".agents/agents/mx-scaffold.md": "39f667a7e690049f36987188e1aa736aa9125198",
   ".agents/environment.json": "0b7c2f3f4594f713cb4c86ef78ccb9e95bd4e957",
   ".agents/hooks.json": "2e317f3531c93cebbe74efcb07fa5b30ed1b23d3",
@@ -56,12 +56,12 @@
   "AGENTS.md": "ea265006d71b1050c64d8ce51d1fe0831df05591",
   "CLAUDE.md": "f1ebba06f5df9a2abc53227ac9c26a6acbc91a8b",
   "DESIGN.md": "a3f79a0cd5b906b62396cf034790fe42303cca15",
-  "GEMINI.md": "9147da311ebf6f55e08c065a673c36c069628a81",
+  "GEMINI.md": "5a6e673d12dbcb640bea50d4291bbc0fc3edd38a",
   "METHODOLOGY-REVIEW.md": "d33bde8219c5e2b2c4a2e5ed2f77da65638ecdef",
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "d9644c2936197b7452f905ac2aa7b3d960b5466a",
+  "VERIFICATION.md": "b72e851b7362b759eb1876d7fcbee1897a3edcb6",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -5938,7 +5938,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "1ff670c0cb5ecf4337c9e54142df4ed250730cf2",
- "head_date": "2026-12-05T22:59:37Z",
- "last_pack": 169
+ "head": "6a4f46f1c414fba60f6fb02fd8e79887d569f915",
+ "head_date": "2026-12-06T00:22:42Z",
+ "last_pack": 170
 }
