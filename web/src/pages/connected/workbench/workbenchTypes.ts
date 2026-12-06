@@ -87,20 +87,25 @@ type N = number | null;
 type SN = string | number | null;
 export type QueryRow = {
   key: string;
+  issuerKey?: string;
   name?: string | null;
   runAsOf?: string | null;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
+  size_currency?: S;
+  sizeCurrency?: S;
   ratios?: Record<string, Ratios>;
   runState?: string;
   runSector?: S;
   currency?: S;
-  taxonomy?: { l1?: S } | null;
+  assetClass?: S;
+  taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", S>> | null;
   composite?: S;
   ratingRank?: N;
   ratingBucket?: S;
-  rv?: Partial<
-    Record<"mid_3y_dm" | "mid_ytm" | "Δ1W" | "Δ1M" | "ΔYTD" | "currency" | "Currency", SN>
-  >;
+  ratingOutlookWatch?: string | readonly string[] | null;
+  ratings?: AgencyRating[];
+  maturity?: { text?: S } | S;
+  rv?: Record<string, SN | undefined>;
   runChanges?: { bottomLine?: S; keyFindings?: readonly string[] } | null;
   storedDeltas?:
     | (Partial<
@@ -117,6 +122,12 @@ export type QueryRow = {
   creditScore?: number | null;
   valuationScore?: number | null;
   factors?: Record<string, number | null>;
+  clearanceStatus?: string | null;
+  postureStatus?: string | null;
+  trendDirection?: string | null;
+  covenants?: {
+    tests?: { applies?: boolean | null; unit?: string; headroom?: string | number | null }[];
+  };
 };
 type Excluded = [issuer: string, reason: string][];
 type Quartile = "min" | "q1" | "median" | "q3" | "max";

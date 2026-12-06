@@ -5,6 +5,11 @@ import { serviceText } from "../api";
 import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
+export type WorkbenchLens = "monitor" | "screener";
+const LENS_BTN =
+  "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
+const LENS_OFF = "text-text-secondary hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
 type Selection = {
   scope: Choice<ScopeSelector>;
@@ -63,10 +68,14 @@ function periodChoice(key: string): Choice<PeriodSelector> {
 export function ScopeBar({
   meta,
   selection,
+  lens = "monitor",
+  onLensChange,
   onChange,
 }: {
   meta: MetaPayload;
   selection: Selection;
+  lens?: WorkbenchLens;
+  onLensChange?: (lens: WorkbenchLens) => void;
   onChange: (selection: Selection) => void;
 }) {
   const choose = <K extends "scope" | "reference" | "period">(
@@ -103,7 +112,22 @@ export function ScopeBar({
   return (
     <div className="cs-cov-card grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
-        <h2 className="text-base font-semibold text-text-link">Monitor</h2>
+        <nav
+          aria-label="Coverage lenses"
+          className="inline-flex items-center gap-1 rounded-ds-sm bg-surface-subtle p-0.5"
+        >
+          {(["monitor", "screener"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={lens === id ? "page" : undefined}
+              onClick={() => onLensChange?.(id)}
+              className={`${LENS_BTN} ${lens === id ? LENS_ON : LENS_OFF}`}
+            >
+              {id === "monitor" ? "Monitor" : "Screener"}
+            </button>
+          ))}
+        </nav>
         <div className="flex items-center gap-3">
           <span role="status" className="text-small text-text-secondary">
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}

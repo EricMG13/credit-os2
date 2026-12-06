@@ -23,7 +23,9 @@ import {
   toggleKey,
   written,
 } from "./MonitorLens";
-import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
+import { DEFAULT_SELECTION, ScopeBar, type WorkbenchLens } from "./ScopeBar";
+import { ScreenerPreview } from "./ScreenerPreview";
+import type { ScreenerMode } from "./screenerPacks";
 import {
   CoverageHttpError,
   fetchCoverageMeta,
@@ -199,19 +201,23 @@ function Monitor({
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
   const [trace, setTrace] = useState<string | null>(null);
+  const [lens, setLens] = useState<WorkbenchLens>("monitor");
+  const [screenerMode, setScreenerMode] = useState<ScreenerMode>("issuers");
   const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
     ...DEFAULT_SELECTION,
     filters: linkedIssuer
       ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
       : DEFAULT_SELECTION.filters,
   }));
+  const queryMode: ScreenerMode = lens === "screener" ? screenerMode : "issuers";
   const { heatmap } = selection.filters;
-  const cohortKey = JSON.stringify([
+  const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
     selection.period,
     withoutField(selection.filters, "heatmap"),
   ]);
+  const cohortKey = `${baseKey}:${queryMode}`;
   const { selector: period } = selection.period;
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
@@ -228,6 +234,7 @@ function Monitor({
         scope: selection.scope.selector,
         recommendationReference: selection.reference.selector,
         periodKey,
+        ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
         cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
         filter: filterAst({ ...selection.filters, heatmap: undefined }),
       };
@@ -243,18 +250,21 @@ function Monitor({
       revision.current = reply.snapshotRevision;
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, cohortKey, selection, refreshed };
+      return { ...reply, baseKey, cohortKey, queryMode, selection, refreshed };
     },
-    [selection, heatmap, cohortKey, periodKey, refreshRevision],
+    [selection, heatmap, baseKey, cohortKey, periodKey, queryMode, refreshRevision],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
+  const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
   const result =
-    !error && !(value instanceof CoverageHttpError) && value?.cohortKey === cohortKey
-      ? value
-      : undefined;
-  const updating = Boolean(result && result.selection !== selection);
+    okValue?.cohortKey === cohortKey && okValue.queryMode === queryMode ? okValue : undefined;
+  const modePending = Boolean(
+    okValue && okValue.baseKey === baseKey && okValue.queryMode !== queryMode,
+  );
+  const updating = (result ? result.selection !== selection : false) || modePending;
+  const showScreener = lens === "screener" && Boolean(result || modePending);
   const workspaceEmpty = meta.data.totalCount === 0;
   const clearAll = () => {
     setSelection(DEFAULT_SELECTION);
@@ -315,11 +325,16 @@ function Monitor({
       onClose={setTrace.bind(null, null)}
     />
   );
+  const peerList = Array.from(
+    new Map(
+      (data?.rows ?? []).map((r) => [r.issuerKey ?? r.key, { ...r, key: r.issuerKey ?? r.key }]),
+    ).values(),
+  ).slice(0, 15);
   const dw = {
     load: loadIssuer,
     periodKey,
     showRec,
-    peers: rows.slice(0, 15),
+    peers: peerList,
     onClose: () => {
       autoRecovered.current = null;
       setInspector(null);
@@ -335,6 +350,8 @@ function Monitor({
       <ScopeBar
         meta={meta.data}
         selection={selection}
+        lens={lens}
+        onLensChange={setLens}
         onChange={(next) => {
           setSelection(
             JSON.stringify(next.reference.selector) === JSON.stringify(selection.reference.selector)
@@ -343,13 +360,28 @@ function Monitor({
           );
         }}
       />
-      {updating && <Alert tone="info" title="Updating issuer filter…" />}
+      {updating && (
+        <Alert tone="info" title={modePending ? "Updating view…" : "Updating issuer filter…"} />
+      )}
       {preview && <Alert tone="info" title="Test preview" />}
       {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />
       ))}
-      {!data ? (
+      {showScreener ? (
+        <ScreenerPreview
+          rows={data?.rows ?? []}
+          totalCount={data?.totalCount ?? 0}
+          loading={modePending}
+          periodKey={periodKey}
+          mode={screenerMode}
+          onModeChange={setScreenerMode}
+          selectedIssuer={linked}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
+        />
+      ) : !data ? (
         <Pending value={failure} error={error} retry={retry} />
       ) : data.rows.length === 0 &&
         (!data.portfolioSummary || selection.filters.leaves.length > 0 || heatmap) ? (
@@ -388,6 +420,7 @@ function Monitor({
               onTrace={(id) => {
                 setTrace(id);
               }}
+              onOpenScreener={setLens.bind(null, "screener")}
             />
           )}
         </MonitorLens>
