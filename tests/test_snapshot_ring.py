@@ -14,7 +14,7 @@ from react_frontend.coverage_engine import snapshot_store as ss
 
 def test_snapshot_revision_changes_for_each_input() -> None:
     key = _key()
-    other = type(key)("b", None, 2, 1, "b", (), "b", "b", "b")
+    other = type(key)("b", None, 2, 1, "b", (), "b", "b", "b", "b")
     for field, value in vars(other).items():
         assert _key(**{field: value}).revision_id() != key.revision_id()
 
