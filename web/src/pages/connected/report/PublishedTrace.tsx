@@ -251,6 +251,10 @@ export function PublishedTraceProvider({
     },
     [folder, inCleanSheet, locate, snapshot, pathway, route],
   );
+  const activeNewsPack =
+    active && locate(active.evidenceItem)?.entry.output.module === "CP-NEWS"
+      ? resolvedNewsPack
+      : null;
   const citationsFor = useCallback(
     (item: string) => {
       const at = locate(item);
@@ -269,10 +273,10 @@ export function PublishedTraceProvider({
     <TraceContext.Provider value={open}>
       <TraceCitations.Provider value={citationsFor}>
         <TraceMetadata.Provider value={metadataFor}>
-          <TraceNewsPack.Provider value={resolvedNewsPack}>
-            <span ref={hostRef} className="hidden" aria-hidden="true" />
-            <ReportBands value={bands}>{children}</ReportBands>
-            {active && (
+          <span ref={hostRef} className="hidden" aria-hidden="true" />
+          <ReportBands value={bands}>{children}</ReportBands>
+          {active && (
+            <TraceNewsPack.Provider value={activeNewsPack}>
               <TraceDrawer
                 trace={active}
                 evidenceHref={evidenceHref(folder, active.evidenceItem)}
@@ -282,8 +286,8 @@ export function PublishedTraceProvider({
                   setSelection({ route, trace: null });
                 }}
               />
-            )}
-          </TraceNewsPack.Provider>
+            </TraceNewsPack.Provider>
+          )}
         </TraceMetadata.Provider>
       </TraceCitations.Provider>
     </TraceContext.Provider>

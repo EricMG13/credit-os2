@@ -15,7 +15,6 @@ import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
 import {
   type Block,
-  blocked,
   containsReference,
   evidencePath,
   type OutputEntry,
@@ -40,6 +39,7 @@ import {
   foldRows,
   recordedBy,
   recordingModules,
+  withheldReason,
 } from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -223,16 +223,6 @@ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | nu
     addCalendarEvent(descriptor, entry, folder, owner, withheld, tables, blocks, seen, rows, gaps);
   }
   return { rows, gaps };
-}
-
-/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
-function withheldReason(entry: OutputEntry) {
-  const cause = blocked(entry)
-    ? "this analysis is not assessable"
-    : entry.output.state?.established === false
-      ? "the state of this analysis is not established"
-      : "";
-  return cause && `These dated events are withheld because ${cause}.`;
 }
 
 function addCalendarEvent(

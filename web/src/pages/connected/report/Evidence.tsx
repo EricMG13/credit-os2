@@ -435,7 +435,7 @@ function EvidenceHandoff({
         entry={entry}
         line={line}
         pathway={run.pathway}
-        newsPack={run.evidence.newsPack ?? null}
+        newsPack={entry.output.module === "CP-NEWS" ? run.evidence.newsPack : null}
       />
     </Tile>
   );
@@ -774,7 +774,9 @@ export function ReportEvidence(props: EvidenceProps) {
         selectedModule={entry?.output.module ?? module}
         pathway={run.pathway}
       />
-      <TraceNewsPack.Provider value={evidence.newsPack ?? null}>
+      <TraceNewsPack.Provider
+        value={entry?.output.module === "CP-NEWS" ? (evidence.newsPack ?? null) : null}
+      >
         <Bento>
           {tab === "trust" && !sourceDetails && (
             <EvidenceTrust

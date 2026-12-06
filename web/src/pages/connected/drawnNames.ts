@@ -30,6 +30,13 @@ export function withoutInstrumentCode(text: string) {
   return found ? `${found.base}${found.marks}` : text;
 }
 
+// A closing suffix in running text leaves the sentence punctuation in place.
+const PROSE_SUFFIX = /(?: \/ |, )(?:BL\d+(?: Corp)?|I\d+US(?: Index)?)(?=[.,;)]|$)/g;
+
+export function withoutProseInstrumentCodes(text: string) {
+  return withoutInstrumentCode(text).replace(PROSE_SUFFIX, "");
+}
+
 const bare = (name: string) => name.replaceAll("**", "");
 
 const keyOf = (name: string, code: string) => JSON.stringify([bare(name), code]);

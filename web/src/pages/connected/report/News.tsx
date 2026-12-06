@@ -147,7 +147,13 @@ function CoverageList({
                     {item.status}
                   </Badge>
                   <span className="text-caption text-text-small-strong">
-                    <Figure>{item.admitted}</Figure> admitted
+                    {item.admitted ? (
+                      <>
+                        <Figure>{item.admitted}</Figure> admitted
+                      </>
+                    ) : (
+                      "Admitted count not stated"
+                    )}
                   </span>
                 </div>
                 <p className="text-caption text-text-secondary">{item.notes}</p>
@@ -178,7 +184,7 @@ function CoverageList({
                   run={run}
                   entry={entry}
                   line={gap.line}
-                  name={`news gap ${String(gap.line)}`}
+                  name={`coverage gap: ${gap.gap}`}
                 />
               </li>
             ))}
@@ -189,22 +195,36 @@ function CoverageList({
   );
 }
 
+function StatedGaps({
+  run,
+  entry,
+  gaps,
+  name,
+}: {
+  run: PublishedRun;
+  entry: OutputEntry;
+  gaps: readonly { text: string; line: number }[];
+  name: string;
+}) {
+  return gaps.map(({ text, line }) => (
+    <GapNote key={`${String(line)}-${text}`}>
+      <span className={`${TRACE_HOST} inline-flex items-center gap-2`}>
+        <span>{text}</span>
+        <NewsTrace run={run} entry={entry} line={line} name={name} />
+      </span>
+    </GapNote>
+  ));
+}
+
 function TimelineTable({
   run,
   entry,
   items,
-  statedGap,
 }: {
   run: PublishedRun;
   entry: OutputEntry;
   items: readonly NewsTimelineEvent[];
-  statedGap: string | null;
 }) {
-  if (items.length === 0) {
-    return (
-      <GapNote>{statedGap ?? "No dated credit news events were recorded for this window."}</GapNote>
-    );
-  }
   return (
     <KitTable aria-label="Credit event timeline" size="md">
       <KitTable.Header>
@@ -256,70 +276,41 @@ function CatalystsList({
   run,
   entry,
   items,
-  statedGap,
 }: {
   run: PublishedRun;
   entry: OutputEntry;
   items: readonly NewsCatalystItem[];
-  statedGap: string | null;
 }) {
-  if (items.length === 0) {
-    return (
-      <div className="grid gap-3">
-        <GapNote>{statedGap ?? "No dated forward catalysts were recorded in this run."}</GapNote>
-        <Button
-          href="#calendar"
-          color="link-gray"
-          size="sm"
-          iconTrailing={ArrowRight}
-          className="w-fit min-h-8 max-[480px]:min-h-11"
-        >
-          Open Issuer calendar
-        </Button>
-      </div>
-    );
-  }
   return (
-    <div className="grid gap-3">
-      <ul className="divide-y divide-border-hairline" aria-label="Forward news catalysts">
-        {items.map((item) => (
-          <li
-            key={item.line}
-            className={`${TRACE_HOST} flex items-start justify-between gap-3 py-2.5 first:pt-0`}
-          >
-            <div className="grid min-w-0 flex-1 gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="cs-num font-mono text-small font-medium text-text-primary tabular-nums">
-                  {item.dateLabel}
-                </span>
-                {item.relevance && (
-                  <Badge size="sm" color="sky">
-                    {item.relevance}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-small font-medium text-text-primary">{item.event}</p>
-              <p className="text-caption text-text-secondary">{item.status}</p>
+    <ul className="divide-y divide-border-hairline" aria-label="Forward news catalysts">
+      {items.map((item) => (
+        <li
+          key={item.line}
+          className={`${TRACE_HOST} flex items-start justify-between gap-3 py-2.5 first:pt-0`}
+        >
+          <div className="grid min-w-0 flex-1 gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="cs-num font-mono text-small font-medium text-text-primary tabular-nums">
+                {item.dateLabel}
+              </span>
+              {item.relevance && (
+                <Badge size="sm" color="sky">
+                  {item.relevance}
+                </Badge>
+              )}
             </div>
-            <NewsTrace
-              run={run}
-              entry={entry}
-              line={item.line}
-              name={`${item.event} on ${item.dateLabel}`}
-            />
-          </li>
-        ))}
-      </ul>
-      <Button
-        href="#calendar"
-        color="link-gray"
-        size="sm"
-        iconTrailing={ArrowRight}
-        className="w-fit min-h-8 max-[480px]:min-h-11"
-      >
-        Open Issuer calendar
-      </Button>
-    </div>
+            <p className="text-small font-medium text-text-primary">{item.event}</p>
+            <p className="text-caption text-text-secondary">{item.status}</p>
+          </div>
+          <NewsTrace
+            run={run}
+            entry={entry}
+            line={item.line}
+            name={`${item.event} on ${item.dateLabel}`}
+          />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -522,21 +513,42 @@ export function ReportNews({ run, view }: { run: PublishedRun; view: ReportView 
           title="Credit event timeline"
           kicker={frozenDate ? `Dated credit events through ${frozenDate}` : undefined}
         >
-          <TimelineTable
+          <StatedGaps
             run={run}
             entry={entry}
-            items={model.timeline.items}
-            statedGap={model.timeline.statedGap}
+            gaps={model.timeline.statedGaps}
+            name="timeline gap"
           />
+          {model.timeline.items.length > 0 ? (
+            <TimelineTable run={run} entry={entry} items={model.timeline.items} />
+          ) : model.timeline.statedGaps.length === 0 ? (
+            <GapNote>No dated credit news events were recorded for this window.</GapNote>
+          ) : null}
         </Tile>
 
         <Tile span={7} label="Forward catalysts" title="Forward catalysts" head="small">
-          <CatalystsList
-            run={run}
-            entry={entry}
-            items={model.catalysts.items}
-            statedGap={model.catalysts.statedGap}
-          />
+          <div className="grid gap-3">
+            <StatedGaps
+              run={run}
+              entry={entry}
+              gaps={model.catalysts.statedGaps}
+              name="catalyst gap"
+            />
+            {model.catalysts.items.length > 0 ? (
+              <CatalystsList run={run} entry={entry} items={model.catalysts.items} />
+            ) : model.catalysts.statedGaps.length === 0 ? (
+              <GapNote>No dated forward catalysts were recorded in this run.</GapNote>
+            ) : null}
+            <Button
+              href="#calendar"
+              color="link-gray"
+              size="sm"
+              iconTrailing={ArrowRight}
+              className="w-fit min-h-8 max-[480px]:min-h-11"
+            >
+              Open Issuer calendar
+            </Button>
+          </div>
         </Tile>
 
         <Tile span={5} label="Limitations" title="Limitations" head="small">

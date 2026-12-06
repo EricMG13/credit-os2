@@ -1,8 +1,18 @@
 import type { ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
-import type { NewsPackEvidence, NewsPackLink } from "../publishedReport";
+import {
+  APPROVED_PORTAL_HOSTS,
+  type NewsPackEvidence,
+  type NewsPackLink,
+} from "../publishedReport";
 
-const NEWS_PACK_TOKEN = /(\bnews_pack:[A-Za-z0-9._-]+\b)/gi;
+// A final period can end a sentence. Colons and hyphens cannot end a partial citation.
+const NEWS_PACK_TOKEN =
+  /((?<![A-Za-z0-9_:-])news_pack:[A-Za-z0-9._-]*[A-Za-z0-9_-](?![A-Za-z0-9_:-]))/g;
+
+export function newsPackTokens(text: string): string[] {
+  return Array.from(text.matchAll(NEWS_PACK_TOKEN), ([token]) => token);
+}
 
 export type ResolvedNewsPackLink = {
   token: string;
@@ -13,34 +23,50 @@ export type ResolvedNewsPackLink = {
 };
 
 /**
- * Validates that a vendor portal URL is strictly an HTTPS URL with a hostname and no control or
- * whitespace characters. Never admits `javascript:`, `http://`, or malformed URLs.
+ * Admits only HTTPS links to approved portals on the standard port, without userinfo or whitespace.
  */
 function safeVendorHttpsUrl(url: string | null | undefined): string | null {
-  if (typeof url !== "string") return null;
-  const trimmed = url.trim();
-  if (!/^https:\/\//i.test(trimmed) || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" || !parsed.hostname) return null;
-    return trimmed;
-  } catch {
+  if (
+    typeof url !== "string" ||
+    url !== url.trim() ||
+    !/^https:\/\/[^/\\?#]/i.test(url) ||
+    /[\s\\\u0000-\u001f\u007f]/.test(url)
+  )
     return null;
+  // Reject any userinfo delimiter in the authority, including an empty userinfo field.
+  if (/^https:\/\/[^/\\?#]*@/i.test(url)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
   }
+  const { protocol, hostname, username, password, port } = parsed;
+  if (protocol !== "https:" || !hostname || username || password || port) return null;
+  return APPROVED_PORTAL_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`))
+    ? url
+    : null;
 }
 
 function resolveNewsPackLink(
   token: string,
   newsPack: NewsPackEvidence | null | undefined,
 ): ResolvedNewsPackLink | null {
-  if (!newsPack?.links) return null;
-  const links = newsPack.links;
-  let link: NewsPackLink | undefined = Object.hasOwn(links, token) ? links[token] : undefined;
-  if (!link) {
-    const target = token.toLowerCase();
-    link = Object.values(links).find((candidate) => candidate.citationId.toLowerCase() === target);
-  }
-  if (!link || !Object.is(link.fetchEligible, false)) return null;
+  const links = newsPack?.links;
+  if (!links || !Object.hasOwn(links, token)) return null;
+  const link = links[token];
+  if (
+    !link ||
+    typeof link !== "object" ||
+    Array.isArray(link) ||
+    ("citationId" in link && link.citationId !== token) ||
+    !Object.is(link.fetchEligible, false) ||
+    ![link.sourceName, link.title, link.publishedAt].every(
+      (value) => value == null || typeof value === "string",
+    )
+  )
+    return null;
   const href = safeVendorHttpsUrl(link.displayOnlyUrl);
   if (!href) return null;
   const tooltip = [link.sourceName, link.title].filter(Boolean).join(" — ") || token;
@@ -55,11 +81,12 @@ function resolveNewsPackLink(
 
 export function validNewsPackLinks(
   newsPack: NewsPackEvidence | null | undefined,
+  citedTokens: ReadonlySet<string>,
 ): ResolvedNewsPackLink[] {
   if (!newsPack?.links) return [];
   const resolved: ResolvedNewsPackLink[] = [];
-  for (const [key, link] of Object.entries(newsPack.links)) {
-    const item = resolveNewsPackLink(link.citationId || key, newsPack);
+  for (const token of citedTokens) {
+    const item = resolveNewsPackLink(token, newsPack);
     if (item) resolved.push(item);
   }
   return resolved;
@@ -96,12 +123,12 @@ export function NewsPackText({
   text: string;
   newsPack: NewsPackEvidence | null | undefined;
 }): ReactNode {
-  if (!newsPack || !/news_pack:/i.test(text)) return text;
+  if (!newsPack || !text.includes("news_pack:")) return text;
   const parts = text.split(NEWS_PACK_TOKEN);
   if (parts.length === 1) return text;
   return parts.map((part, index) => {
     if (!part) return null;
-    if (/^news_pack:[A-Za-z0-9._-]+$/i.test(part)) {
+    if (index % 2 === 1) {
       const resolved = resolveNewsPackLink(part, newsPack);
       if (resolved) {
         return <NewsPackVendorLink key={`${part}-${String(index)}`} resolved={resolved} />;

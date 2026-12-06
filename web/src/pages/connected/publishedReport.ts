@@ -237,7 +237,29 @@ type ForecastReplay = {
   calculationLine: number;
 };
 
-type NewsPackLink = {
+// Mirrors the sealed-pack portal allowlist in deploy_workflow/intel/sanitize.py.
+export const APPROVED_PORTAL_HOSTS = [
+  "app.creditsights.com",
+  "www.creditsights.com",
+  "levfininsights.com",
+  "www.capitaliq.spglobal.com",
+  "www.spglobal.com",
+  "www.moodys.com",
+  "ratings.moodys.com",
+  "www.fitchratings.com",
+  "www.fitchsolutions.com",
+  "blinks.bloomberg.com",
+  "www.bloomberg.com",
+  "www.rbccm.com",
+  "ny.matrix.ms.com",
+  "www.morganstanley.com",
+  "neo.ubs.com",
+  "www.ubs.com",
+  "globalmarkets.bnpparibas.com",
+  "marquee.gs.com",
+] as const;
+
+export type NewsPackLink = {
   citationId: string;
   displayOnlyUrl: string;
   badge: string;

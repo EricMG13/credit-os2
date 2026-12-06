@@ -13,7 +13,12 @@ import {
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
-import { NewsPackText, NewsPackVendorLink, validNewsPackLinks } from "./newsPackLinks";
+import {
+  newsPackTokens,
+  NewsPackVendorLink,
+  validNewsPackLinks,
+  type ResolvedNewsPackLink,
+} from "./newsPackLinks";
 import { GapText } from "@/pages/library/parts/GapText";
 import { lineIsHidden } from "./evidenceDrawn";
 import { cx } from "@/utils/cx";
@@ -274,7 +279,6 @@ function SourceTable({
   rowTarget,
   slots,
   largest,
-  newsPack,
 }: {
   group: SourceGroup;
   cited: Cited;
@@ -285,7 +289,6 @@ function SourceTable({
   rowTarget?: number;
   slots: ReadonlyMap<string, TypeSlot>;
   largest: number;
-  newsPack?: NewsPackEvidence | null;
 }) {
   const headings = [
     "File",
@@ -410,9 +413,7 @@ function SourceTable({
                                 </>
                               ) : (
                                 <>
-                                  <span>
-                                    <NewsPackText text={label} newsPack={newsPack} />
-                                  </span>
+                                  <span>{label}</span>
                                   {note !== null && (
                                     <span className="text-caption text-text-tertiary">{note}</span>
                                   )}
@@ -469,12 +470,10 @@ function UnmatchedCitations({
   cited,
   folder,
   pathway,
-  newsPack,
 }: {
   cited: Cited;
   folder: string;
   pathway?: string | null;
-  newsPack?: NewsPackEvidence | null;
 }) {
   const id = useId();
   const rows = [...cited.unmatched];
@@ -492,7 +491,7 @@ function UnmatchedCitations({
             <li key={reason} className="flex flex-wrap items-center gap-x-3">
               <span className="wrap-anywhere">
                 {`${String(list.length)} · `}
-                <NewsPackText text={readerText(reason, pathway)} newsPack={newsPack} />
+                {readerText(reason, pathway)}
               </span>
               {first && (
                 <a
@@ -572,9 +571,26 @@ function SecOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
   );
 }
 
-function VendorNewsSources({ newsPack }: { newsPack: NewsPackEvidence }) {
-  const links = validNewsPackLinks(newsPack);
-  if (links.length === 0) return null;
+function citedNewsPackTokens(entries: readonly OutputEntry[]): Set<string> {
+  const tokens = new Set<string>();
+  for (const entry of entries) {
+    if (entry.output.module !== "CP-NEWS" || entry.output.parseError) continue;
+    for (const { blocks } of entry.sections) {
+      for (const block of blocks) {
+        const parts =
+          block.type === "table"
+            ? [...block.headers, ...block.rows.flatMap(({ cells }) => cells)]
+            : [block.text ?? ""];
+        for (const part of parts) {
+          for (const token of newsPackTokens(part)) tokens.add(token);
+        }
+      }
+    }
+  }
+  return tokens;
+}
+
+function VendorNewsSources({ links }: { links: ResolvedNewsPackLink[] }) {
   return (
     <div className="grid min-w-0 gap-2">
       <h4 className="flex items-center gap-2 text-h4 font-medium text-text-primary">
@@ -632,9 +648,12 @@ export function EvidenceSources({
   rowTarget?: number;
   newsPack?: NewsPackEvidence | null;
 }) {
+  const selected = entries.filter(
+    (entry) => entry.selected && (!module || entry.output.module === module),
+  );
   const cited = citationsByFile(
     snapshot,
-    entries.filter((entry) => entry.selected && (!module || entry.output.module === module)),
+    selected,
     new Set(sourceGroups.flatMap(({ rows }) => rows.map(({ name }) => name))),
   );
   // A row stays when its module read it or when a citation in scope names it.
@@ -664,7 +683,7 @@ export function EvidenceSources({
     })),
     ...(largest > 0 ? [USED_LEGEND] : []),
   ];
-  const vendorLinks = !module || module === "CP-NEWS" ? validNewsPackLinks(newsPack) : [];
+  const vendorLinks = newsPack ? validNewsPackLinks(newsPack, citedNewsPackTokens(selected)) : [];
   const none = shown.every(({ rows }) => rows.length === 0) && vendorLinks.length === 0;
   return (
     <Tile
@@ -674,7 +693,7 @@ export function EvidenceSources({
       kicker="The supplied files, and which modules read them."
       className="cs-mod-card"
     >
-      <UnmatchedCitations cited={cited} folder={folder} pathway={pathway} newsPack={newsPack} />
+      <UnmatchedCitations cited={cited} folder={folder} pathway={pathway} />
       {none ? (
         <EmptyState className="py-5">
           <EmptyState.Header>
@@ -703,10 +722,9 @@ export function EvidenceSources({
               rowTarget={rowTarget}
               slots={slots}
               largest={largest}
-              newsPack={newsPack}
             />
           ))}
-          {newsPack && vendorLinks.length > 0 && <VendorNewsSources newsPack={newsPack} />}
+          {vendorLinks.length > 0 && <VendorNewsSources links={vendorLinks} />}
         </>
       )}
     </Tile>

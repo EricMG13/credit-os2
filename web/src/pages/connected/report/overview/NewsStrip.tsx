@@ -11,7 +11,7 @@ import { Tile } from "./Tile";
 export function NewsStrip({ run, view }: { run: PublishedRun; view: ReportView }) {
   const model = buildNewsModel(run, view);
   if (!model) return null;
-  const events = overviewNewsEvents(model, run.asOf);
+  const events = overviewNewsEvents(model);
   if (events.length === 0) return null;
 
   return (

@@ -1,6 +1,7 @@
 import { periodLabel } from "@/utils/periodLabel";
-import { drawnEntry, withoutInstrumentCode } from "../drawnNames";
+import { drawnEntry, withoutProseInstrumentCodes } from "../drawnNames";
 import {
+  APPROVED_PORTAL_HOSTS,
   containsReference,
   passages,
   readParagraph,
@@ -15,6 +16,7 @@ import {
 import { readFinding } from "../ReportContent";
 import type { ReportView } from "../reportView";
 import { shortAsOfDate } from "../runFigures";
+import { withheldReason } from "./calendarRows";
 import { carriesUnreadId } from "./overview/reason";
 
 export type TextBlock = Extract<Block, { type: "text" }>;
@@ -28,7 +30,12 @@ const INLINE_OPAQUE_PATTERN = new RegExp(
   String.raw`\x60?${INLINE_OPAQUE_CITATION.source}\x60?`,
   "gi",
 );
-const WINDOW_PATTERN = /\b(Trailing\s+\d+[MY]|Since prior run(?:\s*\([^)]+\))?)(?=$|[\s.,;])/i;
+const PORTAL_HOST = new RegExp(
+  String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:${APPROVED_PORTAL_HOSTS.map((host) => host.replaceAll(".", "\\.")).join("|")})(?![\w-]|\.[\w.-])(?::\d+)?(?:/[^\s)>,;\]]*)?`,
+  "gi",
+);
+const EMAIL_HEADER = /^[ \t]*(?:From|Sent|Subject|To):[^\r\n]*(?:\r?\n|$)/gim;
+const WINDOW_PATTERN = /\b(Trailing \d+[MY]|Since prior run(?: ?\([^()]+\))?)(?=$|[\s.,;])/i;
 
 export type NewsTimelineEvent = {
   isoDate: string | null;
@@ -64,16 +71,20 @@ export type NewsGapItem = {
   line: number;
 };
 
+type StatedGap = { text: string; line: number };
+type NewsRows<Item> = { items: Item[]; statedGaps: StatedGap[] };
+
 export type NewsModel = {
   entry: OutputEntry;
   windowLabel: string | null;
+  effectiveAsOf: string | null;
   frozenDate: string | null;
   bottomLine: TextBlock[];
   keyFindings: TextBlock[];
   contrary: TextBlock[];
   limitations: TextBlock[];
-  timeline: { items: NewsTimelineEvent[]; statedGap: string | null };
-  catalysts: { items: NewsCatalystItem[]; statedGap: string | null };
+  timeline: NewsRows<NewsTimelineEvent>;
+  catalysts: NewsRows<NewsCatalystItem>;
   coverage: NewsCoverageLane[];
   gaps: NewsGapItem[];
 };
@@ -88,7 +99,7 @@ function isIsoDay(value: string | null | undefined): value is string {
 /** Strips opaque news_pack / web IDs, URLs, closing Bloomberg codes, and methodology codes. */
 function cleanNewsText(raw: string, pathway?: string | null, fallback = "See Evidence"): string {
   const cleaned = stripOpaqueTokens(raw);
-  const read = readerText(withoutInstrumentCode(cleaned), pathway).trim();
+  const read = readerText(withoutProseInstrumentCodes(cleaned), pathway).trim();
   if (!read) return fallback;
   if (!containsReference(read) && !carriesUnreadId(read)) return read;
   const safeWords = withoutReferences(read).trim();
@@ -98,23 +109,26 @@ function cleanNewsText(raw: string, pathway?: string | null, fallback = "See Evi
 
 /** Strips inline opaque citations while keeping surrounding prose grammatical. */
 function stripOpaqueTokens(raw: string): string {
-  return raw
+  const compact = raw
+    .replace(EMAIL_HEADER, "")
     .replace(INLINE_OPAQUE_PATTERN, "")
-    .replace(/\[\s*(?:[,;]\s*)*\]/g, "")
-    .replace(/\(\s*(?:[,;]\s*)*\)/g, "")
-    .replace(/\s+([,.;:)\]])/g, "$1")
-    .replace(/([([])\s+/g, "$1")
-    .replace(/([,;])\s*(?=[,;])/g, "")
-    .replace(/\s{2,}/g, " ")
-    .replace(/[\s,;:(]+$/g, "")
-    .trim();
+    .replace(PORTAL_HOST, "")
+    .replace(/\s+/g, " ")
+    .replace(/\[ *(?:[,;] *)*\]|\( *(?:[,;] *)*\)/g, "")
+    .replace(/ +/g, " ")
+    .replace(/ +([,.;:)\]])/g, "$1")
+    .replace(/([([]) +/g, "$1")
+    .replace(/[,;] *(?=[,;])/g, "");
+  let end = compact.length;
+  while (end > 0 && " ,;:(".includes(compact.charAt(end - 1))) end -= 1;
+  return compact.slice(0, end).trimStart();
 }
 
 /** Cleans a narrative paragraph or lead line for non-Evidence reader views. */
 function cleanNewsProse(raw: string, pathway?: string | null): string | null {
   const cleaned = stripOpaqueTokens(raw).replaceAll("**", "").replaceAll("`", "").trim();
   if (!cleaned) return null;
-  const read = readerText(withoutInstrumentCode(cleaned), pathway).trim();
+  const read = readerText(withoutProseInstrumentCodes(cleaned), pathway).trim();
   if (!read || containsReference(read) || carriesUnreadId(read)) return null;
   return read;
 }
@@ -142,7 +156,7 @@ function extractWindowFromCoverage(table: Table | undefined): string | null {
   for (const row of table.rows) {
     const lane = row.cells[laneAt]?.trim() ?? "";
     if (!/news pack/i.test(lane)) continue;
-    const match = WINDOW_PATTERN.exec(row.cells[notesAt] ?? "");
+    const match = WINDOW_PATTERN.exec((row.cells[notesAt] ?? "").replace(/\s+/g, " "));
     if (match?.[1]) return match[1].trim();
   }
   return null;
@@ -154,7 +168,7 @@ function extractWindowFromSections(sections: readonly Section[]): string | null 
     if (!section) continue;
     for (const block of section.blocks) {
       if (block.type !== "text") continue;
-      const match = WINDOW_PATTERN.exec(block.text);
+      const match = WINDOW_PATTERN.exec(block.text.replace(/\s+/g, " "));
       if (match?.[1]) return match[1].trim();
     }
   }
@@ -179,25 +193,28 @@ function columnIndex(headers: readonly string[], name: RegExp): number {
   return headers.findIndex((header) => name.test(header.trim()));
 }
 
-function parseTimeline(
-  entry: OutputEntry,
-  pathway?: string | null,
-): { items: NewsTimelineEvent[]; statedGap: string | null } {
+function statedRowGap(event: string, date: string): string | null {
+  if (STATED_GAP.test(event)) return event;
+  return STATED_GAP.test(date) ? date : null;
+}
+
+function parseTimeline(entry: OutputEntry, pathway?: string | null): NewsRows<NewsTimelineEvent> {
   const section = sectionByHeading(entry.sections, /^Credit event timeline$/i);
   const table = tableInSection(section);
-  if (!table || table.rows.length === 0) return { items: [], statedGap: null };
+  if (!table || table.rows.length === 0) return { items: [], statedGaps: [] };
   const dateAt = columnIndex(table.headers, /^date$/i);
   const pillarAt = columnIndex(table.headers, /^pillar$/i);
   const eventAt = columnIndex(table.headers, /^event$/i);
   const dirAt = columnIndex(table.headers, /^direction$/i);
   const corrAt = columnIndex(table.headers, /^corroboration$/i);
   const items: NewsTimelineEvent[] = [];
-  let statedGap: string | null = null;
+  const statedGaps: StatedGap[] = [];
   for (const row of table.rows) {
     const rawDate = (dateAt >= 0 ? row.cells[dateAt] : row.cells[0])?.trim() ?? "";
     const rawEvent = (eventAt >= 0 ? row.cells[eventAt] : row.cells[2])?.trim() ?? "";
-    if (STATED_GAP.test(rawDate) || STATED_GAP.test(rawEvent)) {
-      statedGap ??= cleanNewsText(rawEvent || rawDate, pathway, "No dated events recorded.");
+    const gap = statedRowGap(rawEvent, rawDate);
+    if (gap) {
+      statedGaps.push({ text: cleanNewsText(gap, pathway), line: row.line });
       continue;
     }
     const isoDate = isIsoDay(rawDate) ? rawDate : null;
@@ -215,17 +232,17 @@ function parseTimeline(
       direction: cleanNewsText(
         (dirAt >= 0 ? row.cells[dirAt] : row.cells[3]) ?? "",
         pathway,
-        "Neutral",
+        "Not stated",
       ),
       corroboration: cleanNewsText(
         (corrAt >= 0 ? row.cells[corrAt] : row.cells[4]) ?? "",
         pathway,
-        "Reported",
+        "Not stated",
       ),
       line: row.line,
     });
   }
-  return { items, statedGap: items.length === 0 ? statedGap : null };
+  return { items, statedGaps };
 }
 
 const RELEVANCE_LABEL: Record<string, string> = {
@@ -234,27 +251,24 @@ const RELEVANCE_LABEL: Record<string, string> = {
   Rating: "Rating-related event",
 };
 
-function parseCatalysts(
-  entry: OutputEntry,
-  pathway?: string | null,
-): { items: NewsCatalystItem[]; statedGap: string | null } {
-  const eventMeta = entry.output.events?.[0];
-  const statedEventGap =
-    typeof eventMeta?.gap === "string" && eventMeta.gap.trim()
-      ? cleanNewsText(eventMeta.gap.trim(), pathway, "No dated catalysts recorded.")
-      : null;
+function parseCatalysts(entry: OutputEntry, pathway?: string | null): NewsRows<NewsCatalystItem> {
   const section = sectionByHeading(entry.sections, /^Events:\s*Issuer news catalysts$/i);
   const table = tableInSection(section);
-  if (!table || table.rows.length === 0) return { items: [], statedGap: statedEventGap };
+  if (!table) return { items: [], statedGaps: [] };
+  const eventMeta = entry.output.events?.find(({ table: line }) => line === table.line);
+  const statedGaps: StatedGap[] = [];
+  const withheld = withheldReason(entry);
+  if (withheld) statedGaps.push({ text: withheld, line: table.line });
+  if (typeof eventMeta?.gap === "string" && eventMeta.gap.trim()) {
+    statedGaps.push({ text: cleanNewsText(eventMeta.gap, pathway), line: table.line });
+  }
   const items: NewsCatalystItem[] = [];
-  let rowGap: string | null = statedEventGap;
   for (const row of table.rows) {
     const rawDate = (row.cells[0] ?? "").trim();
     const rawEvent = (row.cells[3] ?? "").trim();
-    if (STATED_GAP.test(rawDate) || STATED_GAP.test(rawEvent)) {
-      rowGap ??= cleanNewsText(rawEvent || rawDate, pathway, "No dated catalysts recorded.");
-      continue;
-    }
+    const gap = statedRowGap(rawEvent, rawDate);
+    if (gap) statedGaps.push({ text: cleanNewsText(gap, pathway), line: row.line });
+    if (gap || withheld) continue;
     const rawStatus = (row.cells[4] ?? "").trim();
     const rawRel = (row.cells[6] ?? "").trim();
     const relText = RELEVANCE_LABEL[rawRel] ?? rawRel;
@@ -264,12 +278,12 @@ function parseCatalysts(
         : cleanNewsText(rawDate, pathway, "Undated"),
       precision: cleanNewsText(row.cells[1] ?? "", pathway, ""),
       event: cleanNewsText(rawEvent, pathway),
-      status: cleanNewsText(rawStatus, pathway, "Scheduled"),
+      status: cleanNewsText(rawStatus, pathway, "Not stated"),
       relevance: cleanNewsText(relText, pathway, ""),
       line: row.line,
     });
   }
-  return { items, statedGap: items.length === 0 ? rowGap : null };
+  return { items, statedGaps };
 }
 
 function parseCoverage(table: Table | undefined, pathway?: string | null): NewsCoverageLane[] {
@@ -292,7 +306,7 @@ function parseCoverage(table: Table | undefined, pathway?: string | null): NewsC
     admitted: cleanNewsText(
       (admittedAt >= 0 ? row.cells[admittedAt] : row.cells[2]) ?? "",
       pathway,
-      "0",
+      "",
     ),
     notes: cleanNewsText(
       (notesAt >= 0 ? row.cells[notesAt] : row.cells[3]) ?? "",
@@ -314,7 +328,7 @@ function parseGaps(entry: OutputEntry, pathway?: string | null): NewsGapItem[] {
     if (!gap || /^none\.?$/i.test(gap)) return [];
     return [
       {
-        severity: cleanNewsText(severity, pathway, "Minor"),
+        severity: cleanNewsText(severity, pathway, ""),
         gap: cleanNewsText(gap, pathway),
         impact: cleanNewsText(impact, pathway, ""),
         line: row.line,
@@ -336,11 +350,12 @@ export function buildNewsModel(run: PublishedRun, view: ReportView): NewsModel |
   const bySlot = (heading: string) =>
     readableBlocks(slotSections.find((section) => section.heading === heading));
   const asOfRaw = run.asOf ?? run.evidence.newsPack?.asOf ?? null;
-  const frozenDate = isIsoDay(asOfRaw) ? shortAsOfDate(asOfRaw) : null;
+  const effectiveAsOf = isIsoDay(asOfRaw) ? asOfRaw : null;
   return {
     entry,
     windowLabel: resolveWindowLabel(run, entry, coverageTable),
-    frozenDate,
+    effectiveAsOf,
+    frozenDate: effectiveAsOf ? shortAsOfDate(effectiveAsOf) : null,
     bottomLine: bySlot("Bottom line"),
     keyFindings: bySlot("Key findings"),
     contrary: bySlot("Contrary evidence and what would change the view"),
@@ -353,22 +368,20 @@ export function buildNewsModel(run: PublishedRun, view: ReportView): NewsModel |
 }
 
 /** At most 3 dated credit-news events <= asOf, newest first, for the Overview highlight strip. */
-export function overviewNewsEvents(
-  model: NewsModel,
-  asOf: string | null | undefined,
-): NewsTimelineEvent[] {
-  const cutoff = isIsoDay(asOf) ? asOf : null;
+export function overviewNewsEvents(model: NewsModel): NewsTimelineEvent[] {
+  const cutoff = model.effectiveAsOf;
+  if (cutoff === null) return [];
   return model.timeline.items
-    .filter((item): item is NewsTimelineEvent & { isoDate: string } => {
-      if (!item.isoDate) return false;
-      return cutoff === null || item.isoDate <= cutoff;
-    })
+    .filter(
+      (item): item is NewsTimelineEvent & { isoDate: string } =>
+        item.isoDate !== null && item.isoDate <= cutoff,
+    )
     .sort((a, b) => b.isoDate.localeCompare(a.isoDate))
     .slice(0, 3);
 }
 
 export function newsParagraphParts(block: TextBlock, pathway?: string | null) {
-  const finding = readFinding(block.text);
+  const finding = readFinding(block.text.replace(EMAIL_HEADER, ""));
   const rawLead = "lead" in finding ? finding.lead : null;
   const lead = rawLead ? cleanNewsProse(rawLead, pathway) : null;
   const body = finding.body ? cleanNewsProse(finding.body, pathway) : null;
