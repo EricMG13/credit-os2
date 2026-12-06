@@ -21,7 +21,12 @@ const sections: Section[] = [
     line: 40,
     blocks: [
       { type: "text", line: 41, end: 41, text: "The debt schedule follows." },
-      { type: "tableError", line: 42, message: DIAGNOSTIC, raw: "| Facility |\n| --- |\n| a | b |" },
+      {
+        type: "tableError",
+        line: 42,
+        message: DIAGNOSTIC,
+        raw: "| Facility |\n| --- |\n| a | b |",
+      },
     ],
   },
 ] as unknown as Section[];
@@ -34,9 +39,7 @@ const entry = {
 const used = new Set([40]);
 
 it("holds a section with a malformed table in Evidence even when a paragraph drew it", () => {
-  expect(moduleRecords(entry, null, used).evidence).toEqual([
-    { title: "Debt schedule", line: 40 },
-  ]);
+  expect(moduleRecords(entry, null, used).evidence).toEqual([{ title: "Debt schedule", line: 40 }]);
 });
 
 it("says the record is held in Evidence, never that the run has no records, and hides the diagnostic", () => {
