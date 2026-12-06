@@ -1,0 +1,260 @@
+import json
+import logging
+import os
+import sqlite3
+import tempfile
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import CancelledError as _Cancel
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from time import monotonic
+from typing import Any, Literal, NotRequired, TypedDict, Unpack
+
+from deploy_workflow.market_file import MarketIssuer
+from deploy_workflow.signal import issuer_view, issuers
+from react_frontend import market
+
+PROJECTION_RELATIVE_PATH = Path("_engine") / "coverage_signal_projection.json"
+CALLER_DEADLINE_SECONDS = 0.250
+INTERNAL_WAIT_CAP_SECONDS = 0.200
+SIGNAL_STATES = frozenset({"ok", "empty", "stale", "locked", "disconnected", "disabled"})
+type _State = Literal["ok", "empty", "stale", "locked", "disconnected", "disabled"]
+type _Payload = Mapping[str, Any]
+type _Load = Callable[[Path], SignalProjection | None] | None
+_LOG = logging.getLogger(__name__)
+_READ_ERRORS = (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError, _Cancel)
+_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[Path, threading.Lock] = {}
+_RESERVED: dict[Path, int] = {}
+_PUBLISHED: dict[Path, int] = {}
+
+
+def _lock_for(path: Path) -> threading.Lock:
+    path = path.resolve(strict=False)
+    with _LOCKS_GUARD:
+        return _PATH_LOCKS.setdefault(path, threading.Lock())
+
+
+def projection_path(root: Path) -> Path:
+    return root / PROJECTION_RELATIVE_PATH
+
+
+@dataclass(frozen=True)
+class PinnedSignalIdentity:
+    library_key: str
+    name: str
+    cik: str = ""
+    aliases: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SignalProjection:
+    generation: int
+    published_at: str
+    news_by_library_key: Mapping[str, Any]
+    linked_identities: tuple[PinnedSignalIdentity, ...]
+    story_count: int
+
+
+@dataclass(frozen=True)
+class ProjectionReadResult:
+    state: _State
+    projection: SignalProjection | None
+    elapsed_ms: float
+    revision: str
+
+
+def _read_json(path: Path) -> _Payload:
+    _refuse_links(path)
+    try:
+        raw = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
+        raise ValueError("Invalid Signal projection generation")
+    return raw
+
+
+def _refuse_links(path: Path) -> None:
+    if path.is_symlink() or path.parent.is_symlink():
+        raise OSError("Signal projection and store paths must not use symbolic links")
+
+
+def _load_projection(path: Path) -> SignalProjection | None:
+    if not (raw := _read_json(path)):
+        return None
+    news = raw["news"]
+    links = tuple(
+        PinnedSignalIdentity(**(i | {"aliases": tuple(i.get("aliases", ()))}))
+        for i in raw.get("identities", ())
+    )
+    count = sum(i.get("count7d", 0) for i in news.values())
+    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count)
+
+
+class SignalProjectionPublisher:
+    def __init__(self, root: Path) -> None:
+        self._path = projection_path(Path(root))
+        self._signal_db = Path(root) / "signal" / "signal.db"
+        self._resolved = self._path.resolve(strict=False)
+        self._lock = _lock_for(self._path)
+
+    def _current(self) -> int:
+        disk = int(_read_json(self._path).get("generation", 0))
+        return max(_PUBLISHED.get(self._resolved, 0), disk)
+
+    def next_generation(self) -> int:
+        with self._lock:
+            generation = 1 + max(_RESERVED.get(self._resolved, 0), self._current())
+            _RESERVED[self._resolved] = generation
+            return generation
+
+    def publish_candidate(
+        self, candidate_generation: int, payload: _Payload, *, published_at: str | None = None
+    ) -> bool:
+        with self._lock:
+            if candidate_generation <= self._current():
+                return False
+            stamp = published_at or datetime.now(UTC).isoformat()
+            data = {"news": payload.get("news", {}), "identities": payload.get("identities", [])}
+            data.update(generation=candidate_generation, publishedAt=stamp)
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".cov-sig-", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    os.fchmod(fd, 0o600)
+                    json.dump(data, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self._path)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+            _PUBLISHED[self._resolved] = candidate_generation
+            return True
+
+    def publish_from_store(
+        self, library: Sequence[Any] = (), *, now: datetime | None = None
+    ) -> int | None:
+        path = self._signal_db
+        _refuse_links(path)
+        if not path.is_file():
+            return None
+        generation = self.next_generation()
+        at = now or datetime.now(UTC)
+        with closing(sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            news = issuer_view.news_by_library_key(db, at, library)
+            identities = [
+                asdict(PinnedSignalIdentity(key, link.name, link.cik or "", link.aliases))
+                for link in issuers.every(db)
+                if (key := link.library_key) and key != issuers.UNLINKED
+            ]
+        payload = {"news": news, "identities": identities}
+        saved = self.publish_candidate(generation, payload, published_at=at.isoformat())
+        return generation if saved else None
+
+
+class SignalProjectionReader:
+    def __init__(self) -> None:
+        self._executor = ThreadPoolExecutor(2, thread_name_prefix="coverage-signal-read")
+        self._lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(2)
+        self._last_good: SignalProjection | None = None
+        self._closed = False
+        # Thread startup can block in submit. Pay that cost before serving requests.
+        started = threading.Event()
+        try:
+            for _ in range(2):
+                self._executor.submit(started.wait)
+        finally:
+            started.set()
+
+    def read(
+        self, path: Path, *, enabled: bool = True, deadline_s: float = 0.25, reader_fn: _Load = None
+    ) -> ProjectionReadResult:
+        if not enabled:
+            return ProjectionReadResult("disabled", None, 0.0, "disabled")
+        t0, load = monotonic(), reader_fn or _load_projection
+
+        def run() -> SignalProjection | None:
+            try:
+                return load(path)
+            finally:
+                self._slots.release()
+
+        with self._lock:
+            if self._closed:
+                return _result("disconnected", self._last_good, t0)
+            cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
+            if cap <= 0 or not self._slots.acquire(blocking=False):
+                return _result("locked", self._last_good, t0)
+            future = self._executor.submit(run)
+        state: _State = "disconnected"
+        proj = None
+        if not wait([future], timeout=cap).done:
+            if future.cancel():
+                self._slots.release()
+            state = "locked"
+        else:
+            try:
+                proj = future.result()
+            except _READ_ERRORS as err:
+                _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
+        with self._lock:
+            if proj is not None:
+                if self._last_good is not None and proj.generation < self._last_good.generation:
+                    proj = self._last_good
+                self._last_good = proj
+                state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
+            return _result(state, self._last_good, t0)
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _result(state: _State, projection: SignalProjection | None, t0: float) -> ProjectionReadResult:
+    revision = f"gen:{projection.generation}" if projection is not None else state
+    state = "stale" if projection is not None and state in {"locked", "disconnected"} else state
+    return ProjectionReadResult(state, projection, (monotonic() - t0) * 1_000, revision)
+
+
+class _ReadOptions(TypedDict):
+    signal_root: Path | None
+    market_desk: market.Desk | None
+    signal_reader: NotRequired[SignalProjectionReader | None]
+    projection_path: NotRequired[Path | None]
+    signal_enabled: NotRequired[bool]
+    reader_fn: NotRequired[_Load]
+
+
+def issuer_identities_with_pin(
+    publication: _Payload | None, **options: Unpack[_ReadOptions]
+) -> tuple[MarketIssuer, ...]:
+    t0 = monotonic()
+    desk = options["market_desk"]
+    reader, path = options.get("signal_reader"), options.get("projection_path")
+    pinned: tuple[MarketIssuer, ...] = ()
+    if reader and path is not None:
+        enabled, load = options.get("signal_enabled", True), options.get("reader_fn")
+        budget = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0))
+        result = reader.read(path, enabled=enabled, deadline_s=budget, reader_fn=load)
+        if result.state in {"ok", "empty"} and (proj := result.projection) is not None:
+            pinned = tuple(
+                MarketIssuer(i.library_key, i.name, i.cik, aliases=i.aliases)
+                for i in proj.linked_identities
+            )
+            if desk is not None:
+                desk.update_pinned_signal_identities(pinned, generation=proj.generation)
+    if desk is not None:
+        remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
+        pinned = desk.pinned_signal_identities(deadline_s=remaining)
+    ordered = sorted(pinned, key=lambda i: (i.key, i.name, i.cik))
+    return market.issuer_identities(publication, None, pinned=ordered)

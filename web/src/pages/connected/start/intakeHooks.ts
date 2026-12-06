@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { getLatestIssuerRun } from "../api";
-import { type Place, type IntakeView, accessibleText, placeOf } from "./intake";
+import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
 import { focusField } from "./fields";
 
 /**
@@ -120,4 +120,81 @@ export function useIntakeFocus(
     )
       remembered.node.focus();
   }, [busy, focusedBeforeRef]);
+}
+
+function parseRvMatch(raw: unknown): RvMatchView | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const d = raw as {
+    matchState?: unknown;
+    classification?: { suggestedSector?: unknown } | null;
+    catalog?: { l1?: unknown; l2ByL1?: Record<string, unknown> } | null;
+  };
+  if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
+    return undefined;
+  const strs = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  const l1 = strs(d.catalog?.l1);
+  return {
+    matchState: d.matchState as RvMatchView["matchState"],
+    suggestedSector:
+      typeof d.classification?.suggestedSector === "string" ? d.classification.suggestedSector : "",
+    overridden: false,
+    catalog: { l1, l2ByL1: Object.fromEntries(l1.map((k) => [k, strs(d.catalog?.l2ByL1?.[k])])) },
+  };
+}
+
+export function useRvMatchPrefill(
+  enabled: boolean,
+  issuerName: string,
+  manualSectorRef: RefObject<boolean>,
+  onPrefillSector: (sector: string) => void,
+) {
+  const [rvMatch, setRvMatch] = useState<RvMatchView>();
+  const inFlight = useRef<AbortController>(null);
+  const lastQueriedRef = useRef<string>(null);
+  const applySector = useEffectEvent(onPrefillSector);
+  useEffect(() => {
+    const trimmed = issuerName.trim();
+    if (!enabled || !trimmed || lastQueriedRef.current === trimmed) return;
+    const controller = new AbortController();
+    inFlight.current = controller;
+    const { signal } = controller;
+    const lookup = async () => {
+      try {
+        const url = `/connected/market/match?name=${encodeURIComponent(trimmed)}`;
+        const res = await fetch(url, { signal });
+        if (!res.ok && !signal.aborted) {
+          lastQueriedRef.current = trimmed;
+          console.warn("RV Book sector lookup failed", res.status);
+          return;
+        }
+        const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json()) : undefined;
+        if (!parsed || signal.aborted) return;
+        lastQueriedRef.current = trimmed;
+        const overridden = manualSectorRef.current;
+        setRvMatch({ ...parsed, overridden });
+        if (parsed.matchState === "unique" && parsed.suggestedSector && !overridden)
+          applySector(parsed.suggestedSector);
+      } catch (failure: unknown) {
+        // Lookup failure is logged and leaves the form usable.
+        if (!signal.aborted) console.warn("RV Book sector lookup failed", failure);
+      }
+    };
+    const timer = window.setTimeout(() => void lookup(), 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, issuerName, manualSectorRef]);
+  return {
+    rvMatch,
+    clearRvMatch: () => {
+      inFlight.current?.abort();
+      lastQueriedRef.current = null;
+      setRvMatch(undefined);
+    },
+    markSectorOverridden: () => {
+      setRvMatch((prev) => (prev ? { ...prev, overridden: true } : prev));
+    },
+  };
 }

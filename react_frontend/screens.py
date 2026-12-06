@@ -24,7 +24,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypedDict, Unpack
 from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
@@ -50,6 +50,7 @@ NOTIFICATIONS = "/connected/notifications"
 READ = "/connected/notifications/read"
 LINKS = "/connected/signal-links"
 LINKED = "/connected/signal-linked"
+_Links = TypedDict("_Links", {"on_link_change": Callable[[], object] | None}, total=False)
 _MAX_BODY = 64 * 1024
 MARKET_MEASURES = ("dm", "spread", "yield")
 _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
@@ -1268,6 +1269,7 @@ def links_reply(
     account: account_store.Account | None,
     signal_root: Path | None,
     library: Callable[[], Sequence[issuers.LibraryIssuer]],
+    **options: Unpack[_Links],
 ) -> http_base.Reply | None:
     """`/connected/signal-links`: GET the linked and unmatched Signal issuers (Admin); POST
     ``{"issuer": id, "libraryKey": key | null}`` to link or unlink one."""
@@ -1289,6 +1291,8 @@ def links_reply(
         if handler.command == "POST":
             _write_link(db, handler.json_body(_MAX_BODY), held)
         listed = issuers.every(db)
+    if handler.command == "POST" and (refresh := options.get("on_link_change")) is not None:
+        refresh()
     once = {one.key: one for one in reversed(held)}  # a key held by several runs, once
     via: dict[str, str | None] = {}
     linked = []

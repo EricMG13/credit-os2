@@ -116,6 +116,7 @@ class Loop:
         self.ai_error: str | None = None
         self.digest_error: str | None = None
         self.market_error: str | None = None
+        self.on_pass: Callable[[], object] | None = None
 
     def run_once(self, now: datetime) -> None:
         """One pass: each job on its own connection; a failing job is logged and recorded."""
@@ -157,6 +158,8 @@ class Loop:
     def run_until(self, stop: threading.Event, tick: float) -> None:
         while True:
             self.run_once(datetime.now(UTC))
+            if self.on_pass is not None:
+                self.on_pass()
             if stop.wait(tick):
                 return
 
