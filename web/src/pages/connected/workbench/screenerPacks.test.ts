@@ -1,5 +1,5 @@
 import { createElement as h } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
 import * as P from "./screenerPacks";
@@ -8,12 +8,12 @@ import type { QueryRow } from "./workbenchTypes";
 
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
+  vi.unstubAllGlobals().restoreAllMocks();
 });
 const e: never[] = [];
 const f = (ks: string, v: unknown) => Object.fromEntries(ks.split(",").map((k) => [k, v]));
 const h0 = { schemaVersion: 2, snapshotRevision: "r1", generatedAt: "2026-12-06", warnings: e };
-const env = (data: unknown) => Response.json({ ...h0, data });
+const env = (data: unknown, rev = "r1") => Response.json({ ...h0, snapshotRevision: rev, data });
 const col = (id: string) => {
   const c = P.availableColumnsForMode("issuers").find((x) => x.id === id);
   if (!c) throw new Error(id);
@@ -21,6 +21,7 @@ const col = (id: string) => {
 };
 const cell = (row: QueryRow, id: string) => P.screenerCell(row, col(id), null).text;
 const clk = (n: string) => fireEvent.click(screen.getByRole("button", { name: n }));
+const settle = (name: string) => act(() => Promise.resolve(clk(name)));
 const hdr = (re: RegExp) => screen.getByRole("columnheader", { name: re });
 const t = (applies: boolean | null, unit: string, headroom: string | null) => ({
   applies,
@@ -131,7 +132,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(out()).toBe("0,5,0,0,180");
   });
 
-  it("marks computed ratios, highlights Instruments selectedIssuer, resets lost sort, guards stale mode, and handles 0 tranches", async () => {
+  it("keeps Screener in sync", { timeout: 30_000 }, async () => {
     const m = {
       totalCount: 2,
       rvLoaded: true,
@@ -144,30 +145,68 @@ describe("useVirtualRows & Screener live lens", () => {
     };
     const n = f("portfolioSummary,cohortStats,cohortTraceId,cohort_key,note,gap_reason", null);
     const z = f("unverified,preview,missing", 0);
-    const qb = { ...n, excludedCounts: z, cohortQualifyingCount: 0, cohortExcluded: e };
-    const q = (rows: unknown[]) => Promise.resolve(env({ rows, totalCount: rows.length, ...qb }));
-    const rat = { ...f("metric,period_label,value", "4.10"), unit: "x", origin: "computed", ...n };
+    const stats = { count: 3, median: "5.5", cohort_key: ["k"] };
+    const rat = { ...n, unit: "x", origin: "computed", value: "6.53", cohort_key: ["k"] };
     const rv = { FIGI: "BBG0B" };
-    const iRow = { key: "b", name: "Beta Corp", composite: "D", ratingRank: 23, rv };
-    const cp1 = { ratio: { net_debt_to_ebitda: rat }, ratios: {} };
-    const trRows = [{ key: "tr-99", issuerKey: "b", name: "Beta Tranche", rv, cp1 }];
+    const covenants = (headroom: string) => ({ tests: [t(true, "×", headroom)] });
+    const trend = ["5.2", null, "6.53"].map((value) => ({ value }));
+    const cp1 = {
+      ratio: { net_debt_to_ebitda: rat },
+      ratios: {},
+      series: { net_debt_to_ebitda: trend },
+    };
+    const issuer = { key: "b", name: "Beta Corp", composite: "B2", ratingRank: 15, rv, cp1 };
+    const rec = { status: "proposed", finalRecommendation: "Modest OW" };
+    const ratings = [{ agency: "Moody's", symbol: "B2", date: "2024-09-30", watch: null }];
+    const iRow = { ...issuer, ...rec, ratings, covenants: covenants("0E-8") };
+    const tranche = (name: string) => ({ ...iRow, key: name, issuerKey: "b", name });
+    const trRows = ["Beta Tranche", "Beta Senior"].map(tranche);
+    const moreIssuers = [
+      iRow,
+      { key: "a", name: "Alpha Corp", covenants: covenants("0.45") },
+      { key: "z", name: "Zeta Corp", composite: "NR" },
+    ];
     let release!: (r: Response) => void;
     let hold = false;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((u: string, init?: RequestInit) => {
-        if (u.endsWith("/meta")) return Promise.resolve(env(m));
-        if (u.includes("/issuer/")) return Promise.resolve(env(iRow));
-        if (typeof init?.body === "string" && init.body.includes('"mode":"instruments"')) {
-          return q(hold ? [] : trRows);
-        }
-        if (!hold) return q([iRow]);
-        return new Promise<Response>((res) => {
-          release = res;
+    let rev = "r1";
+    let inspectedIssuer = "";
+    const queries: string[] = [];
+    const exports: string[] = [];
+    const exportReplies = ["r2", null, null, "r3", "r4", "r5"];
+    const queryData = { ...n, excludedCounts: z, cohortExcluded: e };
+    const result = (rows: unknown[]) => {
+      const cohortStats = rev === "r1" ? null : stats;
+      const cohort = { cohortStats, cohortQualifyingCount: cohortStats?.count ?? 0 };
+      return env({ ...queryData, ...cohort, rows, totalCount: rows.length }, rev);
+    };
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("fetch", (u: string, init?: RequestInit) => {
+      if (u.endsWith("/meta")) return Promise.resolve(env(m));
+      if (u.includes("/issuer/")) {
+        inspectedIssuer = u;
+        return Promise.resolve(env(iRow));
+      }
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (u.endsWith("/export")) {
+        exports.push(body);
+        const next = exportReplies.shift();
+        if (!next) return Promise.resolve(new Response("CSV"));
+        rev = next;
+        const error = { error: "snapshot_expired", currentRevision: rev };
+        return Promise.resolve(Response.json(error, { status: 410 }));
+      }
+      queries.push(body);
+      if (hold)
+        return new Promise<Response>((resolve) => {
+          release = resolve;
         });
-      }),
-    );
-    render(h(CoverageWorkbench, { initialIssuerKey: "b" }));
+      const issuers = rev === "r1" ? [iRow] : moreIssuers;
+      return Promise.resolve(result(body.includes('"mode":"instruments"') ? trRows : issuers));
+    });
+    const box = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` });
+    const select = (name: string) => fireEvent.click(box(name));
+    const alert = (message: RegExp) => expect(screen.getByRole("alert")).toHaveTextContent(message);
+    const { container } = render(h(CoverageWorkbench, { initialIssuerKey: "b" }));
     fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     clk("Screener");
     const tbl = await screen.findByRole("table", { name: "Screener table" });
@@ -179,7 +218,8 @@ describe("useVirtualRows & Screener live lens", () => {
     const tr = await screen.findByRole("row", { name: /Beta Tranche/ });
     expect(tr).toHaveAttribute("aria-current", "true");
     expect(tr.className).toContain("bg-surface-selected");
-    expect(within(tr).getByText("computed")).toBeVisible();
+    expect(within(tr).getAllByText("computed")).toHaveLength(2);
+    expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
     fireEvent.click(await within(ch).findByLabelText("FIGI"));
     clk("FIGI");
     expect(hdr(/FIGI/)).toHaveAttribute("aria-sort", "ascending");
@@ -187,14 +227,81 @@ describe("useVirtualRows & Screener live lens", () => {
     clk("Monitor");
     expect(screen.getByText("Updating view…")).toBeVisible();
     expect(screen.queryByText("Beta Tranche")).toBeNull();
-    release(env({ rows: [iRow], totalCount: 1, ...qb }));
+    release(result([iRow]));
     expect(await screen.findByRole("table", { name: "Monitor Summary Table" })).toBeVisible();
     clk("Screener");
+    expect(screen.getByRole("table", { name: "Screener table" })).toBeVisible();
+    expect(queries.at(-1)).toContain('"field":"issuer.name"');
+    release(result([]));
     expect(await screen.findByText("No instruments match current filters")).toBeVisible();
     hold = false;
     clk("Issuers");
     const liveTbl = await screen.findByRole("table", { name: "Screener table" });
     expect(within(liveTbl).queryByRole("columnheader", { name: "FIGI" })).toBeNull();
     expect(hdr(/Issuer/)).toHaveAttribute("aria-sort", "ascending");
+    clk("Instruments");
+    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Tranche" });
+    fireEvent.click(trBox);
+    hold = true;
+    clk("Composite rating");
+    for (const name of ["Export CSV", "Inspect first", "Clear selection", "Export selected CSV"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    await act(() => {
+      release(result(trRows));
+      return Promise.resolve();
+    });
+    hold = false;
+    await settle("Export CSV");
+    expect(trBox).not.toBeChecked();
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r2"');
+    expect(click).toHaveBeenCalledTimes(1);
+    await settle("Issuers");
+    for (const text of ["30 Sep 2024", "Proposed", "Moody's"])
+      expect(screen.getByText(text)).toBeVisible();
+    expect(screen.getByLabelText("Above cohort median, computed")).toBeVisible();
+    expect(container.querySelector('[data-temperature="warm"]')).toHaveAttribute(
+      "data-band",
+      "5.5x–7.0x warm band",
+    );
+    clk("Pastel Shading");
+    expect(container.querySelectorAll(".bg-pastel-amber-fill,.bg-pastel-green-fill")).toHaveLength(
+      2,
+    );
+    clk("Sparklines");
+    const spark = screen.getByRole("img", { name: "Net leverage trend" });
+    expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
+    expect(spark.querySelectorAll("circle")).toHaveLength(2);
+    clk("Risk, Covenants & Posture");
+    await settle("Covenant headroom (×)");
+    expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
+    expect(screen.getByText("0.00x")).toBeVisible();
+    select("Zeta Corp");
+    await settle("Export selected CSV");
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(exports.at(-1)).toContain('"values":["z"]');
+    await settle("Export CSV");
+    alert(/snapshot expired/);
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r3"');
+    expect(box("Zeta Corp")).not.toBeChecked();
+    select("Beta Corp");
+    await settle("Instruments");
+    expect(screen.getByText("Selected 2 tranches for 1 issuer")).toBeVisible();
+    expect(box("Beta Tranche")).toBeChecked();
+    inspectedIssuer = "";
+    await settle("Inspect first");
+    expect(inspectedIssuer).toContain("/issuer/b?");
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+    clk("Close");
+    await settle("Export selected CSV");
+    alert(/re-select instruments/);
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
+    expect(exports).toHaveLength(6);
+    expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
+    select("Beta Tranche");
+    select("Beta Senior");
+    await settle("Issuers");
+    expect(screen.getByText("Mapped 2 selected instruments to 1 issuer")).toBeVisible();
+    expect(box("Beta Corp")).toBeChecked();
   });
 });

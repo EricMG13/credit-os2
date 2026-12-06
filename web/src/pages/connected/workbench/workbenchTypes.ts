@@ -31,7 +31,7 @@ type FilterNode =
     }
   | { op: "contains_literal"; field: string; value: string }
   | { op: "is_missing"; field: string };
-type SortSpec = { field: string; dir: "asc" | "desc" };
+export type SortSpec = { field: string; dir: "asc" | "desc" };
 type CohortKey = (string | null)[];
 type TypedCell = Record<"metric" | "period_label", string> & {
   unit?: string | null;
@@ -85,15 +85,17 @@ type Ratios = Record<string, TypedCell>;
 type S = string | null;
 type N = number | null;
 type SN = string | number | null;
+type Series = Record<string, { period?: string; value?: string | null }[]>;
 export type QueryRow = {
   key: string;
   issuerKey?: string;
   name?: string | null;
   runAsOf?: string | null;
-  cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
+  cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios>; series?: Series };
   size_currency?: S;
   sizeCurrency?: S;
   ratios?: Record<string, Ratios>;
+  series?: Series;
   runState?: string;
   runSector?: S;
   currency?: S;
@@ -119,6 +121,7 @@ export type QueryRow = {
   proposedRecommendation?: string | null;
   rawCellRecommendation?: string | null;
   capped?: boolean;
+  capReason?: string | null;
   creditScore?: number | null;
   valuationScore?: number | null;
   factors?: Record<string, number | null>;

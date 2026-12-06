@@ -236,9 +236,24 @@ def _field_keys(group: str, key: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
 
 
+def _headroom_values(row: Row, unit: str) -> list[Decimal]:
+    tests = (row.get("covenants") or {}).get("tests") or ()
+    return [
+        headroom
+        for test in tests
+        if isinstance(test, Mapping)
+        and test.get("applies") is True
+        and isinstance(raw := test.get("unit"), str)
+        and _risk_unit(raw) == (unit, "")
+        and (headroom := _number(test.get("headroom"))) is not None
+    ]
+
+
 def _field_record(row: Row, field: str, period: object) -> Any:
     if not _allowed(field):
         return row.get(field) if legacy_field(field) else None
+    if unit := _HEADROOM.get(field):
+        return min(_headroom_values(row, unit), default=None)
     if prefix := _prefix(field):
         group, key = prefix[:-1], field[len(prefix) :]
     else:
@@ -268,6 +283,8 @@ def _field_record(row: Row, field: str, period: object) -> Any:
 
 
 def _field_unit(row: Row, field: str, period: object) -> str | None:
+    if unit := _HEADROOM.get(field):
+        return unit if _headroom_values(row, unit) else None
     units = row.get("units") or {}
     if field in _RV_SIZE_FIELDS:
         rv = row.get("rv") or {}
@@ -277,6 +294,7 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
             or rv.get("size_currency")
             or rv.get("sizeCurrency")
             or row.get("size_currency")
+            or row.get("sizeCurrency")
             or row.get("currency")
         )
         return currency if isinstance(currency, str) and currency else None
@@ -348,13 +366,7 @@ def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
 
 def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
     op = node["op"]
-    values = [
-        headroom
-        for test in (row.get("covenants") or {}).get("tests", ())
-        if test["applies"] is True
-        and _risk_unit(test["unit"]) == (unit, "")
-        and (headroom := _number(test["headroom"])) is not None
-    ]
+    values = _headroom_values(row, unit)
     if values and op == "between" and node.get("unit", unit) != unit:
         return False
     return any(_eval_leaf(node, op, value, numeric=True) for value in values or (None,))
@@ -435,16 +447,20 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
         return None, 0, ()
     parts = tuple(period.split(":"))
     observations = []
+    excluded_issuers: set[str] = set()
     for row in rows:
+        key = row.get("issuerKey") or row["key"]
         state = {"Unverified": "unverified", "Test preview": "preview"}.get(row.get("runState", ""))
         if state and spec.get("includeUnverified") is not True:
-            counts[state] += 1
+            if key not in excluded_issuers:
+                counts[state] += 1
+                excluded_issuers.add(key)
             continue
         values = (row.get("ratios") or {}).get(period) or {}
         value, grain = values.get(metric), values.get("cohort_key")
         if isinstance(value, Mapping):
             grain, value = value.get("cohort_key", grain), value.get("value")
-        observations.append((row["key"], value, _period_grain(grain, parts)))
+        observations.append((key, value, _period_grain(grain, parts)))
     if (requested := spec.get("cohortKey")) is None:
         grains = {key for _, _, key in observations if key}
         keys = {key for _, value, key in observations if key and an.finite(value)} or grains
