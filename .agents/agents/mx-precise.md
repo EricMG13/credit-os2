@@ -1,6 +1,6 @@
 ---
 name: mx-precise
-description: Gemini 4 Carbon @ medium (tier pro). Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
+description: Gemini 4 Carbon @ high (tier pro). Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
 model: pro
 subagent: true
 mainAgent: false
