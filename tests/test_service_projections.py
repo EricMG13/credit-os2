@@ -363,3 +363,15 @@ def test_compare_delta_needs_one_currency_when_neither_row_states_a_unit() -> No
     assert same == {"rv.mid_3y_dm": Decimal(50)}
     assert sp.delta(row("a", "USD", 300), row("b", "EUR", 250), None) == {}
     assert sp.delta(row("a", None, 300), row("b", None, 250), None) == {}
+
+
+def test_instruments_mode_issuer_row_without_legs_carries_issuer_key() -> None:
+    row = {"key": "iss-a", "name": "A"}
+    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=True)
+    assert (out["key"], out["issuerKey"]) == ("iss-a", "iss-a") and "issuerKey" not in row
+    (out,) = sp.project_rows([row], {"kind": "none"}, instruments=False)
+    assert "issuerKey" not in out
+    (out,) = sp.project_rows(
+        [{"key": "figi:X", "issuerKey": "id:a"}], {"kind": "none"}, instruments=True
+    )
+    assert (out["key"], out["issuerKey"]) == ("figi:X", "id:a")

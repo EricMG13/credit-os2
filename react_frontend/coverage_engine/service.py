@@ -319,9 +319,10 @@ class CoverageService:
     def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
         """The requested columns the export may carry, as requested.
 
-        A malformed id is dropped, as before. A well-formed id the vocabulary does not hold, or
-        one live rows do not carry, is refused by name. A registered id that is not exportable, or
-        not offered in the request's mode, is dropped."""
+        A malformed id is dropped, as before. A well-formed id the vocabulary does not hold, or one
+        live rows do not carry, is refused by name; a `legacy:` id in either case is dropped, as
+        before. A registered id that is not exportable, or not offered in the request's mode, is
+        dropped."""
         columns = []
         for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
             if not qe._allowed(name):

@@ -153,8 +153,11 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
     for source in rows:
         row = recommended(source, ref, instruments)
         legs = next((row[k] or () for k in _LEGS if k in row), None)
-        if not instruments or legs is None:
+        if not instruments:
             yield row
+        elif legs is None:
+            # No legs: the issuer's own row, so its key is the issuer's (row_record stays strict).
+            yield {"issuerKey": row["key"]} | row
         else:
             market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
             market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
@@ -248,7 +251,7 @@ def transform(
 ) -> dict[str, Any]:
     requested = payload.get("transform", "raw")
     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
-    anchor = payload.get("anchorPeriod")
+    anchor = payload.get("anchorPeriod") or None  # "" is absent, as series() already treats it
     index = next((i for i, p in enumerate(periods) if p == anchor), -1)
     raw = {str(i): [line.get(p) for p in periods] for i, line in enumerate(points.values())}
     result = analytics.transform_series(

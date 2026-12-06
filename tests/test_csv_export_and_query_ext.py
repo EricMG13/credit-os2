@@ -354,3 +354,47 @@ def test_service_query_checks_the_mode_before_the_fields(tmp_path: object) -> No
     leaf = {"field": "tranche.key", "op": "eq", "value": "x"}
     with pytest.raises(ValueError, match="invalid mode"):
         svc.query(ctx["p_a"], {"mode": "bogus", "filter": leaf, "page": {"limit": 5}})
+
+
+def test_service_series_empty_anchor_behaves_like_no_anchor(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    base = {
+        "entities": ["iss-00", "iss-01"],
+        "metrics": ["net_leverage"],
+        "transform": "indexed_100",
+    }
+    data = svc.series(ctx["p_a"], base | {"anchorPeriod": ""})["data"]
+    assert data["anchorPeriod"] == "FY24"
+    lines = {line["entity"]: line for line in data["series"]}
+    assert lines["iss-00"]["transformedValues"] == ["0.00", "100.00", "200.00"]
+    assert lines["iss-01"]["transformedValues"] == ["80.00", "100.00", "200.00"]
+    assert all(
+        line["excludedFromTransform"] is False and line["note"] is None for line in lines.values()
+    )
+    assert data == svc.series(ctx["p_a"], base)["data"]
+
+
+def test_service_query_instruments_issuer_rows_carry_issuer_key(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    eq = {"field": "issuer.key", "op": "eq", "value": "iss-01"}
+    data = svc.query(ctx["p_a"], {"mode": "instruments", "filter": eq, "page": {"limit": 5}})[
+        "data"
+    ]
+    assert data["totalCount"] == 1
+    assert [r["key"] for r in data["rows"]] == ["iss-01"]
+    assert data["rows"][0]["issuerKey"] == "iss-01"
+    desc = svc.query(
+        ctx["p_a"],
+        {
+            "mode": "instruments",
+            "sort": [{"field": "issuer.key", "dir": "desc"}],
+            "page": {"limit": 3},
+        },
+    )["data"]
+    assert [r["key"] for r in desc["rows"]] == ["iss-50", "iss-49", "iss-48"]
+    plain = svc.query(ctx["p_a"], {"page": {"limit": 3}})["data"]
+    assert all("issuerKey" not in r for r in plain["rows"])
