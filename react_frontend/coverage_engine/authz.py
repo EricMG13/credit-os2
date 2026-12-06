@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from deploy_workflow.accounts.store import PROFILE_TYPES, Account
+from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ViewState
+from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 
-SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
+_LOG = logging.getLogger(__name__)
+# What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
+# the filesystem (OSError). Nothing else is caught. OSError is also the base of AuthzDenied
+# (PermissionError), so every clause that names AuthzDenied lists it before this tuple: a denial is
+# a verdict, not a failed lookup.
+_LOOKUP_ERRORS = (StoreError, sqlite3.Error, OSError)
 _PREVIEW = "Not available in preview mode."
 _RUN_MISSING = "Run portfolio not found."
 _WATCHLIST_MISSING = "Watchlist not found."
@@ -176,11 +184,30 @@ class CoverageAuthorizer:
         return True, None
 
 
+def _standing(selector: Mapping[str, Any], kind: str) -> bool:
+    key = selector.get("key")
+    return selector.get("kind") == kind and isinstance(key, str) and bool(key)
+
+
+def non_private_selectors(scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+    """True when the scope is all coverage, a sector or a standing portfolio and the reference is
+    none or a standing portfolio: the selectors `CoverageAuthorizer` never judges private, so no
+    watchlist, run or owner lookup can change the answer. Anything malformed is not."""
+    if not isinstance(scope, Mapping) or not isinstance(reference, Mapping):
+        return False
+    public_scope = scope.get("kind") in ("all", "sector") or (
+        _standing(scope, "portfolio") and scope.get("portfolioScope") == "standing"
+    )
+    return public_scope and (reference.get("kind") == "none" or _standing(reference, "standing"))
+
+
 class ScreenAccessPolicy:
     """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
     principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
     background alert runs only while `authorize_background_alert` does. An owner that cannot be
-    found is neither."""
+    found is neither. A view whose selectors are non-private stays shareable while its owner's
+    account exists, whatever its state (disabled, say; owner ruling, 2026-12-06); its background
+    alert still pauses."""
 
     def __init__(
         self,
@@ -195,25 +222,62 @@ class ScreenAccessPolicy:
     def _mode(self, owner: int) -> Literal["account", "local_user"]:
         return "local_user" if owner == self._local_user_id else "account"
 
-    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
-        account = self._lookup(owner)
-        if account is None:
-            return False
+    def view_state(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> ViewState:
+        """May another account still see the screen? Non-private selectors skip the owner's
+        account-state check, not the owner's existence. "unknown" is a failed lookup."""
+        return self._judge(owner, scope, reference, viewing=True)
+
+    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        """May the owner mark the screen shared? The full check: a disabled account, or one with
+        an invalid role, cannot share, whatever the selectors. A failed lookup refuses."""
+        return self._judge(owner, scope, reference, viewing=False) == "shareable"
+
+    def _judge(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
+    ) -> ViewState:
         try:
+            account = self._lookup(owner)
+            if account is None:
+                return "denied"
+            if viewing and non_private_selectors(scope, reference):
+                return "shareable"
             self._authorizer.authorize_share_view(
                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
             )
         except (AuthzDenied, SharePolicyError):
-            return False
-        return True
+            return "denied"
+        except _LOOKUP_ERRORS as error:
+            _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
+            return "unknown"
+        return "shareable"
 
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool:
-        account = self._lookup(owner)
-        if account is None:
-            return False
-        allowed, _status = self._authorizer.authorize_background_alert(
-            account, scope=scope, rec_ref=reference, mode=self._mode(owner)
-        )
+        return self.alert_pass()(owner, scope, reference)
+
+    def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
+        """`alert_allowed` for one evaluator pass: each owner's account is read once, however
+        many screens the owner has. A failing lookup pauses the alert."""
+        accounts: dict[int, Account | None] = {}
+
+        def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+            try:
+                if owner not in accounts:
+                    accounts[owner] = self._lookup(owner)
+                account = accounts[owner]
+                if account is None:
+                    return False
+                ok, _status = self._authorizer.authorize_background_alert(
+                    account, scope=scope, rec_ref=reference, mode=self._mode(owner)
+                )
+            except _LOOKUP_ERRORS as error:
+                _LOG.warning(
+                    "screen alert check failed, alert paused for owner %s: %r", owner, error
+                )
+                return False
+            return ok
+
         return allowed
