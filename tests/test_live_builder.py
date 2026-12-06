@@ -5,6 +5,7 @@ import json
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -263,3 +264,58 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert row["qualitativeText"] == "Cash conversion held up.\nLiquidity improved."
         assert data["signalState"] == "ok" and data["signalGeneration"] == 7
         assert data["signalStories"] == news and row["completeness"]["signal"]
+
+
+def _extract(*rows: tuple[str, str]) -> Any:
+    from react_frontend.coverage_engine import statements
+
+    labels = "".join(f"| {label} | 2024-01-01 | 2024-12-31 |\n" for label, _ in rows)
+    dates = f"### Period table\n| Period | Start | End |\n| --- | --- | --- |\n{labels}"
+    head = "| Line item | " + " | ".join(label for label, _ in rows) + " | Unit |\n"
+    sep = "| --- |" + " --- |" * (len(rows) + 1) + "\n"
+    revenue = "| Revenue | " + " | ".join("100" for _ in rows) + " | USD millions |\n"
+    profit = "| Gross profit | " + " | ".join(p for _, p in rows) + " | USD millions |\n"
+    income = f"### T4.4 Income statement\n{head}{sep}{revenue}{profit}"
+    return statements.extract_statements(
+        issuer_key="x", run_folder="r", run_as_of="2024-12-31", markdown=dates + income
+    )
+
+
+def test_financials_exclude_pro_forma_labels_from_the_reported_period() -> None:
+    cp1 = live._financials(_extract(("FY2024", "40"), ("FY2024 PF", "60")))
+    assert list(cp1["ratios"]) == ["FY:2024-Q4"]
+    assert cp1["ratios"]["FY:2024-Q4"]["gross_margin"]["value"] == Decimal("40.00")
+    assert [gap["period"] for gap in cp1["periodGaps"]] == ["FY2024 PF"]
+    assert "not grouped" in cp1["periodGaps"][0]["reason"]
+
+
+def test_financials_report_duplicate_period_keys_as_a_conflict() -> None:
+    cp1 = live._financials(_extract(("FY2024", "40"), ("FY2024 restated", "50")))
+    assert "FY:2024-Q4" not in cp1["ratios"]
+    (gap,) = cp1["periodGaps"]
+    assert gap["period"] == "FY:2024-Q4" and "conflict" in gap["reason"].casefold()
+
+
+def test_tranche_keys_are_durable_identities_not_tab_and_line() -> None:
+    from datetime import date
+
+    from deploy_workflow.rv_book import RvRow, RvValue
+    from react_frontend.coverage_engine import live_market
+
+    def row(tab: str, line: int, name: str, **extra: Any) -> RvRow:
+        base = {"Company": name, "Borrower Name": name, "Loan Type": "TLB"}
+        base |= {"Ranking": "1L", "Maturity": date(2030, 6, 15), "FIGI": None, "Bloomberg": None}
+        return RvRow(tab, line, {k: RvValue(v) for k, v in (base | extra).items()})
+
+    rows = (
+        row("Universe", 2, "Alpha", FIGI="SYNFIGI01"),
+        row("Universe", 3, "Beta", Bloomberg="SYNBBG02"),
+        row("Universe", 4, "Gamma"),
+    )
+    keys = live_market.tranche_keys(rows)
+    assert keys["Universe", 2][:2] == ("figi:SYNFIGI01", "figi")
+    assert keys["Universe", 3][:2] == ("bbg:SYNBBG02", "bloomberg_id")
+    assert keys["Universe", 4][0].startswith("ephemeral:")
+    assert keys["Universe", 4][1] == "unresolved_ephemeral"
+    moved = live_market.tranche_keys((row("Other", 99, "Alpha", FIGI="SYNFIGI01"),))
+    assert moved["Other", 99][0] == "figi:SYNFIGI01"

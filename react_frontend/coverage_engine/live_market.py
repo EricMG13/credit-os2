@@ -1,6 +1,6 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from dataclasses import asdict
 from itertools import zip_longest
@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow import rv_book
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
@@ -53,6 +54,30 @@ def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios
             yield folder, store
 
 
+_IDENTITY_PREFIX = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
+
+
+def tranche_keys(
+    rows: Sequence[rv_book.RvRow],
+) -> dict[tuple[str, int], tuple[str, str, str | None]]:
+    """Each book row's (key, identity kind, reason), never keyed by tab and line (spec 3.1.4).
+
+    A unique FIGI or Bloomberg ID gives `figi:` / `bbg:`; an unresolved row keeps rv_book's
+    `ephemeral:` key. A row whose ID conflicts has no durable key: it is keyed `id_conflict:<n>`
+    by its place in the book, which exists only to tell the row apart within this snapshot."""
+    result = {}
+    for ordinal, (row, identity) in enumerate(
+        zip(rows, rv_book.assign_tranche_identities(rows), strict=True)
+    ):
+        prefix = _IDENTITY_PREFIX.get(identity.kind)
+        if identity.key is None:
+            key = f"{identity.kind}:{ordinal}"
+        else:
+            key = f"{prefix}:{identity.key}" if prefix else identity.key
+        result[row.tab, row.line] = (key, identity.kind, identity.reason)
+    return result
+
+
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
 ) -> dict[str, Row]:
@@ -60,6 +85,7 @@ def market_fields(
         return {}
     rows = query_engine.rv_book_instruments(snap.book, mapping=snap.mapping)
     instruments = {(row["tab"], row["line"]): row for row in rows}
+    identities = tranche_keys(snap.book.rows())
     match = coverage_market._match(snap, market.issuer_identities(pub, None, pinned=pins))
     tabs = {tab.tab: tab for tab in snap.book.issuer_tabs()}
     names = market.figi_borrower_names(snap.book.issuer_rows())
@@ -70,7 +96,9 @@ def market_fields(
             leg = instruments[raw.tab, raw.line]
             instrument, order = coverage_market._instrument(key, raw, tabs[raw.tab], snap, names)
             rating = instrument["composite"]
-            leg["key"] = f"{key}:{raw.tab}:{raw.line}"
+            leg["key"], leg["identity"], reason = identities[raw.tab, raw.line]
+            if reason:
+                leg["identityReason"] = reason
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
             for field in ("maturity", "assetClass"):
@@ -80,7 +108,7 @@ def market_fields(
             rated.append((dict(leg, composite=rating), order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
-            excluded = {"key", "composite", "tab", "line", "tabKind"}
+            excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             fields[key]["tranches"] = legs
     return fields
