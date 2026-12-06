@@ -171,3 +171,49 @@ def test_evaluator_skips_v2_only_screen_once_and_still_evaluates_v1(
     by_id = {i["screen"]["id"]: i for i in store.to_evaluate()}
     assert by_id[v2["id"]]["baseline"] == {"members": ["a"]}
     assert by_id[v1["id"]]["baseline"] is not None  # the v1 screen was evaluated
+
+
+# --- T2: period ids ------------------------------------------------------------------------------
+
+
+def _group(group_id: object) -> dict[str, Any]:
+    payload = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY))
+    return payload | {"period": {"mode": "group", "groupId": group_id}}
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ("FQ:2026-Q3", "Q/2026-Q3"),
+        ("Q/2026-Q3", "Q/2026-Q3"),
+        ("FY:2024-Q4", "FY/2024-Q4"),
+        ("LTM/2025-Q1", "LTM/2025-Q1"),
+        ("9M:2025-Q3", "9M/2025-Q3"),
+    ],
+)
+def test_validate_v2_stores_a_group_period_as_the_stored_id(sent: str, stored: str) -> None:
+    assert screens_v2.validate_v2(_group(sent))["period"] == {"mode": "group", "groupId": stored}
+
+
+@pytest.mark.parametrize("bad", ["FY2025", "Q:2026-Q3", "FQ/2026-Q3", "YTD/2026-Q3", "", 7])
+def test_validate_v2_refuses_a_group_period_in_neither_grammar(bad: object) -> None:
+    with pytest.raises(screens.ScreenError):
+        screens_v2.validate_v2(_group(bad))
+
+
+def test_a_stored_v1_free_text_period_group_is_still_listed_as_written() -> None:
+    v1 = screens.validate(LEGACY | {"periodGroup": "FY2025"})
+    v2 = screens_v2.migrate_v1_to_v2(v1)
+    assert v2["period"] == {"mode": "group", "groupId": "FY2025"}
+    stored = v2 | {"id": "s1", "owner": 1, "revision": 1}
+    assert screens_v2.project_v1(stored)["periodGroup"] == "FY2025"
+    assert (
+        screens_v2.project_v2(v1 | {"id": "s1", "owner": 1, "revision": 1})["period"]
+        == v2["period"]
+    )
+
+
+def test_project_v1_refuses_a_v2_field_outside_the_five_by_name_not_by_accident() -> None:
+    v2 = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY | {"columns": ["dm"]}))
+    assert screens_v2.project_v1(v2)["columns"] == ["dm"]
+    assert not screens_v2.is_v1_representable(v2 | {"columns": ["issuer.name"]})

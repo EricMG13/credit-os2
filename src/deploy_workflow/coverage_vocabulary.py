@@ -228,6 +228,8 @@ def _build() -> tuple[FieldSpec, ...]:
                 row_path="taxonomy",
                 row_keys=keys,
                 v1_filter=filter_id,
+                # today's spelling (the row key) keeps working beside the camel-case id
+                aliases=(f"taxonomy.{keys[0]}",) if keys[0] != name else (),
             )
         )
     _add_rv(add)
@@ -526,11 +528,16 @@ def to_v1(field: str, *, column: bool = False) -> str:
     """The exact inverse of `from_v1`.
 
     A `legacy:` id is returned as written, unchecked: a caller that must refuse bad text
-    validates it itself (as `screens_v2._legacy_field` does).
+    validates it itself (as `screens_v2._legacy_field` does). Any other id is returned only if it
+    is one of the five stored ids; a v2 id outside them has no v1 spelling and raises
+    `UnknownField`, so a caller never gets a field id of the other family back by accident.
     """
     if field.startswith(LEGACY):
         return field.removeprefix(LEGACY)
-    return (_TO_V1_COLUMN if column else _TO_V1).get(field, field)
+    old = (_TO_V1_COLUMN if column else _TO_V1).get(field)
+    if old is None:
+        raise UnknownField(field)
+    return old
 
 
 # --- period ids (section 3.3) ---------------------------------------------------------------
@@ -575,8 +582,8 @@ def _first(data: object, keys: tuple[str, ...]) -> object:
 
 
 def _ratio_data(row: Mapping[str, Any], period: object) -> object:
-    ratios = row.get("ratios") or {}
-    if period in ratios:
+    ratios = row.get("ratios")  # a non-mapping `ratios` is absent, not an error
+    if isinstance(ratios, Mapping) and period in ratios:
         return ratios[period]
     cp1 = row.get("cp1")
     if not isinstance(cp1, Mapping):
@@ -587,8 +594,14 @@ def _ratio_data(row: Mapping[str, Any], period: object) -> object:
     return periods.get(period) if isinstance(periods, Mapping) else None
 
 
-def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> object | None:
+def row_record(
+    row: Mapping[str, Any], spec: FieldSpec, period: object, *, instruments: bool = False
+) -> object | None:
     """The value (or record) a row carries for `spec`, on the paths the query engine reads.
+
+    `period` is an engine key (`period_key`) or empty; the caller normalises it. With
+    `instruments`, the row is a tranche row: its own `key` is the tranche's, so `issuer.key` reads
+    `issuerKey` alone and is None when the row has none.
 
     A periodic field reads `ratios[period]`, else `cp1.ratio` (latest) or `cp1.ratios[period]`. A
     field with a row path reads that mapping under `spec.row_keys` in order; a row's own dotted
@@ -601,6 +614,8 @@ def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> objec
     """
     if not spec.row_keys:
         return None
+    if instruments and spec.id == "issuer.key":
+        return row.get("issuerKey")
     if spec.periodic:
         nested = _first(_ratio_data(row, period), spec.row_keys)
         if period not in (None, ""):
