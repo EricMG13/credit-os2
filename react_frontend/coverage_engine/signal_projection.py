@@ -6,7 +6,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import CancelledError as _Cancel
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -167,6 +167,7 @@ class SignalProjectionReader:
         self._slots = threading.BoundedSemaphore(2)
         self._last_good: SignalProjection | None = None
         self._closed = False
+        self._waiting: set[threading.Event] = set()
         # Thread startup can block in submit. Pay that cost before serving requests.
         started = threading.Event()
         try:
@@ -194,13 +195,20 @@ class SignalProjectionReader:
             cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
             if cap <= 0 or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
+            end, woken = monotonic() + cap, threading.Event()
             future = self._executor.submit(run)
+            future.add_done_callback(lambda _: woken.set())
+            self._waiting.add(woken)
+        woken.wait(max(0.0, end - monotonic()))
+        with self._lock:
+            self._waiting.discard(woken)
+            closed = self._closed
         state: _State = "disconnected"
         proj = None
-        if not wait([future], timeout=cap).done:
+        if not future.done():
             if future.cancel():
                 self._slots.release()
-            state = "locked"
+            state = "disconnected" if closed else "locked"
         else:
             try:
                 proj = future.result()
@@ -218,6 +226,8 @@ class SignalProjectionReader:
         with self._lock:
             self._closed = True
             self._executor.shutdown(wait=False, cancel_futures=True)
+            for woken in self._waiting:
+                woken.set()
 
 
 def _result(state: _State, projection: SignalProjection | None, t0: float) -> ProjectionReadResult:

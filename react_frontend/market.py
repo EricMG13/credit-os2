@@ -15,6 +15,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from math import isfinite
 from pathlib import Path
+from time import monotonic
 from types import MappingProxyType
 from typing import Any, cast
 from urllib.parse import SplitResult
@@ -1576,12 +1577,21 @@ class Desk:
         self, *, deadline_s: float | None = None
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
+        t0 = monotonic()
         with self._pin_lock:
-            if self._pinned_loaded and (deadline_s is not None or self._store.exists()):
-                if deadline_s is None:
-                    _refuse_links(self._store)
+            warm = self._pinned_loaded
+            if warm and deadline_s is not None:
                 return self._pinned_snapshot
+        # Store I/O stays outside the lock; the re-check under it settles any race.
+        if warm and self._store.exists():
+            _refuse_links(self._store)
+            with self._pin_lock:
+                if self._pinned_loaded:
+                    return self._pinned_snapshot
+        with self._pin_lock:
             epoch = self._pin_epoch
+            if self._pinned_loaded and deadline_s is not None:
+                return self._pinned_snapshot
             if deadline_s is None:
                 done = None
             elif deadline_s <= 0 or self._stopped.is_set():
@@ -1593,8 +1603,8 @@ class Desk:
                 )
                 worker.start()
                 self._pin_inflight, self._pin_thread = done, worker
-        if done is not None:
-            done.wait(deadline_s)
+        if done is not None and deadline_s is not None:
+            done.wait(max(0.0, deadline_s - (monotonic() - t0)))
             with self._pin_lock:
                 return self._pinned_snapshot
         return self._refresh_pins(epoch, timeout=5.0)
@@ -2125,7 +2135,9 @@ class Desk:
         with self._lock:
             stop, checking = self._check_stop, self._check_thread
         with self._pin_lock:
-            pin_thread = self._pin_thread
+            pin_thread, waiters = self._pin_thread, self._pin_inflight
+        if waiters is not None:
+            waiters.set()  # wake readers waiting on the pin worker
         if stop is not None:
             stop.set()
         for thread in (self._worker, checking):
