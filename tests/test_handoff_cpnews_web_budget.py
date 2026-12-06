@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+import pytest
 from test_cpdr_two_pass import CopilotFakeAdapter, _cturn, _handoff_doc, _plan_payload
 from test_cpdr_websearch import BRAVE_KEY, _runtime
 from test_handoff_loop import task
-from test_weblookup import CUTOFF, UA_ENV, UA_VALUE, FakeNet, ok
+from test_weblookup import CUTOFF, NOW, UA_ENV, UA_VALUE, FakeNet, ok
 
 from deploy_workflow.model.handoff import (
     CPNEWS_HOST_WEB_SEARCH_RULES,
@@ -30,17 +35,51 @@ from deploy_workflow.model.handoff import (
     web_search_offered,
 )
 from deploy_workflow.model.turn import ToolCall
-from deploy_workflow.research.weblookup import RunScope, WebLookup
+from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.weblookup import (
+    MAX_PAGES,
+    SEC_INTERVAL_S,
+    RunScope,
+    Runtime,
+    RunWebBudget,
+    WebLookup,
+    init_search_counts,
+    read_search_counts,
+    retained_rows,
+)
 from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
 from deploy_workflow.run_events import EVENTS, read_events
 
 NEWS_HOST = "news.example.org"
 NEWS_URL = f"https://{NEWS_HOST}/northbridge-disposal"
+SEC_HOST = "www.sec.gov"
+PORTAL_URL = "https://www.spglobal.com/ratings/en/research/articles/261118"
 NORTHBRIDGE_MD = _handoff_doc(
     source_rows="| news_pack_view.json | local | News pack | 2026-12-01 | Other |",
     findings="Northbridge Holdings Ltd credit news reviewed.\nBasis: news_pack_view.json.",
     gaps="None.",
 )
+
+
+class _LockedClock:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.t = 1000.0
+        self.sleeps: list[float] = []
+        self.sec_starts: list[float] = []
+
+    def clock(self) -> float:
+        with self._lock:
+            return self.t
+
+    def sleep(self, seconds: float) -> None:
+        with self._lock:
+            self.sleeps.append(seconds)
+            self.t += seconds
+
+    def record_sec(self) -> None:
+        with self._lock:
+            self.sec_starts.append(self.t)
 
 
 def _article_html(quote: str, day: str = "2025-05-10") -> tuple[int, dict[str, str], bytes]:
@@ -331,3 +370,445 @@ def test_cpnews_news_pack_view_protects_prose_and_filenames_across_tools(tmp_pat
     assert extra_tools.call("sec_efts_search", {"query": "condor_bridge"}).startswith(
         "ERROR: QUERY_BLOCKED_LEAK:"
     )
+
+
+# 3. Part B1 & B2: search_counts, Resume, Module-Scoped _register_retained & Cache ---------------
+
+
+def test_search_counts_init_caps_resume_and_fail_closed(tmp_path: Path) -> None:
+    net = FakeNet(
+        handler=lambda host, _path: (
+            _brave_hits(("Hit", NEWS_URL))
+            if host == "api.search.brave.com"
+            else _article_html("Hit.")
+        )
+    )
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+
+    # Non-lookup planned run creates no search_counts.json.
+    no_lookup_dir = tmp_path / "no_lookup"
+    HandoffExecutor(
+        no_lookup_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_runtime=rt,
+        planned_modules=("CP-0", "CP-1"),
+    )
+    assert not (no_lookup_dir / "web" / "search_counts.json").exists()
+
+    # Lookup planned run initializes search_counts.json for both CP-DR and CP-NEWS.
+    live_dir = tmp_path / "live"
+    executor = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        events=tmp_path / "ev",
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-0", "CP-DR", "CP-NEWS"),
+    )
+    assert read_search_counts(live_dir / "web") == {"CP-DR": 0, "CP-NEWS": 0}
+
+    # CP-NEWS cap is 12: 12 searches succeed, 13th is refused before network.
+    mod_dir = live_dir / "mod_news"
+    mod_dir.mkdir()
+    news_tools = executor._init_module_tools(_cpnews_task(), mod_dir)
+    for _ in range(12):
+        res = news_tools.call("web_search", {"query": "Northbridge Holdings Ltd ratings"})
+        assert res.startswith("<<<SEARCH "), res
+    assert read_search_counts(live_dir / "web") == {"CP-DR": 0, "CP-NEWS": 12}
+    assert len(net.requests) == 12
+    thirteenth = news_tools.call("web_search", {"query": "Northbridge Holdings Ltd downgrade"})
+    assert thirteenth.startswith("ERROR:") and "12" in thirteenth
+    assert len(net.requests) == 12
+
+    # Resume preserves counts (15/16 for CP-DR, 11/12 for CP-NEWS), allowing strictly 1 more each.
+    resume_dir = tmp_path / "resume"
+    budget = RunWebBudget(resume_dir / "web")
+    init_search_counts(resume_dir, ("CP-DR", "CP-NEWS"), budget=budget)
+    (resume_dir / "web" / "search_counts.json").write_text(
+        json.dumps({"CP-DR": 15, "CP-NEWS": 11}) + "\n", encoding="utf-8"
+    )
+    resumed = HandoffExecutor(
+        resume_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR", "CP-NEWS"),
+    )
+    assert read_search_counts(resume_dir / "web") == {"CP-DR": 15, "CP-NEWS": 11}
+    r_news_dir = resume_dir / "r_news"
+    r_news_dir.mkdir()
+    r_news = resumed._init_module_tools(_cpnews_task(), r_news_dir)
+    assert r_news.call("web_search", {"query": "Northbridge Holdings Ltd liquidity"}).startswith(
+        "<<<SEARCH "
+    )
+    assert r_news.call("web_search", {"query": "Northbridge Holdings Ltd bond"}).startswith(
+        "ERROR:"
+    )
+    assert read_search_counts(resume_dir / "web") == {"CP-DR": 15, "CP-NEWS": 12}
+
+    # Deleting search_counts.json or the whole web/ directory on resume fails closed.
+    (resume_dir / "web" / "search_counts.json").unlink()
+    r_dr_dir = resume_dir / "r_dr"
+    r_dr_dir.mkdir()
+    with pytest.raises(ResearchError):
+        resumed._init_module_tools(_cpdr_task(), r_dr_dir)
+    before = len(net.requests)
+    (resume_dir / "web" / "search_counts.json").write_text('{"CP-DR": 0}\n', encoding="utf-8")
+    r_dr = resumed._init_module_tools(_cpdr_task(), r_dr_dir)
+    (resume_dir / "web" / "search_counts.json").unlink()
+    deleted_err = r_dr.call("web_search", {"query": "Northbridge Holdings Ltd"})
+    assert deleted_err.startswith("ERROR:")
+    assert len(net.requests) == before
+    shutil.rmtree(resume_dir / "web")
+    with pytest.raises(ResearchError):
+        HandoffExecutor(
+            resume_dir,
+            adapter=CopilotFakeAdapter(),
+            cap_usd=Decimal(10),
+            check=lambda _t, _r: (),
+            web_lookup="on",
+            host_web_search=True,
+            lookup_cutoff=CUTOFF,
+            lookup_runtime=rt,
+            planned_modules=("CP-DR", "CP-NEWS"),
+        )
+
+
+def test_module_scoped_register_retained_and_web_issues_isolation(tmp_path: Path) -> None:
+    sig_url = "https://ft.com/signal-only-story"
+    sig_quote = "Northbridge credit facility update from signal story."
+    sig_body = _article_html(sig_quote)[2]
+    web_id = f"web-{hashlib.sha256(sig_body).hexdigest()[:12]}"
+
+    net = FakeNet(
+        handler=lambda host, _path: (
+            _brave_hits(("FT Story", sig_url)) if host == "api.search.brave.com" else ok(sig_body)
+        )
+    )
+    rt = _runtime(
+        net,
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        signal_search=lambda _q, _c, _l: [
+            {
+                "title": "Signal only",
+                "source": "FT",
+                "published_at": "2025-05-01",
+                "summary": "Public news.",
+                "link": sig_url,
+                "source_kind": "news",
+            }
+        ],
+    )
+    live_dir = tmp_path / "live"
+    ex = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR", "CP-NEWS"),
+    )
+    dr_dir, news_dir = live_dir / "m_dr", live_dir / "m_news"
+    dr_dir.mkdir(parents=True)
+    news_dir.mkdir(parents=True)
+
+    dr_tools = ex._init_module_tools(_cpdr_task(), dr_dir)
+    assert dr_tools.call("signal_search", {"query": "Northbridge"}).startswith("<<<SIGNAL_SEARCH ")
+    assert dr_tools.call("fetch_page", {"url": sig_url}).startswith(f"<<<WEB id={web_id}")
+    assert len(net.requests) == 1
+
+    # CP-NEWS must not see CP-DR's retained page via _register_retained, cache, or web_issues.
+    news_tools = ex._init_module_tools(_cpnews_task(), news_dir)
+    assert web_id not in news_tools.sources
+    assert web_id not in news_tools.web
+    assert "not discovered in this run" in news_tools.call("fetch_page", {"url": sig_url})
+    assert len(net.requests) == 1
+
+    citing_dr_page = _handoff_doc(
+        source_rows=f"| {web_id} | {sig_url} | FT | 2025-05-10 | Financial press |",
+        findings=f'"{sig_quote}"\nBasis: {web_id}, page 1.',
+    )
+    rejected = news_tools.call("write_handoff", {"markdown": citing_dr_page})
+    assert rejected.startswith("REJECTED") and web_id in rejected
+    assert ex.web_issues(_cpnews_task(), citing_dr_page.encode("utf-8"))
+
+    # After CP-NEWS independently discovers the URL, it reuses disk body & adds its own row.
+    assert news_tools.call("web_search", {"query": "Northbridge Holdings Ltd credit"}).startswith(
+        "<<<SEARCH "
+    )
+    assert news_tools.call("fetch_page", {"url": sig_url}).startswith(f"<<<WEB id={web_id}")
+    rows = retained_rows(live_dir)
+    assert [r.module for r in rows] == ["CP-DR", "CP-NEWS"]
+    assert news_tools.call("write_handoff", {"markdown": citing_dr_page}) == "ACCEPTED"
+    assert ex.web_issues(_cpnews_task(), citing_dr_page.encode("utf-8")) == ()
+
+
+# 4. Part B3: Host-Constructed CP-NEWS Search & #430 5-Tool Preflight ----------------------------
+
+
+def test_cpnews_host_constructed_search_and_430_five_tool_preflight(tmp_path: Path) -> None:
+    tickers = json.dumps(
+        {"0": {"cik_str": 320193, "ticker": "NBH", "title": "Northbridge"}}
+    ).encode()
+    subs = json.dumps(
+        {
+            "filings": {
+                "recent": {
+                    "form": ["10-K"],
+                    "filingDate": ["2025-05-01"],
+                    "accessionNumber": ["0000320193-25-000001"],
+                }
+            }
+        }
+    ).encode()
+    facts = json.dumps(
+        {
+            "units": {
+                "USD": [{"val": 100, "filed": "2025-05-01", "end": "2025-03-31", "form": "10-K"}]
+            }
+        }
+    ).encode()
+    efts = json.dumps({"hits": {"hits": []}}).encode()
+
+    def handler(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
+        if host == "api.search.brave.com":
+            return _brave_hits(("NBH Rating", NEWS_URL))
+        if host == "efts.sec.gov":
+            return ok(efts, "application/json")
+        if "company_tickers.json" in path:
+            return ok(tickers, "application/json")
+        if "/submissions/" in path:
+            return ok(subs, "application/json")
+        if "/api/xbrl/" in path:
+            return ok(facts, "application/json")
+        return _article_html("Public release.")
+
+    net = FakeNet(handler=handler)
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    live_dir = tmp_path / "live"
+    ex = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        events=tmp_path / "ev",
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-NEWS",),
+    )
+    mod_dir = live_dir / "mod"
+    mod_dir.mkdir(parents=True)
+    # Include a source with a private figure 7654321 and stem falcon_secret.
+    tools = ex._init_module_tools(
+        _cpnews_task(
+            sources={
+                "news_pack_view.json": _news_pack_bytes(),
+                "falcon_secret.txt": b"Debt 7654321.",
+            }
+        ),
+        mod_dir,
+    )
+
+    # Structural non-entry: private/unapproved query terms blocked before Brave/Tavily HTTP call.
+    for bad_ws in (
+        "Project Falcon lender-only memo",
+        "Northbridge Holdings Ltd unapproved secret topic",
+        "ratings downgrade",
+    ):
+        assert tools.call("web_search", {"query": bad_ws}).startswith("ERROR: QUERY_BLOCKED_LEAK:")
+    assert net.requests == []
+
+    # Approved issuer + pillar query succeeds with host-constructed query string.
+    ok_ws = tools.call("web_search", {"query": "NBH ratings downgrade 2025"})
+    assert ok_ws.startswith("<<<SEARCH ")
+    brave_paths = [req[1] for req in net.requests if req[0] == "api.search.brave.com"]
+    assert len(brave_paths) == 1
+    assert "Northbridge+Holdings+Ltd+NBH+ratings+downgrade+2025" in brave_paths[0]
+
+    # #430 preflight blocks private stems/figures & display_only_url on ALL 5 tools.
+    reqs_before = len(net.requests)
+    for tool_name, args in (
+        ("sec_company_search", {"query": "falcon_secret"}),
+        ("sec_efts_search", {"query": "7654321"}),
+        ("sec_filing_list", {"cik": "0007654321"}),
+        ("sec_concept_facts", {"cik": "0007654321", "tag": "Revenues"}),
+        ("sec_concept_facts", {"cik": "0000320193", "tag": "falcon_secret"}),
+        ("fetch_page", {"url": PORTAL_URL}),
+        ("fetch_page", {"url": f"https://{NEWS_HOST}/?fig=7654321"}),
+    ):
+        res = tools.call(tool_name, args)
+        assert res.startswith("ERROR: QUERY_BLOCKED_LEAK:"), (tool_name, args, res)
+    assert len(net.requests) == reqs_before
+
+    # Positive controls across all 5 registered tools.
+    assert tools.call("sec_company_search", {"query": "Northbridge"}).startswith("<<<WEB ")
+    assert tools.call("sec_efts_search", {"query": "Northbridge Holdings Ltd"}).startswith(
+        "<<<WEB "
+    )
+    assert tools.call("sec_filing_list", {"cik": "0000320193"}).startswith("<<<WEB ")
+    assert tools.call("sec_concept_facts", {"cik": "0000320193", "tag": "Revenues"}).startswith(
+        "<<<WEB "
+    )
+    assert tools.call("fetch_page", {"url": NEWS_URL}).startswith("<<<WEB id=")
+
+
+# 5. Part B4: Parallel CP-DR + CP-NEWS (RunWebBudget, SecPacer, & Concurrency) -----------------
+
+
+def test_parallel_cpdr_cpnews_shared_budget_and_sec_pacer(tmp_path: Path) -> None:
+    clock_src = _LockedClock()
+    tickers = json.dumps(
+        {"0": {"cik_str": 320193, "ticker": "NBH", "title": "Northbridge"}}
+    ).encode()
+    subs = json.dumps(
+        {
+            "filings": {
+                "recent": {
+                    "form": ["10-K"],
+                    "filingDate": ["2025-05-01"],
+                    "accessionNumber": ["0000320193-25-000001"],
+                }
+            }
+        }
+    ).encode()
+
+    def handler(host: str, path: str) -> tuple[int, dict[str, str], bytes]:
+        if host.endswith("sec.gov"):
+            clock_src.record_sec()
+            if "company_tickers.json" in path:
+                return ok(tickers, "application/json")
+            return ok(subs, "application/json")
+        if host == "api.search.brave.com":
+            return _brave_hits(("News", NEWS_URL))
+        return _article_html("Concurrent news body.")
+
+    net = FakeNet(handler=handler)
+    rt = Runtime(
+        resolver=net.resolver,
+        connect=net.connect,
+        clock=clock_src.clock,
+        sleep=clock_src.sleep,
+        now=lambda: NOW,
+        env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY},
+        signal_search=lambda _q, _c, _l: [],
+    )
+    dr_web_id = f"web-{hashlib.sha256(tickers).hexdigest()[:12]}"
+    dr_row = (
+        f"| {dr_web_id} | https://www.sec.gov/files/company_tickers.json "
+        "| SEC | Undated | Issuer filing |"
+    )
+    dr_gaps = (
+        f"Q1, Q2, Q3, Q4: searched external sources; {dr_web_id} states no date.\n"
+        f"Basis: {dr_web_id}."
+    )
+    dr_md = _handoff_doc(
+        source_rows=dr_row,
+        findings="[Q1] [Q2] [Q3] [Q4] Searched SEC and news.",
+        gaps=dr_gaps,
+    )
+    dr_adapter = CopilotFakeAdapter(
+        _cturn(ToolCall("p1", "write_research_plan", _plan_payload(peer_targets=["PeerCo"]))),
+        _cturn(ToolCall("s1", "web_search", {"query": "Northbridge Holdings Ltd covenant breach"})),
+        _cturn(ToolCall("c1", "sec_company_search", {"query": "Northbridge"})),
+        _cturn(ToolCall("r1", "read_pages", {"source_id": dr_web_id, "first": 1, "last": 1})),
+        _cturn(ToolCall("w1", "write_handoff", {"markdown": dr_md})),
+    )
+    news_adapter = CopilotFakeAdapter(
+        _cturn(ToolCall("s2", "web_search", {"query": "Northbridge Holdings Ltd ratings"})),
+        _cturn(ToolCall("f2", "sec_filing_list", {"cik": "0000320193"})),
+        _cturn(ToolCall("w2", "write_handoff", {"markdown": NORTHBRIDGE_MD})),
+    )
+    live_dir = tmp_path / "live"
+
+    # Run both modules concurrently through a single HandoffExecutor sharing budget & SecPacer.
+    dr_ex = HandoffExecutor(
+        live_dir,
+        adapter=dr_adapter,
+        cap_usd=Decimal(20),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR", "CP-NEWS"),
+    )
+
+    # Use a shared executor with a routing adapter for true concurrent execution.
+    class _RoutingAdapter(CopilotFakeAdapter):
+        def complete(self, request: Any, **kw: Any) -> Any:
+            ctx = json.loads(request.messages[1].text)
+            target = dr_adapter if ctx["module_id"] == "CP-DR" else news_adapter
+            return target.complete(request, **kw)
+
+    dr_ex.adapter = _RoutingAdapter()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_dr = pool.submit(dr_ex, _cpdr_task())
+        f_news = pool.submit(dr_ex, _cpnews_task())
+        out_dr = f_dr.result(timeout=10)
+        out_news = f_news.result(timeout=10)
+
+    assert b"Searched SEC and news" in out_dr
+    assert b"Northbridge Holdings Ltd credit news reviewed" in out_news
+    assert read_search_counts(live_dir / "web") == {"CP-DR": 1, "CP-NEWS": 1}
+    assert len(clock_src.sec_starts) == 2
+    assert clock_src.sec_starts[1] - clock_src.sec_starts[0] >= SEC_INTERVAL_S
+    assert len(retained_rows(live_dir)) == 2
+    assert {r.module for r in retained_rows(live_dir)} == {"CP-DR", "CP-NEWS"}
+
+
+def test_parallel_cpdr_cpnews_run_web_budget_one_slot_race(tmp_path: Path) -> None:
+    net = FakeNet(handler=lambda _h, _p: _article_html("Concurrent news body."))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    # Shared RunWebBudget enforces MAX_PAGES across concurrent CP-DR and CP-NEWS fetches.
+    cap_dir = tmp_path / "cap_live"
+    cap_ex = HandoffExecutor(
+        cap_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR", "CP-NEWS"),
+    )
+    cap_ex._run_budget = RunWebBudget(cap_dir / "web", max_pages=1)
+    dr_mod, news_mod = cap_dir / "m_dr", cap_dir / "m_news"
+    dr_mod.mkdir(parents=True)
+    news_mod.mkdir(parents=True)
+    dr_t = cap_ex._init_module_tools(_cpdr_task(), dr_mod)
+    news_t = cap_ex._init_module_tools(_cpnews_task(), news_mod)
+    assert dr_t.lookup is not None and news_t.lookup is not None
+    dr_t.lookup.record_discovered(["https://a.example/p1"])
+    news_t.lookup.record_discovered(["https://b.example/p2"])
+    barrier = threading.Barrier(2)
+
+    def fetch_race(tools_obj: ModuleTools, url: str) -> str:
+        barrier.wait(timeout=5)
+        return tools_obj.call("fetch_page", {"url": url})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        r1 = pool.submit(fetch_race, dr_t, "https://a.example/p1")
+        r2 = pool.submit(fetch_race, news_t, "https://b.example/p2")
+        replies = [r1.result(timeout=5), r2.result(timeout=5)]
+    assert sum(r.startswith("<<<WEB id=") for r in replies) == 1
+    assert sum(r.startswith("ERROR:") for r in replies) == 1
+    assert len(retained_rows(cap_dir)) <= MAX_PAGES
+    assert len(retained_rows(cap_dir)) == 1
