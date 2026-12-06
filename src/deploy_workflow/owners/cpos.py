@@ -2771,10 +2771,13 @@ def _comparison_directory(
     base: Path, path: Path, stack: contextlib.ExitStack, parent: int | None = None
 ) -> tuple[int | None, set[str]]:
     if os.name == "nt":
-        target = base / path
-        if not _is_plain_dir(target) or target.is_junction():
-            raise ValueError("cp8_bundle_files: nonregular publication directory")
-        return None, set(os.listdir(target))
+        cur = Path(path.anchor) if path.anchor else base
+        parts = path.parts[1:] if path.anchor else path.parts
+        for part in ("", *parts):
+            cur /= part
+            if not _is_plain_dir(cur) or cur.is_junction():
+                raise ValueError("cp8_bundle_files: nonregular publication directory")
+        return None, set(os.listdir(cur))
     if (
         os.open not in os.supports_dir_fd
         or os.listdir not in os.supports_fd

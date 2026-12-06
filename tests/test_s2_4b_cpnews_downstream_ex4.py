@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import sys
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from library_fixtures import make_run
@@ -42,30 +44,24 @@ PRIVATE_MAIL = "private_note.eml"
 CP_NEWS = ("CP-NEWS", "CP-2")
 FINDINGS = ("The downgrade raises refinancing risk.", "Extensions ease refinancing risk.")
 CAP = Decimal(30)
-RULING = ROOT / "docs/rulings/2026-11-16-tdg-subset-copilot-sol.md"
-
 # A local stdio peer records the real SDK's Content-Length-framed JSON-RPC payloads.
 RUNTIME = r"""
 import json
 import sys
 from pathlib import Path
 from uuid import UUID
-log = Path(log_path)
 counter = 0
 model = scripts["model"]
-
 def send(**packet):
     raw = json.dumps(dict(jsonrpc="2.0", **packet)).encode()
     sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(raw) + raw)
     sys.stdout.buffer.flush()
-
 def event(kind, data):
     global counter
     counter += 1
     send(method="session.event", params={"sessionId": sid, "event": {
         "type": kind, "data": data, "id": str(UUID(int=counter)),
         "timestamp": "2026-12-01T10:00:00Z"}})
-
 def turn(calls):
     for idx, (name, args) in enumerate(calls):
         call_id = str(counter) + "-" + str(idx)
@@ -75,12 +71,11 @@ def turn(calls):
     event("assistant.usage", dict(model=scripts["model"], inputTokens=100, outputTokens=20,
                                  numToolCalls=len(calls), finishReason="tool_calls",
                                  copilotUsage=dict(totalNanoAiu=123456)))
-
 while header := sys.stdin.buffer.readline():
     length = int(header.split(b":", 1)[1])
     assert sys.stdin.buffer.readline() == b"\r\n"
     raw = sys.stdin.buffer.read(length)
-    with log.open("ab") as out:
+    with Path(log_path).open("ab") as out:
         out.write(raw + b"\n")
     msg = json.loads(raw)
     ident, method, params = msg["id"], msg["method"], msg.get("params", {})
@@ -246,7 +241,7 @@ class Recording:
             out / "live",
             adapter=CopilotAdapter(
                 SPEC,
-                RULING,
+                ROOT / "docs/rulings/2026-11-16-tdg-subset-copilot-sol.md",
                 environ={"COPILOT_GITHUB_TOKEN": TOKEN, "COPILOT_CLI_PATH": str(runtime)},
                 overall_s=10,
                 idle_s=5,
@@ -403,7 +398,6 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
         rebuilt = np.build_news_pack_model_view(pack.raw, signal_root=store_root)
         assert pack.authority.items[0] not in rebuilt.admitted_signal.items
         assert b"Downgrade pressures refinancing." not in rebuilt.view_bytes
-
     now = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
     excerpt = "New excerpt."
     story = Entry("Northbridge", "", now, excerpt, None, "fresh", PORTAL, fetch_eligible=False)
@@ -427,26 +421,20 @@ def test_historical_cp8(tmp_path, store_root, recording, case):
     prior_pack = _pack(store_root, 1, as_of=prior_date) if "CP-NEWS" in targets else None
     current_pack = _pack(store_root, 2) if prior_pack else None
     runs = tmp_path / "runs"
+    issuer = {"issuer_id": ENT.issuer_id, "issuer_name": ENT.canonical_name}
+    core = ("CP-0", "CP-1", "CP-2")
     if prior_pack:
         prior = runs / "prior"
         prior_manifest = _workflow(prior, targets, prior_pack)
         exe = recording.executor(prior, store_root, _answers(prior_manifest, prior_pack))
         assert _run(prior_manifest, prior, exe).is_file()
     else:
-        prior = make_run(
-            tmp_path,
-            "prior",
-            issuer_id=ENT.issuer_id,
-            issuer_name=ENT.canonical_name,
-            as_of=prior_date.isoformat(),
-            modules=("CP-0", "CP-1", "CP-2"),
-        )
+        prior = make_run(tmp_path, "prior", **issuer, as_of=prior_date.isoformat(), modules=core)
     frozen = _snapshot(prior)
     found, overflow = find_viable_priors(
         tmp_path,
         folder="current",
-        issuer_id=ENT.issuer_id,
-        issuer_name=ENT.canonical_name,
+        **issuer,
         case_kind="public",
         pathway="credit_snapshot",
         as_of=AS_OF.isoformat(),
@@ -456,7 +444,7 @@ def test_historical_cp8(tmp_path, store_root, recording, case):
     if prior_pack:
         assert handoffs["CP-NEWS"] == prior_pack.handoff
     else:
-        assert set(handoffs) == {"CP-0", "CP-1", "CP-2"}
+        assert set(handoffs) == set(core)
     earlier = cpos_history.selected(found, overflow, "Pinned prior run")
     authority = prior_pack.authority if prior_pack else hc.AdmittedSignalSet()
     assert cpos_history.historical_signal_authority(runs, earlier.prior, earlier.runs) == authority
@@ -559,6 +547,17 @@ def test_comparison_bundle_refuses_posix_fallback(tmp_path, store_root, monkeypa
     assert calls == []
 
 
+def test_comparison_directory_rejects_windows_intermediate_junction(tmp_path, monkeypatch):
+    outer = tmp_path / "outer"
+    (outer / "inner").mkdir(parents=True)
+    listdir = Mock(return_value=[])
+    monkeypatch.setattr(cpos, "os", SimpleNamespace(name="nt", listdir=listdir))
+    monkeypatch.setattr(type(tmp_path), "is_junction", lambda path: path == outer)
+    with ExitStack() as stack, pytest.raises(ValueError, match=r"^cp8_bundle_files:"):
+        cpos._comparison_directory(tmp_path, Path("outer/inner"), stack)
+    listdir.assert_not_called()
+
+
 AUTHORITY_MISSING = (hc.SignalAuthorityRevoked, "signal_authority_missing")
 COMPARISON_FAILURES = {
     "prior-revoked": (hc.SignalAuthorityRevoked, "signal_ai_revoked"),
@@ -628,9 +627,7 @@ def _check_comparison_pages(pages, prefix, pack):
     _, _, receipt_page = pages[f"{prefix}/delivery.json"].partition("\n")
     receipt = json.loads(receipt_page.removesuffix("\n<<<END>>>"))
     assert receipt["signal_authority"] == pack.authority.to_dict()
-    assert set(receipt) == {"kind", "scope", "analytical_runtime_executed", "files"} | {
-        "signal_authority_schema",
-        "signal_authority",
-    }
+    fields = {"kind", "scope", "analytical_runtime_executed", "files"}
+    assert set(receipt) == fields | {"signal_authority_schema", "signal_authority"}
     names = {name.removeprefix(f"{prefix}/") for name in pages if name.startswith(f"{prefix}/")}
     assert names - {"delivery.json"} == receipt["files"].keys()
