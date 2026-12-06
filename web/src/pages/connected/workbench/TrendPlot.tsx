@@ -1,7 +1,7 @@
 import { createElement as svg } from "react";
 import { Mark } from "@/components/chart/marks";
 import { SERIES } from "@/components/chart/series";
-import { periodLabel, trendPath } from "./trendsHelpers";
+import { forecastBoundary, forecastPoint, periodLabel, trendPaths } from "./trendsHelpers";
 import type { SeriesCohortBucket } from "./workbenchTypes";
 
 type Line = { key: string; name: string; values: (string | null)[]; bars?: boolean };
@@ -28,8 +28,9 @@ type Props = {
   periods: string[];
   lines: Line[];
   bands: Map<string, SeriesCohortBucket>;
+  showForecast: boolean;
 };
-export function TrendPlot({ caption, periods, lines, bands }: Props) {
+export function TrendPlot({ caption, periods, lines, bands, showForecast }: Props) {
   const combo = lines.some((l) => l.bars);
   const values = (right: boolean) => {
     const group = lines.filter((l) => (combo && !l.bars) === right);
@@ -43,20 +44,44 @@ export function TrendPlot({ caption, periods, lines, bands }: Props) {
   const plot = ({ key, name, values, bars }: Line, i: number) => {
     const { marker, ink } = style(i);
     const { y } = combo && !bars ? right : left;
-    const vertical = (v: string | null, j: number) =>
-      v == null ? "" : pathV(x(j), y(0), y(Number(v)));
-    const d = bars
-      ? values.map(vertical).filter(Boolean).join(" ")
-      : trendPath(periods, values, x, y);
+    const barsPath = (forecast: boolean) =>
+      values
+        .flatMap((v, j) => {
+          const period = periods[j];
+          const projected = showForecast && period !== undefined && forecastPoint(period);
+          return v != null && projected === forecast ? pathV(x(j), y(0), y(Number(v))) : [];
+        })
+        .join(" ");
+    const { actual, projected } = bars
+      ? { actual: barsPath(false), projected: barsPath(true) }
+      : trendPaths(periods, values, x, y, showForecast);
     const point = { marker, color: ink.stroke, series: key };
     const markerAt = (v: string | null, j: number) => {
       const coords = { x: x(j), y: y(Number(v)) };
       return v != null && svg(Mark, { ...point, ...coords, key: periods[j] });
     };
-    const path = { ...ink, d, strokeWidth: bars ? 10 : 2 };
-    const testId = bars ? "combo-bars" : "series-path";
-    const stroke = svg("path", { ...path, "data-testid": testId }, svg("title", null, name));
-    return d && svg("g", { key }, stroke, !bars && values.map(markerAt));
+    const stroke = (d: string, forecast: boolean) => {
+      const testId = forecast ? "forecast-path" : bars ? "combo-bars" : "series-path";
+      const strokeDasharray = forecast ? "6 4" : showForecast ? "none" : ink.strokeDasharray;
+      const props = {
+        ...ink,
+        d,
+        strokeDasharray,
+        strokeWidth: bars ? 10 : 2,
+        "data-testid": testId,
+      };
+      return d && svg("path", props, svg("title", null, name));
+    };
+    return (
+      (actual || projected) &&
+      svg(
+        "g",
+        { key },
+        stroke(actual, false),
+        stroke(projected, true),
+        !bars && values.map(markerAt),
+      )
+    );
   };
   const band = (period: string, i: number) => {
     const b = bands.get(period);
@@ -74,16 +99,54 @@ export function TrendPlot({ caption, periods, lines, bands }: Props) {
   const legend = lines.map(({ key, name }, i) => {
     const { marker, ink } = style(i);
     const mark = svg(Mark, { marker, x: 18, y: 6, color: ink.stroke, series: key });
-    const swatch = svg("path", { ...ink, d: "M1 6H35", strokeWidth: 2 });
+    const swatch = svg("path", {
+      ...ink,
+      d: "M1 6H35",
+      strokeWidth: 2,
+      strokeDasharray: showForecast ? "none" : ink.strokeDasharray,
+    });
     const icon = svg("svg", { width: 36, height: 12, "aria-hidden": true }, swatch, mark);
     return svg("li", { key, className: "flex items-center gap-1" }, icon, name);
   });
   const chart = { width, height: 215, role: "img", "aria-label": caption + " chart" };
-  const draws = [left.ticks, right.ticks, dates, periods.map(band), lines.map(plot)];
+  const start = showForecast ? forecastBoundary(periods, lines, bands) : -1;
+  const divider = start > 0 ? (x(start - 1) + x(start)) / 2 : x(start) - 16;
+  const hasForecast =
+    showForecast &&
+    periods.some(
+      (period, i) => forecastPoint(period) && lines.some((line) => line.values[i] != null),
+    );
   const list = { className: "flex flex-wrap gap-3", "aria-label": "Legend" };
   const stats =
     bands.size > 0 && svg("p", { className: "cs-cov-computed" }, "Median/IQR · computed");
   const title = svg("figcaption", { className: "text-small font-medium" }, caption);
-  const figure = { className: "grid gap-2 text-caption" };
-  return svg("figure", figure, title, svg("svg", chart, ...draws), svg("ul", list, legend), stats);
+  return (
+    <figure className="grid gap-2 text-caption">
+      {title}
+      <svg {...chart} role="img">
+        {left.ticks}
+        {right.ticks}
+        {dates}
+        {periods.map(band)}
+        {start >= 0 && (
+          <g data-testid="forecast-divider">
+            <path
+              d={pathV(divider, 20, 184)}
+              stroke="var(--color-border-control)"
+              strokeDasharray="4 3"
+            />
+            <text x={divider + 6} y={14} className="cs-cov-axis">
+              Forecast
+            </text>
+          </g>
+        )}
+        {lines.map(plot)}
+      </svg>
+      <ul {...list}>
+        {legend}
+        {hasForecast && <li>Dashed = Forecast</li>}
+      </ul>
+      {stats}
+    </figure>
+  );
 }

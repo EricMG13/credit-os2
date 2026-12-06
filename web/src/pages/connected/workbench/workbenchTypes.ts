@@ -236,11 +236,12 @@ type SeriesLine = Record<"entity" | "metric", string> &
     traceId?: string;
   };
 export type SeriesCohortBucket = Record<"q1" | "median" | "q3", string> & { count: number };
+export type RvHistory = Record<"entity" | "id" | "label" | "unit" | "instrumentId", string> & {
+  points: SeriesPoint[];
+};
 export type SeriesPayload = {
   periods: string[];
   anchorPeriod: string | null;
   series: SeriesLine[];
-  rvHistory?: (Record<"entity" | "id" | "label" | "unit" | "instrumentId", string> & {
-    points: SeriesPoint[];
-  })[];
+  rvHistory?: RvHistory[];
 };

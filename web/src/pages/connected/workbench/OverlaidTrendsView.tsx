@@ -1,12 +1,21 @@
 import { createElement as h, useEffect, useEffectEvent, useState } from "react";
+import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { serviceText } from "../api";
 import { unitLabel, writtenUnit } from "../moneyUnits";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { errorText } from "../useResource";
 import { TraceDrawer } from "./IssuerInspector";
+import { RV_OPTIONS, RvHistoryPanel } from "./RvHistoryPanel";
 import { TrendPlot } from "./TrendPlot";
-import { datedRatios, periodLabel, seriesDecimal, trendCohort } from "./trendsHelpers";
+import {
+  datedRatios,
+  forecastPoint,
+  missingForecast,
+  periodLabel,
+  seriesDecimal,
+  trendCohort,
+} from "./trendsHelpers";
 import { isEligibleRun, seriesWithRevisionRecovery } from "./workbenchApi";
 import type { QueryRow, SeriesRequest, TraceOperand } from "./workbenchTypes";
 
@@ -78,6 +87,8 @@ export function OverlaidTrendsView(p: Props) {
   const [transform, setTransform] = useState("raw");
   const [anchor, setAnchor] = useState("");
   const [clip, setClip] = useState(false);
+  const [showForecast, setShowForecast] = useState(false);
+  const [rvOverlay, setRvOverlay] = useState("None");
   const [table, setTable] = useState(false);
   const [recovery, setRecovery] = useState<{ from: string; to: string }>();
   const [trace, setTrace] = useState<Trace>();
@@ -98,7 +109,8 @@ export function OverlaidTrendsView(p: Props) {
     clip,
     transform: transform as SeriesRequest["transform"],
     anchorPeriod: indexed ? anchor || null : null,
-    ...(template === FORECAST && { includeForecast: true }),
+    ...(showForecast && { includeForecast: true }),
+    ...(rvOverlay !== "None" && { rvOverlay }),
   };
   // Keep an in-flight retry when its cohort revision catches up.
   const revisionKey = recovery?.to === snapshotRevision ? recovery.from : snapshotRevision;
@@ -126,7 +138,9 @@ export function OverlaidTrendsView(p: Props) {
   const error = typeof value === "string" ? value : "";
   const pinned = typeof value === "object" && value.snapshotRevision === cohortRevision;
   const data = !revisionPending && pinned ? value.data : undefined;
-  const { anchorPeriod, periods = [], series = [] } = data ?? {};
+  const { anchorPeriod, periods = [], series = [], rvHistory = [] } = data ?? {};
+  const warnings = data && pinned ? value.warnings : [];
+  const missing = showForecast && data ? missingForecast(metrics, periods, series) : [];
   const traceStyle = { color: "link-gray", className: "min-h-8 min-w-8", size: "sm" } as const;
   const traceButton = (traceId: string, children: string, cohort?: TraceOperand[]) => {
     const onPress = setTrace.bind(null, { traceId, snapshotRevision: cohortRevision, cohort });
@@ -142,7 +156,7 @@ export function OverlaidTrendsView(p: Props) {
     const cohorts = new Map<string, NonNullable<ReturnType<typeof trendCohort>>>();
     const eligible = data && (!indexed || anchorPeriod) ? candidates : [];
     for (const key of eligible) {
-      if (!key.startsWith(periodKind + ":")) continue;
+      if (!key.startsWith(periodKind + ":") || forecastPoint(key)) continue;
       const band = trendCohort(rows, metric, key, anchorPeriod, percent);
       const compatible = indexed || !raw.size || raw.has(band?.unit ?? null);
       if (band?.count && compatible) cohorts.set(key, band);
@@ -188,7 +202,7 @@ export function OverlaidTrendsView(p: Props) {
     const notes = Array.from(cohorts, ([period, cohort]) => renderCohort(period, cohort));
     const chart = mixed
       ? h("p", null, caption + " · Mixed units. See Data Table.")
-      : h(TrendPlot, { caption, periods: domain, lines, bands });
+      : h(TrendPlot, { caption, periods: domain, lines, bands, showForecast });
     return h("div", { key: metric }, chart, notes);
   };
   const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];
@@ -230,6 +244,7 @@ export function OverlaidTrendsView(p: Props) {
   };
   const choose = (next: string) => {
     setTemplate(next);
+    setShowForecast(next === FORECAST);
     setMetrics(undefined);
     setAnchor("");
   };
@@ -255,6 +270,16 @@ export function OverlaidTrendsView(p: Props) {
     single("Transform", transform, transforms, setTransform),
     indexed && single("Anchor period", anchor, [["", "Auto"], ...anchors], setAnchor),
     h("label", null, clipInput, " P5–P95 display clip"),
+    <button
+      key="forecast"
+      type="button"
+      className={field + " min-w-8" + (showForecast ? " bg-surface-selected" : "")}
+      aria-pressed={showForecast}
+      onClick={setShowForecast.bind(null, !showForecast)}
+    >
+      Show forecast
+    </button>,
+    single("RV overlay", rvOverlay, choices(RV_OPTIONS), setRvOverlay),
   ];
   const regionName = table ? "Overlaid trends data table" : "Overlaid trends chart";
   const region: React.HTMLAttributes<HTMLDivElement> = scrollRegion(true, regionName);
@@ -276,9 +301,19 @@ export function OverlaidTrendsView(p: Props) {
         {clip && <p className="cs-cov-computed">Display-only clip</p>}
         {error && <Button onPress={retry}>{serviceText(error)} Retry</Button>}
         {!data && !error && <p role="status">Loading series…</p>}
+        {warnings.map((warning) => (
+          <Alert key={warning} tone="warning" title={serviceText(warning)} />
+        ))}
+        {missing.length > 0 && (
+          <p role="status">
+            No forecast points for {missing.map((metric) => labels[metric]).join(", ")} in this
+            selection.
+          </p>
+        )}
         {anchorPeriod && <p>Anchor period {periodLabel(anchorPeriod)}</p>}
         {excluded}
         {data && h("div", scroll, table ? exact : summary.map(plot))}
+        {data && rvOverlay !== "None" && <RvHistoryPanel history={rvHistory} table={table} />}
         {data && detail && <TraceDrawer {...detail} peers={p.rows} onClose={close} />}
       </section>
     </div>

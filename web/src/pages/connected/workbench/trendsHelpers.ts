@@ -1,22 +1,82 @@
 import { dec, roundedRatio, stats } from "../coverage/coverageMath";
 import { plainDecimal } from "../report/forecastDrivers";
-import type { QueryRow } from "./workbenchTypes";
+import type { QueryRow, SeriesPayload } from "./workbenchTypes";
 
 export const periodLabel = (period: string) => period.split(":")[1] ?? period;
 const quarter = (period: string) =>
   Number(periodLabel(period).slice(0, 4)) * 4 + Number(periodLabel(period)[6]);
+export const forecastPoint = (period: string) => period.startsWith("FY:") && period.endsWith("E");
+
+export function missingForecast(
+  metrics: string[],
+  periods: string[],
+  series: SeriesPayload["series"],
+) {
+  const supplied = new Set(
+    series
+      .filter((line) =>
+        periods.some((period, i) => forecastPoint(period) && line.rawValues[i] != null),
+      )
+      .map((line) => line.metric),
+  );
+  return metrics.filter((metric) => !supplied.has(metric));
+}
+
+export function forecastBoundary(
+  periods: string[],
+  lines: { values: (string | null)[] }[],
+  bands: ReadonlyMap<string, unknown>,
+) {
+  const starts = new Set<number>();
+  let lastActual = -1;
+  for (const { values } of lines) {
+    const start = periods.findIndex((period, i) => forecastPoint(period) && values[i] != null);
+    if (start >= 0) starts.add(start);
+    for (const [i, period] of periods.entries()) {
+      if (!forecastPoint(period) && (values[i] != null || bands.has(period))) {
+        lastActual = Math.max(lastActual, i);
+      }
+    }
+  }
+  const [start = -1] = starts;
+  return starts.size === 1 && start > lastActual ? start : -1;
+}
+
+function adjacent(prev: string, curr: string) {
+  const step = curr.startsWith("FY:") ? 4 : 1;
+  return quarter(curr) - quarter(prev) === step;
+}
+
 type Scale = (value: number) => number;
-export function trendPath(periods: string[], values: (string | null)[], x: Scale, y: Scale) {
-  return periods
-    .flatMap((period, i) => {
-      const value = values[i],
-        prev = periods[i - 1];
-      if (value == null) return [];
-      const step = period.startsWith("FY:") ? 4 : 1;
-      const adjacent = prev && values[i - 1] != null && quarter(period) - quarter(prev) === step;
-      return `${adjacent ? "L" : "M"} ${String(x(i))} ${String(y(Number(value)))}`;
-    })
-    .join(" ");
+export function trendPaths(
+  periods: string[],
+  values: (string | null)[],
+  x: Scale,
+  y: Scale,
+  showForecast: boolean,
+) {
+  const actual: string[] = [];
+  const projected: string[] = [];
+  let previous: { period: string; i: number; coords: string; forecast: boolean } | undefined;
+  for (const [i, period] of periods.entries()) {
+    const value = values[i];
+    if (value == null) continue;
+    const forecast = showForecast && forecastPoint(period);
+    const coords = `${String(x(i))} ${String(y(Number(value)))}`;
+    const path = forecast ? projected : actual;
+    let connected = false;
+    if (previous && adjacent(previous.period, period)) {
+      // An adjacent FY may also have an unused actual/forecast slot in the shared domain.
+      connected = previous.forecast === forecast && (showForecast || previous.i === i - 1);
+      if (forecast && !previous.forecast) {
+        projected.push("M " + previous.coords);
+        connected = true;
+      }
+    }
+    path.push((connected ? "L " : "M ") + coords);
+    previous = { period, i, coords, forecast };
+  }
+  return { actual: actual.join(" "), projected: projected.join(" ") };
 }
 
 export const datedRatios = (row: QueryRow) => row.ratios ?? row.cp1?.ratios ?? {};
