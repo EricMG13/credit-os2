@@ -27,7 +27,6 @@ NEWS_PACK_RESERVED_NAMES = frozenset(
     {NEWS_PACK_FILENAME, NEWS_PACK_SEALED_NAME, NEWS_PACK_VIEW_NAME}
 )
 _RESERVED_FOLDED = frozenset(name.casefold() for name in NEWS_PACK_RESERVED_NAMES)
-_SEALED_FOLDED = frozenset({NEWS_PACK_FILENAME.casefold(), NEWS_PACK_SEALED_NAME.casefold()})
 NEWS_PACK_VIEW_SCHEMA, DEFAULT_LOOKBACK_PRESET = "news_pack_model_view/1", "1Y"
 LOOKBACK_PRESETS = ("3M", "6M", "1Y", "2Y", "since_prior_run")
 MAX_RUN_LOCAL_EMAIL_BYTES = _san.MAX_RAW_EML_BYTES
@@ -90,6 +89,7 @@ class SignalPreviewItem:
     display_only_url: str | None
     matched_fields: tuple[str, ...]
     ai_permitted: bool = True
+    shared_excerpt_permitted: bool = False
 
 
 @dataclass(frozen=True)
@@ -105,6 +105,7 @@ class NewsPackPreview:
     warning: str | None
     signal_store_id: str | None
     items: tuple[SignalPreviewItem, ...]
+    entity: IssuerEntity | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,7 @@ class RunLocalEmailItem:
     summary: str
     protected_prose: str
     item_kind: str = "run_local_email"
+    sender_domain: str = ""
 
 
 @dataclass(frozen=True)
@@ -273,7 +275,23 @@ def _build_preview_item(
     sn, su, pb = str(sr_nm or "").strip(), str(url_r or "").strip(), str(pub_r).strip()
     ux, mf = (bool(sm) if is_v else False), tuple(dict.fromkeys(m.matched_field for m in matches))
     it = SignalPreviewItem(
-        f"np-{dig}", ik, sid_i, src_i, sn, sk, su, pb, tt, sm, ux, ae_i, ee_i, dp, mf, ai_i == 1
+        f"np-{dig}",
+        ik,
+        sid_i,
+        src_i,
+        sn,
+        sk,
+        su,
+        pb,
+        tt,
+        sm,
+        ux,
+        ae_i,
+        ee_i,
+        dp,
+        mf,
+        ai_i == 1,
+        ex_i == 1,
     )
     return pub_dt, it
 
@@ -298,7 +316,7 @@ def preview_news_pack(
     loaded = _ro_db(signal_root, _read)
     if loaded is None:
         w = SIGNAL_DB_UNAVAILABLE_WARNING
-        return NewsPackPreview(eid, ename, as_of, lookback_preset, win, False, w, None, ())
+        return NewsPackPreview(eid, ename, as_of, lookback_preset, win, False, w, None, (), entity)
     sid, rows = loaded
     pairs = sorted(
         (b for r in rows if (b := _build_preview_item(r, entity, win)) is not None),
@@ -306,7 +324,7 @@ def preview_news_pack(
         reverse=True,
     )
     items = tuple(it for _, it in pairs)
-    return NewsPackPreview(eid, ename, as_of, lookback_preset, win, True, None, sid, items)
+    return NewsPackPreview(eid, ename, as_of, lookback_preset, win, True, None, sid, items, entity)
 
 
 def parse_run_local_email(raw: bytes, *, filename: str) -> RunLocalEmailItem:
@@ -338,13 +356,16 @@ def parse_run_local_email(raw: bytes, *, filename: str) -> RunLocalEmailItem:
     sha = hashlib.sha256(raw).hexdigest()
     prose = "\n".join(p for p in (subj, san.body_text) if p)
     sm = _scrub_urls(san.summary)[: _san.SUMMARY_LIMIT]
-    return RunLocalEmailItem(f"rl-{sha[:12]}", sha, fn, san.date_utc, subj, sm, prose)
+    return RunLocalEmailItem(
+        f"rl-{sha[:12]}", sha, fn, san.date_utc, subj, sm, prose, sender_domain=san.sender_domain
+    )
 
 
 def is_news_pack_reserved(name: str) -> bool:
-    """Return True when the basename of ``name`` is a reserved News Pack filename."""
-    base = PurePosixPath(name.replace("\\", "/")).name
-    return base.casefold() in _RESERVED_FOLDED
+    """Return True when any path component is reserved for the News Pack."""
+    return any(
+        part.casefold() in _RESERVED_FOLDED for part in PurePosixPath(name.replace("\\", "/")).parts
+    )
 
 
 def module_sources[T](
@@ -354,19 +375,10 @@ def module_sources[T](
     news_pack_view: T | None = None,
 ) -> dict[str, T]:
     """Filter ``sources`` by module boundary, isolating News Pack artifacts to CP-NEWS."""
-    if module_id != "CP-NEWS":
-        return {k: v for k, v in sources.items() if not is_news_pack_reserved(k)}
-    if news_pack_view is not None:
-        out = {k: v for k, v in sources.items() if not is_news_pack_reserved(k)}
+    out = {k: v for k, v in sources.items() if not is_news_pack_reserved(k)}
+    if module_id == "CP-NEWS" and news_pack_view is not None:
         out[NEWS_PACK_VIEW_NAME] = news_pack_view
-        return out
-    if NEWS_PACK_VIEW_NAME in sources:
-        return {
-            k: v
-            for k, v in sources.items()
-            if PurePosixPath(k.replace("\\", "/")).name.casefold() not in _SEALED_FOLDED
-        }
-    return dict(sources)
+    return out
 
 
 def update_sealed_run_local_attachments(
@@ -376,7 +388,9 @@ def update_sealed_run_local_attachments(
     sealed = load_sealed_news_pack(sealed_raw)
     dedup = {(a.id, a.sha256): a for a in attachments}
     loc_d = [asdict(dedup[k]) for k in sorted(dedup)]
-    return _cjson({**sealed, "run_local_attachments": loc_d})
+    updated = _cjson({**sealed, "run_local_attachments": loc_d})
+    load_sealed_news_pack(updated)
+    return updated
 
 
 def build_sealed_news_pack(
@@ -404,6 +418,7 @@ def build_sealed_news_pack(
             "deselected_item_ids": desel,
             "issuer_id": preview.issuer_id,
             "issuer_name": preview.issuer_name,
+            **({"issuer_entity": asdict(preview.entity)} if preview.entity is not None else {}),
             "lookback_preset": preview.lookback_preset,
             "run_local_attachments": loc_d,
             "schema": NEWS_PACK_SCHEMA,

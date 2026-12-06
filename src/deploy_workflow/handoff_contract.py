@@ -160,6 +160,7 @@ class HandoffTask:
     # when it was never judged. A rule for newly written answers is repeated on a recheck only
     # where it was given then. Read by the checker alone: not in the fingerprint.
     prior_issues: tuple[str, ...] | None = None
+    admitted_signal: AdmittedSignalSet = AdmittedSignalSet()
 
 
 def _checked_handoff(

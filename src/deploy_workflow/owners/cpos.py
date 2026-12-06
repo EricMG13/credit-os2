@@ -77,7 +77,6 @@ from deploy_workflow.handoff_delivery import (
     verify_files,
 )
 from deploy_workflow.intel.news_pack import (
-    NEWS_PACK_FILENAME,
     NEWS_PACK_SEALED_NAME,
     NEWS_PACK_VIEW_NAME,
     build_news_pack_model_view,
@@ -1173,28 +1172,15 @@ class _ModuleLoop:
             self.handoffs[module_id] = raw
             self._accept(task, raw, path)
 
-    def _sealed_news_pack_bytes(self, non_prior: Mapping[str, bytes]) -> bytes | None:
-        for name in (NEWS_PACK_SEALED_NAME, NEWS_PACK_FILENAME):
-            if name in non_prior:
-                return non_prior[name]
-        inputs_dir = self.directory / "inputs"
-        for name in (NEWS_PACK_SEALED_NAME, NEWS_PACK_FILENAME):
-            candidate = inputs_dir / name
-            if candidate.is_symlink():
-                raise SignalAuthorityRevoked("signal_authority_symlink")
-            if candidate.is_file():
-                return candidate.read_bytes()
-        return None
-
     def _prepare_cpnews_sources(
         self, non_prior: Mapping[str, bytes]
     ) -> tuple[dict[str, bytes], AdmittedSignalSet]:
-        sealed_raw = self._sealed_news_pack_bytes(non_prior)
+        sealed_raw = non_prior.get(NEWS_PACK_SEALED_NAME)
         if sealed_raw is None:
             return module_sources(non_prior, "CP-NEWS"), AdmittedSignalSet()
         view_res = build_news_pack_model_view(sealed_raw, signal_root=self.signal_root)
-        _write_atomic(self.directory / "inputs" / NEWS_PACK_VIEW_NAME, view_res.view_bytes)
         verify_admitted_signal(view_res.admitted_signal, self.signal_authority_verifier)
+        _write_atomic(self.directory / "inputs" / NEWS_PACK_VIEW_NAME, view_res.view_bytes)
         with self._admitted_lock:
             self.news_pack_admitted["CP-NEWS"] = view_res.admitted_signal
         return module_sources(non_prior, "CP-NEWS", news_pack_view=view_res.view_bytes), (
@@ -1240,12 +1226,13 @@ class _ModuleLoop:
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
+        admitted = upstream_sig.union(np_admitted)
         task_proceed = proceed
-        if np_admitted.items:
+        if admitted.items:
 
             def _checked_proceed(
                 base: Callable[[], None] = proceed,
-                admitted: AdmittedSignalSet = np_admitted,
+                admitted: AdmittedSignalSet = admitted,
             ) -> None:
                 base()
                 verify_admitted_signal(admitted, self.signal_authority_verifier)
@@ -1261,6 +1248,7 @@ class _ModuleLoop:
             (),
             accepted=accepted,
             proceed=task_proceed,
+            admitted_signal=admitted,
             first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
         )
         if self.events is not None:
@@ -1726,6 +1714,8 @@ def _purge_unpublished_on_revocation(
         _sha(raw) for mod, raw in retained.items() if mod not in affected
     }
     _purge_inputs(directory, remove_shas, keep_shas)
+    if _is_plain_dir(inputs := directory / "inputs"):
+        (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
 
 
@@ -1893,6 +1883,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             _report_withheld_model(directory, delivered)
             return delivered
+        if (directory / "inputs").is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
         for raw in (
             *sources.values(),
             *instructions.values(),
@@ -1900,11 +1892,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             *model_raws.values(),
         ):
             _put(directory / "inputs" / _sha(raw), raw)
-        if (
-            NEWS_PACK_SEALED_NAME in sources
-            and not (directory / "inputs" / NEWS_PACK_SEALED_NAME).exists()
-        ):
-            _put(directory / "inputs" / NEWS_PACK_SEALED_NAME, sources[NEWS_PACK_SEALED_NAME])
+        if NEWS_PACK_SEALED_NAME in sources:
+            pack_path = directory / "inputs" / NEWS_PACK_SEALED_NAME
+            if pack_path.is_symlink():
+                raise SignalAuthorityRevoked("signal_authority_symlink")
+            _put(pack_path, sources[NEWS_PACK_SEALED_NAME])
         modules = _ModuleLoop(
             request,
             directory,
@@ -2527,9 +2519,10 @@ def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
                 if _signal_store_id(conn) != admitted.signal_store_id:
                     raise SignalAuthorityRevoked("signal_store_mismatch")
                 ids = sorted({item.source_id for item in admitted.items})
-                f = "id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch"
                 rows = conn.execute(
-                    f"SELECT {f} FROM sources WHERE id IN ({','.join('?' * len(ids))})", ids
+                    "SELECT id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,"
+                    "excerpt_epoch FROM sources WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(ids),),
                 ).fetchall()
             finally:
                 if conn.in_transaction:
@@ -2544,18 +2537,37 @@ def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
 
 
 def _write_atomic(path: Path, raw: bytes) -> None:
-    if path.is_symlink():
+    # The run and its inputs directory already exist when CP-NEWS is dispatched.
+    run_dir, parent = path.parent.parent, path.parent
+    if any(part.is_symlink() for part in (run_dir, parent, path)):
         raise SignalAuthorityRevoked("signal_authority_symlink")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.parent / f".{path.name}.{uuid4().hex}.tmp"
+    flags = platform_io.flags("O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW")
+    with contextlib.ExitStack() as stack:
+        directory_fd = None
+        if os.open in os.supports_dir_fd:
+            run_fd = os.open(run_dir, flags)
+            stack.callback(os.close, run_fd)
+            directory_fd = os.open(parent.name, flags, dir_fd=run_fd)
+            stack.callback(os.close, directory_fd)
+        _replace_view(path, raw, directory_fd)
+
+
+def _replace_view(path: Path, raw: bytes, directory_fd: int | None) -> None:
+    target = path if directory_fd is None else Path(path.name)
+    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    flags = platform_io.flags("O_CREAT", "O_EXCL", "O_WRONLY", "O_NOFOLLOW", "O_BINARY")
+    fd = os.open(temp, flags, 0o600, dir_fd=directory_fd)
     try:
-        with temp.open("xb") as stream:
+        with os.fdopen(fd, "wb") as stream:
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temp, path)
+        os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
     finally:
-        temp.unlink(missing_ok=True)
+        try:
+            os.unlink(temp, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
 
 
 class _BoundSignalVerifier:
@@ -2564,6 +2576,8 @@ class _BoundSignalVerifier:
         self._db_path = signal_root / "signal" / "signal.db"
 
     def __call__(self, admitted: AdmittedSignalSet) -> None:
+        if admitted.items and (self._db_path.parent.is_symlink() or self._db_path.is_symlink()):
+            raise SignalAuthorityRevoked("signal_authority_symlink")
         verify_signal_authority(self._db_path, admitted)
 
 
@@ -2820,20 +2834,54 @@ def _strip_display_only_url(value: object) -> object:
     return value
 
 
+def _is_private_comparison_object(obj: Mapping[str, object]) -> bool:
+    schemas = (
+        "news_pack/1",
+        "news_pack_sealed",
+        "news_pack_sealed/1",
+        "news_pack_model_view",
+        "news_pack_model_view/1",
+        "import_envelope/1",
+        "run_local_email",
+        "run_local_email/1",
+        "run_local_attachments",
+        "run_local_attachments/1",
+    )
+    return (
+        obj.get("schema") in schemas
+        or obj.get("item_kind") == "run_local_email"
+        or "run_local_attachments" in obj
+    )
+
+
+def _is_portal_comparison_file(obj: object) -> bool:
+    return (
+        isinstance(obj, Mapping)
+        and "display_only_url" in obj
+        and set(obj)
+        <= {
+            "display_only_url",
+            "source_id",
+            "news_pack_id",
+            "portal",
+            "story_id",
+        }
+    )
+
+
+def _comparison_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate comparison JSON key")
+    return obj
+
+
 def _is_excluded_comparison_json(obj: object) -> bool:
-    if not isinstance(obj, Mapping):
-        return False
-    if obj.get("schema") in {"news_pack/1", "news_pack_model_view/1", "import_envelope/1"}:
-        return True
-    if obj.get("item_kind") == "run_local_email" or "run_local_attachments" in obj:
-        return True
-    return "display_only_url" in obj and set(obj) <= {
-        "display_only_url",
-        "source_id",
-        "news_pack_id",
-        "portal",
-        "story_id",
-    }
+    if isinstance(obj, Mapping):
+        return _is_private_comparison_object(obj) or any(
+            _is_excluded_comparison_json(value) for value in obj.values()
+        )
+    return isinstance(obj, list) and any(_is_excluded_comparison_json(value) for value in obj)
 
 
 def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
@@ -2841,18 +2889,18 @@ def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
     for name, raw in files.items():
         if is_news_pack_reserved(name) or name.casefold().endswith(".eml"):
             continue
-        if name.endswith(".json"):
+        if name.casefold().endswith(".json"):
             try:
-                obj = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                log.warning("Non-JSON content in comparison file %s during sanitization", name)
-                obj = None
-            if _is_excluded_comparison_json(obj):
+                obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_comparison_json_object)
+                if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
+                    continue
+                if _has_key_recursive(obj, "display_only_url"):
+                    raw = (
+                        json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
+                    ).encode()
+            except (ValueError, RecursionError):
+                log.warning("Unreadable JSON excluded from comparison file %s", name)
                 continue
-            if _has_key_recursive(obj, "display_only_url"):
-                raw = (
-                    json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
-                ).encode()
         cleaned[name] = raw
     return cleaned
 

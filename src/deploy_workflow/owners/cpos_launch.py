@@ -86,6 +86,7 @@ from deploy_workflow.handoff_delivery import (
     table_faults,
 )
 from deploy_workflow.html_text import convert_html
+from deploy_workflow.intel.grounding import issuer_key
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_FILENAME,
     NEWS_PACK_SEALED_NAME,
@@ -634,6 +635,29 @@ def _folder_entries(folder: Path) -> list[Path]:
     return entries
 
 
+def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
+    if not path.is_symlink():
+        return
+    target = path.resolve()
+    if is_news_pack_reserved(target.as_posix()) or (
+        target.exists() and canonical_pack.is_file() and os.path.samefile(target, canonical_pack)
+    ):
+        raise LaunchRefused(f"--sources: {path.name} links to a reserved news pack file")
+
+
+def _validate_news_pack_for_run(raw: bytes, run: Run) -> None:
+    pack = load_sealed_news_pack(raw)
+    entity = pack.get("issuer_entity", {})
+    aliases = entity.get("aliases", ()) if isinstance(entity, dict) else ()
+    known_names = aliases if isinstance(aliases, list) else []
+    names = (pack["issuer_id"], pack["issuer_name"], *known_names)
+    identities = {issuer_key(run.issuer_id), issuer_key(run.issuer_name)} - {""}
+    if not any(isinstance(name, str) and issuer_key(name) in identities for name in names):
+        raise LaunchRefused("--sources: the news pack was prepared for a different issuer")
+    if date.fromisoformat(pack["as_of"]) > run.as_of:
+        raise LaunchRefused("--sources: the news pack as-of date is later than the run as-of date")
+
+
 def _pin_news_pack(
     path: Path,
     name: str,
@@ -710,6 +734,7 @@ def _issuer_files(
     for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
+        _refuse_news_pack_alias(path, folder / NEWS_PACK_FILENAME)
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
             continue
         if name == NEWS_PACK_FILENAME:
@@ -951,7 +976,7 @@ def _apply_sector_rv(
         elif receipt.status == "failed":
             pinned.pop(receipt.source_name, None)
             covers.pop(receipt.source_name, None)
-    if not pinned:
+    if not covers:
         failed_reasons = "; ".join(
             f"{r.source_name}: {r.reason or 'refresh failed'}"
             for r in sector_rv.workbooks
@@ -1177,10 +1202,8 @@ def _has_register(text: str, ident: str) -> bool:
     snake_case slug): a prose word before it makes the heading another register's (`Table T2.1:`
     stays refused). An id in a table cell or mid-heading is a citation, not the register."""
     wrap = r"(?:\*\*|`)?"
-    token = (
-        r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"  # id-shaped only
-    )
-    lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
+    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
+    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     body = "\n".join(method_scripts._unfenced(text))
@@ -2145,6 +2168,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         phase_selection=phase_selection,
     )
     pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
+    if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
+        _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
         raise LaunchRefused(
             f"--sources: {', '.join(clash)} would be taken for an earlier run's handoff; rename it"
