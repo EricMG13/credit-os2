@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from time import monotonic
+from types import SimpleNamespace as S
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from rv_book_workbook import build_rv_book
@@ -20,8 +22,8 @@ from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
+from react_frontend.coverage_engine import http_routes, query_engine, statements
 from react_frontend.coverage_engine import live_builder as live
-from react_frontend.coverage_engine import query_engine, statements
 from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
 from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
@@ -145,8 +147,13 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
         assert detail is not None
         row = detail["data"]
         assert (row["ratingBucket"], row["ratingRank"]) == pair and row["rv"]["Size"] == "1055"
+        exp = [("Moody's", "Baa2")] if rating == "NR" else [("Moody's", "B3"), ("S&P", "B-")]
+        assert row["composite"] == ("BBB" if rating == "NR" else "B-")
+        assert row["ratings"] == [
+            {"agency": a, "symbol": s, "date": None, "watch": None} for a, s in exp
+        ]
         trace = row["traceId"]
-        assert trace == "issuer-acme"
+        assert trace == "issuer-822b33ad87c148a0"
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
         assert desk.pinned_signal_identities()
         signal.projection_path(tmp_path).unlink()
@@ -251,6 +258,7 @@ def test_issuer_collision_and_malformed_scorecard(tmp_path: Path) -> None:
 def test_empty_and_populated_universe(tmp_path: Path) -> None:
     deps = live.LiveDeps(Layout(tmp_path), signal_root=tmp_path)
     svc, reader = live.make_coverage_service(deps)
+    tdg = (Path(__file__).parent / "fixtures/live_2026_11_25/CP-1-replay-tdg.md").read_text()
     with closing(reader):
         empty = live.build_live_universe(deps, LOCAL, reader)
         assert empty["universe"] == [] and empty["signalState"] == "disconnected"
@@ -268,10 +276,20 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         assert row["qualitativeText"] == "Cash conversion held up.\nLiquidity improved."
         assert data["signalState"] == "ok" and data["signalGeneration"] == 7
         assert data["signalStories"] == news and row["completeness"]["signal"]
+        js = deps.layout.engine / "library/data.js"
+        js.write_bytes(js.read_bytes().replace(b'"acme"', b'"name:Example A/S"'))
+        u = "/connected/coverage/issuer?issuerKey="
+        rs = [
+            http_routes.reply(S(command=c, headers={}), urlsplit(f"{u}{q}"), svc, LOCAL)
+            for c, q in (("GET", "name%3AExample%20A%2FS"), ("GET", ".."), ("POST", "a"))
+        ]
+        assert [r and r.status for r in rs] == [200, 400, 405]
+        b = js.read_bytes().replace(b'"Acme (ACME US)"', b'""')
+        js.write_bytes(b.replace(b'"name:Example A/S"', b'"id:tdg"'))
+        assert live.build_live_universe(deps, LOCAL, reader)["universe"][0]["name"] == ""
 
-    handoff = Path(__file__).parent / "fixtures/live_2026_11_25/CP-1-replay-tdg.md"
     cp1 = statements.extract_statements(
-        issuer_key="tdg", run_folder="case", run_as_of="2024-09-30", markdown=handoff.read_text()
+        issuer_key="tdg", run_folder="case", run_as_of="2024-09-30", markdown=tdg
     )
     projected = {"key": "tdg", "cp1": live._financials(cp1)}
     legacy = {"key": "legacy", "cp1": {"ratio": {"net_leverage": "4.88"}}}
@@ -279,3 +297,34 @@ def test_empty_and_populated_universe(tmp_path: Path) -> None:
         node = {"field": f"cp1.ratio.{ratio}", "op": "eq", "value": value}
         rows = query_engine.evaluate_query([projected, legacy], {"filter": node}).rows
         assert rows == ((legacy, projected) if ratio == "net_lev" else (projected,))
+    assert cp1.ratio("net_debt_to_ebitda", "FY2023").note is None
+    ps = (("id:tdg", ""), ("k0", "I0"), ("k1", "I1"))
+    cr = [{"ratios": projected["cp1"]["ratios"], "key": k, "name": n} for k, n in ps]
+    qr = query_engine.evaluate_query(
+        cr, {"periodKey": "FY:2024-Q3", "cohortMetric": "net_debt_to_ebitda"}
+    )
+    got = [o.get("issuerName") for o in qr.traces[qr.cohort_trace_id]["operands"]]
+    assert got == [None, "I0", "I1"]
+
+
+def test_trace_units_and_notes() -> None:
+    run = {"folder": "r", "modules": {"CP-1": {"default": "c", "outputs": ["c"]}}}
+    c = {"id": "c", "module": "CP-1", "run": "r", "sha256": "h"}
+    ks = ("written_heading", "period_label", "raw_text")
+
+    def ops(rel: str) -> dict[tuple[Any, ...], dict[str, Any]]:
+        h = sections_of((Path(__file__).parent / "fixtures" / rel).read_text())
+        ws: dict[str, Any] = {"outputs": {"c": c}, "handoffs": {"h": h}, "models": {}}
+        row = live._issuer_row(ws, ("r", run, {}), ("tdg", "TDG"), preview=False)[1]
+        return {tuple(o.get(k) for k in ks): o for o in row["operands"]}
+
+    by = ops("live_2026_11_25/CP-1-replay-tdg.md")
+    eby = ops("live_2026_11_15/earnings_update-CP-1-draft3-accepted.md")
+    assert by[("Net debt / EBITDA", "FY2024", "4.88")]["unit"] == "x"
+    assert by[("Net sales", "FY2024", "7940")]["unit"] == "USD millions"
+    est = by[("EBITDA / next-year scheduled interest", "FY2024", "2.50")]
+    assert (est["unit"], est["gap_reason"]) == ("", "Estimated") and "Term SOFR" in est["note"]
+    assert eby[("Gross margin fraction", "FY2024", "0.59")]["unit"] == ""
+    assert eby[("Capex / revenue", "FY2024", "0.02")]["unit"] == ""
+    assert eby[("Net debt / EBITDA", "FY2024", "4.88")]["unit"] == "x"
+    assert eby[("NET SALES", "FY2024", "7940")]["unit"] == "USD millions"

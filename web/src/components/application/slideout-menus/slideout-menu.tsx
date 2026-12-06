@@ -90,6 +90,7 @@ interface SlideoutMenuProps
   side?: Side;
   /** The class name applied to the inner dialog, while `className` styles the sliding panel. */
   dialogClassName?: string;
+  dialogRef?: RefAttributes<HTMLElement>["ref"];
   /** Extra classes applied to the modal backdrop overlay. */
   overlayClassName?: string;
   /** The dialog's accessible name, as a string or the id of the element that holds it. */
@@ -100,6 +101,7 @@ interface SlideoutMenuProps
 const Menu = ({
   children,
   dialogClassName,
+  dialogRef,
   overlayClassName,
   side = "right",
   "aria-label": ariaLabel,
@@ -125,6 +127,7 @@ const Menu = ({
       >
         {(state) => (
           <Dialog
+            ref={dialogRef}
             className={dialogClassName}
             aria-label={ariaLabel}
             aria-labelledby={ariaLabelledby}

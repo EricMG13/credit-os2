@@ -63,6 +63,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
 });
+async function closeLinkedInspector() {
+  const dialog = await screen.findByRole("dialog", { name: "Issuer inspector" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+}
 async function choose(label: RegExp, option: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
   fireEvent.click(await screen.findByRole("option", { name: option }));
@@ -79,6 +83,7 @@ it("takes the preloaded metadata, highlights the linked issuer and draws reader-
   window.history.replaceState(null, "", "/coverage?workbench=1&issuer=%20a%2Fb%20");
   askAhead(COVERAGE_META_ADDRESS);
   const { container } = render(<Coverage />);
+  await closeLinkedInspector();
   const row = await screen.findByRole("row", issuerRow);
   expect(within(row).getByText("3.25x · computed")).toBeVisible();
   expect(row).toHaveAttribute("aria-current", "true");
@@ -99,6 +104,7 @@ it("takes the preloaded metadata, highlights the linked issuer and draws reader-
 it("applies scope, reference and period independently and clears all selections", async () => {
   window.history.replaceState(null, "", "/coverage?workbench=1&issuer=a%2Fb");
   render(<Coverage />);
+  await closeLinkedInspector();
   await screen.findByRole("rowheader", { name: issuer });
   await choose(/Scope\*?$/, "Sector · Industrials");
   fireEvent.click(screen.getByRole("button", { name: /Recommendation reference\*?$/ }));
@@ -192,6 +198,7 @@ it("clears a scope with zero matches", async () => {
   window.history.replaceState(null, "", "/coverage?workbench=1&issuer=unmatched");
   fetcher.mockResolvedValueOnce(envelope(meta)).mockResolvedValueOnce(result("rev-1", []));
   render(<Coverage />);
+  await closeLinkedInspector();
   const empty = await screen.findByRole("region", { name: "No issuers match current filters" });
   expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Start a run" })).not.toBeInTheDocument();

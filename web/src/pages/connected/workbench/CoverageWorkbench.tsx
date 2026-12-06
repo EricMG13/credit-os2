@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { BarChartSquare02 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
+import { Button } from "@/components/base/buttons/button";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
@@ -8,8 +9,14 @@ import { serviceText } from "../api";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
 import { filterAst } from "./FilterDrawer";
+import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
-import { CoverageHttpError, fetchCoverageMeta, queryWithRevisionRecovery } from "./workbenchApi";
+import {
+  CoverageHttpError,
+  fetchCoverageMeta,
+  issuerWithRevisionRecovery,
+  queryWithRevisionRecovery,
+} from "./workbenchApi";
 import type { CoverageEnvelope, MetaPayload, QueryPayload, QueryRow } from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
@@ -49,11 +56,11 @@ function Pending({
 
 function leverage(row: QueryRow, periodKey: string | null) {
   const ratios = periodKey
-    ? (row.ratios?.[periodKey] ?? row.cp1?.ratios[periodKey])
+    ? (row.ratios?.[periodKey] ?? row.cp1?.ratios?.[periodKey])
     : row.cp1?.ratio;
   const cell = ratios?.net_debt_to_ebitda ?? ratios?.net_leverage;
   if (cell?.value == null || cell.value === "") return "–";
-  return `${cell.value}${cell.unit}${cell.origin === "computed" ? " · computed" : ""}`;
+  return `${cell.value}${cell.unit ?? ""}${cell.origin === "computed" ? " · computed" : ""}`;
 }
 
 function PreviewTable({
@@ -61,11 +68,15 @@ function PreviewTable({
   issuer,
   periodKey,
   showRec,
+  onIssuer,
+  onTrace,
 }: {
   data: QueryPayload;
   issuer?: string | null;
   periodKey: string | null;
   showRec: boolean;
+  onIssuer: (key: string) => void;
+  onTrace: (id: string) => void;
 }) {
   const headers = ["Issuer", "As of", "Net leverage"];
   if (showRec) headers.push("Proposed recommendation");
@@ -80,6 +91,11 @@ function PreviewTable({
           Showing {data.rows.length} · Excluded {unverified} unverified, {preview} preview,{" "}
           {missing} missing
         </p>
+        {data.cohortTraceId && (
+          <Button size="sm" color="tertiary" onPress={onTrace.bind(null, data.cohortTraceId)}>
+            Cohort trace
+          </Button>
+        )}
       </div>
       <table className="cs-cov-table table-fixed tabular-nums" aria-label="Issuer preview">
         <thead>
@@ -99,7 +115,13 @@ function PreviewTable({
               aria-current={row.key === issuer || undefined}
             >
               <th scope="row" className="wrap-anywhere whitespace-normal">
-                {serviceText(row.name || "–")}
+                <Button
+                  color="link-gray"
+                  className="min-h-8"
+                  onPress={onIssuer.bind(null, row.key)}
+                >
+                  {serviceText(row.name || "–")}
+                </Button>
               </th>
               <td>{row.runAsOf || "–"}</td>
               <td>{leverage(row, periodKey)}</td>
@@ -128,6 +150,10 @@ function Monitor({
   const revision = useRef(initialMeta.snapshotRevision);
   const [meta, setMeta] = useState(initialMeta);
   const linkedIssuer = initialIssuerKey?.trim();
+  const [inspector, setInspector] = useState(linkedIssuer || null);
+  const autoRecovered = useRef<string | null>(null);
+  const refreshedNotice = useRef(false);
+  const [trace, setTrace] = useState<string | null>(null);
   const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
     ...DEFAULT_SELECTION,
     filters: linkedIssuer
@@ -137,6 +163,11 @@ function Monitor({
   const { selector: period } = selection.period;
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
+  const refreshRevision = useCallback((next: string, freshMeta?: CoverageEnvelope<MetaPayload>) => {
+    revision.current = next;
+    if (freshMeta) setMeta(freshMeta);
+    return true;
+  }, []);
   const loadQuery = useCallback(
     async (signal: AbortSignal) => {
       const snapshotRevision = revision.current;
@@ -145,23 +176,21 @@ function Monitor({
         scope: selection.scope.selector,
         recommendationReference: selection.reference.selector,
         periodKey,
+        cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
         filter: filterAst(selection.filters),
         page: { limit: 15 },
       };
-      const reply = await queryWithRevisionRecovery(
-        spec,
-        (next, freshMeta) => {
-          revision.current = next;
-          if (freshMeta) setMeta(freshMeta);
-        },
-        signal,
-      ).catch(asHttpError);
+      const reply = await queryWithRevisionRecovery(spec, refreshRevision, signal).catch(
+        asHttpError,
+      );
       if (reply instanceof CoverageHttpError) return reply;
       signal.throwIfAborted();
       revision.current = reply.snapshotRevision;
-      return { ...reply, refreshed: snapshotRevision !== reply.snapshotRevision };
+      const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
+      refreshedNotice.current = false;
+      return { ...reply, refreshed };
     },
-    [selection, periodKey],
+    [selection, periodKey, refreshRevision],
   );
   const { value, error, retry } = useResource(loadQuery);
   const preview = meta.data.runStates.includes("Test preview");
@@ -174,9 +203,57 @@ function Monitor({
   const libraryAction = canStart
     ? { label: "Start a run", href: "/start" }
     : { label: "Open the Library", href: "/" };
-  const { data, warnings = [] } = result ?? {};
+  const { data, snapshotRevision, warnings = [] } = result ?? {};
+  const rows = data?.rows ?? [];
   const failure = value instanceof CoverageHttpError ? value : undefined;
-
+  const scope = selection.scope.selector;
+  const recRef = selection.reference.selector;
+  const loadIssuer = useCallback(
+    (signal: AbortSignal) => {
+      if (!inspector || !snapshotRevision) return Promise.resolve(undefined);
+      const onRefresh = (next: string, m?: CoverageEnvelope<MetaPayload>) => {
+        refreshRevision(next, m);
+        if (autoRecovered.current === inspector) return false;
+        autoRecovered.current = inspector;
+        refreshedNotice.current = true;
+        retry();
+        return true;
+      };
+      const opts = { snapshotRevision: revision.current || snapshotRevision, scope, recRef };
+      return issuerWithRevisionRecovery(inspector, opts, onRefresh, signal);
+    },
+    [inspector, snapshotRevision, scope, recRef, refreshRevision, retry],
+  );
+  const onRetry = () => {
+    autoRecovered.current = null;
+    if (!failure && !error && revision.current === snapshotRevision) return false;
+    if (!failure && !error) refreshedNotice.current = true;
+    retry();
+    return true;
+  };
+  const drawer = trace && snapshotRevision && (
+    <TraceDrawer
+      traceId={trace}
+      snapshotRevision={snapshotRevision}
+      peers={rows}
+      onClose={setTrace.bind(null, null)}
+    />
+  );
+  const dw = {
+    load: loadIssuer,
+    periodKey,
+    showRec: recRef.kind !== "none",
+    peers: rows,
+    onClose: () => {
+      autoRecovered.current = null;
+      setInspector(null);
+    },
+    onPeer: setInspector,
+    queryError: failure?.message || error,
+    onRetry,
+    onTrace: setTrace,
+    overlay: drawer,
+  };
   return (
     <>
       <ScopeBar meta={meta.data} selection={selection} onChange={setSelection} />
@@ -203,9 +280,12 @@ function Monitor({
           data={data}
           issuer={issuer?.op === "eq" && typeof issuer.value === "string" ? issuer.value : null}
           periodKey={periodKey}
-          showRec={selection.reference.selector.kind !== "none"}
+          showRec={recRef.kind !== "none"}
+          onIssuer={setInspector}
+          onTrace={setTrace}
         />
       )}
+      {inspector ? <IssuerInspector {...dw} /> : drawer}
     </>
   );
 }

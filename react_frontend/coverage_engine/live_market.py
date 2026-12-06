@@ -54,6 +54,13 @@ def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios
             yield folder, store
 
 
+def agency_ratings(items: list[Row]) -> list[Row]:
+    out = [{**r, "watch": r.get("watch")} for r in items]
+    for r in out:
+        r["symbol"] = r.pop("rating").strip().removesuffix(r["watch"] or "").strip()
+    return out
+
+
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
 ) -> dict[str, Row]:
@@ -85,13 +92,14 @@ def market_fields(
             for field in ("maturity", "assetClass"):
                 if field in instrument:
                     leg[field] = instrument[field]
+            leg.update(composite=rating, ratings=agency_ratings(instrument["ratings"]))
             legs.append(leg)
-            rated.append((dict(leg, composite=rating), order))
+            rated.append((leg, order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
-            excluded = {"key", "composite", "tab", "line", "tabKind"}
+            excluded = {"key", "tab", "line", "tabKind"}
             if representative["ratingRank"] is None:
-                excluded.update(("ratingBucket", "ratingRank"))
+                excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             fields[key]["tranches"] = legs
     return fields

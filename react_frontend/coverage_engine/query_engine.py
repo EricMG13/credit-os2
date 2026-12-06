@@ -468,8 +468,13 @@ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False)
     stats, n, excluded = _cohort(rows, spec, counts)
     trace_id, traces = None, {}
     if stats:
+        names = {row["key"]: row["name"] for row in rows if row.get("name")}
+        operands = tuple(
+            {**op, "issuerName": names[op["issuerKey"]]} if op.get("issuerKey") in names else op
+            for op in stats.operands
+        )
         trace_id = sha256(repr((period, spec.get("cohortMetric"), stats)).encode()).hexdigest()
-        traces[trace_id] = {"formula": "Tukey quartiles", "operands": stats.operands}
+        traces[trace_id] = {"formula": "Tukey quartiles", "operands": operands}
     rows.sort(key=lambda row: row["key"])
     for item in reversed(spec.get("sort", ())):
         desc, field = item.get("dir") == "desc", item["field"]
