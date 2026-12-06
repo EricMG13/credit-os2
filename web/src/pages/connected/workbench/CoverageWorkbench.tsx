@@ -10,6 +10,7 @@ import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
+import { ChartsCompareLens } from "./ChartsCompareLens";
 import { filterAst, withoutField } from "./FilterDrawer";
 import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import {
@@ -69,10 +70,11 @@ function Pending({
   );
 }
 
-function MonitorSummary(p: SummaryProps) {
+type CheckedIssuers = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
+function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
   const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
+  const [selected, setSelected] = p.checked;
   const [collapsed, setCollapsed] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const rows = data.rows.slice(0, 15);
   const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
   const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
@@ -203,6 +205,7 @@ function Monitor({
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
   const [trace, setTrace] = useState<string | null>(null);
+  const checked = useState(() => new Set<string>());
   const [lens, setLens] = useState<WorkbenchLens>("monitor");
   const [screenerMode, setScreenerMode] = useState<ScreenerMode>("issuers");
   const [screenerSort, setScreenerSort] = useState<SortSpec>({ field: "issuer.name", dir: "asc" });
@@ -262,12 +265,14 @@ function Monitor({
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const reloadRevision = useCallback<typeof refreshRevision>(
     (next, freshMeta) => {
-      refreshRevision(next, freshMeta);
+      refreshedNotice.current = true;
+      const refreshed = refreshRevision(next, freshMeta);
       retry();
-      return true;
+      return refreshed;
     },
     [refreshRevision, retry],
   );
+  const getRevision = useCallback(() => revision.current, []);
   const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
   const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
@@ -423,6 +428,16 @@ function Monitor({
           action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: clearAll }}
           icon={BarChartSquare02}
         />
+      ) : lens === "charts_compare" && result ? (
+        <ChartsCompareLens
+          context={{ scope, recommendationReference: recRef }}
+          getRevision={getRevision}
+          snapshotRevision={meta.snapshotRevision}
+          cohortRevision={result.snapshotRevision}
+          rows={rows}
+          selectedKeys={checked[0]}
+          reloadRevision={reloadRevision}
+        />
       ) : (
         <MonitorLens
           data={data}
@@ -438,6 +453,7 @@ function Monitor({
         >
           {data.rows.length > 0 && (
             <MonitorSummary
+              checked={checked}
               data={data}
               issuer={linked}
               periodKey={periodKey}

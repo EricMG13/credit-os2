@@ -9,6 +9,8 @@ import type {
   QuerySpec,
   RecRefSelector,
   ScopeSelector,
+  SeriesPayload,
+  SeriesRequest,
   TracePage,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
@@ -58,7 +60,11 @@ export async function fetchCoverageMeta(signal = new AbortController().signal) {
   signal.throwIfAborted();
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
 }
-function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortSignal) {
+async function postCoverage(
+  path: "query" | "export" | "series",
+  spec: object,
+  signal?: AbortSignal,
+) {
   return fetch(`/connected/coverage/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -67,9 +73,10 @@ function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortS
     signal,
   });
 }
-async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
-  return read<QueryPayload>(await postCoverage("query", spec, signal), signal);
-}
+const runCoverageQuery = (spec: QuerySpec, signal?: AbortSignal) =>
+  postCoverage("query", spec, signal).then((r) => read<QueryPayload>(r, signal));
+const fetchSeries = (spec: SeriesRequest, signal?: AbortSignal) =>
+  postCoverage("series", spec, signal).then((r) => read<SeriesPayload>(r, signal));
 type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
 async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal) {
   if (!(error instanceof CoverageHttpError && error.expired)) throw error;
@@ -78,6 +85,20 @@ async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal
   signal?.throwIfAborted();
   if (!revision) throw error;
   return refresh(revision, meta) ? revision : null;
+}
+
+export async function seriesWithRevisionRecovery(
+  spec: SeriesRequest,
+  refresh: Refresh,
+  signal?: AbortSignal,
+) {
+  try {
+    return await fetchSeries(spec, signal);
+  } catch (error) {
+    const snapshotRevision = await refreshRev(error, refresh, signal);
+    if (!snapshotRevision) throw error;
+    return fetchSeries({ ...spec, snapshotRevision }, signal);
+  }
 }
 
 const MONITOR_PAGE_SIZE = 200;

@@ -138,7 +138,7 @@ export function band(value: string, of: Stats): 0 | 1 | 2 | 3 {
 }
 
 /** Round num/den (den > 0) to `places` decimals, half away from zero, and write it as a trimmed `Dec`. */
-function roundedRatio(num: bigint, den: bigint, places: number): Dec {
+export function roundedRatio(num: bigint, den: bigint, places: number): Dec {
   const scaled = (num < 0n ? -num : num) * 10n ** BigInt(places);
   const magnitude = (2n * scaled + den) / (2n * den);
   return render(num < 0n ? -magnitude : magnitude, places);
