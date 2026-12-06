@@ -7,14 +7,16 @@ import {
 } from "../publishedReport";
 
 // Consume the whole citation up to whitespace or a Markdown wrapper before trimming punctuation.
-const NEWS_PACK_TOKEN = /((?<![A-Za-z0-9_.:-])news_pack:[^\s\]\x60]+)/g;
+const NEWS_PACK_TOKEN = /((?<![A-Za-z0-9_.:-])news_pack:[^\s[\]()\x60"'*]+)/g;
 const CITATION_ID = /^news_pack:[A-Za-z0-9._:-]+$/;
+const PORTAL_URL = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:\/[^?#]*)?(?:\?([^#]*))?$/;
+const ARTICLE_PARAM = /^(?:docid|id|articleid)=[A-Za-z0-9_-]+$/i;
 
 function citationId(raw: string): string | null {
   let end = raw.length;
-  while (end > 0 && ".,;:!?)".includes(raw.charAt(end - 1))) end -= 1;
+  while (end > 0 && ".,;!?".includes(raw.charAt(end - 1))) end -= 1;
   const token = raw.slice(0, end);
-  return CITATION_ID.test(token) ? token : null;
+  return !token.endsWith(":") && CITATION_ID.test(token) ? token : null;
 }
 
 export function newsPackTokens(text: string): string[] {
@@ -37,24 +39,18 @@ export type ResolvedNewsPackLink = {
 function safeVendorHttpsUrl(url: string | null | undefined): string | null {
   if (
     typeof url !== "string" ||
-    url !== url.trim() ||
-    !/^https:\/\/[^/\\?#]/i.test(url) ||
-    /[?#\s\\\u0000-\u001f\u007f]/.test(url)
+    Array.from(url).length > 2048 ||
+    /[;#\u0000-\u001f\u007f\p{White_Space}]/u.test(url)
   )
     return null;
-  // Reject any userinfo delimiter in the authority, including an empty userinfo field.
-  if (/^https:\/\/[^/\\?#]*@/i.test(url)) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch (error) {
-    if (error instanceof TypeError) return null;
-    throw error;
-  }
-  const { protocol, hostname, username, password, port, search, hash } = parsed;
-  if (protocol !== "https:" || username || password || port || search !== "" || hash !== "")
+
+  const match = PORTAL_URL.exec(url);
+  if (!match?.[1] || !APPROVED_PORTAL_HOSTS.has(match[1])) return null;
+  const query = match[2];
+  if (query !== undefined && !query.split("&").every((pair) => ARTICLE_PARAM.test(pair))) {
     return null;
-  return APPROVED_PORTAL_HOSTS.has(hostname.toLowerCase()) ? url : null;
+  }
+  return url;
 }
 
 function resolveNewsPackLink(

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublishedSource, PublishedTraceProvider } from "./PublishedTrace";
-import { NewsPackText } from "./newsPackLinks";
+import { NewsPackText, newsPackTokens } from "./newsPackLinks";
 import { newsParagraphParts } from "./newsModel";
 import { ReportReader } from "../ReportLibrary";
 import {
@@ -672,22 +672,59 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
 
 const token = "news_pack:np-001";
 const portal = "https://www.bloomberg.com/news/articles/nb-001";
+const secondToken = "news_pack:np-002";
+const creditSightsArticle = "https://www.creditsights.com/articles/42";
+
 it.each([
-  ` ${portal}`,
-  `${portal} `,
-  "https://unknown.example/article",
-  "https://evil-app.creditsights.com/article",
-  "https://research.app.creditsights.com/a",
-  "https://app.creditsights.com/a?utm=1#top",
-  "https://app.creditsights.com/a?",
-  "https://app.creditsights.com/a#",
-  "https://analyst:secret@app.creditsights.com/article",
-  "https://app.creditsights.com:8443/article",
-])("rejects an unsafe vendor URL (%s)", (displayOnlyUrl) => {
+  [`${creditSightsArticle}?docid=42`, true],
+  ["https://www.creditsights.com:443/articles/42?DocId=A_b-9&ID=2&articleId=3&ID=4", true],
+  [`${creditSightsArticle}?utm_source=1`, false],
+  [`${creditSightsArticle}?docid=42&other=x`, false],
+  [`${creditSightsArticle}?id=`, false],
+  [`${creditSightsArticle}?id=a.b`, false],
+  [`${creditSightsArticle}?id=a+b`, false],
+  [`${creditSightsArticle}#frag`, false],
+  [` ${portal}`, false],
+  [`${portal} `, false],
+  ["https://unknown.example/article", false],
+  ["https://evil-app.creditsights.com/article", false],
+  ["https://research.app.creditsights.com/a", false],
+  ["https://app.creditsights.com/a?utm=1#top", false],
+  ["https://app.creditsights.com/a?", false],
+  ["https://app.creditsights.com/a#", false],
+  ["https://analyst:secret@app.creditsights.com/article", false],
+  ["https://@www.creditsights.com/a", false],
+  ["https://app.creditsights.com:8443/article", false],
+])("renders a vendor URL only when admitted (%s)", (displayOnlyUrl, admitted) => {
   const newsPack = makeNewsPack();
-  newsPack.links[token] = { ...VALID_LINK, displayOnlyUrl };
-  render(<NewsPackText text={`[${token}]`} newsPack={newsPack} />);
-  expect(screen.queryByRole("link")).toBeNull();
+  newsPack.links[secondToken] = { ...VALID_LINK, citationId: secondToken, displayOnlyUrl };
+  render(<NewsPackText text={secondToken} newsPack={newsPack} />);
+  if (admitted) {
+    expect(screen.queryByRole("link", { name: secondToken })?.getAttribute("href")).toBe(
+      displayOnlyUrl,
+    );
+  } else {
+    expect(screen.getByText(secondToken)).toBeVisible();
+    expect(screen.queryByRole("link")).toBeNull();
+  }
+});
+
+it.each([
+  [`"${secondToken}"`, [secondToken], [secondToken]],
+  [`**${secondToken}**`, [secondToken], [secondToken]],
+  [`(${secondToken})`, [secondToken], [secondToken]],
+  [`${secondToken}.`, [secondToken], [secondToken]],
+  [`${token}.annex:other`, [`${token}.annex:other`], []],
+  [`[${secondToken}:]`, [], []],
+])("collects and renders the full citation in %s", (text, collected, anchors) => {
+  const newsPack = makeNewsPack();
+  newsPack.links[secondToken] = { ...VALID_LINK, citationId: secondToken };
+  const { container } = render(<NewsPackText text={text} newsPack={newsPack} />);
+  expect.soft(newsPackTokens(text)).toEqual(collected);
+  const links = screen.queryAllByRole("link");
+  expect.soft(links).toHaveLength(anchors.length);
+  anchors.forEach((name, index) => expect.soft(links[index]).toHaveAccessibleName(name));
+  if (anchors.length === 0) expect(container.textContent).toBe(text);
 });
 
 it.each(["news_pack:NP-001", "NEWS_PACK:np-001", "news_pack:np-001:other", "news_pack:np-001-"])(
