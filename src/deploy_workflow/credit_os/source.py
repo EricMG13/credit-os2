@@ -238,12 +238,13 @@ def _strip_comments_and_table_ids(lines: list[str], start: int) -> tuple[list[st
     """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line."""
     cleaned = list(lines)
     table_ids: dict[int, str] = {}
-    i, opened = start, False
+    i, opened, opener = start, False, 0
     while i < len(lines):
         line = lines[i]
         if opened:
             end = line.find("-->")
             text, opened = ("", True) if end < 0 else inline_comments(line[end + 3 :])
+            opener = opener if end < 0 else i + 1
             cleaned[i] = _clean_after_comments(line, text)
             i += 1
             continue
@@ -256,8 +257,12 @@ def _strip_comments_and_table_ids(lines: list[str], start: int) -> tuple[list[st
             i += 1
             continue
         text, opened = inline_comments(line)
+        opener = i + 1
         cleaned[i] = _clean_after_comments(line, text, keep_blank=True)
         i += 1
+    if opened:
+        # A fault, never a silent drop: the caller keeps the whole text as one flagged block.
+        raise ValueError(f"an HTML comment opened at line {opener} is never closed by -->")
     return cleaned, table_ids
 
 

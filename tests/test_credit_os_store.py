@@ -3352,3 +3352,20 @@ def test_stated_gap_stays_not_supplied_while_reader_stated_gap_expands():
     assert cpos_security_tables._missing("not supplied: x") is True
     assert cpos_security_tables._reasoned_gap("not supplied: x") is True
     assert cpos_security_tables._reasoned_gap("Not supplied: <reason>") is False
+
+
+UNCLOSED_COMMENT = (
+    "## A\n\nBefore.\n\n<!-- note\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+    "## Sources\n\nReal text.\n"
+)
+
+
+def test_unclosed_html_comment_is_a_parse_fault_not_a_silent_drop():
+    with pytest.raises(ValueError, match="comment.*line 5"):
+        store.parse_source(UNCLOSED_COMMENT)
+    sections, problem = source.structured(UNCLOSED_COMMENT.encode(), False)
+    assert problem is not None and "line 5" in problem
+    assert [s["heading"] for s in sections] == ["Unstructured handoff"]
+    assert "Real text." in sections[0]["blocks"][0]["text"]
+    with pytest.raises(ValueError):
+        source.structured(UNCLOSED_COMMENT.encode(), True)
