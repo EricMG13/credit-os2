@@ -203,6 +203,7 @@ from deploy_workflow.inbox import activity, runs, teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.plain_reason import served_reason
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
+from deploy_workflow.intel.news_pack import MAX_RUN_LOCAL_ENVELOPE_BYTES
 from deploy_workflow.run_start import (
     prior,
     public_sources,
@@ -233,6 +234,7 @@ _UNKNOWN_RUN = "unknown run"  # the text prior raises for a run id with no recor
 _SUBMISSION = re.compile(
     r"/api/submissions/([^/]+)/(files|reading|summary|submit|carry|public-filings)"
 )
+_NEWS_PACK = re.compile(r"/api/submissions/([^/]+)/news-pack/(preview|selection|run-local)")
 _REFERENCE = re.compile(r"/api/submissions/([^/]+)/reference-portfolio(/files)?")
 PREPARATION_DENIAL = "only an Analyst or Admin can prepare or submit a run"
 PREPARERS = frozenset({"analyst", "admin"})
@@ -267,8 +269,7 @@ def requires_preparer(method: str, path: str) -> bool:
     if method == "POST" and path == "/api/submissions":
         return True
     if found := _SUBMISSION.fullmatch(path):
-        action = found[2]
-        return (method, action) in {
+        return (method, found[2]) in {
             ("GET", "reading"),
             ("POST", "files"),
             ("DELETE", "files"),
@@ -277,9 +278,15 @@ def requires_preparer(method: str, path: str) -> bool:
             ("POST", "carry"),
             ("POST", "public-filings"),
         }
+    if news_pack := _NEWS_PACK.fullmatch(path):
+        return (method, news_pack[2]) in {
+            ("POST", "preview"),
+            ("POST", "selection"),
+            ("POST", "run-local"),
+            ("DELETE", "run-local"),
+        }
     if reference := _REFERENCE.fullmatch(path):
-        files = reference[2] == "/files"
-        return (method, files) in {
+        return (method, reference[2] == "/files") in {
             ("GET", False),
             ("POST", False),
             ("POST", True),
@@ -288,9 +295,9 @@ def requires_preparer(method: str, path: str) -> bool:
         }
     if (standing := _STANDING.fullmatch(path)) and standing[1]:
         return method == "POST" or (method == "DELETE" and standing[2] == "/files")
-    if _RUN_RESUME.fullmatch(path):
-        return method in ("GET", "POST")
-    return method == "GET" and _PUBLIC.fullmatch(path) is not None
+    return (_RUN_RESUME.fullmatch(path) is not None and method in ("GET", "POST")) or (
+        method == "GET" and _PUBLIC.fullmatch(path) is not None
+    )
 
 
 class _Server(http_base.Server):
@@ -435,6 +442,8 @@ class Handler(http_base.Handler):
             self._post_standing(standing[1], standing[2], url.query)
         if resume := _RUN_RESUME.fullmatch(url.path):
             self._resume(resume[1], self._json_body())
+        if news_pack := _NEWS_PACK.fullmatch(url.path):
+            self._post_news_pack(news_pack[1], news_pack[2], url.query)
         found = _SUBMISSION.fullmatch(url.path)
         if not found:
             return
@@ -453,6 +462,38 @@ class Handler(http_base.Handler):
             self._carry(sid, self._json_body())
         if action == "public-filings":
             self._public_fetch(sid, self._json_body())
+
+    def _post_news_pack(self, sid: str, action: str, query: str) -> None:
+        if action == "preview":
+            body = self._json_body()
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.preview_submission_news_pack(self._layout, sid, body)
+                ),
+            )
+        if action == "selection":
+            body = self._json_body()
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.save_submission_news_pack(self._layout, sid, body)
+                ),
+            )
+        if action == "run-local":
+            name = self._name(query)
+            self._guarded(lambda: submissions.files_folder(self._layout, sid))
+            if name.lower().endswith(".msg"):
+                raise refuse(
+                    400, "Outlook .msg files are not supported; export as .eml or JSON envelope"
+                )
+            raw = self.sized_body(MAX_RUN_LOCAL_ENVELOPE_BYTES)
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.add_submission_news_pack_email(self._layout, sid, name, raw)
+                ),
+            )
 
     def _post_reference(self, sid: str, query: str | None) -> None:
         """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
@@ -517,6 +558,16 @@ class Handler(http_base.Handler):
             name = self._name(url.query)
             self._guarded(lambda: submissions.remove_file(self._layout, found[1], name))
             raise Reply(200, {"name": name})
+        if (news_pack := _NEWS_PACK.fullmatch(url.path)) and news_pack[2] == "run-local":
+            item_id = self._query_value(url.query, "id")
+            raise Reply(
+                200,
+                self._guarded(
+                    lambda: submissions.delete_submission_news_pack_email(
+                        self._layout, news_pack[1], item_id
+                    )
+                ),
+            )
 
     def _guarded(self, action: Any) -> Any:
         """The result of ``action``; a ``Refused`` becomes its 400 (404 for an unknown id or

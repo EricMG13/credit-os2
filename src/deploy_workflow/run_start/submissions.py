@@ -20,8 +20,8 @@ import threading
 import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePath, PurePosixPath
@@ -51,6 +51,24 @@ from deploy_workflow.inbox.filing import safe_name
 from deploy_workflow.inbox.layout import MAX_ISSUER_ID, Layout
 from deploy_workflow.inbox.runs import EFFORTS, MODELS, approved_summary_limits, config_for
 from deploy_workflow.inbox.startup import STANDING_RULING
+from deploy_workflow.intel.grounding import IssuerEntity
+from deploy_workflow.intel.news_pack import (
+    DEFAULT_LOOKBACK_PRESET,
+    LOOKBACK_PRESETS,
+    NEWS_PACK_FILENAME,
+    NEWS_PACK_SEALED_NAME,
+    NewsPackPreview,
+    RunLocalEmailItem,
+    build_news_pack_model_view,
+    build_sealed_news_pack,
+    is_news_pack_reserved,
+    load_sealed_news_pack,
+    module_sources,
+    parse_run_local_email,
+    preview_news_pack,
+    update_sealed_run_local_attachments,
+)
+from deploy_workflow.intel.sanitize import QuarantineError
 from deploy_workflow.model import budget, run_lock
 from deploy_workflow.model.handoff import (
     settled_web_lookup,
@@ -436,6 +454,8 @@ def _parts(name: str) -> list[str]:
     parts.append(_kept_suffix(raw[-1]))
     if len(parts) == 1 and parts[0].casefold() == _CONTEXT_NAME:
         raise Refused("context.json is made from the answers, not uploaded")
+    if is_news_pack_reserved(raw[-1]) or is_news_pack_reserved(parts[-1]):
+        raise Refused(f"{parts[-1]} is managed by the News Pack and cannot be uploaded")
     return parts
 
 
@@ -662,7 +682,9 @@ def listing(source: Path) -> dict[str, int]:
     return {
         name: size
         for name, size in _stored(source, strict=True, any_error=True).items()
-        if name.casefold() != _CONTEXT_NAME and not any(p.startswith(".") for p in name.split("/"))
+        if name.casefold() != _CONTEXT_NAME
+        and not is_news_pack_reserved(name)
+        and not any(p.startswith(".") for p in name.split("/"))
     }
 
 
@@ -1049,6 +1071,9 @@ def folder_digest(root: Path, answers: Answers) -> str:
     cap = PATHWAY_CAP_USD.get(cast(PathwayId, pathway)) if isinstance(pathway, str) else None
     files = []
     for rel in document_names(root):  # context.json is made from the answers, never uploaded
+        if rel == NEWS_PACK_FILENAME:
+            files.append([rel, _sha256_bytes(_read_regular_bytes(root / rel))])
+            continue
         sha = hashlib.sha256()
         with (root / rel).open("rb") as stream:
             while chunk := stream.read(_CHUNK):
@@ -2130,25 +2155,45 @@ def _read_accepted_fp(
     )
 
 
-def _module_task_inputs(
+def _module_task_sources(
     prepared: Prepared,
     module_id: str,
-    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]],
-    accepted_bytes: Mapping[str, bytes],
-    producers: Mapping[str, set[str]],
-) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
-    sources, instructions = pinned
-    supplied = {m: accepted_bytes[m] for m in prepared.ordered if m in producers[module_id]}
-    if module_id != "CP-8":
-        task_sources = {k: v for k, v in sources.items() if not k.startswith(PRIOR_PREFIX)}
-    else:
+    sources: Mapping[str, bytes],
+    supplied: Mapping[str, bytes],
+    signal_root: Path | None,
+) -> dict[str, bytes] | None:
+    if module_id == "CP-8":
         if prepared.plan.prior is None:
             return None
         try:
             pack = prepared.plan.comparison_pack(sources, supplied)
         except (ValueError, ArithmeticError):
             return None
-        task_sources = {**sources, PACK_NAME: pack}
+        return {**module_sources(sources, module_id), PACK_NAME: pack}
+    non_prior = {k: v for k, v in sources.items() if not k.startswith(PRIOR_PREFIX)}
+    sealed_raw = non_prior.get(NEWS_PACK_SEALED_NAME) or non_prior.get(NEWS_PACK_FILENAME)
+    if module_id == "CP-NEWS" and sealed_raw is not None:
+        try:
+            view_res = build_news_pack_model_view(sealed_raw, signal_root=signal_root)
+        except (ValueError, TypeError):
+            return None
+        return module_sources(non_prior, module_id, news_pack_view=view_res.view_bytes)
+    return module_sources(non_prior, module_id)
+
+
+def _module_task_inputs_with_signal(
+    prepared: Prepared,
+    module_id: str,
+    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]],
+    deps: tuple[Mapping[str, bytes], Mapping[str, set[str]]],
+    signal_root: Path | None,
+) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
+    sources, instructions = pinned
+    accepted_bytes, producers = deps
+    supplied = {m: accepted_bytes[m] for m in prepared.ordered if m in producers[module_id]}
+    task_sources = _module_task_sources(prepared, module_id, sources, supplied, signal_root)
+    if task_sources is None:
+        return None
     inputs: dict[str, object] = {
         "run": prepared.plan.run.model_dump(mode="json"),
         "module_id": module_id,
@@ -2162,6 +2207,18 @@ def _module_task_inputs(
         {**inputs, "attempt": 1, "feedback": ()}, sort_keys=True, indent=2
     ).encode()
     return task_sources, supplied, fp, expected_req
+
+
+def _module_task_inputs(
+    prepared: Prepared,
+    module_id: str,
+    pinned: tuple[Mapping[str, bytes], Mapping[str, bytes]],
+    accepted_bytes: Mapping[str, bytes],
+    producers: Mapping[str, set[str]],
+) -> tuple[dict[str, bytes], dict[str, bytes], str, bytes] | None:
+    return _module_task_inputs_with_signal(
+        prepared, module_id, pinned, (accepted_bytes, producers), None
+    )
 
 
 def _verify_signal_folders(
@@ -2203,8 +2260,8 @@ def _collect_accepted_prefix(
     accepted_list: list[AcceptedHandoff] = []
     verified_live_web: tuple[tuple[str, str], ...] = ()
     for module_id in prepared.ordered:
-        built = _module_task_inputs(
-            prepared, module_id, (sources, instructions), accepted_bytes, producers
+        built = _module_task_inputs_with_signal(
+            prepared, module_id, (sources, instructions), (accepted_bytes, producers), layout_root
         )
         if built is None:
             break
@@ -3104,3 +3161,340 @@ def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) ->
             prior_handoffs=prior_handoffs,
         )
     )
+
+
+_NEWS_PACK_CACHE = ".news_pack_preview.json"
+_MAX_RUN_LOCAL_COUNT = 50
+
+
+def _parse_iso_date(raw: object, field: str) -> date:
+    if isinstance(raw, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", raw.strip()):
+        try:
+            return date.fromisoformat(raw.strip())
+        except ValueError:
+            pass
+    raise Refused(f"{field} must be a valid YYYY-MM-DD date")
+
+
+def _parse_str_list(raw: object, field: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise Refused(f"{field} must be a list of strings")
+    return tuple(item.strip() for item in raw if item.strip())
+
+
+def _parse_issuer_entity(raw: object) -> IssuerEntity:
+    if not isinstance(raw, Mapping):
+        raise Refused("issuer must be an object")
+    iid = raw.get("issuer_id")
+    name = raw.get("canonical_name") or raw.get("issuer_name")
+    if not isinstance(iid, str) or not iid.strip():
+        raise Refused("issuer.issuer_id is required")
+    if not isinstance(name, str) or not name.strip():
+        raise Refused("issuer.canonical_name is required")
+    borrowers = list(_parse_str_list(raw.get("legal_borrower_names"), "legal_borrower_names"))
+    if isinstance(bn := raw.get("borrower_name"), str) and bn.strip():
+        borrowers.append(bn.strip())
+    tickers = list(_parse_str_list(raw.get("tickers"), "tickers"))
+    if isinstance(tk := raw.get("ticker"), str) and tk.strip():
+        tickers.append(tk.strip())
+    cik_raw = raw.get("cik")
+    if cik_raw is not None and not isinstance(cik_raw, str):
+        raise Refused("issuer.cik must be text or null")
+    return IssuerEntity(
+        issuer_id=iid.strip(),
+        canonical_name=name.strip(),
+        aliases=_parse_str_list(raw.get("aliases"), "aliases"),
+        legal_borrower_names=tuple(dict.fromkeys(borrowers)),
+        tickers=tuple(dict.fromkeys(tickers)),
+        cik=cik_raw.strip() or None if isinstance(cik_raw, str) else None,
+        bloomberg_loan_ids=_parse_str_list(raw.get("bloomberg_loan_ids"), "bloomberg_loan_ids"),
+    )
+
+
+def _parse_news_pack_query(body: object) -> tuple[IssuerEntity, date, str, date | None]:
+    if not isinstance(body, Mapping):
+        raise Refused("news-pack request body must be an object")
+    entity = _parse_issuer_entity(body.get("issuer"))
+    as_of = _parse_iso_date(body.get("as_of"), "as_of")
+    preset = body.get("lookback_preset", DEFAULT_LOOKBACK_PRESET)
+    if preset is None:
+        preset = DEFAULT_LOOKBACK_PRESET
+    if not isinstance(preset, str) or preset not in LOOKBACK_PRESETS:
+        raise Refused(f"unsupported lookback_preset: {preset!r}")
+    prior_raw = body.get("prior_as_of")
+    prior_as_of = None if prior_raw in (None, "") else _parse_iso_date(prior_raw, "prior_as_of")
+    return entity, as_of, preset, prior_as_of
+
+
+def _files_folder_digest(root: Path) -> str:
+    files = [
+        [rel, _sha256_bytes(_read_regular_bytes(root / PurePosixPath(rel)))]
+        for rel in document_names(root)
+    ]
+    encoded = json.dumps(files, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+    return _sha256_bytes(encoded.encode("ascii"))
+
+
+def _read_news_pack_locked(root: Path) -> tuple[bytes, dict[str, Any]] | None:
+    _refuse_links(root, [NEWS_PACK_FILENAME])
+    pack_path = root / NEWS_PACK_FILENAME
+    if not os.path.lexists(pack_path):
+        return None
+    if pack_path.is_dir():
+        raise Refused(f"{NEWS_PACK_FILENAME} is a folder")
+    raw = _read_regular_bytes(pack_path)
+    try:
+        return raw, load_sealed_news_pack(raw)
+    except (ValueError, TypeError) as exc:
+        raise Refused(f"stored {NEWS_PACK_FILENAME} is invalid: {exc}") from exc
+
+
+def _write_news_pack_locked(folder: Path, root: Path, payload: bytes) -> None:
+    if len(payload) > MAX_FILE:
+        raise Refused(f"news pack exceeds maximum file size of {MAX_FILE // (1024 * 1024)} MB")
+    _refuse_links(root, [NEWS_PACK_FILENAME])
+    target = root / NEWS_PACK_FILENAME
+    if target.is_dir():
+        raise Refused(f"{NEWS_PACK_FILENAME} is a folder")
+    temp = folder / f".news-pack-{uuid.uuid4().hex}.tmp"
+    try:
+        with temp.open("xb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+    _touch(folder)
+
+
+def _write_news_pack_cache_locked(
+    folder: Path, preview: NewsPackPreview, items: list[dict[str, Any]]
+) -> None:
+    cache_path = folder / _NEWS_PACK_CACHE
+    if cache_path.is_symlink():
+        raise Refused("news pack cache is a symbolic link")
+    payload = {
+        "as_of": preview.as_of.isoformat(),
+        "issuer_id": preview.issuer_id,
+        "lookback_preset": preview.lookback_preset,
+        "signal_db_available": preview.signal_db_available,
+        "signal_db_warning": preview.warning,
+        "items": items,
+        "sealed_json": build_sealed_news_pack(preview).decode("utf-8"),
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+    temp = folder / f".news-pack-cache-{uuid.uuid4().hex}.tmp"
+    try:
+        temp.write_bytes(raw)
+        os.replace(temp, cache_path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _read_news_pack_cache_locked(folder: Path) -> dict[str, Any] | None:
+    cache_path = folder / _NEWS_PACK_CACHE
+    if cache_path.is_symlink():
+        raise Refused("news pack cache is a symbolic link")
+    if not os.path.lexists(cache_path):
+        return None
+    try:
+        obj = json.loads(_read_regular_bytes(cache_path).decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise Refused("news pack cache could not be read") from exc
+    return obj if isinstance(obj, dict) else None
+
+
+def _public_local_attachment(att: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(att["id"]),
+        "item_kind": str(att.get("item_kind", "run_local_email")),
+        "filename": str(att["filename"]),
+        "date_utc": str(att["date_utc"]),
+        "subject": str(att["subject"]),
+        "summary": str(att["summary"]),
+        "sha256": str(att["sha256"]),
+    }
+
+
+def _local_item_from_dict(att: Mapping[str, Any]) -> RunLocalEmailItem:
+    return RunLocalEmailItem(
+        id=str(att["id"]),
+        sha256=str(att["sha256"]),
+        filename=str(att["filename"]),
+        date_utc=str(att["date_utc"]),
+        subject=str(att["subject"]),
+        summary=str(att["summary"]),
+        protected_prose=str(att["protected_prose"]),
+        item_kind=str(att.get("item_kind", "run_local_email")),
+    )
+
+
+def _state_from_preview(
+    preview: NewsPackPreview,
+    deselected: Collection[str],
+    attachments: Sequence[Mapping[str, Any]],
+    folder_digest_val: str,
+) -> dict[str, Any]:
+    items = [{**asdict(it), "matched_fields": list(it.matched_fields)} for it in preview.items]
+    return {
+        "signal_db_available": preview.signal_db_available,
+        "signal_db_warning": preview.warning,
+        "window_label": preview.window.label,
+        "window_from": preview.window.from_date.isoformat(),
+        "window_to": preview.window.to_date.isoformat(),
+        "window_disclosure": preview.window.disclosure,
+        "lookback_preset": preview.lookback_preset,
+        "as_of": preview.as_of.isoformat(),
+        "items": items,
+        "deselected_item_ids": sorted({str(x).strip() for x in deselected if str(x).strip()}),
+        "run_local_attachments": [_public_local_attachment(att) for att in attachments],
+        "folder_digest": folder_digest_val,
+    }
+
+
+def _state_from_sealed(
+    sealed: Mapping[str, Any],
+    cache: Mapping[str, Any] | None,
+    folder_digest_val: str,
+) -> dict[str, Any]:
+    same_ctx = (
+        cache is not None
+        and cache.get("as_of") == sealed["as_of"]
+        and cache.get("lookback_preset") == sealed["lookback_preset"]
+        and cache.get("issuer_id") == sealed["issuer_id"]
+    )
+    items = (
+        list(cache["items"])
+        if same_ctx and cache is not None and isinstance(cache.get("items"), list)
+        else list(sealed["selected_items"])
+    )
+    return {
+        "signal_db_available": (
+            bool(cache["signal_db_available"]) if same_ctx and cache is not None else True
+        ),
+        "signal_db_warning": (
+            cache.get("signal_db_warning") if same_ctx and cache is not None else None
+        ),
+        "window_label": sealed["window_label"],
+        "window_from": sealed["window_from"],
+        "window_to": sealed["window_to"],
+        "window_disclosure": sealed.get("window_disclosure"),
+        "lookback_preset": sealed["lookback_preset"],
+        "as_of": sealed["as_of"],
+        "items": items,
+        "deselected_item_ids": list(sealed["deselected_item_ids"]),
+        "run_local_attachments": [
+            _public_local_attachment(att) for att in sealed["run_local_attachments"]
+        ],
+        "folder_digest": folder_digest_val,
+    }
+
+
+def preview_submission_news_pack(layout: Layout, sid: str, body: object) -> dict[str, Any]:
+    """Preview Signal matches for a submission without modifying ``files/_news_pack.json``."""
+    entity, as_of, preset, prior_as_of = _parse_news_pack_query(body)
+    preview = preview_news_pack(layout.root, entity, as_of, preset, prior_as_of=prior_as_of)
+    items = [{**asdict(it), "matched_fields": list(it.matched_fields)} for it in preview.items]
+    with _LOCK:
+        folder = _folder(layout, sid)
+        root = _usable_root(folder)
+        existing = _read_news_pack_locked(root)
+        _write_news_pack_cache_locked(folder, preview, items)
+        deselected = existing[1]["deselected_item_ids"] if existing is not None else []
+        attachments = existing[1]["run_local_attachments"] if existing is not None else []
+        fd = _files_folder_digest(root)
+    return _state_from_preview(preview, deselected, attachments, fd)
+
+
+def save_submission_news_pack(layout: Layout, sid: str, body: object) -> dict[str, Any]:
+    """Persist ``files/_news_pack.json`` atomically from selection and return updated state."""
+    if not isinstance(body, Mapping):
+        raise Refused("news-pack request body must be an object")
+    entity, as_of, preset, prior_as_of = _parse_news_pack_query(body)
+    deselected = _parse_str_list(body.get("deselected_item_ids"), "deselected_item_ids")
+    preview = preview_news_pack(layout.root, entity, as_of, preset, prior_as_of=prior_as_of)
+    items = [{**asdict(it), "matched_fields": list(it.matched_fields)} for it in preview.items]
+    with _LOCK:
+        folder = _folder(layout, sid)
+        root = _usable_root(folder)
+        existing = _read_news_pack_locked(root)
+        local_atts = (
+            [_local_item_from_dict(att) for att in existing[1]["run_local_attachments"]]
+            if existing is not None
+            else []
+        )
+        if {att.id for att in local_atts} & set(deselected):
+            raise Refused("run-local attachments must be removed via delete")
+        payload = build_sealed_news_pack(
+            preview, deselected_item_ids=deselected, run_local_attachments=local_atts
+        )
+        _write_news_pack_locked(folder, root, payload)
+        _write_news_pack_cache_locked(folder, preview, items)
+        sealed = load_sealed_news_pack(payload)
+        fd = _files_folder_digest(root)
+    return _state_from_preview(
+        preview, sealed["deselected_item_ids"], sealed["run_local_attachments"], fd
+    )
+
+
+def add_submission_news_pack_email(
+    layout: Layout, sid: str, filename: str, raw: bytes
+) -> dict[str, Any]:
+    """Sanitize a run-local .eml/.json email and store it inside ``files/_news_pack.json``."""
+    try:
+        item = parse_run_local_email(raw, filename=filename)
+    except QuarantineError as exc:
+        raise Refused(f"run-local email refused ({exc})") from exc
+    with _LOCK:
+        folder = _folder(layout, sid)
+        root = _usable_root(folder)
+        existing = _read_news_pack_locked(root)
+        cache = _read_news_pack_cache_locked(folder)
+        if existing is None:
+            if cache is None or not isinstance(cache.get("sealed_json"), str):
+                raise Refused(
+                    "preview or save a news pack selection before attaching run-local emails"
+                )
+            base_raw = cache["sealed_json"].encode("utf-8")
+            base_sealed = load_sealed_news_pack(base_raw)
+        else:
+            base_raw, base_sealed = existing
+        merged = [_local_item_from_dict(att) for att in base_sealed["run_local_attachments"]]
+        if len(merged) >= _MAX_RUN_LOCAL_COUNT:
+            raise Refused(f"at most {_MAX_RUN_LOCAL_COUNT} run-local attachments are allowed")
+        merged.append(item)
+        new_raw = update_sealed_run_local_attachments(base_raw, merged)
+        _write_news_pack_locked(folder, root, new_raw)
+        sealed = load_sealed_news_pack(new_raw)
+        fd = _files_folder_digest(root)
+    return _state_from_sealed(sealed, cache, fd)
+
+
+def delete_submission_news_pack_email(layout: Layout, sid: str, item_id: str) -> dict[str, Any]:
+    """Remove a run-local email attachment from ``files/_news_pack.json``."""
+    if not isinstance(item_id, str) or not item_id.strip():
+        raise Refused("a run-local attachment id is required")
+    target_id = item_id.strip()
+    with _LOCK:
+        folder = _folder(layout, sid)
+        root = _usable_root(folder)
+        existing = _read_news_pack_locked(root)
+        if existing is None:
+            raise Refused("no run-local attachment is stored")
+        base_raw, base_sealed = existing
+        kept = [
+            _local_item_from_dict(att)
+            for att in base_sealed["run_local_attachments"]
+            if str(att["id"]) != target_id
+        ]
+        if len(kept) == len(base_sealed["run_local_attachments"]):
+            raise Refused(f"{target_id!r} is not stored")
+        new_raw = update_sealed_run_local_attachments(base_raw, kept)
+        _write_news_pack_locked(folder, root, new_raw)
+        cache = _read_news_pack_cache_locked(folder)
+        sealed = load_sealed_news_pack(new_raw)
+        fd = _files_folder_digest(root)
+    return _state_from_sealed(sealed, cache, fd)
