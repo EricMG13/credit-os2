@@ -4,6 +4,32 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
+
+- **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
+- **Reviews:**
+  - `mx-adversary` on #460: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 5 important findings, all fixed test-first by `mx-feature`.
+  - `mx-adversary` re-review of the fixes: Lows only. It found 0 mismatches between `non_private_selectors` and the authorizer over 1.19M selector pairs, and two-connection probes found no TOCTOU.
+  - `/code-review` of the fixes: 3 important, fixed in round 2 by `mx-feature`: a missing owner is denied before the non-private shortcut; sharing keeps the owner's full principal check (`may_share`); the hidden desk-default clear is no existence oracle, never follows a failed lookup (`view_state` "unknown"), and asks for schema 2 on a v2-only screen. `mx-adversary` round-2 re-review: all three closed, no High or Medium.
+- **Answer key:** #460's own commit `389a5540a` amends `tests/test_screens_v2_store_answer_key.py:177` (revision 2 → 3 after a desk-default-only change). It cites the owner's word, and the owner's merge instruction of 2026-12-06 covers it. The PR manager's fixes change no answer key.
+- **Ledger:**
+  - #460 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fixes 1–5 and nits: agent=mx-feature fix-rounds=0 gates-first-pass=n (format and line length on the first gate run).
+  - PM fix missing owner denied: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
+  - PM fix `may_share`: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
+  - PM fix hidden desk-default path: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
+- **Not verified:**
+  - No browser check: there is no UI change, and the screens HTTP is exercised by tests.
+  - Full and slow suites not run.
+  - Re-review Lows queued for follow-up:
+    - a failed owner lookup is not memoised;
+    - a transient lookup error or invalid role gives the share-policy 400;
+    - the hidden desk-default clear accepts extra body keys and judges the view twice;
+    - a hidden desk default on a v2-only screen cannot be cleared over HTTP until a v2 PUT route exists (409);
+    - `delete` by a non-owner answers 403 for a hidden screen and 404 for an absent one.
+
 ## 2026-12-06 — PR manager: renderer handoffs H1–H5 (#466–#471) land as integration PR #475
 
 - **Scope:** #470, #471, #466, #467, #468 and #469 were merged in stack order into main `4c553c0a8`. The owner chose integration on 2026-12-06. The only conflict was this file, resolved as the union of entries.
@@ -960,20 +986,3 @@ passed. The code change is T15 (brief written, gitignored), which lands after L-
 
 - D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
 - Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
-
-## 2026-12-02 — Design grill L-S1e: check-render's hidden-select skip, preview keys in CI, kit row heights, with a landing fix (`806aacc23`)
-
-`design/base` `23563b638` → `806aacc23`. S1 (7): `561461f8` (key), `33614a27`, `03749000` (keys), `c260fec9`, `4210db55`,
-`e334baf6` (S1's own key (d) narrowed to the coordinator's rule after review: accepted), `b4c2c19a`; S1's files equal
-`design/s1-foundation`. Landing fix `806aacc23` (T13): `test-browser.cjs` and `check-render.cjs` resolve `playwright` from
-`web/` (a bare `require` from `docs/` never reaches `web/node_modules`, so `test:scripts` failed 2 of 90 here and would in
-CI; S1's container had a global playwright). Delivers S5-Q15 (check-render skips only aria-hidden untabbable controls),
-`test:scripts` running the preview keys with a CI-safe browser launch, and DataTable's kit row classes winning over the
-unlayered house table rhythm (plain rows unchanged on S1's 11 measured pages). Gates: `npm --prefix web run gates` 1 on one
-load-sensitive test (`Record.finalAudit.test.tsx`, 14/14 alone ×3), the remaining steps 0 (audit, unused, duplication,
-build, `test:file:gates`); `test:scripts` 100/100 after T13; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate
-`--base 23563b638` 0; `--checks security` 0; Fallow 0; gitleaks 0.
-
-- S1-T12: agent=mx-feature fix-rounds=0 gates-first-pass=y; S1-T13: agent=mx-feature fix-rounds=2 gates-first-pass=n (rounds by mx-scaffold: High, then Medium). model=sonnet effort=medium/unverified cost=subscription.
-- Landing fix T13: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: a DataTable row in the app (no page on base mounts one yet; the key only); pages outside S1's 11. CI: run 46869178580 on `63313a49b` success.
