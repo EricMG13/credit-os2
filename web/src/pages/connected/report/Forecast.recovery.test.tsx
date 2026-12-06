@@ -325,6 +325,38 @@ it.each(["matching", "swapped headers", "duplicate row"])(
   },
 );
 
+it("draws the parser's fault for a truncated assumption register as a stated gap", () => {
+  const { view, source, model } = fixture();
+  const warning = "An HTML comment opened at line 9 is never closed by -->";
+  source.sections.push({ heading: "Assumption register", level: 2, line: 100, blocks: [] });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({})));
+  render(
+    <ReportEvidence
+      snapshot={snapshot}
+      run={run}
+      entries={view.entries}
+      target="record"
+      mode="synthetic"
+      models={[
+        {
+          ...model,
+          register: {
+            heading: "Assumption register",
+            intro: null,
+            headers: ["Driver"],
+            rows: [["Interest"]],
+            warning,
+          },
+        },
+      ]}
+    />,
+  );
+  const region = within(screen.getByRole("region", { name: "Assumption register: model" }));
+  expect(region.getByRole("note", { name: "Assumption register is incomplete" })).toHaveTextContent(
+    warning,
+  );
+});
+
 it("refuses a filename companion whose hash conflicts with retained model source identity", () => {
   const { view, model, source } = fixture();
   model.download = "/saved/run/annual.md";

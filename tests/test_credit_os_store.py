@@ -3400,6 +3400,51 @@ def test_unclosed_html_comment_is_a_flagged_tail_block_not_a_silent_drop():
     assert problem is None and parsed == sections
 
 
+@pytest.mark.parametrize(
+    ("body", "line", "first"),
+    [
+        ("<!-- one <!-- two\n\nTail.\n", 3, "<!-- one <!-- two"),
+        ("a <!-- x --> b <!-- y\n\nTail.\n", 3, "<!-- y"),
+        ("a <!-- x `<!--`\n\nTail.\n", 3, "<!-- x `<!--`"),
+        ("<!-- x\n--> c <!-- z\nTail.\n", 4, "<!-- z"),
+    ],
+)
+def test_unclosed_comment_raw_starts_at_the_comment_the_scan_left_open(body, line, first):
+    fault = store.parse_source("## A\n\n" + body)[0]["blocks"][-1]
+    assert fault["type"] == "tableError" and fault["line"] == line
+    assert fault["raw"].split("\n")[0] == first
+
+
+REGISTER = "## T2H.3 — Assumption register\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "present", "warned"),
+    [
+        (REGISTER + "<!-- open\n\nTail.\n", True, True),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False),
+        ("## A\n\n<!-- open\n\n" + REGISTER, False, False),
+        (REGISTER + "## Other\n\nText.\n", True, False),
+    ],
+    ids=["inside", "after", "before", "no-fault"],
+)
+def test_forecast_register_reports_an_unclosed_comment(text, present, warned):
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert (register is not None) is present
+    assert ("warning" in (register or {})) is warned
+    if "<!-- open" not in text:
+        assert issues == []
+        return
+    (issue,) = issues
+    assert issue.startswith("runs/r/deliveries/d: forecast.md ")
+    assert "line" in issue and "assumption register may be incomplete" in issue
+    if warned:
+        assert register["warning"] == store.unclosed_comment_message(
+            next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        )
+
+
 LATER_UNCLOSED = (
     "## A\n\nBefore.\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
     "## Sources\n\nReal text.\n<!-- never closed\n\nTail text.\n"

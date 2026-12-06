@@ -243,6 +243,7 @@ from deploy_workflow.credit_os.source import (
     describe,
     display_date,
     equity_block,
+    is_unclosed_comment_fault,
     parse_source,
     physical_lines,
     regular_chunks,
@@ -254,6 +255,7 @@ from deploy_workflow.credit_os.source import (
     table_block,
     text_block,
     text_or_none,
+    unclosed_comment_message,
     valid_date,
 )
 from deploy_workflow.derived import derived
@@ -487,6 +489,7 @@ __all__ = [
     "total_kind",
     "twelve_months",
     "unavailable_cell",
+    "unclosed_comment_message",
     "units_caption",
     "valid_date",
 ]
@@ -1101,6 +1104,26 @@ def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, Any] | None:
+    """The assumption register of forecast.md. An unclosed `<!--` blanks every later line, so the
+    fault is named in `issues`; the register carries `warning` (the parser's fault message) only
+    when the fault block sits in the register's own section, the one place it can be truncated."""
+    sections = sections_of(text)
+    register = register_of(sections)
+    for section in sections:
+        fault = next((b for b in section["blocks"] if is_unclosed_comment_fault(b)), None)
+        if fault is None:
+            continue
+        issues.append(
+            f"{folder}: forecast.md has an HTML comment never closed, opened at line "
+            f"{fault['line']}; the assumption register may be incomplete"
+        )
+        if register is not None and section["heading"] == register["heading"]:
+            register["warning"] = fault["message"]
+        break
+    return register
+
+
 def source_location(root: Path, path: Any) -> Path | None:
     """The file a model source names, only if it is runs/<folder>/<file> inside root."""
     if not isinstance(path, str) or "\\" in path or ":" in path:
@@ -1317,7 +1340,7 @@ def read_model(
                 issues.append(f"{folder}: forecast.md does not match its delivery record")
             else:
                 handoff_text = handoff.decode("utf-8")
-                register = register_of(sections_of(handoff_text))
+                register = forecast_register(folder, handoff_text, issues)
         inputs = {
             name: listed_bytes(root / folder, delivery, name) if name in files else None
             for name in CASHFLOW_FILES

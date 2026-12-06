@@ -134,3 +134,14 @@ it("draws a reason several lines share once, as written, each line keeping its o
   expect(tile.getByText("The base period is FY2024.")).toBeInTheDocument();
   expect(source).toHaveBeenCalledTimes(5);
 });
+
+it("states that the assumption register is incomplete when the parser flagged it", () => {
+  const model = { id: MODEL, cashflow: { notes: [], limits: [] } } as never;
+  const warning = "An HTML comment opened at line 9 is never closed by -->";
+  const { rerender } = render(<ScopeTile model={model} register />);
+  expect(screen.queryByRole("note", { name: "Assumption register is incomplete" })).toBeNull();
+  rerender(<ScopeTile model={model} register registerWarning={warning} />);
+  expect(screen.getByRole("note", { name: "Assumption register is incomplete" })).toHaveTextContent(
+    `The assumption register is incomplete: ${warning}`,
+  );
+});

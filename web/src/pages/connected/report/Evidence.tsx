@@ -563,6 +563,15 @@ function AssumptionRegister({
       <h4 className="text-h4 font-medium text-text-primary">{register.heading}</h4>
       <p className="wrap-anywhere">Model {model.id}</p>
       {register.intro && <p>{register.intro}</p>}
+      {register.warning && (
+        <div
+          role="note"
+          aria-label="Assumption register is incomplete"
+          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+        >
+          <p className="font-medium text-warning-text">{register.warning}</p>
+        </div>
+      )}
       {/* A recorded register can be wider than the viewport. */}
       <div
         role="region"

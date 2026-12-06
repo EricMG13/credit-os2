@@ -734,6 +734,7 @@ function ModelTiles({
           source={source}
           note={<BasisNote model={reportPage.model} handoff={handoff} href={href} />}
           register={Boolean(reportPage.model.register)}
+          registerWarning={reportPage.model.register?.warning}
           limitations={modelLimitations(handoff)}
           limitationHref={href}
         />

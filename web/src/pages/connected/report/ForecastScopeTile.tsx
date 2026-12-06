@@ -133,6 +133,7 @@ export function ScopeTile({
   source,
   note,
   register,
+  registerWarning,
   limitations = [],
   limitationHref,
 }: {
@@ -140,6 +141,8 @@ export function ScopeTile({
   source?: ForecastSource;
   note?: ReactNode;
   register: boolean;
+  /** The parser's fault message when the recorded register may be truncated. */
+  registerWarning?: string;
   /** The forward model's own Limitations passage, every item, as written. */
   limitations?: Limitation[];
   limitationHref?: (line: number) => string;
@@ -242,6 +245,17 @@ export function ScopeTile({
         >
           Full model notes and limitations
         </Button>
+        {registerWarning && (
+          <div
+            role="note"
+            aria-label="Assumption register is incomplete"
+            className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+          >
+            <p className="font-medium text-warning-text">
+              The assumption register is incomplete: {registerWarning}
+            </p>
+          </div>
+        )}
         {register && (
           <Button href="#evidence/record/notes" color="link-gray" size="sm" className={TARGET}>
             View model records in Evidence

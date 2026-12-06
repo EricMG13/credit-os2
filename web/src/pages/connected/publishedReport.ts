@@ -195,7 +195,14 @@ type Model = {
   runFolder: string | null;
   sources: { run?: string; output?: string; role: string; sha256?: string | null; path?: string }[];
   cashflow: { limits: string[] } | null;
-  register?: { heading: string; intro: string | null; headers: string[]; rows: string[][] } | null;
+  register?: {
+    heading: string;
+    intro: string | null;
+    headers: string[];
+    rows: string[][];
+    /** The parser's fault message when the register may be truncated by an unclosed comment. */
+    warning?: string;
+  } | null;
   mode?: string;
   scope?: string | null;
   href: string;
