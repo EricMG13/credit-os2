@@ -7,7 +7,7 @@ import os
 import sys
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -29,6 +29,7 @@ from deploy_workflow.model.copilot_adapter import CopilotAdapter, real_client
 from deploy_workflow.model.handoff import HandoffExecutor
 from deploy_workflow.owners import cpos, cpos_history, cpos_launch
 from deploy_workflow.signal import store
+from deploy_workflow.signal.feeds import Entry
 from tests.model.test_copilot_adapter import SPEC, TOKEN
 
 DOWNSTREAM = ("CP-2", "CP-2H", "CP-3C", "CP-5", "CP-6", "CP-8")
@@ -44,13 +45,11 @@ CAP = Decimal(30)
 RULING = ROOT / "docs/rulings/2026-11-16-tdg-subset-copilot-sol.md"
 
 # A local stdio peer records the real SDK's Content-Length-framed JSON-RPC payloads.
-# It scripts replies only. SDK serialization, tool dispatch/results, and acceptance run in Python.
 RUNTIME = r"""
 import json
 import sys
 from pathlib import Path
 from uuid import UUID
-
 log = Path(log_path)
 counter = 0
 model = scripts["model"]
@@ -144,7 +143,11 @@ class Pack:
         rows = "".join(
             f"| {m} | Current handoff | `{_sha(_module_answer(m))}` |\n" for m in ("CP-0", "CP-1")
         )
-        findings = (
+        return (
+            f"## Request\n{ENT.canonical_name} · As-of: {self.as_of}\n\n## Sources\n"
+            "| Source ID | Description | SHA-256 |\n|---|---|---|\n"
+            f"| `news_pack_view.json` | Approved News Pack ({self.cite}) | {_sha(self.view)} |\n"
+            f"{rows}\n## Findings\n"
             f"### Bottom line\n{finding}\nBasis: {self.cite}.\n\n"
             "### Key findings\nThe assessment rests on a single vendor account.\n"
             f"Basis: {self.cite}.\n\n"
@@ -156,16 +159,7 @@ class Pack:
             "Source | Credit relevance |\n"
             "|---|---|---|---|---|---|---|\n"
             f"| 2026-11-18 | day | 2026-11-18 | {finding} | Historical — Vendor report | "
-            f"{self.cite} | Refinancing outlook |"
-        )
-        sources = (
-            "| Source ID | Description | SHA-256 |\n|---|---|---|\n"
-            f"| `news_pack_view.json` | Approved News Pack ({self.cite}) | {_sha(self.view)} |\n"
-            + rows
-        )
-        return (
-            f"## Request\n{ENT.canonical_name} · As-of: {self.as_of}\n\n## Sources\n{sources}"
-            f"\n## Findings\n{findings}\n\n## Calculations\nNone.\n\n"
+            f"{self.cite} | Refinancing outlook |\n\n## Calculations\nNone.\n\n"
             "## Gaps\nIndependent corroboration is unavailable.\n\n## Next module\nCP-2.\n"
         ).encode()
 
@@ -186,9 +180,7 @@ def store_root(tmp_path: Path) -> Path:
     return root
 
 
-def _pack(
-    root: Path, source: int, *, body: str = LENDER, as_of: date = AS_OF, excerpt: bool = True
-) -> Pack:
+def _pack(root: Path, source: int, *, body: str = LENDER, as_of: date = AS_OF) -> Pack:
     preview = np.preview_news_pack(root, ENT, as_of)
     selected = next(item for item in preview.items if item.source_id == source)
     email = _eml(fa=SENDER, subj=SUBJECT, body=body)
@@ -200,7 +192,7 @@ def _pack(
     view = np.build_news_pack_model_view(raw, signal_root=root)
     admitted = view.admitted_signal
     assert [item.source_id for item in admitted.items] == [source]
-    assert admitted.items[0].used_excerpt is excerpt
+    assert admitted.items[0].used_excerpt
     assert PORTAL.encode() in raw and body.encode() in raw
     return Pack(raw, email, f"news_pack:{selected.id}", admitted, view.view_bytes, as_of)
 
@@ -252,8 +244,7 @@ class Recording:
         }
         runtime = inputs / "runtime"
         runtime.write_text(
-            f"#!{sys.executable}\nscripts = {scripts!r}\n"
-            f"log_path = {str(inputs / 'wire.jsonl')!r}\n{RUNTIME}"
+            f"#!{sys.executable}\n{scripts=!r}\nlog_path={str(inputs / 'wire.jsonl')!r}\n{RUNTIME}"
         )
         runtime.chmod(0o700)
 
@@ -303,13 +294,12 @@ def _sent_modules(packets: list[bytes]) -> list[str]:
 def _round_trip(recording: Recording, out: Path, module: str) -> tuple[dict, dict[str, str]]:
     packets = recording.packets(out)
     requests = [json.loads(raw) for raw in packets]
-    matches = [
+    (send,) = (
         msg["params"]
         for msg in requests
         if msg["method"] == "session.send"
         and json.loads(msg["params"]["prompt"])["module_id"] == module
-    ]
-    (send,) = matches
+    )
     sid = send["sessionId"]
     traffic = [
         raw
@@ -325,7 +315,7 @@ def _round_trip(recording: Recording, out: Path, module: str) -> tuple[dict, dic
         for msg in map(json.loads, traffic)
         if msg["method"] == "session.tools.handlePendingToolCall"
     ]
-    (listing,) = [result for result in results if not result.startswith("<<<SOURCE ")]
+    (listing,) = (result for result in results if not result.startswith("<<<SOURCE "))
     listings = [line.split(": sha256 ", 1) for line in listing.splitlines()]
     assert {name for name, _ in listings} == set(ctx["sources"])
     assert len(results) == len(ctx["sources"]) + 1
@@ -421,19 +411,15 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
             return
         (response,) = (out / "requests" / "CP-NEWS").rglob("1.response.md")
         assert response.read_bytes() == raw == pack.handoff
-        pins = {}
+        pins = {"provenance_schema": "signal_authority/1"}
         for key, suffix in (("response", "md"), ("review", "json"), ("signal_authority", "json")):
             file = response.with_name(f"1.{key}.{suffix}")
-            pins[key] = _pin(out, f"resume/{file.name}", file.read_bytes())
-        request["retained_handoffs"] = {
-            "CP-NEWS": cpos.RetainedHandoff(
-                **pins.pop("response").model_dump(),
-                **pins,
-                provenance_schema="signal_authority/1",
-                source_hashes={name: ref["sha256"] for name, ref in request["sources"].items()},
-                upstream={name: _sha(data) for name, data in task.handoffs.items()},
-            ).model_dump()
-        }
+            pins[key] = _pin(out, f"resume/{file.name}", file.read_bytes()).model_dump()
+        pins.update(
+            source_hashes={name: ref["sha256"] for name, ref in request["sources"].items()},
+            upstream={name: _sha(data) for name, data in task.handoffs.items()},
+        )
+        request["retained_handoffs"] = {"CP-NEWS": {**pins.pop("response"), **pins}}
         _toggle(store_root, permission, 0)
 
     with pytest.raises(hc.SignalAuthorityRevoked, match=reason):
@@ -451,14 +437,22 @@ def test_cp2_revocation_and_resume(tmp_path, store_root, recording, permission, 
         assert pack.authority.items[0] not in rebuilt.admitted_signal.items
         assert b"Downgrade pressures refinancing." not in rebuilt.view_bytes
 
-    fresh = _pack(store_root, 1, excerpt=permission == "ai_permitted")
+    now = datetime.fromisoformat("2026-12-01T12:00:00+00:00")
+    story = Entry(
+        "Northbridge", "", now, "New excerpt.", None, "fresh", PORTAL, fetch_eligible=False
+    )
+    with closing(store.open_db(store_root)) as db:
+        assert store.add_story(db, 1, story, now) == "new"
+    fresh = _pack(store_root, 1)
     epoch = "ai_epoch" if permission == "ai_permitted" else "excerpt_epoch"
     assert getattr(pack.authority.items[0], epoch) == 1
     assert getattr(fresh.authority.items[0], epoch) == 2
     clean = _workflow(tmp_path / "clean", CP_NEWS, fresh)
     exe = recording.executor(clean.parent, store_root, _answers(clean, fresh))
     assert _run(clean, clean.parent, exe).is_file()
-    assert _sent_modules(recording.packets(clean.parent))[-1] == "CP-2"
+    (note,) = (clean.parent / "requests" / "CP-2").rglob("1.signal_authority.json")
+    (item,) = hc.AdmittedSignalSet.from_bytes(note.read_bytes()).items
+    assert item == fresh.authority.items[0] and item.used_excerpt and getattr(item, epoch) == 2
 
 
 @pytest.mark.parametrize("case", ["eligible", "revoked", "without-news"])
@@ -483,7 +477,6 @@ def test_historical_cp8(tmp_path, store_root, recording, case):
             modules=("CP-0", "CP-1", "CP-2"),
         )
     frozen = _snapshot(prior)
-
     found, overflow = find_viable_priors(
         tmp_path,
         folder="current",
@@ -531,15 +524,8 @@ def test_historical_cp8(tmp_path, store_root, recording, case):
 
 
 def _bundle(folder, run, pack, *, missing=None):
-    files = comparison_files(
-        run,
-        answer(ALL_DIMENSIONS),
-        {},
-        signal_authority_schema=None if missing else "signal_authority/1",
-        signal_authority=None if missing else pack.authority.to_dict(),
-    )
+    files = comparison_files(run, answer(ALL_DIMENSIONS), {})
     receipt = json.loads(files.pop("delivery.json"))
-    receipt.pop("files")
     if missing:
         files[missing] = pack.view if missing.endswith("news_pack_view.json") else pack.raw
     else:
@@ -551,10 +537,34 @@ def _bundle(folder, run, pack, *, missing=None):
         files["portal-only.json"] = _json({"displayOnlyUrl": PORTAL, "story_id": "42"})
         receipt.update(notes="receipt notes marker", sources={"label": "receipt sources marker"})
         receipt["trace"] = {"item_kind": "run_local_email", "body": AMENDMENT}
+        receipt["signal_authority_schema"] = "signal_authority/1"
+        receipt["signal_authority"] = {**pack.authority.to_dict(), "notes": "LEAK_IN_AUTHORITY"}
+        receipt["cp_forecast_published"] = {"notes": "nested forecast metadata"}
     bundled = with_receipt(files, receipt)
     for name, raw in bundled.items():
         _pin(folder, name, raw)
     return HandoffInput(path=f"{folder.name}/delivery.json", sha256=_sha(bundled["delivery.json"]))
+
+
+@pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="requires descriptor-relative open")
+def test_comparison_bundle_directory_walk(tmp_path, store_root, monkeypatch):
+    parent = tmp_path / "outer"
+    spec = _bundle(parent / "inner", RUN, _pack(store_root, 1))
+    spec = spec.model_copy(update={"path": f"outer/{spec.path}"})
+    opened, real_open = [], os.open
+
+    def traced_open(path, flags, *, dir_fd=None):
+        opened.append((path, os.fstat(dir_fd).st_ino if dir_fd is not None else None))
+        return real_open(path, flags, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", traced_open)
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {traced_open})
+    cpos._comparison_bundle(tmp_path, spec)
+    assert opened[:3] == [
+        (tmp_path.resolve(), None),
+        ("outer", tmp_path.stat().st_ino),
+        ("inner", parent.stat().st_ino),
+    ]
 
 
 COMPARISON_FAILURES = {
@@ -616,8 +626,8 @@ def test_direct_comparison(tmp_path, store_root, recording, case):
     else:
         receipt = _run(manifest, out, exe, run=cpos.run_comparison)
         _, pages = _round_trip(recording, out, "CP-8")
-        _check_comparison_pages(pages, "prior", prior_pack)
-        _check_comparison_pages(pages, "current", current_pack)
+        for prefix, pack in (("prior", prior_pack), ("current", current_pack)):
+            _check_comparison_pages(pages, prefix, pack)
         authority = prior_pack.authority.union(current_pack.authority)
         assert json.loads(receipt.read_bytes())["signal_authority"] == authority.to_dict()
     assert (_snapshot(prior_dir), _snapshot(current_dir)) == frozen
@@ -629,10 +639,10 @@ def _check_comparison_pages(pages, prefix, pack):
     assert pack.cite in pages[f"{prefix}/trace.json"]
     _, _, receipt_page = pages[f"{prefix}/delivery.json"].partition("\n")
     receipt = json.loads(receipt_page.removesuffix("\n<<<END>>>"))
+    assert receipt["signal_authority"] == pack.authority.to_dict()
     assert set(receipt) == {"kind", "scope", "analytical_runtime_executed", "files"} | {
         "signal_authority_schema",
         "signal_authority",
     }
-    assert {f"{prefix}/{name}" for name in receipt["files"]} == {
-        name for name in pages if name.startswith(f"{prefix}/")
-    } - {f"{prefix}/delivery.json"}
+    names = {name.removeprefix(f"{prefix}/") for name in pages if name.startswith(f"{prefix}/")}
+    assert names - {"delivery.json"} == receipt["files"].keys()
