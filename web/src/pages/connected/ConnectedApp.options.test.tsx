@@ -1058,12 +1058,24 @@ Basis: ${filing}, page 7.`,
   it("hides the bar's Start run on a test preview, as the page hides its own", async () => {
     const fetcher = vi.fn<typeof fetch>((address) => {
       if (address === "/connected/coverage/meta")
-        return Promise.resolve(envelope({ ...workbenchMeta, runStates: ["Test preview"] }));
+        return Promise.resolve(
+          envelope({ ...workbenchMeta, totalCount: 1, runStates: ["Test preview"] }),
+        );
       if (address === "/connected/coverage/query")
         return Promise.resolve(
           envelope({
-            rows: [],
-            totalCount: 0,
+            rows: [
+              {
+                key: "acme",
+                name: "Acme",
+                runFolder: "2026-06-30",
+                runState: "Test preview",
+                ratios: {
+                  "FY:2026-Q2": { net_debt_to_ebitda: { value: "3.50", unit: "x" } },
+                },
+              },
+            ],
+            totalCount: 1,
             excludedCounts: { unverified: 0, preview: 0, missing: 0 },
           }),
         );
@@ -1072,22 +1084,16 @@ Basis: ${filing}, page 7.`,
     vi.stubGlobal("fetch", fetcher);
     await preloadPage("/coverage", false);
     render(<ConnectedApp path="/coverage" mode="synthetic" />);
-    expect(await screen.findByText("No published runs yet")).toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: "Acme" })).toBeVisible();
     expect(screen.getByText("Test preview")).toBeVisible();
-    expect(
-      fetcher.mock.calls.filter(([address]) => address === "/connected/coverage/meta"),
-    ).toHaveLength(1);
-    expect(fetcher).toHaveBeenCalledWith(
-      "/connected/coverage/query",
-      expect.objectContaining({ method: "POST" }),
-    );
-    expect(
-      fetcher.mock.calls.filter(([address]) => address === "/connected/coverage"),
-    ).toHaveLength(0);
     await waitFor(() => {
       expect(screen.queryByRole("link", { name: "Start run" })).toBeNull();
     });
     expect(screen.queryByRole("link", { name: "Start a run" })).toBeNull();
+    expect(fetcher.mock.calls.map(([address, init]) => [init?.method ?? "GET", address])).toEqual([
+      ["GET", "/connected/coverage/meta"],
+      ["POST", "/connected/coverage/query"],
+    ]);
   });
 
   it("offers only the Library on an unknown address when the page is read-only", () => {

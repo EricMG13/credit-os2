@@ -1,3 +1,4 @@
+import type { DeskBands } from "@/utils/creditColour";
 import type { AgencyRating } from "../coverage/AgencyMark";
 
 type PortfolioIdentity =
@@ -54,6 +55,7 @@ type Listing = { name?: string; label?: string; as_of?: string | null };
 type PortfolioListing = PortfolioIdentity & Listing;
 type Facet = "runStates" | "runSectors" | "ratingBuckets" | "pathways" | "currencies";
 export type MetaPayload = Record<Facet, string[]> & {
+  creditBands?: DeskBands | null;
   totalCount: number;
   rvLoaded: boolean;
   taxonomy: Record<"l1" | "l2" | "l3" | "subGroup" | "deskGroup", string[]>;
@@ -256,6 +258,7 @@ type SignalStory = Partial<Record<"headline" | "title" | "date", string | null>>
 };
 type SignalGroup = { name?: string | null; count7d: number; stories: SignalStory[] };
 export type QueryPayload = {
+  creditBands?: DeskBands | null;
   portfolioSummary: PortfolioSummary | null;
   signalState: MetaPayload["signalState"];
   signalStories?: Record<string, SignalGroup>;

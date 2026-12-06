@@ -8,7 +8,6 @@ import { displayNumber } from "@/utils/displayNumber";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
 import { serviceText } from "../api";
-import { getSnapshot } from "../publishedReport";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
@@ -306,14 +305,7 @@ function Monitor({
     : { label: "Open the Library", href: "/" };
   const { data, snapshotRevision, warnings = [] } = result ?? {};
   const rows = data?.rows ?? [];
-  // The Workbench reply omits desk bands. Read them from an authorized, scoped report snapshot.
-  const bandFolder = okValue?.data.rows.find((row) => row.runFolder)?.runFolder;
-  const loadBands = useCallback(
-    async (signal: AbortSignal) =>
-      bandFolder ? deskBands((await getSnapshot(signal, bandFolder))?.creditBands) : undefined,
-    [bandFolder],
-  );
-  const { value: bands, error: bandError } = useResource(loadBands);
+  const bands = deskBands(data?.creditBands ?? meta.data.creditBands ?? undefined);
   const failure = value instanceof CoverageHttpError ? value : undefined;
   const scope = selection.scope.selector;
   const recRef = selection.reference.selector;
@@ -378,9 +370,6 @@ function Monitor({
       )}
       {preview && <Alert tone="info" title="Test preview" />}
       {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
-      {bandError && (
-        <Alert tone="warning" title="Desk temperature bands unavailable. Showing default bands." />
-      )}
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />
       ))}

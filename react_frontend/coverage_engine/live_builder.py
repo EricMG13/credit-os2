@@ -105,12 +105,23 @@ def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tupl
     )
 
 
+def _band_fields(deps: LiveDeps, principal: Principal) -> dict[str, object]:
+    desk = deps.market_desk
+    if desk is None or deps.preview or principal.mode == "preview":
+        return {"creditBands": None}
+    # An inline revision hint can leave the client holding metadata with custom bands.
+    return {
+        "creditBands": coverage.credit_bands(desk).get("creditBands", dict(market.DEFAULT_BANDS))
+    }
+
+
 def build_snapshot_key(
     deps: LiveDeps,
     principal: Principal,
     reader: SignalProjectionReader,
     *,
     signal_read: SignalRead | None = None,
+    band_fields: dict[str, object] | None = None,
 ) -> SnapshotKey:
     layout, desk = deps.layout, deps.market_desk
     _, signal = signal_read if signal_read is not None else _signal(deps, reader)
@@ -125,6 +136,7 @@ def build_snapshot_key(
     if store is not None and account is not None and not preview and not principal.background:
         watchlist = _digest(store.list_for(account))
     standing_revision, revisions = _portfolio_revisions(layout, preview)
+    bands = (band_fields or _band_fields(deps, principal))["creditBands"]
     return SnapshotKey(
         library_revision="none" if library is None else sha256(library).hexdigest(),
         market_read_at=snap.read_at if snap else None,
@@ -135,6 +147,7 @@ def build_snapshot_key(
         signal_store_revision=signal_revision,
         utc_hour=deps.clock().astimezone(UTC).strftime("%Y-%m-%dT%H"),
         caller_watchlist_revision=watchlist,
+        credit_bands_revision=None if bands in (None, market.DEFAULT_BANDS) else _digest(bands),
     )
 
 
@@ -419,6 +432,7 @@ def build_live_universe(
     reader: SignalProjectionReader,
     *,
     signal_read: SignalRead | None = None,
+    band_fields: dict[str, object] | None = None,
 ) -> Row:
     started, signal = signal_read if signal_read is not None else _signal(deps, reader)
     pub = _publication(deps.layout)
@@ -474,6 +488,7 @@ def build_live_universe(
         "traces": traces,
         "_trace_meta": trace_meta,
         "rvHistory": live_market.retained_series(deps.market_desk, snap, rows),
+        **(band_fields or _band_fields(deps, principal)),
         **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
     }
 
@@ -485,12 +500,18 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
 
     def key_for(principal: Principal) -> SnapshotKey:
         signal_read = _signal(deps, reader)
-        handoff.signal_read = signal_read
-        return build_snapshot_key(deps, principal, reader, signal_read=signal_read)
+        band_fields = _band_fields(deps, principal)
+        # A settings save between key and payload construction must not mix their bands.
+        handoff.inputs = signal_read, band_fields
+        return build_snapshot_key(
+            deps, principal, reader, signal_read=signal_read, band_fields=band_fields
+        )
 
     def build_for(principal: Principal) -> Row:
-        signal_read = vars(handoff).pop("signal_read", None)
-        return build_live_universe(deps, principal, reader, signal_read=signal_read)
+        signal_read, band_fields = vars(handoff).pop("inputs", (None, None))
+        return build_live_universe(
+            deps, principal, reader, signal_read=signal_read, band_fields=band_fields
+        )
 
     watchlist = None if deps.preview else deps.watchlist_store
     owner = None if deps.preview else run_owner_lookup(deps.layout)

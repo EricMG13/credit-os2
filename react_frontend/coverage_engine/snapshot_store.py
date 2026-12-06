@@ -31,6 +31,7 @@ class SnapshotKey:
     signal_store_revision: str
     utc_hour: str
     caller_watchlist_revision: str
+    credit_bands_revision: str | None = None
 
     def revision_id(self) -> str:
         return _digest(asdict(self))

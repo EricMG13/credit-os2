@@ -10,8 +10,8 @@ import { createServer } from "vite";
 import { checkCoverageWorkbench } from "./connected-proof.mjs";
 
 const rows = [
-  { key: "a", name: "Issuer A", runState: "Delivered" },
-  { key: "b", name: "Issuer B", runState: "Delivered" },
+  { key: "a", name: "Issuer A", runState: "Delivered", runFolder: "2026-06-30" },
+  { key: "b", name: "Issuer B", runState: "Delivered", runFolder: "2026-06-30" },
 ];
 const replies = {
   "/connected/coverage/meta": {
@@ -106,12 +106,11 @@ test(
     const originalAbortController = globalThis.AbortController;
     Object.assign(globalThis, globals);
     const realFetch = globalThis.fetch;
-    const coverageRequests = [];
+    const connectedRequests = [];
     globalThis.fetch = async (address, init) => {
       const url = new URL(String(address), window.location.href);
-      if (!url.pathname.startsWith("/connected/coverage"))
-        return new Response(null, { status: 404 });
-      coverageRequests.push([url.pathname, init?.method ?? "GET"]);
+      if (!url.pathname.startsWith("/connected/")) return new Response(null, { status: 404 });
+      connectedRequests.push([init?.method ?? "GET", url.pathname]);
       assert.ok(
         Object.hasOwn(replies, url.pathname),
         `Unexpected Coverage request ${url.pathname}`,
@@ -138,15 +137,15 @@ test(
     const { Coverage } = await vite.ssrLoadModule("/src/pages/connected/Coverage.tsx");
     const main = window.document.querySelector("main");
     root = createRoot(main);
-    await act(async () => root.render(createElement(Coverage)));
+    await act(async () => root.render(createElement(Coverage, { readOnly: true })));
     const page = locator(() => [window.document.body], window);
     const workbench = page.getByRole("region", { name: "Coverage workbench", exact: true });
     const outcome = await checkCoverageWorkbench(page, workbench);
     assert.deepEqual(outcome, { rows: 2, issuer: "Issuer A" });
-    assert.deepEqual(coverageRequests, [
-      ["/connected/coverage/meta", "GET"],
-      ["/connected/coverage/query", "POST"],
-      ["/connected/coverage/issuer/a", "GET"],
+    assert.deepEqual(connectedRequests, [
+      ["GET", "/connected/coverage/meta"],
+      ["POST", "/connected/coverage/query"],
+      ["GET", "/connected/coverage/issuer/a"],
     ]);
     assert.deepEqual(pageErrors, []);
   },
