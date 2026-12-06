@@ -363,6 +363,7 @@ _DECODE_ERRORS = (
     RecursionError,
     OverflowError,
 )
+_COMPACT_RETRY = timedelta(minutes=15)
 _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS options (
         id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)""",
@@ -408,10 +409,15 @@ _STORE_TABLES = (
     # A side table holds the projection epoch; `state` keeps main's columns, including
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
-    # projection file's lifetime: a newer epoch is a reset.
+    # projection file's lifetime: a different epoch is a reset.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
         epoch TEXT NOT NULL DEFAULT '')""",
+    # The owed-compaction flag is a side table, not a column of `rv_history_meta`: main's
+    # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
+    # downgrade, while main ignores extra tables.
+    """CREATE TABLE IF NOT EXISTS store_compaction (
+        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0)""",
     *market_history.HISTORY_TABLES,
 )
 
@@ -504,6 +510,10 @@ def _bring_to_shape(db: sqlite3.Connection) -> None:
     if ("state", "attempt_seq") in added:
         db.execute("UPDATE state SET attempt_seq = (SELECT COALESCE(MAX(seq), 0) FROM reads)")
     market_history.ensure_history_schema(db)
+    # a store that existed before this table may hold freed RV bytes written without
+    # secure_delete, so it owes one compaction; a new store owes none.
+    legacy = any(found for name, found in before.items() if name != "store_compaction")
+    db.execute("INSERT OR IGNORE INTO store_compaction (id, pending) VALUES (1, ?)", (int(legacy),))
     db.execute("INSERT OR IGNORE INTO pinned_signal_state (id) VALUES (1)")
     db.execute(
         "UPDATE pinned_signal_state SET generation = MAX(generation,"
@@ -1437,7 +1447,7 @@ class Desk:
         self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
         self._pinned_loaded: bool = False
         self._pin_epoch = 0
-        self.compaction_pending = False
+        self._compact_retry_at: datetime | None = None
         self._pin_inflight: threading.Event | None = None
         self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
@@ -1462,6 +1472,9 @@ class Desk:
         db = sqlite3.connect(self._store, isolation_level=None, timeout=busy_wait)
         try:
             db.row_factory = sqlite3.Row
+            # freed pages are zeroed on every write path (book rewrite, same-day snapshot
+            # replacement, purge), not left readable in the file
+            db.execute("PRAGMA secure_delete = ON")
             _migrate(db)
         except BaseException:
             db.close()
@@ -1548,36 +1561,55 @@ class Desk:
 
     def purge_history(self) -> int:
         """Delete the stored RV history. Once committed (and the hooks have run) the purge is a
-        success: a compaction that fails is logged and left `compaction_pending`, not an error."""
+        success: a compaction that fails is logged and stays owed in the store (`store_compaction`),
+        retried by the worker, not an error."""
         with self._lock, closing(self._connect()) as db:
-            db.execute("PRAGMA secure_delete = ON")  # freed pages are zeroed, not left readable
             with _transaction(db, "BEGIN IMMEDIATE"):
                 revision = market_history.purge_history_rows(db, self._clock())
+                db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
                 hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
             hook(revision)
-        self._compact()  # always: a restart forgets a pending compaction, the freed bytes remain
+        self._compact()  # at once; if it fails the store still owes it
         return revision
 
-    def _compact(self) -> None:
+    def _compact(self) -> bool:
         """VACUUM on its own connection with `_lock` released (it takes SQLite's own exclusive
         lock), so other desk calls are not held for the whole compaction. It also drops bytes
-        freed earlier (a same-day snapshot replaced). The purge has committed by now, so a
-        failure is logged at WARNING and shown by `admin_status` as `compactionPending` until a
-        later compaction succeeds."""
+        freed earlier. On success the store's owed flag is cleared and True returned. A failure
+        is logged at WARNING, the flag stays set (so a restart or another desk still sees it)
+        and False is returned."""
         try:
             _refuse_links(self._store)
             with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("VACUUM")
+                db.execute("UPDATE store_compaction SET pending = 0 WHERE id = 1")
         except sqlite3.Error as error:
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
             )
-            self.compaction_pending = True
-        else:
-            self.compaction_pending = False
+            return False
+        return True
+
+    def _compaction_owed(self) -> bool:
+        if not self._store.exists():
+            return False
+        with self._lock, closing(self._connect()) as db:
+            row = db.execute("SELECT pending FROM store_compaction WHERE id = 1").fetchone()
+        return row is not None and bool(row[0])
+
+    def _compact_if_owed(self) -> None:
+        """The worker's retry of an owed compaction, at most once per `_COMPACT_RETRY` after a
+        failure. VACUUM runs with `_lock` released."""
+        retry_at = self._compact_retry_at
+        if retry_at is not None and self._clock() < retry_at:
+            return
+        if not self._compaction_owed():
+            return
+        if not self._compact():
+            self._compact_retry_at = self._clock() + _COMPACT_RETRY
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
         with self._lock:
@@ -1953,11 +1985,11 @@ class Desk:
             running = running or _check_active(matched.stored.state, self._clock())
         status.update(_computed_sections(matched, issuers, running, died))
         status["bindings"] = _bindings(matched, issuers)
-        if self.compaction_pending:
+        if self._compaction_owed():
             status["compactionPending"] = True
             status["compactionNote"] = (
-                "RV history was purged, but the store file could not be compacted yet;"
-                " the freed bytes stay on disk until a later purge compacts it."
+                "The market store file is waiting to be compacted."
+                " The desk retries automatically every 15 minutes; no action is needed."
             )
         return status
 
@@ -2307,6 +2339,14 @@ class Desk:
             except (OSError, sqlite3.Error) as error:
                 _LOGGER.warning(
                     "Market reader could not update its local state: %s.",
+                    type(error).__name__,
+                    exc_info=True,
+                )
+            try:
+                self._compact_if_owed()
+            except (OSError, sqlite3.Error) as error:
+                _LOGGER.warning(
+                    "Market reader could not compact the store: %s.",
                     type(error).__name__,
                     exc_info=True,
                 )

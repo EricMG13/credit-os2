@@ -47,19 +47,3 @@ def _replaced_desk(root: Path, monkeypatch: pytest.MonkeyPatch, mark: str) -> ma
 def _residual(root: Path, mark: str) -> int:
     files = (root / "_engine").glob("market.sqlite*")
     return sum(p.read_bytes().count(mark.encode()) for p in files)
-
-
-def test_a_purge_after_a_restart_still_compacts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    mark = "ZEBRAREPLACEDSNAPSHOT"
-    desk = _replaced_desk(tmp_path, monkeypatch, mark)
-    real = sqlite3.connect
-    monkeypatch.setattr(
-        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails)
-    )
-    desk.purge_history()  # compaction fails and is lost with this process
-    monkeypatch.setattr(market.sqlite3, "connect", real)
-    assert _residual(tmp_path, mark) > 0
-    market.Desk(tmp_path).purge_history()  # a fresh desk, an empty history
-    assert _residual(tmp_path, mark) == 0

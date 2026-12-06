@@ -43,7 +43,7 @@ it("shows the compaction note after a purge whose compaction is pending", async 
     latest_date: "2026-12-05",
   };
   const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
-  const note = "RV history was purged, but the store file could not be compacted yet.";
+  const note = "The market store file is waiting to be compacted.";
   const replies = [
     status({ rv_history: held }),
     status({ rv_history: empty, compactionPending: true, compactionNote: note }),
