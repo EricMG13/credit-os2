@@ -460,20 +460,21 @@ def _assert_retained_fixture_rows(db: sqlite3.Connection, *, original_creators: 
         (1, 1),
         (2, 2),
     ]
+    expected_ai = (
+        1,
+        "written",
+        "Why",
+        2,
+        "tags",
+        "news",
+        "opened",
+        "moves",
+        "config",
+        "2026-11-01",
+        "2026-11",
+    )
     assert rows("SELECT * FROM story_ai") == [
-        (
-            1,
-            "written",
-            "Why",
-            2,
-            "tags",
-            "news",
-            "opened",
-            "moves",
-            "config",
-            "2026-11-01",
-            "2026-11",
-        )
+        expected_ai if original_creators else (*expected_ai, 0)
     ]
     assert rows("SELECT * FROM story_ai_tries") == [(2, 1, 2, None)]
     assert rows("SELECT * FROM ai_usage ORDER BY id") == [
@@ -524,7 +525,7 @@ def test_existing_version_eight_store_is_backed_up_before_typed_users_are_delete
     _version_eight_store(tmp_path)
 
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
         assert current.execute("PRAGMA foreign_key_check").fetchall() == []
 
@@ -564,7 +565,7 @@ def test_snapshot_digest_classifies_actual_composite_without_rowid_tables(
         db.commit()
 
     with closing(store.open_db(tmp_path)) as active:
-        assert store.get_meta(active, "schema_version") == "11"
+        assert store.get_meta(active, "schema_version") == "12"
         assert [tuple(row) for row in active.execute("SELECT value FROM retained_default")] == [
             ("WITHOUT ROWID",),
             ("kept",),
@@ -590,7 +591,7 @@ def test_snapshot_digest_classifies_actual_composite_without_rowid_tables(
 
 def test_fresh_store_reaches_current_version_without_a_typed_state_backup(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
 
     assert sorted(path.name for path in (tmp_path / "signal").iterdir()) == ["signal.db"]
@@ -619,7 +620,7 @@ def test_orphan_stage_never_substitutes_for_the_final_backup(tmp_path: Path) -> 
     orphan.write_bytes(b"partial database from an interrupted attempt")
 
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
 
     backup = folder / "signal.db.before-accounts"
     assert backup.is_file() and backup.read_bytes() != orphan.read_bytes()
@@ -642,7 +643,7 @@ def test_upgrade_snapshot_includes_committed_rows_still_in_wal(tmp_path: Path) -
         assert wal_path.is_file() and wal_path.stat().st_size > 0
 
         with closing(store.open_db(tmp_path)) as current:
-            assert store.get_meta(current, "schema_version") == "11"
+            assert store.get_meta(current, "schema_version") == "12"
 
         backup = live_path.with_name("signal.db.before-accounts")
         with closing(sqlite3.connect(f"file:{backup}?mode=ro", uri=True)) as snapshot:
@@ -689,8 +690,8 @@ def test_simultaneous_fresh_public_openers_finish_current_version_without_a_back
             assert competing_entered.wait(10)
         finally:
             release_creator.set()
-        assert competing.result(timeout=20) == "11"
-        assert creator.result(timeout=20) == "11"
+        assert competing.result(timeout=20) == "12"
+        assert creator.result(timeout=20) == "12"
 
     assert not (tmp_path / "signal" / "signal.db.before-accounts").exists()
 
@@ -735,8 +736,8 @@ def test_simultaneous_v8_public_openers_share_one_backup_after_locked_migration(
             assert competing_entered_v9.wait(10)
         finally:
             release_migrator.set()
-        assert migrator.result(timeout=20) == "11"
-        assert competing.result(timeout=20) == "11"
+        assert migrator.result(timeout=20) == "12"
+        assert competing.result(timeout=20) == "12"
 
     backup = tmp_path / "signal" / "signal.db.before-accounts"
     assert (backup.read_bytes(), backup.stat().st_dev, backup.stat().st_ino) == backup_identity[0]
@@ -894,7 +895,7 @@ def test_admitted_version_two_failure_leaves_a_resumable_version_eight_checkpoin
 
     monkeypatch.setattr(store, "_backup_before_accounts", original_backup)
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
         assert current.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
     assert (backup.read_bytes(), backup.stat().st_dev, backup.stat().st_ino) == published[0]
     with closing(sqlite3.connect(f"file:{backup}?mode=ro", uri=True)) as snapshot:
@@ -1023,7 +1024,7 @@ def test_failed_partial_sqlite_backup_copy_leaves_v8_and_no_publication(
 
     monkeypatch.setattr(store, "_copy_snapshot", original_copy)
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
 
 
 def test_unexpected_retained_foreign_key_refuses_user_deletion_without_data_loss(
@@ -1082,7 +1083,7 @@ def test_directory_sync_failure_keeps_v8_and_verified_copy_for_retry(
         assert backup.execute("SELECT name,role FROM users").fetchall() == [("Test Owner", "owner")]
 
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
     assert backup_path.is_file()
 
 
@@ -1180,7 +1181,7 @@ def test_migration_matches_hand_written_before_and_after_row_counts(tmp_path: Pa
     }
 
     with closing(store.open_db(tmp_path)) as current:
-        assert store.get_meta(current, "schema_version") == "11"
+        assert store.get_meta(current, "schema_version") == "12"
         assert counts(current, tuple(before)) == after
         _assert_retained_fixture_rows(current, original_creators=False)
         assert list(

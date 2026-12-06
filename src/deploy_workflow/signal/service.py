@@ -56,6 +56,7 @@ from deploy_workflow.signal import (
     ai_briefing,
     ai_gate,
     ai_run,
+    ai_view,
     api_admin,
     api_briefings,
     api_groups,
@@ -67,6 +68,8 @@ from deploy_workflow.signal import (
     fetch,
     identity,
     ingest,
+    issuer_ai,
+    issuers,
     logos,
     market,
     snapshot,
@@ -205,6 +208,23 @@ _FEED_CARD_EXCLUDED = frozenset(
 )
 
 
+def _add_feed_ai(row: dict[str, object], card: feedview.Card, found: ai_view.StoryAi) -> None:
+    if not card.ai_permitted or card.kind not in (*store.KINDS, store.VENDOR_EMAIL):
+        return
+    if (
+        card.kind == store.VENDOR_EMAIL
+        and found.used_vendor_excerpt
+        and not card.shared_excerpt_permitted
+    ):
+        return
+    fields = ai_view.story_fields(found, card.kind, "", card.topics)
+    # The feed's kind is the stored source kind, including the vendor link boundary.
+    fields.pop("kind")
+    fields.pop("kindLabel")
+    fields["ai"]["kind"] = False
+    row.update(fields)
+
+
 def _feed_card(card: feedview.Card) -> dict[str, object]:
     row = {k: v for k, v in dataclasses.asdict(card).items() if k not in _FEED_CARD_EXCLUDED}
     if card.kind == store.VENDOR_EMAIL:
@@ -212,7 +232,43 @@ def _feed_card(card: feedview.Card) -> dict[str, object]:
     return row
 
 
+def _enrich_cards(req: _Req, page: feedview.Page, now: datetime) -> list[dict[str, object]]:
+    ids = [card.id for card in page.cards]
+    if not ids:
+        return []
+    tables = market.tables(req.db, [card.id for card in page.cards if card.kind == store.MARKET])
+    matched = issuers.of_stories(req.db, ids)
+    status = None if req.loop is None else req.loop.shown_ai_status(req.db, now)
+    ai_rows = ai_view.load(req.db, ids) if status is not None and status.state == "on" else {}
+    doubted = (
+        issuer_ai.doubts(req.db, ids)
+        if status is not None and status.state == "on" and status.gate.issuer_scope
+        else set()
+    )
+    cards = []
+    for card in page.cards:
+        row = _feed_card(card)
+        if (found := ai_rows.get(card.id)) is not None:
+            _add_feed_ai(row, card, found)
+        named = matched.get(card.id, [])[: snapshot.MAX_STORY_ISSUERS]
+        if named or page.total_matching is not None:
+            row["issuers"] = [
+                {
+                    "id": str(ident),
+                    "name": name,
+                    **({"doubt": True} if "ai" in row and (card.id, ident) in doubted else {}),
+                }
+                for ident, name in named
+            ]
+        if card.kind == store.MARKET:
+            table = tables.get(card.id)
+            row["market"] = None if table is None else market.delivered(*table, now)
+        cards.append(row)
+    return cards
+
+
 def _feed(req: _Req) -> _Reply:
+    now = datetime.now(UTC)
     filters: feedview.Filters = {}
     if "kind" in req.params:
         filters["kind"] = req.params["kind"]
@@ -228,11 +284,12 @@ def _feed(req: _Req) -> _Reply:
         filters["date_to"] = req.params["to"]
     if "market" in req.params:
         filters["market"] = req.params["market"]
-    try:
-        page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
-    except feedview.ViewError as error:
-        raise _refuse(400, str(error)) from None
-    cards = [_feed_card(card) for card in page.cards]
+    with feedview.read_transaction(req.db):
+        try:
+            page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
+        except feedview.ViewError as error:
+            raise _refuse(400, str(error)) from None
+        cards = _enrich_cards(req, page, now)
     body: dict[str, object] = {
         "cards": cards,
         "next_before": page.next_before,

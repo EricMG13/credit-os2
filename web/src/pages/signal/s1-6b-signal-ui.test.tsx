@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import fixture from "../../../test-fixtures/signal-scenes.json";
 import { FeedControls, SIGNAL_MARKETS, SIGNAL_WINDOWS } from "./FeedControls";
 import { MarketTable } from "./parts/MarketTable";
@@ -188,6 +188,9 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     const staleStory = baseSnapshot.scenes[0].snapshot.feed.stories[0];
     if (!staleStory) throw new Error("missing base story");
     const staleNumericId = Number(staleStory.id);
+    staleStory.kind = "vendor_email";
+    staleStory.kindLabel = "Vendor email";
+    staleStory.url = null;
     staleStory.ai = {
       line: "STALE SNAPSHOT AI LINE",
       kind: true,
@@ -266,6 +269,8 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.queryByRole("radiogroup", { name: "Order of stories" })).not.toBeInTheDocument();
     expect(screen.queryByText("STALE SNAPSHOT AI LINE")).not.toBeInTheDocument();
     expect(screen.queryByText("Strong signal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Downgraded")).not.toBeInTheDocument();
+    expect(screen.queryByText("Stage 1 of 2")).not.toBeInTheDocument();
     expect(screen.getByText("Vendor login")).toBeInTheDocument();
     expect(screen.getByText(/2 matching/)).toBeInTheDocument();
     expect(screen.getByText("Archive: searched")).toBeInTheDocument();
@@ -280,8 +285,120 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
           `GET /signal/api/feed?view=foryou&window=1Y&market=CLOs&before=2026-03-10T12%3A00%3A00Z%7C${String(staleNumericId)}`,
       ),
     ).toBe(true);
+
+    const refreshed = structuredClone(baseSnapshot);
+    refreshed.scenes[0].snapshot.feed.stories.push(
+      makeStory({ id: "98765", headline: "Snapshot refresh marker" }),
+    );
+    server.snapshot = refreshed;
+    const readsBefore = server.reads();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Save: Second page CLO/ }));
+      await waitFor(() => {
+        expect(server.reads()).toBeGreaterThan(readsBefore);
+      });
+    });
+    expect(
+      screen.getByRole("heading", { name: "Second page CLO equity tranche widens" }),
+    ).toBeVisible();
+    expect(
+      server.calls.filter(
+        (call) => call === "GET /signal/api/feed?view=foryou&window=1Y&market=CLOs",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("renders 7-column MarketTable, issuers, and live AI on server-filtered cards absent from snapshot", async () => {
+    const server = serve(currentWith());
+    const labels = ["Previous", "1W", "1M", "3M", "6M", "YTD", "1Y"];
+    server.replies.set("GET /signal/api/feed?view=latest&window=1Y", () =>
+      Response.json({
+        cards: [
+          {
+            id: 9901,
+            title: "Market backdrop: 5 December 2026",
+            link: "/signal/market",
+            summary: "US HY OAS 3.15",
+            source: "Market",
+            kind: "market",
+            published_at: "2026-12-05T16:00:00Z",
+            other_sources: 0,
+            saved: false,
+            topics: [],
+            issuers: [],
+            market: {
+              asOf: "5 December 2026",
+              notices: ["Federal Reserve Bank of St. Louis, via FRED"],
+              rows: [
+                {
+                  id: "BAMLH0A0HYM2",
+                  name: "ICE BofA US High Yield Index OAS",
+                  short: "US HY OAS",
+                  unit: "Percent",
+                  value: "3.15",
+                  date: "4 Dec",
+                  source: "FRED / ICE",
+                  note: null,
+                  changes: labels.map((label, idx) => ({
+                    label,
+                    since: idx === 0 ? null : "4 Nov",
+                    value: idx === 0 ? null : `+0.${String(idx)}0%`,
+                  })),
+                },
+              ],
+            },
+          },
+          {
+            id: 9902,
+            title: "Acme Corp launches refinancing",
+            link: "https://example.com/acme",
+            summary: "Acme plans term loan.",
+            source: "Harbour Wire",
+            kind: "news",
+            kindLabel: "News",
+            published_at: "2026-12-05T15:00:00Z",
+            other_sources: 0,
+            saved: false,
+            topics: ["Leveraged Loans"],
+            tags: ["Leveraged Loans"],
+            issuers: [{ id: "1", name: "Acme Corp" }],
+            ai: { line: "Live AI refinancing insight.", kind: false, tags: [] },
+            strength: { marks: 3, word: "Strong" },
+            stage: null,
+            ratingMoves: [],
+          },
+        ],
+        next_before: null,
+        newest: 9902,
+        total_matching: 2,
+        truncated: false,
+        lanes_status: { archive: "searched", vendor_email: "empty" },
+      }),
+    );
+
+    showLive("#/signal/main/feed/latest");
+    await screen.findByRole("heading", { level: 1, name: "Latest" });
+    fireEvent.click(screen.getByRole("button", { name: "1Y" }));
+
+    const region = await screen.findByRole("region", {
+      name: "Table: Market backdrop: 5 December 2026",
+    });
+    const headers = within(region)
+      .getAllByRole("columnheader")
+      .map((el) => el.textContent);
+    expect(headers).toEqual(["Series", "Value", ...labels]);
+    expect(screen.getByText("Live AI refinancing insight.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Acme Corp" })).toBeInTheDocument();
   });
 });
+
+function pendingReply() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 describe("BriefingsPage workspace", () => {
   it("renders Pulse/Focused modes, public-search warning, Market Backdrop link without MarketTable, and run states", async () => {
@@ -379,6 +496,17 @@ describe("BriefingsPage workspace", () => {
                   link: "https://www.sec.gov/8k",
                   display_only_url: null,
                 },
+                {
+                  kind: "regulator",
+                  title: "BIS Public Press Release",
+                  url: "http://www.bis.org/press/p1.htm",
+                },
+                {
+                  kind: "vendor_email",
+                  title: "Insecure vendor portal",
+                  link: "https://app.creditsights.com/raw",
+                  display_only_url: "http://app.creditsights.com/insecure",
+                },
               ],
             },
           },
@@ -459,6 +587,12 @@ describe("BriefingsPage workspace", () => {
     expect(secLink).toHaveAttribute("target", "_blank");
     expect(secLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getAllByText("Vendor login")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "BIS Public Press Release" })).toHaveAttribute(
+      "href",
+      "http://www.bis.org/press/p1.htm",
+    );
+    expect(screen.getByText("Insecure vendor portal")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Insecure vendor portal" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Quiet CLO Brief/ }));
     await screen.findByRole("heading", { level: 3, name: "Nothing material" });
@@ -627,4 +761,80 @@ describe("BriefingsPage workspace", () => {
     expect(server.calls).toContain("POST /signal/api/briefings/21/run");
     expect(server.calls).toContain("POST /signal/api/briefings/21/share");
   }, 15_000);
+
+  it.each([
+    ["run", "Run briefing"],
+    ["share", "Share"],
+  ])(
+    "shows detail loading and ignores a late %s reply after switching briefings",
+    async (action, button) => {
+      const server = serve(currentWith());
+      const first = {
+        id: "11",
+        owner: "Mara L",
+        name: "First Brief",
+        mode: "pulse",
+        visibility: "private",
+        scope_kind: "desk_all",
+        scope_ref: "",
+        window_preset: "1M",
+        date_from: null,
+        date_to: null,
+        topic_query: "",
+        markets: [],
+        allow_web_search: false,
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:00Z",
+      };
+      const second = { ...first, id: "12", name: "Second Brief" };
+      const detail = pendingReply();
+      const post = pendingReply();
+      server.replies.set("GET /signal/api/briefings", () =>
+        Response.json({ briefings: [first, second] }),
+      );
+      const detailRoute = "GET /signal/api/briefings/11";
+      server.replies.set(detailRoute, () => detail.promise);
+      server.replies.set("GET /signal/api/briefings/12", () =>
+        Response.json({ ...second, runs: [] }),
+      );
+      const route = `POST /signal/api/briefings/11/${action}`;
+      server.replies.set(route, () => post.promise);
+
+      showLive("#/signal/main/briefings");
+      await waitFor(() => {
+        expect(server.calls).toContain(detailRoute);
+      });
+      expect(screen.getByText("Loading briefing details...")).toBeVisible();
+      detail.resolve(Response.json({ ...first, runs: [] }));
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      expect(server.calls).toContain(route);
+      fireEvent.click(screen.getByRole("button", { name: /Second Brief/ }));
+      const panel = within(screen.getByRole("region", { name: "Briefing run details" }));
+      await panel.findByRole("heading", { name: "Second Brief" });
+
+      await act(async () => {
+        post.resolve(
+          Response.json(
+            action === "share"
+              ? { ...first, visibility: "shared" }
+              : {
+                  id: "999",
+                  briefing_id: "11",
+                  triggered_by: "Mara L",
+                  status: "queued",
+                  created_at: first.created_at,
+                  finished_at: null,
+                  error_code: null,
+                  withheld: false,
+                  result: null,
+                },
+          ),
+        );
+        await post.promise;
+      });
+      expect(panel.getByRole("heading", { name: "Second Brief" })).toBeVisible();
+      expect(panel.getByRole("button", { name: button })).toBeEnabled();
+      expect(panel.queryByText("Queued")).not.toBeInTheDocument();
+    },
+  );
 });

@@ -1,7 +1,7 @@
 // Signal multi-horizon Briefings workspace: Pulse Discovery & Focused Research.
 // Live-wired to /signal/api/briefings; displays an offline notice in sample scenes.
 // Never renders a second MarketTable or ICE/FRED spread table (links to Feed instead).
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Play, RefreshCw01, Share07 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { EmptyState } from "@/components/application/empty-state/empty-state";
@@ -40,6 +40,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
   const [listReload, setListReload] = useState(0);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
   const [detail, setDetail] = useState<BriefingDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [detailReload, setDetailReload] = useState(0);
@@ -59,7 +60,12 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
       .then((rows) => {
         if (controller.signal.aborted) return;
         setBriefings(rows);
-        setSelectedId((prev) => prev ?? rows[0]?.id ?? null);
+        const firstId = rows[0]?.id ?? null;
+        if (selectedIdRef.current === null && firstId !== null) {
+          selectedIdRef.current = firstId;
+          setLoadingDetail(true);
+          setSelectedId(firstId);
+        }
       })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) setListError(briefingErrorText(failure));
@@ -100,13 +106,18 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
 
   const handleRun = () => {
     if (!activeDetail || busyAction) return;
+    const targetId = activeDetail.id;
     setBusyAction(true);
     setActionError(null);
-    void runBriefing(activeDetail.id)
+    void runBriefing(targetId)
       .then((run) => {
-        setDetail((prev) => (prev ? { ...prev, runs: [run, ...prev.runs] } : prev));
+        if (selectedIdRef.current !== targetId) return;
+        setDetail((prev) =>
+          prev && prev.id === targetId ? { ...prev, runs: [run, ...prev.runs] } : prev,
+        );
       })
       .catch((failure: unknown) => {
+        if (selectedIdRef.current !== targetId) return;
         setActionError(briefingErrorText(failure));
       })
       .finally(() => {
@@ -116,15 +127,18 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
 
   const handleShareToggle = () => {
     if (!activeDetail || busyAction) return;
+    const targetId = activeDetail.id;
     setBusyAction(true);
     setActionError(null);
     const nextShared = activeDetail.visibility !== "shared";
-    void shareBriefing(activeDetail.id, nextShared)
+    void shareBriefing(targetId, nextShared)
       .then((updated) => {
-        setDetail((prev) => (prev ? { ...prev, ...updated } : prev));
         setBriefings((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+        if (selectedIdRef.current !== targetId) return;
+        setDetail((prev) => (prev && prev.id === targetId ? { ...prev, ...updated } : prev));
       })
       .catch((failure: unknown) => {
+        if (selectedIdRef.current !== targetId) return;
         setActionError(briefingErrorText(failure));
       })
       .finally(() => {
@@ -187,6 +201,8 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
             mode={mode}
             onMode={setMode}
             onCreated={(created) => {
+              selectedIdRef.current = created.id;
+              setLoadingDetail(false);
               setBriefings((prev) => [created, ...prev]);
               setSelectedId(created.id);
               setDetail({ ...created, runs: [] });
@@ -225,6 +241,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                           type="button"
                           onClick={() => {
                             if (item.id !== selectedId) {
+                              selectedIdRef.current = item.id;
                               setDetail(null);
                               setActionError(null);
                               setLoadingDetail(true);
@@ -267,7 +284,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                 <div className="flex flex-col gap-3">
                   {actionError ? <Alert tone="error" title={actionError} /> : null}
                   <p className="text-small text-text-secondary">
-                    {loadingDetail
+                    {loadingList || loadingDetail
                       ? "Loading briefing details..."
                       : "Select a briefing to inspect runs or trigger a new run."}
                   </p>

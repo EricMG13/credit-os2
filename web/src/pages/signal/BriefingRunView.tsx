@@ -48,10 +48,17 @@ function safeHttpsUrl(value: unknown): string | null {
   return typeof value === "string" && /^https:\/\//i.test(value) ? value : null;
 }
 
+function safeWebUrl(value: unknown): string | null {
+  return typeof value === "string" && /^https?:\/\//i.test(value) ? value : null;
+}
+
 function CitationRow({ citation }: { citation: BriefingCitation }) {
   const title = citation.title ?? citation.headline ?? "Untitled story";
-  const displayOnlyUrl = safeHttpsUrl(citation.display_only_url);
-  const webUrl = displayOnlyUrl ?? safeHttpsUrl(citation.link) ?? safeHttpsUrl(citation.url);
+  const isVendor = citation.kind === "vendor_email";
+  const displayOnlyUrl = isVendor ? safeHttpsUrl(citation.display_only_url) : null;
+  const webUrl = isVendor
+    ? displayOnlyUrl
+    : (safeWebUrl(citation.link) ?? safeWebUrl(citation.url));
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small">

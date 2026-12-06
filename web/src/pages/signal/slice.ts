@@ -595,6 +595,22 @@ const marketTable: Reader<SignalMarket> = (v, path) => {
         "the labels the table's first series gives its changes",
       );
 };
+const storyDetails = {
+  ai: orNull(shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) })),
+  strength: orNull(shape({ marks, word: str })),
+  stage: orNull(
+    shape({
+      current: str,
+      label: str,
+      position: unit,
+      stages: stageSteps,
+    }),
+  ),
+  ratingMoves: list(shape({ from: str, to: str, word: str })),
+  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
+  market: optional(orNull(marketTable), null),
+};
+
 const storyShape = shape<SignalStory>({
   id,
   kind: oneOf(
@@ -622,22 +638,10 @@ const storyShape = shape<SignalStory>({
     }),
   ),
   sharedBy: orNull(shape({ initials: str, label: str })),
-  ai: orNull(shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) })),
-  strength: orNull(shape({ marks, word: str })),
   saved: bool,
   commentCount: strOrNull,
   threadRef: orNull(shape({ groupId: id, threadId: id })),
-  stage: orNull(
-    shape({
-      current: str,
-      label: str,
-      position: unit,
-      stages: stageSteps,
-    }),
-  ),
-  ratingMoves: list(shape({ from: str, to: str, word: str })),
-  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
-  market: optional(orNull(marketTable), null),
+  ...storyDetails,
   displayOnlyUrl: optional(httpsOrNull, undefined),
 });
 /**
@@ -1905,6 +1909,15 @@ function withMain(
 const scenes = shape<SignalSlice>({
   scenes: uniqueScenes(withMain(nonEmpty(shape<SignalScene>({ id, snapshot })))),
 });
+
+export function readStoryDetail<K extends keyof typeof storyDetails>(
+  key: K,
+  value: unknown,
+): SignalStory[K] | undefined {
+  const reader: Reader<SignalStory[K]> = storyDetails[key] as Reader<SignalStory[K]>;
+  const got = reader(value, key);
+  return got.ok ? got.value : undefined;
+}
 
 export function readSlice(source: unknown): SliceResult<SignalSlice> {
   if (source === undefined) return { kind: "absent" };

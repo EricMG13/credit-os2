@@ -163,6 +163,9 @@ def _after(after: object) -> int:
 @contextmanager
 def read_transaction(db: sqlite3.Connection) -> Iterator[None]:
     """One read transaction, so every read inside it sees the same committed state."""
+    if db.in_transaction:
+        yield
+        return
     db.execute("BEGIN")
     try:
         yield

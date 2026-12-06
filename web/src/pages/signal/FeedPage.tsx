@@ -4,7 +4,7 @@
 // in-memory state over the entries the slice supplied; nothing is fetched or stored. On a service
 // the pill's Show is the one exception: the service's page folds the waiting stories into the list
 // it supplies, so the next ones to arrive wait behind a pill of their own.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
@@ -436,10 +436,12 @@ function useFeedView(
   const { waiting } = entries;
   const needle = query.trim();
 
-  const existingById = useMemo(
-    () => new Map(scene.snapshot.feed.stories.map((story) => [story.id, story])),
-    [scene.snapshot.feed.stories],
-  );
+  const existingByIdRef = useRef<ReadonlyMap<string, SignalStory>>(new Map());
+  useLayoutEffect(() => {
+    existingByIdRef.current = new Map(
+      scene.snapshot.feed.stories.map((story) => [story.id, story]),
+    );
+  }, [scene.snapshot.feed.stories]);
   const serverFiltered =
     actions !== null &&
     serverView !== undefined &&
@@ -464,7 +466,7 @@ function useFeedView(
         kind: kind === "all" ? undefined : kind,
         q: needle || undefined,
       },
-      existingById,
+      existingByIdRef.current,
     ).then((result) => {
       if (controller.signal.aborted) return;
       if (result.ok) {
@@ -496,16 +498,7 @@ function useFeedView(
       moreAbort.current?.abort();
       moreAbort.current = null;
     };
-  }, [
-    serverFiltered,
-    requestKey,
-    serverView,
-    windowFilter,
-    marketFilter,
-    kind,
-    needle,
-    existingById,
-  ]);
+  }, [requestKey, serverView, windowFilter, marketFilter, kind, needle]);
 
   const { first, rest } = entriesOnScreen(entries, order, revealed, {
     kind,
@@ -559,7 +552,7 @@ function useFeedView(
         q: needle || undefined,
         before: cursor,
       },
-      existingById,
+      existingByIdRef.current,
     ).then((result) => {
       if (controller.signal.aborted) return;
       setServerState((prev) => {

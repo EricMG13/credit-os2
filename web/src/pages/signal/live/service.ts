@@ -4,7 +4,7 @@ import { postJson, request, RequestError } from "../../connected/api";
 import { errorText, isUnreachable } from "../../connected/useResource";
 import type { SignalAnswer, SignalWrite } from "../actions";
 import { LOGO_BYTES, LOGO_TYPES } from "../logo-data";
-import { readSlice, type SignalSlice, type SignalStory } from "../slice";
+import { readSlice, readStoryDetail, type SignalSlice, type SignalStory } from "../slice";
 import type { FeedError } from "./hold";
 
 const API = "/signal/api";
@@ -133,6 +133,24 @@ function isStoryKind(value: unknown): value is SignalStory["kind"] {
   return typeof value === "string" && Object.hasOwn(KIND_LABELS, value);
 }
 
+function storyTags(
+  raw: Record<string, unknown>,
+  kind: SignalStory["kind"],
+  rawTopics: string[],
+  prior: SignalStory | undefined,
+): string[] {
+  if (Array.isArray(raw["tags"])) {
+    return raw["tags"].filter((t): t is string => typeof t === "string");
+  }
+  if (kind === "market") return ["Market"];
+  if (kind === "filing" && typeof raw["category"] === "string" && raw["category"].trim() !== "") {
+    const category = raw["category"];
+    return [category, ...rawTopics.filter((t) => t !== category)];
+  }
+  if (Array.isArray(raw["topics"])) return rawTopics;
+  return kind === "vendor_email" ? [] : (prior?.tags ?? []);
+}
+
 function toSignalStory(
   raw: Record<string, unknown>,
   existingById?: ReadonlyMap<string, SignalStory>,
@@ -161,10 +179,20 @@ function toSignalStory(
   const otherSources = typeof raw["other_sources"] === "number" ? raw["other_sources"] : 0;
   const publishedAt = typeof raw["published_at"] === "string" ? raw["published_at"] : "";
   const time = prior?.time ?? (publishedAt.length >= 10 ? publishedAt.slice(0, 10) : null);
+  const market = Object.hasOwn(raw, "market")
+    ? readStoryDetail("market", raw["market"])
+    : prior?.market;
+  const issuers = Object.hasOwn(raw, "issuers")
+    ? readStoryDetail("issuers", raw["issuers"])
+    : kind === "vendor_email"
+      ? prior?.issuers.map(({ id, name }) => ({ id, name }))
+      : prior?.issuers;
+  const aiAllowed = kind !== "filing" && kind !== "market";
+  const preserveThread = kind !== "vendor_email";
   return {
     id,
     kind,
-    kindLabel: prior?.kindLabel ?? KIND_LABELS[kind],
+    kindLabel: KIND_LABELS[kind],
     headline: raw["title"],
     url,
     source: prior?.source ?? {
@@ -175,7 +203,7 @@ function toSignalStory(
     },
     time,
     summary,
-    tags: rawTopics.length > 0 ? rawTopics : (prior?.tags ?? []),
+    tags: storyTags(raw, kind, rawTopics, prior),
     alsoIn:
       prior?.alsoIn ??
       (otherSources > 0
@@ -186,16 +214,16 @@ function toSignalStory(
             sources: null,
           }
         : null),
-    sharedBy: null,
-    ai: null,
-    strength: null,
+    sharedBy: preserveThread ? (prior?.sharedBy ?? null) : null,
+    ai: aiAllowed ? (readStoryDetail("ai", raw["ai"]) ?? null) : null,
+    strength: aiAllowed ? (readStoryDetail("strength", raw["strength"]) ?? null) : null,
     saved: typeof raw["saved"] === "boolean" ? raw["saved"] : false,
-    commentCount: null,
-    threadRef: null,
-    stage: null,
-    ratingMoves: [],
-    issuers: prior?.issuers ?? [],
-    market: prior?.market ?? null,
+    commentCount: preserveThread ? (prior?.commentCount ?? null) : null,
+    threadRef: preserveThread ? (prior?.threadRef ?? null) : null,
+    stage: aiAllowed ? (readStoryDetail("stage", raw["stage"]) ?? null) : null,
+    ratingMoves: aiAllowed ? (readStoryDetail("ratingMoves", raw["ratingMoves"]) ?? []) : [],
+    issuers: issuers ?? [],
+    market: kind === "market" ? (market ?? null) : null,
     displayOnlyUrl,
   };
 }

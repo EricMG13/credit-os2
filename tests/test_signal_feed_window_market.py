@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import urllib.parse
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
+from signal_ai_fakes import environ, write_ruling
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply
-from deploy_workflow.signal import feedview, service
+from deploy_workflow.signal import ai_ledger, ai_run, feedview, issuers, market, service
 from deploy_workflow.signal.routing import Incoming
-from deploy_workflow.signal.store import VENDOR_EMAIL, open_db, set_source_state
+from deploy_workflow.signal.store import MARKET, VENDOR_EMAIL, open_db, set_source_state
 
 READER = Account(
     id=1,
@@ -30,7 +33,7 @@ READER = Account(
 )
 
 
-def _ask(root: Path, target: str) -> Reply:
+def _ask(root: Path, target: str, loop: service.Loop | None = None) -> Reply:
     path, _, query = target.partition("?")
 
     def _no_body() -> dict[str, Any]:
@@ -38,7 +41,7 @@ def _ask(root: Path, target: str) -> Reply:
 
     request = Incoming("GET", path, query, READER, body=_no_body, optional_body=dict)
     try:
-        return service.answer(root, None, request)
+        return service.answer(root, loop, request)
     except Reply as refusal:
         return refusal
 
@@ -398,3 +401,114 @@ def test_non_ascii_digits_in_dates_are_rejected(tmp_path: Path) -> None:
     open_db(tmp_path).close()
     reply = _ask(tmp_path, "/api/feed?view=latest&from=٢٠٢٦-١١-٠١&to=٢٠٢٦-١١-٠١")
     assert reply.status == 400
+
+
+_CHANGE_LABELS = ["Previous", "1W", "1M", "3M", "6M", "YTD", "1Y"]
+
+
+def _live_cards(root: Path, loop: service.Loop | None = None) -> dict[int, Any]:
+    reply = _ask(root, "/api/feed?view=latest&window=1Y", loop)
+    assert reply.status == 200
+    return {card["id"]: card for card in reply.body["cards"]}
+
+
+def test_filtered_feed_returns_market_rows_and_issuers(tmp_path: Path) -> None:
+    past = datetime.now(UTC).date() - timedelta(days=60)
+    ts = f"{past.isoformat()}T09:00:00+00:00"
+    db = open_db(tmp_path)
+    with db:
+        source = _seed_source(db, "Market", MARKET, "https://fred.example/m", policy=(1, 0))
+        post = _insert_story(db, source, "Market backdrop", ts, link=market.POST_LINK)
+        row = {
+            "id": "BAMLH0A0HYM2",
+            "title": "ICE BofA US High Yield Index OAS",
+            "short": "US HY OAS",
+            "unit": "Percent",
+            "source": "FRED / ICE",
+            "value": "3.15",
+            "date": past.isoformat(),
+            "problem": None,
+            "note": None,
+            "changes": [
+                {"label": label, "since": "2025-11-01", "change": "-0.40"}
+                for label in _CHANGE_LABELS
+            ],
+        }
+        db.execute(
+            "INSERT INTO market_posts VALUES(?, ?, ?)", (post, past.isoformat(), json.dumps([row]))
+        )
+        wire = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        story = _insert_story(db, wire, "Acme Corp launches refinancing", ts)
+        issuer_id = issuers.add_issuer(db, issuers.Form("Acme Corp"), "owner")
+    db.close()
+
+    cards = _live_cards(tmp_path)
+    table = cards[post]["market"]
+    assert table["asOf"] == f"{past.day} {past:%B %Y}"
+    assert [row["short"] for row in table["rows"]] == ["US HY OAS"]
+    assert table["rows"][0]["value"] == "3.15"
+    assert [change["label"] for change in table["rows"][0]["changes"]] == _CHANGE_LABELS
+    assert cards[story]["issuers"] == [{"id": str(issuer_id), "name": "Acme Corp"}]
+
+
+def _seed_vendor_story(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> tuple[sqlite3.Connection, service.Loop, int, int]:
+    now = datetime.now(UTC)
+    db = open_db(tmp_path)
+    request.addfinalizer(db.close)
+    ai_ledger.set_cap(db, Decimal(15), now)
+    with db:
+        source = _seed_source(db, "CreditSights", VENDOR_EMAIL, "vendor-email://creditsights.com")
+        story = _insert_story(
+            db,
+            source,
+            "Vendor note on Acme Corp",
+            now.isoformat(),
+            summary="Authorized excerpt.",
+            display_only_url="https://app.creditsights.com/doc/9",
+        )
+        db.execute(
+            "INSERT INTO story_ai VALUES(?, 'written', 'Vendor AI insight.', 3, ?,"
+            " 'rating action', 'opened', ?, 'c', ?, ?, 1)",
+            (
+                story,
+                '["High Yield"]',
+                '[{"start":"B+","end":"B"}]',
+                now.isoformat(),
+                now.strftime("%Y-%m"),
+            ),
+        )
+    folder = tmp_path / "rulings"
+    write_ruling(folder)
+    loop = service.Loop(tmp_path, ai=ai_run.Setup(environ(tmp_path), folder))
+
+    return db, loop, source, story
+
+
+@pytest.mark.parametrize("flag", ["ai_permitted", "shared_excerpt_permitted"])
+def test_filtered_feed_gates_retained_vendor_ai(
+    tmp_path: Path, request: pytest.FixtureRequest, flag: str
+) -> None:
+    db, loop, source, story = _seed_vendor_story(tmp_path, request)
+    card = _live_cards(loop.root, loop)[story]
+    assert card["kind"] == VENDOR_EMAIL
+    assert card["display_only_url"] == "https://app.creditsights.com/doc/9"
+    assert card["ai"] == {"line": "Vendor AI insight.", "kind": False, "tags": ["High Yield"]}
+    assert card["strength"] == {"marks": 3, "word": "Strong"}
+    assert card["stage"]["current"] == "Opened"
+    assert card["ratingMoves"] == [{"from": "B+", "to": "B", "word": "Downgrade, one notch"}]
+
+    # Keep an old row to exercise the read-side gate independently of write-side scrubbing.
+    with db:
+        db.execute(
+            "UPDATE sources SET ai_permitted=?, shared_excerpt_permitted=? WHERE id=?",
+            (int(flag != "ai_permitted"), int(flag != "shared_excerpt_permitted"), source),
+        )
+    denied = _live_cards(loop.root, loop)[story]
+    assert {"ai", "strength", "stage", "ratingMoves", "tags"}.isdisjoint(denied)
+    if flag == "shared_excerpt_permitted":
+        assert denied["summary"] == ""
+        with db:
+            db.execute("UPDATE story_ai SET used_vendor_excerpt=0 WHERE story_id=?", (story,))
+        assert _live_cards(loop.root, loop)[story]["ai"]["line"] == "Vendor AI insight."
