@@ -140,7 +140,8 @@ MONEY_HEADINGS = (
     _schemas.REFINANCING_NEED_HEADING,
 )
 ALLOCATION_HEADING = _schemas.ALLOCATION_HEADING
-STATED_GAP = re.compile(r"Not supplied:\s*\S", re.IGNORECASE)
+# Exact `Not supplied:`, as the launcher gates import it; text cells that must be stated use it.
+STATED_GAP = re.compile(r"Not supplied:\s*\S")
 READER_STATED_GAP = re.compile(
     r"(?:Not supplied|Not calculable|Not applicable):\s*\S", re.IGNORECASE
 )

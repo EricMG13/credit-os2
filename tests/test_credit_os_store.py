@@ -3341,7 +3341,7 @@ def test_stated_gap_stays_not_supplied_while_reader_stated_gap_expands():
     from deploy_workflow.owners import cpos_security_tables
 
     assert store.STATED_GAP.match("Not supplied: missing")
-    assert store.STATED_GAP.match("not supplied: missing")
+    assert not store.STATED_GAP.match("not supplied: missing")
     assert not store.STATED_GAP.match("Not calculable: negative EBITDA")
     assert not store.STATED_GAP.match("Not applicable: pre-acquisition")
     assert store.READER_STATED_GAP.match("not calculable: negative EBITDA")
@@ -3350,7 +3350,7 @@ def test_stated_gap_stays_not_supplied_while_reader_stated_gap_expands():
     assert cpos_security_tables._missing("Not calculable: x") is False
     assert cpos_security_tables._reasoned_gap("Not calculable: x") is False
     assert cpos_security_tables._missing("not supplied: x") is True
-    assert cpos_security_tables._reasoned_gap("not supplied: x") is True
+    assert cpos_security_tables._reasoned_gap("not supplied: x") is False
     assert cpos_security_tables._reasoned_gap("Not supplied: <reason>") is False
 
 
