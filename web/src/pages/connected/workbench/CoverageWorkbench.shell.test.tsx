@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askAhead } from "../ahead";
 import { Coverage } from "../Coverage";
@@ -13,13 +13,24 @@ const meta = {
   runStates: [],
   portfolios: [],
   recReferences: [{ kind: "standing", key: "clo", label: "CLO" }],
-  watchlists: [],
-  periods: ["FY:2024-Q4"],
+  watchlists: [{ id: "desk", name: "Desk" }],
+  periods: ["FY:2024-Q4", "9M:2024-Q3"],
 };
-const rows = [{ key: "a/b", name: "Aero plc", runState: "Delivered" }];
+const metric = "net_debt_to_ebitda";
+const ratio = { metric, value: "3.25", unit: "x", origin: "computed" };
+const issuer = "CP-10 Holdings";
+const issuerRow = { name: /CP-10 Holdings/ };
+const issuerData = {
+  key: "a/b",
+  name: issuer,
+  cp1: {
+    ratio: { [metric]: ratio },
+    ratios: { "FY:2024-Q4": { [metric]: { ...ratio, value: "" } } },
+  },
+};
 const envelope = (data: object, snapshotRevision = "rev-1", warnings: string[] = []) =>
   Response.json({ schemaVersion: 2, snapshotRevision, generatedAt: "2024-12-31", warnings, data });
-const result = (revision = "rev-1", selected = rows) =>
+const result = (revision = "rev-1", selected = [issuerData]) =>
   envelope(
     {
       rows: selected,
@@ -27,7 +38,7 @@ const result = (revision = "rev-1", selected = rows) =>
       excludedCounts: { unverified: 2, preview: 0, missing: 1 },
     },
     revision,
-    ["CP-1 data is incomplete."],
+    ["CP-2 data is incomplete."],
   );
 const expired = (currentRevision: string | null = "rev-2") =>
   Response.json({ error: "snapshot_expired", currentRevision }, { status: 410 });
@@ -55,7 +66,7 @@ afterEach(() => {
 async function choose(label: RegExp, option: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
   fireEvent.click(await screen.findByRole("option", { name: option }));
-  await screen.findByRole("rowheader", { name: "Aero plc" });
+  await screen.findByRole("rowheader", { name: issuer });
 }
 it("keeps the legacy route on its existing endpoint", async () => {
   window.history.replaceState(null, "", "/coverage?issuer=a");
@@ -65,30 +76,40 @@ it("keeps the legacy route on its existing endpoint", async () => {
   expect(fetcher.mock.calls.map(([address]) => address)).toEqual(["/connected/coverage"]);
 });
 it("takes the preloaded metadata, highlights the linked issuer and draws reader-facing figures", async () => {
-  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=a%2Fb");
+  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=%20a%2Fb%20");
   askAhead(COVERAGE_META_ADDRESS);
   const { container } = render(<Coverage />);
-  const row = await screen.findByRole("row", { name: /Aero plc/ });
+  const row = await screen.findByRole("row", issuerRow);
+  expect(within(row).getByText("3.25x · computed")).toBeVisible();
   expect(row).toHaveAttribute("aria-current", "true");
-  expect(within(row).getAllByText("–")).toHaveLength(2);
   expect(screen.getByText("1 issuer in scope")).toBeVisible();
   expect(screen.getByText(/2 unverified.*1 missing/)).toBeVisible();
   expect(screen.getByText("RV Book loaded")).toBeVisible();
-  expect(screen.getByText("Financial foundation data is incomplete.")).toBeVisible();
-  expect(container.textContent).not.toMatch(/CP-[A-Z0-9]+|rev-1/);
+  expect(screen.getByText("Fundamental credit data is incomplete.")).toBeVisible();
+  expect(container.textContent).not.toMatch(/\bCP-2\b|rev-1/);
   expect(fetcher.mock.calls[0]).toEqual([COVERAGE_META_ADDRESS, { cache: "no-store" }]);
   const request = fetcher.mock.calls[1]?.[1];
   expect(request).toMatchObject({ method: "POST", cache: "no-store" });
   expect(new Headers(request?.headers).get("Content-Type")).toBe("application/json");
   expect(query().filter).toEqual({ op: "eq", field: "issuer.key", value: "a/b" });
+  fireEvent.click(screen.getByRole("button", { name: "Remove filter Linked issuer" }));
+  expect(await screen.findByRole("row", issuerRow)).not.toHaveAttribute("aria-current");
+  expect(query().filter).toBeNull();
 });
 it("applies scope, reference and period independently and clears all selections", async () => {
   window.history.replaceState(null, "", "/coverage?workbench=1&issuer=a%2Fb");
   render(<Coverage />);
-  await screen.findByRole("rowheader", { name: "Aero plc" });
+  await screen.findByRole("rowheader", { name: issuer });
   await choose(/Scope\*?$/, "Sector · Industrials");
-  await choose(/Recommendation reference\*?$/, "Standing · CLO");
+  fireEvent.click(screen.getByRole("button", { name: /Recommendation reference\*?$/ }));
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+    "None",
+    "Standing · CLO",
+  ]);
+  fireEvent.click(screen.getByRole("option", { name: "Standing · CLO" }));
+  await choose(/Period\*?$/, "Q3 2024 · 9M");
   await choose(/Period\*?$/, "Q4 2024 · FY");
+  expect(within(screen.getByRole("row", issuerRow)).getAllByText("–")).toHaveLength(3);
   expect(query()).toMatchObject({
     scope: { kind: "sector", values: ["Industrials"] },
     recommendationReference: { kind: "standing", key: "clo" },
@@ -96,13 +117,12 @@ it("applies scope, reference and period independently and clears all selections"
   });
   expect(screen.getAllByRole("button", { name: /^Remove filter/ })).toHaveLength(4);
   fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
-  await waitFor(() => {
-    expect(query()).toMatchObject({
-      scope: { kind: "all" },
-      recommendationReference: { kind: "none" },
-      periodKey: null,
-      filter: null,
-    });
+  await screen.findByRole("rowheader", { name: issuer });
+  expect(query()).toMatchObject({
+    scope: { kind: "all" },
+    recommendationReference: { kind: "none" },
+    periodKey: null,
+    filter: null,
   });
   expect(screen.queryByRole("group", { name: "Active filters" })).not.toBeInTheDocument();
 });
@@ -129,6 +149,7 @@ it("surfaces another expiry and stops the automatic retry", async () => {
   expect(fetcher.mock.calls).toHaveLength(3);
 });
 it("offers a retry after a busy response", async () => {
+  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=%20%20");
   fetcher
     .mockResolvedValueOnce(envelope(meta))
     .mockResolvedValueOnce(
@@ -141,29 +162,40 @@ it("offers a retry after a busy response", async () => {
   await screen.findByText("Coverage is busy");
   expect(screen.queryByText("internal details")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByRole("rowheader", { name: "Aero plc" });
+  await screen.findByRole("rowheader", { name: issuer });
+  expect(query().filter).toBeNull();
   expect(fetcher.mock.calls).toHaveLength(3);
 });
 it.each([
   [false, false],
   [true, false],
   [false, true],
-])(
-  "offers the right empty-state action with readOnly=%s and preview=%s",
-  async (readOnly, preview) => {
-    const report = vi.fn();
-    fetcher
-      .mockResolvedValueOnce(envelope({ ...meta, runStates: preview ? ["Test preview"] : [] }))
-      .mockResolvedValueOnce(result("rev-1", []));
-    render(
-      <PreviewReport value={report}>
-        <Coverage readOnly={readOnly} />
-      </PreviewReport>,
-    );
-    const empty = await screen.findByRole("region", { name: "No issuers in this scope" });
-    expect(within(empty).getByRole("link")).toHaveTextContent(
-      readOnly || preview ? "Open the Library" : "Start a run",
-    );
-    expect(report).toHaveBeenLastCalledWith(preview);
-  },
-);
+])("shows the workspace action with readOnly=%s, preview=%s", async (readOnly, preview) => {
+  const report = vi.fn();
+  const runStates = preview ? ["Test preview"] : [];
+  fetcher
+    .mockResolvedValueOnce(envelope({ ...meta, totalCount: 0, runStates }))
+    .mockResolvedValueOnce(result("rev-1", []));
+  render(
+    <PreviewReport value={report}>
+      <Coverage readOnly={readOnly} />
+    </PreviewReport>,
+  );
+  const empty = await screen.findByRole("region", { name: "No published runs yet" });
+  expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
+  expect(within(empty).getByRole("link")).toHaveTextContent(
+    readOnly || preview ? "Open the Library" : "Start a run",
+  );
+  expect(report).toHaveBeenLastCalledWith(preview);
+});
+it("clears a scope with zero matches", async () => {
+  window.history.replaceState(null, "", "/coverage?workbench=1&issuer=unmatched");
+  fetcher.mockResolvedValueOnce(envelope(meta)).mockResolvedValueOnce(result("rev-1", []));
+  render(<Coverage />);
+  const empty = await screen.findByRole("region", { name: "No issuers match current filters" });
+  expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Start a run" })).not.toBeInTheDocument();
+  fireEvent.click(within(empty).getByRole("button", { name: "Clear all" }));
+  await screen.findByRole("rowheader", { name: issuer });
+  expect(query().filter).toBeNull();
+});

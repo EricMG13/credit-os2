@@ -1,20 +1,14 @@
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { RemovableChip } from "@/components/kit/Chip";
-import { moduleName } from "../api";
-import type {
-  MetaPayload,
-  PeriodSelector,
-  QuerySpec,
-  RecRefSelector,
-  ScopeSelector,
-} from "./workbenchTypes";
+import { serviceText } from "../api";
+import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 type Choice<T> = { label: string; selector: T };
 type Selection = {
   scope: Choice<ScopeSelector>;
   reference: Choice<RecRefSelector>;
   period: Choice<PeriodSelector>;
-  filter: QuerySpec["filter"];
+  filter: { op: "eq"; field: "issuer.key"; value: string } | null;
 };
 export const DEFAULT_SELECTION: Selection = {
   scope: { label: "All Coverage", selector: { kind: "all" } },
@@ -22,9 +16,6 @@ export const DEFAULT_SELECTION: Selection = {
   period: { label: "Latest", selector: { kind: "latest" } },
   filter: null,
 };
-export function readerLabel(text: string) {
-  return text.replace(/\bCP-[A-Z0-9]+\b/g, (code) => moduleName(code));
-}
 function scopeChoices(meta: MetaPayload): Choice<ScopeSelector>[] {
   const { l1, l2, deskGroup } = meta.taxonomy;
   const sectors = Array.from(new Set([...l1, ...l2, ...deskGroup, ...meta.runSectors])).sort();
@@ -38,7 +29,10 @@ function scopeChoices(meta: MetaPayload): Choice<ScopeSelector>[] {
       label: portfolioLabel(identity.portfolioScope, name ?? label, as_of),
       selector: { kind: "portfolio", ...portfolioIdentity(identity) },
     })),
-    ...watchlistChoices(meta),
+    ...meta.watchlists.map(({ id, name }): Choice<ScopeSelector> => ({
+      label: `Watchlist · ${name}`,
+      selector: { kind: "watchlist", watchlistId: id },
+    })),
   ];
 }
 function portfolioIdentity(item: MetaPayload["portfolios"][number]) {
@@ -47,22 +41,11 @@ function portfolioIdentity(item: MetaPayload["portfolios"][number]) {
     ? { portfolioScope, key }
     : { portfolioScope, key, runFolder: item.runFolder };
 }
-function watchlistChoices(
-  meta: MetaPayload,
-): Choice<Extract<ScopeSelector, { kind: "watchlist" }>>[] {
-  return meta.watchlists.map(({ id, name }) => ({
-    label: `Watchlist · ${name}`,
-    selector: { kind: "watchlist", watchlistId: id },
-  }));
-}
 function portfolioLabel(kind: "run" | "standing", name?: string, asOf?: string | null) {
   return [kind === "standing" ? "Standing" : "Fund", name || "–", asOf].filter(Boolean).join(" · ");
 }
 function referenceChoices(meta: MetaPayload): Choice<RecRefSelector>[] {
-  const options: Choice<RecRefSelector>[] = [
-    DEFAULT_SELECTION.reference,
-    ...watchlistChoices(meta),
-  ];
+  const options: Choice<RecRefSelector>[] = [DEFAULT_SELECTION.reference];
   for (const ref of meta.recReferences) {
     if (ref.kind === "watchlist") continue;
     const { kind, key, name, label, as_of } = ref;
@@ -72,7 +55,7 @@ function referenceChoices(meta: MetaPayload): Choice<RecRefSelector>[] {
   return options;
 }
 function periodChoice(key: string): Choice<PeriodSelector> {
-  const label = key.replace(/^(FY|FQ|LTM):(\d{4})-Q([1-4])$/, "Q$3 $2 · $1");
+  const label = key.replace(/^(FY|FQ|LTM|9M|H1|H2|YTD|PYTD|PF):(\d{4})-Q([1-4])$/, "Q$3 $2 · $1");
   return { label, selector: { kind: "group", key } };
 }
 export function ScopeBar({
@@ -97,7 +80,7 @@ export function ScopeBar({
         value={options.has(selected) ? selected : null}
         options={Array.from(options, ([value, choice]) => ({
           value,
-          label: readerLabel(choice.label),
+          label: serviceText(choice.label),
         }))}
         onChange={(value) => {
           const choice = options.get(value);
@@ -106,8 +89,8 @@ export function ScopeBar({
       />
     );
   };
-  const clear = (key: keyof Selection) => () => {
-    onChange({ ...selection, [key]: DEFAULT_SELECTION[key] });
+  const clear = (key?: keyof Selection) => () => {
+    onChange(key ? { ...selection, [key]: DEFAULT_SELECTION[key] } : DEFAULT_SELECTION);
   };
   const active = (["scope", "reference", "period"] as const).filter(
     (key) => selection[key].selector.kind !== DEFAULT_SELECTION[key].selector.kind,
@@ -129,19 +112,13 @@ export function ScopeBar({
         <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
           {active.map((key) => (
             <RemovableChip key={key} onRemove={clear(key)}>
-              {readerLabel(selection[key].label)}
+              {serviceText(selection[key].label)}
             </RemovableChip>
           ))}
           {selection.filter && (
             <RemovableChip onRemove={clear("filter")}>Linked issuer</RemovableChip>
           )}
-          <Button
-            size="sm"
-            color="tertiary"
-            onPress={() => {
-              onChange(DEFAULT_SELECTION);
-            }}
-          >
+          <Button size="sm" color="tertiary" onPress={clear()}>
             Clear all
           </Button>
         </div>

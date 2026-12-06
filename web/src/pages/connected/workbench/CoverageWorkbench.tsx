@@ -4,9 +4,10 @@ import { Alert } from "@/components/alert/Alert";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { CleanEmptyState, CleanErrorState } from "../../../clean-sheet/Limitations";
 import { PageHeader } from "../../../shell/PageHeader";
+import { serviceText } from "../api";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
-import { DEFAULT_SELECTION, readerLabel, ScopeBar } from "./ScopeBar";
+import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { CoverageHttpError, fetchCoverageMeta, queryWithRevisionRecovery } from "./workbenchApi";
 import type { CoverageEnvelope, MetaPayload, QueryPayload, QueryRow } from "./workbenchTypes";
 
@@ -49,8 +50,8 @@ function leverage(row: QueryRow, periodKey: string | null) {
   const ratios = periodKey
     ? (row.ratios?.[periodKey] ?? row.cp1?.ratios[periodKey])
     : row.cp1?.ratio;
-  const cell = ratios?.net_leverage;
-  if (cell?.value == null) return "–";
+  const cell = ratios?.net_debt_to_ebitda ?? ratios?.net_leverage;
+  if (cell?.value == null || cell.value === "") return "–";
   return `${cell.value}${cell.unit}${cell.origin === "computed" ? " · computed" : ""}`;
 }
 
@@ -79,57 +80,56 @@ function PreviewTable({
           {missing} missing
         </p>
       </div>
-      {data.rows.length > 0 && (
-        <table className="cs-cov-table table-fixed tabular-nums" aria-label="Issuer preview">
-          <thead>
-            <tr>
-              {headers.map((header) => (
-                <th key={header} scope="col">
-                  {header}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((row) => (
-              <tr
-                key={row.key}
-                className={row.key === issuer ? "bg-surface-selected" : undefined}
-                aria-current={row.key === issuer || undefined}
-              >
-                <th scope="row" className="wrap-anywhere whitespace-normal">
-                  {readerLabel(row.name || "–")}
-                </th>
-                <td>{row.runAsOf || "–"}</td>
-                <td>{leverage(row, periodKey)}</td>
-                {showRec && (
-                  <td>
-                    {readerLabel(row.status === "proposed" ? row.finalRecommendation || "–" : "–")}
-                  </td>
-                )}
-              </tr>
+      <table className="cs-cov-table table-fixed tabular-nums" aria-label="Issuer preview">
+        <thead>
+          <tr>
+            {headers.map((header) => (
+              <th key={header} scope="col">
+                {header}
+              </th>
             ))}
-          </tbody>
-        </table>
-      )}
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((row) => (
+            <tr
+              key={row.key}
+              className={row.key === issuer ? "bg-surface-selected" : undefined}
+              aria-current={row.key === issuer || undefined}
+            >
+              <th scope="row" className="wrap-anywhere whitespace-normal">
+                {serviceText(row.name || "–")}
+              </th>
+              <td>{row.runAsOf || "–"}</td>
+              <td>{leverage(row, periodKey)}</td>
+              {showRec && (
+                <td>
+                  {serviceText(row.status === "proposed" ? row.finalRecommendation || "–" : "–")}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }
 
 function Monitor({
   initialMeta,
-  readOnly,
+  readOnly = false,
   initialIssuerKey,
 }: {
   initialMeta: CoverageEnvelope<MetaPayload>;
-  readOnly: boolean;
+  readOnly?: boolean;
   initialIssuerKey?: string | null;
 }) {
   const revision = useRef(initialMeta.snapshotRevision);
   const [meta, setMeta] = useState(initialMeta);
+  const linkedIssuer = initialIssuerKey?.trim();
   const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
     ...DEFAULT_SELECTION,
-    filter: initialIssuerKey ? { op: "eq", field: "issuer.key", value: initialIssuerKey } : null,
+    filter: linkedIssuer ? { op: "eq", field: "issuer.key", value: linkedIssuer } : null,
   }));
   const { selector: period } = selection.period;
   const periodKey = period.kind === "group" ? period.key : null;
@@ -163,12 +163,13 @@ function Monitor({
   const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
   const result = value instanceof CoverageHttpError ? undefined : value;
-  const emptyAction = canStart
+  const workspaceEmpty = meta.data.totalCount === 0;
+  const clearAll = () => {
+    setSelection(DEFAULT_SELECTION);
+  };
+  const libraryAction = canStart
     ? { label: "Start a run", href: "/start" }
     : { label: "Open the Library", href: "/" };
-  const emptyMessage = meta.data.totalCount
-    ? "Change or clear the filters."
-    : "Coverage fills in as runs are published.";
   const { data, warnings = [] } = result ?? {};
   const failure = value instanceof CoverageHttpError ? value : undefined;
 
@@ -178,24 +179,27 @@ function Monitor({
       {preview && <Alert tone="info" title="Test preview" />}
       {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
-        <Alert key={warning} tone="warning" title={readerLabel(warning)} />
+        <Alert key={warning} tone="warning" title={serviceText(warning)} />
       ))}
-      {data ? (
-        <PreviewTable
-          data={data}
-          issuer={initialIssuerKey}
-          periodKey={periodKey}
-          showRec={selection.reference.selector.kind !== "none"}
+      {!data ? (
+        <Pending value={failure} error={error} retry={retry} />
+      ) : data.rows.length === 0 ? (
+        <CleanEmptyState
+          title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
+          description={
+            workspaceEmpty
+              ? "Coverage fills in as runs are published."
+              : "Change or clear the filters."
+          }
+          action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: clearAll }}
+          icon={BarChartSquare02}
         />
       ) : (
-        <Pending value={failure} error={error} retry={retry} />
-      )}
-      {data?.totalCount === 0 && (
-        <CleanEmptyState
-          title="No issuers in this scope"
-          description={emptyMessage}
-          action={emptyAction}
-          icon={BarChartSquare02}
+        <PreviewTable
+          data={data}
+          issuer={selection.filter?.value}
+          periodKey={periodKey}
+          showRec={selection.reference.selector.kind !== "none"}
         />
       )}
     </>
@@ -209,11 +213,7 @@ export function CoverageWorkbench(props: { readOnly?: boolean; initialIssuerKey?
       <PageHeader title="Coverage" />
       <section className="mt-6 grid gap-4" aria-label="Coverage workbench">
         {value && !(value instanceof CoverageHttpError) ? (
-          <Monitor
-            initialMeta={value}
-            readOnly={props.readOnly ?? false}
-            initialIssuerKey={props.initialIssuerKey}
-          />
+          <Monitor {...props} initialMeta={value} />
         ) : (
           <Pending value={value} error={error} retry={retry} />
         )}
