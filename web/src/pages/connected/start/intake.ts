@@ -263,6 +263,8 @@ export function missingAtLastReview(
 export type RvMatchView = {
   matchState: "unique" | "stale" | "ambiguous" | "unmatched" | "unavailable";
   suggestedSector: string;
+  /** The RV Book's Level 1 for the match; the run's sector carries Level 2 only. */
+  suggestedL1: string;
   overridden: boolean;
   catalog: { l1: string[]; l2ByL1: Record<string, string[]> };
 };

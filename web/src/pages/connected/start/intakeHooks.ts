@@ -126,7 +126,7 @@ function parseRvMatch(raw: unknown): RvMatchView | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const d = raw as {
     matchState?: unknown;
-    classification?: { suggestedSector?: unknown } | null;
+    classification?: { suggestedSector?: unknown; l1?: unknown } | null;
     catalog?: { l1?: unknown; l2ByL1?: Record<string, unknown> } | null;
   };
   if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
@@ -138,6 +138,7 @@ function parseRvMatch(raw: unknown): RvMatchView | undefined {
     matchState: d.matchState as RvMatchView["matchState"],
     suggestedSector:
       typeof d.classification?.suggestedSector === "string" ? d.classification.suggestedSector : "",
+    suggestedL1: typeof d.classification?.l1 === "string" ? d.classification.l1 : "",
     overridden: false,
     catalog: { l1, l2ByL1: Object.fromEntries(l1.map((k) => [k, strs(d.catalog?.l2ByL1?.[k])])) },
   };
