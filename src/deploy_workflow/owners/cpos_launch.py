@@ -2793,6 +2793,11 @@ def _share_value(cell: str) -> Decimal | None:
     return None if read is None else Decimal(read)
 
 
+def _stressed(row: dict[str, str]) -> bool:
+    """A row is stressed when a shock cell reads as a Share above 0 (`_share_value`)."""
+    return any((v := _share_value(cell)) is not None and v > 0 for cell in row.values())
+
+
 def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) -> list[str]:
     """The rules the cells break; `shocks` holds each data row's shocks, aligned to the cells."""
     broken = [
@@ -2803,7 +2808,7 @@ def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) ->
     flagged = [d.casefold() for d in designations]
     values = [[_share_value(cell) for cell in row.values()] for row in shocks]
     zero = [all(x == 0 for x in v) for v in values]  # an unreadable shock is not proof of zero
-    stressed = [any(x is not None and x > 0 for x in v) for v in values]
+    stressed = [_stressed(row) for row in shocks]
     downside = flagged.count("downside")
     if downside != 1:
         broken.append(f"exactly one scenario must be `Downside`; found {downside}")
@@ -2846,7 +2851,7 @@ def _designation_problem(text: str, pinned: bool) -> str:
     columns = _shock_columns(header)
     rows = [row for row in table[1] if not _gap_row(row, columns)]  # a gap row is no scenario
     names = [cell.strip().casefold() for cell in header]
-    if all(_is_control(row) for row in shocks):
+    if not any(_stressed(row) for row in shocks):
         return ""  # no stressed row: the reader reports the gap
     if "designation" not in names:
         return (
@@ -2864,7 +2869,8 @@ def _designation_problem(text: str, pinned: bool) -> str:
 def _designated_downside(cp2a: str) -> tuple[str, str] | None:
     """The (EBITDA decline, cash-interest increase) Shares, as written, of the one T2DS.1 row
     whose `Designation` is `Downside`, read with `_written_shocks`; None unless the table has a
-    `Designation` column, exactly one such row, and both its shocks read as Shares."""
+    `Designation` column, exactly one such row, both its shocks read as Shares and the row is
+    stressed."""
     table = method_scripts.register_table(cp2a, "T2DS.1")
     shocks = _written_shocks(cp2a, skip_gaps=True)
     if isinstance(table, str) or isinstance(shocks, str):
@@ -2879,6 +2885,8 @@ def _designated_downside(cp2a: str) -> tuple[str, str] | None:
     if len(rows) != len(shocks) or flagged.count(True) != 1:
         return None
     row = shocks[flagged.index(True)]
+    if not _stressed(row):
+        return None
     if _share(row["ebitda_decline"]) != row["ebitda_decline"] or (
         _share(row["interest_increase"]) != row["interest_increase"]
     ):

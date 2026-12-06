@@ -137,6 +137,18 @@ def test_an_unreadable_downside_row_keeps_the_older_verdicts(
         assert _issues(_inputs("0.30", "0.10"), cp2a) == ()
 
 
+@pytest.mark.parametrize(("rate", "decline"), [("0.05", "0.20"), ("0", "0")])
+def test_a_downside_row_that_is_not_stressed_is_not_copied(rate: str, decline: str) -> None:
+    cp2a = (
+        "## Findings\n\n<!-- table-id: T2DS.1 -->\n"
+        "| Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k |\n"
+        "|---|---|---|---|---|\n"
+        "| s00 | Control | Control | 0 | 0 |\n"
+        "| s02 | Severe | Downside | 0 | 0 |\n"
+    )
+    assert _issues(_inputs(rate, decline), cp2a) == ()
+
+
 def test_retained_real_block_keeps_its_verdict_without_a_designation() -> None:
     """Retained real output, TransDigm as of 2024-09-30, outdated alternative-issuer evidence;
     block-scope only. The module sent 0.2 / 0.0184, which is no row of its CP-2A table (0 / 0,

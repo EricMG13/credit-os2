@@ -156,6 +156,43 @@ def test_a_control_row_with_a_written_zero_passes(prepared: Prepared, zero: str)
     assert _issues(prepared, _table(*rows)) == ()
 
 
+_ZEROS = ["0%", "—", "n/a", "None", "0.00000"]
+
+
+@pytest.mark.parametrize("zero", _ZEROS)
+def test_a_lone_control_row_with_a_written_zero_is_no_stressed_row(
+    prepared: Prepared, zero: str
+) -> None:
+    assert _issues(prepared, _table(f"s00 | Control | Control | {zero} | {zero} | a")) == ()
+
+
+@pytest.mark.parametrize("zero", _ZEROS)
+def test_a_lone_control_row_with_one_zero_and_one_written_zero_is_silent(
+    prepared: Prepared, zero: str
+) -> None:
+    assert _issues(prepared, _table(f"s00 | Control | Control | 0 | {zero} | a")) == ()
+
+
+def test_a_lone_zero_row_without_a_designation_column_is_silent(prepared: Prepared) -> None:
+    header = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor"
+    assert _issues(prepared, _table("s00 | Control | 0% | 0% | a", header=header)) == ()
+
+
+def test_shocks_the_parser_cannot_read_are_no_proof_of_stress(prepared: Prepared) -> None:
+    rows = (
+        "s00 | C | Control | 0% | 0% | a",
+        "s01 | M | Sensitivity | 20% | 5% | a",
+        "s02 | S | Sensitivity | 40% | 5% | a",
+    )
+    assert _issues(prepared, _table(*rows)) == ()
+
+
+def test_a_lone_control_row_with_a_shock_is_one_issue(prepared: Prepared) -> None:
+    issues = _issues(prepared, _table("s00 | Control | Control | 0.1 | 0 | a"))
+    assert len(issues) == 1
+    assert "`Control` is on a row with a shock" in issues[0]
+
+
 def test_a_control_row_with_a_readable_shock_still_fails(prepared: Prepared) -> None:
     rows = ("s00 | Control | Control | 0.1 | 0 | a", ROWS[1], ROWS[2])
     issues = _issues(prepared, _table(*rows))
