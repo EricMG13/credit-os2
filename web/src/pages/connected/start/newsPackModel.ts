@@ -99,6 +99,7 @@ export function useNewsPackController({
   const pending = useRef<{ key: string; result: Promise<NewsPackState | undefined> } | undefined>(
     undefined,
   );
+  const unconfirmedWrite = useRef<{ generation: number; id: string } | null>(null);
   const prior = priorAsOf && validDate(priorAsOf) && priorAsOf < asOf ? priorAsOf : null;
   const picked = choice?.generation === generation ? choice.value : "1Y";
   const lookback = picked === "since_prior_run" && !prior ? "1Y" : picked;
@@ -119,8 +120,8 @@ export function useNewsPackController({
 
   function query(window: NewsPackLookback, issuerId = issuer): NewsPackPreviewRequest {
     const slug = issuerId.trim();
-    const defaultName = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(slug)
-      ? slug.replace(/[-_]/g, " ")
+    const defaultName = /^[a-z0-9]+(?:[-_]+[a-z0-9]+)+$/.test(slug)
+      ? slug.replace(/[-_]+/g, " ")
       : slug;
     const name = issuerName.trim();
     return {
@@ -192,16 +193,26 @@ export function useNewsPackController({
       setPreview({ generation, key: previewKey(id, window), state: next });
   }
 
+  async function writePack(id: string, request: () => Promise<NewsPackState>) {
+    const attempt = { generation, id };
+    unconfirmedWrite.current = attempt;
+    const next = await request();
+    if (unconfirmedWrite.current === attempt) unconfirmedWrite.current = null;
+    return next;
+  }
+
   async function saveSelection(
     id: string,
     window: NewsPackLookback,
     deselected: string[],
     issuerId = issuer,
   ) {
-    const next = await updateNewsPackSelection(id, {
-      ...query(window, issuerId),
-      deselected_item_ids: deselected,
-    });
+    const next = await writePack(id, () =>
+      updateNewsPackSelection(id, {
+        ...query(window, issuerId),
+        deselected_item_ids: deselected,
+      }),
+    );
     recordSaved(id, next, issuerId);
   }
 
@@ -244,7 +255,7 @@ export function useNewsPackController({
           onChanged();
         }
         for (const file of valid) {
-          recordSaved(id, await uploadNewsPackRunLocal(id, file));
+          recordSaved(id, await writePack(id, () => uploadNewsPackRunLocal(id, file)));
           onChanged();
         }
       }
@@ -254,7 +265,7 @@ export function useNewsPackController({
   async function remove(itemId: string) {
     if (!sid) return;
     await change(async () => {
-      const next = await deleteNewsPackRunLocal(sid, itemId);
+      const next = await writePack(sid, () => deleteNewsPackRunLocal(sid, itemId));
       if (savedPack && !savedForPreview(sid)) {
         // DELETE preserves the stored selection, which can predate this preview.
         setSaved({ ...savedPack, state: next });
@@ -269,12 +280,17 @@ export function useNewsPackController({
   async function settle(id: string, issuerId: string) {
     if (!enabled || !contextReady) return;
     const sameSelection = savedPack?.key === selectionKey(id, lookback, issuerId);
-    if (sameSelection && savedPack.reload === reload) return;
+    const write = unconfirmedWrite.current;
+    const unconfirmed = write?.generation === generation && write.id === id;
+    if (sameSelection && savedPack.reload === reload && !unconfirmed) return;
 
     const request = pending.current;
     const ready =
       state ??
       (request && request.key === previewKey(id, lookback) ? await request.result : undefined);
+    if (!ready && (unconfirmed || sameSelection)) {
+      throw new Error(current?.error ?? "Refresh the news pack before reviewing the run.");
+    }
     // A failed preview can leave document intake usable only if no stale pack would be reviewed.
     if (ready || (savedPack && !sameSelection))
       await saveSelection(

@@ -275,15 +275,36 @@ describe("NewsPackPanel", () => {
     });
   });
 
-  it.each(["date", "issuer", "refresh", "refresh and attach", "refresh and remove"])(
-    "settles saved selections after changing %s",
+  const selectionChanges = [
+    "date",
+    "issuer",
+    "lost October selection response",
+    "refresh",
+    "refresh twice",
+    "refresh and attach",
+    "refresh and remove",
+  ];
+  it.each(selectionChanges)(
+    "settles the current news pack selection when preparing Review after %s",
     async (change) => {
       const added = makeItem({ item_id: "np-2", title: "Newly available story" });
       let refresh = false;
+      let failRefresh = false;
       let sealedNewStory = false;
+      let storedDate: unknown;
       const fetchMock = vi.fn((path: string, init?: RequestInit) => {
         if (/\/news-pack\/(preview|selection)$/.test(path)) {
           const body = parseJsonBody(init?.body);
+          if (change === "lost October selection response") {
+            if (path.endsWith("/selection")) {
+              storedDate = body.as_of;
+              return Promise.reject(new Error("Response lost"));
+            }
+            if (body.as_of === "2026-11-30")
+              return Promise.reject(new Error("November preview unavailable"));
+          }
+          if (failRefresh && path.endsWith("/preview"))
+            return Promise.reject(new Error("Second refresh unavailable"));
           if (body.as_of === "2026-11-30" || JSON.stringify(body.issuer).includes("other-issuer")) {
             return Promise.resolve(
               Response.json({ error: "Archive unavailable" }, { status: 503 }),
@@ -321,6 +342,20 @@ describe("NewsPackPanel", () => {
       await waitFor(() => {
         expect(result.current.state?.items).toHaveLength(1);
       });
+      if (change === "lost October selection response") {
+        await expect(result.current.settle("sub-1", initialProps.issuer)).rejects.toThrow(
+          "Response lost",
+        );
+        expect(storedDate).toBe("2026-10-31");
+        rerender({ ...initialProps, asOf: "2026-11-30" });
+        await waitFor(() => {
+          expect(result.current.error).toMatch(/November preview unavailable/);
+        });
+        await expect(result.current.settle("sub-1", initialProps.issuer)).rejects.toThrow(
+          "November preview unavailable",
+        );
+        return;
+      }
       await act(() => result.current.settle("sub-1", initialProps.issuer));
       if (change.startsWith("refresh")) {
         refresh = true;
@@ -328,6 +363,19 @@ describe("NewsPackPanel", () => {
         await waitFor(() => {
           expect(result.current.state?.items[1]).toEqual(added);
         });
+        if (change === "refresh twice") {
+          expect(result.current.state?.items[1]?.selected).toBe(true);
+          failRefresh = true;
+          await act(() => result.current.startPreview());
+          await waitFor(() => {
+            expect(result.current.error).toMatch(/Second refresh unavailable/);
+          });
+          await expect(result.current.settle("sub-1", initialProps.issuer)).rejects.toThrow(
+            "Second refresh unavailable",
+          );
+          failRefresh = false;
+          await act(() => result.current.startPreview());
+        }
         if (change === "refresh and attach") {
           await act(() =>
             result.current.attach([new File(["Subject: Desk note\n\nUpdate"], "note.eml")]),
@@ -352,9 +400,14 @@ describe("NewsPackPanel", () => {
     },
   );
 
-  it.each(["northbridge-holdings", "t-mobile"])(
+  const blankNameIssuerCases = [
+    ["northbridge-holdings", "northbridge holdings"],
+    ["t-mobile", "t mobile"],
+    ["northbridge--holdings", "northbridge holdings"],
+  ];
+  it.each(blankNameIssuerCases)(
     "queries both spellings of %s with a blank name",
-    async (issuer) => {
+    async (issuer, canonicalName) => {
       const fetchMock = vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(() =>
         Promise.resolve(Response.json(makeState())),
       );
@@ -366,7 +419,7 @@ describe("NewsPackPanel", () => {
       expect(parseJsonBody(fetchMock.mock.calls[0]?.[1]?.body)).toMatchObject({
         issuer: {
           issuer_id: issuer,
-          canonical_name: issuer.replaceAll("-", " "),
+          canonical_name: canonicalName,
           aliases: [issuer],
         },
       });
