@@ -33,3 +33,45 @@ it("starts off, saves retention, and purges only after confirmation", async () =
     { method: "POST", body: { action: "purge_history" } },
   ]);
 });
+
+it("shows the compaction note after a purge whose compaction is pending", async () => {
+  const held = {
+    retain: true,
+    revision: 0,
+    snapshot_count: 2,
+    earliest_date: "2026-12-04",
+    latest_date: "2026-12-05",
+  };
+  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
+  const note = "RV history was purged, but the store file could not be compacted yet.";
+  const replies = [
+    status({ rv_history: held }),
+    status({ rv_history: empty, compactionPending: true, compactionNote: note }),
+  ];
+  stubFetch((_, i) => ({ body: replies[i] }));
+  render(<MarketFileSettings />);
+  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
+  const dialog = await screen.findByRole("alertdialog");
+  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
+  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
+  expect(screen.getByText(note)).toBeInTheDocument();
+});
+
+it("shows no compaction note when the purge compacted", async () => {
+  const held = {
+    retain: true,
+    revision: 0,
+    snapshot_count: 2,
+    earliest_date: "2026-12-04",
+    latest_date: "2026-12-05",
+  };
+  const empty = { ...held, earliest_date: null, latest_date: null, snapshot_count: 0 };
+  const replies = [status({ rv_history: held }), status({ rv_history: empty })];
+  stubFetch((_, i) => ({ body: replies[i] }));
+  render(<MarketFileSettings />);
+  press(await screen.findByRole("button", { name: "Purge stored RV history" }));
+  const dialog = await screen.findByRole("alertdialog");
+  press(within(dialog).getByRole("button", { name: "Confirm purge" }));
+  expect(await screen.findByText("RV history purged.")).toBeInTheDocument();
+  expect(screen.queryByText(/could not be compacted/)).not.toBeInTheDocument();
+});
