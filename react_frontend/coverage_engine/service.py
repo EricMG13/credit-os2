@@ -170,6 +170,7 @@ class CoverageService:
         data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
         data.update(project.metadata(payload, principal, self.authorizer))
+        data["unavailableFields"] = project.unavailable_fields()
         store, account = self.watchlist_store, principal.account
         data["watchlists"] = (
             store.list_for(account) if store and account and principal.mode != "preview" else []
@@ -180,6 +181,9 @@ class CoverageService:
         context = self._authorize(principal, payload)
         scope, ref = context
         normalized = qe.validate_query_spec(payload)
+        project.require_supplied(qe.spec_fields(normalized))
+        if metric := normalized.get("cohortMetric"):
+            project.require_supplied([metric])
         instruments = project.instrument_mode(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         owner = entry.payload["_coveragePrincipal"]
@@ -196,6 +200,8 @@ class CoverageService:
         stats.pop("operands", None)
         data = {"rows": result.rows, "totalCount": result.total_count, "cohortStats": stats or None}
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
+        # Issuer rows read the representative tranche (coverage_market._senior); say so.
+        data["instrumentBasis"] = None if instruments else "representative_tranche"
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded
         self.ring.put_response(entry.revision, owner, "query", key, data)
@@ -251,16 +257,25 @@ class CoverageService:
         )
         if len(entities) > 20 or len(metrics) > 6:
             raise ValueError("series: at most 20 entities and 6 metrics")
+        for metric in metrics:
+            project.require_supplied([project.metric_spec(metric).id])
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
         points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
+        carried = {period for line in points.values() for period in line}
         if "periods" not in payload:
             observed = dict.fromkeys(period for line in points.values() for period in line)
             known = [period for period in entry.payload.get("periods", ()) if period in observed]
             periods = project.default_periods([*known, *observed])
+        else:
+            periods = [project.series_period(p, carried) for p in periods]
         if len(periods) > 40:
             raise ValueError("series: at most 40 periods")
+        if (anchor := payload.get("anchorPeriod")) is not None:
+            if not isinstance(anchor, str):
+                raise qe.QueryError("unknown_period", detail=str(anchor))
+            payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
         data = project.transform(points, periods, payload, partial(self._register, entry, context))
         return self._envelope(entry, data)
 
@@ -273,6 +288,7 @@ class CoverageService:
         period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
             raise ValueError("invalid benchmarkId or periodKey")
+        period = qe._check_period(period)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         projected = list(
             project.project_rows(self._rows(principal, entry, scope), ref, instruments)
@@ -292,11 +308,28 @@ class CoverageService:
         data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
         return self._envelope(entry, data)
 
+    @staticmethod
+    def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
+        """The requested columns the export may carry, as requested.
+
+        A malformed id is dropped, as before. A well-formed id the vocabulary does not hold, or
+        one live rows do not carry, is refused by name. A registered id that is not exportable, or
+        not offered in the request's mode, is dropped."""
+        columns = []
+        for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
+            if not qe._allowed(name):
+                continue
+            if (spec := qe._registered(name)) is None:
+                raise qe.QueryError("unknown_field", detail=name)
+            project.require_supplied([spec.id])
+            if spec.export and (instruments or "issuers" in spec.modes):
+                columns.append(name)
+        return columns
+
     def export_csv(self, principal: Principal, payload: Row) -> tuple[bytes, str]:
         scope, ref = self._authorize(principal, payload)
         instruments = project.instrument_mode(payload)
-        fields = project.strings(payload.get("columns", ("issuer.name",)), "columns")
-        columns = [f for f in fields if qe._allowed(f) and (instruments or project.issuer_field(f))]
+        columns = self._export_columns(payload, instruments=instruments)
         if not columns:
             raise ValueError("export: at least one permitted column is required")
         spec = qe.validate_query_spec(dict(payload, page={}))

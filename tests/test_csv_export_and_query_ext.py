@@ -2,8 +2,10 @@
 
 import csv
 import io
+import uuid
 from collections.abc import Iterator
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -75,13 +77,13 @@ def test_period_filter_uses_only_ratios_for_the_requested_period() -> None:
     ratio = {"net_leverage": {"value": "4.5", "unit": "x"}}
     rows = [
         {"key": "undated", "cp1": {"ratio": ratio}},
-        {"key": "other", "cp1": {"ratio": ratio}, "ratios": {"FY2024": ratio}},
-        {"key": "dated", "ratios": {"FY2025": ratio}, "cp1": {"ratios": "unavailable"}},
-        {"key": "nested", "cp1": {"ratios": {"FY2025": ratio}}},
+        {"key": "other", "cp1": {"ratio": ratio}, "ratios": {"FY:2024-Q4": ratio}},
+        {"key": "dated", "ratios": {"FY:2025-Q4": ratio}, "cp1": {"ratios": "unavailable"}},
+        {"key": "nested", "cp1": {"ratios": {"FY:2025-Q4": ratio}}},
         {"key": "flat", "cp1.ratio.net_lev": "4.5"},
     ]
     node = {"field": "cp1.ratio.net_lev", "op": "eq", "value": "4.5"}
-    dated = qe.evaluate_query(rows, {"filter": node, "periodKey": "FY2025"})
+    dated = qe.evaluate_query(rows, {"filter": node, "periodKey": "FY:2025-Q4"})
     assert [row["key"] for row in dated.rows] == ["dated", "nested"]
     for period in (None, ""):
         result = qe.evaluate_query(rows, {"filter": node, "periodKey": period})
@@ -146,3 +148,97 @@ def test_extended_query_fields_and_metadata() -> None:
             "deskGroup": ["TMT"],
         },
     }
+
+
+# --- T2: export honours `export` and `modes` ---------------------------------------------
+
+
+def _csv_header(columns: list[str], mode: str, tmp_path: object) -> list[str]:
+    from test_coverage_service_answer_key import _make_service
+
+    root = Path(str(tmp_path)) / uuid.uuid4().hex
+    root.mkdir()
+    svc, _store, _hist, ctx = _make_service(root)
+    data, _name = svc.export_csv(ctx["p_a"], {"mode": mode, "columns": columns})
+    return next(csv.reader(io.StringIO(data.decode())))
+
+
+@pytest.mark.parametrize("mode", ["issuers", "instruments"])
+def test_export_drops_the_identity_columns_marked_not_exportable(
+    mode: str, tmp_path: object
+) -> None:
+    assert _csv_header(["issuer.key", "tranche.key", "issuer.name"], mode, tmp_path) == [
+        "issuer.name"
+    ]
+
+
+def test_export_drops_instruments_only_columns_in_issuers_mode(tmp_path: object) -> None:
+    header = _csv_header(["issuer.name", "rv.Bloomberg", "rv.figi"], "issuers", tmp_path)
+    assert header == ["issuer.name"]
+    both = _csv_header(["issuer.name", "rv.Bloomberg", "rv.figi"], "instruments", tmp_path)
+    assert both == ["issuer.name", "rv.Bloomberg", "rv.figi"]
+
+
+def test_export_left_with_no_column_is_the_existing_error(tmp_path: object) -> None:
+    with pytest.raises(ValueError, match="at least one permitted column"):
+        _csv_header(["issuer.key"], "issuers", tmp_path)
+
+
+def test_export_refuses_an_unknown_or_unavailable_column_by_name(tmp_path: object) -> None:
+    for column, code in (("cp1.ratio.nope", "unknown_field"), ("rec.final", "field_not_available")):
+        with pytest.raises(qe.QueryError) as error:
+            _csv_header(["issuer.name", column], "issuers", tmp_path)
+        assert (error.value.code, error.value.status, error.value.detail.split(":")[0]) == (
+            code,
+            400,
+            column,
+        )
+
+
+def test_service_refuses_a_period_in_neither_grammar_on_query_compare_and_export(
+    tmp_path: object,
+) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    prin = ctx["p_a"]
+    bad = {"periodKey": "FY2025"}
+    calls = (
+        lambda: svc.query(prin, {"page": {"offset": 0, "limit": 5}} | bad),
+        lambda: svc.compare(prin, {"ids": ["iss-00"]} | bad),
+        lambda: svc.export_csv(prin, {"columns": ["issuer.name"]} | bad),
+    )
+    for call in calls:
+        with pytest.raises(qe.QueryError) as error:
+            call()
+        assert (error.value.code, error.value.detail) == ("unknown_period", "FY2025")
+
+
+def test_service_series_converts_either_period_grammar_and_checks_the_anchor(
+    tmp_path: object,
+) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    base = {"entities": ["iss-01"], "metrics": ["net_leverage"]}
+    data = svc.series(ctx["p_a"], base | {"periods": ["Q/2024-Q3", "FY23"]})["data"]
+    assert data["periods"] == ["FQ:2024-Q3", "FY23"]
+    assert data["series"][0]["metric"] == "net_leverage"  # echoed as requested
+    for key, value in (("anchorPeriod", "FY2025"), ("periods", ["FQ/2024-Q3"])):
+        with pytest.raises(qe.QueryError) as error:
+            svc.series(ctx["p_a"], base | {key: value})
+        assert error.value.code == "unknown_period"
+    with pytest.raises(qe.QueryError) as error:
+        svc.series(ctx["p_a"], base | {"metrics": ["revenue"]})
+    assert (error.value.code, error.value.detail) == ("unknown_field", "revenue")
+
+
+def test_service_query_basis_is_stated_for_issuer_rows_only(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    svc, _store, _hist, ctx = _make_service(tmp_path)  # type: ignore[arg-type]
+    page = {"page": {"offset": 0, "limit": 5}}
+    issuers = svc.query(ctx["p_a"], page)["data"]
+    instruments = svc.query(ctx["p_a"], page | {"mode": "instruments"})["data"]
+    assert issuers["instrumentBasis"] == "representative_tranche"
+    assert instruments["instrumentBasis"] is None

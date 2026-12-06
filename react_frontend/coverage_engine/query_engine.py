@@ -8,6 +8,7 @@ from hashlib import sha256
 from operator import ge, gt, le, lt
 from typing import Any, TypeGuard
 
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.prose_checks import ISO_4217
 from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
@@ -24,28 +25,6 @@ MAX_PAGE_LIMIT = 200
 DEFAULT_PAGE_LIMIT = 50
 MAX_TRACE_LIMIT = 50
 
-_FIELDS = {
-    "issuer.key": "key",
-    "issuer.name": "name",
-    "run.state": "runState",
-    "run.sector": "runSector",
-    "run.pathway": "pathway",
-    "rating.rank": "ratingRank",
-    "rating.bucket": "ratingBucket",
-    "rating.moodys": "ratingMoodys",
-    "rating.sp": "ratingSp",
-    "rating.fitch": "ratingFitch",
-    "trend.direction": "trendDirection",
-    "currency": "currency",
-    "asset_class": "assetClass",
-    "qualitative.text": "qualitativeText",
-    "rec.final": "finalRecommendation",
-    "rec.credit_score": "creditScore",
-    "rec.valuation_score": "valuationScore",
-    "clearance.status": "clearanceStatus",
-    "posture.status": "postureStatus",
-    "maturity": "maturity",
-}
 _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
 _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
 _RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
@@ -62,29 +41,19 @@ _RV_NUMERIC = (
     "ΔYTD",
 )
 _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
-_NUMERIC = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
-    f"rv.{name}" for name in _RV_NUMERIC
-}
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
 _MISSING = (None, "", "Unclassified", "NR", "–")
-_ALIASES = {
-    "deskGroup": "desk_group",
-    "subGroup": "sub_group",
-    "quote_date": "quoteDate",
-    "zSpread": "z_spread",
-    "net_lev": "net_leverage",
-    "bloomberg": "Bloomberg",
-    "figi": "FIGI",
-}
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 
 
 class QueryError(ValueError):
-    def __init__(self, code: str, status: int = 400) -> None:
+    """A refused request: `code` is the whole message; `detail` names the value that caused it."""
+
+    def __init__(self, code: str, status: int = 400, detail: str = "") -> None:
         super().__init__(code)
-        self.code, self.status = code, status
+        self.code, self.status, self.detail = code, status, detail
 
 
 def _page(offset: int, limit: int, maximum: int) -> None:
@@ -99,17 +68,54 @@ def _prefix(field: str) -> str:
 
 
 def _allowed(field: object) -> TypeGuard[str]:
+    """Whether `field` is well formed: a registered id, `legacy:<text>` or a known group's id.
+
+    Well formed is not registered: `cp1.ratio.nope` passes here and is refused as `unknown_field`.
+    """
     if not isinstance(field, str) or not field or field != field.strip():
         return False
+    if field.startswith(vocab.LEGACY):
+        rest = field.removeprefix(vocab.LEGACY)
+        return bool(rest) and rest == rest.strip()
+    if prefix := _prefix(field):
+        suffix = field[len(prefix) :]
+        return bool(suffix) and suffix == suffix.strip() and "." not in suffix
+    return _registered(field) is not None
+
+
+def _registered(field: str) -> vocab.FieldSpec | None:
+    try:
+        return vocab.resolve(field)
+    except vocab.UnknownField:
+        return None
+
+
+def _adhoc(field: str) -> vocab.FieldSpec | None:
+    """A row's own enumerated key under a registered group, for `service_projections.delta`.
+
+    Delta compares the keys two rows carry, including ratios the vocabulary does not list. Such a
+    spec is never produced for a request: `validate_query_spec` refuses an unregistered id first.
+    """
     prefix = _prefix(field)
-    suffix = field[len(prefix) :]
-    return field in _FIELDS or bool(
-        prefix and suffix and suffix == suffix.strip() and "." not in suffix
+    if prefix not in ("cp1.ratio.", "cp2.factor.", "rv.") or not _allowed(field):
+        return None
+    key = field[len(prefix) :]
+    group = {"cp1.ratio.": "cp1.ratio", "cp2.factor.": "factors", "rv.": "rv"}[prefix]
+    kind = vocab.STRING if prefix == "rv." else vocab.NUMBER
+    return vocab.FieldSpec(
+        field, kind, row_path=group, row_keys=(key,), periodic=group == "cp1.ratio"
     )
 
 
+def _spec_of(field: object) -> vocab.FieldSpec | None:
+    if not _allowed(field):
+        return None
+    return _registered(field) or _adhoc(field)
+
+
 def _is_numeric_field(field: str) -> bool:
-    return field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES)
+    spec = _spec_of(field)
+    return spec is not None and spec.kind in (vocab.NUMBER, vocab.INTEGER)
 
 
 def _number(value: object) -> Decimal | None:
@@ -122,20 +128,39 @@ def _number(value: object) -> Decimal | None:
     return number if an.finite(number) else None
 
 
-def _check_leaf(node: Mapping[str, Any], op: str) -> None:
-    field = node.get("field")
+@dataclass
+class _Scope:
+    """What validation needs to know about the request, and what it learned from its leaves."""
+
+    instruments: bool
+    tranche_bound: bool = False  # a filter leaf names a field read from one tranche
+
+
+def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
+    """The registered spec for a well-formed id usable in the request's mode, else a 400."""
     if not _allowed(field):
-        raise QueryError("invalid_field")
+        raise QueryError(malformed)
+    if (spec := _registered(field)) is None:
+        raise QueryError("unknown_field", detail=field)
+    if not scope.instruments and "issuers" not in spec.modes:
+        raise QueryError("field_requires_instruments_mode", detail=field)
+    return spec
+
+
+def _check_leaf(node: Mapping[str, Any], op: str, scope: _Scope) -> dict[str, Any]:
+    spec = _resolved(node.get("field"), scope, "invalid_field")
+    scope.tranche_bound = scope.tranche_bound or spec.tranche_bound
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator")
     if op == "between" and "unit" in node and not isinstance(node["unit"], str):
         raise QueryError("invalid_predicate")
     equality = op in _EQUALITY_OPS
-    flags = equality and field.startswith("completeness.")
-    numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
+    flags = equality and spec.id.startswith("completeness.")
+    numeric = (equality or op in _NUMERIC_OPS) and spec.kind in (vocab.NUMBER, vocab.INTEGER)
     for arg in _predicate_args(node, op):
         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
             _check_bound(arg, flags=flags, numeric=numeric)
+    return {**node, "field": spec.id}
 
 
 def _predicate_args(node: Row, op: str) -> Sequence[object]:
@@ -170,7 +195,10 @@ def _check_bound(arg: object, *, flags: bool, numeric: bool) -> None:
         raise QueryError("invalid_predicate")
 
 
-def _check_filter(node: object, depth: int, remaining: int) -> int:
+def _check_filter(
+    node: object, depth: int, remaining: int, scope: _Scope
+) -> tuple[dict[str, Any], int]:
+    """The validated node with canonical field ids, and how many predicates are still allowed."""
     if depth > MAX_AST_DEPTH:
         raise QueryError("ast_depth_exceeded")
     if not isinstance(node, Mapping) or not isinstance(op := node.get("op"), str):
@@ -179,67 +207,115 @@ def _check_filter(node: object, depth: int, remaining: int) -> int:
         children = (node.get("child"),) if op == "not" else node.get("children")
         if not isinstance(children, (list, tuple)) or not children:
             raise QueryError("invalid_filter")
+        checked = []
         for child in children:
-            remaining = _check_filter(child, depth + 1, remaining)
-        return remaining
+            done, remaining = _check_filter(child, depth + 1, remaining, scope)
+            checked.append(done)
+        return {
+            **node,
+            **({"child": checked[0]} if op == "not" else {"children": checked}),
+        }, remaining
     if remaining == 0:
         raise QueryError("predicate_limit_exceeded")
-    _check_leaf(node, op)
-    return remaining - 1
+    return _check_leaf(node, op, scope), remaining - 1
 
 
-def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
-    if not isinstance(spec, Mapping):
-        raise QueryError("invalid_spec")
-    if not isinstance(search := spec.get("search", ""), str) or len(search) > MAX_SEARCH_LEN:
-        raise QueryError("search_too_long")
-    if (node := spec.get("filter")) is not None:
-        _check_filter(node, 1, MAX_PREDICATES)
-    sort = spec.get("sort", ())
+def _check_sort(sort: object, scope: _Scope) -> list[dict[str, Any]]:
     if not isinstance(sort, (list, tuple)) or not all(
         isinstance(s, Mapping) and _allowed(s.get("field")) and s.get("dir") in ("asc", "desc")
         for s in sort
     ):
         raise QueryError("invalid_sort")
+    return [{**s, "field": _resolved(s["field"], scope, "invalid_sort").id} for s in sort]
+
+
+def _check_period(period: object) -> str | None:
+    """An engine key for a non-empty period of either grammar; empty means latest."""
+    if not isinstance(period, (str, type(None))):
+        raise QueryError("invalid_period")
+    if not period:
+        return period
+    try:
+        return vocab.period_key(period)
+    except vocab.UnknownPeriod:
+        raise QueryError("unknown_period", detail=period) from None
+
+
+def _check_metric(metric: object) -> object:
+    """The canonical ratio id for a cohort metric in any spelling, `gross_margin` included."""
+    if not isinstance(metric, str) or not metric:
+        return metric
+    try:
+        return vocab.resolve_metric(metric).id
+    except vocab.UnknownField:
+        raise QueryError("unknown_field", detail=metric) from None
+
+
+def _check_refusals(spec: Mapping[str, Any], scope: _Scope) -> None:
+    """The two settings that are named but not yet ruled or built (spec 3.4)."""
+    if spec.get("trend") is not None:
+        raise QueryError("trend_not_supported")
+    if (match := spec.get("instrumentMatchMode")) is not None:
+        if match not in ("same_tranche", "any_tranche"):
+            raise QueryError("invalid_spec")
+        if scope.tranche_bound and not scope.instruments:
+            raise QueryError("instrument_match_mode_unruled")
+
+
+def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """The spec as a new dict with canonical field ids, engine period key and cohort metric."""
+    if not isinstance(spec, Mapping):
+        raise QueryError("invalid_spec")
+    if not isinstance(search := spec.get("search", ""), str) or len(search) > MAX_SEARCH_LEN:
+        raise QueryError("search_too_long")
+    scope = _Scope(instruments=spec.get("mode") == "instruments")
+    out = dict(spec)
+    if (node := spec.get("filter")) is not None:
+        out["filter"], _ = _check_filter(node, 1, MAX_PREDICATES, scope)
+    if "sort" in spec:
+        out["sort"] = _check_sort(spec["sort"], scope)
     if not isinstance(page := spec.get("page", {}), Mapping):
         raise QueryError("invalid_page")
     _page(page.get("offset", 0), page.get("limit", DEFAULT_PAGE_LIMIT), MAX_PAGE_LIMIT)
-    if not isinstance(spec.get("periodKey", ""), (str, type(None))):
-        raise QueryError("invalid_period")
-    return dict(spec)
+    if "periodKey" in spec:
+        out["periodKey"] = _check_period(spec["periodKey"])
+    if "cohortMetric" in spec:
+        out["cohortMetric"] = _check_metric(spec["cohortMetric"])
+    _check_refusals(spec, scope)
+    return out
 
 
-def _field_record(row: Row, field: str, period: object) -> Any:
-    if not _allowed(field):
+def spec_fields(spec: Mapping[str, Any]) -> list[str]:
+    """The field ids a validated spec names in its filter leaves and sort, in order."""
+    found: list[str] = []
+    pending = [spec.get("filter")]
+    while pending:
+        node = pending.pop(0)
+        if isinstance(node, Mapping):
+            pending.extend(node.get("children") or ([node["child"]] if "child" in node else []))
+            if "field" in node:
+                found.append(node["field"])
+    found.extend(item["field"] for item in spec.get("sort", ()))
+    return found
+
+
+def _field_record(row: Row, field: str, period: object, *, instruments: bool = False) -> Any:
+    if (spec := _spec_of(field)) is None:
         return None
-    if prefix := _prefix(field):
-        group, key = prefix[:-1], field[len(prefix) :]
-    else:
-        group, _, key = field.rpartition(".")
-    data = row.get("factors" if group == "cp2.factor" else group)
-    if group == "cp1.ratio":
-        cp1 = row.get("cp1")
-        ratios = row.get("ratios") or {}
-        if period in ratios:
-            data = ratios[period]
-        elif not isinstance(cp1, Mapping):
-            data = None
-        elif period in (None, ""):
-            data = cp1.get("ratio")
-        else:
-            periods = cp1.get("ratios")
-            data = periods.get(period) if isinstance(periods, Mapping) else None
-    alias = _ALIASES.get(key, key)
-    if field in _RV_SIZE_FIELDS:
-        key, alias = "Size", "size"
-    nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
-    if group == "cp1.ratio" and period not in (None, ""):
-        return nested
-    return row.get(_FIELDS.get(field, field), nested)
+    return vocab.row_record(row, spec, period, instruments=instruments)
+
+
+def _unit_names(field: str, spec: vocab.FieldSpec | None) -> tuple[str, ...]:
+    """The ids a row's `units` map may state a unit under: as asked, canonical, aliases, keys."""
+    if spec is None:
+        return (field,)
+    group = spec.id.rpartition(".")[0]
+    return (field, spec.id, *spec.aliases, *(f"{group}.{key}" for key in spec.row_keys))
 
 
 def _field_unit(row: Row, field: str, period: object) -> str | None:
-    if field in _RV_SIZE_FIELDS:
+    spec = _spec_of(field)
+    if spec is not None and spec.id == "rv.Size":
         rv = row.get("rv") or {}
         currency = (
             rv.get("size_currency")
@@ -249,13 +325,14 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
         )
         return currency if isinstance(currency, str) and currency else None
     record = _field_record(row, field, period)
-    if record is None and field.startswith("cp1.ratio.") and period not in (None, ""):
+    if record is None and spec is not None and spec.periodic and period not in (None, ""):
         return None
-    prefix, _, suffix = field.rpartition(".")
-    canonical = f"{prefix}.{_ALIASES.get(suffix, suffix)}" if prefix else field
     units = row.get("units") or {}
-    fallback = units.get(field, units.get(canonical, row.get(f"{field}.unit", row.get("unit"))))
+    stated = next((units[name] for name in _unit_names(field, spec) if name in units), None)
+    fallback = stated if stated is not None else row.get(f"{field}.unit", row.get("unit"))
     unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
+    if not (isinstance(unit, str) and unit) and spec is not None and spec.row_path == "rv":
+        unit = spec.unit  # the registry's unit stands in for a market figure that states none
     return unit if isinstance(unit, str) and unit else None
 
 
@@ -264,8 +341,8 @@ def field_unit(row: Row, field: str, period: object = None) -> str | None:
     return _field_unit(row, field, period)
 
 
-def _field(row: Row, field: str, period: object) -> Any:
-    value = _field_record(row, field, period)
+def _field(row: Row, field: str, period: object, instruments: bool = False) -> Any:
+    value = _field_record(row, field, period, instruments=instruments)
     value = value.get("value") if isinstance(value, Mapping) else value
     return value.isoformat() if isinstance(value, date) else value
 
@@ -280,16 +357,16 @@ def _compare(op: str, value: Any, bound: Any) -> bool:
     return bool(value == bound) if op == "eq" else bool(_ORDERED[op](value, bound))
 
 
-def _matches(row: Row, node: Mapping[str, Any], period: object) -> bool:
+def _matches(row: Row, node: Mapping[str, Any], period: object, instruments: bool) -> bool:
     op = node["op"]
     if op in ("and", "or"):
-        matches = (_matches(row, child, period) for child in node["children"])
+        matches = (_matches(row, child, period, instruments) for child in node["children"])
         return all(matches) if op == "and" else any(matches)
     if op == "not":
-        return not _matches(row, node["child"], period)
+        return not _matches(row, node["child"], period, instruments)
     field = node["field"]
     numeric = _is_numeric_field(field) and op != "contains_literal"
-    value = _field(row, field, period)
+    value = _field(row, field, period, instruments)
     if numeric:
         value = _number(value)
     if (
@@ -378,14 +455,17 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
     if not isinstance(period, str) or not isinstance(metric, str):
         return None, 0, ()
     parts = tuple(period.split(":"))
+    metric_keys = vocab.resolve_metric(metric).row_keys  # the stated key first
     observations = []
     for row in rows:
         state = {"Unverified": "unverified", "Test preview": "preview"}.get(row.get("runState", ""))
         if state and spec.get("includeUnverified") is not True:
             counts[state] += 1
             continue
-        values = (row.get("ratios") or {}).get(period) or {}
-        value, grain = values.get(metric), values.get("cohort_key")
+        ratios = row.get("ratios")
+        values = (ratios.get(period) if isinstance(ratios, Mapping) else None) or {}
+        value = next((values[key] for key in metric_keys if key in values), None)
+        grain = values.get("cohort_key")
         if isinstance(value, Mapping):
             grain, value = value.get("cohort_key", grain), value.get("value")
         # One observation per issuer: an instrument row carries its issuer's key as `issuerKey`.
@@ -402,12 +482,15 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
 def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False) -> QueryResult:
     spec = validate_query_spec(spec)
     node, period = spec.get("filter"), spec.get("periodKey")
+    instruments = spec.get("mode") == "instruments"
     terms = spec.get("search", "").casefold().split()
     rows = []
     for row in universe:
         fields = (row.get(k) or "" for k in ("qualitativeText", "name"))
         text = "\n".join(fields).casefold() if terms else ""
-        if (node is None or _matches(row, node, period)) and all(t in text for t in terms):
+        if (node is None or _matches(row, node, period, instruments)) and all(
+            t in text for t in terms
+        ):
             rows.append(row)
     counts = {"unverified": 0, "preview": 0, "missing": 0}
     stats, n, excluded = _cohort(rows, spec, counts)
@@ -420,7 +503,9 @@ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False)
         desc, field = item.get("dir") == "desc", item["field"]
         numeric = _is_numeric_field(field)
         rows.sort(
-            key=lambda row: _sort_key(_field(row, field, period), desc, numeric=numeric),
+            key=lambda row: _sort_key(
+                _field(row, field, period, instruments), desc, numeric=numeric
+            ),
             reverse=desc,
         )
     page = spec.get("page", {})

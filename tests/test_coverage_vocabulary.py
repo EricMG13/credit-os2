@@ -130,26 +130,64 @@ def test_codec_round_trip_from_v1(v1: str, column: bool) -> None:
     assert to_v1(from_v1(v1, column=column), column=column) == v1
 
 
+# The five ids of the screen store, as the store wrote them before the vocabulary existed.
+STORED_FIELDS = {
+    "cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
+    "cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
+    "cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
+    "dm": "rv.mid_3y_dm",
+    "yield": "rv.mid_ytm",
+}
+STORED_COLUMNS = {
+    "fact:cp-1/coverage-data/net-leverage": "cp1.ratio.net_lev",
+    "fact:cp-1/coverage-data/gross-leverage": "cp1.ratio.gross_lev",
+    "fact:cp-1/coverage-data/interest-cover": "cp1.ratio.int_cov",
+    "mkt:dm": "rv.mid_3y_dm",
+    "mkt:yield": "rv.mid_ytm",
+}
+
+
 @pytest.mark.parametrize("column", [False, True])
 def test_codec_round_trip_to_v1(column: bool) -> None:
-    table = screens_v2._COLUMNS if column else screens_v2._FIELDS
+    table = STORED_COLUMNS if column else STORED_FIELDS
     for v2 in (*table.values(), "legacy:spread"):
         assert from_v1(to_v1(v2, column=column), column=column) == v2
 
 
-def test_codec_equals_screens_v2_tables() -> None:
-    for v1, v2 in screens_v2._FIELDS.items():
+def test_codec_equals_the_stored_tables() -> None:
+    for v1, v2 in STORED_FIELDS.items():
         assert from_v1(v1) == v2
-    for v1, v2 in screens_v2._COLUMNS.items():
+    for v1, v2 in STORED_COLUMNS.items():
         assert from_v1(v1, column=True) == v2
     for v1 in (*UNKNOWN, "dm:x", "mkt:spread", "fact:dm"):
-        assert from_v1(v1) == screens_v2._field(v1)
-        assert from_v1(v1, column=True) == screens_v2._field(v1, column=True)
+        assert from_v1(v1) == f"legacy:{v1}"
+        assert from_v1(v1, column=True) == f"legacy:{v1}"
+
+
+def test_screens_v2_codec_is_the_vocabulary_codec() -> None:
+    for v1, v2 in STORED_FIELDS.items():
+        assert screens_v2._field(v1) == v2
+        assert screens_v2._legacy_field(v2) == v1
+    for v1, v2 in STORED_COLUMNS.items():
+        assert screens_v2._field(v1, column=True) == v2
+        assert screens_v2._legacy_field(v2, column=True) == v1
+    assert screens_v2._field("spread") == "legacy:spread"
+    assert screens_v2._legacy_field("legacy:spread") == "spread"
 
 
 def test_codec_is_exactly_the_five_ids() -> None:
     mapped = {s.id for s in fields() if s.v1_column}
-    assert mapped == set(screens_v2._FIELDS.values())
+    assert mapped == set(STORED_FIELDS.values())
+
+
+def test_to_v1_refuses_a_non_legacy_id_outside_the_five() -> None:
+    for text in ("run.state", "rv.oas", "dm", "cp1.ratio.gross_margin", ""):
+        with pytest.raises(UnknownField) as caught:
+            to_v1(text)
+        assert str(caught.value) == text
+        with pytest.raises(UnknownField):
+            to_v1(text, column=True)
+    assert to_v1("legacy:x") == "x"
 
 
 def test_codec_never_raises() -> None:
@@ -205,8 +243,20 @@ def test_rv_covers_row_columns_with_numbers_equal_to_numeric() -> None:
     assert {key for key, s in rv.items() if s.kind == "number"} == numeric
 
 
-def test_query_engine_aliases_are_row_keys_of_one_spec() -> None:
-    for key, alias in query_engine._ALIASES.items():
+# The aliases the query engine read rows by before the vocabulary replaced its table.
+ENGINE_ALIASES = {
+    "deskGroup": "desk_group",
+    "subGroup": "sub_group",
+    "quote_date": "quoteDate",
+    "zSpread": "z_spread",
+    "net_lev": "net_leverage",
+    "bloomberg": "Bloomberg",
+    "figi": "FIGI",
+}
+
+
+def test_former_engine_aliases_are_row_keys_of_one_spec() -> None:
+    for key, alias in ENGINE_ALIASES.items():
         assert any(key in s.row_keys and alias in s.row_keys for s in fields()), (key, alias)
 
 
@@ -218,10 +268,25 @@ def test_query_engine_rv_pricing_keys_match() -> None:
 def test_screens_v2_lists_equal_v1_filters() -> None:
     expected = {**screens_v2._LISTS, "completeness.signal_7d": "news7d"}
     assert {s.id: s.v1_filter for s in fields() if s.v1_filter} == expected
+    assert screens_v2._LISTS == {
+        "run.state": "state",
+        "run.sector": "sector",
+        "taxonomy.l1": "sectorL1",
+        "taxonomy.l2": "sectorL2",
+        "rating.bucket": "rating",
+        "rv.tenor_bucket": "tenor",
+        "run.pathway": "pathway",
+    }
 
 
 def test_screens_v2_rating_basis_equals_v1_basis() -> None:
     assert {s.id: s.v1_basis for s in fields() if s.v1_basis} == screens_v2._RATINGS
+    assert screens_v2._RATINGS == {
+        "rating.bucket": "composite",
+        "rating.moodys": "moodys",
+        "rating.sp": "sp",
+        "rating.fitch": "fitch",
+    }
 
 
 def test_legacy_ids_are_registered_in_react_frontend() -> None:
@@ -500,7 +565,13 @@ def test_date_kinds_equal_rv_book_dates() -> None:
 
 
 def test_index_build_leaks_no_loop_variables() -> None:
-    assert not [name for name in vars(cv) if name.startswith("_spec_") or name == "_legacy"]
+    # The names the build and index loops bind; none may survive as a module attribute.
+    loop_names = {
+        "spec", "name", "column", "same", "old", "out", "add", "short", "stated", "other", "v1",
+        "factor", "measure", "agency", "key", "header", "span", "filter_id", "keys", "index",
+        "legacy", "kind", "found", "pattern",
+    }  # fmt: skip
+    assert not loop_names & vars(cv).keys()
 
 
 def test_duplicate_legacy_id_raises() -> None:
@@ -519,7 +590,8 @@ def test_period_functions_refuse_non_text(bad: object) -> None:
 
 @pytest.mark.parametrize("v1", ["spread", "cp-1/coverage-data/revenue", "x" * 40, "a b"])
 def test_to_v1_legacy_matches_screens_v2(v1: str) -> None:
-    assert to_v1(from_v1(v1)) == screens_v2._legacy_field(from_v1(v1)) == v1
+    assert to_v1(from_v1(v1)) == v1
+    assert screens_v2._legacy_field(f"legacy:{v1}") == v1
 
 
 def test_to_v1_leaves_text_validation_to_the_caller() -> None:
@@ -537,3 +609,27 @@ def test_unregistered_field_is_refused_not_read_from_the_row() -> None:
 
 def test_computed_field_is_not_read_from_a_row_group() -> None:
     assert row_record({"bench": {"oas": 3}}, resolve("bench.oas"), None) is None
+
+
+# --- T2: row_record guards ---------------------------------------------------------------------
+
+
+def test_row_record_treats_a_non_mapping_ratios_as_absent() -> None:
+    spec = resolve("cp1.ratio.net_lev")
+    row = {"ratios": "unavailable", "cp1": {"ratio": {"net_leverage": 4}, "ratios": ["x"]}}
+    assert row_record(row, spec, None) == 4
+    assert row_record(row, spec, "FY:2024-Q4") is None
+    assert row_record({"ratios": 7}, spec, "FY:2024-Q4") is None
+
+
+def test_row_record_reads_the_stated_key_before_the_others() -> None:
+    spec = resolve("cp1.ratio.net_lev")
+    both = {"ratios": {"FY:2024-Q4": {"net_leverage": 9, "net_debt_to_ebitda": 4}}}
+    assert row_record(both, spec, "FY:2024-Q4") == 4
+
+
+def test_issuer_key_of_an_instrument_row_is_never_the_tranche_key() -> None:
+    spec = resolve("issuer.key")
+    assert row_record({"key": "t1", "issuerKey": "iss"}, spec, None, instruments=True) == "iss"
+    assert row_record({"key": "t1"}, spec, None, instruments=True) is None
+    assert row_record({"key": "iss"}, spec, None) == "iss"
