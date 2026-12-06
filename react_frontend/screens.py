@@ -1132,8 +1132,56 @@ def _check_levels(body: Any) -> None:
             raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
 
 
+def _put_v2(
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    account: account_store.Account,
+    screen_id: str,
+) -> http_base.Reply:
+    """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
+    missing or non-int one is the store's 409). No v2 notify-level field check exists, so level
+    validation is the store's alone."""
+    body = handler.json_body(_MAX_BODY)
+    if not isinstance(body, dict):
+        raise http_base.refuse(400, "Send a JSON object.")
+    record = {key: value for key, value in body.items() if key != "revision"}
+    done = _guard(
+        lambda: store.update(
+            account.id,
+            admin=account.profile_type == "admin",
+            screen_id=screen_id,
+            record=record,
+            now=_now(),
+            schema=2,
+            expected_revision=body.get("revision"),
+        ),
+        f"PUT screens/{screen_id} (schema 2)",
+    )
+    return http_base.Reply(200, done)
+
+
+def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
+    """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
+    (both, if present, agree). Any other query or header value is a 400; only that PUT may carry
+    either."""
+    if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
+        if url.query or url.fragment:
+            raise http_base.refuse(400, "Invalid request.")
+        return False
+    header = handler.headers.get("X-Coverage-Schema")
+    if url.fragment or url.query not in ("", "schema=2"):
+        raise http_base.refuse(400, "Invalid request.")
+    if header is not None and header != "2":
+        raise http_base.refuse(400, "Invalid request.")
+    return bool(url.query) or header is not None
+
+
 def _screens_reply(
-    handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
+    handler: http_base.Handler,
+    path: str,
+    store: store_mod.Store,
+    account: account_store.Account,
+    v2: bool = False,
 ) -> http_base.Reply:
     admin = account.profile_type == "admin"
     if path == PREFIX:
@@ -1155,6 +1203,8 @@ def _screens_reply(
     screen_id = path[len(PREFIX) + 1 :]
     if not screen_id.isalnum() or len(screen_id) > 64:
         raise http_base.refuse(404, "no such screen")
+    if handler.command == "PUT" and v2:
+        return _put_v2(handler, store, account, screen_id)
     if handler.command == "PUT":
         body = handler.json_body(_MAX_BODY)
         _check_levels(body)
@@ -1199,8 +1249,7 @@ def reply(
     if store is None:
         raise http_base.refuse(404, "Saved screens are unavailable here.")
     person = _signed_in(account)
-    if url.query or url.fragment:
-        raise http_base.refuse(400, "Invalid request.")
+    v2 = _schema_2(handler, url)
     if path == NOTIFICATIONS:
         if handler.command != "GET":
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
@@ -1213,7 +1262,7 @@ def reply(
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
-    return _screens_reply(handler, path, store, person)
+    return _screens_reply(handler, path, store, person, v2)
 
 
 # ---------------------------------------------------------------- Signal links (admin)
