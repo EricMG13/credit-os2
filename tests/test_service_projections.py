@@ -124,6 +124,46 @@ def test_instrument_expansion_deltas_sector_validation_and_exact_rounding() -> N
     assert res_t["series"][0]["transformedValues"] == ["100.00", "33.33"]
 
 
+def test_instrument_projection_checks_deadline_before_each_leg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = {
+        "key": "issuer",
+        "tranches": [
+            {"key": "leg-1", "rv": {"mid_3y_dm": Decimal(450)}},
+            {"key": "leg-2", "rv": {"mid_3y_dm": Decimal(500)}},
+        ],
+    }
+    original = sp.recommended
+    projected: list[str] = []
+    checks = 0
+
+    def check_deadline() -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise RuntimeError("simulated deadline")
+
+    def recommended(row: dict[str, object], ref: dict[str, str], instruments: bool = False):
+        if row.get("key") in ("leg-1", "leg-2"):
+            projected.append(str(row["key"]))
+        return original(row, ref, instruments)
+
+    monkeypatch.setattr(sp, "check_deadline", check_deadline, raising=False)
+    monkeypatch.setattr(sp, "recommended", recommended)
+    with pytest.raises(RuntimeError, match="simulated deadline"):
+        list(sp.project_rows([source], {"kind": "none"}, instruments=True))
+    assert projected == ["leg-1"]
+
+    monkeypatch.setattr(sp, "check_deadline", lambda: None)
+    projected.clear()
+    assert [row["key"] for row in sp.project_rows([source], {"kind": "none"}, True)] == [
+        "leg-1",
+        "leg-2",
+    ]
+    assert projected == ["leg-1", "leg-2"]
+
+
 def test_round3_measures_tuples_parent_rv_and_rec() -> None:
     wc = {"cp1.ratio.working_capital": "millions"}
     r_wc = {"working_capital": Decimal(250)}

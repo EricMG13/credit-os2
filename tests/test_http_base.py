@@ -922,3 +922,41 @@ def test_admission_gate_thread_start_failure(monkeypatch):
         with pytest.raises(RuntimeError, match="can't start new thread"):
             gate.run(lambda: ran.append("first"))
         assert gate.run(lambda: "ok") == "ok" and ran == [] and gate.active == 0
+
+
+def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(monkeypatch):
+    from concurrent.futures import Future
+
+    attempts = 0
+
+    class _FailFirstPool:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def submit(self, fn: Any) -> Any:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                assert gate.active == 1
+                raise RuntimeError("submission rejected")
+            future: Future[Any] = Future()
+
+            def execute() -> None:
+                if future.set_running_or_notify_cancel():
+                    future.set_result(fn())
+
+            threading.Thread(target=execute, daemon=True).start()
+            return future
+
+        def shutdown(self, **_kwargs: Any) -> None:
+            pass
+
+    monkeypatch.setattr(http_base, "ThreadPoolExecutor", _FailFirstPool)
+    started: list[str] = []
+    gate = http_base.AdmissionGate(1, 0, 1.0)
+    with contextlib.closing(gate):
+        with pytest.raises(RuntimeError, match="submission rejected"):
+            gate.run(lambda: started.append("failed"))
+        assert started == [] and gate.active == 0
+        assert gate.run(lambda: started.append("success")) is None
+        assert started == ["success"] and gate.active == 0

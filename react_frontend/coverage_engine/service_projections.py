@@ -8,6 +8,8 @@ from fractions import Fraction
 from math import isfinite
 from typing import Any
 
+from deploy_workflow.http_base import check_deadline
+
 from . import analytics, statements
 from . import query_engine as qe
 from .authz import AuthzDenied, CoverageAuthorizer, Principal
@@ -127,10 +129,13 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
                 break
     for key in _LEGS:
         if isinstance(legs := projected.get(key), (list, tuple)):
-            projected[key] = [
-                recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
-                for leg in legs
-            ]
+            projected[key] = []
+            for leg in legs:
+                if instruments:
+                    check_deadline()
+                projected[key].append(
+                    recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
+                )
     if not instruments and isinstance(rv := projected.get("rv"), Mapping):
         projected["rv"] = {k: v for k, v in rv.items() if issuer_field(k)}
     return projected if instruments else {k: v for k, v in projected.items() if issuer_field(k)}

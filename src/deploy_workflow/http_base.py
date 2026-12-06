@@ -149,6 +149,7 @@ class AdmissionGate:
 
     def run[T](self, fn: Callable[[], T]) -> T:
         deadline, cancel = monotonic() + self.timeout_seconds, threading.Event()
+        admitted = threading.Event()
         released = True
 
         def release() -> None:
@@ -160,6 +161,7 @@ class AdmissionGate:
                     self._condition.notify_all()
 
         def work() -> T:
+            admitted.wait()
             _WORK.budget = (cancel, deadline)
             try:
                 check_deadline()
@@ -174,13 +176,16 @@ class AdmissionGate:
             self._admit(deadline)
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=self.max_active)
+            self.active, released = self.active + 1, False
             try:
                 future = self._pool.submit(work)
             except BaseException:
                 cancel.set()
+                admitted.set()
+                release()
                 raise
-            self.active, released = self.active + 1, False
             future.add_done_callback(lambda job: release() if job.cancelled() else None)
+            admitted.set()
         done, _ = wait({future}, timeout=max(0, deadline - monotonic()))
         if not done or future.cancelled():
             cancel.set()

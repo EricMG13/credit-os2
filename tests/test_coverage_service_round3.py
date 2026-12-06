@@ -82,3 +82,37 @@ def test_query_stops_projecting_after_503(monkeypatch: pytest.MonkeyPatch) -> No
             gate.run(run)
         timed_out.set()
         assert done.wait(timeout=2) and seen == 1 and not ring._responses
+
+
+def test_instrument_deadline_does_not_cache_partial_projection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from react_frontend.coverage_engine import service_projections
+
+    issuer = {
+        "key": "issuer",
+        "tranches": [
+            {"key": "leg-1", "rv": {"mid_3y_dm": 450}},
+            {"key": "leg-2", "rv": {"mid_3y_dm": 500}},
+        ],
+    }
+    ring = snapshot_store.SnapshotRing(history_revision_fn=lambda: 1)
+    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
+    svc = service.CoverageService(
+        ring=ring,
+        authorizer=authz.CoverageAuthorizer(None),
+        key_builder=lambda _p: key,
+        universe_builder=lambda _p: {"universe": [issuer]},
+    )
+    checks = 0
+
+    def expire_between_legs() -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise AdmissionBusy("simulated cooperative deadline")
+
+    monkeypatch.setattr(service_projections, "check_deadline", expire_between_legs)
+    with pytest.raises(AdmissionBusy, match="simulated cooperative deadline"):
+        svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
+    assert not ring._responses
