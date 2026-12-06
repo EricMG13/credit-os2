@@ -135,6 +135,7 @@ def test_a_store_without_the_stamp_columns_is_brought_to_shape(tmp_path: Path) -
             (MarketIssuer("a", "A"),), generation=7, epoch=EPOCH, file_stamp=(9, 3)
         )
     with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite")) as db:
+        db.execute("ALTER TABLE pinned_signal_state DROP COLUMN restored")
         db.execute("ALTER TABLE pinned_signal_state DROP COLUMN file_ctime_ns")
         db.execute("ALTER TABLE pinned_signal_state DROP COLUMN file_ino")
         db.commit()

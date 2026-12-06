@@ -401,10 +401,17 @@ def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.execute("UPDATE store_compaction SET pending = 1")
     results: list[Any] = []
+    elapsed: list[float] = []
+
+    def compact() -> None:
+        started = time.monotonic()
+        results.append(desk._compact())
+        elapsed.append(time.monotonic() - started)
+
     with closing(sqlite3.connect(path, isolation_level=None)) as reader:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM store_compaction").fetchall()
-        worker = threading.Thread(target=lambda: results.append(desk._compact()))
+        worker = threading.Thread(target=compact)
         worker.start()
         time.sleep(0.15)  # the VACUUM is now waiting for the reader
         with closing(sqlite3.connect(path, isolation_level=None, timeout=0.2)) as newcomer:
@@ -414,6 +421,7 @@ def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
         worker.join(10)
         reader.execute("COMMIT")
     assert results == [market._Compaction.OWED]
+    assert elapsed[0] <= 1.2  # the busy loop gives up within about a second
     assert desk._compact_failures == 0
     assert _pending(tmp_path) == 1
     other = market.Desk(tmp_path)

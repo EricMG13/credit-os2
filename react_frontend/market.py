@@ -338,12 +338,13 @@ _UNMIGRATED = (
     "no such table: state",
     "no such column: pinned_signal_generation",
     "no such column: file_ctime_ns",
+    "no such column: restored",
 )
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _PINS_GENERATION_SQL = """SELECT MAX(generation,
     (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
     COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch,
-    file_ctime_ns, file_ino
+    file_ctime_ns, file_ino, restored
     FROM pinned_signal_state WHERE id = 1"""
 
 
@@ -353,7 +354,7 @@ def mint_epoch() -> str:
 
 
 type FileStamp = tuple[int, int]  # (ctime_ns, inode) of an open projection file
-_StoredPins = tuple[int, str, FileStamp, dict[tuple[str, str, str], str], list[sqlite3.Row]]
+_StoredPins = tuple[int, str, FileStamp, bool, dict[tuple[str, str, str], str], list[sqlite3.Row]]
 
 
 def fresher_file(new: FileStamp | None, stored: FileStamp) -> bool:
@@ -373,15 +374,22 @@ def older_file(new: FileStamp | None, stored: FileStamp) -> bool:
 
 
 def stale_same_epoch(
-    generation: int, stamp: FileStamp | None, stored_generation: int, stored: FileStamp
+    generation: int,
+    stamp: FileStamp | None,
+    stored_generation: int,
+    stored: FileStamp,
+    restored: bool = False,
 ) -> bool:
     """Within one epoch: whether a projection is a stale late result and must not replace the
-    stored pins. When both sides are stamped the fresher file wins whatever the generations (a
-    restore replaces a higher generation; a higher generation from an older file does not replace
-    a restore). With a stamp missing or a tie the higher generation wins."""
-    if fresher_file(stamp, stored):
-        return False
-    return older_file(stamp, stored) or generation < stored_generation
+    stored pins. Publishing is ordered by generation, so a wall-clock step cannot freeze it. The
+    file stamps decide only two cases: (a) a LOWER generation is a restore, and is accepted, when
+    its file is fresher than the one the stored pins came from; (b) while the stored pins came
+    from a restore (`restored`), a generation that is not lower is a stale result of the
+    pre-restore file when its file is older. With a stamp missing or a tie the generation decides
+    (a lower one is stale)."""
+    if generation < stored_generation:
+        return not fresher_file(stamp, stored)
+    return restored and older_file(stamp, stored)
 
 
 def _newer_stamp(new: FileStamp | None, stored: FileStamp) -> bool:
@@ -409,7 +417,7 @@ _DECODE_ERRORS = (
 _COMPACT_RETRY = timedelta(minutes=15)
 _COMPACT_BUSY_MS = 5000  # the busy wait of the short bookkeeping transactions (T0, T2)
 _VACUUM_BUSY_MS = 50  # the VACUUM's own busy wait: PENDING refuses new readers while it waits
-_VACUUM_ATTEMPTS = 20  # tries while the file is busy; with the pause, at most about 1 s
+_VACUUM_ATTEMPTS = 10  # tries while the file is busy; with the pause, at most about 1 s
 _VACUUM_PAUSE_S = 0.05  # slept with no lock held between tries
 _COUNTER_TRIES = 3  # reads of the stamp and counter before a moving counter counts as owed
 _COMPACT_ALERT_AFTER = 3  # consecutive failed compactions before the admin page says so
@@ -459,11 +467,12 @@ _STORE_TABLES = (
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
     # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` and `file_ino` stamp
-    # the file the pins came from, so a restored older file can be told from a stale late result.
+    # the file the pins came from, so a restored older file can be told from a stale late result;
+    # `restored` is set when the pins came from such a restore and cleared by a higher generation.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
         epoch TEXT NOT NULL DEFAULT '', file_ctime_ns INTEGER NOT NULL DEFAULT 0,
-        file_ino INTEGER NOT NULL DEFAULT 0)""",
+        file_ino INTEGER NOT NULL DEFAULT 0, restored INTEGER NOT NULL DEFAULT 0)""",
     # The owed-compaction flag is a side table, not a column of `rv_history_meta`: main's
     # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
     # downgrade, while main ignores extra tables.
@@ -562,7 +571,9 @@ def _counter_fd(path: str) -> int:
     drops every lock the process holds on it (this transaction's RESERVED lock and other
     threads' locks), so production code never opens and closes `market.sqlite` to read it. If
     the file was replaced (another inode) a new descriptor is opened and the old one stays open:
-    the leak is one descriptor per replaced store file for the life of the process."""
+    the leak is one descriptor per replaced store file for the life of the process. On Windows
+    the never-closed handle may block deleting or renaming the store file while the app runs
+    (not verified there)."""
     resolved = str(Path(path).resolve())
     wanted = os.stat(resolved)
     with _COUNTER_LOCK:
@@ -571,9 +582,30 @@ def _counter_fd(path: str) -> int:
             held = os.fstat(fd)
             if (held.st_ino, held.st_dev) == (wanted.st_ino, wanted.st_dev):
                 return fd
-        fd = os.open(resolved, os.O_RDONLY)
+        fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         _COUNTER_FDS[resolved] = fd
         return fd
+
+
+def _read_header_counter(fd: int) -> bytes:
+    """The four counter bytes at offset 24. `os.pread` is Unix-only; without it the registry lock
+    keeps the seek and the read together, so two threads cannot interleave on the shared fd."""
+    if hasattr(os, "pread"):
+        return os.pread(fd, 4, 24)
+    with _COUNTER_LOCK:
+        os.lseek(fd, 24, os.SEEK_SET)
+        return os.read(fd, 4)
+
+
+def _release_counter_fds(prefix: Path) -> None:
+    """For tests only (production never calls it): close the registry's descriptors on store files
+    under `prefix`. Only safe when no connection to those stores is open, because closing any
+    descriptor on a file drops the process's POSIX locks on it."""
+    root = str(prefix.resolve())
+    with _COUNTER_LOCK:
+        for path in [p for p in _COUNTER_FDS if p == root or p.startswith(root + os.sep)]:
+            os.close(_COUNTER_FDS.pop(path))
+        _COUNTER_WARNED.difference_update({p for p in _COUNTER_WARNED if p.startswith(root)})
 
 
 def _change_counter(db: sqlite3.Connection) -> int | None:
@@ -582,7 +614,7 @@ def _change_counter(db: sqlite3.Connection) -> int | None:
     inside a transaction that holds a lock it is the last committed value."""
     path = _main_file(db)
     try:
-        data = os.pread(_counter_fd(path), 4, 24)
+        data = _read_header_counter(_counter_fd(path))
     except OSError as error:
         if path not in _COUNTER_WARNED:
             _COUNTER_WARNED.add(path)
@@ -605,7 +637,7 @@ def _watching(db: sqlite3.Connection) -> bool:
     return bool(_main_file(db)) and db.execute("PRAGMA journal_mode").fetchone()[0] != "wal"
 
 
-def _stamp_commit(db: sqlite3.Connection, before: int | None) -> None:
+def _stamp_commit(db: sqlite3.Connection, before: int | None, *, changed: bool = True) -> None:
     """Inside a BEGIN IMMEDIATE transaction, before COMMIT: `before` is the change counter read
     right after BEGIN IMMEDIATE (the last committed value; None if unreadable). The version
     before this one has no `secure_delete` and cannot write a stamp, so a store stamped with a
@@ -613,11 +645,15 @@ def _stamp_commit(db: sqlite3.Connection, before: int | None) -> None:
     owed (`pending = 1`, `generation + 1`). Then the stamp becomes `before + 1`, the counter our
     own commit will leave. A stamp of -1 (a new row, or one added by a migration) never marks
     owed. Over-detection (an unreadable header, a counter step we did not count) only costs an
-    extra compaction, never a missed one. A store with no `store_compaction` yet is skipped."""
+    extra compaction, never a missed one. A store with no `store_compaction` yet is skipped. A
+    transaction that changed nothing (`changed` False) over a stamp already equal to `before`
+    writes nothing, so an idle tick leaves the file, and the change counter, alone."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'store_compaction'").fetchone():
         return
     row = db.execute("SELECT stamp FROM store_compaction WHERE id = 1").fetchone()
     if row is None:
+        return
+    if not changed and before is not None and row[0] == before:
         return
     foreign = int(before is None or row[0] not in (-1, before))
     after = -1 if before is None else (before + 1) & _COUNTER_MASK
@@ -626,6 +662,11 @@ def _stamp_commit(db: sqlite3.Connection, before: int | None) -> None:
         " stamp = ? WHERE id = 1",
         (foreign, foreign, after),
     )
+
+
+def _schema_version(db: sqlite3.Connection) -> int:
+    """Raised by every schema change, which `total_changes` does not count."""
+    return int(db.execute("PRAGMA schema_version").fetchone()[0])
 
 
 @contextmanager
@@ -638,11 +679,13 @@ def _transaction(
     try:
         stamping = stamp and begin == "BEGIN IMMEDIATE" and _watching(db)
         before = _change_counter(db) if stamping else None
+        marks = (db.total_changes, _schema_version(db)) if stamping else None
         yield
         if stamping:
-            _stamp_commit(db, before)
+            _stamp_commit(db, before, changed=marks != (db.total_changes, _schema_version(db)))
     except BaseException:
-        db.execute("ROLLBACK")
+        if db.in_transaction:  # SQLite rolls back by itself on some errors (disk I/O, full)
+            db.execute("ROLLBACK")
         raise
     db.execute("COMMIT")
 
@@ -1653,6 +1696,7 @@ class Desk:
         # process on the store shows only its own
         self._compact_failures = 0
         self._compact_last_error = ""
+        self._compact_busy = 0  # consecutive deferrals because the file stayed busy
         self._pin_inflight: threading.Event | None = None
         self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
@@ -1797,6 +1841,7 @@ class Desk:
                 db.execute("PRAGMA secure_delete = ON")
                 generation, before = _owed_mark(db)
                 if not _vacuum_unless_busy(db):
+                    self._count_busy()
                     return _Compaction.OWED
                 with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
                     cleared = self._clear_if_unchanged(db, generation, before)
@@ -1804,6 +1849,7 @@ class Desk:
             if isinstance(error, sqlite3.OperationalError) and _is_busy(error):
                 # Another writer holds the file past T0's or T2's wait: owed, not failed.
                 _LOGGER.info("RV history compaction deferred: the store file was busy.")
+                self._count_busy()
                 return _Compaction.OWED
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
@@ -1814,7 +1860,13 @@ class Desk:
             return _Compaction.FAILED
         with self._lock:
             self._compact_failures, self._compact_last_error = 0, ""
+            if cleared:
+                self._compact_busy = 0
         return _Compaction.DONE if cleared else _Compaction.OWED
+
+    def _count_busy(self) -> None:
+        with self._lock:
+            self._compact_busy += 1
 
     @staticmethod
     def _clear_if_unchanged(db: sqlite3.Connection, generation: int, before: int | None) -> bool:
@@ -2043,7 +2095,7 @@ class Desk:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             return None
         found = db.execute(_PINS_SQL).fetchall()
-        return row[0], row[1], (row[2], row[3]), {r[:3]: r[3] for r in found}, found
+        return row[0], row[1], (row[2], row[3]), bool(row[4]), {r[:3]: r[3] for r in found}, found
 
     @staticmethod
     def _unchanged(
@@ -2056,10 +2108,12 @@ class Desk:
         """The pins to publish when no write is needed, else None."""
         if stored is None:
             return None
-        gen, stored_epoch, stored_stamp, rows, raw = stored
+        gen, stored_epoch, stored_stamp, restored, rows, raw = stored
         if epoch is not None and epoch != stored_epoch:
             return None  # a different epoch (the projection file was replaced) resets the pins
-        if generation is not None and stale_same_epoch(generation, file_stamp, gen, stored_stamp):
+        if generation is not None and stale_same_epoch(
+            generation, file_stamp, gen, stored_stamp, restored
+        ):
             return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
         wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = generation is None or generation == gen
@@ -2116,11 +2170,11 @@ class Desk:
     ) -> tuple[MarketIssuer, ...]:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
-        stored, stored_epoch, *stored_stamp = row
+        stored, stored_epoch, *stored_stamp, was_restored = row
         reset = epoch is not None and epoch != stored_epoch
         gen = stored if generation is None else generation
         known = (stored_stamp[0], stored_stamp[1])
-        if not reset and stale_same_epoch(gen, file_stamp, stored, known):
+        if not reset and stale_same_epoch(gen, file_stamp, stored, known, bool(was_restored)):
             return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
         rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
@@ -2134,12 +2188,13 @@ class Desk:
             # The generation survives a projection with no explicit links.
             up = (
                 "UPDATE pinned_signal_state SET generation = ?, epoch = ?,"
-                " file_ctime_ns = ?, file_ino = ? WHERE id = 1"
+                " file_ctime_ns = ?, file_ino = ?, restored = ? WHERE id = 1"
             )
             ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
             at = self._clock().isoformat()
             stamp = stored_stamp if file_stamp is None else list(file_stamp)
-            db.execute(up, (gen, stored_epoch if epoch is None else epoch, *stamp))
+            restored = False if reset else gen < stored or (bool(was_restored) and gen == stored)
+            db.execute(up, (gen, stored_epoch if epoch is None else epoch, *stamp, int(restored)))
             db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
             db.execute("DELETE FROM pinned_signal_identities")
             db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
@@ -2285,6 +2340,14 @@ class Desk:
         it names them and the last error (and `status` gets `compactionFailed`)."""
         with self._lock:
             failures, error = self._compact_failures, self._compact_last_error
+            busy = self._compact_busy
+        if failures < _COMPACT_ALERT_AFTER and busy >= _COMPACT_ALERT_AFTER:
+            status["compactionFailed"] = True
+            return (
+                f"The market store file could not be compacted after {busy} attempts because"
+                " another program kept it busy. Close other programs using the market store;"
+                " the desk keeps retrying every 15 minutes."
+            )
         if failures < _COMPACT_ALERT_AFTER:
             return (
                 "The market store file is waiting to be compacted."

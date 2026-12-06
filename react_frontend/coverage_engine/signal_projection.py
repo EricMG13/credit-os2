@@ -86,7 +86,9 @@ def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
         return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
-    return raw, (status.st_ctime_ns, status.st_ino)
+    # The later of change and modification time: on Windows st_ctime is the creation time, so a
+    # copied restore (new creation time, kept modification time) is still seen as written then.
+    return raw, (max(status.st_ctime_ns, status.st_mtime_ns), status.st_ino)
 
 
 def _refuse_links(path: Path) -> None:
@@ -185,6 +187,7 @@ class SignalProjectionReader:
         self._last_good: SignalProjection | None = None
         self._tickets = 0  # one per read, taken when it starts
         self._accepted_ticket = 0  # the ticket of the read `_last_good` came from
+        self._restored = False  # `_last_good` came from a restore (`market.stale_same_epoch`)
         self._closed = False
         self._waiting: set[threading.Event] = set()
         # Thread startup can block in submit. Pay that cost before serving requests.
@@ -245,13 +248,21 @@ class SignalProjectionReader:
                     or (
                         proj.epoch == last.epoch
                         and market.stale_same_epoch(
-                            proj.generation, proj.file_stamp, last.generation, last.file_stamp
+                            proj.generation,
+                            proj.file_stamp,
+                            last.generation,
+                            last.file_stamp,
+                            self._restored,
                         )
                     )
                 ):
                     proj = last
                 else:
                     self._accepted_ticket = ticket
+                    if last is None or proj.epoch != last.epoch:
+                        self._restored = False
+                    elif proj.generation != last.generation:
+                        self._restored = proj.generation < last.generation
                 self._last_good = proj
                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
             return _result(state, self._last_good, t0)
