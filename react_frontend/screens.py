@@ -1098,6 +1098,10 @@ def _guard(call: Callable[[], Any]) -> Any:
         raise http_base.refuse(403, str(error)) from None
     except store_mod.Missing as error:
         raise http_base.refuse(404, str(error)) from None
+    except store_mod.V2SchemaRequired:
+        raise http_base.refuse(409, "v2_screen_requires_schema_2") from None
+    except store_mod.RevisionConflict as error:
+        raise http_base.refuse(409, str(error)) from None
 
 
 def _now() -> datetime:
@@ -1131,7 +1135,11 @@ def _screens_reply(
     admin = account.profile_type == "admin"
     if path == PREFIX:
         if handler.command == "GET":
-            return http_base.Reply(200, {"screens": store.listing(account.id)})
+            # Spec 4.4: v1 lists only v1-representable screens and counts the rest. The count is
+            # sent when non-zero, so a store without v2-only screens keeps its v1 reply exactly.
+            screens, omitted = store.listing_v1_with_omitted(account.id)
+            listed: dict[str, Any] = {"screens": screens}
+            return http_base.Reply(200, listed | ({"omittedV2Only": omitted} if omitted else {}))
         if handler.command == "POST":
             body = handler.json_body(_MAX_BODY)
             _check_levels(body)

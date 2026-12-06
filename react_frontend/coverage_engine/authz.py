@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -174,3 +174,46 @@ class CoverageAuthorizer:
         except AuthzDenied:
             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
         return True, None
+
+
+class ScreenAccessPolicy:
+    """`accounts.screens.ScreenAccess` for saved screens, judged under the screen owner's
+    principal (spec 4.2): a view is shareable only when `authorize_share_view` passes, and a
+    background alert runs only while `authorize_background_alert` does. An owner that cannot be
+    found is neither."""
+
+    def __init__(
+        self,
+        authorizer: CoverageAuthorizer,
+        account_lookup: Callable[[int], Account | None],
+        local_user_id: int | None = None,
+    ) -> None:
+        self._authorizer = authorizer
+        self._lookup = account_lookup
+        self._local_user_id = local_user_id
+
+    def _mode(self, owner: int) -> Literal["account", "local_user"]:
+        return "local_user" if owner == self._local_user_id else "account"
+
+    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        account = self._lookup(owner)
+        if account is None:
+            return False
+        try:
+            self._authorizer.authorize_share_view(
+                Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
+            )
+        except (AuthzDenied, SharePolicyError):
+            return False
+        return True
+
+    def alert_allowed(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool:
+        account = self._lookup(owner)
+        if account is None:
+            return False
+        allowed, _status = self._authorizer.authorize_background_alert(
+            account, scope=scope, rec_ref=reference, mode=self._mode(owner)
+        )
+        return allowed
