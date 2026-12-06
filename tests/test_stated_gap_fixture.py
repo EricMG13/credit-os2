@@ -15,3 +15,9 @@ _CASES = json.loads(
 @pytest.mark.parametrize("case", _CASES, ids=[c["text"] or "empty" for c in _CASES])
 def test_reader_stated_gap_matches_the_shared_cases(case: dict[str, object]) -> None:
     assert bool(READER_STATED_GAP.match(str(case["text"]))) is case["gap"]
+
+
+@pytest.mark.parametrize("case", [c for c in _CASES if c["gap"]], ids=lambda c: c["text"])
+def test_gap_reason_reads_as_the_shared_cases_state(case: dict[str, object]) -> None:
+    # The reading `_gap_reasons` gives a gap cell.
+    assert str(case["text"]).partition(":")[2].strip() == case["reason"]
