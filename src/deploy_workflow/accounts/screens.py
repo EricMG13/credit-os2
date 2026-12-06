@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, TypedDict, Unpack, cast
+from typing import Any, Protocol, TypedDict, Unpack, cast
 
 FILE = "screens.db"
 MAX_NAME = 80
@@ -42,6 +42,9 @@ OPS = ("above", "below")
 _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
 _BUSY_SECONDS = 30
 _UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
+SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
+_ALL = {"kind": "all"}
+_NONE = {"kind": "none"}
 
 
 class ScreenError(ValueError):
@@ -62,6 +65,26 @@ class RevisionConflict(ValueError):
 
 class V2SchemaRequired(ValueError):
     """The legacy contract cannot express the stored screen (409)."""
+
+
+class ScreenAccess(Protocol):
+    """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
+    screen's owner: `shareable` is False when either is private or no longer the owner's,
+    `alert_allowed` is False when the owner can no longer read either."""
+
+    def shareable(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool: ...
+
+    def alert_allowed(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool: ...
+
+
+def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """A stored screen's scope and recommendation reference; a v1 screen has neither, which
+    reads as all coverage and no reference (its v2 migration)."""
+    return record.get("scope", _ALL), record.get("recommendationReference", _NONE)
 
 
 class _UpdateOptions(TypedDict, total=False):
@@ -364,8 +387,11 @@ def _check_schema(schema: int) -> None:
 class Store:
     """The screens file in `folder`. Every call opens its own short connection."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, access: ScreenAccess | None = None) -> None:
         self._path = folder / FILE
+        # Spec 4.2's share and background-alert rule, judged for the screen's owner. Without one
+        # (a store opened by a tool or a test) no scope or reference is judged.
+        self._access = access
         # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
         # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
         self._read: dict[str, str | None] = {}
@@ -415,6 +441,7 @@ class Store:
                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
                 (account, account),
             ).fetchall()
+        rows = [row for row in rows if self._may_see(row, account)]
         screens = []
         for row in rows:
             try:
@@ -423,10 +450,32 @@ class Store:
                 continue
         return screens, len(rows) - len(screens)
 
+    def _may_see(self, row: sqlite3.Row, account: int) -> bool:
+        """The owner sees their screen; another account sees a shared one only while its scope
+        and reference are still shareable (a watchlist unshared since, say)."""
+        if row["owner"] == account or self._access is None:
+            return True
+        return self._access.shareable(row["owner"], *_selectors(json.loads(row["record"])))
+
+    def _paused(self, owner: int, record: Mapping[str, Any]) -> bool:
+        """A background alert whose owner can no longer read its scope or reference (4.2)."""
+        return self._access is not None and not self._access.alert_allowed(
+            owner, *_selectors(record)
+        )
+
+    def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
+        if self._access is None or not clean["shared"]:
+            return
+        if not self._access.shareable(owner, *_selectors(clean)):
+            raise ScreenError(SHARE_POLICY_MESSAGE)
+
     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
         _check_schema(schema)
         with self._db() as db:
-            return _public(self._visible(db, account, screen_id), account, schema=schema)
+            row = self._visible(db, account, screen_id)
+        if not self._may_see(row, account):
+            raise Missing("no such screen")
+        return _public(row, account, schema=schema)
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -444,6 +493,7 @@ class Store:
         _check_schema(schema)
         clean = _validate(record, schema)
         _desk(clean, admin=admin, stored=False)
+        self._check_share(account, clean)
         with self._write() as db:
             count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
             if count.fetchone()[0] >= MAX_SCREENS:
@@ -482,6 +532,8 @@ class Store:
         _check_schema(schema)
         with self._write() as db:
             row = self._visible(db, account, screen_id)
+            if not self._may_see(row, account):
+                raise Missing("no such screen")
             owns_screen = row["owner"] == account
             if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
                 raise Forbidden("only the owner may change a shared screen")
@@ -490,6 +542,7 @@ class Store:
             stored = _public(row, schema=schema)
             clean = _validate(record, schema)
             if owns_screen:
+                self._check_share(account, clean)
                 if clean["shared"]:
                     _desk(clean, admin=admin, stored=bool(row["desk_default"]))
                 else:
@@ -499,10 +552,20 @@ class Store:
                 self._desk_only(stored, clean, admin=admin)
             desk = int(clean["deskDefault"] and clean["shared"])
             if not owns_screen or _content(clean) == _content(stored):
-                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
+                if desk != row["desk_default"]:
+                    self._set_desk(db, screen_id, desk)
             else:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
+
+    @staticmethod
+    def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:
+        """A desk-default change is a new revision, so a v2 write from an earlier read is refused
+        (409) instead of overwriting it. The content is unchanged, so the baseline moves with it."""
+        db.execute(
+            "UPDATE screens SET desk_default=?, revision=revision+1 WHERE id=?", (desk, screen_id)
+        )
+        db.execute("UPDATE baselines SET revision=revision+1 WHERE screen_id=?", (screen_id,))
 
     @staticmethod
     def _replace(
@@ -558,6 +621,8 @@ class Store:
             record = _public(row)
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
+                continue
+            if self._paused(row["owner"], record):
                 continue
             if screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
@@ -718,10 +783,12 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
 
 
 __all__ = [
+    "SHARE_POLICY_MESSAGE",
     "Forbidden",
     "MarketMarks",
     "Missing",
     "RevisionConflict",
+    "ScreenAccess",
     "ScreenError",
     "Store",
     "V2SchemaRequired",

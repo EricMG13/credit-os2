@@ -57,6 +57,8 @@ from . import (
     sources,
 )
 from .coverage_engine import watchlist_routes
+from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
+from .coverage_engine.live_builder import run_owner_lookup
 from .library_cards import (
     calendar_payload,
     lead_summary,
@@ -932,6 +934,24 @@ def _unnamed(account: account_store.Account | None) -> str | None:
     return account.display_name
 
 
+def _screen_store(
+    accounts: Path, layout: Layout, local: account_store.Account | None, *, preview: bool
+) -> screen_store.Store:
+    """The saved-screen store, judging sharing and background alerts with the Coverage access
+    matrix under each screen owner's principal (spec 4.2). Preview reads no watchlist or run."""
+
+    def account(account_id: int) -> account_store.Account | None:
+        with closing(account_store.open_db(accounts, create=False)) as db:
+            return account_store.account_by_id(db, account_id)
+
+    authorizer = CoverageAuthorizer(
+        None if preview else WatchlistStore(accounts),
+        None if preview else run_owner_lookup(layout),
+    )
+    local_id = local.id if local is not None else None
+    return screen_store.Store(accounts, ScreenAccessPolicy(authorizer, account, local_id))
+
+
 def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
     db = account_store.open_db(accounts)
     try:
@@ -1074,7 +1094,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context["copilot_models"] = scheduler.model_choices
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
-    screen_db = screen_store.Store(accounts) if accounts is not None else None
+    screen_db = (
+        _screen_store(accounts, scheduler.layout, local_account, preview=preview)
+        if accounts is not None
+        else None
+    )
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
         handler = _handler(
             _AppRoutes(
