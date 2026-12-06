@@ -1,14 +1,16 @@
 // A feed page: its view title row (title, freshness, Top or Latest), the kind tabs and search, the
 // pill for new stories, then the entries on one card with hairlines between them, then Show older.
 // An entry is a story or a digest card. Order, filter, search, the pill and Show older all act on
-// in-memory state over the entries the slice supplied; nothing is fetched or stored. On a service
+// in-memory state over the entries the slice supplied. On a service
 // the pill's Show is the one exception: the service's page folds the waiting stories into the list
 // it supplies, so the next ones to arrive wait behind a pill of their own.
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
+import { SelectMenu } from "@/components/base/select/select-menu";
 import { useSignalActions } from "./actions";
+import { scopedEntries, type CovenantQuickFilterId, type SignalCompanionsData } from "./companions";
 import { DigestCard } from "./DigestCard";
 import { FeedControls, OrderToggle, type FeedKind, type FeedOrder } from "./FeedControls";
 import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
@@ -21,7 +23,10 @@ import { FreshnessBadge } from "./parts/FreshnessBadge";
 import { PageTitle } from "./parts/PageTitle";
 import { Pill } from "./parts/Pill";
 import { Tags } from "./parts/Tags";
+import { RunChangesRail } from "./RunChangesRail";
 import { sceneHref } from "./SignalFrame";
+import { useWide } from "./parts/useWide";
+import { entryKey, SignalReadingPane, toggleClass, UpdateList } from "./SignalReadingPane";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
 import { writes } from "./writes";
@@ -95,11 +100,11 @@ function FeedHeader({
         )}
         {library === null ? null : (
           <Button
-            color="link-color"
+            color="link-gray"
             size="sm"
             href={library}
             // A text link's own box is 20px tall; a control is 32px.
-            className="min-h-8"
+            className="min-h-8 min-w-8"
           >
             Open in Library
           </Button>
@@ -131,12 +136,18 @@ function FeedHeader({
 }
 
 /** Stories of the chosen kind whose headline, summary, source name, tag or issuer holds the query; a digest card is under All with no query only. */
-function visible(entries: FeedEntry[], kind: FeedKind, query: string): FeedEntry[] {
+function visible(
+  entries: FeedEntry[],
+  kind: FeedKind,
+  query: string,
+  issuerId: string | null = null,
+): FeedEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => {
-    if (entry.kind === "digest") return kind === "all" && needle === "";
+    if (entry.kind === "digest") return kind === "all" && needle === "" && issuerId === null;
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;
+    if (issuerId !== null) return story.issuers.some((issuer) => issuer.id === issuerId);
     if (needle === "") return true;
     const issuers = story.issuers.map((issuer) => issuer.name);
     return [story.headline, story.summary ?? "", story.source.name, ...story.tags, ...issuers].some(
@@ -195,7 +206,9 @@ function FeedResult({
   empty,
   loading,
   children,
+  scoped,
 }: {
+  scoped: boolean;
   hasEntries: boolean;
   kind: FeedKind;
   needle: string;
@@ -216,6 +229,7 @@ function FeedResult({
   if (kind !== "all") {
     return <EmptyNote title="No stories of this kind here" hint="Choose All to see every kind." />;
   }
+  if (scoped) return <EmptyNote title="No stories in this scope" hint={null} />;
   return <FeedEmpty context={empty} />;
 }
 
@@ -287,9 +301,9 @@ function entriesOnScreen(
   entries: FeedEntries,
   order: FeedOrder,
   revealed: boolean,
-  filter: { kind: FeedKind; needle: string },
+  filter: { kind: FeedKind; needle: string; issuerId: string | null },
 ): { first: FeedEntry[]; rest: FeedEntry[] } {
-  const pass = (list: FeedEntry[]) => visible(list, filter.kind, filter.needle);
+  const pass = (list: FeedEntry[]) => visible(list, filter.kind, filter.needle, filter.issuerId);
   const waiting = revealed && entries.waiting !== null ? entries.waiting.entries : [];
   const listed = pass([...waiting, ...entries[order]]);
   // Stories shown from the pill are drawn as well as what was: nothing leaves the foot of the list.
@@ -301,9 +315,9 @@ function focusIndex(
   entries: FeedEntry[],
   kind: FeedKind,
   needle: string,
-  fallback: number | "title",
+  activeIssuerId: string | null,
 ) {
-  return visible(entries, kind, needle).length > 0 ? fallback : "title";
+  return visible(entries, kind, needle, activeIssuerId).length > 0 ? 0 : "title";
 }
 
 /**
@@ -321,7 +335,10 @@ function restoreFeedFocus(
 ): void {
   if (focusAt === null) return;
   if (focusAt === "title") title?.focus();
-  else list?.querySelectorAll("article")[focusAt]?.querySelector("h2")?.focus();
+  else {
+    const target = list?.children[focusAt];
+    (target instanceof HTMLButtonElement ? target : target?.querySelector("h2"))?.focus();
+  }
 }
 
 function useFeedFocus(revealed: boolean, olderShown: boolean) {
@@ -352,8 +369,10 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   const [order, setOrder] = useState<FeedOrder>(startOn);
   const [kind, setKind] = useState<FeedKind>("all");
   const [query, setQuery] = useState(inboundIssuer ?? "");
+  const [issuerId, setIssuerId] = useState<string | null>(null);
   if (inboundIssuer !== prevInbound) {
     setPrevInbound(inboundIssuer);
+    setIssuerId(null);
     setQuery(inboundIssuer ?? "");
   }
   const [revealed, setRevealed] = useState(false);
@@ -361,11 +380,11 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   const { list, title, setFocusAt } = useFeedFocus(revealed, olderShown);
   const { waiting } = entries;
   const needle = query.trim();
-  const { first, rest } = entriesOnScreen(entries, order, revealed, { kind, needle });
+  const { first, rest } = entriesOnScreen(entries, order, revealed, { kind, needle, issuerId });
   const shown = olderShown ? [...first, ...rest] : first;
 
   const reveal = () => {
-    setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, 0));
+    setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, issuerId));
     if (fold === undefined) setRevealed(true);
     else fold();
   };
@@ -375,12 +394,20 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
     setOlderShown(true);
   };
 
+  const changeQuery = (value: string) => {
+    setIssuerId(null);
+    setQuery(value);
+  };
+  const showIssuer = (issuer: SignalStory["issuers"][number]) => {
+    setIssuerId(issuer.id);
+    setQuery(issuer.name);
+  };
   return {
     inboundIssuer,
     header: { order, setOrder },
-    filter: { kind, setKind, query, setQuery, needle },
+    filter: { kind, setKind, query, setQuery: changeQuery, needle },
     listing: { waiting, shown, more: moreWaits(entries, rest), revealed, olderShown },
-    actions: { reveal, showOlder, dismissInboundIssuer },
+    actions: { reveal, showOlder, dismissInboundIssuer, showIssuer },
     refs: { list, title },
   };
 }
@@ -498,13 +525,15 @@ export function FeedPage({
   empty,
   topic,
   issuerRoom = false,
+  companions,
+  linkedKeys,
 }: {
   scene: SignalScene;
   title: string;
   freshness: SignalFreshness;
-  entries: FeedEntries;
   /** The order the view starts on; with `switchable` false it is the only order. */
   startOn: FeedOrder;
+  entries: FeedEntries;
   switchable: boolean;
   writer: boolean;
   /** The saved choice by story id, kept above the list so a filter does not forget it. */
@@ -517,13 +546,41 @@ export function FeedPage({
   topic: FeedTopic | null;
   /** True on an issuer room so inbound `?issuer=` filtering and banner never render inside it. */
   issuerRoom?: boolean;
+  companions?: SignalCompanionsData | null;
+  linkedKeys?: ReadonlyMap<string, string>;
 }) {
   // In the sample Share to group writes nothing and the sentence says so; on a service it says the story was shared.
   // It counts the shares: the live wrapper below stays on the page and each share puts a fresh
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
-  const feed = useFeedView(entries, startOn, issuerRoom);
+  const desktop = useWide("(min-width: 1280px)");
+  const [split, setSplit] = useState(false);
+  const [previews, setPreviews] = useState(false);
+  const [selected, setSelected] = useState<FeedEntry | null>(null);
+  const [covenant, setCovenant] = useState<CovenantQuickFilterId | null>(null);
+  const listMode = desktop && split;
   const live = useSignalActions() !== null;
+  const data = issuerRoom ? null : companions;
+  const filter = data?.covenantQuickFilters.find((item) => item.id === covenant);
+  const covenantKeys = filter ? new Set(filter.issuerKeys) : null;
+  const feed = useFeedView(
+    scopedEntries(entries, data?.scopeIssuerKeys, covenantKeys, linkedKeys),
+    startOn,
+    issuerRoom,
+  );
+  const shown = feed.listing.shown;
+  const active =
+    shown.find((item) => entryKey(item) === (selected && entryKey(selected))) ?? shown[0];
+  const rail = data && (
+    <RunChangesRail
+      items={data.runChanges.filter((item) => !covenantKeys || covenantKeys.has(item.issuerKey))}
+      filters={data.covenantQuickFilters}
+      selected={covenant}
+      onSelect={setCovenant}
+      status={data.status}
+    />
+  );
+
   return (
     <>
       <FeedHeader
@@ -551,6 +608,43 @@ export function FeedPage({
         />
       ) : null}
       {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        {data && (data.options.length > 1 || data.scope) && (
+          <SelectMenu
+            label="Scope"
+            labelHidden
+            value={data.scope || "all"}
+            options={data.options}
+            onChange={data.onScopeChange}
+          />
+        )}
+        {desktop && (
+          <div className="ml-auto flex flex-wrap gap-2">
+            {listMode && (
+              <button
+                type="button"
+                className={toggleClass(previews)}
+                aria-pressed={previews}
+                onClick={() => {
+                  setPreviews(!previews);
+                }}
+              >
+                Show article previews
+              </button>
+            )}
+            <button
+              type="button"
+              className={toggleClass(split)}
+              aria-pressed={split}
+              onClick={() => {
+                setSplit(!split);
+              }}
+            >
+              Split pane
+            </button>
+          </div>
+        )}
+      </div>
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}
@@ -566,31 +660,71 @@ export function FeedPage({
           />
         }
       >
-        <FeedResult
-          loading={loading}
-          hasEntries={feed.listing.shown.length > 0}
-          kind={feed.filter.kind}
-          needle={feed.filter.needle}
-          empty={empty}
+        <div
+          className={
+            listMode
+              ? "grid gap-4 xl:grid-cols-2"
+              : rail
+                ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]"
+                : undefined
+          }
         >
-          <EntryList
-            entries={feed.listing.shown}
-            scene={scene}
-            writer={writer}
-            save={save}
-            onShared={() => {
-              setShared(shared + 1);
-            }}
-            listRef={feed.refs.list}
-          />
-        </FeedResult>
-        {feed.listing.olderShown ? null : (
-          <OlderStories
-            loading={loading}
-            more={feed.listing.more}
-            onShow={feed.actions.showOlder}
-          />
-        )}
+          <div className="min-w-0">
+            <FeedResult
+              loading={loading}
+              hasEntries={shown.length > 0}
+              kind={feed.filter.kind}
+              needle={feed.filter.needle}
+              empty={empty}
+              scoped={Boolean(data?.scope || covenantKeys)}
+            >
+              {listMode ? (
+                <UpdateList
+                  entries={shown}
+                  active={active}
+                  previews={previews}
+                  onSelect={setSelected}
+                  listRef={feed.refs.list}
+                />
+              ) : (
+                <EntryList
+                  entries={shown}
+                  scene={scene}
+                  writer={writer}
+                  save={save}
+                  onShared={() => {
+                    setShared(shared + 1);
+                  }}
+                  listRef={feed.refs.list}
+                />
+              )}
+            </FeedResult>
+            {!feed.listing.olderShown && (
+              <OlderStories
+                loading={loading}
+                more={feed.listing.more}
+                onShow={feed.actions.showOlder}
+              />
+            )}
+          </div>
+          {(listMode || rail) && (
+            <div className="mt-4 flex min-w-0 flex-col gap-4">
+              {listMode && active && (
+                <SignalReadingPane
+                  entry={active}
+                  scene={scene}
+                  writer={writer}
+                  save={save}
+                  onShared={() => {
+                    setShared(shared + 1);
+                  }}
+                  onIssuer={feed.actions.showIssuer}
+                />
+              )}
+              {rail}
+            </div>
+          )}
+        </div>
       </FeedControls>
     </>
   );

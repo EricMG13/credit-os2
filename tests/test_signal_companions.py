@@ -341,6 +341,6 @@ def test_pinned_rv_tranche_portfolio_and_instrument_watchlist(tmp_path: Path) ->
             {"portfolioScope": "standing", "portfolioKey": "clo"},
             {"watchlistId": iwl["id"]},
         ):
-            assert [
-                r["issuerKey"] for r in build_signal_companions(pr, deps, params=p)["runChanges"]
-            ] == ["acme"]
+            reply = build_signal_companions(pr, deps, params=p)
+            assert reply["scopeIssuerKeys"] == ["acme"]
+            assert [r["issuerKey"] for r in reply["runChanges"]] == ["acme"]

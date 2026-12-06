@@ -321,7 +321,12 @@ def build_signal_companions(
         ks = sorted(k for k, v in flagged.items() if fid in v["flags"])
         filters.append({"id": fid, "label": lbl, "issuerKeys": ks})
     out: Row = {"runChanges": items, "portfolios": portfolios, "covenantFlaggedIssuers": fk}
-    return out | {"covenantFlagsByIssuer": flagged, "covenantQuickFilters": filters, "scope": scope}
+    return out | {
+        "covenantFlagsByIssuer": flagged,
+        "covenantQuickFilters": filters,
+        "scope": scope,
+        "scopeIssuerKeys": sorted(allowed) if allowed is not None else None,
+    }
 
 
 def reply(h: Handler, url: SplitResult, principal: Principal, deps: CompanionDeps) -> Reply | None:

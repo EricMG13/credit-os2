@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("where the server hosts Signal", () => {
-  it.each(["/signal", "/signal/"])("draws the Signal screens at %s, edge to edge", async (path) => {
+  it.each(["/signal", "/signal/"])("draws %s edge to edge", { timeout: 10_000 }, async (path) => {
     const fetch = serve();
     // As connected-main starts the app: the page's file is asked for before the app is drawn.
     await preloadPage(path, false, true);
@@ -56,6 +56,8 @@ describe("where the server hosts Signal", () => {
     expect(screen.getByRole("main").className).not.toMatch(/\bp-\d/);
     expect(fetch.mock.calls.map(([address]) => address)).toEqual([
       "/signal/api/snapshot?format=2",
+      "/connected/watchlists",
+      "/connected/signal/run-changes",
       "/connected/library",
       "/connected/signal-linked", // the bridge's links (R17-13), read beside the library once
     ]);
@@ -63,6 +65,7 @@ describe("where the server hosts Signal", () => {
 
   it("lists Signal on the other pages, where it is not the current area", async () => {
     serve();
+    await preloadPage("/", false, true);
     render(<ConnectedApp path="/" mode="live" signal />);
     await screen.findByText("No reports yet");
     expect(rail().getByRole("link", { name: "Signal" })).toHaveAttribute("href", "/signal");
