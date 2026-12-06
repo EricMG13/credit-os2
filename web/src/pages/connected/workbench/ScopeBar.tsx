@@ -5,7 +5,8 @@ import { serviceText } from "../api";
 import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
-export type WorkbenchLens = "monitor" | "screener" | "charts_compare" | "credit_risk";
+export type WorkbenchLens =
+  "monitor" | "screener" | "charts_compare" | "credit_risk" | "qualitative";
 const LENS_BTN =
   "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
@@ -122,6 +123,7 @@ export function ScopeBar({
               ["screener", "Screener"],
               ["charts_compare", "Charts & Compare"],
               ["credit_risk", "Credit Risk"],
+              ["qualitative", "Qualitative"],
             ] as const
           ).map(([id, label]) => (
             <button

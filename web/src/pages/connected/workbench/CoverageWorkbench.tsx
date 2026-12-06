@@ -26,6 +26,7 @@ import {
   written,
 } from "./MonitorLens";
 import { DEFAULT_SELECTION, ScopeBar, type WorkbenchLens } from "./ScopeBar";
+import { QualitativeLens } from "./QualitativeLens";
 import { ScreenerLens } from "./ScreenerLens";
 import type { ScreenerMode } from "./screenerPacks";
 import {
@@ -447,6 +448,18 @@ function Monitor({
         <CreditRiskLens
           rows={rows}
           snapshotRevision={result.snapshotRevision}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
+          onTrace={(id) => {
+            setTrace(id);
+          }}
+        />
+      ) : lens === "qualitative" && result ? (
+        <QualitativeLens
+          data={result.data}
+          showRec={showRec}
+          selectedIssuer={linked}
           onIssuer={(key) => {
             setInspector(key);
           }}

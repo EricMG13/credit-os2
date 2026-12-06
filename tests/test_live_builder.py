@@ -364,3 +364,31 @@ def test_live_rv_book_populates_monitor_medians_without_units_dict(tmp_path: Pat
     with closing(desk), closing(reader):
         monitor = svc.query(LOCAL, {})["data"]["monitor"]
         assert monitor["medianDm"] == "503" and monitor["medianChange"] == "0.3125"
+
+
+def test_live_universe_emits_events_and_withheld_counts(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    _publish(layout)
+    data_js = layout.engine / "library" / "data.js"
+    pub = json.loads(data_js.read_text().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    handoff = (
+        "## Findings\n### Bottom line\nCash held up.\n\n"
+        "### Key findings\nRefers to CP-1 register T1.2.\n\n"
+        "### Events: Financing\n"
+        "| Event | Status | Source | Event date |\n| --- | --- | --- | --- |\n"
+        "| Refinancing | Scheduled | Filing p. 3 | 2026-09-30 |\n"
+        "| Secret swap | Withheld | Filing p. 4 | 2026-10-15 |\n"
+        "| Amendment | Refers to CP-4 | Filing p. 5 | 2026-11-01 |\n"
+    )
+    digest = hashlib.sha256(handoff.encode()).hexdigest()
+    pub["workspace"]["outputs"]["out"]["sha256"] = digest
+    pub["workspace"]["handoffs"][digest] = sections_of(handoff)
+    data_js.write_text(f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8")
+    deps = live.LiveDeps(layout, signal_root=tmp_path)
+    with closing(signal.SignalProjectionReader()) as reader:
+        (row,) = live.build_live_universe(deps, LOCAL, reader)["universe"]
+    assert row["events"] == [
+        {"Event": "Refinancing", "Status": "Scheduled", "Event date": "2026-09-30"}
+    ]
+    assert row["withheldEventCount"] == 1
+    assert row["excludedSourceBearingCount"] == 2
