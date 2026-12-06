@@ -28,7 +28,7 @@ export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Pr
   return (
     <div className="grid gap-4" role="region" aria-label="Credit risk workspace">
       {!ok.length ? (
-        <p className="cs-cov-card text-small text-text-secondary">
+        <p className="cs-cov-card text-small text-text-small-strong">
           No eligible issuers in scope for Credit Risk summaries (Unverified and Test preview runs
           are excluded).
         </p>
@@ -39,7 +39,7 @@ export function CreditRiskLens({ rows, snapshotRevision, onIssuer, onTrace }: Pr
         </>
       )}
       {miss.length > 0 && (
-        <details open className="justify-self-start text-small text-text-secondary">
+        <details open className="justify-self-start text-small text-text-small-strong">
           <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">
             What's missing · {miss.length}
           </summary>

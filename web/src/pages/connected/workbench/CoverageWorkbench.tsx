@@ -89,12 +89,12 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
         <h3 aria-live="polite" className="text-base font-semibold text-text-primary tabular-nums">
           {data.totalCount} {data.totalCount === 1 ? "issuer" : "issuers"} in scope
         </h3>
-        <p className="text-small text-text-secondary tabular-nums">
+        <p className="text-small text-text-small-strong tabular-nums">
           Showing {rows.length} · Excluded {ex.unverified} unverified, {ex.preview} preview,{" "}
           {ex.missing} missing
         </p>
         {selected.size > 0 && (
-          <span className="inline-flex items-center gap-2 text-small text-text-secondary tabular-nums">
+          <span className="inline-flex items-center gap-2 text-small text-text-small-strong tabular-nums">
             {selected.size} selected
             <Button size="sm" color="tertiary" onPress={setSelected.bind(null, new Set())}>
               Clear selection

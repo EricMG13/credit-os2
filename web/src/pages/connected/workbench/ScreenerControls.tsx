@@ -5,7 +5,7 @@ import type { ScreenerMode } from "./screenerPacks";
 export const FOCUS = "outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 export const BTN = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
 export const pill = (on: boolean) =>
-  `${BTN} ${on ? "border-border-strong bg-surface-selected text-text-primary" : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle"}`;
+  `${BTN} ${on ? "border-border-strong bg-surface-selected text-text-primary" : "border-border-hairline bg-surface-card text-text-small-strong hover:bg-surface-subtle"}`;
 type PillAttrs = ButtonHTMLAttributes<HTMLButtonElement> & { key?: string };
 export function pillButton(label: string, attrs: PillAttrs) {
   const className = pill(attrs["aria-pressed"] === true);
@@ -48,7 +48,7 @@ export function ScreenerControls(p: {
             Columns ({p.activeIds.length})
           </summary>
           <ul className="right-0">
-            <li className="mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-secondary">
+            <li className="mb-1 border-b border-border-hairline px-1 pb-1 text-caption font-semibold text-text-small-strong">
               Customize columns
             </li>
             {P.availableColumnsForMode(p.mode).map((c) => (

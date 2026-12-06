@@ -35,7 +35,7 @@ export function ScopedSignalStrip({
     <section className={cx("cs-cov-card min-w-0", className)} aria-label="Scoped Signal">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h3 className="font-semibold">Signal</h3>
-        <span className="text-small text-text-secondary tabular-nums">
+        <span className="text-small text-text-small-strong tabular-nums">
           {available ? count : "–"} {available && count === 1 ? "story" : "stories"} in 7 days
         </span>
         {badge && <Badge>{badge}</Badge>}

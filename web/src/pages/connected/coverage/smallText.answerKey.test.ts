@@ -37,7 +37,7 @@ const BARE_STRONG = /(?<![\w-])text-small-strong(?![\w-])/u;
 /** Every non-test source of Coverage's page, panels and bento cards, as `path` relative to `connected/`. */
 function sources(): { file: string; lines: string[] }[] {
   const list = ["Coverage.tsx"];
-  for (const dir of ["coverage", "coverageBento"]) {
+  for (const dir of ["coverage", "coverageBento", "workbench"]) {
     for (const name of readdirSync(path.join(here, dir)).sort()) {
       if (name.endsWith(".tsx") && !name.endsWith(".test.tsx")) list.push(`${dir}/${name}`);
     }

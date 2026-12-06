@@ -135,7 +135,7 @@ function liqCell(m: QueryRow["maturities"]) {
   return (
     <span className={INL}>
       {badge("gap", "24M liquidity withheld")}
-      <span className="text-caption text-text-secondary">{gap}</span>
+      <span className="text-caption text-text-small-strong">{gap}</span>
     </span>
   );
 }
@@ -202,8 +202,8 @@ function wallCol(i: WallItem, max: number, unit: string) {
   );
 }
 
-const W_MUT = `${WRAP} text-text-secondary`;
-const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text-text-secondary";
+const W_MUT = `${WRAP} text-text-small-strong`;
+const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text-text-small-strong";
 const C_UL = "flex min-w-max items-end gap-3 px-1 py-1 text-caption tabular-nums";
 const W_SCR = scrollRegion(true, "Maturity wall chart");
 

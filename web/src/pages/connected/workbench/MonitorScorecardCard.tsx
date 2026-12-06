@@ -78,12 +78,12 @@ export function MonitorScorecardCard({
                 "–"
               ) : (
                 <>
-                  {mean.toFixed(2)} <span className="text-text-secondary">computed</span>
+                  {mean.toFixed(2)} <span className="text-text-small-strong">computed</span>
                 </>
               )}
             </span>
             <span
-              className="min-w-12 text-right text-text-secondary"
+              className="min-w-12 text-right text-text-small-strong"
               aria-label={`${String(count)} of ${String(total)} issuers supplied`}
             >
               {count} / {total}

@@ -94,7 +94,7 @@ function Drawer(p: DP) {
         <h2 className="mr-8 text-h4 font-semibold wrap-anywhere text-text-primary">
           {serviceText(title || label)}
         </h2>
-        {subtitle && <p className="text-small text-text-secondary">{serviceText(subtitle)}</p>}
+        {subtitle && <p className="text-small text-text-small-strong">{serviceText(subtitle)}</p>}
       </Header>
       <Content className="min-h-0 flex-1 overscroll-contain py-4">{children ?? fallback}</Content>
       <Footer className={footer ? "flex shrink-0 items-center gap-3" : "hidden"}>{footer}</Footer>
@@ -127,7 +127,7 @@ function Operand({ op, peers }: { op: Op; peers: readonly QueryRow[] }) {
       </p>
       <p>{clean(meta.join(" · "))}</p>
       {frac && <p>Exact fraction {clean(`${n} / ${d}`)}</p>}
-      {cite && <p className="text-caption text-text-secondary">{clean(cite)}</p>}
+      {cite && <p className="text-caption text-text-small-strong">{clean(cite)}</p>}
     </li>
   );
 }
@@ -160,7 +160,7 @@ export function TraceDrawer({ traceId, snapshotRevision, peers, onClose, cohort 
   );
   const footer = (
     <>
-      <span aria-live="polite" className="mr-auto text-small text-text-secondary">
+      <span aria-live="polite" className="mr-auto text-small text-text-small-strong">
         {span}
       </span>
       {pg("Previous", offset - 50, !page || !offset)}

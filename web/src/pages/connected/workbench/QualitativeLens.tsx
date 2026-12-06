@@ -8,12 +8,12 @@ import type { QueryPayload } from "./workbenchTypes";
 
 const FOCUS =
   "min-h-8 min-w-8 outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
-const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-surface-card px-3 text-small text-text-primary placeholder:text-text-tertiary ${FOCUS}`;
+const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-surface-card px-3 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`;
 const WRAP = "align-top wrap-anywhere whitespace-normal py-2";
 const CARD = "cs-cov-card col-span-12 grid min-w-0 gap-4";
 const HDR = "flex flex-wrap items-center justify-between gap-2";
 const H3 = "text-base font-semibold text-text-primary";
-const MUTED = "text-small text-text-secondary";
+const MUTED = "text-small text-text-small-strong";
 const MARK = "rounded-ds-xs bg-action-subtle-hover px-0.5 text-text-primary";
 const LNK = {
   size: "sm" as const,
@@ -21,7 +21,7 @@ const LNK = {
   className: `${FOCUS} whitespace-normal! text-left`,
 };
 const TERT = { size: "sm" as const, color: "tertiary" as const, className: FOCUS };
-const Dash = () => <span className="text-text-secondary">–</span>;
+const Dash = () => <span className="text-text-small-strong">–</span>;
 
 function Highlight({ text, terms }: { text: string; terms: readonly string[] }) {
   const spans = matchSpans(text, terms);
@@ -120,7 +120,7 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                         <Highlight text={e.name} terms={terms} />
                       </Button>
                       {e.meta && (
-                        <div className="text-caption text-text-secondary">
+                        <div className="text-caption text-text-small-strong">
                           <Highlight text={e.meta} terms={terms} />
                         </div>
                       )}
@@ -150,7 +150,7 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                           </p>
                         ))
                       ) : (
-                        <span className="text-text-secondary">
+                        <span className="text-text-small-strong">
                           No qualitative passages supplied
                         </span>
                       )}
