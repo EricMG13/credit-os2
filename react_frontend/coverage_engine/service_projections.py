@@ -194,41 +194,34 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
 
 
 _PERIOD_KEY = re.compile(r"([A-Z0-9]+):(\d{4})-Q([1-4])")
-# Months a period of each kind spans: FY and LTM both cover twelve, so they share an axis.
+# Months a period of each kind spans, so the longer period of one end quarter can be preferred.
 _DURATION = {"FQ": 3, "Q": 3, "H": 6, "9M": 9, "LTM": 12, "FY": 12}
 
 
-def chronological(period: str) -> tuple[int, str]:
+def _months(period: str) -> int:
     found = _PERIOD_KEY.fullmatch(period)
-    return (int(found[2]) * 4 + int(found[3]), found[1]) if found else (0, period)
+    return _DURATION.get(found[1], 0) if found else 0
 
 
-def _duration(period: str) -> tuple[int, str]:
-    """The months a period spans and its duration class; a key without a kind is its own class."""
+def chronological(period: str) -> tuple[int, int, str]:
+    """Oldest end quarter first; within one end quarter, the longer duration first."""
     found = _PERIOD_KEY.fullmatch(period)
-    if found is None:
-        return 0, "unparsed"
-    months = _DURATION.get(found[1])
-    return (months, f"{months}M") if months else (0, found[1])
-
-
-def check_periods(periods: Sequence[str]) -> None:
-    if len({_duration(p)[1] for p in periods}) > 1:
-        raise ValueError("series: periods must share one duration class")
+    if not found:
+        return 0, 0, period
+    return int(found[2]) * 4 + int(found[3]), -_months(period), found[1]
 
 
 def default_periods(observed: Iterable[str]) -> list[str]:
-    """One axis: the longest duration class observed, oldest first. Keys that state no kind and
-    end quarter keep their given order and cannot share an axis with keys that do."""
+    """Every observed period in chronological order, ratio series mixing FY and FQ (spec 2.1).
+
+    Each key keeps its kind, and cohort statistics stay within a kind and end quarter. Keys that
+    state no kind and end quarter keep their given order and cannot share an axis with keys that
+    do."""
     unique = list(dict.fromkeys(observed))
-    classes = {_duration(p) for p in unique}
-    unparsed = any(name == "unparsed" for _, name in classes)
-    if unparsed and len(classes) > 1:
-        raise ValueError("series: periods must share one duration class")
-    if unparsed or not unique:
-        return unique
-    longest = max(classes)
-    return sorted((p for p in unique if _duration(p) == longest), key=chronological)
+    unparsed = [p for p in unique if _PERIOD_KEY.fullmatch(p) is None]
+    if unparsed and len(unparsed) < len(unique):
+        raise ValueError("series: period keys without a kind and end quarter cannot be ordered")
+    return unique if unparsed else sorted(unique, key=chronological)
 
 
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
@@ -330,7 +323,8 @@ def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | No
     """The period a delta compares and, when none is common, the reason there is no delta.
 
     A named period is used as given. Otherwise the latest period key (kind and end quarter) both
-    issuers carry, never each issuer's own latest period of whatever kind."""
+    issuers carry, never each issuer's own latest period of whatever kind. One end quarter shared
+    by several kinds takes the longer duration (FY or LTM over H over FQ)."""
     if period:
         return period, None
     own, other = (
@@ -340,7 +334,7 @@ def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | No
     if not own or not other:
         return None, None
     if common := own & other:
-        return max(common, key=chronological), None
+        return max(common, key=lambda p: (chronological(p)[0], _months(p))), None
     return None, "No common period of the same kind and end quarter."
 
 

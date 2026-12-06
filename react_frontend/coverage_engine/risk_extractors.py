@@ -459,7 +459,8 @@ def _pick_stress(
     if len(named) == 1:
         return base, named[0], None
     if not named:
-        return base, None, "No scenario is designated Downside, Stress or Severe in the handoff"
+        words = "downside, stress, stressed, severe, adverse or worst"
+        return base, None, f"No scenario is designated {words} in the handoff"
     return base, None, f"Several scenarios are designated downside: {', '.join(named)}"
 
 
