@@ -1,3 +1,5 @@
+import type { AgencyRating } from "../coverage/model";
+
 type PortfolioIdentity =
   | { portfolioScope: "standing"; key: string }
   | { portfolioScope: "run"; key: string; runFolder: string };
@@ -31,7 +33,8 @@ type FilterNode =
   | { op: "is_missing"; field: string };
 type SortSpec = { field: string; dir: "asc" | "desc" };
 type CohortKey = (string | null)[];
-type TypedCell = Record<"metric" | "period_label" | "unit", string> & {
+type TypedCell = Record<"metric" | "period_label", string> & {
+  unit?: string | null;
   // The query carries Python's RatioValue projection, with Decimal serialized as text.
   value: string | null;
   origin: "stated" | "computed" | "missing";
@@ -82,7 +85,7 @@ export type QueryRow = {
   key: string;
   name?: string | null;
   runAsOf?: string | null;
-  cp1?: { ratio: Ratios; ratios: Record<string, Ratios> };
+  cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
   ratios?: Record<string, Ratios>;
   status?: "proposed" | "blank" | "na";
   finalRecommendation?: string | null;
@@ -104,3 +107,25 @@ export type QueryPayload = {
   cohortExcluded: Excluded;
 };
 export type CoverageApiError = { error: string; message: string; currentRevision?: string | null };
+
+type IssuerText = "runFolder" | "runSector" | "composite" | "traceId";
+type RvText = "Loan Type" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
+export type IssuerDetail = QueryRow &
+  Partial<Record<IssuerText, string | null>> & {
+    taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;
+    ratings?: AgencyRating[];
+    tranches?: (Partial<Record<"composite" | "assetClass", string | null>> & {
+      key: string;
+      maturity?: { text?: string | null };
+      rv?: Partial<Record<RvText, string | number | null>>;
+    })[];
+  };
+type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "period";
+type TraceMeta = "written_heading" | "raw_text" | "unit_raw" | "unit_kind" | "status" | "notes";
+type TraceRef = "basis" | "qualification" | "value_decimal" | "source" | "statement_kind";
+type TraceWho = "issuerKey" | "issuerName" | "exactNumerator" | "exactDenominator";
+type WrittenOperand = Partial<
+  Pick<TypedCell, "origin"> & Record<TraceKey | TraceMeta | TraceRef | TraceWho, string | null>
+> & { value?: string | number | null; physical_line?: number };
+export type TraceOperand = { module: string; output: string; sha256: string } | WrittenOperand;
+export type TracePage = { formula: string; totalOperands: number; operands: TraceOperand[] };

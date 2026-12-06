@@ -218,6 +218,8 @@ def _run_ratings(entry: Row) -> Row:
     entered = coverage._run_start(entry)
     rated = coverage_market._issuer_rating([], entered)
     return {
+        "composite": rated["composite"],
+        "ratings": live_market.agency_ratings(rated["agencies"]),
         "ratingBucket": rated["bucket"],
         "ratingRank": profiles.rating_rank("S&P", rated["composite"]),
         "ratingOutlookWatch": tuple(
@@ -226,6 +228,18 @@ def _run_ratings(entry: Row) -> Row:
             if item["scope"] == "issuer" and item["outlook"].strip()
         ),
     }
+
+
+def _cell_unit(cell: statements.PhysicalCell) -> str | None:
+    if cell.unit_kind in ("percent", "multiple"):
+        return "%" if cell.unit_kind == "percent" else "x"
+    if cell.statement_kind in statements._RATIO_COLUMNS:
+        metric = statements._ratio_metric(cell.written_heading)
+        if metric and cell.value_decimal is not None and statements._RATIOS[metric][2] == "x":
+            return "x"
+        if metric or (cell.statement_kind == "T4.9" and cell.unit_kind == "money"):
+            return ""
+    return cell.unit_raw or None
 
 
 def _issuer_row(
@@ -281,7 +295,7 @@ def _issuer_row(
         "formula": "Published handoffs",
         "scope": {"kind": "all"},
         "recommendationReference": {"kind": "none"},
-        "operands": sources + [asdict(cell) for cell in data.cells],
+        "operands": sources + [{**asdict(cell), "unit": _cell_unit(cell)} for cell in data.cells],
     }
 
 
@@ -305,7 +319,7 @@ def build_live_universe(
     market_rows = live_market.market_fields(pub, snap, pins)
     newest = _latest(pub)
     raw = {
-        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
+        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or ""
         for k, (_, run, entry) in newest.items()
     }
     drawn = profiles.drawn_display_names(list(raw.values()))
@@ -318,8 +332,9 @@ def build_live_universe(
             signal=bool(stories.get(key, {}).get("count7d")),
             covenants=bool(row.get("covenants", {}).get("tests")),
         )
-        row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
-        traces[row["traceId"]] = trace
+        trace_id = f"issuer-{sha256(key.encode()).hexdigest()[:16]}"
+        row.update(traceId=trace_id, **market_rows.get(key, {"tranches": []}))
+        traces[trace_id] = trace
         rows.append(row)
     return {
         "universe": rows,

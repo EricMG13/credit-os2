@@ -2,9 +2,13 @@ import { requestAhead } from "../ahead";
 import type {
   CoverageApiError,
   CoverageEnvelope,
+  IssuerDetail,
   MetaPayload,
   QueryPayload,
   QuerySpec,
+  RecRefSelector,
+  ScopeSelector,
+  TracePage,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
 export class CoverageHttpError extends Error {
@@ -32,10 +36,14 @@ async function read<T>(response: Response, signal?: AbortSignal): Promise<Covera
     if (error instanceof SyntaxError) return null;
     throw error;
   })) as Partial<CoverageApiError> | null;
+  const msgs: Record<number, string> = {
+    410: "Coverage snapshot expired. Refresh to continue.",
+    503: "Coverage is busy. Retry shortly.",
+  };
   throw new CoverageHttpError(
     response.status,
     body?.error ?? "",
-    body?.message ?? "Coverage could not be loaded.",
+    msgs[response.status] ?? body?.message ?? "Coverage could not be loaded.",
     body?.currentRevision ?? undefined,
     response.headers.get("Retry-After") ?? undefined,
   );
@@ -54,20 +62,57 @@ async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
   });
   return read<QueryPayload>(response, signal);
 }
+type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
+async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal) {
+  if (!(error instanceof CoverageHttpError && error.expired)) throw error;
+  const meta = error.currentRevision ? undefined : await fetchCoverageMeta(signal);
+  const revision = meta?.snapshotRevision ?? error.currentRevision;
+  signal?.throwIfAborted();
+  if (!revision) throw error;
+  return refresh(revision, meta) ? revision : null;
+}
+
 export async function queryWithRevisionRecovery(
   spec: QuerySpec,
-  onRevisionRefresh: (revision: string, meta?: CoverageEnvelope<MetaPayload>) => void,
+  onRevisionRefresh: Refresh,
   signal?: AbortSignal,
 ) {
   try {
     return await runCoverageQuery(spec, signal);
   } catch (error) {
-    if (!(error instanceof CoverageHttpError && error.expired)) throw error;
-    const meta = error.currentRevision ? undefined : await fetchCoverageMeta(signal);
-    const revision = meta?.snapshotRevision ?? error.currentRevision;
-    signal?.throwIfAborted();
-    if (!revision) throw error;
-    onRevisionRefresh(revision, meta);
-    return runCoverageQuery({ ...spec, snapshotRevision: revision }, signal);
+    const snapshotRevision = await refreshRev(error, onRevisionRefresh, signal);
+    if (!snapshotRevision) throw error;
+    return runCoverageQuery({ ...spec, snapshotRevision }, signal);
   }
+}
+function putSel(p: URLSearchParams, pre: string, s: ScopeSelector | RecRefSelector) {
+  if (s.kind === "all" || s.kind === "none") return;
+  p.set(`${pre}Kind`, s.kind);
+  const k = s.kind === "sector" ? (s.values[0] ?? "") : "key" in s ? s.key : "";
+  const wk = pre === "scope" ? "watchlistId" : `${pre}WatchlistId`;
+  p.set(s.kind === "watchlist" ? wk : `${pre}Key`, s.kind === "watchlist" ? s.watchlistId : k);
+  if (s.kind === "portfolio") p.set("portfolioScope", s.portfolioScope);
+  if ("runFolder" in s) p.set(s.kind === "run" ? "recRefRunFolder" : "runFolder", s.runFolder);
+}
+type Opts = { snapshotRevision: string; scope: ScopeSelector; recRef: RecRefSelector };
+export function issuerWithRevisionRecovery(k: string, o: Opts, onRefresh: Refresh, s: AbortSignal) {
+  const p = new URLSearchParams({ snapshotRevision: o.snapshotRevision });
+  if (k.includes("/")) p.set("issuerKey", k);
+  putSel(p, "scope", o.scope);
+  putSel(p, "recRef", o.recRef);
+  const base = "/connected/coverage/issuer";
+  const addr = p.has("issuerKey") ? base : `${base}/${encodeURIComponent(k)}`;
+  return fetch(`${addr}?${p}`, { cache: "no-store", signal: s })
+    .then((r) => read<IssuerDetail>(r, s))
+    .catch(async (err: unknown) => {
+      if (await refreshRev(err, onRefresh, s)) return undefined;
+      throw err;
+    });
+}
+export function fetchCoverageTracePage(id: string, rev: string, offset: number, s: AbortSignal) {
+  const q = new URLSearchParams({ snapshotRevision: rev, offset: String(offset), limit: "50" });
+  return fetch(`/connected/coverage/trace/${encodeURIComponent(id)}?${q}`, {
+    cache: "no-store",
+    signal: s,
+  }).then((r) => (r.status === 410 ? null : read<TracePage>(r, s)));
 }
