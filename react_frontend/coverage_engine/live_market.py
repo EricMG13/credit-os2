@@ -37,7 +37,9 @@ def pinned_identities(
         }
         pins = tuple(identities[key] for key in sorted(identities))
         if desk is not None:
-            desk.update_pinned_signal_identities(pins, generation=projection.generation)
+            desk.update_pinned_signal_identities(
+                pins, generation=projection.generation, deadline_s=deadline_s
+            )
             return desk.pinned_signal_identities(deadline_s=0.0)
         return pins
     return desk.pinned_signal_identities(deadline_s=deadline_s) if desk is not None else ()

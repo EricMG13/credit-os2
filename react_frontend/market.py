@@ -331,6 +331,18 @@ def admin_reply(
 
 _STORE_VERSION = 2
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
+_PINS_GENERATION_SQL = """SELECT MAX(pinned_signal_generation,
+    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
+    FROM state WHERE id = 1"""
+
+
+_StoredPins = tuple[int, dict[tuple[str, str, str], str], list[sqlite3.Row]]
+
+
+class _PinWriteTimeout(Exception):
+    """The pin write could not start within its deadline; the stored pins are unchanged."""
+
+
 _CONFIGURE_TRIES = 3
 _COMMIT_TRIES = 3
 _DECODE_ERRORS = (
@@ -1610,37 +1622,126 @@ class Desk:
         return self._refresh_pins(epoch, timeout=5.0)
 
     def update_pinned_signal_identities(
-        self, identities: Sequence[MarketIssuer], *, generation: int | None = None
+        self,
+        identities: Sequence[MarketIssuer],
+        *,
+        generation: int | None = None,
+        deadline_s: float | None = None,
     ) -> None:
+        """Store the Signal projection's pins. It writes only when the identities or generation differ from what is stored, found first
+        without the write lock. With `deadline_s`, the desk lock and SQLite's busy wait are bounded
+        by what remains of it: on timeout the stored pins stay as they are, one warning is logged
+        and the caller keeps its cached pins."""
+        t0 = monotonic()
+
+        def left() -> float | None:
+            return None if deadline_s is None else max(0.0, deadline_s - (monotonic() - t0))
+
         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
-        with self._lock:
-            if generation is None and not pins and not self._store.exists():
+        exists = self._store.exists()
+        if generation is None and not pins and not exists:
+            return
+        try:
+            with self._pin_lock:
+                epoch = self._pin_epoch
+            read_wait = left()
+            stored = (
+                self.query_history(
+                    self._stored_pins, timeout=5.0 if read_wait is None else read_wait
+                )
+                if exists
+                else None
+            )
+            if (found := self._unchanged(stored, pins, generation)) is not None:
+                with self._pin_lock:
+                    if self._pin_epoch == epoch:  # a concurrent write has published newer pins
+                        self._pin_epoch += 1
+                        self._pinned_snapshot, self._pinned_loaded = found, True
                 return
-            with closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
-                sql = """SELECT MAX(pinned_signal_generation,
-                    (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities))
-                    FROM state WHERE id = 1"""
-                if (row := db.execute(sql).fetchone()) is None:
-                    raise sqlite3.DatabaseError("The market store has no state row.")
-                stored = row[0]
-                gen = stored if generation is None else generation
-                if gen < stored:
-                    snapshot = _pinned_issuers(db.execute(_PINS_SQL).fetchall())
-                else:
-                    rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
-                    if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINS_SQL)}:
-                        # The generation survives a projection with no explicit links.
-                        up = "UPDATE state SET pinned_signal_generation = ? WHERE id = 1"
-                        ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
-                        at = self._clock().isoformat()
-                        db.execute(up, (gen,))
-                        db.execute("DELETE FROM pinned_signal_identities")
-                        db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
-                    snapshot = tuple(pins[key] for key in sorted(pins))
+            self._write_pins(pins, generation, left)
+        except _PinWriteTimeout as error:
+            _LOGGER.warning("Pinned Signal identities were not updated: %s", error)
+
+    @staticmethod
+    def _stored_pins(db: sqlite3.Connection) -> _StoredPins | None:
+        if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
+            return None
+        found = db.execute(_PINS_SQL).fetchall()
+        return row[0], {r[:3]: r[3] for r in found}, found
+
+    @staticmethod
+    def _unchanged(
+        stored: _StoredPins | None,
+        pins: dict[tuple[str, str, str], MarketIssuer],
+        generation: int | None,
+    ) -> tuple[MarketIssuer, ...] | None:
+        """The pins to publish when no write is needed, else None."""
+        if stored is None:
+            return None
+        gen, rows, raw = stored
+        if generation is not None and generation < gen:
+            return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
+        wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+        same = generation is None or generation == gen
+        return tuple(pins[key] for key in sorted(pins)) if same and wanted == rows else None
+
+    def _write_pins(
+        self,
+        pins: dict[tuple[str, str, str], MarketIssuer],
+        generation: int | None,
+        left: Callable[[], float | None],
+    ) -> None:
+        remaining = left()
+        if not self._lock.acquire(timeout=-1 if remaining is None else remaining):
+            raise _PinWriteTimeout("the desk is busy")
+        try:
+            snapshot = self._write_pins_locked(pins, generation, left())
             with self._pin_lock:
                 # Publish after commit while the writer lock still orders updates on this desk.
                 self._pin_epoch += 1
                 self._pinned_snapshot, self._pinned_loaded = snapshot, True
+        finally:
+            self._lock.release()
+
+    def _write_pins_locked(
+        self,
+        pins: dict[tuple[str, str, str], MarketIssuer],
+        generation: int | None,
+        timeout: float | None,
+    ) -> tuple[MarketIssuer, ...]:
+        try:
+            with closing(self._connect()) as db:
+                if timeout is not None:
+                    db.execute(f"PRAGMA busy_timeout = {int(timeout * 1000)}")
+                with _transaction(db, "BEGIN IMMEDIATE"):
+                    return self._replace_pins(db, pins, generation)
+        except sqlite3.OperationalError as error:
+            if timeout is not None and ("locked" in str(error) or "busy" in str(error)):
+                raise _PinWriteTimeout("the store is write-locked") from error
+            raise
+
+    def _replace_pins(
+        self,
+        db: sqlite3.Connection,
+        pins: dict[tuple[str, str, str], MarketIssuer],
+        generation: int | None,
+    ) -> tuple[MarketIssuer, ...]:
+        if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
+            raise sqlite3.DatabaseError("The market store has no state row.")
+        stored = row[0]
+        gen = stored if generation is None else generation
+        if gen < stored:
+            return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
+        rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
+        if gen != stored or rows != {r[:3]: r[3] for r in db.execute(_PINS_SQL)}:
+            # The generation survives a projection with no explicit links.
+            up = "UPDATE state SET pinned_signal_generation = ? WHERE id = 1"
+            ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
+            at = self._clock().isoformat()
+            db.execute(up, (gen,))
+            db.execute("DELETE FROM pinned_signal_identities")
+            db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))
+        return tuple(pins[key] for key in sorted(pins))
 
     def _write_catalog(self, table: str, rows: list[tuple[object, ...]]) -> None:
         """Replace one admin table whole and raise `catalog_version`, in one transaction."""
