@@ -163,6 +163,14 @@ it("keeps the full 5×5 cohort available while applying and clearing the cell co
   expect(specs.at(-1)?.filter).toBeNull();
 });
 
+it("gives the heatmap the whole row when the scorecard is suppressed", async () => {
+  mount([{ ...sample[0], factors: {} }]);
+  await selectRef();
+  const card = await screen.findByRole("region", { name: "Credit Score × Valuation" });
+  expect(card.parentElement).toHaveClass("grid-cols-1");
+  expect(screen.queryByRole("region", { name: "Fundamental credit" })).toBeNull();
+});
+
 it("uses every query page, shows the 17 factors and withholds means below three scores", async () => {
   const bulk = Array.from({ length: 198 }, (_, i) => ({
     key: String(i),

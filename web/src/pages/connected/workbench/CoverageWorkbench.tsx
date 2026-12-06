@@ -97,20 +97,22 @@ function MonitorSummary(p: SummaryProps) {
             </Button>
           </span>
         )}
-        {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full Screener →</LinkBtn>}
-        <Button
-          size="sm"
-          color="tertiary"
-          aria-expanded={!collapsed}
-          onPress={setCollapsed.bind(null, !collapsed)}
-        >
-          {collapsed ? "Show table" : "Hide table"}
-        </Button>
-        {traceId && (
-          <Button size="sm" color="tertiary" onPress={onTrace.bind(null, traceId)}>
-            Cohort trace
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {onOpenScreener && <LinkBtn onPress={onOpenScreener}>Open full Screener →</LinkBtn>}
+          <Button
+            size="sm"
+            color="tertiary"
+            aria-expanded={!collapsed}
+            onPress={setCollapsed.bind(null, !collapsed)}
+          >
+            {collapsed ? "Show table" : "Hide table"}
           </Button>
-        )}
+          {traceId && (
+            <Button size="sm" color="tertiary" onPress={onTrace.bind(null, traceId)}>
+              Cohort trace
+            </Button>
+          )}
+        </div>
       </div>
       <div
         className="cs-cov-table-wrap"

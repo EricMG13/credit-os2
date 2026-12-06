@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Coverage Workbench Redesign Wave 4 live browser & Impeccable proof (`feat/cov-w4d-browser-proof`, base `#491` `7592b6d10`)
+
+- Scope: Wave 4 Monitor & Screener live acceptance (`PR 4A-1`..`PR 4C-2`, `#473`–`#491`) on `/coverage?workbench=1`, plus 5 Impeccable visual/UX polish fixes (`WorkbenchBentoCard` single-visible-child full 12-col span, opaque `bg-surface-card` `IssuerInspector`/`TraceDrawer`, `whitespace-nowrap` tranche maturity + stacked `Peers` heading, `ScopeBar` `items-end` baseline alignment, grouped `MonitorSummary` header actions).
+- Live browser & Impeccable: `npm --prefix web run proof:connected` 2/2 PASS (Google Chrome 158.0.8127.108, Microsoft Edge 158.0.4370.61); `docs/design/preview/check-render.cjs` 9/9 PASS (zero failures across `1440`/`1280`/`1024` × `light`/`dim`/`dark`, plus 3/3 `--stress light`); live `browser` subagent (`Model: "flash"`) PASS across 6 seeded issuers (`Industrials` & `Telecoms` + RV book), KPI Ribbon, Summary Table (no Expand), Filter Drawer (4 tabs + chip + Clear all), Issuer Inspector (opaque surface in Light/Dark, single-line dates, stacked Peers) + Trace Drawer (layered `Escape`), Expand/`Escape`, Screener (`Issuers`/`Instruments`, 5 Column Packs, sort, checkboxes, Export CSV), `1440`/`1280`/`1024` pinned auto-stacking, Light/Dim/Dark, `0` console/network errors, `0` raw `CP-*` leaks outside Trace.
+- Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` PASS.
+- Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); full weekly CI suite.
+
 ## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
 
 - Scope: E-ST-09. The 8-sheet template is read from `Holdings_Detail` (`pct_nav` as weight; as-of from Mandate, else a single Exposure_Summary date). Two portfolio workbooks read together are refused, not mixed (D244). The template sheet is read whole, so blank rows between positions are skipped. Cells right of the last header are not read (`docs/templates/README.md:21-22`). Non-template workbooks are unchanged.
@@ -950,25 +957,3 @@ step after `test` 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality ga
 - S7-T7 CP-1B/CP-2G period columns (G-28): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=14m cost=subscription.
 - S3-T15 ladder first level (C-S3-1, revised C-D3-3): agent=mx-feature fix-rounds=1 gates-first-pass=y model=sonnet/claude-sonnet-5-5 effort=medium/unverified wall=9m cost=subscription (the C-D3-3 revision followed a coordinator ruling, not a finding).
 - Not verified: render check by the coordinator (S7's and S3's runs only, three themes, 0); the basis-tagged cells left-align until S2's `LeadFrame` `NUMERIC` fix. CI 46819274961 success.
-
-## 2026-12-02 — Design grill: `origin/main` merge (#317) into `design/base` (`f7b2655a9`)
-
-`origin/main` `0d7d1d869` (#317: the screens evaluator survives errors, one traceback per outage, Signal
-names, market-outage screens; `react_frontend/coverage.py`, `screens.py`, new `failure_streak.py`,
-`signal/live/libraryBridge.tsx`) merged with a merge commit; one conflict, `VERIFICATION.md` (both kept).
-Gates on `f7b2655a9`: `npm --prefix web run gates` 0 (11,564 tests); `proof:connected` 0 (Chrome and Edge,
-this Mac); affected Python (failure streaks, screens membership, react coverage, coverage_typed, repo
-rules) 165 passed; quality gate `--base 5a21755a8` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0.
-
-- Not verified: CI on the merge until written.
-
-## 2026-12-02 — Design grill: S4's bandit B405 fix landed ahead of L-S4b1 (`5ab035dd4`)
-
-`design/base` `261b58e6c` → `5ab035dd4`, cherry-pick of S4 `7fcc1c357`: `rv_book.py` catches `SyntaxError`
-(xml's `ParseError` subclasses it) instead of importing `xml`, so #313's bandit ratchet passes without
-raising the baseline; tests: a not-well-formed sheet still raises `MarketFileError`, and an AST check that
-`rv_book.py` imports nothing from `xml`. Gates: `tests/test_rv_book.py` 67 passed; `quality_gate.py --checks
-security` 0; quality gate `--base 261b58e6c` 0; gitleaks 0. Scoped review (`mx-feature`): PASS, no findings.
-
-- S4 B405 fix: agent=S4's controller (implementer per S4's ledger) fix-rounds=0 gates-first-pass=y; review agent=mx-feature PASS.
-- Not verified: the helpers `portfolio_export` imports (`xlsx_content`, `csv_text`, `rv_quotes`) were not read for other `SyntaxError` sources; CI result until written.

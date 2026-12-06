@@ -1,11 +1,18 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Children, useEffect, useId, useRef, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowUpRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { serviceText } from "../api";
 import { useWidth } from "../coverage/useWidth";
 
 export function WorkbenchBentoRow({ children }: { children: ReactNode }) {
-  return <div className="@container grid grid-cols-12 gap-4 items-stretch">{children}</div>;
+  const single = Children.toArray(children).filter(Boolean).length <= 1;
+  return (
+    <div
+      className={`@container grid items-stretch gap-4 ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
+    >
+      {children}
+    </div>
+  );
 }
 
 type Props = {
