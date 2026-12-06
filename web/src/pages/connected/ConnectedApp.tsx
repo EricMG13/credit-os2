@@ -238,6 +238,7 @@ function routeTitle(route: Route) {
 function CurrentPage({
   route,
   prior,
+  draftIssuer,
   mode,
   readOnly,
   navigate,
@@ -250,6 +251,7 @@ function CurrentPage({
 }: {
   route: Route;
   prior: string | null;
+  draftIssuer: string | null;
   mode: Mode;
   readOnly: boolean;
   navigate: (path: string) => void;
@@ -283,10 +285,11 @@ function CurrentPage({
   if (route.kind === "start")
     return (
       <StartRun
-        key={prior}
+        key={`${prior ?? ""}:${draftIssuer ?? ""}`}
         mode={mode}
         navigate={navigate}
         from={prior ?? undefined}
+        initialIssuer={draftIssuer ?? undefined}
         signIn={signIn}
         profileRevision={signalProfileRevision}
       />
@@ -372,7 +375,9 @@ export function ConnectedApp({
   // With sign-in on, /admin is the app's page-not-found state for any profile that is not Admin.
   const route: Route =
     routed.kind === "admin" && adminAccess === "other" ? { kind: "missing" } : routed;
-  const prior = new URLSearchParams(search).get("from");
+  const params = new URLSearchParams(search);
+  const prior = params.get("from");
+  const draftIssuer = params.get("issuer");
   // While the profile read is pending /admin shows the loading page, so it takes no console title.
   const title = route.kind === "admin" && adminAccess === "loading" ? "Loading" : routeTitle(route);
   useLayoutEffect(watchSessionEnd, []);
@@ -450,6 +455,7 @@ export function ConnectedApp({
             <CurrentPage
               route={route}
               prior={prior}
+              draftIssuer={draftIssuer}
               mode={mode}
               readOnly={readOnly}
               navigate={navigate}

@@ -1,0 +1,35 @@
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { MarketFileSettings } from "./MarketFileSettings";
+import { press, status, stubFetch } from "./MarketFileSettings.support";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("starts off, saves retention, and purges only after confirmation", async () => {
+  const range = { earliest_date: "2026-11-28", latest_date: "2026-12-05" };
+  const enabled = { ...range, retain: true, revision: 0, snapshot_count: 2 };
+  const purged = { ...enabled, earliest_date: null, latest_date: null, snapshot_count: 0 };
+  const replies = [status(), status({ rv_history: enabled }), status({ rv_history: purged })];
+  const calls = stubFetch((_, i) => ({ body: replies[i] }));
+  render(<MarketFileSettings />);
+  press(await screen.findByRole("button", { name: "Retain RV history: Off" }));
+  await screen.findByRole("button", { name: "Retain RV history: On" });
+  expect(screen.getByText("2 stored snapshots · 2026-11-28 to 2026-12-05")).toBeInTheDocument();
+  const purge = screen.getByRole("button", { name: "Purge stored RV history" });
+  press(purge);
+  press(purge);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveAttribute("aria-modal", "true");
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(cancel).toHaveFocus();
+  expect(calls).toHaveLength(2);
+  press(cancel);
+  press(purge);
+  const reopened = await screen.findByRole("alertdialog");
+  press(within(reopened).getByRole("button", { name: "Confirm purge" }));
+  await screen.findByText("No stored RV history yet");
+  expect(calls.slice(1)).toEqual([
+    { method: "POST", body: { action: "retain_history", enabled: true } },
+    { method: "POST", body: { action: "purge_history" } },
+  ]);
+});
