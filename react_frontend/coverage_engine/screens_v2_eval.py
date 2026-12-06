@@ -33,6 +33,8 @@ _SIGNAL = {"completeness.signal", "completeness.signal_7d"}
 type Cell = tuple[Decimal, str]
 type Build = Callable[[], tuple[Row | None, Row | None]]
 type Result = tuple[Row, list[dict[str, str]], store_mod.MarketMarks | None]
+type Values = dict[str, dict[str, list[str] | None]]
+type Evaluation = tuple[Result | None, store_mod._EvaluationOptions]
 
 
 class Options(TypedDict, total=False):
@@ -78,21 +80,16 @@ def _leaves(node: Row) -> Iterator[Row]:
         yield from _leaves(child)
 
 
-def _market_field(field: str) -> bool:
-    name = field.removeprefix("legacy:")
-    return field.startswith(("rv.", "rating.")) or name in screens.MARKET_MEASURES
-
-
 def _outage(screen: Row, fields: set[str], meta: Row, watchlist: Row | None) -> str | None:
     if meta.get("publicationLoaded") is False:
         return "publication unavailable"
     fields = fields | {level["field"] for level in screen["notify"]["levels"]}
     if not meta.get("rvLoaded") and (
         fields & _MARKET
-        or any(_market_field(f) or f.startswith("taxonomy.") for f in fields)
+        or any(f.startswith(("rv.", "rating.", "taxonomy.")) for f in fields)
+        or any(f.removeprefix("legacy:") in screens.MARKET_MEASURES for f in fields)
         or screen["scope"]["kind"] == "sector"
-        or screen.get("subView") == "instruments"
-        or (watchlist or {}).get("kind") == "instruments"
+        or "instruments" in (screen.get("subView"), (watchlist or {}).get("kind"))
     ):
         return "it needs market data and no market read is available"
     needs_news = fields & _SIGNAL or screen["notify"]["news"]
@@ -125,11 +122,12 @@ def _crossing(level: Row, key: str, state: Row, before: Row) -> str | None:
         return None
     if value is None or prior[1] != value[1]:
         return None
-    periods = before.get("periods", {})
     current = state.get("periods", {}).get(key)
-    if field.startswith("cp1.ratio.") and key in periods and current != periods[key]:
+    group = before.get("group")
+    previous = before.get("periods", {}).get(key, group.replace("/", ":", 1) if group else current)
+    if field.startswith("cp1.ratio.") and current != previous:
         return None
-    if qe.legacy_field(field) and state.get("group") != before.get("group"):
+    if qe.legacy_field(field) and state.get("group") != group:
         return None
     crossed = screens._side(op, Decimal(value[0]), line)
     if crossed and not screens._side(op, Decimal(prior[0]), line):
@@ -156,43 +154,27 @@ def _notes(screen: Row, state: Row, before: Row, news: Row) -> Iterator[dict[str
     if notify["news"]:
         old = before.get("stories", {})
         for key in sorted(members & old.keys()):
-            stories = {s["id"]: s["headline"] for s in _stories(news.get(key, {}))}
-            for story_id in sorted(stories.keys() - set(old[key])):
-                message = f"{names[key]} has a new Signal story: {stories[story_id]}"
-                yield note("story", key, message)
+            headlines = {s["id"]: s["headline"] for s in _stories(news.get(key, {}))}
+            for sid in sorted(headlines.keys() - set(old[key])):
+                yield note("story", key, f"{names[key]} has a new Signal story: {headlines[sid]}")
 
 
 def _key(row: Row) -> str:
     return cast(str, row.get("issuerKey", row["key"]))
 
 
-def _level_rows(screen: Row, rows: Iterable[Row]) -> Iterator[Row]:
-    ref, instruments = screen["recommendationReference"], screen["subView"] == "instruments"
-    filters = _leaves(screen["filter"])
-    market_filter = any(_market_field(leaf["field"]) for leaf in filters)
-    market_level = any(_market_field(level["field"]) for level in screen["notify"]["levels"])
-    use_market = market_filter or market_level
-    for row in rows:
-        legs = row.get("instruments", row.get("tranches"))
-        yield from project_rows((row,), ref, instruments or bool(legs and use_market))
-
-
 def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply | None) -> Row:
     node, group = screen["filter"], screen["period"].get("groupId", "").replace("/", ":", 1)
-    if node.get("children") == []:
-        node = None
     legacy_fields = set()
-    if node and legacy:
-        for leaf in _leaves(node):  # the stored screen schema already validates the tree
-            qe._check_leaf(leaf, leaf["op"], legacy=True)
-            if qe.legacy_field(leaf["field"]):
-                legacy_fields.add(leaf["field"])
-    else:
-        qe.validate_query_spec({"filter": node})
-    levels = screen["notify"]["levels"]
-    values: dict[str, dict[str, list[str] | None]] = {level["field"]: {} for level in levels}
+    for leaf in _leaves(node):  # the store validates the filter structure
+        qe._check_leaf(leaf, leaf["op"], legacy=legacy is not None)
+        if qe.legacy_field(leaf["field"]):
+            legacy_fields.add(leaf["field"])
+    matched_vals: Values = {level["field"]: {} for level in screen["notify"]["levels"]}
+    fallback_vals: Values = {metric: {} for metric in matched_vals}
     names, periods = {}, {}
-    for row in _level_rows(screen, rows):
+    instruments = screen.get("subView") == "instruments"
+    for row in project_rows(rows, screen["recommendationReference"], instruments):
         key = _key(row)
         ratios = row.get("ratios") or (row.get("cp1") or {}).get("ratios") or {}
         latest = row.get("latestPeriod")
@@ -205,21 +187,23 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
         }
         signal_7d = bool(news.get(key, {}).get("count7d"))
         complete = dict(row.get("completeness", {}), signal_7d=signal_7d)
-        match_key = row["key"] if screen["subView"] == "instruments" else key
-        view = dict(row, key=match_key, completeness=complete, **cells)
-        periods[key] = period
-        if node is None or qe._matches(view, node, lookup_period):
+        matched = qe._matches(dict(row, completeness=complete, **cells), node, lookup_period)
+        if matched:
             names[key] = row["name"]
-        elif "issuerKey" in row:
-            continue
-        for metric, found in values.items():
+        if matched or key not in names:
+            periods[key] = period
+        for metric, found in (matched_vals if matched else fallback_vals).items():
             if (cell := _cell(row, metric, lookup_period, legacy)) is not None:
                 current = [str(cell[0]), cell[1]]
                 found[key] = current if found.get(key, current) == current else None
+    for metric, fallback in fallback_vals.items():
+        matched_vals[metric].update(
+            (key, value) for key, value in fallback.items() if key not in names
+        )
     stories = {key: sorted({s["id"] for s in _stories(news[key])}) for key in news.keys() & periods}
-    state = {"names": names, "values": values, "periods": periods}
-    legacy_group = legacy.group if legacy else None
-    return dict(state, members=sorted(names), group=legacy_group, stories=stories)
+    state = {"names": names, "values": matched_vals, "periods": periods}
+    group_id = legacy.group if legacy else None
+    return dict(state, members=sorted(names), group=group_id, stories=stories)
 
 
 @dataclass
@@ -230,10 +214,10 @@ class EvaluationPass:
     _v2_checked: dict[str, int] = field(default_factory=dict, init=False)
     attempts: dict[str, tuple[int, int]] = field(default_factory=dict, init=False)
 
-    def _evaluate(self, item: Row, tick: _Tick, told: dict[str, str]) -> Result | None:
+    def _evaluate(self, item: Row, tick: _Tick, told: dict[str, str]) -> Evaluation:
         screen = item["screen"]
         if screen.get("schemaVersion") != 2:
-            return screens._evaluate_legacy_item(item, tick, told)
+            return screens._evaluate_legacy_item(item, tick, told), {}
         owner = self.lookup(item["owner"])
         if owner is None:
             raise AuthzDenied(403, "Alert paused: owner is missing")
@@ -247,7 +231,7 @@ class EvaluationPass:
         watchlist = lists.get(scope.get("watchlistId"))
         if reason := _outage(screen, fields, entry.payload, watchlist):
             _log_skip(screen["id"], reason, told)
-            return None
+            return None, {}
         news = {}
         if screen["notify"]["news"] or fields & _SIGNAL:
             news = entry.payload.get("signalStories", entry.payload.get("news", {}))
@@ -257,11 +241,12 @@ class EvaluationPass:
         else:
             rows = self.service._rows(principal, entry, scope, watchlist)
             found = _native(item, tick, news, rows, legacy_filter)
-        if found is not None:
-            if lists and authorize() != lists:
-                raise AuthzDenied(403, "Alert paused: watchlist changed during evaluation")
+
+        def before_commit() -> bool:
             self.service._check_live(entry)
-        return found
+            return authorize() == lists
+
+        return found, {"before_commit": before_commit}
 
     def run(
         self,
@@ -280,12 +265,13 @@ class EvaluationPass:
                 continue
             streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
             try:
-                if (found := self._evaluate(item, tick, told)) is None:
+                found, options = self._evaluate(item, tick, told)
+                if found is None:
                     continue
                 state, notes, marks = found
-                expected = item["raw_baseline"]
+                options["expected_baseline"] = item["raw_baseline"]
                 if not store.record_evaluation(
-                    screen_id, revision, state, notes, tick.now, marks, expected_baseline=expected
+                    screen_id, revision, state, notes, tick.now, marks, **options
                 ):
                     continue
                 stored += len(notes)
@@ -304,8 +290,7 @@ class EvaluationPass:
 def _native(item: Row, tick: _Tick, news: Row, rows: Iterable[Row], legacy: bool) -> Result | None:
     screen = item["screen"]
     view = None
-    legacy_level = any(qe.legacy_field(level["field"]) for level in screen["notify"]["levels"])
-    if legacy or legacy_level:
+    if legacy or any(qe.legacy_field(level["field"]) for level in screen["notify"]["levels"]):
         rows = list(rows)
         reply, _ = tick.legacy()
         if reply is None:

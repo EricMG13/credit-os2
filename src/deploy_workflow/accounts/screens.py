@@ -315,6 +315,7 @@ class MarketMarks:
 class _EvaluationOptions(TypedDict, total=False):
     marks: MarketMarks | None
     expected_baseline: str | None
+    before_commit: Callable[[], bool] | None
 
 
 def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -619,6 +620,7 @@ class Store:
         another evaluator on the same file has recorded the change already."""
         if type(revision) is not int:
             return False
+        before_commit = options.pop("before_commit", None)
         if unknown := options.keys() - {"marks", "expected_baseline"}:
             raise TypeError(f"unexpected evaluation options: {sorted(unknown)}")
         if len(market_marks) > 1 or (market_marks and "marks" in options):
@@ -639,6 +641,8 @@ class Store:
                 if (stored["state"] if stored else None) != read:
                     return False
             name = json.loads(row["record"])["name"]
+            if before_commit is not None and not before_commit():
+                return False
             if marks is not None:
                 self._add_marks(db, marks, now)
             db.execute(

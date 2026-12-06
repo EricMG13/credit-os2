@@ -75,7 +75,6 @@ _ALIASES = {
     "quote_date": "quoteDate",
     "zSpread": "z_spread",
     "net_lev": "net_leverage",
-    "net_leverage": "net_debt_to_ebitda",
     "gross_lev": "total_debt_to_ebitda",
     "int_cov": "ebitda_to_cash_interest",
     "bloomberg": "Bloomberg",
@@ -150,19 +149,19 @@ def _check_leaf(node: Mapping[str, Any], op: str, *, legacy: bool = False) -> No
     equality = op in _EQUALITY_OPS
     flags = equality and field.startswith("completeness.")
     numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
-    for arg in _predicate_args(node, op):
+    for arg in _predicate_args(node, op, legacy=legacy):
         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
             _check_bound(arg, flags=flags, numeric=numeric)
 
 
-def _predicate_args(node: Row, op: str) -> Sequence[object]:
+def _predicate_args(node: Row, op: str, *, legacy: bool) -> Sequence[object]:
     if op == "in":
         if not isinstance(values := node.get("values"), list):
             raise QueryError("invalid_predicate")
         return values
     if op == "between":
         lo, hi = node.get("min"), node.get("max")
-        if lo is None and hi is None:
+        if lo is hi is None and not (legacy and node.get("unit", "").strip()):
             raise QueryError("invalid_predicate")
         return lo, hi
     if op == "is_missing":
@@ -250,8 +249,8 @@ def _field_record(row: Row, field: str, period: object) -> Any:
     if field in _RV_SIZE_FIELDS:
         key, alias = "Size", "size"
     nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
-    if group == "cp1.ratio" and nested is None and isinstance(data, Mapping):
-        nested = data.get(_ALIASES.get(alias, alias))
+    if group == "cp1.ratio" and nested is None and alias == "net_leverage":
+        nested = data.get("net_debt_to_ebitda") if isinstance(data, Mapping) else None
     if group == "cp1.ratio" and period not in (None, ""):
         return nested
     return row.get(_FIELDS.get(field, field), nested)

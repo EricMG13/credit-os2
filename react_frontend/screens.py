@@ -21,7 +21,7 @@ import sqlite3
 import stat
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -1117,10 +1117,12 @@ def probe(sources: Sources) -> str:
     library = [dataclasses.astuple(one) for one in sources.library()]
     projection: str | tuple[int, int, int] = "missing"
     if (path := sources.signal_projection_path) is not None:
-        with suppress(FileNotFoundError):
+        try:
             info = path.lstat()
             if not stat.S_ISLNK(info.st_mode):
                 projection = info.st_mtime_ns, info.st_size, info.st_ino
+        except (FileNotFoundError, NotADirectoryError):
+            projection = "missing"
     return fingerprint(
         digest,
         published,
