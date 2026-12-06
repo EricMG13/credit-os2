@@ -821,12 +821,16 @@ def chips_with(
         if section["level"] == 2:
             findings = section["heading"].strip().lower().startswith("findings")
         for block in section["blocks"]:
+            if block["type"] == "tableError":
+                continue
             if block["type"] == "table":
                 head = block["headers"]
                 claim = is_claim_table(findings, section["heading"], head)
                 rows = [Row(r["line"], r["cells"], head, claim) for r in block["rows"]]
-            else:
+            elif block["type"] in ("text", "paragraph"):
                 rows = [Row(block["line"], [block["text"]], [], False)]
+            else:
+                continue
             for row in rows:
                 if found := chips_for_cells(row, module, pages):
                     result[f"{output_id}:{row.line}"] = found

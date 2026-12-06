@@ -147,12 +147,14 @@ def test_states_stay_distinct_not_in_this_run_not_in_pathway_unreadable() -> Non
         "| Field | Period | Value | Unit | Basis |", "| Name | Period | Value | Unit | Basis |"
     )
     torn = _proof("CP-1").replace("| Field | Period | Value | Unit | Basis |", "| Field | Period |")
+    unparsed = "Body before first heading\n" + _proof("CP-1")
     page = coverage.coverage(
         _publication(
             [
                 ("old", "CP-1", older, ["CP-0", "CP-1"]),
                 ("bad", "CP-1", broken, None),
                 ("torn", "CP-1", torn, None),
+                ("unparsed", "CP-1", unparsed, None),
                 ("neat", "CP-1", _proof("CP-1"), ["CP-1"]),
             ]
         )
@@ -165,11 +167,15 @@ def test_states_stay_distinct_not_in_this_run_not_in_pathway_unreadable() -> Non
     assert states["neat"]["CP-1"] == {"state": "typed"}
     assert states["bad"]["CP-1"]["state"] == "unreadable"
     assert states["bad"]["CP-1"]["reason"]
-    assert states["torn"]["CP-1"] == {"state": "unreadable"}  # the parser could not read it
+    assert states["torn"]["CP-1"]["state"] == "unreadable"
+    assert states["torn"]["CP-1"]["reason"]
+    assert states["unparsed"]["CP-1"] == {"state": "unreadable"}  # the parser could not read it
     assert states["bad"]["CP-2"] == {"state": "plan-unknown"}  # no recorded plan: no guess
-    assert not [f for f in page["facts"] if f["issuer"] == "bad" and f.get("typed")]
+    assert not [f for f in page["facts"] if f["issuer"] in ("bad", "torn") and f.get("typed")]
     bad_cell = next(i for i in page["issuers"] if i["key"] == "bad")["runs"][0]["cells"]["CP-1"]
     assert bad_cell["issue"] is True
+    torn_cell = next(i for i in page["issuers"] if i["key"] == "torn")["runs"][0]["cells"]["CP-1"]
+    assert torn_cell["issue"] is True
     # The asked-for module with no handoff is said so, not "not in pathway".
     asked = coverage.coverage(_publication([("old", "CP-1", older, ["CP-1", "CP-1A"])]))
     assert asked is not None and asked["issuers"][0]["typed"]["CP-1A"] == {"state": "no-handoff"}
