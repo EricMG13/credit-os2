@@ -29,13 +29,17 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
+from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
+from .coverage_engine import query_engine, statements
+from .coverage_engine.authz import AuthzDenied, CoverageAuthorizer, Principal, SharePolicyError
 from .failure_streak import FailureStreak
 from .market import MarketStoreCorrupt
 from .screen_periods import change_label
@@ -1072,15 +1076,26 @@ def _signed_in(account: account_store.Account | None) -> account_store.Account:
     return account
 
 
-def _guard(call: Callable[[], Any]) -> Any:
+def _guard(call: Callable[[], http_base.Reply]) -> http_base.Reply:
     try:
         return call()
-    except store_mod.ScreenError as error:
-        raise http_base.refuse(400, str(error)) from None
+    except store_mod.V2SchemaRequired:
+        raise http_base.refuse(409, "v2_screen_requires_schema_2") from None
+    except store_mod.RevisionConflict as error:
+        raise http_base.Reply(409, {"error": "revision_conflict", "message": str(error)}) from None
+    except SharePolicyError as error:
+        raise http_base.Reply(400, {"error": "share_policy", "message": str(error)}) from None
+    except AuthzDenied as error:
+        code = "forbidden" if error.status == 403 else "not_found"
+        raise http_base.Reply(error.status, {"error": code, "message": error.message}) from None
     except store_mod.Forbidden as error:
         raise http_base.refuse(403, str(error)) from None
     except store_mod.Missing as error:
         raise http_base.refuse(404, str(error)) from None
+    except (StoreError, account_store.StoreError, json.JSONDecodeError):
+        raise
+    except ValueError as error:
+        raise http_base.refuse(400, str(error)) from None
 
 
 def _now() -> datetime:
@@ -1099,44 +1114,140 @@ def level_fields() -> frozenset[str]:
     )
 
 
-def _check_levels(body: Any) -> None:
-    """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
-    levels = _guard(lambda: store_mod.validate(body))["notify"]["levels"]
+_V2_LEVEL_FIELDS = query_engine._NUMERIC | {
+    "rv.z_spread",
+    "cp1.ratio.net_leverage",
+    *(f"cp1.ratio.{key}" for key in statements._RATIOS),
+    *screens_v2._FIELDS.values(),
+    *(f"cp2.factor.{name}" for name in FACTORS),
+}
+
+
+def _check_levels(clean: Mapping[str, Any], schema: int) -> None:
     allowed = level_fields()
-    for level in levels:
-        if level["field"] not in allowed:
-            raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
+    for level in clean["notify"]["levels"]:
+        field = level["field"]
+        if schema == 2 and (field in _V2_LEVEL_FIELDS or field.removeprefix("legacy:") in allowed):
+            continue
+        if field not in allowed:
+            raise store_mod.ScreenError("a level takes a numeric Coverage data field id")
+
+
+def _schema(handler: http_base.Handler, url: SplitResult) -> int:
+    header = handler.headers.get_all("X-Coverage-Schema") or []
+    if url.query not in ("", "schema=2") or header not in ([], ["2"]):
+        raise http_base.refuse(400, "Invalid screen schema negotiation.")
+    return 2 if url.query or header else 1
+
+
+def _selectors(screen: Mapping[str, Any]) -> tuple[Mapping[str, object], Mapping[str, object]]:
+    if screen.get("schemaVersion") == 2:
+        return screen["scope"], screen["recommendationReference"]
+    return {"kind": "all"}, {"kind": "none"}
+
+
+class _ScreenAccess:
+    def __init__(self, principal: Principal, authorizer: CoverageAuthorizer) -> None:
+        self.account = _signed_in(principal.account)
+        self.principal = principal
+        self.authorizer = authorizer
+        self.admin = self.account.profile_type == "admin"
+
+    def can_read(self, screen: Mapping[str, Any]) -> bool:
+        if screen["owner"] == self.account.id:
+            return True
+        try:
+            self.authorizer.authorize_query_request(self.principal, *_selectors(screen))
+        except AuthzDenied:
+            return False
+        return True
+
+    def authorize_write(self, clean: Mapping[str, Any], stored_desk_default: bool) -> None:
+        scope, rec_ref = _selectors(clean)
+        self.authorizer.authorize_query_request(self.principal, scope, rec_ref)
+        if clean["shared"]:
+            self.authorizer.authorize_share_view(
+                self.principal,
+                scope=scope,
+                rec_ref=rec_ref,
+                desk_default=(clean["deskDefault"] != stored_desk_default),
+            )
+
+
+def _screen_listing(store: store_mod.Store, access: _ScreenAccess, schema: int) -> http_base.Reply:
+    omitted = 0
+    if schema == 2:
+        listed = store.listing_v2(access.account.id)
+    else:
+        listed, omitted = store.listing_v1_with_omitted(access.account.id)
+    body: dict[str, Any] = {"screens": [screen for screen in listed if access.can_read(screen)]}
+    if omitted:
+        body["omittedV2Only"] = omitted
+    return http_base.Reply(200, body)
+
+
+def _save_screen(
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    access: _ScreenAccess,
+    schema: int,
+    screen_id: str | None = None,
+) -> http_base.Reply:
+    account_id = access.account.id
+    body = handler.json_body(_MAX_BODY)
+    stored = store.get(account_id, screen_id, schema=schema) if screen_id is not None else None
+    revision = None
+    if schema == 2 and stored is not None:
+        if not access.can_read(stored):
+            raise store_mod.Missing("no such screen")
+        revision = body.pop("revision", None) if isinstance(body, dict) else None
+        if type(revision) is not int or revision != stored["revision"]:
+            raise store_mod.RevisionConflict("screen revision changed")
+    clean = screens_v2.validate_v2(body) if schema == 2 else store_mod.validate(body)
+    _check_levels(clean, schema)
+    access.authorize_write(clean, stored["deskDefault"] if stored else False)
+    if screen_id is None:
+        made = store.create(account_id, admin=access.admin, record=body, now=_now(), schema=schema)
+        return http_base.Reply(200, made)
+    done = store.update(
+        account_id,
+        admin=access.admin,
+        screen_id=screen_id,
+        record=body,
+        now=_now(),
+        schema=schema,
+        expected_revision=revision,
+    )
+    return http_base.Reply(200, done)
 
 
 def _screens_reply(
-    handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
+    handler: http_base.Handler,
+    path: str,
+    store: store_mod.Store,
+    access: _ScreenAccess,
+    schema: int,
 ) -> http_base.Reply:
-    admin = account.profile_type == "admin"
     if path == PREFIX:
         if handler.command == "GET":
-            return http_base.Reply(200, {"screens": store.listing(account.id)})
+            return _screen_listing(store, access, schema)
         if handler.command == "POST":
-            body = handler.json_body(_MAX_BODY)
-            _check_levels(body)
-            made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
-            return http_base.Reply(200, made)
+            return _save_screen(handler, store, access, schema)
         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
     screen_id = path[len(PREFIX) + 1 :]
     if not screen_id.isalnum() or len(screen_id) > 64:
         raise http_base.refuse(404, "no such screen")
+    if handler.command == "GET":
+        screen = store.get(access.account.id, screen_id, schema=schema)
+        if schema == 2 and not access.can_read(screen):
+            raise store_mod.Missing("no such screen")
+        return http_base.Reply(200, screen)
     if handler.command == "PUT":
-        body = handler.json_body(_MAX_BODY)
-        _check_levels(body)
-        done = _guard(
-            lambda: store.update(
-                account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
-            )
-        )
-        return http_base.Reply(200, done)
+        return _save_screen(handler, store, access, schema, screen_id)
     if handler.command == "DELETE":
-        _guard(lambda: store.delete(account.id, screen_id))
+        store.delete(access.account.id, screen_id)
         return http_base.Reply(200, {"deleted": screen_id})
-    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
+    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, PUT, DELETE"})
 
 
 def _read_ids(body: Any) -> list[int] | None:
@@ -1156,8 +1267,8 @@ def reply(
     handler: http_base.Handler,
     url: SplitResult,
     store: store_mod.Store | None,
-    account: account_store.Account | None,
-    signal_links: Callable[[], Mapping[str, Any]] | None = None,
+    principal: Principal,
+    authorizer: CoverageAuthorizer,
 ) -> http_base.Reply | None:
     """The saved-screen and notification routes; None for any other path."""
     path = url.path
@@ -1166,22 +1277,23 @@ def reply(
         return None
     if store is None:
         raise http_base.refuse(404, "Saved screens are unavailable here.")
-    person = _signed_in(account)
-    if url.query or url.fragment:
+    access = _ScreenAccess(principal, authorizer)
+    if url.fragment or (url.query and path in (NOTIFICATIONS, READ)):
         raise http_base.refuse(400, "Invalid request.")
     if path == NOTIFICATIONS:
         if handler.command != "GET":
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
-        held = store.notifications(person.id)
+        held = store.notifications(access.account.id)
         return http_base.Reply(
             200, {"notifications": held, "unread": sum(not n["read"] for n in held)}
         )
     if path == READ:
         if handler.command != "POST":
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
-        changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
+        changed = store.mark_read(access.account.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
-    return _screens_reply(handler, path, store, person)
+    schema = _schema(handler, url)
+    return _guard(lambda: _screens_reply(handler, path, store, access, schema))
 
 
 # ---------------------------------------------------------------- Signal links (admin)
