@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from deploy_workflow.accounts.store import PROFILE_TYPES, Account
+from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 
+_LOG = logging.getLogger(__name__)
+# What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
+# the filesystem. Nothing else is caught.
+_LOOKUP_ERRORS = (StoreError, sqlite3.Error, OSError)
 SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
 _PREVIEW = "Not available in preview mode."
 _RUN_MISSING = "Run portfolio not found."
@@ -216,14 +222,17 @@ class ScreenAccessPolicy:
     def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
         if non_private_selectors(scope, reference):
             return True
-        account = self._lookup(owner)
-        if account is None:
-            return False
         try:
+            account = self._lookup(owner)
+            if account is None:
+                return False
             self._authorizer.authorize_share_view(
                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
             )
         except (AuthzDenied, SharePolicyError):
+            return False
+        except _LOOKUP_ERRORS as error:
+            _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
             return False
         return True
 
@@ -234,18 +243,22 @@ class ScreenAccessPolicy:
 
     def alert_pass(self) -> Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]:
         """`alert_allowed` for one evaluator pass: each owner's account is read once, however
-        many screens the owner has."""
+        many screens the owner has. A failing lookup pauses the alert."""
         accounts: dict[int, Account | None] = {}
 
         def allowed(owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
-            if owner not in accounts:
-                accounts[owner] = self._lookup(owner)
-            account = accounts[owner]
-            if account is None:
+            try:
+                if owner not in accounts:
+                    accounts[owner] = self._lookup(owner)
+                account = accounts[owner]
+                if account is None:
+                    return False
+                ok, _status = self._authorizer.authorize_background_alert(
+                    account, scope=scope, rec_ref=reference, mode=self._mode(owner)
+                )
+            except _LOOKUP_ERRORS as error:
+                _LOG.warning("screen alert check failed, alert paused for owner %s: %r", owner, error)
                 return False
-            ok, _status = self._authorizer.authorize_background_alert(
-                account, scope=scope, rec_ref=reference, mode=self._mode(owner)
-            )
             return ok
 
         return allowed

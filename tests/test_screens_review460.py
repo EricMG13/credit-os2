@@ -80,3 +80,32 @@ def test_an_evaluator_pass_looks_each_owner_up_once(tmp_path: Path) -> None:
     calls.clear()
     assert len(store.evaluation_inputs()[0]) == 3
     assert calls == [1]
+
+
+class _Failing(Exception):
+    pass
+
+
+@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("disk"), account_store.StoreError("bad")])
+def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
+    tmp_path: Path, lists: watchlists.WatchlistStore, error: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    broken = False
+
+    def lookup(owner: int) -> Account | None:
+        if broken:
+            raise error
+        return {1: OWNER, 2: OTHER}.get(owner)
+
+    store = screens.Store(tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), lookup))
+    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
+    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
+    record = _v2(shared=True, scope=scope, notify={"membership": True})
+    made = store.create(1, admin=False, record=record, now=NOW, schema=2)
+    broken = True
+    with caplog.at_level(logging.WARNING):
+        assert store.listing_v2(2) == []
+        with pytest.raises(screens.Missing):
+            store.get(2, made["id"], schema=2)
+        assert store.evaluation_inputs()[0] == []
+    assert any(r.levelno == logging.WARNING and type(error).__name__ in r.getMessage() for r in caplog.records)
