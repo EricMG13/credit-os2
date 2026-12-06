@@ -135,7 +135,7 @@ export function ScopeBar({
           <FilterDrawer meta={meta} filters={selection.filters} onApply={changeFilters} />
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-3 items-end gap-3">
         {choose("scope", "Scope", scopeChoices(meta))}
         {choose("reference", "Recommendation reference", referenceChoices(meta))}
         {choose("period", "Period", [DEFAULT_SELECTION.period, ...meta.periods.map(periodChoice)])}

@@ -30,7 +30,13 @@ const meta = {
 const cp1 = { ratio: { [m]: { value: "3.25", unit: "x", origin: "computed" } } };
 const ratings = [{ agency: "S&P", symbol: "B+", date: "2024-09-30", watch: "*-" }];
 const rec = { status: "proposed", finalRecommendation: "Modest OW", cp1, ratings };
-const iss = { ...acme, composite: "B+", traceId: "issuer-acme", ...rec };
+const iss = {
+  ...acme,
+  composite: "B+",
+  traceId: "issuer-acme",
+  ...rec,
+  tranches: [{ key: "loan", assetClass: "Loan", maturity: { text: "2027-11-07" } }],
+};
 const ex = { preview: 0, unverified: 0, missing: 0 };
 const ok = (d: object, snapshotRevision = "rev") =>
   Response.json({ data: d, schemaVersion: 2, snapshotRevision, warnings: [] });
@@ -88,7 +94,10 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(d.getAllByText("B+")).toHaveLength(2);
   expect(d.getByTitle("on watch *-")).toBeVisible();
   shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
-  expect(d.getAllByText("–")).toHaveLength(6);
+  expect(d.getAllByText("–")).toHaveLength(9);
+  expect(
+    within(d.getByRole("grid", { name: "Tranche and RV summary" })).getByText("2027-11-07"),
+  ).toHaveClass("whitespace-nowrap");
   const trigger = btn("Trace", d);
   const [tf, rf] = [vi.spyOn(trigger, "focus"), vi.spyOn(row, "focus")];
   press(trigger);

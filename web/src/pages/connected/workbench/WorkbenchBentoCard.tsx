@@ -1,11 +1,28 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import {
+  Children,
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  type ReactNode,
+} from "react";
 import { ArrowDownLeft, ArrowUpRight } from "@untitledui/icons";
 import { Button } from "@/components/base/buttons/button";
 import { serviceText } from "../api";
 import { useWidth } from "../coverage/useWidth";
 
+const SingleRowContext = createContext(false);
+
 export function WorkbenchBentoRow({ children }: { children: ReactNode }) {
-  return <div className="@container grid grid-cols-12 gap-4 items-stretch">{children}</div>;
+  const single = Children.toArray(children).length <= 1;
+  return (
+    <div
+      className={`@container grid items-stretch gap-4 ${single ? "grid-cols-1 [&>*]:col-span-full" : "grid-cols-12"}`}
+    >
+      <SingleRowContext.Provider value={single}>{children}</SingleRowContext.Provider>
+    </div>
+  );
 }
 
 type Props = {
@@ -36,8 +53,10 @@ export function WorkbenchBentoCard({
   const heading = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [plotRef, width] = useWidth<HTMLDivElement>(520);
+  const singleRow = useContext(SingleRowContext);
   const stacked = defaultSpan === 6 && width > 0 && width < minPlotWidth;
-  const canExpand = kind !== "table" && activeView !== "table" && defaultSpan === 6 && !stacked;
+  const canExpand =
+    kind !== "table" && activeView !== "table" && defaultSpan === 6 && !stacked && !singleRow;
   const isExpanded = expanded && canExpand;
   const Icon = isExpanded ? ArrowDownLeft : ArrowUpRight;
 

@@ -38,7 +38,11 @@ type Tranche = NonNullable<IssuerDetail["tranches"]>[number];
 const tName = (r: Tranche) => w(r.rv?.["Loan Type"] || (r.assetClass ?? r.rv?.["Asset Class"]));
 const cols: DataTableColumn<Tranche>[] = [
   { key: "assetClass", header: "Tranche", cell: tName },
-  { key: "maturity", header: "Maturity", cell: (r) => w(r.maturity?.text) },
+  {
+    key: "maturity",
+    header: "Maturity",
+    cell: (r) => <span className="whitespace-nowrap">{w(r.maturity?.text)}</span>,
+  },
   { key: "rating", header: "Rating · computed", cell: (r) => rtg(r.composite) },
   { key: "dm", header: "3Y DM (bps)", numeric: true, cell: (r) => w(r.rv?.mid_3y_dm) },
   { key: "ytm", header: "YTM (%)", numeric: true, cell: (r) => w(r.rv?.mid_ytm) },
@@ -84,7 +88,7 @@ function Drawer(p: DP) {
       dialogRef={dialog}
       className="max-w-[520px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
-      dialogClassName="gap-0 overflow-hidden tabular-nums"
+      dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums"
     >
       <Header className="shrink-0 border-b border-border-hairline pb-4">
         <h2 className="mr-8 text-h4 font-semibold wrap-anywhere text-text-primary">
@@ -274,13 +278,15 @@ export function IssuerInspector(p: Props) {
             </div>
           )}
           {others.length > 0 && (
-            <section className="flex flex-wrap items-baseline gap-3">
+            <section className="grid gap-2">
               <h3 className={hCls}>Peers</h3>
-              {others.map(({ key, name }) => (
-                <Button key={key} {...link} onPress={onPeer.bind(null, key)}>
-                  {w(name)}
-                </Button>
-              ))}
+              <div className="flex flex-wrap gap-3">
+                {others.map(({ key, name }) => (
+                  <Button key={key} {...link} onPress={onPeer.bind(null, key)}>
+                    {w(name)}
+                  </Button>
+                ))}
+              </div>
             </section>
           )}
           {href && (
