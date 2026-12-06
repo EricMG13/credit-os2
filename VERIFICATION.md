@@ -4,6 +4,50 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
+
+- **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
+  integration PR (owner 2026-12-01 rule for stalled stacks; owner chose it 2026-12-06). The only conflict was
+  `.importlinter`, resolved by union. `main` later moved to `99519612c` (#457, agent docs; no overlap), and it was
+  merged into the branch. Ledger not read (no `.superpowers/dev.sqlite` in this cloud checkout).
+- **Owner decisions 2026-12-06:**
+  - D-W2-02 A and D-W2-03 A: 4th rounds on #450/#454.
+  - H1: the run sector carries RV Level 2 only.
+  - H4: drop computed debt/EBITDA and cover fallbacks.
+  - M6: downside by designation only; the CP-2A key expects a gap.
+  - Fix latent bugs now; defer design gaps M4/M5/M9 and the Lows as follow-up tasks.
+- **Reviews on the integrated candidate:**
+  - `mx-adversary` ×2 (auth/HTTP; concurrency/purge/pins) and `mx-architect` pre-merge (manual; no
+    `adversarial-reviewer` skill): 4 High, 14 Medium.
+  - `/code-review`: 5 important. `/security-review`: none.
+  - Scoped re-reviews of every fix (`mx-adversary`, `mx-precise`).
+  - All High/Medium fixed test-first by `mx-feature`. Each fix's test failed first.
+- **Answer-key lines changed on owner rulings only:**
+  - `test_market_match_answer_key.py:161` and `test_market_match_http.py:72` (H1).
+  - `test_coverage_risk_answer_key.py` CP-2A dumbbells → gap (M6).
+- **Gates (`env -i`, `uv run --no-sync`; deps synced once with the full environment because `env -i` strips the
+  proxy CA; `pyproject.toml`/`uv.lock` unchanged):** see the PR for the final head's lint-imports, quality gate,
+  bandit and targeted pytest results. Browser proof of Start Run pre-fill (Level 2) and RV history/purge in
+  Chromium passed on `837453c90`.
+- **Ledger lines** (originals: agent and gates-first-pass not established from PR evidence):
+  - #438–#449, #451, #453, #455, #456: agent=not known fix-rounds=not known gates-first-pass=not known.
+  - #450 (D-W2-02), #454 (D-W2-03): agent=mx-feature fix-rounds=4 (4th owner-authorised) gates-first-pass=not known.
+  - PM fix D-W2-03 `_currency`: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - PM fix D-W2-02 pin lock/deadline/close: agent=mx-feature fix-rounds=0 gates-first-pass=n.
+  - PM fix watchlist byte budgets: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix H1 sector Level 2: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - PM fix H2/H4 statements: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix M6 designation: agent=mx-feature fix-rounds=0 gates-first-pass=n.
+  - PM fix H3/M1–M3/M7 query/service: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix history/Signal A–D: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix code-review statements/query/history/B608: agent=mx-feature fix-rounds=0 gates-first-pass=n.
+  - PM fix code-review watchlist admin flags: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - PM fix screens v2 evaluator skip: agent=mx-feature fix-rounds=0 gates-first-pass=y.
+- **Not verified:**
+  - The `confidence-review`, `rewrite-tournament`, `/sweep` and Impeccable skills are absent in the cloud.
+  - Coverage engine HTTP is not wired (latent code), so there is no end-to-end HTTP or browser test of it.
+  - Full and slow suites not run. Logins under `HOME` stay readable to `env -i` runs.
+
 ## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
 
 - **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
@@ -941,39 +985,3 @@ Fallow 0; `test_repo_rules.py` 32 passed.
 - S2-T12: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
 - S2-T12b: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet effort=low/unverified cost=subscription.
 - Not verified: S2's own full gates on the candidate (running when landed; the coordinator's gates above are on the identical tree); the S6-Q26 handler's 300 ms window undoes a wheel gesture inside it (S2's Low, end batch); S2's ledger lines for the S6-Q26 and knip commits are in the L-S2b entry. CI: run 46848664085 on `0f44c5ef7` success.
-
-## 2026-12-02 — Design grill L-S1d: C-P3 notation remainder and C-D3-5b (`d0c3af383`)
-
-`design/base` `164ebe334` → `d0c3af383`. S1 (6): `9d1b0dc7` (C-D3-5b, `DESIGN.md` inline-basis exceptions), `c9f14f96`
-(answer key: notation scan of the 55 in-scope unowned files), `e520e0b8`, `f6111b7a` (key exemptions), `08e38abe`,
-`49add32a` (key exemptions); tree-equal to `design/s1-foundation` `49add32a1` for their 30 files. No conflicts. The
-key's `NOT_DISPLAY` (12 entries, each with exact code and reason; a stale entry fails) holds only CSS geometry,
-written period keys compared by equality, an accessible name's words and generated axis-tick formatting: none
-is a module-written figure (coordinator's check). Four test files also change on S2's branch; hunks do not
-overlap. Gates: `npm --prefix web run gates` 0 (761 files, 11,682 tests); `proof:connected` 0 (Chrome and Edge,
-this Mac); quality gate `--base 164ebe334` 0 (no Python changed); `--checks security` 0; gitleaks 0; Fallow 0;
-`test_repo_rules.py` 32 passed.
-
-- S1-T10 C-P3 notation pass: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S1-T11 C-D3-5b `DESIGN.md`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet effort=low/unverified cost=subscription.
-- CI: run 46840258458 on `097a982c3`, success.
-- Not verified: S1's render check shows only S2's two Overview `<summary>` targets (fixed on S2's branch).
-
-## 2026-12-02 — Design grill L-S5b part 1: S5-T5a (Secured lev reader, calendar payload) with landing fix (`3a30ac39b`)
-
-`design/base` `ad7525953` → `3a30ac39b`. S5 (10, keys before code): `6833635c8`, `91d7a8352`, `c84fdeaf3`,
-`b15e557ce`, `0cd82b9bc`, `d478b510e`, `5fd5d5342`, `011a46cbe`, `70d6cf774`, `941e436b5` (tree-equal to
-`design/s5-library` `6d7ac1431` for their 9 files). No conflicts. Keys: K5c amendments `c84fdeaf3`, `0cd82b9bc`
-stricter (explicit gaps for `None`; added cases); K5b `70d6cf774` re-wraps the docstring only (no code or
-assertion changed). `react_frontend/__init__.py` passes `calendar` (C-D3-2) and `securedLeverage` (O-18 revised).
-Landing fix `3a30ac39b` (mx-scaffold): `tests/test_react_performance.py` and `connected-proof.mjs`
-`checkCompactLibrary` pin the index's run fields exactly and now include both (exact sets kept, size bound
-kept); S5's gates did not include either. Gates: `npm --prefix web run gates` 0 (760 files, 11,634 tests,
-before the fix); after the fix lint 0, `test:scripts` 0, build 0, `proof:connected` 0 (Chrome and Edge, this
-Mac); Python 125 passed (performance, library cards, both keys, repo rules); quality gate `--base ad7525953` 0;
-`--checks security` 0; `lint-imports` 0; gitleaks 0; Fallow 0.
-
-- S5-T5a-1 Secured lev reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S5-T5a-2 calendar payload: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- T9 landing fix (index field sets): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff E501 on its comment, rewrapped) model=sonnet effort=low cost=subscription.
-- Not verified: 4 local pytest failures (`test_react_frontend_failure_logging.py` x2, `test_react_frontend_run_activity_modules.py` x2) are this Mac's 119-character pytest temp root against `inbox/layout.py`'s 80-character limit, unrelated (CI runs them); the desk fields (K5) wait for L-S4b1; (CI run 46833615979 on `164ebe334`: success).
