@@ -64,7 +64,7 @@ from deploy_workflow.handoff_contract import (
     SignalAuthorityVerifier,
     verify_admitted_signal,
 )
-from deploy_workflow.intel.leak_guard import check_outbound_text
+from deploy_workflow.intel.leak_guard import CPNEWS_ALLOWED_PILLARS, check_outbound_text
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
 from deploy_workflow.model.budget import Budget, BudgetError, OverrunStop, exact_multiply, exact_sum
 from deploy_workflow.model.configs import CONFIGS
@@ -108,18 +108,24 @@ from deploy_workflow.research.plan import (
 )
 from deploy_workflow.research.weblookup import (
     EVENT_LABEL,
+    SEARCH_COUNTS_FILE,
     EdgarResult,
     KnownPages,
     Refused,
     Retained,
     RunScope,
     Runtime,
+    RunWebBudget,
+    SecPacer,
     WebLookup,
     _fetch_key,
     bare_host_problem,
+    init_search_counts,
     known_pages,
     names_web_source,
     neutralise,
+    read_search_counts,
+    reserve_search_slot,
     retained_rows,
     row_cells,
     sources_rows,
@@ -191,15 +197,15 @@ def web_search_offered(ruled: bool, module_id: str, case_kind: str) -> bool:
 
 def host_web_search_offered(enabled: bool, module_id: str, case_kind: str) -> bool:
     """Whether ``module_id`` of a ``case_kind`` run gets host-controlled Python search tools."""
-    return enabled and module_id == WEB_SEARCH_MODULE and case_kind in WEB_SEARCH_CASE_KINDS
+    return enabled and module_id in WEB_LOOKUP_MODULES and case_kind in WEB_SEARCH_CASE_KINDS
 
 
 # Web lookup (Ruling R1: on by default for public and private cases): fetch_page and the SEC
-# EDGAR tools, which make no provider call, so they need no ruling and hold no fee. Only the
-# research module is offered them. The launcher's Lookup line, the loop and the run's loop.json
-# all ask this one function.
-WEB_LOOKUP_MODULES = ("CP-DR",)
+# EDGAR tools, which make no provider call, so they need no ruling and hold no fee.
+# The launcher's Lookup line, the loop and the run's loop.json all ask these functions.
+WEB_LOOKUP_MODULES = ("CP-DR", "CP-NEWS")
 WEB_LOOKUP_SETTINGS = ("default", "on", "off")
+MODULE_MAX_SEARCHES: Mapping[str, int] = MappingProxyType({"CP-DR": 16, "CP-NEWS": 12})
 
 
 def web_lookup_offered(setting: str, module_id: str, case_kind: str) -> bool:
@@ -213,6 +219,19 @@ def web_lookup_offered(setting: str, module_id: str, case_kind: str) -> bool:
     if module_id not in WEB_LOOKUP_MODULES or setting == "off":
         return False
     return setting == "on" or case_kind in WEB_SEARCH_CASE_KINDS
+
+
+def web_lookup_modules(
+    module_ids: Sequence[str],
+    setting: str = "on",
+    case_kind: str = "public",
+) -> tuple[str, ...]:
+    """All planned modules in ``module_ids`` that are offered web lookup."""
+    if setting not in WEB_LOOKUP_SETTINGS:
+        raise ValueError(
+            f"web_lookup must be one of {', '.join(WEB_LOOKUP_SETTINGS)}, not {setting!r}"
+        )
+    return tuple(m for m in dict.fromkeys(module_ids) if web_lookup_offered(setting, m, case_kind))
 
 
 def recorded_web_lookup(loop_json: Path) -> str | None:
@@ -230,13 +249,12 @@ def settled_web_lookup(
     settled against the run's modules and case kind. A setting that would settle differently from
     the record is refused: the folder's loop.json holds it and a relaunch may not change it. The
     comparison is with what the setting settles to (what a fresh folder would record), not with the
-    raw flag: a run without CP-DR started with ``--web-lookup on`` recorded ``off``."""
+    raw flag: a run without a lookup module started with ``--web-lookup on`` recorded ``off``."""
     if setting not in WEB_LOOKUP_SETTINGS:
         raise ValueError(
             f"web_lookup must be one of {', '.join(WEB_LOOKUP_SETTINGS)}, not {setting!r}"
         )
-    module = next((m for m in WEB_LOOKUP_MODULES if m in module_ids), None)
-    fresh = "on" if module and web_lookup_offered(setting, module, case_kind) else "off"
+    fresh = "on" if web_lookup_modules(module_ids, setting, case_kind) else "off"
     if recorded is None:
         return fresh
     if setting != "default" and fresh != recorded:
@@ -977,7 +995,7 @@ def _extract_news_pack_protections(
     prose = [p.strip() for p in extra_prose if isinstance(p, str) and p.strip()]
     files = [f.strip() for f in extra_files if isinstance(f, str) and f.strip()]
     aliases = [a.strip() for a in extra_aliases if isinstance(a, str) and a.strip()]
-    if task.module_id == "CP-NEWS":
+    if getattr(task, "module_id", "") == "CP-NEWS":
         for source_name in ("news_pack_view.json", "_news_pack.json"):
             if (raw := task.sources.get(source_name)) is not None:
                 _collect_news_pack_json(raw, prose, files, aliases)
@@ -986,6 +1004,98 @@ def _extract_news_pack_protections(
         list(dict.fromkeys(files)),
         list(dict.fromkeys(aliases)),
     )
+
+
+_CPNEWS_PILLAR_BASE_WORDS = frozenset(
+    {
+        "ratings",
+        "rating",
+        "downgrade",
+        "upgrade",
+        "refinancing",
+        "amendment",
+        "amendments",
+        "covenant",
+        "covenants",
+        "liquidity",
+        "acquisition",
+        "acquisitions",
+        "disposal",
+        "disposals",
+        "earnings",
+        "guidance",
+        "litigation",
+        "regulator",
+        "regulators",
+        "regulatory",
+        "default",
+        "defaults",
+        "restructuring",
+        "bond",
+        "bonds",
+        "loan",
+        "loans",
+        "debt",
+        "credit",
+        "capital",
+        "structure",
+        "lme",
+        "management",
+        "governance",
+        "legal",
+        "news",
+        "press",
+        "release",
+        "announcement",
+        "outlook",
+        "creditwatch",
+        "maturity",
+        "facility",
+        "notes",
+        "term",
+        "issuer",
+        "and",
+        "or",
+        "of",
+        "the",
+        "for",
+        "in",
+        "on",
+    }
+)
+CPNEWS_PUBLIC_PILLAR_TERMS: frozenset[str] = _CPNEWS_PILLAR_BASE_WORDS | frozenset(
+    tok for pillar in CPNEWS_ALLOWED_PILLARS for tok in re.findall(r"[a-z0-9]+", pillar.lower())
+)
+_ISO_DATE_TOKEN = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _classify_cpnews_token(
+    raw_token: str, declared_tokens: frozenset[str]
+) -> tuple[bool, bool, str | None]:
+    core = raw_token.strip(".,;:!?()[]{}\"'")
+    if not core or core == "&":
+        return True, False, None
+    if _ISO_DATE_TOKEN.fullmatch(core):
+        try:
+            date.fromisoformat(core)
+        except ValueError:
+            return False, False, None
+        return True, False, core
+    parts = [p for p in re.split(r"[-/&]+", core) if p]
+    if not parts:
+        return False, False, None
+    saw_declared = False
+    for part in parts:
+        norm = _normalise_leak_text(part)
+        if norm in declared_tokens:
+            saw_declared = True
+        elif norm in CPNEWS_PUBLIC_PILLAR_TERMS or (
+            norm.isdigit() and len(norm) == 4 and 1900 <= int(norm) <= 2100
+        ):
+            continue
+        else:
+            return False, False, None
+    return True, saw_declared, core
 
 
 class ModuleTools:
@@ -1009,6 +1119,7 @@ class ModuleTools:
         extra_protected_prose: Sequence[str] = (),
         extra_protected_files: Sequence[str] = (),
         issuer_aliases: Sequence[str] = (),
+        run_budget: RunWebBudget | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.strip_markers = strip_markers
@@ -1017,6 +1128,7 @@ class ModuleTools:
         self.search_client = search_client
         self.depth_tracker = depth_tracker
         self.allow_signal_search = allow_signal_search
+        self._run_budget = run_budget
         prose, files, aliases = _extract_news_pack_protections(
             task, extra_protected_prose, extra_protected_files, issuer_aliases
         )
@@ -1101,7 +1213,7 @@ class ModuleTools:
         damaged index or an unreadable page is logged and skipped, not hidden: the lookup tools
         refuse the same way when called, and a quote cited to a skipped page is rejected."""
         try:
-            items = retained_rows(directory)
+            items = retained_rows(directory, module=lookup._module)
         except ResearchError as exc:
             log.warning("the run's web index is damaged, so no retained page is listed: %s", exc)
             return
@@ -1247,25 +1359,105 @@ class ModuleTools:
             if self._on_admitted_signal is not None:
                 self._on_admitted_signal(self.admitted_signal)
 
+    def _construct_cpnews_query(self, query: str) -> str | None:
+        cleaned = _strip_invisible_and_marks(unicodedata.normalize("NFKC", query)).strip()
+        if not cleaned:
+            return None
+        declared = [self.task.run.issuer_name, self.task.run.issuer_id, *self._issuer_aliases]
+        declared_tokens = frozenset(
+            tok
+            for phrase in declared
+            for tok in re.findall(r"[a-z0-9]+", _normalise_leak_text(phrase))
+        )
+        has_issuer = False
+        approved: list[str] = []
+        for raw_tok in cleaned.split():
+            ok, is_declared, kept = _classify_cpnews_token(raw_tok, declared_tokens)
+            if not ok:
+                return None
+            has_issuer = has_issuer or is_declared
+            if kept is not None:
+                approved.append(kept)
+        if not has_issuer:
+            return None
+        issuer_label = " ".join(self.task.run.issuer_name.split())
+        issuer_words = frozenset(re.findall(r"[a-z0-9]+", _normalise_leak_text(issuer_label)))
+        extras = [tok for tok in approved if _normalise_leak_text(tok) not in issuer_words]
+        constructed = " ".join([issuer_label, *dict.fromkeys(extras)]).strip()
+        if check_outbound_text(
+            constructed,
+            protected_prose=self._protected_prose_texts,
+            allowed_terms=declared,
+        ):
+            return None
+        return constructed
+
+    def _reserve_search_slot_if_active(self, query: str, count: int) -> str | None:
+        if self.lookup_dir is None:
+            return None
+        counts_path = self.lookup_dir / "web" / SEARCH_COUNTS_FILE
+        enforce = self._run_budget is not None or counts_path.is_symlink() or counts_path.exists()
+        if not enforce:
+            return None
+        max_searches = MODULE_MAX_SEARCHES.get(self.task.module_id)
+        if max_searches is None:
+            return f"ERROR: web_search is not offered to {self.task.module_id}"
+        prepare = getattr(self.search_client, "_prepare_search", None)
+        if callable(prepare):
+            read_search_counts(self.lookup_dir / "web", allowed_modules=WEB_LOOKUP_MODULES)
+            if isinstance(prepare(query, count), Refused):
+                return None
+        slot = reserve_search_slot(
+            self.lookup_dir,
+            self.task.module_id,
+            max_searches=max_searches,
+            budget=self._run_budget,
+            allowed_modules=WEB_LOOKUP_MODULES,
+        )
+        if isinstance(slot, Refused):
+            self._web_search_event(refused=slot.reason[:300])
+            return f"ERROR: {slot.reason}"
+        return None
+
+    def _prepare_web_search(self, query: str, count: int) -> tuple[str | None, str | None]:
+        error: str | None = None
+        if not isinstance(query, str):
+            error = "ERROR: query must be text"
+        elif isinstance(count, bool) or not isinstance(count, int):
+            error = "ERROR: count must be an integer"
+        if error is not None:
+            return None, error
+        if (blocked := self._block_outgoing("web_search", query)) is not None:
+            return None, blocked
+        if self.task.module_id == "CP-NEWS":
+            constructed = self._construct_cpnews_query(query)
+            if constructed is None:
+                return None, self._blocked_leak_reply(
+                    "web_search", query, "unapproved_cpnews_query"
+                )
+            if (blocked := self._block_outgoing("web_search", constructed)) is not None:
+                return None, blocked
+            query = constructed
+        if (slot_err := self._reserve_search_slot_if_active(query, count)) is not None:
+            return None, slot_err
+        return query, None
+
     def web_search(self, query: str, count: int = 8) -> str:
         if self.search_client is None:
             return "ERROR: web_search is not offered to this module"
-        if not isinstance(query, str):
-            return "ERROR: query must be text"
-        if isinstance(count, bool) or not isinstance(count, int):
-            return "ERROR: count must be an integer"
-        if (blocked := self._block_outgoing("web_search", query)) is not None:
-            return blocked
-        result = self.search_client.search(query, count=count)
+        prepared, error = self._prepare_web_search(query, count)
+        if error is not None or prepared is None:
+            return error or "ERROR: web_search is not offered to this module"
+        result = self.search_client.search(prepared, count=count)
         if (
             self.depth_tracker is not None
-            and query.strip()
+            and prepared.strip()
             and (
                 not isinstance(result, Refused)
                 or result.reason.startswith("search_api_unconfigured:")
             )
         ):
-            self.depth_tracker.record_search(query, executed=not isinstance(result, Refused))
+            self.depth_tracker.record_search(prepared, executed=not isinstance(result, Refused))
         if isinstance(result, Refused):
             self._web_search_event(refused=result.reason[:300])
             return f"ERROR: {result.reason}"
@@ -1336,6 +1528,9 @@ class ModuleTools:
             )
         if category is None:
             return None
+        return self._blocked_leak_reply(tool, text, category)
+
+    def _blocked_leak_reply(self, tool: str, text: str, category: str) -> str:
         if self.events is not None:
             digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
             append_event(
@@ -1363,7 +1558,7 @@ class ModuleTools:
             return f"ERROR: {result.reason}"
         if self.lookup_dir is None:
             raise ValueError("lookup is not offered to this module")
-        rows = retained_rows(self.lookup_dir)
+        rows = retained_rows(self.lookup_dir, module=self._lookup()._module)
         for fresh in rows[self._seen_rows :]:
             self._register(self._lookup(), fresh)
             if fresh.url not in self._indexed:  # a row for an address already held made no request
@@ -2314,6 +2509,7 @@ class HandoffExecutor:
         lookup_cutoff: date | None = None,
         lookup_runtime: Runtime | None = None,
         signal_authority_verifier: SignalAuthorityVerifier | None = None,
+        planned_modules: Sequence[str] | None = None,
         _locked: bool = False,
     ) -> None:
         if (
@@ -2348,7 +2544,16 @@ class HandoffExecutor:
         self.web_hosts = tuple(h.lower() for h in web_hosts)
         self.lookup_cutoff, self.lookup_runtime = lookup_cutoff, lookup_runtime
         self.signal_authority_verifier = signal_authority_verifier
-        self._lookup: WebLookup | None = None
+        self._run_budget = RunWebBudget(directory / "web")
+        self._sec_pacer = SecPacer()
+        self._lookups_lock = threading.Lock()
+        self._lookups: dict[str, WebLookup] = {}
+        self._planned_lookup_modules: tuple[str, ...] | None = (
+            tuple(dict.fromkeys(m for m in planned_modules if m in WEB_LOOKUP_MODULES))
+            if planned_modules is not None
+            else None
+        )
+        self._search_counts_initialized = False
         efforts = dict(effort_by_module or {})
         known = {m.module_id for m in modules()}
         allowed = MODEL_EFFORTS[self.config.model]
@@ -2370,6 +2575,9 @@ class HandoffExecutor:
         self._sessions: list[_Session] = []
         directory.mkdir(parents=True, exist_ok=True)
         with nullcontext() if _locked else _single_writer(directory):
+            already_started = (directory / "loop.json").exists() or (
+                directory / "web" / "index.jsonl"
+            ).exists()
             self.budget = Budget(cap_usd, directory)
             self.log = CallLog(directory, self.redactor)
             self.handoff_transport = _handoff_transport(
@@ -2397,6 +2605,28 @@ class HandoffExecutor:
                     }
                 ).encode(),
             )
+            self._init_run_search_counts(already_started)
+
+    def _init_run_search_counts(self, already_started: bool) -> None:
+        if not self._planned_lookup_modules:
+            return
+        active = (
+            self.host_web_search
+            or self.web_search
+            or (self.web_lookup == "on" and self.lookup_runtime is not None)
+        )
+        if not active:
+            return
+        counts_path = self.directory / "web" / SEARCH_COUNTS_FILE
+        if already_started and not (counts_path.is_symlink() or counts_path.exists()):
+            read_search_counts(self.directory / "web", allowed_modules=WEB_LOOKUP_MODULES)
+        init_search_counts(
+            self.directory,
+            self._planned_lookup_modules,
+            budget=self._run_budget,
+            allowed_modules=WEB_LOOKUP_MODULES,
+        )
+        self._search_counts_initialized = True
 
     def _effort(self, task: HandoffTask) -> str:
         return self.effort_by_module.get(task.module_id, self.config.effort)
@@ -2420,7 +2650,7 @@ class HandoffExecutor:
         excluded: set[str] = set()
         if task.draft is not None or task.module_id == "CP-NEWS":
             excluded.add("write_research_plan")
-        if task.module_id == "CP-NEWS":
+        if getattr(task, "module_id", "") == "CP-NEWS":
             excluded.add("signal_search")
         host_tools = tuple(t for t in HOST_SEARCH_TOOLS if t.name not in excluded)
         return (
@@ -2554,7 +2784,20 @@ class HandoffExecutor:
         markdown = raw.decode("utf-8")
         unreadable = False
         try:
-            known = known_pages(self.directory)
+            raw_known = known_pages(self.directory)
+            target_module = task.module_id.casefold()
+            own_rows = [row for row in raw_known.rows if row.module.casefold() == target_module]
+            own_first: dict[str, Retained] = {}
+            for row in own_rows:
+                own_first.setdefault(row.source_id, row)
+            known = KnownPages(
+                {
+                    sid: (own_row, raw_known[sid][1])
+                    for sid, own_row in own_first.items()
+                    if sid in raw_known
+                },
+                own_rows,
+            )
         except (OSError, ResearchError) as exc:
             # As the live write does with a damaged index: no page is known.
             log.warning("the run's web index could not be read for the recheck: %s", exc)
@@ -2659,6 +2902,44 @@ class HandoffExecutor:
         self.budget.reserve(call_id, usd, config_id=self.adapter.config_id)
         self._last_look(task, call_id)
 
+    def _build_search_client(self, task: HandoffTask, lookup: WebLookup) -> WebSearchClient:
+        max_searches = MODULE_MAX_SEARCHES[task.module_id]
+        web_dir = self.directory / "web"
+        counts_path = web_dir / SEARCH_COUNTS_FILE
+        with self._lookups_lock:
+            if self._planned_lookup_modules is not None:
+                counts = read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
+            elif counts_path.is_symlink() or counts_path.exists():
+                counts = read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
+                if task.module_id not in counts:
+                    counts = init_search_counts(
+                        self.directory,
+                        (task.module_id,),
+                        budget=self._run_budget,
+                        allowed_modules=WEB_LOOKUP_MODULES,
+                    )
+            elif self._search_counts_initialized or (web_dir / "index.jsonl").exists():
+                counts = read_search_counts(web_dir, allowed_modules=WEB_LOOKUP_MODULES)
+            else:
+                counts = init_search_counts(
+                    self.directory,
+                    (task.module_id,),
+                    budget=self._run_budget,
+                    allowed_modules=WEB_LOOKUP_MODULES,
+                )
+                self._search_counts_initialized = True
+        if task.module_id not in counts:
+            raise ResearchError(
+                f"{SEARCH_COUNTS_FILE} has no initialized counter for {task.module_id!r}"
+            )
+        client = WebSearchClient(
+            lookup.runtime,
+            self.lookup_cutoff or task.run.as_of,
+            max_searches=max_searches,
+        )
+        client._count = counts[task.module_id]
+        return client
+
     def _init_module_tools(self, task: HandoffTask, folder: Path) -> ModuleTools:
         searching = web_search_offered(self.web_search, task.module_id, task.run.case_kind)
         looking = web_lookup_offered(self.web_lookup, task.module_id, task.run.case_kind)
@@ -2667,7 +2948,7 @@ class HandoffExecutor:
         )
         lookup = self._web_lookup(task) if looking else None
         search_client = (
-            WebSearchClient(lookup.runtime, self.lookup_cutoff or task.run.as_of)
+            self._build_search_client(task, lookup)
             if host_searching and lookup is not None
             else None
         )
@@ -2695,6 +2976,7 @@ class HandoffExecutor:
             signal_authority_verifier=self.signal_authority_verifier,
             on_admitted_signal=lambda admitted: setattr(self, "admitted_signal_set", admitted),
             allow_signal_search=(task.module_id != "CP-NEWS"),
+            run_budget=self._run_budget if looking else None,
         )
 
     def _verify_signal_authority(self, admitted: AdmittedSignalSet | None = None) -> None:
@@ -2837,8 +3119,11 @@ class HandoffExecutor:
         )
 
     def _web_lookup(self, task: HandoffTask) -> WebLookup:
-        """The run's one WebLookup, made at the first module that is offered it."""
-        if self._lookup is None:
+        """Per-module ``WebLookup`` sharing the run's ``RunWebBudget`` and ``SecPacer``."""
+        with self._lookups_lock:
+            existing = self._lookups.get(task.module_id)
+            if existing is not None:
+                return existing
             cutoff = self.lookup_cutoff or task.run.as_of
             scope = RunScope(self.directory, cutoff, task.module_id, frozenset(self.web_hosts))
             runtime = (
@@ -2846,8 +3131,14 @@ class HandoffExecutor:
                 if task.module_id == "CP-NEWS"
                 else self.lookup_runtime
             )
-            self._lookup = WebLookup(scope, runtime)
-        return self._lookup
+            created = WebLookup(
+                scope,
+                runtime,
+                budget=self._run_budget,
+                sec_pacer=self._sec_pacer,
+            )
+            self._lookups[task.module_id] = created
+            return created
 
     def _record_first_prompt(self, task: HandoffTask, prompt_bytes: int) -> None:
         """Record compact prompt sizing before sending."""
