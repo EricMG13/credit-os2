@@ -46,7 +46,8 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   let sectorEntities: string[] | undefined;
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     const route = address.split("/").at(-1);
-    if (address.startsWith("/connected/screens")) return new Response(null, { status: 404 });
+    if (address.startsWith("/connected/screens") || address === "/connected/watchlists")
+      return new Response(null, { status: 404 });
     if (route === "meta") return envelope("R1", meta);
     if (route?.startsWith("written?")) {
       const { searchParams } = new URL(address, "https://test.invalid");
@@ -170,6 +171,8 @@ it("counts scientific-notation zeros in raw and indexed cohort statistics", () =
 it("sends all five templates and the financial controls to series, and explains sparse bands", async () => {
   let request: SeriesRequest | undefined;
   vi.stubGlobal("fetch", (address: string, init?: RequestInit) => {
+    if (address.startsWith("/connected/screens") || address === "/connected/watchlists")
+      return new Response(null, { status: 404 });
     if (address.endsWith("/meta")) return envelope("R3", meta);
     const sparse = [observation("A", "USD"), observation("B", "USD")];
     if (address.endsWith("/query")) return query("R3", sparse);

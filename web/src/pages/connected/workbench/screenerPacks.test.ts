@@ -201,7 +201,8 @@ describe("useVirtualRows & Screener live lens", () => {
     };
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.stubGlobal("fetch", (u: string, init?: RequestInit) => {
-      if (u.startsWith("/connected/screens")) return new Response(null, { status: 404 });
+      if (u.startsWith("/connected/screens") || u === "/connected/watchlists")
+        return new Response(null, { status: 404 });
       if (u.endsWith("/meta")) return Promise.resolve(env(m));
       if (u.includes("/issuer/")) {
         inspectedIssuer = u;

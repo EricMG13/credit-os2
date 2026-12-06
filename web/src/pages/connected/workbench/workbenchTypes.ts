@@ -63,12 +63,14 @@ export type MetaPayload = Record<Facet, string[]> & {
   recReferences: (Exclude<RecRefSelector, { kind: "none" }> & Listing)[];
   watchlists: Watchlist[];
 };
-type Watchlist = Record<"id" | "name" | "createdAt" | "updatedAt", string> &
+export type Watchlist = Record<"id" | "name" | "createdAt" | "updatedAt", string> &
   Record<"ownerId" | "revision", number> &
   Record<"shared" | "deskDefault" | "preset", boolean> & {
     kind: "issuers" | "instruments";
     items: string[];
   };
+export type WatchlistWritePayload = Pick<Watchlist, "name" | "kind" | "items" | "shared"> &
+  Partial<Pick<Watchlist, "deskDefault">>;
 type SavedViewNotify = Record<"membership" | "news", boolean> & {
   levels: { field: string; op: "above" | "below"; level: string }[];
 };

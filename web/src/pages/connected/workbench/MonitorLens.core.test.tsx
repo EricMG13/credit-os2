@@ -55,7 +55,7 @@ function mount(mode = "editable", portfolioSummary = fund) {
       Response.json({ schemaVersion: 2, snapshotRevision: "rev", warnings: empty, data }),
     );
   vi.stubGlobal("fetch", (u: string) =>
-    u.startsWith("/connected/screens")
+    u.startsWith("/connected/screens") || u === "/connected/watchlists"
       ? Promise.resolve(new Response("{}", { status: 404 }))
       : res(u.endsWith("/meta") ? meta : u.includes("/issuer/") ? rows[0] : query),
   );

@@ -16,6 +16,8 @@ import type {
   SeriesPayload,
   SeriesRequest,
   TracePage,
+  Watchlist,
+  WatchlistWritePayload,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
 const schemaHeaders = { "X-Coverage-Schema": "2" };
@@ -40,6 +42,34 @@ export async function deleteView(id: string) {
   const res = await fetch(screenUrl(id), { method: "DELETE", headers: schemaHeaders });
   return readJson<{ deleted: string }>(res);
 }
+const watchlists = "/connected/watchlists";
+const watchlistItem = (id: string) => `${watchlists}/${encodeURIComponent(id)}`;
+export const watchlistBody = (body: WatchlistWritePayload, revision?: number) =>
+  JSON.stringify(revision === undefined ? body : { ...body, revision });
+export const watchlistsApi = {
+  list: async (signal?: AbortSignal) => {
+    const res = await fetch(watchlists, { cache: "no-store", signal });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return null;
+    }
+    const { watchlists: items } = await readJson<{ watchlists: Watchlist[] }>(res, signal);
+    if (!Array.isArray(items)) throw new Error("Invalid watchlist collection.");
+    return items;
+  },
+  async save(body: string, id?: string) {
+    const res = await fetch(id ? watchlistItem(id) : watchlists, {
+      method: id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    return readJson<Watchlist>(res);
+  },
+  async remove(id: string) {
+    const res = await fetch(watchlistItem(id), { method: "DELETE" });
+    return readJson<{ deleted: string }>(res);
+  },
+};
 export const isEligibleRun = (row: QueryRow) =>
   !["Unverified", "Test preview"].includes(row.runState ?? "");
 export class CoverageHttpError extends Error {
