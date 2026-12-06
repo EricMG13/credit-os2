@@ -2697,7 +2697,7 @@
   "react_frontend/coverage_engine/live_market.py": "00edffcacc386f43ce842acb42247ee35569542b",
   "react_frontend/coverage_engine/profiles.py": "b87af44e1bdfd143b889a049868f3ec05a7909a2",
   "react_frontend/coverage_engine/query_engine.py": "9ad51d09ae6462854ed2a39bec7396136bb39ee7",
-  "react_frontend/coverage_engine/risk_extractors.py": "63b927c24d393f95772e4fb9c019432cfd926718",
+  "react_frontend/coverage_engine/risk_extractors.py": "e85ac267bd2a6a30c811d459abecbfae03b91ad5",
   "react_frontend/coverage_engine/service.py": "c36f447bf503587d410225577f9837970e1c3222",
   "react_frontend/coverage_engine/service_projections.py": "fc24e6e730e7986847e7a424cbe169c00031d4d2",
   "react_frontend/coverage_engine/signal_projection.py": "6f22f1f83c08e9f3c85006976925def1560bdbbc",
@@ -3460,7 +3460,7 @@
   "tests/test_coverage_query_engine.py": "74a3ce424ddb42d29bbf6751ada671d2bdcedf8f",
   "tests/test_coverage_query_engine_answer_key.py": "215e6e72f8d7bcec2fdcc77c76b9a7a29d80fe01",
   "tests/test_coverage_risk_answer_key.py": "94ef80a30dc08937ddc0426860ebae1399be069c",
-  "tests/test_coverage_risk_extractors.py": "5d1568b5fb95971f6ed7e25ff00066ecd2416696",
+  "tests/test_coverage_risk_extractors.py": "bd720c5dd6827b110d1cd30f696900e0d8f0e306",
   "tests/test_coverage_service.py": "2d7a53546ed138be3c0b066f56656ee4a7790870",
   "tests/test_coverage_service_answer_key.py": "9bdcf54dd82149a512f5b387cd33a3d1afdaada5",
   "tests/test_coverage_service_round3.py": "d30a15035bdb73a899c8b14a7f59e9e86b7509dd",
@@ -5999,7 +5999,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "8c07414f8d1a5034c57ad3d74b2b99d86d9df488",
- "head_date": "2026-12-06T05:36:19Z",
- "last_pack": 172
+ "head": "592e09e65d9a2b109f421336eb1c5622002c7b44",
+ "head_date": "2026-12-06T05:58:12Z",
+ "last_pack": 173
 }
