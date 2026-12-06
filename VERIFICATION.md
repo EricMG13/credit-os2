@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — #477 coverage vocabulary registry (T1)
+
+- **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
+- **Review:** `mx-precise` found one Medium (`legacy:` metric resolution), fixed and re-reviewed in round 1. The round-2 pre-merge review found two Mediums, fixed and re-reviewed, plus Low findings fixed in the same round. Basis-point units for `bench.*` follow ruling 1.5. The PR review also records first-round tests were not fully red-before-code.
+- **Historical evidence:** the earlier integrated tree `a29303b8947c085ef10666404726140e8e7f7777` against `40e845998c445eaea57a686cb2ac1647cfbbe3d9` had 247 targeted tests, five import contracts kept, and zero quality-gate findings. Its checks are not attributed to this candidate. CI had 16 successful checks on earlier candidate `862fdb55a`.
+- **Current integrated candidate:** base `f427fb37d4e02e3dc382188a48a04f631fc95d25`. Clean-environment targeted tests: 247 passed. `lint-imports`: 5 kept, 0 broken. Scoped quality gate: 0 findings in 24 changed files, 4,649 lines in scope.
+- **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+- **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+
 ## 2026-12-06 — #460: the three Lows from #458's security review (merged `8c07414f8`)
 
 - **Scope:** `accounts/screens.py` (a desk-default change bumps the revision and moves the baseline with it;
@@ -980,17 +989,3 @@ element G-31 removed; every figure assertion kept. Gates on `05e113444`: `npm --
 - T21: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - CI: `checks.yml` run 46902440975 on `1a626f20b`: success.
 - Not verified: S3's open items OI-1 and OI-3 (moved to L-S2f); O-19 card sizes (owner); focus on arrival at the Evidence chart tables (the app has none); 768 and 390 px (desktop only).
-
-## 2026-12-02 — Design grill T20b: check-render launches CI's browser; its spawned tests assert the exit code (`74bac9558`)
-
-`design/base` `4addd67c1` → `74bac9558` (coordinator landing fix). T20's tests 8 and 9 spawn `check-render.cjs`, which called
-bare `chromium.launch()`; CI installs `chrome msedge` only, so the child crashed (test 8 failed; test 9 passed on the crash).
-Test first (`a3fe87927`): the child's exit code is asserted (test 8 non-zero, test 9 zero); with an empty
-`PLAYWRIGHT_BROWSERS_PATH` both failed at `4addd67c1` on "Executable doesn't exist". Fix: check-render launches through
-`test-browser.cjs`'s `launchBrowser()` (Chrome, bundled Chromium, `CHROMIUM_PATH`/`CHROME_PATH`), which also gives cloud
-sessions a browser-path setting (S3 OI-7). Gates: the empty-browsers reproduction 0 (10 pass); `test:scripts` 0 (104
-pass); prettier 0; gitleaks 0.
-
-- T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
-- CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
-- Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
