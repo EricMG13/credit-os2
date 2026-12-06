@@ -319,3 +319,29 @@ def test_legacy_table_without_designation_keeps_the_name_regex_path() -> None:
     assert prof.dumbbells == ()
     assert str(prof.gap_reason).startswith("Several scenarios are designated downside")
     assert prof.scenarios and all(getattr(s, "designation", None) is None for s in prof.scenarios)
+
+
+def test_designated_row_matches_its_id_column_before_another_rows_name() -> None:
+    rows = (
+        ("s00", "Unchanged", "Control", "0", "0"),
+        ("s05", "s03", "Downside", "40%", "0"),
+        ("s03", "Joint shock", "Sensitivity", "20%", "0"),
+    )
+    prof = _designated(rows, "Metric | s00 | s03 | s05\nCover | 3 | 2 | 1")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+    assert (bar.base_scenario, bar.downside_scenario) == ("s00", "s05")
+    assert bar.downside_value == Decimal(1)
+
+
+def test_designated_row_with_id_column_is_not_a_false_gap_when_a_name_collides() -> None:
+    rows = (
+        ("s00", "Unchanged", "Control", "0", "0"),
+        ("s01", "s02", "Sensitivity", "20%", "0"),
+        ("s02", "Joint shock", "Downside", "40%", "0"),
+    )
+    prof = _designated(rows, "Metric | s00 | s01 | s02\nCover | 3 | 2 | 1")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+    assert bar.downside_scenario == "s02"
+    assert bar.downside_value == Decimal(1)

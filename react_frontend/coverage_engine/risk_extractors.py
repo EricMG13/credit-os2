@@ -469,6 +469,31 @@ def _pick_stress(
     return base, None, f"Several scenarios are designated downside: {', '.join(named)}"
 
 
+def _designated_column(
+    row: DownsideScenario,
+    scenarios: Sequence[DownsideScenario],
+    indexed: Mapping[str, DownsideScenario],
+    columns: Sequence[str],
+) -> str | None:
+    """T2DS.4 column of a designated row: its id first, else its name or label.
+
+    A name or label match is rejected when it equals another row's scenario id, so one row's
+    name cannot pull in the column that belongs to a different scenario.
+    """
+    own = _scenario_key(row.scenario_id)
+    if (by_id := next((c for c in columns if _scenario_key(c) == own), None)) is not None:
+        return by_id
+    other_ids = {_scenario_key(s.scenario_id) for s in scenarios if s is not row}
+    return next(
+        (
+            c
+            for c in columns
+            if indexed.get(_scenario_key(c)) is row and _scenario_key(c) not in other_ids
+        ),
+        None,
+    )
+
+
 def _pick_designated(
     scenarios: Sequence[DownsideScenario],
     indexed: Mapping[str, DownsideScenario],
@@ -483,7 +508,7 @@ def _pick_designated(
         if len(found) > 1:
             ids = ", ".join(s.scenario_id for s in found)
             return "", None, f"Several scenarios are designated {label} in T2DS.1: {ids}"
-        column = next((c for c in columns if indexed.get(_scenario_key(c)) is found[0]), None)
+        column = _designated_column(found[0], scenarios, indexed, columns)
         if column is None:
             return "", None, f"Scenario {found[0].scenario_id} ({label}) has no column in T2DS.4"
         picks.append(column)
