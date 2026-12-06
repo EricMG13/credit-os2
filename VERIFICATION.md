@@ -48,6 +48,37 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
     - The header is ignored on GET and POST.
     - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
 
+## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
+
+- **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
+- **Fix:** test-only. The bound is now 3.0 s, and a 0.75 s start stall proves it holds. No assertion changed.
+- **Ledger:** agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff ASYNC251 and E501 on the first gate run).
+- **Not verified:** CI timing on the runner, and the full suite. Two other wall-clock bounds in the file (lines ~893 and ~2594) have the same exposure.
+
+## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
+
+- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
+- **Reviews:**
+  - `mx-adversary` on #459: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
+  - `mx-adversary` re-review of round 1: 2 Medium (M1 epoch freeze, M2 purge compaction), fixed in round 2. The round-2 re-review closed M1 and L3 but M2 stayed open: the pending compaction lived only in memory and the UI could not purge again. Round 3: `mx-autonomous` root cause and plan, then a fresh `mx-feature`: every desk connection sets `secure_delete`, an owed compaction is stored in the side table `store_compaction`, and the desk worker retries it at most every 15 minutes.
+- **Ledger:**
+  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
+  - PM fix M1 self-healing epochs: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 purge always compacts: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - PM fix L3 unmigrated column: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 owed compaction (after `mx-autonomous`): agent=mx-feature fix-rounds=3 gates-first-pass=n.
+- **Not verified:**
+  - No browser check (no UI change).
+  - Full and slow suites not run.
+  - Multi-process publisher/desk runs not tested; the legacy-store compaction path is simulated, not run on a real old store.
+
 ## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
 
 - **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
@@ -945,45 +976,3 @@ gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1
 - T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
 - CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
 - Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
-
-## 2026-12-02 — Design grill L-S4b1-T8: one workbook budget and a 150,000-cell cap on the upload path (`407c2d31b`)
-
-`design/base` `33d04e6cb` → `407c2d31b`. S4 T8 rounds 1–4 (8 commits, from `1e418e7c` to `76acf94c`), then the coordinator's
-owner-approved rounds on `design/t8-round5`: T14 root cause; round 5 (keys `64ced25ba` restore the round-4 key line
-`__cause__ is None` and add the 150,000 cap, malformed-XML `ParseError`, exact-cap books and the two-tab count; fix
-`1bf6977ca`; stale B314 baseline line dropped `cdbd661e0`); round 6 (keys `f3ea6eddb`; fix `00bc01175`: duplicate worksheet
-targets refused before any part is decompressed, sharedStrings no longer moves the cell refusal); the set follow-up
-`5e3cfe8af`. Every touched file equals `design/t8-round5`. Upload `xlsx_content`: one decoded-byte budget (768 MiB) for the
-whole upload, `MAX_CELLS` 150,000 counted exactly across all sheets before the parse, refusals naming the count and limit;
-invalid UTF-8 → a path-free `ValueError` with no chained cause; tracked workbooks extract byte-identically (13 books).
-Gates: 33 test files 1,467 passed, 2 skipped (`pypdfium2` absent; T19's APFS skip), `-m "not slow"`; quality gate `--base
-33d04e6cb` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; probes `m2_distinct_cpu`, `m3_dup_cpu`, `m3_precedence`,
-`m1_scaled` (15,000 of 150,000) and `m3_multitab` 0. Reviews: `mx-adversary` on round 5 (two Medium, to the owner), on
-round 6 (M2 and L1 fixed; a new quadratic duplicate check, to the owner); the set fix verified by its probe without a
-round (owner).
-
-- S4-T8: agent=mx-feature+mx-autonomous fix-rounds=7 gates-first-pass=n (rounds 1–3 S4; 4 owner-approved; T14 root cause; 5, 6 and the set fix owner-approved one at a time; above 3, so reported to the owner, who approved each round past 3). model=sonnet effort=medium cost=subscription.
-- Known limits (final PR): M1, a book of inline strings with any non-ASCII character is charged 14x (refused at about 96% of the cap) and an Excel-maximum styles part stays charged (about 198 MiB), so those shapes reach the budget before 150,000 cells; L2, `x:`-prefixed cells are pre-counted 0 (message only).
-- CI: `checks.yml` run 46882253433 on `3a27adc57`: first attempt failed on a `ConnectedApp.test.tsx` findBy timeout (load-sensitive, end batch); attempt 2 success.
-- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1.
-
-## 2026-12-02 — Design grill L-S4b1a: RV desk store, FIGI-first matching and admin actions (`bce0b0d23`)
-
-`design/base` `897fecb5b` → `bce0b0d23`. S4 (16): keys `8440ec8d` (K5a1, K5a2) and `b051db5d` (FIGI) in their own commits,
-then T3b (FIGI-first issuer matching, O-14), T5a1 (RvDesk: store v2, migration, Snapshot v2, linked file refused after the
-open) and T5a2 (admin actions, OpenFIGI check thread, attempt sequence; round 3 by `mx-autonomous` + fresh `mx-feature`:
-claim closure, run fence, name encoding, table shape). No key file edited after its key commit; S4's own tests changed with
-review (round 1's stale/kept readings, FIGI rows re-asserted). The 11 touched files equal `design/s4-market-data` blob for
-blob. T8 (8 commits) and the K6 keys stay out. Landing fix T19 (`bce0b0d23`, test-only): the lone-surrogate path test skips
-where the filesystem refuses the name (APFS, Errno 92 at setup); any other `OSError` re-raises. Gates: 21 affected Python
-files 559 passed + T19's skip (`test_rv_desk.py` 108 + 1 skipped); quality gate `--base 897fecb5b` 0; `--checks security`
-0; `lint-imports` 5 kept; gitleaks 0. No `web/` change. Reviews: `mx-adversary` and `mx-invariants` on round 3, no High or
-Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored for two issuers).
-
-- S4-T3b: agent=mx-feature fix-rounds=1 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
-- S4-T5a1: agent=mx-feature fix-rounds=2 gates-first-pass=unrecorded. model=sonnet effort=medium cost=subscription.
-- S4-T5a2: agent=mx-feature fix-rounds=3 gates-first-pass=n (round 3 mx-autonomous then a fresh mx-feature, within the coordinator's approval; round 1's security gate flagged B608). model=sonnet effort=medium cost=subscription.
-- T19: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
-- CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
-- Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.

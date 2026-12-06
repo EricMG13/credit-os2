@@ -1,4 +1,5 @@
 import json
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -8,6 +9,8 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
+
+_LOG = logging.getLogger(__name__)
 
 
 def _digest(value: Any) -> str:
@@ -53,7 +56,7 @@ class SnapshotRing:
         ttl_seconds: float = 900.0,
         *,
         clock: Callable[[], float] = time.monotonic,
-        history_revision_fn: Callable[[], int] = lambda: 0,
+        history_revision_fn: Callable[[], int] | None = None,
         max_responses: int = 128,
     ) -> None:
         self._max_entries, self._max_responses = max_entries, max_responses
@@ -75,7 +78,19 @@ class SnapshotRing:
         return len(revisions)
 
     def _current_history(self) -> int:
-        return max(self._purged_revision, int(self._history_revision_fn()))
+        if self._history_revision_fn is None:  # no store to compare: only purge calls move it
+            return self._purged_revision
+        stored = int(self._history_revision_fn())
+        if stored < self._purged_revision:
+            # The purge hook runs after its commit and the stored revision is read under the
+            # same ordering, so a lower stored value means the store went backwards (replaced).
+            _LOG.warning(
+                "Market history revision fell from %s to %s; the store was replaced.",
+                self._purged_revision,
+                stored,
+            )
+            self._purged_revision = stored
+        return max(self._purged_revision, stored)
 
     def _prune(self) -> int:
         history, now = self._current_history(), self._clock()

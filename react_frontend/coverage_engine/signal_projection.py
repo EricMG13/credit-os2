@@ -58,6 +58,7 @@ class SignalProjection:
     news_by_library_key: Mapping[str, Any]
     linked_identities: tuple[PinnedSignalIdentity, ...]
     story_count: int
+    epoch: str = ""
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,10 @@ def _load_projection(path: Path) -> SignalProjection | None:
         for i in raw.get("identities", ())
     )
     count = sum(i.get("count7d", 0) for i in news.values())
-    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count)
+    epoch = raw.get("epoch", "")
+    if not isinstance(epoch, str):
+        raise TypeError("Invalid Signal projection epoch")
+    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch)
 
 
 class SignalProjectionPublisher:
@@ -121,7 +125,10 @@ class SignalProjectionPublisher:
                 return False
             stamp = published_at or datetime.now(UTC).isoformat()
             data = {"news": payload.get("news", {}), "identities": payload.get("identities", [])}
+            # A lost or absent file starts a new epoch; consumers treat it as a reset.
+            epoch = _read_json(self._path).get("epoch")
             data.update(generation=candidate_generation, publishedAt=stamp)
+            data["epoch"] = epoch if isinstance(epoch, str) and epoch else market.mint_epoch()
             self._path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".cov-sig-", suffix=".tmp")
             try:
@@ -166,6 +173,8 @@ class SignalProjectionReader:
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
         self._last_good: SignalProjection | None = None
+        self._tickets = 0  # one per read, taken when it starts
+        self._accepted_ticket = 0  # the ticket of the read `_last_good` came from
         self._closed = False
         self._waiting: set[threading.Event] = set()
         # Thread startup can block in submit. Pay that cost before serving requests.
@@ -192,6 +201,8 @@ class SignalProjectionReader:
         with self._lock:
             if self._closed:
                 return _result("disconnected", self._last_good, t0)
+            self._tickets += 1
+            ticket = self._tickets
             cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
             if cap <= 0 or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
@@ -216,8 +227,15 @@ class SignalProjectionReader:
                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
         with self._lock:
             if proj is not None:
-                if self._last_good is not None and proj.generation < self._last_good.generation:
-                    proj = self._last_good
+                last = self._last_good
+                # A read that started before the accepted one may have opened an older file.
+                if last is not None and (
+                    ticket < self._accepted_ticket
+                    or (proj.generation < last.generation and proj.epoch == last.epoch)
+                ):
+                    proj = last
+                else:
+                    self._accepted_ticket = ticket
                 self._last_good = proj
                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
             return _result(state, self._last_good, t0)
@@ -264,7 +282,7 @@ def issuer_identities_with_pin(
             if desk is not None:
                 left = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
                 desk.update_pinned_signal_identities(
-                    pinned, generation=proj.generation, deadline_s=left
+                    pinned, generation=proj.generation, epoch=proj.epoch, deadline_s=left
                 )
     if desk is not None:
         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
