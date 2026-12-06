@@ -215,6 +215,7 @@ function feedFor(
         error={scene.snapshot.feed.error}
         empty={emptyContext(scene, id, follow, writer)}
         topic={null}
+        serverView={id === "for-you" ? "foryou" : id}
       />
     ),
   };
@@ -252,6 +253,7 @@ function topicFor(
           },
           keywords: topic.keywords,
         }}
+        serverView={`topic:${topic.id}`}
       />
     ),
   };
@@ -292,6 +294,7 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
               : LIBRARY[live ? "live" : "sample"],
         }}
         issuerRoom
+        serverView={`issuer:${issuer.id}`}
       />
     ),
   };

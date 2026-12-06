@@ -22,7 +22,7 @@ const DATE = "block font-mono text-caption text-text-tertiary tabular-nums";
 const CELL = "px-2 py-1.5 align-top";
 const HEAD = `${CELL} text-caption font-medium whitespace-nowrap text-text-tertiary`;
 /** The series column stays in view while the rest scrolls under it. */
-const SERIES = "sticky left-0 bg-surface-card text-left";
+const SERIES = "sticky left-0 z-10 border-r border-border-hairline bg-surface-card text-left";
 
 /** A value with its unit, as the post's own summary line writes it: "3.12%", or "101.2 Index". */
 function valueText(row: SignalMarketRow): string | null {
@@ -151,9 +151,8 @@ export function MarketTable({ market, headline }: { market: SignalMarket; headli
     setOpen(next);
   };
   return (
-    // No wider than its figures read well at; below 768px it takes the card's full width, under
-    // the source's 48px tile and the 12px beside it, so a phone shows as many columns as it can.
-    <div className="@container mt-3 max-w-160 max-md:-ml-15">
+    // Full container width inside min-w-0 so 3- or 7-column horizons never clip or overlap at 1024px+.
+    <div className="@container mt-3 w-full max-w-full min-w-0 max-md:-ml-15">
       {/* The post is dated the day it was written; its figures are as of the newest observation. */}
       <p className="mb-2 text-small text-text-secondary">
         As of <span className={FIGURE}>{market.asOf}</span>
@@ -168,7 +167,7 @@ export function MarketTable({ market, headline }: { market: SignalMarket; headli
         tabIndex={0}
         className={`overflow-x-auto rounded-ds-sm border border-border-hairline ${FOCUS}`}
       >
-        <table className="w-full min-w-88 border-collapse text-small">
+        <table className="w-full min-w-max border-collapse text-small">
           <caption className="sr-only">
             Market series: each value with its own date, each change with the date it is measured
             from.

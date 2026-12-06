@@ -4,15 +4,24 @@
 // in-memory state over the entries the slice supplied; nothing is fetched or stored. On a service
 // the pill's Show is the one exception: the service's page folds the waiting stories into the list
 // it supplies, so the next ones to arrive wait behind a pill of their own.
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "./actions";
 import { DigestCard } from "./DigestCard";
-import { FeedControls, OrderToggle, type FeedKind, type FeedOrder } from "./FeedControls";
+import {
+  FeedControls,
+  OrderToggle,
+  type FeedFilterMeta,
+  type FeedKind,
+  type FeedOrder,
+  type SignalMarketName,
+  type SignalWindow,
+} from "./FeedControls";
 import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
 import { useDismissInboundIssuer, useInboundIssuer, useLibraryIssuer } from "./live/libraryBridge";
+import { readFilteredFeed } from "./live/service";
 import { useOpener } from "./parts/focus";
 import { FormDialog, type FormField } from "./parts/FormDialog";
 import { KindKey } from "./parts/KindDot";
@@ -130,10 +139,41 @@ function FeedHeader({
   );
 }
 
+/** Client-side fallback market/window filter for offline sample scenes. */
+function matchesOfflineFilters(
+  entry: FeedEntry,
+  windowFilter: SignalWindow | null,
+  marketFilter: SignalMarketName | null,
+): boolean {
+  if (windowFilter === null && marketFilter === null) return true;
+  if (entry.kind === "digest") return false;
+  const { story } = entry;
+  if (marketFilter !== null) {
+    const target = marketFilter.toLowerCase();
+    const hit =
+      story.tags.some((tag) => tag.toLowerCase() === target) ||
+      story.headline.toLowerCase().includes(target) ||
+      (story.summary ?? "").toLowerCase().includes(target);
+    if (!hit) return false;
+  }
+  if (windowFilter === "1W" && story.time !== null) {
+    const daysMatch = /^(\d+)\s*d\s+ago$/i.exec(story.time.trim());
+    if (daysMatch && Number(daysMatch[1]) > 7) return false;
+  }
+  return true;
+}
+
 /** Stories of the chosen kind whose headline, summary, source name, tag or issuer holds the query; a digest card is under All with no query only. */
-function visible(entries: FeedEntry[], kind: FeedKind, query: string): FeedEntry[] {
+function visible(
+  entries: FeedEntry[],
+  kind: FeedKind,
+  query: string,
+  windowFilter: SignalWindow | null = null,
+  marketFilter: SignalMarketName | null = null,
+): FeedEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => {
+    if (!matchesOfflineFilters(entry, windowFilter, marketFilter)) return false;
     if (entry.kind === "digest") return kind === "all" && needle === "";
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;
@@ -192,6 +232,7 @@ function FeedResult({
   hasEntries,
   kind,
   needle,
+  filtered,
   empty,
   loading,
   children,
@@ -199,6 +240,7 @@ function FeedResult({
   hasEntries: boolean;
   kind: FeedKind;
   needle: string;
+  filtered: boolean;
   empty: EmptyContext;
   loading: boolean;
   children: ReactNode;
@@ -215,6 +257,14 @@ function FeedResult({
   }
   if (kind !== "all") {
     return <EmptyNote title="No stories of this kind here" hint="Choose All to see every kind." />;
+  }
+  if (filtered) {
+    return (
+      <EmptyNote
+        title="No matching stories"
+        hint="Widen the time window or clear the market filter."
+      />
+    );
   }
   return <FeedEmpty context={empty} />;
 }
@@ -287,9 +337,15 @@ function entriesOnScreen(
   entries: FeedEntries,
   order: FeedOrder,
   revealed: boolean,
-  filter: { kind: FeedKind; needle: string },
+  filter: {
+    kind: FeedKind;
+    needle: string;
+    windowFilter: SignalWindow | null;
+    marketFilter: SignalMarketName | null;
+  },
 ): { first: FeedEntry[]; rest: FeedEntry[] } {
-  const pass = (list: FeedEntry[]) => visible(list, filter.kind, filter.needle);
+  const pass = (list: FeedEntry[]) =>
+    visible(list, filter.kind, filter.needle, filter.windowFilter, filter.marketFilter);
   const waiting = revealed && entries.waiting !== null ? entries.waiting.entries : [];
   const listed = pass([...waiting, ...entries[order]]);
   // Stories shown from the pill are drawn as well as what was: nothing leaves the foot of the list.
@@ -343,8 +399,22 @@ function useFeedFocus(revealed: boolean, olderShown: boolean) {
   return { list, title, setFocusAt };
 }
 
-function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boolean) {
-  const fold = useSignalActions()?.reveal;
+type ServerFilterState = {
+  key: string;
+  entries: FeedEntry[];
+  meta: FeedFilterMeta | null;
+  error: "unreachable" | "request" | "unreadable" | null;
+};
+
+function useFeedView(
+  scene: SignalScene,
+  entries: FeedEntries,
+  startOn: FeedOrder,
+  issuerRoom: boolean,
+  serverView?: string,
+) {
+  const actions = useSignalActions();
+  const fold = actions?.reveal;
   const rawInbound = useInboundIssuer();
   const dismissInboundIssuer = useDismissInboundIssuer();
   const inboundIssuer = issuerRoom ? null : rawInbound;
@@ -352,6 +422,8 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   const [order, setOrder] = useState<FeedOrder>(startOn);
   const [kind, setKind] = useState<FeedKind>("all");
   const [query, setQuery] = useState(inboundIssuer ?? "");
+  const [windowFilter, setWindowFilter] = useState<SignalWindow | null>(null);
+  const [marketFilter, setMarketFilter] = useState<SignalMarketName | null>(null);
   if (inboundIssuer !== prevInbound) {
     setPrevInbound(inboundIssuer);
     setQuery(inboundIssuer ?? "");
@@ -361,8 +433,83 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   const { list, title, setFocusAt } = useFeedFocus(revealed, olderShown);
   const { waiting } = entries;
   const needle = query.trim();
-  const { first, rest } = entriesOnScreen(entries, order, revealed, { kind, needle });
-  const shown = olderShown ? [...first, ...rest] : first;
+
+  const existingById = useMemo(
+    () => new Map(scene.snapshot.feed.stories.map((story) => [story.id, story])),
+    [scene.snapshot.feed.stories],
+  );
+  const serverFiltered =
+    actions !== null &&
+    serverView !== undefined &&
+    (windowFilter !== null || marketFilter !== null);
+  const requestKey = serverFiltered
+    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle])
+    : null;
+  const [serverState, setServerState] = useState<ServerFilterState | null>(null);
+
+  useEffect(() => {
+    if (requestKey === null || serverView === undefined) return;
+    const controller = new AbortController();
+    void readFilteredFeed(
+      controller.signal,
+      {
+        view: serverView,
+        window: windowFilter ?? undefined,
+        market: marketFilter ?? undefined,
+        kind: kind === "all" ? undefined : kind,
+        q: needle || undefined,
+      },
+      existingById,
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      if (result.ok) {
+        setServerState({
+          key: requestKey,
+          entries: result.cards.map((story) => ({ kind: "story", story })),
+          meta: {
+            totalMatching: result.totalMatching,
+            truncated: result.truncated,
+            lanesStatus: result.lanesStatus,
+          },
+          error: null,
+        });
+      } else {
+        setServerState({
+          key: requestKey,
+          entries: [],
+          meta: null,
+          error: result.failure.kind,
+        });
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [
+    serverFiltered,
+    requestKey,
+    serverView,
+    windowFilter,
+    marketFilter,
+    kind,
+    needle,
+    existingById,
+  ]);
+
+  const { first, rest } = entriesOnScreen(entries, order, revealed, {
+    kind,
+    needle,
+    windowFilter,
+    marketFilter,
+  });
+  const serverReady = requestKey !== null && serverState?.key === requestKey;
+  const shown = serverFiltered
+    ? serverReady
+      ? serverState.entries
+      : []
+    : olderShown
+      ? [...first, ...rest]
+      : first;
 
   const reveal = () => {
     setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, 0));
@@ -378,8 +525,27 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   return {
     inboundIssuer,
     header: { order, setOrder },
-    filter: { kind, setKind, query, setQuery, needle },
-    listing: { waiting, shown, more: moreWaits(entries, rest), revealed, olderShown },
+    filter: {
+      kind,
+      setKind,
+      query,
+      setQuery,
+      needle,
+      windowFilter,
+      setWindowFilter,
+      marketFilter,
+      setMarketFilter,
+      filterMeta: serverFiltered && serverReady ? serverState.meta : null,
+      serverLoading: requestKey !== null && !serverReady,
+      serverError: serverFiltered && serverReady ? serverState.error : null,
+    },
+    listing: {
+      waiting,
+      shown,
+      more: serverFiltered ? false : moreWaits(entries, rest),
+      revealed,
+      olderShown,
+    },
     actions: { reveal, showOlder, dismissInboundIssuer },
     refs: { list, title },
   };
@@ -498,6 +664,7 @@ export function FeedPage({
   empty,
   topic,
   issuerRoom = false,
+  serverView,
 }: {
   scene: SignalScene;
   title: string;
@@ -517,13 +684,18 @@ export function FeedPage({
   topic: FeedTopic | null;
   /** True on an issuer room so inbound `?issuer=` filtering and banner never render inside it. */
   issuerRoom?: boolean;
+  /** Server-side `/signal/api/feed?view=` identifier for live window/market filtering. */
+  serverView?: string;
 }) {
   // In the sample Share to group writes nothing and the sentence says so; on a service it says the story was shared.
   // It counts the shares: the live wrapper below stays on the page and each share puts a fresh
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
-  const feed = useFeedView(entries, startOn, issuerRoom);
+  const feed = useFeedView(scene, entries, startOn, issuerRoom, serverView);
   const live = useSignalActions() !== null;
+  const effectiveLoading = loading || feed.filter.serverLoading;
+  const effectiveError = feed.filter.serverError ?? error;
+  const filtered = feed.filter.windowFilter !== null || feed.filter.marketFilter !== null;
   return (
     <>
       <FeedHeader
@@ -550,27 +722,33 @@ export function FeedPage({
           }}
         />
       ) : null}
-      {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
+      {writer && !effectiveLoading ? <QuickNoteBar scene={scene} /> : null}
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}
         query={feed.filter.query}
         onQuery={feed.filter.setQuery}
+        windowFilter={feed.filter.windowFilter}
+        onWindowFilter={feed.filter.setWindowFilter}
+        marketFilter={feed.filter.marketFilter}
+        onMarketFilter={feed.filter.setMarketFilter}
+        filterMeta={feed.filter.filterMeta}
         above={
           <FeedNotices
             waiting={feed.listing.waiting}
-            waitingVisible={loading || feed.listing.revealed}
+            waitingVisible={effectiveLoading || feed.listing.revealed}
             onReveal={feed.actions.reveal}
-            error={error}
+            error={effectiveError}
             shared={shared}
           />
         }
       >
         <FeedResult
-          loading={loading}
+          loading={effectiveLoading}
           hasEntries={feed.listing.shown.length > 0}
           kind={feed.filter.kind}
           needle={feed.filter.needle}
+          filtered={filtered}
           empty={empty}
         >
           <EntryList
@@ -586,7 +764,7 @@ export function FeedPage({
         </FeedResult>
         {feed.listing.olderShown ? null : (
           <OlderStories
-            loading={loading}
+            loading={effectiveLoading}
             more={feed.listing.more}
             onShow={feed.actions.showOlder}
           />

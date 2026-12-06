@@ -2,9 +2,44 @@
 // All state lives in FeedPage; these draw it and report changes. Filtering is in memory.
 import { useEffect, useRef, type ReactNode } from "react";
 import { SearchLg } from "@untitledui/icons";
+import { Badge } from "@/components/base/badges/badges";
 import { ButtonGroup, ButtonGroupItem } from "@/components/base/button-group/button-group";
 import { Input } from "@/components/base/input/input";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
+import { Segmented } from "@/components/kit/Segmented";
+import { cx } from "@/utils/cx";
+import { FOCUS, TARGET } from "./parts/classes";
+
+export const SIGNAL_WINDOWS = ["1W", "1M", "3M", "6M", "YTD", "1Y"] as const;
+export type SignalWindow = (typeof SIGNAL_WINDOWS)[number];
+
+export const SIGNAL_MARKETS = [
+  "Leveraged Loans",
+  "High Yield Bonds",
+  "Investment Grade",
+  "CLOs",
+  "Private Credit",
+  "Rates & Macro",
+  "Primary Issuance",
+  "Distressed & LME",
+] as const;
+export type SignalMarketName = (typeof SIGNAL_MARKETS)[number];
+
+export type FeedFilterMeta = {
+  totalMatching: number;
+  truncated: boolean;
+  lanesStatus: Record<string, string>;
+};
+
+const LANE_LABELS: Record<string, string> = {
+  archive: "Archive",
+  vendor_email: "Vendor email",
+  web_search: "Web search",
+};
+
+function laneLabel(lane: string): string {
+  return LANE_LABELS[lane] ?? lane.replace(/_/g, " ");
+}
 
 export type FeedOrder = "top" | "latest";
 /** A market post is one a day and has no tab of its own: it is under All. */
@@ -78,6 +113,11 @@ export function FeedControls({
   onKind,
   query,
   onQuery,
+  windowFilter = null,
+  onWindowFilter,
+  marketFilter = null,
+  onMarketFilter,
+  filterMeta = null,
   above,
   children,
 }: {
@@ -85,6 +125,11 @@ export function FeedControls({
   onKind: (kind: FeedKind) => void;
   query: string;
   onQuery: (query: string) => void;
+  windowFilter?: SignalWindow | null;
+  onWindowFilter?: (window: SignalWindow | null) => void;
+  marketFilter?: SignalMarketName | null;
+  onMarketFilter?: (market: SignalMarketName | null) => void;
+  filterMeta?: FeedFilterMeta | null;
   /** Drawn between the controls and the panel (the new-stories pill, the alert and the status line). */
   above: ReactNode;
   /** The list for the chosen kind: it sits in the panel the selected tab names. */
@@ -139,6 +184,75 @@ export function FeedControls({
           />
         </div>
       </div>
+      {onWindowFilter || onMarketFilter ? (
+        <div className="mt-3 flex flex-col gap-2">
+          {onWindowFilter ? (
+            <Segmented
+              label="Time window"
+              current={windowFilter ?? "all"}
+              onSelect={(selected) => {
+                onWindowFilter(selected === "all" ? null : (selected as SignalWindow));
+              }}
+              segments={[
+                { key: "all", label: "All" },
+                ...SIGNAL_WINDOWS.map((item) => ({ key: item, label: item })),
+              ]}
+            />
+          ) : null}
+          {onMarketFilter ? (
+            <div
+              role="group"
+              aria-label="Market filter"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              {(["All markets", ...SIGNAL_MARKETS] as const).map((label) => {
+                const value = label === "All markets" ? null : label;
+                const active = marketFilter === value;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      onMarketFilter(value);
+                    }}
+                    className={cx(
+                      "cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium transition duration-100",
+                      TARGET,
+                      FOCUS,
+                      active
+                        ? "border-action bg-surface-selected text-text-link"
+                        : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
+                    )}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          {filterMeta ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary"
+            >
+              <span className="font-mono tabular-nums">
+                {String(filterMeta.totalMatching)} matching
+                {filterMeta.truncated ? " (showing newest page)" : ""}
+              </span>
+              {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
+                <Badge
+                  key={lane}
+                  size="sm"
+                  color={status === "active" || status === "searched" ? "brand" : "gray"}
+                >
+                  {laneLabel(lane)}: {status}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {above}
       <TabPanel key={kind} id={kind}>
         {children}
