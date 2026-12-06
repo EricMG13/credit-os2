@@ -10,6 +10,7 @@ import os
 import sqlite3
 import stat
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
@@ -366,6 +367,11 @@ _DECODE_ERRORS = (
     OverflowError,
 )
 _COMPACT_RETRY = timedelta(minutes=15)
+_COMPACT_BUSY_MS = 5000  # the busy wait of the short bookkeeping transactions (T0, T2)
+_VACUUM_BUSY_MS = 50  # the VACUUM's own busy wait: PENDING refuses new readers while it waits
+_VACUUM_ATTEMPTS = 20  # tries while the file is busy; with the pause, at most about 1 s
+_VACUUM_PAUSE_S = 0.05  # slept with no lock held between tries
+_COUNTER_TRIES = 3  # reads of the stamp and counter before a moving counter counts as owed
 _COMPACT_ALERT_AFTER = 3  # consecutive failed compactions before the admin page says so
 _STORE_TABLES = (
     """CREATE TABLE IF NOT EXISTS options (
@@ -432,6 +438,43 @@ class _Compaction(enum.Enum):
     DONE = "done"
     OWED = "owed"
     FAILED = "failed"
+
+
+def _owed_mark(db: sqlite3.Connection) -> tuple[int, int | None]:
+    """T0 of `_compact`: the owed generation and the change counter, read under the write lock
+    (so no writer commits between the two reads). It ends in ROLLBACK, not COMMIT: committing a
+    BEGIN IMMEDIATE transaction waits for every reader's lock to clear, holding PENDING (which
+    refuses new readers) while it waits."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute("SELECT generation FROM store_compaction WHERE id = 1").fetchone()
+        return int(row[0]), _change_counter(db)
+    finally:
+        db.execute("ROLLBACK")
+
+
+def _vacuum_unless_busy(db: sqlite3.Connection) -> bool:
+    """Run the VACUUM with a short busy wait, retrying a bounded number of times with a pause
+    that holds no lock. While VACUUM waits for EXCLUSIVE it holds SQLite's PENDING lock, which
+    refuses every new reader, so a long busy wait would stall readers behind a VACUUM that has
+    not started. False when the file stayed busy (the store stays owed; not a failure). Once
+    VACUUM holds EXCLUSIVE it still blocks readers for its duration: an in-place VACUUM cannot
+    avoid that, and `VACUUM INTO` plus a rename over a live store is unsafe, so it is not used."""
+    db.execute(f"PRAGMA busy_timeout = {_VACUUM_BUSY_MS}")
+    try:
+        for attempt in range(_VACUUM_ATTEMPTS):
+            try:
+                db.execute("VACUUM")
+                return True
+            except sqlite3.OperationalError as error:
+                if "locked" not in str(error) and "busy" not in str(error):
+                    raise
+            if attempt + 1 < _VACUUM_ATTEMPTS:
+                time.sleep(_VACUUM_PAUSE_S)
+    finally:
+        db.execute(f"PRAGMA busy_timeout = {_COMPACT_BUSY_MS}")
+    _LOGGER.info("RV history compaction deferred: the store file stayed busy.")
+    return False
 
 
 class _BookUndecodable(sqlite3.DatabaseError):
@@ -1704,12 +1747,9 @@ class Desk:
             _refuse_links(self._store)
             with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
                 db.execute("PRAGMA secure_delete = ON")
-                with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
-                    generation = db.execute(
-                        "SELECT generation FROM store_compaction WHERE id = 1"
-                    ).fetchone()[0]
-                    before = _change_counter(db)
-                db.execute("VACUUM")
+                generation, before = _owed_mark(db)
+                if not _vacuum_unless_busy(db):
+                    return _Compaction.OWED
                 with _transaction(db, "BEGIN IMMEDIATE", stamp=False):
                     cleared = self._clear_if_unchanged(db, generation, before)
         except (sqlite3.Error, OSError) as error:
@@ -1744,15 +1784,28 @@ class Desk:
 
     def _compaction_owed(self) -> bool:
         """Owed when the flag is set, or when the stamp no longer matches the file change counter
-        (a write by a version that cannot stamp). Both are read in one read transaction."""
+        (a write by a version that cannot stamp). The stamp and the counter are read without a
+        transaction: the counter is read before and after the stamp and the pair is used only
+        if it did not move (a few tries; a counter that keeps moving counts as owed, which only
+        costs an extra compaction)."""
         if not self._store.exists():
             return False
-        with self._lock, closing(self._connect()) as db, _transaction(db):
-            row = db.execute("SELECT pending, stamp FROM store_compaction WHERE id = 1").fetchone()
-            if row is None:
-                return False
-            counter = _change_counter(db) if _watching(db) else None
-        return bool(row[0]) or (counter is not None and row[1] not in (-1, counter))
+        with self._lock, closing(self._connect()) as db:
+            if not _watching(db):
+                row = db.execute("SELECT pending FROM store_compaction WHERE id = 1").fetchone()
+                return row is not None and bool(row[0])
+            for _ in range(_COUNTER_TRIES):
+                first = _change_counter(db)
+                row = db.execute(
+                    "SELECT pending, stamp FROM store_compaction WHERE id = 1"
+                ).fetchone()
+                if row is None:
+                    return False
+                if bool(row[0]) or first is None or row[1] == -1:
+                    return bool(row[0])
+                if _change_counter(db) == first:
+                    return bool(row[1] != first)
+        return True
 
     def _compact_if_owed(self) -> None:
         """The worker's retry of an owed compaction, at most once per `_COMPACT_RETRY` after a

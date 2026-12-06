@@ -390,3 +390,34 @@ def test_a_still_owed_compaction_is_not_a_failure(
     )
     assert desk._compact() is market._Compaction.OWED
     assert desk._compact_failures == 0
+
+
+def test_a_busy_vacuum_does_not_stall_new_readers_and_stays_owed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
+    desk.purge_history()  # compacts; leaves the store with nothing owed
+    path = tmp_path / "_engine" / "market.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.execute("UPDATE store_compaction SET pending = 1")
+    results: list[Any] = []
+    with closing(sqlite3.connect(path, isolation_level=None)) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM store_compaction").fetchall()
+        worker = threading.Thread(target=lambda: results.append(desk._compact()))
+        worker.start()
+        time.sleep(0.15)  # the VACUUM is now waiting for the reader
+        with closing(sqlite3.connect(path, isolation_level=None, timeout=0.2)) as newcomer:
+            newcomer.execute("BEGIN")  # not refused behind a VACUUM that has not started
+            newcomer.execute("SELECT count(*) FROM store_compaction").fetchall()
+            newcomer.execute("COMMIT")
+        worker.join(10)
+        reader.execute("COMMIT")
+    assert results == [market._Compaction.OWED]
+    assert desk._compact_failures == 0
+    assert _pending(tmp_path) == 1
+    other = market.Desk(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", lambda: 5000.0)
+        other._compact_if_owed()
+    assert _pending(tmp_path) == 0
