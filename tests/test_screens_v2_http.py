@@ -1,0 +1,164 @@
+"""Exercise the screens HTTP routes with real stores and in-memory request bodies."""
+
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime
+from http.client import HTTPMessage
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+from urllib.parse import urlsplit
+
+import pytest
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts import screens as screen_store
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.signal.store import StoreError
+from react_frontend import screens
+from react_frontend.coverage_engine.authz import SHARE_POLICY_MESSAGE, CoverageAuthorizer, Principal
+
+NOW = datetime(2026, 12, 5, tzinfo=UTC)
+OWNER = Account(1, "tenant", "owner", "Owner", "o@example.org", None, None, "analyst", NOW, False)
+READER = Account(
+    2, "tenant", "reader", "Reader", "r@example.org", None, None, "analyst", NOW, False
+)
+ADMIN = Account(3, "tenant", "admin", "Admin", "admin@example.org", None, None, "admin", NOW, False)
+V2: dict[str, Any] = {
+    "schemaVersion": 2,
+    "name": "Screen",
+    "lens": "screener",
+    "subView": "issuers",
+    "scope": {"kind": "all"},
+    "recommendationReference": {"kind": "none"},
+    "period": {"mode": "latest"},
+    "columns": [],
+    "sort": [{"field": "issuer.key", "dir": "asc"}],
+    "filter": {"op": "and", "children": []},
+    "instrumentMatchMode": "same_tranche",
+}
+V1 = {"name": "Screen", "view": "grid", "columns": []}
+WATCHLIST = {"name": "Issuers", "kind": "issuers", "items": ["id:acme"]}
+Send = Callable[..., tuple[int, dict[str, Any]]]
+
+
+@pytest.fixture
+def watchlists(tmp_path: Path) -> WatchlistStore:
+    return WatchlistStore(tmp_path)
+
+
+@pytest.fixture
+def send(tmp_path: Path, watchlists: WatchlistStore) -> Send:
+    store = screen_store.Store(tmp_path)
+    authorizer = CoverageAuthorizer(watchlists)
+
+    def request(
+        account: Account,
+        method: str,
+        target: str = "",
+        body: object = None,
+        *,
+        headers: tuple[str, ...] = (),
+    ) -> tuple[int, dict[str, Any]]:
+        raw = json.dumps(body).encode()
+        handler = http_base.Handler.__new__(http_base.Handler)
+        handler.command, handler.rfile, handler.headers = method, BytesIO(raw), HTTPMessage()
+        handler.headers["Content-Length"] = str(len(raw))
+        for value in headers:
+            handler.headers["X-Coverage-Schema"] = value
+        url, principal = urlsplit("/connected/screens" + target), Principal(account, "account")
+        try:
+            response = screens.reply(handler, url, store, principal, authorizer)
+        except http_base.Reply as error:
+            response = error
+        assert response is not None
+        return response.status, response.body
+
+    return request
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+@pytest.mark.parametrize("suffix", ["", "?schema=2"])
+def test_privatized_watchlist_hides_shared_screen(
+    send: Send, watchlists: WatchlistStore, method: str, suffix: str
+) -> None:
+    wl = watchlists.create(OWNER, WATCHLIST | {"shared": True}, now=NOW)
+    body = V2 | {"scope": {"kind": "watchlist", "watchlistId": wl["id"]}, "shared": True}
+    status, made = send(OWNER, "POST", "?schema=2", body)
+    assert status == 200
+    path = f"/{made['id']}"
+    assert send(READER, "GET") == (200, {"screens": [], "omittedV2Only": 1})
+    watchlists.update(OWNER, wl["id"], WATCHLIST, expected_revision=wl["revision"], now=NOW)
+    denied = (404, {"error": "no such screen"})
+    assert send(READER, method, path + suffix, made if suffix else V1) == denied
+    if method == "PUT" and suffix:
+        assert send(ADMIN, method, path + suffix, made) == denied
+    assert send(READER, "GET", suffix) == (200, {"screens": []})
+
+
+def _with_level(field: str) -> dict[str, Any]:
+    return V2 | {"notify": {"levels": [{"field": field, "op": "above", "level": "3"}]}}
+
+
+@pytest.mark.parametrize(
+    "field", ["rv.mid_ytm", "rv.mid_3y_dm", "rv.oas", "cp2.factor.Leverage", "rating.rank"]
+)
+def test_v2_only_levels_cannot_be_read_or_overwritten_as_v1(send: Send, field: str) -> None:
+    status, made = send(OWNER, "POST", "?schema=2", _with_level(field) | {"shared": True})
+    assert status == 200
+    path = f"/{made['id']}"
+    for user in (OWNER, READER):
+        assert send(user, "GET") == (200, {"screens": [], "omittedV2Only": 1})
+        expected = (409, {"error": "v2_screen_requires_schema_2"})
+        assert send(user, "GET", path) == expected
+        assert send(user, "PUT", path, V1) == expected
+
+
+@pytest.mark.parametrize("field", ["bogus.field", "cp-1/coverage-data/notes"])
+def test_v2_rejects_non_numeric_level_fields(send: Send, field: str) -> None:
+    expected = {"error": "a level takes a numeric Coverage data field id"}
+    assert send(OWNER, "POST", "?schema=2", _with_level(field)) == (400, expected)
+
+
+@pytest.mark.parametrize(
+    "query,headers", [("?schema=1", ()), ("", ("1",)), ("?schema=2", ("1",)), ("", ("2", "2"))]
+)
+def test_invalid_schema_negotiation(send: Send, query: str, headers: tuple[str, ...]) -> None:
+    assert send(OWNER, "GET", query, headers=headers) == (
+        400,
+        {"error": "Invalid screen schema negotiation."},
+    )
+
+
+def test_v2_put_rejects_non_object_before_revision_check(send: Send) -> None:
+    status, made = send(OWNER, "POST", "?schema=2", V2)
+    assert status == 200
+    assert send(OWNER, "PUT", f"/{made['id']}?schema=2", [])[0] == 400
+
+
+def test_store_error_propagates(send: Send, monkeypatch: pytest.MonkeyPatch) -> None:
+    unavailable = Mock(side_effect=StoreError("store unavailable"))
+    monkeypatch.setattr(screen_store.Store, "listing_v2", unavailable)
+    with pytest.raises(StoreError, match="store unavailable"):
+        send(OWNER, "GET", "?schema=2")
+
+
+def test_only_admin_may_change_desk_default_and_only_owner_may_send_notify(
+    send: Send, watchlists: WatchlistStore
+) -> None:
+    body = V2 | {"shared": True}
+    status, made = send(OWNER, "POST", "?schema=2", body)
+    assert status == 200
+    path = f"/{made['id']}?schema=2"
+    edit = body | {"revision": made["revision"], "deskDefault": True}
+    assert send(ADMIN, "PUT", path, edit | {"notify": {}})[0] == 403
+    private = watchlists.create(ADMIN, WATCHLIST, now=NOW)
+    scope = {"kind": "watchlist", "watchlistId": private["id"]}
+    assert send(ADMIN, "PUT", path, edit | {"scope": scope}) == (
+        400,
+        {"error": "share_policy", "message": SHARE_POLICY_MESSAGE},
+    )
+    assert send(ADMIN, "PUT", path, edit)[0] == 200
+    assert send(OWNER, "PUT", path, edit | {"deskDefault": False})[0] == 403

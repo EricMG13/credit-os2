@@ -16,7 +16,7 @@ import re
 import sqlite3
 import unicodedata
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -42,6 +42,7 @@ OPS = ("above", "below")
 _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
 _BUSY_SECONDS = 30
 _UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
+V1Projection = Callable[[Mapping[str, Any]], dict[str, Any]]
 
 
 class ScreenError(ValueError):
@@ -67,6 +68,7 @@ class V2SchemaRequired(ValueError):
 class _UpdateOptions(TypedDict, total=False):
     schema: int
     expected_revision: int | None
+    project_v1: V1Projection | None
 
 
 # ---------------------------------------------------------------- validation
@@ -325,7 +327,11 @@ def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _public(
-    row: sqlite3.Row, viewer: int | None = None, *, schema: int | None = None
+    row: sqlite3.Row,
+    viewer: int | None = None,
+    *,
+    schema: int | None = None,
+    project_v1: V1Projection | None = None,
 ) -> dict[str, Any]:
     """Read a screen, disclosing alerts only to the owner or evaluator."""
     from deploy_workflow.accounts import screens_v2
@@ -342,7 +348,7 @@ def _public(
         result = screens_v2.project_v2({**result, "revision": row["revision"]})
     elif schema == 1:
         try:
-            result = screens_v2.project_v1(result)
+            result = (project_v1 or screens_v2.project_v1)(result)
         except ScreenError as error:
             raise V2SchemaRequired("v2_screen_requires_schema_2") from error
     if viewer is not None and viewer != row["owner"]:
@@ -401,13 +407,18 @@ class Store:
         among them, each marked by ``deskDefault``); never another account's personal screen."""
         return self.listing_v1_with_omitted(account)[0]
 
-    def listing_v1_with_omitted(self, account: int) -> tuple[list[dict[str, Any]], int]:
-        return self._listing(account, 1)
+    def listing_v1_with_omitted(
+        self, account: int, *, project_v1: V1Projection | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Project before redacting owner data. A projection can raise Missing to hide a row."""
+        return self._listing(account, 1, project_v1)
 
     def listing_v2(self, account: int) -> list[dict[str, Any]]:
         return self._listing(account, 2)[0]
 
-    def _listing(self, account: int, schema: int) -> tuple[list[dict[str, Any]], int]:
+    def _listing(
+        self, account: int, schema: int, project_v1: V1Projection | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
         """Omit projections the requested schema cannot express."""
         with self._db() as db:
             rows = db.execute(
@@ -416,17 +427,33 @@ class Store:
                 (account, account),
             ).fetchall()
         screens = []
+        omitted = 0
         for row in rows:
             try:
-                screens.append(_public(row, account, schema=schema))
-            except (ScreenError, V2SchemaRequired):
+                screens.append(_public(row, account, schema=schema, project_v1=project_v1))
+            except Missing:
                 continue
-        return screens, len(rows) - len(screens)
+            except (ScreenError, V2SchemaRequired):
+                omitted += 1
+        return screens, omitted
 
-    def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+    def get(
+        self,
+        account: int,
+        screen_id: str,
+        *,
+        schema: int = 1,
+        project_v1: V1Projection | None = None,
+    ) -> dict[str, Any]:
         _check_schema(schema)
         with self._db() as db:
-            return _public(self._visible(db, account, screen_id), account, schema=schema)
+            row = self._visible(db, account, screen_id)
+            return _public(row, account, schema=schema, project_v1=project_v1)
+
+    def get_stored(self, account: int, screen_id: str) -> dict[str, Any]:
+        """Read selectors without projecting to a wire schema or exposing owner data."""
+        with self._db() as db:
+            return _public(self._visible(db, account, screen_id), account)
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -476,7 +503,7 @@ class Store:
         now: datetime,
         **options: Unpack[_UpdateOptions],
     ) -> dict[str, Any]:
-        if unknown := options.keys() - {"schema", "expected_revision"}:
+        if unknown := options.keys() - {"schema", "expected_revision", "project_v1"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
         _check_schema(schema)
@@ -487,7 +514,7 @@ class Store:
                 raise Forbidden("only the owner may change a shared screen")
             if schema == 2 and (type(expected) is not int or expected != row["revision"]):
                 raise RevisionConflict("screen revision changed")
-            stored = _public(row, schema=schema)
+            stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
             clean = _validate(record, schema)
             if owns_screen:
                 if clean["shared"]:

@@ -1114,11 +1114,10 @@ def level_fields() -> frozenset[str]:
     )
 
 
-_V2_LEVEL_FIELDS = query_engine._NUMERIC | {
-    "rv.z_spread",
+_V2_LEVEL_FIELDS = query_engine.NUMERIC_FIELDS | {
     "cp1.ratio.net_leverage",
-    *(f"cp1.ratio.{key}" for key in statements._RATIOS),
-    *screens_v2._FIELDS.values(),
+    *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
+    *screens_v2.V1_FIELD_ALIASES.values(),
     *(f"cp2.factor.{name}" for name in FACTORS),
 }
 
@@ -1162,6 +1161,17 @@ class _ScreenAccess:
             return False
         return True
 
+    def require_read(self, screen: Mapping[str, Any]) -> None:
+        if not self.can_read(screen):
+            raise store_mod.Missing("no such screen")
+
+    def project_v1(self, stored: Mapping[str, Any]) -> dict[str, Any]:
+        self.require_read(stored)
+        projected = screens_v2.project_v1(stored)
+        if stored.get("schemaVersion") == 2:
+            _check_levels(store_mod.validate(projected), 1)
+        return projected
+
     def authorize_write(self, clean: Mapping[str, Any], stored_desk_default: bool) -> None:
         scope, rec_ref = _selectors(clean)
         self.authorizer.authorize_query_request(self.principal, scope, rec_ref)
@@ -1177,13 +1187,27 @@ class _ScreenAccess:
 def _screen_listing(store: store_mod.Store, access: _ScreenAccess, schema: int) -> http_base.Reply:
     omitted = 0
     if schema == 2:
-        listed = store.listing_v2(access.account.id)
+        listed = [
+            screen for screen in store.listing_v2(access.account.id) if access.can_read(screen)
+        ]
     else:
-        listed, omitted = store.listing_v1_with_omitted(access.account.id)
-    body: dict[str, Any] = {"screens": [screen for screen in listed if access.can_read(screen)]}
+        listed, omitted = store.listing_v1_with_omitted(
+            access.account.id, project_v1=access.project_v1
+        )
+    body: dict[str, Any] = {"screens": listed}
     if omitted:
         body["omittedV2Only"] = omitted
     return http_base.Reply(200, body)
+
+
+def _stored_screen(
+    store: store_mod.Store, access: _ScreenAccess, screen_id: str, schema: int
+) -> dict[str, Any]:
+    if schema == 1:
+        return store.get(access.account.id, screen_id, project_v1=access.project_v1)
+    stored = store.get(access.account.id, screen_id, schema=2)
+    access.require_read(stored)
+    return stored
 
 
 def _save_screen(
@@ -1195,12 +1219,12 @@ def _save_screen(
 ) -> http_base.Reply:
     account_id = access.account.id
     body = handler.json_body(_MAX_BODY)
-    stored = store.get(account_id, screen_id, schema=schema) if screen_id is not None else None
+    stored = _stored_screen(store, access, screen_id, schema) if screen_id is not None else None
     revision = None
     if schema == 2 and stored is not None:
-        if not access.can_read(stored):
-            raise store_mod.Missing("no such screen")
-        revision = body.pop("revision", None) if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            raise store_mod.ScreenError("a screen must be an object")
+        revision = body.pop("revision", None)
         if type(revision) is not int or revision != stored["revision"]:
             raise store_mod.RevisionConflict("screen revision changed")
     clean = screens_v2.validate_v2(body) if schema == 2 else store_mod.validate(body)
@@ -1217,6 +1241,7 @@ def _save_screen(
         now=_now(),
         schema=schema,
         expected_revision=revision,
+        project_v1=access.project_v1 if schema == 1 else None,
     )
     return http_base.Reply(200, done)
 
@@ -1238,13 +1263,11 @@ def _screens_reply(
     if not screen_id.isalnum() or len(screen_id) > 64:
         raise http_base.refuse(404, "no such screen")
     if handler.command == "GET":
-        screen = store.get(access.account.id, screen_id, schema=schema)
-        if schema == 2 and not access.can_read(screen):
-            raise store_mod.Missing("no such screen")
-        return http_base.Reply(200, screen)
+        return http_base.Reply(200, _stored_screen(store, access, screen_id, schema))
     if handler.command == "PUT":
         return _save_screen(handler, store, access, schema, screen_id)
     if handler.command == "DELETE":
+        access.require_read(store.get_stored(access.account.id, screen_id))
         store.delete(access.account.id, screen_id)
         return http_base.Reply(200, {"deleted": screen_id})
     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, PUT, DELETE"})
