@@ -24,12 +24,21 @@ export type Section = {
   screen?: true;
 };
 const FILE_EXTENSIONS = "jsonl?|x?html?|xml|pdf|docx?|xlsx?|xlsm|csv|tsv|pptx?|txt|md|zip";
-// A file name ahead before the next ";", ",", "|" or line end: the code belongs to a stored name.
-const FILE_AHEAD = new RegExp(String.raw`^[^;,|\n]*\.(?:${FILE_EXTENSIONS})\b`, "i");
+const FILE_MARKER = new RegExp(String.raw`[;,|\n]|\.(?:${FILE_EXTENSIONS})\b`, "gi");
+// Replacement offsets increase. Scan each delimiter or extension once to find a file ahead.
+function fileAheadIn(text: string) {
+  const markers = text.matchAll(FILE_MARKER);
+  let next = markers.next().value;
+  return (offset: number) => {
+    while (next && next.index < offset) next = markers.next().value;
+    return next?.[0].startsWith(".") ?? false;
+  };
+}
 /** Drops the code from "Name (CP-x)" in handoff text; a code inside a stored file name or bare in a sentence stays. */
 export function plainModuleNames(text: string) {
+  const fileAhead = fileAheadIn(text);
   return text.replace(/ \(CP-[A-Za-z0-9]+\)/g, (code, at: number) =>
-    FILE_AHEAD.test(text.slice(at + code.length)) ? code : "",
+    fileAhead(at + code.length) ? code : "",
   );
 }
 // A standalone run of module codes ("CP-1" or "CP-1/CP-2", in either case): nothing path-like or
@@ -49,14 +58,17 @@ function nameOfCode(code: string, pathway?: string | null) {
  * reads as the upper-case code does; a gap id or a run code is not a module code (`containsReference`).
  */
 export function readerText(text: string, pathway?: string | null) {
+  const fileAhead = fileAheadIn(text);
   const bracketed = text.replace(BRACKETED_CODE, (match, code: string, at: number) => {
     const name = nameOfCode(code, pathway);
-    if (name === code || FILE_AHEAD.test(text.slice(at + match.length))) return match;
-    return text.slice(0, at).toLowerCase().endsWith(name.toLowerCase()) ? "" : ` (${name})`;
+    if (name === code || fileAhead(at + match.length)) return match;
+    const before = text.slice(Math.max(0, at - name.length), at);
+    return before.toLowerCase() === name.toLowerCase() ? "" : ` (${name})`;
   });
+  const bracketedFileAhead = fileAheadIn(bracketed);
   return bracketed.replace(STANDALONE_CODES, (run, at: number, whole: string) => {
-    const kept = whole.slice(0, at).endsWith(" (") && whole[at + run.length] === ")";
-    if (kept && FILE_AHEAD.test(whole.slice(at + run.length + 1))) return run;
+    const kept = whole[at - 2] === " " && whole[at - 1] === "(" && whole[at + run.length] === ")";
+    if (kept && bracketedFileAhead(at + run.length + 1)) return run;
     return run.replace(/CP-[A-Z0-9]+/gi, (code) => nameOfCode(code, pathway));
   });
 }
@@ -238,7 +250,7 @@ type ForecastReplay = {
 };
 
 // Mirrors the sealed-pack portal allowlist in deploy_workflow/intel/sanitize.py.
-export const APPROVED_PORTAL_HOSTS = [
+export const APPROVED_PORTAL_HOSTS: ReadonlySet<string> = new Set([
   "app.creditsights.com",
   "www.creditsights.com",
   "levfininsights.com",
@@ -257,7 +269,7 @@ export const APPROVED_PORTAL_HOSTS = [
   "www.ubs.com",
   "globalmarkets.bnpparibas.com",
   "marquee.gs.com",
-] as const;
+]);
 
 export type NewsPackLink = {
   citationId: string;

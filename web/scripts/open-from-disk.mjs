@@ -442,7 +442,12 @@ async function checkConnectedNewsAndEvidence({ browser, folder }) {
 async function checkVendorAnchor(scope, label, issues) {
   const anchor = scope.locator('a[href="https://www.bloomberg.com/news/articles/nb-001"]').first();
   await anchor.waitFor();
-  await scope.getByText("Vendor login", { exact: true }).first().waitFor();
+  const hasBadge = await anchor
+    .locator("..")
+    .getByText("Vendor login", { exact: true })
+    .first()
+    .isVisible();
+  if (!hasBadge) issues.push(`${label} Vendor login badge is missing beside its anchor`);
   if (
     (await anchor.getAttribute("target")) !== "_blank" ||
     (await anchor.getAttribute("rel")) !== "noopener noreferrer"

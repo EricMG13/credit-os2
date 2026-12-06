@@ -677,6 +677,10 @@ it.each([
   `${portal} `,
   "https://unknown.example/article",
   "https://evil-app.creditsights.com/article",
+  "https://research.app.creditsights.com/a",
+  "https://app.creditsights.com/a?utm=1#top",
+  "https://app.creditsights.com/a?",
+  "https://app.creditsights.com/a#",
   "https://analyst:secret@app.creditsights.com/article",
   "https://app.creditsights.com:8443/article",
 ])("rejects an unsafe vendor URL (%s)", (displayOnlyUrl) => {
@@ -699,6 +703,29 @@ it("requires the citation map key and record ID to agree", () => {
   newsPack.links[token] = { ...VALID_LINK, citationId: "news_pack:np-002" };
   render(<NewsPackText text={`${token}, news_pack:np-002`} newsPack={newsPack} />);
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+it.each(["trace", "evidence"])("keeps a longer citation unresolved in %s", async (surface) => {
+  const longer = `${token}.annex:other`;
+  const newsSections = [
+    sec("Findings", 2, 3),
+    sec("Bottom line", 3, 7, [textBlock(8, `Notes priced.\nBasis: [${longer}].`)]),
+  ];
+  const snapshot = buildSnapshot({ newsSections });
+  if (surface === "evidence") {
+    const main = await openReport("#evidence/sources", snapshot);
+    expect(
+      within(main).queryByRole("heading", { name: /Approved news pack vendor sources/ }),
+    ).toBeNull();
+    return;
+  }
+  const main = await openReport("#news", snapshot);
+  fireEvent.click(
+    within(main).getByRole("button", { name: "Show sources for the news bottom line" }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent(longer);
+  expect(within(dialog).queryByRole("link", { name: token })).toBeNull();
 });
 
 it("ignores a null vendor citation record", async () => {
@@ -734,9 +761,23 @@ it("cleans a 10,000-character whitespace run in under 50 ms", () => {
   expect(performance.now() - start).toBeLessThan(50);
 });
 
-it("resolves an exact citation before sentence punctuation on an approved subdomain", () => {
+it.each(["CP-NEWS", "CP-1A"])("cleans 10,000 characters of (%s) in under 50 ms", (code) => {
+  const tag = `(${code}) `;
+  const block = {
+    type: "text" as const,
+    line: 8,
+    end: 8,
+    text: `Notes priced. ${tag.repeat(Math.floor(10_000 / tag.length))}`,
+  };
+  const start = performance.now();
+  const { body } = newsParagraphParts(block);
+  expect(performance.now() - start).toBeLessThan(50);
+  expect(body).toMatch(/^Notes priced\. \(/);
+});
+
+it("resolves an exact citation before sentence punctuation on an approved host", () => {
   const newsPack = makeNewsPack();
-  const displayOnlyUrl = "https://research.app.creditsights.com:443/article";
+  const displayOnlyUrl = "https://app.creditsights.com/a";
   newsPack.links[token] = { ...VALID_LINK, displayOnlyUrl };
   const { container } = render(<NewsPackText text={`Basis: ${token}.`} newsPack={newsPack} />);
   expect(screen.getByRole("link", { name: token })).toHaveAttribute("href", displayOnlyUrl);

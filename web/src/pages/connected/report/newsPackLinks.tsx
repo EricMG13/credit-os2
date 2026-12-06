@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import {
   APPROVED_PORTAL_HOSTS,
@@ -6,12 +6,21 @@ import {
   type NewsPackLink,
 } from "../publishedReport";
 
-// A final period can end a sentence. Colons and hyphens cannot end a partial citation.
-const NEWS_PACK_TOKEN =
-  /((?<![A-Za-z0-9_:-])news_pack:[A-Za-z0-9._-]*[A-Za-z0-9_-](?![A-Za-z0-9_:-]))/g;
+// Consume the whole citation up to whitespace or a Markdown wrapper before trimming punctuation.
+const NEWS_PACK_TOKEN = /((?<![A-Za-z0-9_.:-])news_pack:[^\s\]\x60]+)/g;
+const CITATION_ID = /^news_pack:[A-Za-z0-9._:-]+$/;
+
+function citationId(raw: string): string | null {
+  let end = raw.length;
+  while (end > 0 && ".,;:!?)".includes(raw.charAt(end - 1))) end -= 1;
+  const token = raw.slice(0, end);
+  return CITATION_ID.test(token) ? token : null;
+}
 
 export function newsPackTokens(text: string): string[] {
-  return Array.from(text.matchAll(NEWS_PACK_TOKEN), ([token]) => token);
+  return Array.from(text.matchAll(NEWS_PACK_TOKEN), ([raw]) => citationId(raw)).filter(
+    (token) => token !== null,
+  );
 }
 
 export type ResolvedNewsPackLink = {
@@ -30,7 +39,7 @@ function safeVendorHttpsUrl(url: string | null | undefined): string | null {
     typeof url !== "string" ||
     url !== url.trim() ||
     !/^https:\/\/[^/\\?#]/i.test(url) ||
-    /[\s\\\u0000-\u001f\u007f]/.test(url)
+    /[?#\s\\\u0000-\u001f\u007f]/.test(url)
   )
     return null;
   // Reject any userinfo delimiter in the authority, including an empty userinfo field.
@@ -42,11 +51,10 @@ function safeVendorHttpsUrl(url: string | null | undefined): string | null {
     if (error instanceof TypeError) return null;
     throw error;
   }
-  const { protocol, hostname, username, password, port } = parsed;
-  if (protocol !== "https:" || !hostname || username || password || port) return null;
-  return APPROVED_PORTAL_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`))
-    ? url
-    : null;
+  const { protocol, hostname, username, password, port, search, hash } = parsed;
+  if (protocol !== "https:" || username || password || port || search !== "" || hash !== "")
+    return null;
+  return APPROVED_PORTAL_HOSTS.has(hostname.toLowerCase()) ? url : null;
 }
 
 function resolveNewsPackLink(
@@ -129,9 +137,15 @@ export function NewsPackText({
   return parts.map((part, index) => {
     if (!part) return null;
     if (index % 2 === 1) {
-      const resolved = resolveNewsPackLink(part, newsPack);
+      const token = citationId(part);
+      const resolved = token && resolveNewsPackLink(token, newsPack);
       if (resolved) {
-        return <NewsPackVendorLink key={`${part}-${String(index)}`} resolved={resolved} />;
+        return (
+          <Fragment key={index}>
+            <NewsPackVendorLink resolved={resolved} />
+            {part.slice(resolved.token.length)}
+          </Fragment>
+        );
       }
     }
     return part;

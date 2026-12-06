@@ -31,7 +31,7 @@ const INLINE_OPAQUE_PATTERN = new RegExp(
   "gi",
 );
 const PORTAL_HOST = new RegExp(
-  String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:${APPROVED_PORTAL_HOSTS.map((host) => host.replaceAll(".", "\\.")).join("|")})(?![\w-]|\.[\w.-])(?::\d+)?(?:/[^\s)>,;\]]*)?`,
+  String.raw`(?<![\w.-])(?:[\w-]+\.)*(?:${Array.from(APPROVED_PORTAL_HOSTS, (host) => host.replaceAll(".", "\\.")).join("|")})(?![\w-]|\.[\w.-])(?::\d+)?(?:/[^\s)>,;\]]*)?`,
   "gi",
 );
 const EMAIL_HEADER = /^[ \t]*(?:From|Sent|Subject|To):[^\r\n]*(?:\r?\n|$)/gim;
