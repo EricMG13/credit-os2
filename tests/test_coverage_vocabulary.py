@@ -7,6 +7,8 @@ that makes live rows carry a value flips its own `gated:Tn` entries here.
 
 from __future__ import annotations
 
+import inspect
+import re
 from collections.abc import Mapping
 
 import pytest
@@ -396,8 +398,6 @@ def test_live_entries() -> None:
 
 
 def test_supply_flags_are_well_formed() -> None:
-    import re
-
     shape = re.compile(r"live|gated:(T\d+|W-02|PR-3A)|not_supplied:.+")
     assert all(shape.fullmatch(s.supply) for s in fields())
 
@@ -410,3 +410,75 @@ def test_tranche_bound_flags() -> None:
 def test_mapping_types_are_not_leaked() -> None:
     assert isinstance(resolve("rv.bid").row_keys, tuple)
     assert not isinstance(resolve("rv.bid").row_keys, Mapping)
+
+
+# --- fix round 1 -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("given", "canonical"),
+    [
+        ("legacy:cp-1/leverage/net-debt-ebitda", "cp1.ratio.net_lev"),
+        ("legacy:cp-1/coverage-data/net-leverage", "cp1.ratio.net_lev"),
+        ("cp1.ratio.net_leverage", "cp1.ratio.net_lev"),
+        ("net_debt_to_ebitda", "cp1.ratio.net_lev"),
+    ],
+)
+def test_resolve_metric_is_as_resolve(given: str, canonical: str) -> None:
+    assert resolve_metric(given).id == canonical
+
+
+@pytest.mark.parametrize("name", ["gm", "issuer.name", "legacy:dm", "legacy:spread", "nope.x"])
+def test_resolve_metric_still_refuses_non_ratios(name: str) -> None:
+    with pytest.raises(UnknownField) as caught:
+        resolve_metric(name)
+    assert str(caught.value) == name
+
+
+@pytest.mark.parametrize("measure", ["mid_3y_dm", "oas", "z_spread", "mid_ytm", "ytw"])
+def test_bench_unit_is_its_measures_unit(measure: str) -> None:
+    assert resolve(f"bench.{measure}").unit == resolve(f"rv.{measure}").unit
+
+
+def test_date_kinds_equal_rv_book_dates() -> None:
+    source = inspect.getsource(rv_book)
+    found = re.search(r"if name in (\{[^}]*\}):", source)
+    assert found is not None
+    dates = {_rv_key(h) for h in eval(found.group(1))}
+    assert {s.row_keys[0] for s in fields() if s.row_path == "rv" and s.kind == "date"} == dates
+    assert {"Maturity", "Next Call Date", "quoteDate"} == dates
+
+
+def test_index_build_leaks_no_loop_variables() -> None:
+    assert not [name for name in vars(cv) if name.startswith("_spec_") or name == "_legacy"]
+
+
+def test_duplicate_legacy_id_raises() -> None:
+    twin = FieldSpec("x.a", "string", v1_same_measure="cp-1/leverage/net-debt-ebitda")
+    with pytest.raises(RuntimeError):
+        cv._indexes((*fields(), twin))
+
+
+@pytest.mark.parametrize("bad", [None, 7, b"FY/2024-Q4", ("FY", 1)])
+def test_period_functions_refuse_non_text(bad: object) -> None:
+    for fn in (period_key, group_id):
+        with pytest.raises(UnknownPeriod) as caught:
+            fn(bad)  # type: ignore[arg-type]
+        assert str(caught.value) == str(bad)
+
+
+@pytest.mark.parametrize("v1", ["spread", "cp-1/coverage-data/revenue", "x" * 40, "a b"])
+def test_to_v1_legacy_matches_screens_v2(v1: str) -> None:
+    assert to_v1(from_v1(v1)) == screens_v2._legacy_field(from_v1(v1)) == v1
+
+
+def test_to_v1_leaves_text_validation_to_the_caller() -> None:
+    # screens_v2._legacy_field refuses an empty or over-long legacy id; this module is
+    # standard-library only and cannot raise ScreenError, so the caller keeps that check.
+    assert to_v1("legacy:") == ""
+    with pytest.raises(Exception, match="printable"):
+        screens_v2._legacy_field("legacy:")
+
+
+def test_docstring_names_the_retired_row_fallback() -> None:
+    assert "retired" in (cv.row_record.__doc__ or "")

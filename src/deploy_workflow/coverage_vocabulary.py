@@ -427,7 +427,8 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
     rv("Coupon", NUMBER)
     rv("quoteDate", DATE, None, ("quoteDate", "quote_date"), aliases=("rv.quote_date",))
     for header in _RV_TEXT_HEADERS:
-        rv(header, STRING, aliases=(f"rv.{header.lower()}",))
+        kind = DATE if header in ("Maturity", "Next Call Date") else STRING
+        rv(header, kind, aliases=(f"rv.{header.lower()}",))
     for header in ("Bloomberg", "FIGI"):
         rv(
             header,
@@ -441,25 +442,32 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
     rv("seniority_group", STRING, supply="gated:T4")
 
 
+def _indexes(
+    specs: tuple[FieldSpec, ...],
+) -> tuple[dict[str, FieldSpec], dict[str, FieldSpec]]:
+    """Id and alias -> spec, and registered legacy id -> spec; a duplicate in either raises."""
+    index: dict[str, FieldSpec] = {}
+    legacy: dict[str, FieldSpec] = {}
+    for spec in specs:
+        for name in (spec.id, *spec.aliases):
+            if name in index:
+                raise RuntimeError(f"coverage_vocabulary: duplicate id {name!r}")
+            index[name] = spec
+        # v1 field ids and the older chart ids that carry the same measure: many-to-one.
+        column = spec.v1_column.partition(":")[2] if spec.v1_column else None
+        for old in (column, spec.v1_same_measure):
+            if old is None:
+                continue
+            if old in legacy:
+                raise RuntimeError(f"coverage_vocabulary: duplicate legacy id {old!r}")
+            legacy[old] = spec
+    return index, legacy
+
+
 _FIELDS = _build()
-_INDEX: dict[str, FieldSpec] = {}
-for _spec_ in _FIELDS:
-    for _name in (_spec_.id, *_spec_.aliases):
-        if _name in _INDEX:
-            raise RuntimeError(f"coverage_vocabulary: duplicate id {_name!r}")
-        _INDEX[_name] = _spec_
-# Registered legacy ids (v1 field ids and the older chart ids that carry the same measure),
-# many-to-one onto a canonical field; `legacy:spread` is its own entry.
-_LEGACY_INDEX: dict[str, FieldSpec] = {}
-for _spec_ in _FIELDS:
-    for _legacy in (
-        _spec_.v1_column.partition(":")[2] if _spec_.v1_column else None,
-        _spec_.v1_same_measure,
-    ):
-        if _legacy:
-            _LEGACY_INDEX[_legacy] = _spec_
+_INDEX, _LEGACY_INDEX = _indexes(_FIELDS)
 # The stored-screen codec: exactly the five ids of the screen store, plain and column forms.
-_TO_V2 = {v1.partition(":")[2]: s.id for s in _FIELDS if (v1 := s.v1_column)}
+_TO_V2 = {s.v1_column.partition(":")[2]: s.id for s in _FIELDS if s.v1_column}
 _TO_V2_COLUMN = {s.v1_column: s.id for s in _FIELDS if s.v1_column}
 _TO_V1 = {v2: v1 for v1, v2 in _TO_V2.items()}
 _TO_V1_COLUMN = {v2: v1 for v1, v2 in _TO_V2_COLUMN.items()}
@@ -482,7 +490,11 @@ def resolve(field: str) -> FieldSpec:
 
 def resolve_metric(name: str) -> FieldSpec:
     """As `resolve`, with a bare name read as `cp1.ratio.<name>`; only a CP-1 ratio is accepted."""
-    spec = _INDEX.get(name if "." in name else _RATIO_PREFIX + name)
+    spec: FieldSpec | None
+    try:
+        spec = resolve(name)
+    except UnknownField:
+        spec = None if "." in name else _INDEX.get(_RATIO_PREFIX + name)
     if spec is None or not spec.id.startswith(_RATIO_PREFIX):
         raise UnknownField(name)
     return spec
@@ -494,7 +506,11 @@ def from_v1(field: str, *, column: bool = False) -> str:
 
 
 def to_v1(field: str, *, column: bool = False) -> str:
-    """The exact inverse of `from_v1`."""
+    """The exact inverse of `from_v1`.
+
+    A `legacy:` id is returned as written, unchecked: this module is standard library only and
+    cannot raise `ScreenError`, so the caller (`screens_v2._legacy_field`) keeps its text check.
+    """
     if field.startswith(LEGACY):
         return field.removeprefix(LEGACY)
     return (_TO_V1_COLUMN if column else _TO_V1).get(field, field)
@@ -510,6 +526,8 @@ _ENGINE = re.compile(r"(FY|LTM|FQ|H|9M):([0-9]{4})-Q([1-4])", re.ASCII)
 
 
 def _parts(text: str) -> tuple[str, str, str]:
+    if not isinstance(text, str):
+        raise UnknownPeriod(str(text))
     for pattern, kinds in ((_STORED, None), (_ENGINE, _ENGINE_KINDS)):
         if (found := pattern.fullmatch(text)) is not None:
             kind, year, quarter = found.groups()
@@ -559,6 +577,10 @@ def row_record(row: Mapping[str, Any], spec: FieldSpec, period: object) -> objec
     field with a row path reads that mapping under `spec.row_keys` in order; a row's own dotted
     key (`rv.quote_date`) wins for the latest period. Fields computed per query or per tranche
     (`bench.*`, `hist.*`, `portfolio.weight`, `rv.bid_ask`) are not on rows: None.
+
+    The engine's older fallback to `row[group][key]` for a field without a registered row path is
+    retired on purpose: an id that is not in the vocabulary raises `UnknownField` before any row is
+    read.
     """
     if not spec.row_keys:
         return None
