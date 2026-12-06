@@ -80,6 +80,7 @@ export type QuerySpec = {
   includeUnverified?: boolean;
   cohortKey?: CohortKey;
 };
+export type HeatmapCell = { credit: number; valuation: number };
 type Ratios = Record<string, TypedCell>;
 export type QueryRow = {
   key: string;
@@ -92,6 +93,12 @@ export type QueryRow = {
   rv?: Partial<Record<"mid_3y_dm" | "Δ1M", string | number | null>>;
   status?: "proposed" | "blank" | "na";
   finalRecommendation?: string | null;
+  proposedRecommendation?: string | null;
+  rawCellRecommendation?: string | null;
+  capped?: boolean;
+  creditScore?: number | null;
+  valuationScore?: number | null;
+  factors?: Record<string, number | null>;
 };
 type Excluded = [issuer: string, reason: string][];
 type Quartile = "min" | "q1" | "median" | "q3" | "max";

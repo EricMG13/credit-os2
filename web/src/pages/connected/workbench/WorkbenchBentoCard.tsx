@@ -1,0 +1,94 @@
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { ArrowDownLeft, ArrowUpRight } from "@untitledui/icons";
+import { Button } from "@/components/base/buttons/button";
+import { serviceText } from "../api";
+import { useWidth } from "../coverage/useWidth";
+
+export function WorkbenchBentoRow({ children }: { children: ReactNode }) {
+  return <div className="@container grid grid-cols-12 gap-4 items-stretch">{children}</div>;
+}
+
+type Props = {
+  title: string;
+  subtitle?: string;
+  kind: "chart" | "table" | "mixed";
+  activeView?: "chart" | "table";
+  defaultSpan?: 6 | 12;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  minPlotWidth?: number;
+  headerActions?: ReactNode;
+  children: ReactNode;
+};
+
+export function WorkbenchBentoCard({
+  title,
+  subtitle,
+  kind,
+  activeView,
+  defaultSpan = 6,
+  expanded,
+  onToggleExpand,
+  minPlotWidth = 460,
+  headerActions,
+  children,
+}: Props) {
+  const heading = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [plotRef, width] = useWidth<HTMLDivElement>(520);
+  const stacked = defaultSpan === 6 && width > 0 && width < minPlotWidth;
+  const canExpand = kind !== "table" && activeView !== "table" && defaultSpan === 6 && !stacked;
+  const isExpanded = expanded && canExpand;
+  const Icon = isExpanded ? ArrowDownLeft : ArrowUpRight;
+
+  useEffect(() => {
+    if (!isExpanded) return;
+    const collapse = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')) return;
+      onToggleExpand();
+      trigger.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("keydown", collapse);
+    return () => {
+      document.removeEventListener("keydown", collapse);
+    };
+  }, [isExpanded, onToggleExpand]);
+
+  return (
+    <section
+      aria-labelledby={heading}
+      className={`cs-cov-card relative min-w-0 tabular-nums ${defaultSpan === 12 || stacked || isExpanded ? "col-span-12" : "col-span-6"}`}
+    >
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+        <div className="mr-auto">
+          <h3 id={heading} className="text-base font-semibold">
+            {serviceText(title)}
+          </h3>
+          {subtitle && <p className="text-small text-text-secondary">{serviceText(subtitle)}</p>}
+        </div>
+        {headerActions}
+        {canExpand && (
+          <Button
+            ref={trigger}
+            size="sm"
+            color="secondary"
+            aria-expanded={isExpanded}
+            aria-label={`${isExpanded ? "Collapse" : "Expand"} ${serviceText(title)}`}
+            iconTrailing={Icon}
+            onPress={onToggleExpand}
+          >
+            {isExpanded ? "Collapse" : "Expand"}
+          </Button>
+        )}
+      </header>
+      {/* Measure the half-row plot footprint even at full span, so resizing can restore the pair. */}
+      <div
+        ref={plotRef}
+        aria-hidden="true"
+        className="invisible absolute h-px w-[calc(50cqw-2*var(--spacing)-2*var(--cs-pad-card)-2px)] max-w-full"
+      />
+      {children}
+    </section>
+  );
+}
