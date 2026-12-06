@@ -180,10 +180,7 @@ class CoverageService:
     def query(self, principal: Principal, payload: Row) -> Envelope:
         context = self._authorize(principal, payload)
         scope, ref = context
-        normalized = qe.validate_query_spec(payload)
-        project.require_supplied(qe.spec_fields(normalized))
-        if metric := normalized.get("cohortMetric"):
-            project.require_supplied([metric])
+        normalized = self._validated(payload)
         instruments = project.instrument_mode(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         owner = entry.payload["_coveragePrincipal"]
@@ -309,6 +306,15 @@ class CoverageService:
         return self._envelope(entry, data)
 
     @staticmethod
+    def _validated(payload: Row) -> dict[str, Any]:
+        """The canonical spec, refused if it names a field live rows do not carry."""
+        spec = qe.validate_query_spec(payload)
+        project.require_supplied(qe.spec_fields(spec))
+        if metric := spec.get("cohortMetric"):
+            project.require_supplied([metric])
+        return spec
+
+    @staticmethod
     def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
         """The requested columns the export may carry, as requested.
 
@@ -332,7 +338,7 @@ class CoverageService:
         columns = self._export_columns(payload, instruments=instruments)
         if not columns:
             raise ValueError("export: at least one permitted column is required")
-        spec = qe.validate_query_spec(dict(payload, page={}))
+        spec = self._validated(dict(payload, page={}))
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
         result = qe.evaluate_query(cast(Sequence[Row], rows), spec, unpaged=True)

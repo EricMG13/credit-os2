@@ -633,3 +633,8 @@ def test_issuer_key_of_an_instrument_row_is_never_the_tranche_key() -> None:
     assert row_record({"key": "t1", "issuerKey": "iss"}, spec, None, instruments=True) == "iss"
     assert row_record({"key": "t1"}, spec, None, instruments=True) is None
     assert row_record({"key": "iss"}, spec, None) == "iss"
+
+
+def test_taxonomy_snake_case_spellings_stay_aliases() -> None:
+    assert resolve("taxonomy.desk_group").id == "taxonomy.deskGroup"
+    assert resolve("taxonomy.sub_group").id == "taxonomy.subGroup"

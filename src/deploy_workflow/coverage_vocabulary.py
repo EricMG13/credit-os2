@@ -228,6 +228,8 @@ def _build() -> tuple[FieldSpec, ...]:
                 row_path="taxonomy",
                 row_keys=keys,
                 v1_filter=filter_id,
+                # today's spelling (the row key) keeps working beside the camel-case id
+                aliases=(f"taxonomy.{keys[0]}",) if keys[0] != name else (),
             )
         )
     _add_rv(add)

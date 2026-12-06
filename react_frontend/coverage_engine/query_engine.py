@@ -1,6 +1,6 @@
 """Query an already authorized Coverage universe and retain complete cohort traces."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -48,12 +48,17 @@ _MISSING = (None, "", "Unclassified", "NR", "–")
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 
 
+def _shown(value: object) -> str:
+    """A value as text for an error's `detail`, at most 120 characters."""
+    return str(value)[:120]
+
+
 class QueryError(ValueError):
     """A refused request: `code` is the whole message; `detail` names the value that caused it."""
 
     def __init__(self, code: str, status: int = 400, detail: str = "") -> None:
         super().__init__(code)
-        self.code, self.status, self.detail = code, status, detail
+        self.code, self.status, self.detail = code, status, detail[:120]
 
 
 def _page(offset: int, limit: int, maximum: int) -> None:
@@ -133,13 +138,13 @@ class _Scope:
     """What validation needs to know about the request, and what it learned from its leaves."""
 
     instruments: bool
-    tranche_bound: bool = False  # a filter leaf names a field read from one tranche
+    tranche_bound: str = ""  # the first filter field read from one tranche, if any
 
 
 def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
     """The registered spec for a well-formed id usable in the request's mode, else a 400."""
     if not _allowed(field):
-        raise QueryError(malformed)
+        raise QueryError(malformed, detail=_shown(field))
     if (spec := _registered(field)) is None:
         raise QueryError("unknown_field", detail=field)
     if not scope.instruments and "issuers" not in spec.modes:
@@ -149,7 +154,8 @@ def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
 
 def _check_leaf(node: Mapping[str, Any], op: str, scope: _Scope) -> dict[str, Any]:
     spec = _resolved(node.get("field"), scope, "invalid_field")
-    scope.tranche_bound = scope.tranche_bound or spec.tranche_bound
+    if spec.tranche_bound and not scope.tranche_bound:
+        scope.tranche_bound = spec.id
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator")
     if op == "between" and "unit" in node and not isinstance(node["unit"], str):
@@ -206,18 +212,25 @@ def _check_filter(
     if op in ("not", "and", "or"):
         children = (node.get("child"),) if op == "not" else node.get("children")
         if not isinstance(children, (list, tuple)) or not children:
-            raise QueryError("invalid_filter")
+            raise QueryError("invalid_filter", detail=op)
         checked = []
         for child in children:
             done, remaining = _check_filter(child, depth + 1, remaining, scope)
             checked.append(done)
-        return {
-            **node,
-            **({"child": checked[0]} if op == "not" else {"children": checked}),
-        }, remaining
+        # Only the keys the operator owns survive, so no key can carry an unchecked field.
+        return {"op": op, **({"child": checked[0]} if op == "not" else {"children": checked})}, (
+            remaining
+        )
     if remaining == 0:
         raise QueryError("predicate_limit_exceeded")
     return _check_leaf(node, op, scope), remaining - 1
+
+
+def _first_bad_sort(sort: object) -> str:
+    if not isinstance(sort, (list, tuple)):
+        return _shown(sort)
+    bad = next((s for s in sort if not (isinstance(s, Mapping) and _allowed(s.get("field")))), None)
+    return _shown(bad.get("field") if isinstance(bad, Mapping) else bad)
 
 
 def _check_sort(sort: object, scope: _Scope) -> list[dict[str, Any]]:
@@ -225,7 +238,7 @@ def _check_sort(sort: object, scope: _Scope) -> list[dict[str, Any]]:
         isinstance(s, Mapping) and _allowed(s.get("field")) and s.get("dir") in ("asc", "desc")
         for s in sort
     ):
-        raise QueryError("invalid_sort")
+        raise QueryError("invalid_sort", detail=_first_bad_sort(sort))
     return [{**s, "field": _resolved(s["field"], scope, "invalid_sort").id} for s in sort]
 
 
@@ -242,24 +255,26 @@ def _check_period(period: object) -> str | None:
 
 
 def _check_metric(metric: object) -> object:
-    """The canonical ratio id for a cohort metric in any spelling, `gross_margin` included."""
-    if not isinstance(metric, str) or not metric:
+    """The canonical ratio id for a cohort metric in any spelling; None and "" are absent."""
+    if metric is None or metric == "":
         return metric
+    if not isinstance(metric, str):
+        raise QueryError("unknown_field", detail=_shown(metric))
     try:
         return vocab.resolve_metric(metric).id
     except vocab.UnknownField:
-        raise QueryError("unknown_field", detail=metric) from None
+        raise QueryError("unknown_field", detail=_shown(metric)) from None
 
 
 def _check_refusals(spec: Mapping[str, Any], scope: _Scope) -> None:
     """The two settings that are named but not yet ruled or built (spec 3.4)."""
     if spec.get("trend") is not None:
-        raise QueryError("trend_not_supported")
+        raise QueryError("trend_not_supported", detail="trend")
     if (match := spec.get("instrumentMatchMode")) is not None:
         if match not in ("same_tranche", "any_tranche"):
-            raise QueryError("invalid_spec")
+            raise QueryError("invalid_spec", detail=_shown(match))
         if scope.tranche_bound and not scope.instruments:
-            raise QueryError("instrument_match_mode_unruled")
+            raise QueryError("instrument_match_mode_unruled", detail=scope.tranche_bound)
 
 
 def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
@@ -285,16 +300,20 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _node_fields(node: Mapping[str, Any]) -> Iterator[str]:
+    op = node["op"]
+    if op == "not":
+        yield from _node_fields(node["child"])
+    elif op in ("and", "or"):
+        for child in node["children"]:
+            yield from _node_fields(child)
+    else:
+        yield node["field"]
+
+
 def spec_fields(spec: Mapping[str, Any]) -> list[str]:
     """The field ids a validated spec names in its filter leaves and sort, in order."""
-    found: list[str] = []
-    pending = [spec.get("filter")]
-    while pending:
-        node = pending.pop(0)
-        if isinstance(node, Mapping):
-            pending.extend(node.get("children") or ([node["child"]] if "child" in node else []))
-            if "field" in node:
-                found.append(node["field"])
+    found = list(_node_fields(spec["filter"])) if spec.get("filter") is not None else []
     found.extend(item["field"] for item in spec.get("sort", ()))
     return found
 
@@ -452,7 +471,7 @@ def _period_grain(grain: object, period: tuple[str, ...]) -> an.CohortKey | None
 
 def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.CohortEvaluation:
     period, metric = spec.get("periodKey"), spec.get("cohortMetric")
-    if not isinstance(period, str) or not isinstance(metric, str):
+    if not isinstance(period, str) or not isinstance(metric, str) or not metric:
         return None, 0, ()
     parts = tuple(period.split(":"))
     metric_keys = vocab.resolve_metric(metric).row_keys  # the stated key first

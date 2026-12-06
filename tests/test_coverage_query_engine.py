@@ -435,3 +435,67 @@ def test_empty_period_means_latest_and_text_in_neither_grammar_is_refused() -> N
         with pytest.raises(qe.QueryError) as error:
             qe.validate_query_spec({"periodKey": bad})
         assert (error.value.code, error.value.detail) == ("unknown_period", bad)
+
+
+# --- T2 fix round 1 ---------------------------------------------------------------------------
+
+_GATED = {"field": "rec.final", "op": "eq", "value": "Buy"}
+_HARMLESS = {"field": "issuer.name", "op": "contains_literal", "value": "a"}
+
+
+def test_logic_nodes_are_rebuilt_from_known_keys_only() -> None:
+    smuggled = {"op": "not", "child": _GATED, "children": [_HARMLESS]}
+    out = qe.validate_query_spec({"filter": smuggled})["filter"]
+    assert out == {"op": "not", "child": _GATED}
+    nested = {"op": "and", "children": [smuggled, {**_HARMLESS, "extra": 1}]}
+    assert qe.spec_fields(qe.validate_query_spec({"filter": nested})) == [
+        "rec.final",
+        "issuer.name",
+    ]
+    grouped = {"op": "or", "children": [_HARMLESS], "child": _GATED}
+    assert qe.spec_fields(qe.validate_query_spec({"filter": grouped})) == ["issuer.name"]
+
+
+def test_a_not_node_with_non_list_children_is_no_type_error() -> None:
+    node = {"op": "not", "child": _HARMLESS, "children": 5}
+    assert qe.validate_query_spec({"filter": node})["filter"] == {"op": "not", "child": _HARMLESS}
+
+
+@pytest.mark.parametrize("metric", [5, ["x"], {"a": 1}, True, 1.5])
+def test_a_non_string_cohort_metric_is_unknown_field(metric: object) -> None:
+    with pytest.raises(qe.QueryError) as error:
+        qe.evaluate_query([_ratio_row("a", 1, USD)], {"periodKey": PERIOD, "cohortMetric": metric})
+    assert (error.value.code, error.value.status) == ("unknown_field", 400)
+    assert error.value.detail
+
+
+def test_an_empty_cohort_metric_is_absent_everywhere() -> None:
+    spec = {"periodKey": PERIOD, "cohortMetric": ""}
+    assert qe.validate_query_spec(spec)["cohortMetric"] == ""
+    result = qe.evaluate_query([_ratio_row("a", 1, USD)], spec)
+    assert result.cohort_stats is None and result.cohort_qualifying_count == 0
+    qe.evaluate_query([_ratio_row("a", 1, USD)], spec | {"cohortMetric": None})
+
+
+def test_every_refusal_names_the_value_and_truncates_it() -> None:
+    cases = (
+        ({"filter": {"field": " x", "op": "is_missing"}}, "invalid_field", " x"),
+        ({"sort": [{"field": " x", "dir": "asc"}]}, "invalid_sort", " x"),
+        ({"trend": {"w": 1}}, "trend_not_supported", "trend"),
+        ({"instrumentMatchMode": "both"}, "invalid_spec", "both"),
+        (
+            {
+                "instrumentMatchMode": "same_tranche",
+                "filter": {"field": "rv.oas", "op": "is_missing"},
+            },
+            "instrument_match_mode_unruled",
+            "rv.oas",
+        ),
+    )
+    for spec, code, text in cases:
+        with pytest.raises(qe.QueryError) as error:
+            qe.validate_query_spec(spec)
+        assert error.value.code == code and text in error.value.detail, code
+    with pytest.raises(qe.QueryError) as error:
+        qe.validate_query_spec({"filter": {"field": "x" * 500, "op": "is_missing"}})
+    assert error.value.code == "invalid_field" and len(error.value.detail) == 120

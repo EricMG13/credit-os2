@@ -242,3 +242,39 @@ def test_service_query_basis_is_stated_for_issuer_rows_only(tmp_path: object) ->
     instruments = svc.query(ctx["p_a"], page | {"mode": "instruments"})["data"]
     assert issuers["instrumentBasis"] == "representative_tranche"
     assert instruments["instrumentBasis"] is None
+
+
+def test_export_checks_supply_on_filter_and_sort_fields(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    root = Path(str(tmp_path)) / uuid.uuid4().hex
+    root.mkdir()
+    svc, _store, _hist, ctx = _make_service(root)
+    base = {"mode": "issuers", "columns": ["issuer.name"]}
+    leaf = {"op": "eq", "value": "x"}
+    for extra in (
+        {"filter": {**leaf, "field": "rec.final"}},
+        {"filter": {**leaf, "field": "legacy:spread"}},
+        {"sort": [{"field": "trend.direction", "dir": "asc"}]},
+        {"filter": {"op": "not", "child": {**leaf, "field": "rec.final"}, "children": [leaf]}},
+    ):
+        with pytest.raises(qe.QueryError) as error:
+            svc.export_csv(ctx["p_a"], base | extra)
+        assert error.value.code == "field_not_available", extra
+
+
+def test_query_refuses_a_gated_child_smuggled_beside_children(tmp_path: object) -> None:
+    from test_coverage_service_answer_key import _make_service
+
+    root = Path(str(tmp_path)) / uuid.uuid4().hex
+    root.mkdir()
+    svc, _store, _hist, ctx = _make_service(root)
+    harmless = {"field": "issuer.name", "op": "contains_literal", "value": "a"}
+    gated = {"field": "rec.final", "op": "eq", "value": "Buy"}
+    node = {"op": "not", "child": gated, "children": [harmless]}
+    with pytest.raises(qe.QueryError) as error:
+        svc.query(ctx["p_a"], {"page": {"offset": 0, "limit": 5}, "filter": node})
+    assert error.value.code == "field_not_available"
+    with pytest.raises(qe.QueryError) as error:
+        svc.query(ctx["p_a"], {"page": {"offset": 0, "limit": 5}, "cohortMetric": 5})
+    assert error.value.code == "unknown_field"
