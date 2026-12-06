@@ -4,6 +4,27 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: renderer handoffs H1–H5 (#466–#471) land as integration PR #475
+
+- **Scope:** #470, #471, #466, #467, #468 and #469 were merged in stack order into main `4c553c0a8`. The owner chose integration on 2026-12-06. The only conflict was this file, resolved as the union of entries.
+- **Reviews and fixes:**
+  - `mx-architect` pre-merge review, done manually because there is no `adversarial-reviewer` skill: 0 High, 3 Medium. All three were fixed test-first by `mx-feature`:
+    - M1: an unclosed `<!--` is now a reported parse fault, where it used to be a silent drop.
+    - M2: a malformed table beside a paragraph is held in Evidence and no longer reads "No records".
+    - M3: an unsigned basis-point change keeps its text and gets no sign.
+  - The `mx-precise` re-review found 1 Medium, fixed: `50bps` with no space no longer gets a `+` that main did not give it.
+  - #468's web shard 4 failure (`ReportLibrary.place.test.tsx`) was traced to a timing failure that existed before the stack, from 2026-12-04; it passed on this head.
+- **Ledger:**
+  - #466–#471 (originals): agent=mx-feature, as recorded in their own entries above.
+  - PM fix M1: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix M2: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix M3: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix unspaced bps sign: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- **Not verified:**
+  - The confidence-review, tournament, sweep, Impeccable and `adversarial-reviewer` skills are absent in the cloud.
+  - Full and slow suites not run.
+  - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` hides that model.
+
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
 - **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
