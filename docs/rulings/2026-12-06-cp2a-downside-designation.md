@@ -32,7 +32,8 @@ downside, by a change to its prompt and not its method.
   T2DS.1 that it can read and that has a stressed row (a shock reading as a fraction above 0).
   A T2DS.1 that is a written gap, or that the check cannot read, is left to the reader as an
   explicit gap; the launcher logs a warning and does not send the handoff back, because a live
-  run has one attempt (coordinator, 2026-12-06, after `/code-review`). Designation words are
+  run has one attempt (coordinator, 2026-12-06, after `/code-review`; owner confirmed the same
+  day). Designation words are
   matched without regard to case. Under pinned scenarios, the existing pin check still rejects an
   unreadable T2DS.1.
 - **Downside page.** The Downside page reads T2DS.1 by header name (owner, 2026-12-06: include
@@ -56,5 +57,5 @@ Owner, 2026-12-06: "tell CP-2G to copy the Downside row".
 ## Follow-up
 
 The #458 extractor is to read the `Designation` column first, keeping its name rule only for
-handoffs without the column. This is queued as a separate task. The coordinator recommends
-merging this record's PR before #458 is updated; the merge order is the owner's decision.
+handoffs without the column. This is queued as a separate task. This record's PR merges first
+(owner, 2026-12-06); #458 is then updated from main.

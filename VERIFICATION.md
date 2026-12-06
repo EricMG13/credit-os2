@@ -4,6 +4,16 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — CP-2A designates its downside; CP-2G copies it (#465, `claude/cool-goodall-oi7pet`)
+
+- **Scope & base:** Ruling `docs/rulings/2026-12-06-cp2a-downside-designation.md` (D1–D3). Base `9951961` (merged up to `origin/main` `884cd2b4` by merge commit); candidate CI-green `5208a414`. CP-2A prompt adds a T2DS.1 `Designation` column (Control / one Downside / Sensitivity), checked by `_designation_issues` behind the contract marker; an unreadable or gap T2DS.1 is logged and left to the reader (owner confirmed 2026-12-06). CP-2G's `downside_shock` copies the Downside row behind its own marker. `Downside.tsx` reads both T2DS.1 forms by header. Method revisions unchanged (CP-2A `5c6e61b`, CP-2G `0337a01d8379`).
+- **Answer keys (owner-approved):** `proof/handoffs/CP-2A.md` T2DS.1 designation; `proof/handoffs/CP-2G.md` shock 0.20 / 0.05 with downside coverage recomputed by hand (FY2026E 1.80x / 6.67x, FY2027E 1.44x / 7.82x); `tests/test_cpos_launch_tables.py` 7.82.
+- **Evidence scope:** retained real CP-2A T2DS.1 tables, TransDigm as of 2024-09-30 (outdated alternative-issuer evidence, table scope): through #458's extractor one gave "several designated", the other "none designated"; both are rejected without the column and pass with it. Synthetic proof handoffs otherwise.
+- **Fidelity check (presentation):** connected proof in Playwright Chromium on `ef42137f`, `a8c4e6d3` and `5208a414` (out-of-tree copy, brand assertion relaxed, Edge dropped; no branded browser here); the Downside page draws the same three cases and shocks as before; the Forecast page renders. Scope: Downside and Forecast pages of the proof run only.
+- **Gates & reviews:** targeted pytest 271 passed; Downside vitest 33 passed; `tsc` clean; quality gate 0; CI 16/16 on `5208a414`. `/advisor`; `mx-precise` task reviews (rounds 1 and 3 re-reviews); `mx-architect` pre-merge at `43a333c5` and `6aefacc0` (0 High / 0 Medium at the latter); `mx-autonomous` root cause (round 3); `/code-review` (3 important, fixed in `5208a414`).
+- **Ledger:** `cp2a-designation`: agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- **Not verified:** live or paid CP-2A/CP-2G behaviour under the new prompt; branded Chrome/Edge; the purpose report's T2DS.1 exhibit (now shows the column); Impeccable critique; full suite; `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` (absent in cloud); `/security-review` (no sensitive code). Open Lows (owner aware): all-`20%` shocks unchecked; a gap-labelled row with `—` shocks counts as a scenario; `Downside` accepted on `0 | —`; 0/0 `Sensitivity` passes; designation words case-insensitive. Follow-up: #458's extractor reads `Designation` first.
+
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
 - **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
@@ -962,27 +972,3 @@ field), `c42bf6ca8` (key docstring re-wrap only); tree-equal to `design/s5-libra
 
 - S5-T5c: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet effort=medium/unverified cost=subscription (S5's report; mx-precise pass, no findings).
 - CI: run 46849047595 on `756cb75b7` success.
-
-## 2026-12-02 — Design grill L-S2a: the display kit (`ae55cf8ce`)
-
-`design/base` `097a982c3` → `ae55cf8ce`. S2 (30, keys before code): `0ee48d82`..`10a13667` as listed in S2's report;
-the result tree `7e508252a` equals the tree S2 built (`s2/lsa`). No conflicts. Keys: no code commit edits a key
-file except `ed7b016a` (the owner's `Bento` → `BentoGrid` rename, §1.9.7, no `expect` changed); key fixes
-`e3e605ee`, `5bbc73ab` change fixture shape and typing only. Outside S2's files: `gapReader.ts` (the `GapRow`
-unexport, assigned) and `Kit7d.test.tsx` (the existing table's rows follow G-11's 40/32 px). Delivers the kit
-(DeltaBadge, MetricTile, chips, status chip, BentoGrid, TraceButton look, DataTable and SelectMenu with
-`rowCount`/`rowIndex`, unfilled-slot rows) and S6-Q26 (a focused cell is never under the pinned column);
-heading contrast measured by S2 at 13.55/12.77/7.74:1 (S6 L2). Gates: `npm --prefix web run gates` 1 on one
-load-sensitive test (`ConnectedApp.test.tsx`, 232/232 alone), the remaining steps 0 (audit, unused,
-duplication, build, `test:scripts`, `test:file:gates`); 779 files, 11,755 tests passed in the full run;
-`proof:connected` 0 (Chrome and Edge, this Mac); quality gate 0 (no Python); `--checks security` 0; gitleaks 0;
-Fallow 0; `test_repo_rules.py` 32 passed.
-
-- S2-T1: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T2: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T3: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T4: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T5: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T12: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T12b: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet effort=low/unverified cost=subscription.
-- Not verified: S2's own full gates on the candidate (running when landed; the coordinator's gates above are on the identical tree); the S6-Q26 handler's 300 ms window undoes a wheel gesture inside it (S2's Low, end batch); S2's ledger lines for the S6-Q26 and knip commits are in the L-S2b entry. CI: run 46848664085 on `0f44c5ef7` success.
