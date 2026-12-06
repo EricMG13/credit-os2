@@ -15,7 +15,9 @@ from deploy_workflow.signal.routing import ID, Req, Route
 
 def _refusing(fn: Callable[[Req, ScopePrincipal], Any]) -> Callable[[Req], Reply]:
     def run(req: Req) -> Reply:
-        p = ScopePrincipal(req.person.name, req.person.role, account=req.account)
+        p = ScopePrincipal(
+            req.person.name, req.person.role, account=req.account, mode=req.principal_mode
+        )
         try:
             return Reply(200, fn(req, p))
         except BriefingError as err:

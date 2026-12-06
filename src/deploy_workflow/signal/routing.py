@@ -9,7 +9,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
@@ -54,6 +54,7 @@ class Req:
     raw_body: Callable[[], bytes] = _no_raw_body
     account: Account | None = None
     scope_provider: ScopeProvider | None = None
+    principal_mode: Literal["account", "local_user"] = "account"
 
     @property
     def person(self) -> identity.User:
@@ -79,6 +80,7 @@ class Incoming:
     optional_body: Callable[[], dict[str, Any]]  # the same, {} when the request carries none
     raw_body: Callable[[], bytes] = _no_raw_body
     scope_provider: ScopeProvider | None = None
+    principal_mode: Literal["account", "local_user"] = "account"
 
 
 @dataclass(frozen=True)

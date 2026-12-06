@@ -408,10 +408,14 @@ def _watchlist_names(
     return [str(item["name"]) for item in items if item.get("name")]
 
 
-def _read_pf_names(pf_store: reference_portfolios.Store) -> list[str]:
+def _read_pf_names(
+    pf_store: reference_portfolios.Store, *, skip_standing: bool = False
+) -> list[str]:
     names: list[str] = []
     keys = pf_store.keys()
     for key in keys:
+        if skip_standing and key in reference_portfolios.STANDING:
+            continue
         if key != "custom":
             names.append(key)
         try:
@@ -428,12 +432,14 @@ def _portfolio_names(scope_provider: briefings.ScopeProvider | None) -> list[str
     if not isinstance(pf_store, reference_portfolios.Store):
         return []
     try:
-        names = _read_pf_names(pf_store)
+        names = _read_pf_names(pf_store, skip_standing=True)
         runs_dir = pf_store.root / "runs"
         if runs_dir.is_dir(follow_symlinks=False):
             for entry in runs_dir.iterdir():
                 if entry.is_dir(follow_symlinks=False):
-                    names.extend(_read_pf_names(reference_portfolios.Store(entry)))
+                    names.extend(
+                        _read_pf_names(reference_portfolios.Store(entry), skip_standing=False)
+                    )
     except (reference_portfolios.StoreError, OSError, ValueError) as err:
         log.warning("portfolio names unavailable for leak guard: %s", type(err).__name__)
         raise PrivateNamesUnavailable("portfolio names unavailable") from err
@@ -449,7 +455,7 @@ def collect_private_names(
     names: list[str] = []
     kind, ref = str(ctx.briefing["scope_kind"]), str(ctx.briefing["scope_ref"])
     if kind in ("private_watchlist", "private_fund", "shared_watchlist", "shared_portfolio"):
-        if ref:
+        if ref and not (kind == "shared_portfolio" and ref in reference_portfolios.STANDING):
             names.append(ref)
         if kind == "private_fund" and (pf := briefings.parse_private_fund_ref(ref)):
             names.extend(p for p in pf if p != "custom")

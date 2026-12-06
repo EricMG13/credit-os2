@@ -1023,6 +1023,7 @@ def _hosted_signal(
         portfolio_store=portfolio_store,
         run_owner_lookup=scheduler.run_account_id,
         principal_lookup=_principal_lookup(accounts, local_account),
+        local_user_id=local_account.id if local_account is not None else None,
     )
 
 

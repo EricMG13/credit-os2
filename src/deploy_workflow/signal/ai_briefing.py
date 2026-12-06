@@ -54,18 +54,28 @@ NOTHING_HEADLINE = "Nothing material"
 NOTHING_SUMMARY = "No corroborated credit developments met the threshold in this window."
 _CURATED_TLDS = (
     "com|org|net|io|co|ai|tv|cc|gov|edu|info|biz|news|xyz|app|dev|me|ly|ru"
-    "|eu|uk|de|fr|nl|es|it|ch|ca|au|jp|hk|sg|example|test|invalid|localhost"
+    "|eu|uk|de|fr|nl|es|it|ch|ca|au|jp|hk|sg|tk|ml|ga|cf|gq|example|test|invalid|localhost"
 )
 _STRIP_LINK = re.compile(
-    r"(?i)(?:\b[a-z][a-z0-9+.-]*://\S+"
-    r"|\bwww\.\S+"
-    r"|(?<![a-z0-9:/])//\S+"
-    r"|\b(?:javascript|vbscript|data|mailto|tel|file|blob|ftp):\S+"
-    r"|\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
-    r"\.(?:[a-z]{2,15})/\S*"
-    rf"|\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:{_CURATED_TLDS})\b(?:/\S*)?)"
+    r"(?i)(?:(?<![a-z0-9])[a-z][a-z0-9+.-]*://\S+"
+    r"|(?<![a-z0-9])www\.\S+"
+    r"|(?<![:/])//\S+"
+    r"|(?<![a-z0-9])(?:javascript|vbscript):(?:\s*\S+)?"
+    r"|(?<![a-z0-9])(?:data|mailto|tel|file|blob|ftp):\S+"
+    r"|(?<![a-z0-9.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,15}/\S*"
+    r"|(?<![a-z0-9.-])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?){2,}\.[a-z]{2,15}"
+    r"(?![a-z0-9-])(?:[:/?#]\S*)?"
+    r"|(?<![a-z0-9.-])[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*"
+    rf"\.(?:{_CURATED_TLDS})(?![a-z0-9-])(?:[:/?#]\S*)?)"
 )
-_MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
+_MD_OPEN = re.compile(r"!?\[([^\]]*)\]\(")
+_MD_SCHEME = re.compile(r"(?i)^\s*(?:javascript|vbscript|data|mailto|tel|file|blob|ftp)\s*:")
+_MD_DOMAIN = re.compile(
+    r"(?i)(?:^|[\s<])[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.[a-z]{2,15}(?:[/?#:>\s]|$)"
+)
 _SYSTEM = (
     "You write a credit briefing for a portfolio manager from the provided evidence ONLY.\n\n"
     "Scope and evidence sit between <<<DATA-{nonce}>>> and <<<END-DATA-{nonce}>>>."
@@ -126,10 +136,50 @@ class BriefingModelOutput(BaseModel):
     themes: list[BriefingTheme] = Field(default_factory=list)
 
 
-def _strip_urls(text: str) -> str:
-    no_md = _MD_LINK.sub(
-        lambda m: m.group(1) if _STRIP_LINK.search(m.group(2)) else m.group(0), text
+def _find_closing_paren(text: str, start: int) -> int:
+    depth = 1
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return idx
+    return -1
+
+
+def _is_link_target(target: str) -> bool:
+    inner = target.strip()
+    if inner.startswith("<") and inner.endswith(">"):
+        inner = inner[1:-1].strip()
+    return bool(
+        _STRIP_LINK.search(inner)
+        or _MD_SCHEME.search(inner)
+        or _MD_DOMAIN.search(inner)
+        or inner.startswith("/")
     )
+
+
+def _strip_md_links(text: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    while (m := _MD_OPEN.search(text, pos)) is not None:
+        end = _find_closing_paren(text, m.end())
+        if end < 0:
+            parts.append(text[pos : m.end()])
+            pos = m.end()
+            continue
+        parts.append(text[pos : m.start()])
+        target = text[m.end() : end]
+        parts.append(m.group(1) if _is_link_target(target) else text[m.start() : end + 1])
+        pos = end + 1
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _strip_urls(text: str) -> str:
+    no_md = _strip_md_links(text)
     cleaned = " ".join(_STRIP_LINK.sub("", no_md).split())
     if not cleaned or not ai_labels.plain(cleaned):
         raise ValueError("empty or non-plain text after sanitization")
@@ -168,7 +218,14 @@ def claim_next_run(
             live = db.execute("SELECT status FROM briefing_runs WHERE id = ?", (run_id,)).fetchone()
             if live is None or live["status"] != "queued":
                 continue
-            if not briefings.authorize_queued_run(db, run_id, principal, scope_provider, now=now):
+            try:
+                ok_auth = briefings.authorize_queued_run(
+                    db, run_id, principal, scope_provider, now=now
+                )
+            except briefings.ScopeResolutionError:
+                _mark_failed(db, run_id, "SCOPE_UNAVAILABLE", now, expected_status="queued")
+                return RunResult(run_id, bid, "failed_error", error_code="SCOPE_UNAVAILABLE")
+            if not ok_auth:
                 return RunResult(run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
             upd = db.execute(
                 "UPDATE briefing_runs SET status = 'claimed', claimed_by = 'signal_loop',"
@@ -279,13 +336,20 @@ def _sanitize_output(
     }
 
 
-def _mark_failed(db: sqlite3.Connection, run_id: int, code: str, now: datetime) -> None:
+def _mark_failed(
+    db: sqlite3.Connection,
+    run_id: int,
+    code: str,
+    now: datetime,
+    *,
+    expected_status: str = "claimed",
+) -> None:
     st = "failed_source_revoked" if code.startswith("SOURCE_REVOKED") else "failed_error"
     with _write_transaction(db):
         db.execute(
             "UPDATE briefing_runs SET status = ?, result_json = NULL, error_code = ?,"
-            " finished_at = ? WHERE id = ? AND status = 'claimed'",
-            (st, code, _utc_text(now), run_id),
+            " finished_at = ? WHERE id = ? AND status = ?",
+            (st, code, _utc_text(now), run_id, expected_status),
         )
 
 
@@ -314,6 +378,42 @@ def _write_vendor_refs(
         )
 
 
+def _reverify_claimed_run(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    runner: _Runner,
+    admitted: Sequence[ai_ledger.AdmittedSource],
+    usage_id: int | None,
+) -> RunResult | None:
+    run_id, bid = ctx.claim.run_id, int(ctx.briefing["id"])
+    looked_up = runner.principal_lookup(ctx.claim.triggered_by)
+    live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
+    try:
+        briefing_prep.verify_briefing_sources(db, ctx.store_id, admitted)
+        ok_auth = briefings.authorize_queued_run(
+            db, run_id, live_caller, runner.scope_provider, now=runner.now
+        )
+    except ai_ledger.SourceRevoked:
+        _mark_failed(db, run_id, "SOURCE_REVOKED_IN_FLIGHT", runner.now)
+        return RunResult(
+            run_id,
+            bid,
+            "failed_source_revoked",
+            usage_id=usage_id,
+            error_code="SOURCE_REVOKED_IN_FLIGHT",
+        )
+    except briefings.ScopeResolutionError:
+        _mark_failed(db, run_id, "SCOPE_UNAVAILABLE", runner.now)
+        return RunResult(
+            run_id, bid, "failed_error", usage_id=usage_id, error_code="SCOPE_UNAVAILABLE"
+        )
+    if not ok_auth:
+        return RunResult(
+            run_id, bid, "cancelled_auth_revoked", usage_id=usage_id, error_code="AUTH_REVOKED"
+        )
+    return None
+
+
 def _persist_success(
     db: sqlite3.Connection,
     ctx: BriefingContext,
@@ -323,8 +423,6 @@ def _persist_success(
 ) -> RunResult:
     payload, usage_id, bind_refs = outcome
     run_id, bid, stamp = ctx.claim.run_id, int(ctx.briefing["id"]), _utc_text(runner.now)
-    looked_up = runner.principal_lookup(ctx.claim.triggered_by)
-    live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
     with _write_transaction(db):
         live = db.execute(
             "SELECT status, error_code FROM briefing_runs WHERE id = ?", (run_id,)
@@ -336,32 +434,8 @@ def _persist_success(
             return RunResult(
                 run_id, bid, str(live["status"]), usage_id=usage_id, error_code=err and str(err)
             )
-        try:
-            briefing_prep.verify_briefing_sources(db, ctx.store_id, admitted)
-        except ai_ledger.SourceRevoked:
-            db.execute(
-                "UPDATE briefing_runs SET status = 'failed_source_revoked', result_json = NULL,"
-                " error_code = 'SOURCE_REVOKED_IN_FLIGHT', finished_at = ?"
-                " WHERE id = ? AND status = 'claimed'",
-                (stamp, run_id),
-            )
-            return RunResult(
-                run_id,
-                bid,
-                "failed_source_revoked",
-                usage_id=usage_id,
-                error_code="SOURCE_REVOKED_IN_FLIGHT",
-            )
-        if not briefings.authorize_queued_run(
-            db, run_id, live_caller, runner.scope_provider, now=runner.now
-        ):
-            return RunResult(
-                run_id,
-                bid,
-                "cancelled_auth_revoked",
-                usage_id=usage_id,
-                error_code="AUTH_REVOKED",
-            )
+        if (rev := _reverify_claimed_run(db, ctx, runner, admitted, usage_id)) is not None:
+            return rev
         upd = db.execute(
             "UPDATE briefing_runs SET status = 'completed', result_json = ?, error_code = NULL,"
             " finished_at = ? WHERE id = ? AND status = 'claimed'",
@@ -401,9 +475,14 @@ def _authorized_run(
         return RunResult(claim.run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED")
     looked_up = runner.principal_lookup(claim.triggered_by)
     caller = _inactive_principal(claim.triggered_by) if looked_up is None else looked_up
-    if not briefings.authorize_queued_run(
-        db, claim.run_id, caller, runner.scope_provider, now=runner.now
-    ):
+    try:
+        ok_auth = briefings.authorize_queued_run(
+            db, claim.run_id, caller, runner.scope_provider, now=runner.now
+        )
+    except briefings.ScopeResolutionError:
+        _mark_failed(db, claim.run_id, "SCOPE_UNAVAILABLE", runner.now)
+        return RunResult(claim.run_id, bid, "failed_error", error_code="SCOPE_UNAVAILABLE")
+    if not ok_auth:
         return RunResult(claim.run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
     return b_row, store_id, caller
 
@@ -477,8 +556,9 @@ def _call_model(
     admitted: Sequence[ai_ledger.AdmittedSource],
 ) -> tuple[ai_call.Answer | RunResult, bool]:
     bid, run_id = int(ctx.briefing["id"]), ctx.claim.run_id
+    res: ai_call.Answer | RunResult
     try:
-        ans = ai_call.call(
+        res = ai_call.call(
             db,
             runner.model,
             runner.guard,
@@ -488,21 +568,24 @@ def _call_model(
             claim=ctx.claim,
             verify_entitlements=lambda tx: _verify_model_entitlements(tx, ctx, runner, admitted),
         )
-        return ans, False
     except ai_ledger.BriefingAuthRevoked:
         _mark_cancelled(db, run_id, runner.now)
-        return RunResult(run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED"), False
+        res = RunResult(run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
     except ai_ledger.SourceRevoked:
         _mark_failed(db, run_id, "SOURCE_REVOKED", runner.now)
-        return RunResult(run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED"), False
+        res = RunResult(run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED")
+    except briefings.ScopeResolutionError:
+        _mark_failed(db, run_id, "SCOPE_UNAVAILABLE", runner.now)
+        res = RunResult(run_id, bid, "failed_error", error_code="SCOPE_UNAVAILABLE")
     except ai_ledger.ClaimLost:
-        return RunResult(run_id, bid, "claim_lost", error_code="CLAIM_LOST"), False
+        res = RunResult(run_id, bid, "claim_lost", error_code="CLAIM_LOST")
     except ai_ledger.NameFull:
         _release_claim(db, run_id)
-        return RunResult(run_id, bid, "deferred", error_code="NAME_FULL"), False
+        res = RunResult(run_id, bid, "deferred", error_code="NAME_FULL")
     except (ai_ledger.Refused, ai_call.BusyBeforeSend):
         _release_claim(db, run_id)
         return RunResult(run_id, bid, "deferred", error_code="REFUSED"), True
+    return res, False
 
 
 def _execute_claim(

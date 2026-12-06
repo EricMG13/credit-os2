@@ -430,6 +430,7 @@ def answer(root: Path, loop: LoopState | None, request: _Incoming) -> _Reply:
                 raw_body=request.raw_body,
                 account=request.account,
                 scope_provider=request.scope_provider,
+                principal_mode=request.principal_mode,
             )
         )
     finally:

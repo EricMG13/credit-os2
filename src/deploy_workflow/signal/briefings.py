@@ -26,6 +26,7 @@ MARKETS_SET = frozenset(MARKETS)
 _ACCOUNT_ROLES = {"reader": "reader", "analyst": "writer", "admin": "owner"}
 WITHHELD_BRIEFING = "Withheld: a source used in this briefing is no longer available or permitted."
 _B_SQL = "SELECT * FROM briefings WHERE id = ?"
+_RUN_ID = re.compile(r"[0-9A-Za-z._-]{1,80}")
 
 
 class BriefingError(ValueError):
@@ -71,7 +72,19 @@ def parse_private_fund_ref(scope_ref: str) -> tuple[str, str] | None:
     if not scope_ref:
         return None
     rf, sep, key = scope_ref.partition(":")
-    return (scope_ref, "custom") if not sep else ((rf, key) if rf and key else None)
+    if not sep:
+        key = "custom"
+    if (
+        not rf
+        or not key
+        or rf in (".", "..")
+        or _RUN_ID.fullmatch(rf) is None
+        or "/" in key
+        or "\\" in key
+        or key in (".", "..")
+    ):
+        return None
+    return rf, key
 
 
 def principal_active(p: _P) -> bool:
