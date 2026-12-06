@@ -346,7 +346,7 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
     watchlist = None if deps.preview else deps.watchlist_store
     owner = None if deps.preview else run_owner_lookup(deps.layout)
     svc = CoverageService(
-        ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else (lambda: 0)),
+        ring=SnapshotRing(history_revision_fn=desk.history_revision if desk else None),
         authorizer=CoverageAuthorizer(watchlist, owner),
         key_builder=key_for,
         universe_builder=build_for,

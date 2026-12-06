@@ -632,3 +632,24 @@ it("shows no case legend when no measure of the results can be placed", () => {
   ).toBeVisible();
   expect(container.querySelector('[data-part="legend"]')).toBeNull();
 });
+
+it("resolves T2DS.1 by tableId under a reworded heading and rejects T2DS.10 prefix collisions", () => {
+  const source = entry("0.10 (10%)", "50.00");
+  const casesSection = source.sections[0];
+  const casesBlock = casesSection?.blocks[0];
+  if (!casesSection || casesBlock?.type !== "table") throw new Error("scenario table missing");
+  casesSection.heading = "Scenarios";
+  casesBlock.tableId = "T2DS.1";
+
+  const data = downsideView(source);
+  if (!data) throw new Error("reworded tableId T2DS.1 was rejected");
+  expect(data.cases.map(({ id }) => id)).toEqual(["c", "a"]);
+  render(<Downside data={data} href={(line) => `#evidence/0-${String(line)}`} />);
+  expect(within(tile()).getByRole("columnheader", { name: "Lower Margin" })).toBeVisible();
+  expect(within(tile()).getByRole("img")).toHaveAccessibleName(
+    /Free cash flow.*Observed Period \(control\) \$62m.*Lower Margin \$50m/,
+  );
+
+  casesBlock.tableId = "T2DS.10";
+  expect(downsideView(source)?.cases).toEqual([]);
+});
