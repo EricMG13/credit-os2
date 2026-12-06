@@ -1888,6 +1888,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # quarterly/LTM period sentence add text; only relative_value exceeds its prior ceiling (+231,
 # after the S7-T1 review reworded the period sentence twice), so only relative_value rises, to
 # 1,077,609; the other ten ceilings hold unchanged.
+# 2026-12-06 (D-03 / H5): _VOICE_HEAD adds 175 chars of \| pipe-escaping and table-id placement
+# guidance before METHOD_MARK; only relative_value (+2,090) and short_snapshot (+510) exceed
+# their prior ceilings, while the other nine ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
@@ -1900,8 +1903,8 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
-    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
+    "relative_value": 1_080_889,  # G-29, O-9, D-03 (+2,090: pipe-escape & table-id sentence)
+    "short_snapshot": 166_553,  # O-9, D-03 (+510 over the old ceiling; 15 slack absorbed the rest)
 }
 
 
@@ -2624,9 +2627,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
 # Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
-# and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
+# and shortens the shared transport wording before METHOD_MARK. D-03 (H5) adds the \| pipe
+# escaping and table-id placement sentence to _VOICE_HEAD before METHOD_MARK, so the digest was
+# recomputed again. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
+    "b60c4958e6ea9893a1a456017a2e2eab7bee31a26f9666eaf8792e690ff423a6"
 )
 
 
@@ -11749,3 +11754,37 @@ def test_checker_skips_parser_parity_on_blocked_handoff(tmp_path):
     )
     unblocked_issues = _checked_handoff(unblocked_task, unblocked_text.encode(), check)
     assert any("Malformed table at line" in issue for issue in unblocked_issues), unblocked_issues
+
+
+def test_every_module_prompt_carries_pipe_escape_and_table_id_placement_without_duplication(
+    tmp_path,
+):
+    _, texts = all_instructions(tmp_path, "lite_credit_assessment")
+    assert texts
+    placement = "on its own line immediately between the register heading and its pipe table"
+    for module, text in texts.items():
+        head = text.partition(cpos_launch.METHOD_MARK)[0]
+        assert "`\\|`" in head and "Markdown table cell" in head, module
+        assert "where used, place `<!-- table-id: ... -->`" in head, module
+        assert head.count(placement) == 1, module
+    assert "Nowhere write an HTML comment" in texts["CP-1"].partition(cpos_launch.METHOD_MARK)[0]
+
+    pinned_dir = tmp_path / "pinned"
+    pinned_dir.mkdir()
+    settings = context_file(pinned_dir, "lite_credit_assessment")
+    data = json.loads(settings.read_text())
+    data["assumptions"]["cp2a"] = {
+        "scenarios": [{"ebitda_decline_pct": "20", "interest_increase_pct": "10"}],
+        "rationale": "Committee stress case",
+    }
+    settings.write_text(json.dumps(data))
+    prepared = prepare(
+        settings, issuer_folder(pinned_dir), pinned_dir / "out", config="sol-medium", cap="20"
+    )
+    cp2a_head = (
+        (pinned_dir / "out" / prepared.plan.instructions["CP-2A"].path)
+        .read_text()
+        .partition(cpos_launch.METHOD_MARK)[0]
+    )
+    assert "<!-- table-id: T2DS.1 -->" in cp2a_head
+    assert cp2a_head.count("on its own line") == 1

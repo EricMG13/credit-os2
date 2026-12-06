@@ -63,6 +63,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** `renderer-handoffs-H4b`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
 - **Not verified:** Full web suite; live LLM runs.
 
+## 2026-12-06 — Renderer Handoffs H5: Prompt Escaping Guidance & Sweep-Doc Sync (`feat/handoffs-h5-prompts-docs`)
+
+- **Scope & base:** Stacked on `feat/handoffs-h2-schemas` (5 files, +59/-17). Added `\|` pipe-escaping & `<!-- table-id: ... -->` placement guidance in `_VOICE_HEAD`, updated `LITE_INSTRUCTIONS_AT_BASE`/`INSTRUCTION_BUDGET`/SHA pins, synced `final-audit-sweep/{SWARM-PROMPT,CONTRACT}.md` (`mx-*` tiers, `fallow@3.51.0`).
+- **Gates & reviews:** `quality_gate.py --base feat/handoffs-h2-schemas` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy` (0), pytest (`1,426`+`58` passed), `gitleaks_pr_history.sh` (0); `mx-architect` whole-branch PASS (0H/0M/0L/2I).
+- **Ledger:** `renderer-handoffs-H5`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
+- **Not verified:** Live LLM adherence to `_VOICE_HEAD` prompt guidance (offline tests only); pre-existing `fallow@3.8.1` refs in `stages/0-baseline.md` & `stages/5-premerge-sendoff.md` (outside H5 scope).
+
 ## 2026-12-06 — Renderer Handoffs H2: Shared Stdlib Schema Registry & Launcher Parity (`feat/handoffs-h2-schemas`)
 
 - **Scope & base:** Stacked on `feat/handoffs-h1-parser` (7 files, +395/-137). Added stdlib-only `src/deploy_workflow/handoff_schemas.py` (Layer 5 in `.importlinter`) unifying `handoff_fields.py` and `cpos_launch`/`cpos_launch_tables` parser parity.
