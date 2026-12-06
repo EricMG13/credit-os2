@@ -55,6 +55,23 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff ASYNC251 and E501 on the first gate run).
 - **Not verified:** CI timing on the runner, and the full suite. Two other wall-clock bounds in the file (lines ~893 and ~2594) have the same exposure.
 
+## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
+
+- **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
+- **Fidelity check (presentation):** real Chromium on a dev build of the candidate, snapshot patched with `parse_source`/`forecast_register` output for two fixture handoffs (not read from disk): Evidence draws the unclosed-comment diagnostic once, straight after its paragraph, one anchor id, no duplicate-key warning; the Forecast scope tile and the Evidence register draw "may be incomplete" (tile in reader words, no line number). Bullet threshold, bridge and Coverage wordings checked by vitest/pytest only.
+- **Reviews:** `/advisor` on the plan and on Task C (all accepted: shared-file tasks sequential, `_t2ds_rows` fail-open kept, both regex copies, every gap site). `mx-precise`: C3 and B clean; A+C1/C4 2 Medium (register "is incomplete", source line on Forecast) and C2 1 High + 1 Medium (edge map must stay strict, bridge rewrote the gap word), all fixed and re-reviewed clean. `mx-architect` pre-merge (Fable): 0 High, 2 Medium (bullet threshold rewrote "Not applicable", the paid-verdict test missed the verdict), fixed in `d8783254` and re-reviewed clean. `/code-review` (high): 6 nits, none acted on (rule: High/Medium only); queued below. No `/security-review` (not sensitive code).
+- **Checks:** quality gate 0 findings; pytest targeted 505 passed, `test_cpos_launch*` + register scope 1499 passed 1 skipped; vitest targeted 316 files / 3514 tests passed; web lint, format, typecheck, knip exit 0.
+- **Ledger:**
+  - Fix A (raw start, register warning): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - Fix B (unique keys, one anchor): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - Fix C1+C4 (launcher `\|` rows, parity BOM/split): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - Fix C2 (stated-gap words): agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - Fix C3 (linear regexes): agent=mx-feature fix-rounds=0 gates-first-pass=y.
+  - Fix code-review nits (cited threshold reason screened; `registerFault` for a register lost before its heading), `3ba76a14`: agent=mx-feature fix-rounds=0 gates-first-pass=y; `mx-precise` re-review clean.
+  - Fix pre-merge Medium (bullet row sub-label drew the raw threshold cell, leaking a citation and a unit onto a gap; now direction only for a stated gap, value unchanged) plus a `read_model` `registerFault` pass-through test, test-first (sub-label test failed on `f00ebf2ee`): agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- **Lows queued:** pre-merge L1 blank Period accepted after an edge-pipe row (`chart_issues` has no blank-Period check, older); L2 edge map draws a bare `Not supplied:` as a node (matches Python); L4 launcher passes BOM text to other checks; L5 `gapReason` alias now test-only; L6 Coverage counts `Not calculable:` as a gap but its fact keeps `gap: False`; L7/code-review wall-clock regex tests may flake; code-review: a second truncated register section gets no warning; Evidence's fault-only register block has no visible heading; display-only narrow gap words in `RunCharts.tsx`, `figureData.ts`, `coverage_periods.py`; naive `|` splitters in `credit_snapshot.py`, `credit_snapshot_workbook.py`, `confidence.py`; `<!--` shows as a font ligature in the Evidence raw block.
+- **Not verified:** confidence-review, rewrite-tournament, `/sweep`, Impeccable and `adversarial-reviewer` skills absent in the cloud; GitHub reuse search skipped (bug fixes); full and slow suites; the browser check fed a patched snapshot, not handoffs read from disk.
+
 ## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
 
 - **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
@@ -961,18 +978,3 @@ pass); prettier 0; gitleaks 0.
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
 - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
 - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
-
-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
-
-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
-
-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).

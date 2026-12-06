@@ -22,6 +22,8 @@ export interface BulletRow {
   axisMax: number;
   /** The exact text; null exactly where the value is missing. */
   text: string | null;
+  /** The module's own words for a missing target (`Threshold not applicable: ...`); default "Threshold not supplied". */
+  targetGap?: string;
 }
 
 interface BulletChartProps {
@@ -81,7 +83,7 @@ export function BulletChart({ rows, table, ...frame }: BulletChartProps) {
               ) : null}
               {r.target === null ? (
                 <span className="flex items-center gap-2 text-caption leading-7">
-                  <Missing /> Threshold not supplied
+                  <Missing /> {r.targetGap ?? "Threshold not supplied"}
                 </span>
               ) : r.value === null ? (
                 <span data-missing="" className="text-caption font-medium leading-7">
