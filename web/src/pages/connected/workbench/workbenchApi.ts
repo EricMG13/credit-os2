@@ -5,12 +5,15 @@ import type {
   IssuerDetail,
   MetaPayload,
   QueryPayload,
+  QueryRow,
   QuerySpec,
   RecRefSelector,
   ScopeSelector,
   TracePage,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
+export const isEligibleRun = (row: QueryRow) =>
+  !["Unverified", "Test preview"].includes(row.runState ?? "");
 export class CoverageHttpError extends Error {
   constructor(
     readonly status: number,
@@ -72,17 +75,50 @@ async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal
   return refresh(revision, meta) ? revision : null;
 }
 
+const MONITOR_PAGE_SIZE = 200;
+
+async function allMonitorRows(spec: QuerySpec, signal?: AbortSignal) {
+  const page = { limit: MONITOR_PAGE_SIZE };
+  const first = await runCoverageQuery({ ...spec, page }, signal);
+  const rows = [...first.data.rows];
+  while (rows.length < first.data.totalCount) {
+    const next = await runCoverageQuery(
+      { ...spec, snapshotRevision: first.snapshotRevision, page: { ...page, offset: rows.length } },
+      signal,
+    );
+    if (
+      !next.data.rows.length ||
+      next.data.totalCount !== first.data.totalCount ||
+      next.snapshotRevision !== first.snapshotRevision
+    )
+      throw new Error("Coverage changed while reading the cohort.");
+    rows.push(...next.data.rows);
+  }
+  return { ...first, data: { ...first.data, rows } };
+}
+
 export async function queryWithRevisionRecovery(
   spec: QuerySpec,
+  cellFilter: QuerySpec["filter"],
   onRevisionRefresh: Refresh,
   signal?: AbortSignal,
 ) {
+  const load = async (pinned: QuerySpec) => {
+    const base = await allMonitorRows(pinned, signal);
+    const result = cellFilter
+      ? await allMonitorRows(
+          { ...pinned, snapshotRevision: base.snapshotRevision, filter: cellFilter },
+          signal,
+        )
+      : base;
+    return { ...result, heatmapRows: base.data.rows };
+  };
   try {
-    return await runCoverageQuery(spec, signal);
+    return await load(spec);
   } catch (error) {
     const snapshotRevision = await refreshRev(error, onRevisionRefresh, signal);
     if (!snapshotRevision) throw error;
-    return runCoverageQuery({ ...spec, snapshotRevision }, signal);
+    return load({ ...spec, snapshotRevision });
   }
 }
 function putSel(p: URLSearchParams, pre: string, s: ScopeSelector | RecRefSelector) {

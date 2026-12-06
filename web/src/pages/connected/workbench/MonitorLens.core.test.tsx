@@ -138,9 +138,9 @@ it("handles missing Signal date, unavailable pluralization, and 100%-covered por
   expect(screen.getByText("Debt update")).toBeVisible();
   cleanup();
   mount("editable", { ...fund, limits: empty, uncoveredHoldings: empty });
-  expect(await screen.findByText("What's missing · 3")).toBeVisible();
+  expect(await screen.findByText("What's missing · 4")).toBeVisible();
   expect(screen.queryByRole("heading", { name: "Mandate compliance" })).toBeNull();
   cleanup();
   mount("editable", { ...fund, uncoveredHoldings: empty });
-  expect(await screen.findByText("What's missing · 2")).toBeVisible();
+  expect(await screen.findByText("What's missing · 3")).toBeVisible();
 });

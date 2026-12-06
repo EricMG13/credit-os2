@@ -9,26 +9,45 @@ import type { MetaPayload, QuerySpec } from "./workbenchTypes";
 
 export const NO_FILTERS: FilterSet = { leaves: [], completeness: "and" };
 
-export function filterAst({ leaves, completeness }: FilterSet): QuerySpec["filter"] {
+export function filterAst({ leaves, completeness, heatmap }: FilterSet): QuerySpec["filter"] {
   const flags = leaves.filter(({ field }) => field.startsWith("completeness."));
   const clauses = leaves.filter((leaf) => !flags.includes(leaf));
-  const children = flags.length ? [...clauses, { op: completeness, children: flags }] : clauses;
+  const children: NonNullable<QuerySpec["filter"]>[] = flags.length
+    ? [...clauses, { op: completeness, children: flags }]
+    : clauses;
+  if (heatmap) {
+    children.push(
+      { op: "eq", field: "rec.credit_score", value: heatmap.credit },
+      { op: "eq", field: "rec.valuation_score", value: heatmap.valuation },
+    );
+  }
   if (!children.length) return null;
   return children.length === 1 ? children[0] : { op: "and", children };
 }
 
 export function withoutField(filters: FilterSet, field: string): FilterSet {
+  if (field === "heatmap") return { ...filters, heatmap: undefined };
   return { ...filters, leaves: filters.leaves.filter((leaf) => leaf.field !== field) };
 }
 
 type AppliedChipsProps = { filters: FilterSet; onRemove: (field: string) => void };
 
 export function AppliedChips({ filters, onRemove }: AppliedChipsProps) {
-  return filters.leaves.map((leaf) => (
-    <RemovableChip key={leaf.field} onRemove={onRemove.bind(undefined, leaf.field)}>
-      {filterLabel(leaf)}
-    </RemovableChip>
-  ));
+  const { heatmap } = filters;
+  return (
+    <>
+      {filters.leaves.map((leaf) => (
+        <RemovableChip key={leaf.field} onRemove={onRemove.bind(undefined, leaf.field)}>
+          {filterLabel(leaf)}
+        </RemovableChip>
+      ))}
+      {heatmap && (
+        <RemovableChip onRemove={onRemove.bind(undefined, "heatmap")}>
+          {`Credit score ${String(heatmap.credit)} · Valuation ${String(heatmap.valuation)}`}
+        </RemovableChip>
+      )}
+    </>
+  );
 }
 
 type Props = { meta: MetaPayload; filters: FilterSet; onApply: (filters: FilterSet) => void };
@@ -37,7 +56,7 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
   const [draft, setDraft] = useState(filters);
   const [open, setOpen] = useState(false);
   const invalidRange = draft.leaves.some((leaf) => leaf.op === "between" && rangeIssue(leaf));
-  const count = filters.leaves.length;
+  const count = filters.leaves.length + Number(Boolean(filters.heatmap));
   const close = setOpen.bind(null, false);
   const apply = () => {
     onApply(draft);
@@ -87,10 +106,10 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
             <Button
               size="sm"
               color="tertiary"
-              isDisabled={!filters.leaves.length && !draft.leaves.length}
+              isDisabled={!count && !draft.leaves.length && !draft.heatmap}
               onPress={() => {
                 setDraft(NO_FILTERS);
-                if (filters.leaves.length) onApply(NO_FILTERS);
+                if (count) onApply(NO_FILTERS);
               }}
             >
               Clear all

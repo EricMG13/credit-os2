@@ -10,7 +10,7 @@ import { serviceText } from "../api";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
-import { filterAst } from "./FilterDrawer";
+import { filterAst, withoutField } from "./FilterDrawer";
 import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import {
   LinkBtn,
@@ -30,7 +30,7 @@ import {
   issuerWithRevisionRecovery,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
-import type { CoverageEnvelope, MetaPayload } from "./workbenchTypes";
+import type { CoverageEnvelope, HeatmapCell, MetaPayload } from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
   if (error instanceof CoverageHttpError) return error;
@@ -71,6 +71,7 @@ function MonitorSummary(p: SummaryProps) {
   const { data, issuer, periodKey, showRec, onIssuer, onTrace, onOpenScreener } = p;
   const [collapsed, setCollapsed] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const rows = data.rows.slice(0, 15);
   const { cohortStats: stats, cohortTraceId: traceId, excludedCounts: ex } = data;
   const cols = showRec ? [...SUMMARY_COLS, "Proposed"] : SUMMARY_COLS;
   const toggleRow = (k: string) => {
@@ -83,7 +84,7 @@ function MonitorSummary(p: SummaryProps) {
           {data.totalCount} {data.totalCount === 1 ? "issuer" : "issuers"} in scope
         </h3>
         <p className="text-small text-text-secondary tabular-nums">
-          Showing {data.rows.length} · Excluded {ex.unverified} unverified, {ex.preview} preview,{" "}
+          Showing {rows.length} · Excluded {ex.unverified} unverified, {ex.preview} preview,{" "}
           {ex.missing} missing
         </p>
         {selected.size > 0 && (
@@ -133,7 +134,7 @@ function MonitorSummary(p: SummaryProps) {
             </tr>
           </thead>
           <tbody>
-            {data.rows.slice(0, 15).map((row) => (
+            {rows.map((row) => (
               <tr
                 key={row.key}
                 className={row.key === issuer ? "bg-surface-selected" : undefined}
@@ -204,6 +205,13 @@ function Monitor({
       ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
       : DEFAULT_SELECTION.filters,
   }));
+  const { heatmap } = selection.filters;
+  const cohortKey = JSON.stringify([
+    selection.scope,
+    selection.reference,
+    selection.period,
+    withoutField(selection.filters, "heatmap"),
+  ]);
   const { selector: period } = selection.period;
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
@@ -221,28 +229,50 @@ function Monitor({
         recommendationReference: selection.reference.selector,
         periodKey,
         cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
-        filter: filterAst(selection.filters),
-        page: { limit: 15 },
+        filter: filterAst({ ...selection.filters, heatmap: undefined }),
       };
-      const reply = await queryWithRevisionRecovery(spec, refreshRevision, signal).catch(
-        asHttpError,
-      );
+      const cellFilter = heatmap ? filterAst(selection.filters) : null;
+      const reply = await queryWithRevisionRecovery(
+        spec,
+        cellFilter,
+        refreshRevision,
+        signal,
+      ).catch(asHttpError);
       if (reply instanceof CoverageHttpError) return reply;
       signal.throwIfAborted();
       revision.current = reply.snapshotRevision;
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, refreshed };
+      return { ...reply, cohortKey, selection, refreshed };
     },
-    [selection, periodKey, refreshRevision],
+    [selection, heatmap, cohortKey, periodKey, refreshRevision],
   );
-  const { value, error, retry } = useResource(loadQuery);
+  const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
-  const result = value instanceof CoverageHttpError ? undefined : value;
+  const result =
+    !error && !(value instanceof CoverageHttpError) && value?.cohortKey === cohortKey
+      ? value
+      : undefined;
+  const updating = Boolean(result && result.selection !== selection);
   const workspaceEmpty = meta.data.totalCount === 0;
   const clearAll = () => {
     setSelection(DEFAULT_SELECTION);
+  };
+  const toggleHeatmap = ({ credit, valuation }: HeatmapCell) => {
+    setSelection((current) => {
+      const active = current.filters.heatmap;
+      return {
+        ...current,
+        filters: {
+          ...current.filters,
+          heatmap:
+            active?.credit === credit && active.valuation === valuation
+              ? undefined
+              : { credit, valuation },
+        },
+      };
+    });
   };
   const libraryAction = canStart
     ? { label: "Start a run", href: "/start" }
@@ -289,7 +319,7 @@ function Monitor({
     load: loadIssuer,
     periodKey,
     showRec,
-    peers: rows,
+    peers: rows.slice(0, 15),
     onClose: () => {
       autoRecovered.current = null;
       setInspector(null);
@@ -302,7 +332,18 @@ function Monitor({
   };
   return (
     <>
-      <ScopeBar meta={meta.data} selection={selection} onChange={setSelection} />
+      <ScopeBar
+        meta={meta.data}
+        selection={selection}
+        onChange={(next) => {
+          setSelection(
+            JSON.stringify(next.reference.selector) === JSON.stringify(selection.reference.selector)
+              ? next
+              : { ...next, filters: withoutField(next.filters, "heatmap") },
+          );
+        }}
+      />
+      {updating && <Alert tone="info" title="Updating issuer filter…" />}
       {preview && <Alert tone="info" title="Test preview" />}
       {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
@@ -311,7 +352,7 @@ function Monitor({
       {!data ? (
         <Pending value={failure} error={error} retry={retry} />
       ) : data.rows.length === 0 &&
-        (!data.portfolioSummary || selection.filters.leaves.length > 0) ? (
+        (!data.portfolioSummary || selection.filters.leaves.length > 0 || heatmap) ? (
         <CleanEmptyState
           title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
           description={
@@ -323,7 +364,14 @@ function Monitor({
           icon={BarChartSquare02}
         />
       ) : (
-        <MonitorLens data={data} showRec={showRec} canStart={canStart}>
+        <MonitorLens
+          data={data}
+          showRec={showRec}
+          canStart={canStart}
+          heatmapRows={result?.heatmapRows ?? []}
+          activeCell={heatmap ?? null}
+          onSelectCell={toggleHeatmap}
+        >
           {data.rows.length > 0 && (
             <MonitorSummary
               data={data}

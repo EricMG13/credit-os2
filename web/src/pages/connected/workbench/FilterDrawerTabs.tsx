@@ -6,13 +6,13 @@ import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs
 import { Chip, RemovableChip } from "@/components/kit/Chip";
 import { compareDecimal, decimalMagnitude, readDecimal, tenTo } from "@/utils/decimalText";
 import { pathwayName, serviceText } from "../api";
-import type { MetaPayload, QuerySpec } from "./workbenchTypes";
+import type { HeatmapCell, MetaPayload, QuerySpec } from "./workbenchTypes";
 
 type Node = NonNullable<QuerySpec["filter"]>;
 type Leaf = Extract<Node, { op: "eq" | "in" | "between" }>;
 type Range = Extract<Leaf, { op: "between" }>;
 type Choice = { value: string; label: string };
-export type FilterSet = { leaves: Leaf[]; completeness: "and" | "or" };
+export type FilterSet = { leaves: Leaf[]; completeness: "and" | "or"; heatmap?: HeatmapCell };
 
 const completeness = {
   "completeness.creditAssessment": "Has Credit Assessment",

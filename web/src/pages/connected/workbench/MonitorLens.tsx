@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
 import { temperatureMark } from "@/utils/creditColour";
@@ -6,11 +6,17 @@ import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { TemperatureDot } from "../coverage/TemperatureDot";
+import { hasScorePair, MonitorHeatmapCard } from "./MonitorHeatmapCard";
+import { MonitorScorecardCard, sectorMeans } from "./MonitorScorecardCard";
+import { WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import { MonitorKpiRow } from "./MonitorKpiRow";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
-import type { QueryPayload, QueryRow } from "./workbenchTypes";
+import { isEligibleRun } from "./workbenchApi";
+import type { HeatmapCell, QueryPayload, QueryRow } from "./workbenchTypes";
 
 const tones = { compliant: "brand", watch: "warning", breached: "error", unknown: "gray" } as const;
+const flip = (card: "heatmap" | "scorecard") => (c: typeof card | null) =>
+  c === card ? null : card;
 export const written = (v?: string | number | null) => serviceText(String(v ?? "").trim() || "–");
 export const rvText = (v: string | number | null | undefined, unit: string) =>
   serviceText(displayNumber(v == null ? null : String(v), unit, "grid"));
@@ -77,7 +83,7 @@ export function ratio(
     metric === "netLeverage"
       ? (ratios?.net_debt_to_ebitda ?? ratios?.net_leverage)
       : ratios?.ebitda_to_cash_interest;
-  const ok = !["Unverified", "Test preview"].includes(row.runState ?? "");
+  const ok = isEligibleRun(row);
   const text = displayNumber(cell?.value, cell?.unit, "grid");
   const mark = cell?.unit?.toLowerCase() === "x" ? temperatureMark(metric, cell.value) : null;
   return (
@@ -94,14 +100,34 @@ export function MonitorLens({
   showRec,
   canStart,
   children,
+  heatmapRows,
+  activeCell,
+  onSelectCell,
 }: {
   data: QueryPayload;
   showRec: boolean;
   canStart: boolean;
   children: ReactNode;
+  heatmapRows: readonly QueryRow[];
+  activeCell: HeatmapCell | null;
+  onSelectCell: (cell: HeatmapCell) => void;
 }) {
   const { portfolioSummary: fund, monitor, signalState, signalStories } = data;
+  const [expanded, setExpanded] = useState<"heatmap" | "scorecard" | null>(null);
+  const toggleHeatmap = useCallback(() => {
+    setExpanded(flip("heatmap"));
+  }, []);
+  const toggleScorecard = useCallback(() => {
+    setExpanded(flip("scorecard"));
+  }, []);
+  const eligibleRows = data.rows.filter(isEligibleRun);
+  const eligibleScope = heatmapRows.filter(isEligibleRun);
+  const means = sectorMeans(eligibleRows);
+  const noFactors = sectorMeans(eligibleScope).every(({ count }) => count === 0);
+  const noPairs = showRec && !eligibleScope.some(hasScorePair);
   const missing = [
+    noFactors && "Fundamental credit",
+    noPairs && "Credit Score × Valuation",
     monitor?.hasDownside === false && "Downside stress",
     monitor?.hasCovenants === false && "Covenants",
     fund?.limits.length === 0 && "Mandate compliance",
@@ -110,6 +136,28 @@ export function MonitorLens({
     <>
       <MonitorKpiRow data={data} showRec={showRec} />
       {children}
+      {(!noPairs || !noFactors) && (
+        <WorkbenchBentoRow>
+          {!noPairs && (
+            <MonitorHeatmapCard
+              rows={eligibleScope}
+              showRec={showRec}
+              activeCell={activeCell}
+              onSelectCell={onSelectCell}
+              expanded={expanded === "heatmap"}
+              onToggleExpand={toggleHeatmap}
+            />
+          )}
+          {!noFactors && (
+            <MonitorScorecardCard
+              means={means}
+              total={eligibleRows.length}
+              expanded={expanded === "scorecard"}
+              onToggleExpand={toggleScorecard}
+            />
+          )}
+        </WorkbenchBentoRow>
+      )}
       {fund && (fund.limits.length || fund.uncoveredHoldings.length) > 0 && (
         <section className="cs-cov-card grid gap-4 text-small tabular-nums">
           {fund.limits.length > 0 && (

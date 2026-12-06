@@ -116,7 +116,7 @@ export function ScopeBar({
         {choose("reference", "Recommendation reference", referenceChoices(meta))}
         {choose("period", "Period", [DEFAULT_SELECTION.period, ...meta.periods.map(periodChoice)])}
       </div>
-      {(active.length > 0 || selection.filters.leaves.length > 0) && (
+      {(active.length > 0 || selection.filters.leaves.length > 0 || selection.filters.heatmap) && (
         <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
           {active.map((key) => (
             <RemovableChip key={key} onRemove={clear(key)}>
