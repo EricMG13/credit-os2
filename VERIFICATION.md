@@ -12,19 +12,23 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - `/security-review`: no findings.
   - `/code-review`: 5 important findings, all fixed test-first by `mx-feature`.
   - `mx-adversary` re-review of the fixes: Lows only. It found 0 mismatches between `non_private_selectors` and the authorizer over 1.19M selector pairs, and two-connection probes found no TOCTOU.
+  - `/code-review` of the fixes: 3 important, fixed in round 2 by `mx-feature`: a missing owner is denied before the non-private shortcut; sharing keeps the owner's full principal check (`may_share`); the hidden desk-default clear is no existence oracle, never follows a failed lookup (`view_state` "unknown"), and asks for schema 2 on a v2-only screen. `mx-adversary` round-2 re-review: all three closed, no High or Medium.
 - **Answer key:** #460's own commit `389a5540a` amends `tests/test_screens_v2_store_answer_key.py:177` (revision 2 → 3 after a desk-default-only change). It cites the owner's word, and the owner's merge instruction of 2026-12-06 covers it. The PR manager's fixes change no answer key.
 - **Ledger:**
   - #460 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
   - PM fixes 1–5 and nits: agent=mx-feature fix-rounds=0 gates-first-pass=n (format and line length on the first gate run).
+  - PM fix missing owner denied: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
+  - PM fix `may_share`: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
+  - PM fix hidden desk-default path: agent=mx-feature fix-rounds=2 gates-first-pass=n (`ruff format`).
 - **Not verified:**
   - No browser check: there is no UI change, and the screens HTTP is exercised by tests.
   - Full and slow suites not run.
   - Re-review Lows queued for follow-up:
-    - a missing owner takes the non-private shortcut;
     - a failed owner lookup is not memoised;
-    - a transient lookup error gives the share-policy message;
-    - the hidden desk-default clear goes only through v1 PUT;
-    - admin existence check (403/404).
+    - a transient lookup error or invalid role gives the share-policy 400;
+    - the hidden desk-default clear accepts extra body keys and judges the view twice;
+    - a hidden desk default on a v2-only screen cannot be cleared over HTTP until a v2 PUT route exists (409);
+    - `delete` by a non-owner answers 403 for a hidden screen and 404 for an absent one.
 
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
