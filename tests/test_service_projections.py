@@ -227,6 +227,32 @@ def test_delta_period_prefers_the_longer_duration_at_one_end_quarter() -> None:
     assert sp.delta_period(issuer("FY", "FQ"), issuer("FQ:2025-Q1"), None)[0] is None
 
 
+_DELTA_PERIOD_SCRIPT = """
+from decimal import Decimal
+from react_frontend.coverage_engine import service_projections as sp
+kinds = ("FY", "LTM", "FQ")
+row = {"ratios": {f"{k}:2024-Q4": {"gross_margin": Decimal(1)} for k in kinds}}
+print(sp.delta_period(row, row, None))
+"""
+
+
+def test_delta_period_ties_prefer_ltm_over_fy_whatever_the_hash_seed() -> None:
+    import os
+    import subprocess
+    import sys
+
+    for seed in range(16):
+        env = {**os.environ, "PYTHONHASHSEED": str(seed)}
+        done = subprocess.run(
+            [sys.executable, "-c", _DELTA_PERIOD_SCRIPT],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.strip() == "('LTM:2024-Q4', None)", f"seed {seed}"
+
+
 def test_instrument_watchlist_lists_the_named_tranche_alone() -> None:
     legs = [{"key": f"figi:F{i}", "rv": {"FIGI": f"F{i}"}} for i in (1, 2, 3)]
     row = {"key": "iss", "rv": {"FIGI": "F1"}, "tranches": legs}

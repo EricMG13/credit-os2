@@ -319,12 +319,23 @@ def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] |
     return (kind, code, scale or "") if code is not None else None
 
 
+# Tie-break between kinds of equal duration at one end quarter: LTM over FY, then the shorter kinds.
+_KIND_PREFERENCE = {"LTM": 3, "FY": 2, "9M": 1, "H": 1, "Q": 0, "FQ": 0}
+
+
+def _delta_rank(period: str) -> tuple[int, int, int]:
+    found = _PERIOD_KEY.fullmatch(period)
+    kind = _KIND_PREFERENCE.get(found[1], 0) if found else 0
+    return chronological(period)[0], _months(period), kind
+
+
 def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | None, str | None]:
     """The period a delta compares and, when none is common, the reason there is no delta.
 
     A named period is used as given. Otherwise the latest period key (kind and end quarter) both
     issuers carry, never each issuer's own latest period of whatever kind. One end quarter shared
-    by several kinds takes the longer duration (FY or LTM over H over FQ)."""
+    by several kinds takes the longer duration, and at equal duration the kind order is fixed:
+    LTM over FY over H over FQ (never the set's iteration order)."""
     if period:
         return period, None
     own, other = (
@@ -334,7 +345,7 @@ def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | No
     if not own or not other:
         return None, None
     if common := own & other:
-        return max(common, key=lambda p: (chronological(p)[0], _months(p))), None
+        return max(common, key=_delta_rank), None
     return None, "No common period of the same kind and end quarter."
 
 
