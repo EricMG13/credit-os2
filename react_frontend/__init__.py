@@ -48,6 +48,8 @@ from . import (
     auth_routes,
     coverage,
     deliverables,
+    library,
+    library_evidence,
     market,
     market_match,
     portfolio,
@@ -59,11 +61,10 @@ from . import (
 from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
 from .coverage_engine.authz import CoverageAuthorizer, Principal
 from .coverage_engine.service import CoverageService
-from .coverage_engine.signal_projection import projection_path
+from .coverage_engine.signal_projection import SignalProjectionReader, projection_path
 from .library_cards import (
     calendar_payload,
     lead_summary,
-    library_rv,
     not_assessable_modules,
     run_secured_leverage,
 )
@@ -154,6 +155,7 @@ def _library_index(
     *,
     market_desk: market.Desk | None = None,
     signal_root: Path | None = None,
+    library_ctx: library.LibraryContext | None = None,
 ) -> http_base.Reply:
     snapshot = admission.published(layout)
     if snapshot is None:
@@ -175,13 +177,16 @@ def _library_index(
         {field: value for field, value in run.items() if field != "files"}
         for run in visible["catalogue"].get("real", [])
     ]
+    ctx = library_ctx or library.LibraryContext(market_desk=market_desk, signal_root=signal_root)
+    rv_reply, extended = library.build_library_extension(layout, visible, runs, ctx)
     return http_base.Reply(
         200,
         {
             "catalogue": {"real": listed},
             "workspace": {"runs": runs},
             "preview": visible.get("preview"),
-            "rv": library_rv(market_desk, visible, signal_root),
+            "rv": rv_reply,
+            **extended,
         },
         {"Cache-Control": "no-store"},
     )
@@ -591,6 +596,7 @@ class _AppRoutes(NamedTuple):
     coverage_v2: CoverageService | None = None
     preview: bool = False
     coverage_gate: http_base.AdmissionGate | None = None
+    signal_reader: SignalProjectionReader | None = None
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -676,6 +682,40 @@ def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _App
         raise reply
 
 
+def _library_principal(handler: _SignalReplies, *, preview: bool) -> Principal:
+    if preview:
+        return Principal(handler.account, "preview")
+    local = handler.local_user_id is not None or handler.accounts is None
+    return Principal(handler.account, "local_user" if local else "account")
+
+
+def _library_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    if url.path not in {"/connected/library", "/connected/library/evidence"}:
+        return
+    if handler.command != "GET":
+        raise http_base.Reply(
+            405,
+            {"error": "method_not_allowed", "message": "Method not allowed."},
+            {"Allow": "GET", "Cache-Control": "no-store"},
+        )
+    principal = _library_principal(handler, preview=routes.preview)
+    library.check_principal(principal)
+    if url.path == "/connected/library/evidence":
+        raise library_evidence.evidence_reply(
+            _admitted_scope(handler._layout, None), url, principal
+        )
+    sig_root = routes.signal.loop.root if routes.signal is not None else None
+    ctx = library.LibraryContext(
+        routes.market_desk,
+        sig_root,
+        routes.signal_reader,
+        routes.watchlists,
+        principal,
+        routes.preview,
+    )
+    raise _library_index(handler._layout, library_ctx=ctx)
+
+
 _PAGE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -725,6 +765,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     handler._auth_get(url)
     _watchlists_request(handler, url, routes)
     _coverage_v2_request(handler, url, routes)
+    _library_request(handler, url, routes)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
@@ -803,6 +844,7 @@ def _handler(
             self._auth_post(url)
             _watchlists_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
+            _library_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -814,6 +856,7 @@ def _handler(
         def _delete(self, url: SplitResult) -> None:
             _watchlists_request(self, url, routes)
             _coverage_v2_request(self, url, routes)
+            _library_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -1053,14 +1096,21 @@ def _coverage_resources(
     hosted: signal_host.SignalHost | None,
     accounts: Path | None,
     preview: bool,
-) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
+) -> tuple[
+    market.Desk | None,
+    WatchlistStore | None,
+    CoverageService,
+    http_base.AdmissionGate,
+    SignalProjectionReader,
+]:
     desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
     watchlists = WatchlistStore(accounts) if accounts is not None else None
     root = hosted.loop.root if hosted else None
     deps = live_builder.LiveDeps(layout, desk, root, watchlists, preview)
     cov, reader = live_builder.make_coverage_service(deps)
     resources.callback(reader.close)
-    return desk, watchlists, cov, resources.enter_context(closing(http_base.AdmissionGate()))
+    gate = resources.enter_context(closing(http_base.AdmissionGate()))
+    return desk, watchlists, cov, gate, reader
 
 
 @contextmanager
@@ -1145,7 +1195,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     screen_db = screen_store.Store(accounts) if accounts is not None else None
     with closing(scheduler), ExitStack() as resources:
-        market_desk, watchlist_store, cov_service, gate = _coverage_resources(
+        market_desk, watchlist_store, cov_service, gate, signal_reader = _coverage_resources(
             resources, scheduler.layout, hosted, accounts, preview
         )
         handler = _handler(
@@ -1162,6 +1212,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
                 cov_service,
                 preview,
                 gate,
+                signal_reader,
             ),
             read_only=read_only,
         )
