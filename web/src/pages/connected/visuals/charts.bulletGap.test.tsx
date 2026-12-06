@@ -65,6 +65,29 @@ function thresholdLine(threshold: string) {
   return spans.find((span) => span.textContent.includes("Threshold"))?.textContent.trim() ?? "";
 }
 
+/** The visible sub-label of the Interest cover row (gap threshold) and of the Net leverage row (5.0). */
+function subLabels(threshold: string) {
+  bullet(threshold);
+  return [...document.querySelectorAll("figure [data-sub]")].map((n) => n.textContent.trim());
+}
+
+describe("a bullet row's sub-label", () => {
+  it.each([
+    "Not calculable: credit_agreement.pdf page 112",
+    "Not applicable: no maintenance covenant (Facility agreement, page 112)",
+    "Not supplied: credit_agreement.pdf page 112",
+  ])("carries no reason, citation or unit for the gap %s", (cell) => {
+    const subs = subLabels(cell).join(" | ");
+    expect(subs).toContain("Minimum");
+    expect(subs).not.toMatch(/\.pdf|page|112|Facility|maintenance|Not (calculable|applicable)/i);
+    expect(subs).not.toContain("Minimum x");
+  });
+
+  it("still shows a stated value exactly as written", () => {
+    expect(subLabels("Not calculable: x")).toContain("Maximum 5.0x");
+  });
+});
+
 describe("a bullet row whose threshold is a stated gap", () => {
   it.each([
     [

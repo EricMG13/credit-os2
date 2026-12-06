@@ -525,7 +525,11 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse
       targetGap: thresholdGap(target, row[threshold] ?? ""),
       axisMin: Math.min(0, value ?? 0, target ?? 0),
       axisMax: Math.max(0, value ?? 0, target ?? 0) || 1,
-      sub: `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
+      // A stated gap has no figure to carry a unit; its words and reason are drawn in the Threshold sentence.
+      sub:
+        target === null && statedGapWords(row[threshold] ?? "")
+          ? (row[direction] ?? "")
+          : `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
       text: value === null ? null : (row[current] ?? null),
     };
   });

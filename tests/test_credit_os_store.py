@@ -3497,6 +3497,37 @@ def test_a_forecast_with_a_byte_order_mark_still_yields_its_register(tmp_path):
     assert model["register"]["rows"] == [["1", "2"]]
 
 
+def _model_of_forecast(tmp_path, text):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = text.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    return store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        [],
+    )
+
+
+def test_read_model_passes_the_register_fault_through_for_a_comment_lost_before_it(tmp_path):
+    text = "## A\n\n<!-- open\n\n" + REGISTER
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    model = _model_of_forecast(tmp_path, text)
+    assert model is not None
+    assert model["register"] is None
+    assert model["registerFault"] == store.unclosed_comment_message(line)
+
+
+def test_read_model_omits_the_register_fault_for_a_sound_forecast(tmp_path):
+    model = _model_of_forecast(tmp_path, REGISTER)
+    assert model is not None and "registerFault" not in model
+
+
 def test_two_register_sections_warn_only_the_one_holding_the_fault():
     text = (
         "## Assumption register\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n"
