@@ -4,6 +4,18 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — CP-2A designates its downside; CP-2G copies it (#465, `claude/cool-goodall-oi7pet`)
+
+- **Scope & base:** Ruling `docs/rulings/2026-12-06-cp2a-downside-designation.md` (D1–D3). Base `9951961` (merged up to `origin/main` `884cd2b4` by merge commit); candidate CI-green `5208a414`. CP-2A prompt adds a T2DS.1 `Designation` column (Control / one Downside / Sensitivity), checked by `_designation_issues` behind the contract marker; an unreadable or gap T2DS.1 is logged and left to the reader (owner confirmed 2026-12-06). CP-2G's `downside_shock` copies the Downside row behind its own marker. `Downside.tsx` reads both T2DS.1 forms by header. Method revisions unchanged (CP-2A `5c6e61b`, CP-2G `0337a01d8379`).
+- **Answer keys (owner-approved):** `proof/handoffs/CP-2A.md` T2DS.1 designation; `proof/handoffs/CP-2G.md` shock 0.20 / 0.05 with downside coverage recomputed by hand (FY2026E 1.80x / 6.67x, FY2027E 1.44x / 7.82x); `tests/test_cpos_launch_tables.py` 7.82.
+- **Coverage answer keys (owner, 2026-12-06):** after #476 (extractor reads `Designation`), `tests/test_coverage_risk_answer_key.py` and `tests/test_coverage_risk_extractors.py` expect the proof CP-2A's s00 → s02 pick (FCF 10.00 → -5.1250; cover 3.10 → 1.40; net leverage 1.25 → gap kept), hand-read from T2DS.4, in place of M6's gap. Merged with #475 (conflicts in `cpos_launch.py` issue list, the pinned-block wording, `Downside.test.tsx`, this file; both sides kept).
+- **Evidence scope:** retained real CP-2A T2DS.1 tables, TransDigm as of 2024-09-30 (outdated alternative-issuer evidence, table scope): through #458's extractor one gave "several designated", the other "none designated"; both are rejected without the column and pass with it. Synthetic proof handoffs otherwise.
+- **Fidelity check (presentation):** connected proof in Playwright Chromium on `ef42137f`, `a8c4e6d3` and `5208a414` (out-of-tree copy, brand assertion relaxed, Edge dropped; no branded browser here); the Downside page draws the same three cases and shocks as before; the Forecast page renders. Scope: Downside and Forecast pages of the proof run only.
+- **Gates & reviews:** targeted pytest 271 passed; Downside vitest 33 passed; `tsc` clean; quality gate 0; CI 16/16 on `5208a414`. `/advisor`; `mx-precise` task reviews (rounds 1 and 3 re-reviews); `mx-architect` pre-merge at `43a333c5` and `6aefacc0` (0 High / 0 Medium at the latter); `mx-autonomous` root cause (round 3); `/code-review` (3 important, fixed in `5208a414`).
+- **Ledger:** `cp2a-designation`: agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- **Instruction budget:** `cp2a-budget`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. The two contracts add +943 characters to the Covenant & refinancing, Credit snapshot, Deep and Distressed pathways and +526 to Lite. Only Lite exceeded its ceiling, by 523 after the merge with #475, so only Lite rises, to 697,746 (`tests/test_cpos_launch.py`).
+- **Not verified:** live or paid CP-2A/CP-2G behaviour under the new prompt; branded Chrome/Edge; the purpose report's T2DS.1 exhibit (now shows the column); Impeccable critique; full suite; `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` (absent in cloud); `/security-review` (no sensitive code). Open Lows (owner aware): all-`20%` shocks unchecked; a gap-labelled row with `—` shocks counts as a scenario; `Downside` accepted on `0 | —`; 0/0 `Sensitivity` passes; designation words case-insensitive. Follow-up: #458's extractor reads `Designation` first.
+
 ## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
 
 - **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
@@ -974,15 +986,3 @@ Medium (1,000-case fuzz: no unmatched-list change between reads, no FIGI stored 
 - Renamed L-S4b1a (coordinator correction C-L4b1-split): the plan's L-S4b1 also held T6 and T5b; they land next as L-S4b1b (D-7).
 - CI: `checks.yml` run 46880585732 on `33d04e6cb`: success.
 - Not verified: the lone-surrogate refusal on this Mac (Linux CI covers it); browser and Impeccable (RvDesk is not on a route until T5b); multi-machine clock skew; the live OpenFIGI API. "unrecorded": S4 did not log the first-pass result before its container restarted.
-
-## 2026-12-02 — Design grill T17: check-render measures rotated SVG text at its real size (`0a147206b`)
-
-`design/base` `1026f3ce4` → `0a147206b` (coordinator landing fix, C-S3-15). S3 found `check-render.cjs` scaling SVG text by
-`getScreenCTM().a`, which is 0 at 90°, so CP-3's rotated scatter y-axis title (13 px in Chrome) failed as "text at 0.0px" at
-every width and theme. Test first (`4183605bf`, failing at `1026f3ce4` with `text at 0.0px` for both cases): rotated 13 px text
-passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale by `Math.hypot(a, b)`; prettier on the tests
-(`0a147206b`). Gates: `npm --prefix web run test:scripts` 0 (102 pass); gitleaks 0. Tooling only; no web or Python change.
-
-- T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
-- CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
-- Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).
