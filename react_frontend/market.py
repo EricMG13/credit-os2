@@ -334,11 +334,16 @@ def admin_reply(
 # book by (book_path, book_read_at, book_version), read in the same transaction as the rest.
 
 _STORE_VERSION = 2
-_UNMIGRATED = ("no such table: state", "no such column: pinned_signal_generation")
+_UNMIGRATED = (
+    "no such table: state",
+    "no such column: pinned_signal_generation",
+    "no such column: file_ctime_ns",
+)
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
 _PINS_GENERATION_SQL = """SELECT MAX(generation,
     (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
-    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch
+    COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch,
+    file_ctime_ns, file_ino
     FROM pinned_signal_state WHERE id = 1"""
 
 
@@ -347,7 +352,18 @@ def mint_epoch() -> str:
     return uuid.uuid4().hex
 
 
-_StoredPins = tuple[int, str, dict[tuple[str, str, str], str], list[sqlite3.Row]]
+type FileStamp = tuple[int, int]  # (ctime_ns, inode) of an open projection file
+_StoredPins = tuple[int, str, FileStamp, dict[tuple[str, str, str], str], list[sqlite3.Row]]
+
+
+def fresher_file(new: FileStamp, stored: FileStamp) -> bool:
+    """Whether a file stamped `new` was written after the one stamped `stored`. A same-epoch
+    projection of a lower generation is then a restore, not a stale late result. A published or
+    restored file is a new inode (not older than the last) or, on the same inode, has a later
+    change time; a late result carries the stamp of an older file. No stamp is never fresher."""
+    if new == (0, 0):
+        return False
+    return new[0] >= stored[0] if new[1] != stored[1] else new[0] > stored[0]
 
 
 class _PinWriteTimeout(Exception):
@@ -418,10 +434,12 @@ _STORE_TABLES = (
     # A side table holds the projection epoch; `state` keeps main's columns, including
     # `pinned_signal_generation`, which is written in step with `generation` here, so main can
     # reopen this store (it ignores extra tables) and keep its generation. `epoch` names the
-    # projection file's lifetime: a different epoch is a reset.
+    # projection file's lifetime: a different epoch is a reset. `file_ctime_ns` and `file_ino` stamp
+    # the file the pins came from, so a restored older file can be told from a stale late result.
     """CREATE TABLE IF NOT EXISTS pinned_signal_state (
         id INTEGER PRIMARY KEY CHECK (id = 1), generation INTEGER NOT NULL DEFAULT 0,
-        epoch TEXT NOT NULL DEFAULT '')""",
+        epoch TEXT NOT NULL DEFAULT '', file_ctime_ns INTEGER NOT NULL DEFAULT 0,
+        file_ino INTEGER NOT NULL DEFAULT 0)""",
     # The owed-compaction flag is a side table, not a column of `rv_history_meta`: main's
     # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
     # downgrade, while main ignores extra tables.
@@ -1917,13 +1935,16 @@ class Desk:
         *,
         generation: int | None = None,
         epoch: str | None = None,
+        file_stamp: FileStamp | None = None,
         deadline_s: float | None = None,
     ) -> None:
         """Store the Signal projection's pins. It writes only when the identities, generation or
         epoch differ from what is stored, found first without the write lock. A projection of a
         different epoch (its file was lost, republished or restored) replaces the pins whatever
         its generation, so the pins can never stay fixed to an epoch; a stale call that lands
-        late is put right by the next fresh read. An empty epoch is not given.
+        late is put right by the next fresh read. An empty epoch is not given. Within one epoch a
+        lower generation is refused unless `file_stamp` shows its file is fresher than the one the
+        stored pins came from (`fresher_file`): then it is a restore and replaces them.
         With `deadline_s`, the
         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
@@ -1946,13 +1967,13 @@ class Desk:
                 if exists
                 else None
             )
-            if (found := self._unchanged(stored, pins, generation, epoch)) is not None:
+            if (found := self._unchanged(stored, pins, generation, epoch, file_stamp)) is not None:
                 with self._pin_lock:
                     if self._pin_epoch == pin_epoch:  # a concurrent write has published newer pins
                         self._pin_epoch += 1
                         self._pinned_snapshot, self._pinned_loaded = found, True
                 return
-            self._write_pins(pins, generation, epoch, left)
+            self._write_pins(pins, generation, epoch, file_stamp, left)
         except _PinWriteTimeout as error:
             _LOGGER.warning("Pinned Signal identities were not updated: %s", error)
 
@@ -1977,7 +1998,7 @@ class Desk:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             return None
         found = db.execute(_PINS_SQL).fetchall()
-        return row[0], row[1], {r[:3]: r[3] for r in found}, found
+        return row[0], row[1], (row[2], row[3]), {r[:3]: r[3] for r in found}, found
 
     @staticmethod
     def _unchanged(
@@ -1985,14 +2006,17 @@ class Desk:
         pins: dict[tuple[str, str, str], MarketIssuer],
         generation: int | None,
         epoch: str | None,
+        file_stamp: FileStamp | None = None,
     ) -> tuple[MarketIssuer, ...] | None:
         """The pins to publish when no write is needed, else None."""
         if stored is None:
             return None
-        gen, stored_epoch, rows, raw = stored
+        gen, stored_epoch, stored_stamp, rows, raw = stored
         if epoch is not None and epoch != stored_epoch:
             return None  # a different epoch (the projection file was replaced) resets the pins
         if generation is not None and generation < gen:
+            if file_stamp is not None and fresher_file(file_stamp, stored_stamp):
+                return None  # a restored older file replaces the pins
             return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
         wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = generation is None or generation == gen
@@ -2003,13 +2027,14 @@ class Desk:
         pins: dict[tuple[str, str, str], MarketIssuer],
         generation: int | None,
         epoch: str | None,
+        file_stamp: FileStamp | None,
         left: Callable[[], float | None],
     ) -> None:
         remaining = left()
         if not self._lock.acquire(timeout=-1 if remaining is None else remaining):
             raise _PinWriteTimeout("the desk is busy")
         try:
-            snapshot = self._write_pins_locked(pins, generation, epoch, left())
+            snapshot = self._write_pins_locked(pins, generation, epoch, file_stamp, left())
             with self._pin_lock:
                 # Publish after commit while the writer lock still orders updates on this desk.
                 self._pin_epoch += 1
@@ -2022,6 +2047,7 @@ class Desk:
         pins: dict[tuple[str, str, str], MarketIssuer],
         generation: int | None,
         epoch: str | None,
+        file_stamp: FileStamp | None,
         timeout: float | None,
     ) -> tuple[MarketIssuer, ...]:
         try:
@@ -2029,7 +2055,7 @@ class Desk:
                 closing(self._connect(busy_wait=5.0 if timeout is None else timeout)) as db,
                 _transaction(db, "BEGIN IMMEDIATE"),
             ):
-                return self._replace_pins(db, pins, generation, epoch)
+                return self._replace_pins(db, pins, generation, epoch, file_stamp)
         except sqlite3.OperationalError as error:
             if timeout is not None and ("locked" in str(error) or "busy" in str(error)):
                 raise _PinWriteTimeout("the store is write-locked") from error
@@ -2041,22 +2067,30 @@ class Desk:
         pins: dict[tuple[str, str, str], MarketIssuer],
         generation: int | None,
         epoch: str | None,
+        file_stamp: FileStamp | None = None,
     ) -> tuple[MarketIssuer, ...]:
         if (row := db.execute(_PINS_GENERATION_SQL).fetchone()) is None:
             raise sqlite3.DatabaseError("The market store has no pinned signal state row.")
-        stored, stored_epoch = row
+        stored, stored_epoch, *stored_stamp = row
         reset = epoch is not None and epoch != stored_epoch
         gen = stored if generation is None else generation
-        if gen < stored and not reset:
+        restored = file_stamp is not None and fresher_file(
+            file_stamp, (stored_stamp[0], stored_stamp[1])
+        )
+        if gen < stored and not reset and not restored:
             return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
         rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
         if gen != stored or reset or not same:
             # The generation survives a projection with no explicit links.
-            up = "UPDATE pinned_signal_state SET generation = ?, epoch = ? WHERE id = 1"
+            up = (
+                "UPDATE pinned_signal_state SET generation = ?, epoch = ?,"
+                " file_ctime_ns = ?, file_ino = ? WHERE id = 1"
+            )
             ins = "INSERT INTO pinned_signal_identities VALUES (?, ?, ?, ?, ?, ?)"
             at = self._clock().isoformat()
-            db.execute(up, (gen, stored_epoch if epoch is None else epoch))
+            stamp = stored_stamp if file_stamp is None else list(file_stamp)
+            db.execute(up, (gen, stored_epoch if epoch is None else epoch, *stamp))
             db.execute("UPDATE state SET pinned_signal_generation = ? WHERE id = 1", (gen,))
             db.execute("DELETE FROM pinned_signal_identities")
             db.executemany(ins, ((*k, a, at, gen) for k, a in rows.items()))

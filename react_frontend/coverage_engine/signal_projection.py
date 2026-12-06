@@ -59,6 +59,7 @@ class SignalProjection:
     linked_identities: tuple[PinnedSignalIdentity, ...]
     story_count: int
     epoch: str = ""
+    file_stamp: tuple[int, int] = (0, 0)  # (ctime_ns, inode) of the file these bytes came from
 
 
 @dataclass(frozen=True)
@@ -70,14 +71,22 @@ class ProjectionReadResult:
 
 
 def _read_json(path: Path) -> _Payload:
+    return _read_stamped(path)[0]
+
+
+def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
+    """The payload and the stamp of the one open file it was read from (not a second stat of
+    the path, which a rename could point at another file)."""
     _refuse_links(path)
     try:
-        raw = json.loads(path.read_bytes())
+        with path.open("rb") as handle:
+            status = os.fstat(handle.fileno())
+            raw = json.loads(handle.read())
     except FileNotFoundError:
-        return {}
+        return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
-    return raw
+    return raw, (status.st_ctime_ns, status.st_ino)
 
 
 def _refuse_links(path: Path) -> None:
@@ -86,7 +95,8 @@ def _refuse_links(path: Path) -> None:
 
 
 def _load_projection(path: Path) -> SignalProjection | None:
-    if not (raw := _read_json(path)):
+    raw, stamp = _read_stamped(path)
+    if not raw:
         return None
     news = raw["news"]
     links = tuple(
@@ -97,7 +107,7 @@ def _load_projection(path: Path) -> SignalProjection | None:
     epoch = raw.get("epoch", "")
     if not isinstance(epoch, str):
         raise TypeError("Invalid Signal projection epoch")
-    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch)
+    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch, stamp)
 
 
 class SignalProjectionPublisher:
@@ -229,9 +239,14 @@ class SignalProjectionReader:
             if proj is not None:
                 last = self._last_good
                 # A read that started before the accepted one may have opened an older file.
+                # A lower generation of the same epoch wins only from a fresher file (a restore).
                 if last is not None and (
                     ticket < self._accepted_ticket
-                    or (proj.generation < last.generation and proj.epoch == last.epoch)
+                    or (
+                        proj.generation < last.generation
+                        and proj.epoch == last.epoch
+                        and not market.fresher_file(proj.file_stamp, last.file_stamp)
+                    )
                 ):
                     proj = last
                 else:
@@ -282,7 +297,11 @@ def issuer_identities_with_pin(
             if desk is not None:
                 left = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
                 desk.update_pinned_signal_identities(
-                    pinned, generation=proj.generation, epoch=proj.epoch, deadline_s=left
+                    pinned,
+                    generation=proj.generation,
+                    epoch=proj.epoch,
+                    file_stamp=proj.file_stamp,
+                    deadline_s=left,
                 )
     if desk is not None:
         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)

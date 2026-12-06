@@ -42,6 +42,7 @@ def pinned_identities(
                 pins,
                 generation=projection.generation,
                 epoch=projection.epoch,
+                file_stamp=projection.file_stamp,
                 deadline_s=deadline_s,
             )
             return desk.pinned_signal_identities(deadline_s=0.0)
