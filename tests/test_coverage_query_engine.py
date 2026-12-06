@@ -499,3 +499,36 @@ def test_every_refusal_names_the_value_and_truncates_it() -> None:
     with pytest.raises(qe.QueryError) as error:
         qe.validate_query_spec({"filter": {"field": "x" * 500, "op": "is_missing"}})
     assert error.value.code == "invalid_field" and len(error.value.detail) == 120
+
+
+# --- T2 fix round 2 ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("entry", "named"),
+    [
+        ({"field": "issuer.name", "dir": "up"}, "up"),
+        ({"field": "issuer.name"}, "None"),
+        ({"field": "issuer.name", "dir": "ASC"}, "ASC"),
+        ({"field": " x", "dir": "asc"}, " x"),
+        ("junk", "junk"),
+    ],
+)
+def test_invalid_sort_names_the_bad_part(entry: object, named: str) -> None:
+    with pytest.raises(qe.QueryError) as error:
+        qe.validate_query_spec({"sort": [entry]})
+    assert (error.value.code, error.value.detail) == ("invalid_sort", named)
+
+
+def test_remaining_refusals_name_their_cause() -> None:
+    with pytest.raises(qe.QueryError) as error:
+        qe.validate_query_spec([1])  # type: ignore[arg-type]
+    assert (error.value.code, error.value.detail) == ("invalid_spec", "list")
+    with pytest.raises(qe.QueryError) as error:
+        qe.validate_query_spec({"filter": {"op": "not", "children": [_HARMLESS]}})
+    assert (error.value.code, error.value.detail) == ("invalid_filter", "not")
+    leaf = {"field": "issuer.name", "value": "a"}
+    for field in ("issuer.name", "cp1.ratio.nope"):
+        with pytest.raises(qe.QueryError) as error:
+            qe.validate_query_spec({"filter": {"op": "NOT", "child": leaf | {"field": field}}})
+        assert (error.value.code, error.value.detail) == ("unknown_operator", "NOT")

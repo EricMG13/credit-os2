@@ -153,11 +153,11 @@ def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
 
 
 def _check_leaf(node: Mapping[str, Any], op: str, scope: _Scope) -> dict[str, Any]:
+    if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
+        raise QueryError("unknown_operator", detail=op)
     spec = _resolved(node.get("field"), scope, "invalid_field")
     if spec.tranche_bound and not scope.tranche_bound:
         scope.tranche_bound = spec.id
-    if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
-        raise QueryError("unknown_operator")
     if op == "between" and "unit" in node and not isinstance(node["unit"], str):
         raise QueryError("invalid_predicate")
     equality = op in _EQUALITY_OPS
@@ -211,7 +211,11 @@ def _check_filter(
         raise QueryError("invalid_filter")
     if op in ("not", "and", "or"):
         children = (node.get("child"),) if op == "not" else node.get("children")
-        if not isinstance(children, (list, tuple)) or not children:
+        if (
+            not isinstance(children, (list, tuple))
+            or not children
+            or not all(isinstance(child, Mapping) for child in children)
+        ):
             raise QueryError("invalid_filter", detail=op)
         checked = []
         for child in children:
@@ -229,8 +233,14 @@ def _check_filter(
 def _first_bad_sort(sort: object) -> str:
     if not isinstance(sort, (list, tuple)):
         return _shown(sort)
-    bad = next((s for s in sort if not (isinstance(s, Mapping) and _allowed(s.get("field")))), None)
-    return _shown(bad.get("field") if isinstance(bad, Mapping) else bad)
+    for entry in sort:
+        if not isinstance(entry, Mapping):
+            return _shown(entry)
+        if not _allowed(entry.get("field")):
+            return _shown(entry.get("field"))
+        if entry.get("dir") not in ("asc", "desc"):
+            return _shown(entry.get("dir"))
+    return ""
 
 
 def _check_sort(sort: object, scope: _Scope) -> list[dict[str, Any]]:
@@ -280,7 +290,7 @@ def _check_refusals(spec: Mapping[str, Any], scope: _Scope) -> None:
 def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     """The spec as a new dict with canonical field ids, engine period key and cohort metric."""
     if not isinstance(spec, Mapping):
-        raise QueryError("invalid_spec")
+        raise QueryError("invalid_spec", detail=type(spec).__name__)
     if not isinstance(search := spec.get("search", ""), str) or len(search) > MAX_SEARCH_LEN:
         raise QueryError("search_too_long")
     scope = _Scope(instruments=spec.get("mode") == "instruments")
