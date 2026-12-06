@@ -53,8 +53,6 @@ type Props = {
   reloadRevision: Parameters<typeof seriesWithRevisionRecovery>[1];
 };
 type Trace = { traceId: string; snapshotRevision: string; cohort?: TraceOperand[] };
-export const trendsId = "coverage-trends";
-export const trendsTab = "trends-tab";
 const field = "min-h-8 rounded-ds-sm border border-border-hairline px-2 text-small";
 type Options = [string, string][];
 function select(
@@ -285,13 +283,12 @@ export function OverlaidTrendsView(p: Props) {
   const region: React.HTMLAttributes<HTMLDivElement> = scrollRegion(true, regionName);
   const scroll = { ...region, className: "cs-cov-table-wrap grid gap-4" };
   const retry = setAttempt.bind(null, attempt + 1);
-  const panel = { role: "tabpanel", id: trendsId, "aria-labelledby": trendsTab };
   const onClick = setControls.bind(null, !controls);
   const collapse = { type: "button", className: field, "aria-expanded": controls, onClick };
   const close = setTrace.bind(null, undefined);
   const detail = trace?.snapshotRevision === cohortRevision && trace;
   return (
-    <div {...panel} className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
+    <div className="@container grid grid-cols-12 items-start gap-4 tabular-nums">
       <div className={grid + " @4xl:col-span-3"}>
         {h("button", collapse, controls ? "Hide controls" : "Show controls")}
         {controls && h("fieldset", rails, ...inputs)}

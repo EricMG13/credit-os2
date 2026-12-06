@@ -218,6 +218,8 @@ class CoverageService:
                 entry, scope, rows, result.rows, include_unverified=include_unverified
             )
         )
+        if scope["kind"] == "all":
+            result.excluded_counts["marketOnly"] = entry.payload.get("marketOnlyCount", 0)
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded

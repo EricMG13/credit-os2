@@ -1,5 +1,7 @@
 import { requestAhead } from "../ahead";
 import type {
+  ComparePayload,
+  CompareRequest,
   CoverageApiError,
   CoverageEnvelope,
   IssuerDetail,
@@ -61,7 +63,7 @@ export async function fetchCoverageMeta(signal = new AbortController().signal) {
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
 }
 async function postCoverage(
-  path: "query" | "export" | "series",
+  path: "query" | "export" | "series" | "compare",
   spec: object,
   signal?: AbortSignal,
 ) {
@@ -101,6 +103,14 @@ export async function seriesWithRevisionRecovery(
   }
 }
 
+export async function fetchCompare(spec: CompareRequest, refresh: Refresh, signal: AbortSignal) {
+  try {
+    return await read<ComparePayload>(await postCoverage("compare", spec, signal), signal);
+  } catch (error) {
+    const revision = await refreshRev(error, refresh, signal);
+    if (!revision || revision === spec.snapshotRevision) throw error;
+  }
+}
 const MONITOR_PAGE_SIZE = 200;
 
 async function allMonitorRows(spec: QuerySpec, signal?: AbortSignal) {

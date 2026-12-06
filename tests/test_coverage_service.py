@@ -229,7 +229,18 @@ def test_monitor_summary_and_news_follow_the_authorized_scope() -> None:
             "signalStories": {key: {"count7d": 1} for key in ("a", "b", "c", "unpublished")},
         },
     )
+    for row0, credit, valuation, factor in zip(u, ("3.25", "2.5"), ("2", "3.5"), (4, 1)):
+        row0.update(creditScore=credit, factors={"Scale": factor})
+        row0["recommendations"] = {"standing:clo": {"valuationScore": valuation}}
     principal = Principal(None, "local_user")
+    reference = {"kind": "standing", "key": "clo"}
+    spec = {"ids": ["a", "b"], "benchmarkId": "b", "recommendationReference": reference}
+    result = svc.compare(principal, spec)
+    deltas = result["data"]["columns"][0]["deltaVsBenchmark"]
+    keys = ("rec.credit_score", "rec.valuation_score", "cp2.factor.Scale")
+    scores = ("cp2.scores.credit", "cp2.scores.valuation", "cp2.scores.Scale")
+    for fields in (keys, scores):
+        assert [deltas[k] for k in fields] == ["0.75", "-1.5", "3"]
     full = svc.query(principal, {"page": {"limit": 1}})["data"]
     assert full["portfolioSummary"] is None and len(full["rows"]) == 1
     assert full["monitor"]["rated"] == 3 and full["monitor"]["medianRank"] == 15

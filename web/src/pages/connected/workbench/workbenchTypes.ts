@@ -89,6 +89,11 @@ type Series = Record<string, { period?: string; value?: string | null }[]>;
 export type QueryRow = {
   key: string;
   issuerKey?: string;
+  tranches?: QueryRow[];
+  traceId?: S;
+  units?: Record<string, string>;
+  scale?: S;
+  completeness?: { report?: boolean };
   name?: string | null;
   runAsOf?: string | null;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios>; series?: Series };
@@ -106,7 +111,7 @@ export type QueryRow = {
   ratingBucket?: S;
   ratingOutlookWatch?: string | readonly string[] | null;
   ratings?: AgencyRating[];
-  maturity?: { text?: S } | S;
+  maturity?: { text?: S; value?: S } | S;
   rv?: Record<string, SN | undefined>;
   runChanges?: { bottomLine?: S; keyFindings?: readonly string[] } | null;
   storedDeltas?:
@@ -186,7 +191,7 @@ export type QueryPayload = {
   monitor?: MonitorSummary;
   rows: QueryRow[];
   totalCount: number;
-  excludedCounts: Record<"unverified" | "preview" | "missing", number>;
+  excludedCounts: Record<"unverified" | "preview" | "missing", number> & { marketOnly?: number };
   cohortStats: CohortStats | null;
   cohortTraceId: string | null;
   cohortQualifyingCount: number;
@@ -196,7 +201,7 @@ export type CoverageApiError = { error: string; message: string; currentRevision
 
 type IssuerText = "runFolder" | "runSector" | "composite" | "traceId";
 type RvText = "Loan Type" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
-export type IssuerDetail = QueryRow &
+export type IssuerDetail = Omit<QueryRow, "tranches"> &
   Partial<Record<IssuerText, string | null>> & {
     taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;
     ratings?: AgencyRating[];
@@ -225,7 +230,12 @@ export type SeriesRequest = SeriesContext &
   SeriesOptions &
   Record<"entities" | "metrics", string[]> &
   Partial<Record<"periodKind" | "rvOverlay", string>>;
-type SeriesPoint = { date: string; value: string; dateSource: "workbook_cell" | "read_time" };
+type SeriesPoint = {
+  date: string;
+  value: string;
+  dateSource: "workbook_cell" | "read_time";
+  currency?: S;
+};
 type SeriesLine = Record<"entity" | "metric", string> &
   Record<"rawValues" | "transformedValues" | "displayValues", (string | null)[]> & {
     units: (string | null)[];
@@ -244,4 +254,8 @@ export type SeriesPayload = {
   anchorPeriod: string | null;
   series: SeriesLine[];
   rvHistory?: RvHistory[];
+};
+export type CompareRequest = QuerySpec & { ids: string[]; benchmarkId?: string | null };
+export type ComparePayload = {
+  columns: (QueryRow & { isBenchmark: boolean; deltaVsBenchmark: Record<string, string> })[];
 };

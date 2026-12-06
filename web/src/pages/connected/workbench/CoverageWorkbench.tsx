@@ -437,6 +437,10 @@ function Monitor({
           rows={rows}
           selectedKeys={checked[0]}
           reloadRevision={reloadRevision}
+          periodKey={periodKey}
+          marketOnly={result.data.excludedCounts.marketOnly}
+          onIssuer={setInspector}
+          onTrace={setTrace}
         />
       ) : (
         <MonitorLens

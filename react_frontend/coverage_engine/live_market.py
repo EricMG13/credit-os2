@@ -4,12 +4,12 @@ import logging
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict
+from datetime import date
 from hashlib import sha256
 from pathlib import Path
 from sqlite3 import Connection
 from typing import Any
 
-from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow import rv_book
 from deploy_workflow.inbox.layout import Layout
@@ -66,9 +66,9 @@ def agency_ratings(items: list[Row]) -> list[Row]:
 
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
-) -> dict[str, Row]:
+) -> tuple[dict[str, Row], int]:
     if snap is None or snap.book is None:
-        return {}
+        return {}, 0
     rows = query_engine.rv_book_instruments(snap.book, mapping=snap.mapping)
     instruments = {(row["tab"], row["line"]): row for row in rows}
     match = coverage_market._match(snap, market.issuer_identities(pub, None, pinned=pins))
@@ -84,9 +84,13 @@ def market_fields(
             leg["key"] = f"{key}:{raw.tab}:{raw.line}"
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
-            leg["rv"]["tenor_bucket"] = instrument["tenor"]
-            if (text := instrument["maturity"]["text"]) and (due := read_date(Cell(text.strip()))):
+            due = leg["rv"].get("Maturity")
+            leg["rv"]["tenor_bucket"] = instrument["tenor"] if isinstance(due, date) else None
+            instrument["maturity"]["value"] = due.isoformat() if isinstance(due, date) else None
+            if isinstance(due, date):
                 leg["rv"]["maturity_year"] = due.year
+            if unit := instrument["size"].get("unit"):
+                leg["rv"]["size_unit"] = unit
             watches = {"*+": "Watch positive", "*-": "Watch negative", "*": "Watch"}
             if marks := tuple(
                 watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
@@ -105,7 +109,7 @@ def market_fields(
                 excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             fields[key]["tranches"] = legs
-    return fields
+    return fields, len(match.unmatched_borrowers) if match else 0
 
 
 def _portfolio_issuers(
@@ -220,7 +224,12 @@ def _stored_series(db: Connection, owners: RvOwners) -> dict[str, list[Row]]:
         label = f"{labels[key]} · {measure}"
         identity = sha256(key.encode()).hexdigest()[:24]
         dates = [
-            {"date": p.as_of.isoformat(), "value": p.value, "dateSource": p.date_source}
+            {
+                "date": p.as_of.isoformat(),
+                "value": p.value,
+                "dateSource": p.date_source,
+                "currency": p.currency,
+            }
             for p in points
         ]
         leg = {"entity": entity, "instrumentId": instrument}
