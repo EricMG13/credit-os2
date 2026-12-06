@@ -48,7 +48,7 @@ from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from types import MappingProxyType
@@ -61,7 +61,8 @@ from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply, refuse
 from deploy_workflow.inbox.layout import Layout
-from deploy_workflow.signal import ai_run, briefings, fetch, service, store
+from deploy_workflow.research import weblookup, websearch
+from deploy_workflow.signal import ai_briefing, ai_run, briefings, fetch, service, store
 from deploy_workflow.signal.briefings import ScopePrincipal
 from deploy_workflow.signal.routing import Incoming
 from react_frontend.coverage_engine.authz import AuthzDenied, CoverageAuthorizer, Principal
@@ -372,15 +373,25 @@ class CoverageScopeProvider:
     ) -> None:
         self._authorizer, self._wl, self._pf = CoverageAuthorizer(wl, owners), wl, pf
 
-    def _get_wl(self, p: ScopePrincipal, ref: str) -> dict[str, Any] | None:
+    def _get_wl(
+        self, p: ScopePrincipal, ref: str, *, strict: bool = False
+    ) -> dict[str, Any] | None:
         if not self._wl or p.account is None or p.mode == "preview" or not ref:
             return None
         try:
             return self._wl.get(p.account, ref)
         except (watchlists.Missing, watchlists.Forbidden):
             return None
-        except account_store.StoreError as error:
+        except (
+            account_store.StoreError,
+            watchlists.WatchlistError,
+            sqlite3.Error,
+            OSError,
+            ValueError,
+        ) as error:
             log.warning("watchlist read failed for %s: %s", ref, error)
+            if strict:
+                raise briefings.ScopeResolutionError("watchlist unavailable") from error
             return None
 
     def can_read(self, principal: ScopePrincipal, scope_kind: str, scope_ref: str) -> bool:
@@ -403,25 +414,75 @@ class CoverageScopeProvider:
             self._pf is not None and bool(scope_ref) and scope_ref in set(self._pf.keys())
         )
 
-    def resolve_issuers(
+    def _portfolio_issuers(
+        self, pf_store: reference_portfolios.Store, key: str, *, strict: bool
+    ) -> tuple[str, ...] | None:
+        try:
+            pos = pf_store.load(key).positions
+        except reference_portfolios.NotStored:
+            return None
+        except (reference_portfolios.StoreError, OSError, ValueError) as error:
+            log.warning("portfolio read failed for %s: %s", key, error)
+            if strict:
+                raise briefings.ScopeResolutionError("portfolio unavailable") from error
+            return ()
+        return tuple(dict.fromkeys(t for p in pos for t in (p.borrower, p.ticker) if t))
+
+    def resolve_issuers_strict(
         self, principal: ScopePrincipal, scope_kind: str, scope_ref: str
+    ) -> tuple[str, ...] | None:
+        return self.resolve_issuers(principal, scope_kind, scope_ref, strict=True)
+
+    def _resolve_portfolio_scope(
+        self, scope_kind: str, scope_ref: str, *, strict: bool
+    ) -> tuple[str, ...]:
+        if self._pf is None:
+            return ()
+        if scope_kind == "private_fund":
+            parsed = briefings.parse_private_fund_ref(scope_ref)
+            if parsed is None:
+                return ()
+            run_folder, key = parsed
+            run_pf = reference_portfolios.Store(self._pf.root / "runs" / run_folder)
+            issuers = self._portfolio_issuers(run_pf, key, strict=strict)
+            return (
+                issuers
+                if issuers is not None
+                else (self._portfolio_issuers(self._pf, key, strict=strict) or ())
+            )
+        return self._portfolio_issuers(self._pf, scope_ref, strict=strict) or ()
+
+    def resolve_issuers(
+        self,
+        principal: ScopePrincipal,
+        scope_kind: str,
+        scope_ref: str,
+        *,
+        strict: bool = False,
     ) -> tuple[str, ...] | None:
         if not self.can_read(principal, scope_kind, scope_ref):
             return None
-        if scope_kind in ("desk_all", "market", "private_fund"):
+        if scope_kind in ("desk_all", "market"):
             return ()
         if scope_kind == "public_issuer":
             return (scope_ref,)
         if scope_kind in ("shared_watchlist", "private_watchlist"):
-            wl = self._get_wl(principal, scope_ref)
+            wl = self._get_wl(principal, scope_ref, strict=strict)
             return None if wl is None else tuple(str(i) for i in wl["items"])
-        try:
-            pos = () if self._pf is None else self._pf.load(scope_ref).positions
-            return tuple(dict.fromkeys(p.borrower for p in pos if p.borrower))
-        except reference_portfolios.StoreError as error:
-            if not isinstance(error, reference_portfolios.NotStored):
-                log.warning("portfolio read failed for %s: %s", scope_ref, error)
-            return ()
+        return self._resolve_portfolio_scope(scope_kind, scope_ref, strict=strict)
+
+
+def _default_web_search_factory(
+    ai_env: Mapping[str, str],
+) -> Callable[[date], websearch.WebSearchClient]:
+    def _build(today: date) -> websearch.WebSearchClient:
+        return websearch.WebSearchClient(
+            weblookup.Runtime(env=ai_env),
+            today,
+            max_searches=ai_briefing.MAX_BRIEFING_WEB_SEARCHES,
+        )
+
+    return _build
 
 
 class _HostOptions(TypedDict, total=False):
@@ -429,6 +490,9 @@ class _HostOptions(TypedDict, total=False):
     watchlist_store: watchlists.WatchlistStore | None
     portfolio_store: reference_portfolios.Store | None
     run_owner_lookup: Callable[[str], int | None] | None
+    principal_lookup: ai_briefing.PrincipalLookup | None
+    web_search: Any | None
+    web_search_factory: Callable[[date], Any] | None
 
 
 class SignalHost:
@@ -447,13 +511,31 @@ class SignalHost:
         projection_path: Path | None = None,
         **options: Unpack[_HostOptions],
     ) -> None:
-        self.loop = service.Loop(root, ai=ai_run.Setup(environ=ai_environ(environ)))
+        ai_env = ai_environ(environ)
         self.projection_path = projection_path
         self.publish_vendor_to_coverage = options.get("publish_vendor_to_coverage", False)
+        pf = (
+            options["portfolio_store"]
+            if "portfolio_store" in options
+            else reference_portfolios.Store(Layout(root).engine / "reference_portfolios")
+        )
+        ws_factory = (
+            options["web_search_factory"]
+            if "web_search_factory" in options
+            else (None if "web_search" in options else _default_web_search_factory(ai_env))
+        )
         self.scope_provider = CoverageScopeProvider(
             options.get("watchlist_store"),
-            options.get("portfolio_store"),
+            pf,
             options.get("run_owner_lookup"),
+        )
+        self.loop = service.Loop(
+            root,
+            ai=ai_run.Setup(environ=ai_env),
+            principal_lookup=options.get("principal_lookup"),
+            scope_provider=self.scope_provider,
+            web_search=options.get("web_search"),
+            web_search_factory=ws_factory,
         )
         self._publish_lock = threading.Lock()
         self._executor_lock = threading.Lock()

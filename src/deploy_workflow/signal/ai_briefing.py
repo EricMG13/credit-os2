@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import Any, TypedDict, Unpack
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -52,13 +52,18 @@ MAX_OUTPUT = 12000
 CALLS_PER_PASS, MAX_RUNS_PER_PASS = 10, 20
 NOTHING_HEADLINE = "Nothing material"
 NOTHING_SUMMARY = "No corroborated credit developments met the threshold in this window."
+_CURATED_TLDS = (
+    "com|org|net|io|co|ai|tv|cc|gov|edu|info|biz|news|xyz|app|dev|me|ly|ru"
+    "|eu|uk|de|fr|nl|es|it|ch|ca|au|jp|hk|sg|example|test|invalid|localhost"
+)
 _STRIP_LINK = re.compile(
-    r"(?i)https?://\S+|\bwww\.\S+|//\S+"
-    r"|\b[a-z][a-z0-9+.-]*:(?=[^\s\d])\S*"
-    r"|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/\S*"
-    r"|\b[a-z0-9-]+\.[a-z0-9-]+\.[a-z]{2,}\b(?:/\S*)?"
-    r"|\b[a-z][a-z0-9-]*\.(?:com|org|net|io|co|uk|eu|de|fr|me|ly|ru"
-    r"|info|biz|xyz|app|dev|ai|tv|cc|example)\b(?:/\S*)?"
+    r"(?i)(?:\b[a-z][a-z0-9+.-]*://\S+"
+    r"|\bwww\.\S+"
+    r"|(?<![a-z0-9:/])//\S+"
+    r"|\b(?:javascript|vbscript|data|mailto|tel|file|blob|ftp):\S+"
+    r"|\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+    r"\.(?:[a-z]{2,15})/\S*"
+    rf"|\b[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:{_CURATED_TLDS})\b(?:/\S*)?)"
 )
 _MD_LINK = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
 _SYSTEM = (
@@ -80,6 +85,7 @@ class RunOptions(TypedDict, total=False):
     principal_lookup: PrincipalLookup | None
     scope_provider: briefings.ScopeProvider | None
     web_search: Any | None
+    web_search_factory: Callable[[date], Any] | None
     nonce: Callable[[], str] | None
 
 
@@ -102,6 +108,7 @@ class _Runner:
     scope_provider: briefings.ScopeProvider | None
     web_search: Any | None
     nonce_fn: Callable[[], str]
+    web_search_factory: Callable[[date], Any] | None = None
 
 
 class BriefingTheme(BaseModel):
@@ -373,9 +380,9 @@ def _persist_success(
     )
 
 
-def _prepare_context(
+def _authorized_run(
     db: sqlite3.Connection, claim: ai_ledger.BriefingClaim, runner: _Runner
-) -> BriefingContext | RunResult:
+) -> tuple[sqlite3.Row, str, briefings.ScopePrincipal] | RunResult:
     run_row = db.execute(
         "SELECT briefing_id, status, error_code FROM briefing_runs WHERE id = ?", (claim.run_id,)
     ).fetchone()
@@ -398,7 +405,22 @@ def _prepare_context(
         db, claim.run_id, caller, runner.scope_provider, now=runner.now
     ):
         return RunResult(claim.run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED")
-    ok_scope, issuers = resolve_scope_issuers(caller, b_row, runner.scope_provider)
+    return b_row, store_id, caller
+
+
+def _prepare_context(
+    db: sqlite3.Connection, claim: ai_ledger.BriefingClaim, runner: _Runner
+) -> BriefingContext | RunResult:
+    auth = _authorized_run(db, claim, runner)
+    if isinstance(auth, RunResult):
+        return auth
+    b_row, store_id, caller = auth
+    bid = int(b_row["id"])
+    try:
+        ok_scope, issuers = resolve_scope_issuers(caller, b_row, runner.scope_provider)
+    except briefings.ScopeResolutionError:
+        _mark_failed(db, claim.run_id, "SCOPE_UNAVAILABLE", runner.now)
+        return RunResult(claim.run_id, bid, "failed_error", error_code="SCOPE_UNAVAILABLE")
     if not ok_scope:
         briefings.authorize_queued_run(
             db,
@@ -422,6 +444,31 @@ def _prepare_context(
     )
 
 
+def _mark_cancelled(db: sqlite3.Connection, run_id: int, now: datetime) -> None:
+    with _write_transaction(db):
+        db.execute(
+            "UPDATE briefing_runs SET status = 'cancelled_auth_revoked', result_json = NULL,"
+            " error_code = 'AUTH_REVOKED', finished_at = ?"
+            " WHERE id = ? AND status IN ('queued', 'claimed')",
+            (_utc_text(now), run_id),
+        )
+
+
+def _verify_model_entitlements(
+    tx: sqlite3.Connection,
+    ctx: BriefingContext,
+    runner: _Runner,
+    admitted: Sequence[ai_ledger.AdmittedSource],
+) -> None:
+    verify_briefing_sources(tx, ctx.store_id, admitted)
+    looked_up = runner.principal_lookup(ctx.claim.triggered_by)
+    live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
+    if not briefings.authorize_queued_run(
+        tx, ctx.claim.run_id, live_caller, runner.scope_provider, now=runner.now
+    ):
+        raise ai_ledger.BriefingAuthRevoked("briefing authorization revoked")
+
+
 def _call_model(
     db: sqlite3.Connection,
     ctx: BriefingContext,
@@ -439,9 +486,12 @@ def _call_model(
             prompt,
             owner=ctx.claim.triggered_by,
             claim=ctx.claim,
-            verify_entitlements=lambda tx: verify_briefing_sources(tx, ctx.store_id, admitted),
+            verify_entitlements=lambda tx: _verify_model_entitlements(tx, ctx, runner, admitted),
         )
         return ans, False
+    except ai_ledger.BriefingAuthRevoked:
+        _mark_cancelled(db, run_id, runner.now)
+        return RunResult(run_id, bid, "cancelled_auth_revoked", error_code="AUTH_REVOKED"), False
     except ai_ledger.SourceRevoked:
         _mark_failed(db, run_id, "SOURCE_REVOKED", runner.now)
         return RunResult(run_id, bid, "failed_source_revoked", error_code="SOURCE_REVOKED"), False
@@ -464,7 +514,12 @@ def _execute_claim(
     bid = int(ctx.briefing["id"])
     ranked, fusion_outcome = rank_candidates(load_candidates(db, ctx))
     admitted = admitted_sources(ranked)
-    web_items, web_lane = run_web_search(db, ctx, runner.scope_provider, runner.web_search)
+    ws_client = (
+        runner.web_search_factory(runner.now.astimezone(UTC).date())
+        if runner.web_search_factory is not None
+        else runner.web_search
+    )
+    web_items, web_lane = run_web_search(db, ctx, runner.scope_provider, ws_client)
     lanes_status = {"archive": "searched", "web_search": web_lane}
     empty_pulse = (
         str(ctx.briefing["mode"]) == "pulse" and fusion_outcome.nothing_solid and not web_items
@@ -531,6 +586,7 @@ def run_queued(
         options.get("scope_provider"),
         options.get("web_search"),
         options.get("nonce") or (lambda: secrets.token_hex(8)),
+        options.get("web_search_factory"),
     )
     results: list[RunResult] = []
     seen_ids: list[int] = []

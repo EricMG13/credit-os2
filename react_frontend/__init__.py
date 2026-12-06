@@ -13,13 +13,14 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
-from deploy_workflow import http_base, reference_fetch, sector_rv_refresh
+from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts import watchlists
 from deploy_workflow.accounts.entra import (
     ACCOUNTS_DIR_ENV,
     CLIENT_ENV,
@@ -36,8 +37,14 @@ from deploy_workflow.accounts.entra import (
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import public_sources, service, standing_portfolios
+from deploy_workflow.run_start import (
+    public_sources,
+    reference_portfolio,
+    service,
+    standing_portfolios,
+)
 from deploy_workflow.run_start.submissions import RunActor
+from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 
 from . import (
@@ -969,6 +976,56 @@ def _screen_notifications(
         yield
 
 
+_BRIEFING_ROLES = {"reader": "reader", "analyst": "writer", "admin": "owner"}
+
+
+def _principal_lookup(
+    accounts: Path | None, local_account: account_store.Account | None
+) -> ai_briefing.PrincipalLookup | None:
+    if accounts is None:
+        return None
+
+    def lookup(name: str) -> briefings.ScopePrincipal | None:
+        with closing(account_store.open_db(accounts)) as db:
+            matches = [a for a in account_store.list_accounts(db) if a.display_name == name]
+            if len(matches) != 1:
+                return None
+            acct = matches[0]
+            if acct.disabled or acct.profile_type not in account_store.PROFILE_TYPES:
+                return None
+            mode: Literal["account", "local_user"] = (
+                "local_user"
+                if local_account is not None and acct.id == local_account.id
+                else "account"
+            )
+            return briefings.ScopePrincipal(
+                acct.display_name, _BRIEFING_ROLES[acct.profile_type], account=acct, mode=mode
+            )
+
+    return lookup
+
+
+def _hosted_signal(
+    root: Path,
+    environment: Mapping[str, str],
+    accounts: Path | None,
+    scheduler: Scheduler,
+    local_account: account_store.Account | None,
+) -> signal_host.SignalHost:
+    watchlist_store = watchlists.WatchlistStore(accounts) if accounts is not None else None
+    portfolio_store = reference_portfolios.Store(
+        reference_portfolio.standing_root(scheduler.layout)
+    )
+    return signal_host.SignalHost(
+        root,
+        environ=environment,
+        watchlist_store=watchlist_store,
+        portfolio_store=portfolio_store,
+        run_owner_lookup=scheduler.run_account_id,
+        principal_lookup=_principal_lookup(accounts, local_account),
+    )
+
+
 @contextmanager
 def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     root: Path,
@@ -1032,11 +1089,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
-    hosted = None if preview else signal_host.SignalHost(root, environ=environment)
     page = _read_page(
         dist,
         synthetic=synthetic,
-        signal=hosted is not None,
+        signal=not preview,
         read_only=read_only,
         sign_in=accounts is not None,
     )
@@ -1047,6 +1103,11 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
     screen_db = screen_store.Store(accounts) if accounts is not None else None
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
+        hosted = (
+            None
+            if preview
+            else _hosted_signal(root, environment, accounts, scheduler, local_account)
+        )
         handler = _handler(
             _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk, screen_db),
             read_only=read_only,

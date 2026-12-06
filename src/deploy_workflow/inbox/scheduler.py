@@ -337,6 +337,12 @@ class Scheduler:
         with self.lock:
             return next((r for r in self._records.values() if r.submission == sid), None)
 
+    def run_account_id(self, run_id: str) -> int | None:
+        """The account id that submitted `run_id`, if recorded."""
+        with self.lock:
+            rec = self._records.get(run_id)
+            return None if rec is None else rec.account_id
+
     def _accepted_submission(self, sid: str, actor: submissions.RunActor | None) -> Record | None:
         """Return the one prior run unless this signed account is not its owner."""
         record = next((item for item in self._records.values() if item.submission == sid), None)

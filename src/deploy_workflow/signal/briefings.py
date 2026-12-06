@@ -44,6 +44,10 @@ class Missing(BriefingError):
     status = 404
 
 
+class ScopeResolutionError(BriefingError):
+    status = 503
+
+
 @dataclass(frozen=True)
 class ScopePrincipal:
     name: str
@@ -271,10 +275,10 @@ def set_sharing(
         row: sqlite3.Row | None = db.execute(_B_SQL, (briefing_id,)).fetchone()
         if row is None or (row["visibility"] == "private" and row["owner"] != principal.name):
             raise Missing("Briefing not found.")
-        if row["owner"] == principal.name and shared and row["scope_kind"] in PRIVATE_SCOPES:
-            raise SharePolicyError("Private watchlist or private fund cannot be shared.")
         if not _can_read(scope_provider, principal, row["scope_kind"], row["scope_ref"]):
             raise Missing("Briefing scope not found.")
+        if row["owner"] == principal.name and shared and row["scope_kind"] in PRIVATE_SCOPES:
+            raise SharePolicyError("Private watchlist or private fund cannot be shared.")
         if row["owner"] != principal.name and (
             not adm or shared or row["scope_kind"] not in PUBLIC_SCOPES
         ):

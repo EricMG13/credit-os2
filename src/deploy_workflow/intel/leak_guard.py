@@ -28,12 +28,12 @@ _SW = "a|an|and|are|as|at|be|by|for|from|in|into|is|it|of|on|or|that|the|to|was|
 PULSE_ALLOWED_LABELS: frozenset[str] = frozenset(_PULSE_RAW.split("|"))
 CPNEWS_ALLOWED_PILLARS: frozenset[str] = frozenset(_PILLARS_RAW.split("|"))
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
-_BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl\d{7}(?![a-z0-9])")
+_BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
 _PRIV_RE = re.compile(
     r"(?<![A-Za-z0-9])"
-    r"(?:(?i:MNPI|Debtdomain|Private[\s_]+investor|desk[\s_]+is[\s_]+private)|LOR)"
+    r"(?:(?i:MNPI|Debtdomain|Private[\s_-]+investor|desk[\s_-]+is[\s_-]+private)|LOR)"
     r"(?![A-Za-z0-9])"
 )
 

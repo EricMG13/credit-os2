@@ -26,6 +26,7 @@ class LoopState(Protocol):
     last_error: str | None
     ai_error: str | None
     digest_error: str | None
+    briefing_error: str | None
     market_error: str | None
     logo_error: str | None
 

@@ -17,7 +17,7 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TypedDict, Unpack
 
@@ -119,6 +119,12 @@ def _briefing_failure(usage: sqlite3.Row | None) -> tuple[str, str] | None:
         return None
     if _usage_settled(usage):
         return "failed_unrecorded", "INTERRUPTED_AFTER_SETTLEMENT"
+    if (
+        usage is not None
+        and str(usage["status"]) == "unknown"
+        and str(usage["outcome"]) != "never settled"
+    ):
+        return "failed_interrupted", "INTERRUPTED_UNKNOWN_SETTLEMENT"
     return "failed_interrupted", "INTERRUPTED_BEFORE_SETTLEMENT"
 
 
@@ -211,6 +217,7 @@ class BriefingOptions(TypedDict, total=False):
     principal_lookup: ai_briefing.PrincipalLookup | None
     scope_provider: briefings.ScopeProvider | None
     web_search: object | None
+    web_search_factory: Callable[[date], object] | None
     nonce: Callable[[], str] | None
 
 
@@ -224,9 +231,11 @@ def briefing_pass(
     principal_lookup = options.get("principal_lookup")
     if principal_lookup is None:
         return []
-    held = ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose="briefing")
     now_clk = setup.clock()
-    recover_briefing_claims(db, now_clk - ai_ledger.CALL_BOUND, now_clk)
+    with _write_transaction(db):
+        ai_ledger.expire(db, now_clk, ai_ledger.CALL_BOUND)
+        recover_briefing_claims(db, now_clk - ai_ledger.CALL_BOUND, now_clk)
+    held = ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose="briefing")
     if held.state != "on":
         return []
     with session(db, now, setup, purpose="briefing") as job:
@@ -240,5 +249,6 @@ def briefing_pass(
             principal_lookup=principal_lookup,
             scope_provider=options.get("scope_provider"),
             web_search=options.get("web_search"),
+            web_search_factory=options.get("web_search_factory"),
             nonce=options.get("nonce"),
         )

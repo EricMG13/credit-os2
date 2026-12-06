@@ -131,16 +131,33 @@ def resolve_scope_issuers(
     scope_provider: briefings.ScopeProvider | None,
 ) -> tuple[bool, tuple[str, ...] | None]:
     kind, ref = str(row["scope_kind"]), str(row["scope_ref"])
-    if not briefings._can_read(scope_provider, caller, kind, ref):
+    try:
+        if not briefings._can_read(scope_provider, caller, kind, ref):
+            return False, None
+        if kind in ("desk_all", "market"):
+            return True, None
+        if scope_provider is not None:
+            strict_fn = getattr(scope_provider, "resolve_issuers_strict", None)
+            resolved = (
+                strict_fn(caller, kind, ref)
+                if callable(strict_fn)
+                else scope_provider.resolve_issuers(caller, kind, ref)
+            )
+            return (False, None) if resolved is None else (True, resolved)
+        if kind == "public_issuer" and briefings.valid_public_ref(kind, ref):
+            return True, (ref,)
         return False, None
-    if kind in ("desk_all", "market"):
-        return True, None
-    if scope_provider is not None:
-        resolved = scope_provider.resolve_issuers(caller, kind, ref)
-        return (False, None) if resolved is None else (True, resolved)
-    if kind == "public_issuer" and briefings.valid_public_ref(kind, ref):
-        return True, (ref,)
-    return False, None
+    except (
+        briefings.ScopeResolutionError,
+        reference_portfolios.StoreError,
+        watchlists.WatchlistError,
+        acct_store.StoreError,
+        sqlite3.Error,
+        OSError,
+        ValueError,
+    ) as err:
+        log.warning("scope resolution failed for %s (%s): %s", kind, ref, type(err).__name__)
+        raise briefings.ScopeResolutionError("scope unavailable") from err
 
 
 def _publisher_family(kind: str, source_url: str, source_name: str) -> str:
@@ -379,27 +396,44 @@ def _watchlist_names(
         return []
     try:
         items = wl_store.list_for(caller.account)
-    except (acct_store.StoreError, watchlists.WatchlistError, OSError, sqlite3.Error) as err:
+    except (
+        acct_store.StoreError,
+        watchlists.WatchlistError,
+        OSError,
+        sqlite3.Error,
+        ValueError,
+    ) as err:
         log.warning("watchlist names unavailable for leak guard: %s", type(err).__name__)
         raise PrivateNamesUnavailable("watchlist names unavailable") from err
     return [str(item["name"]) for item in items if item.get("name")]
+
+
+def _read_pf_names(pf_store: reference_portfolios.Store) -> list[str]:
+    names: list[str] = []
+    keys = pf_store.keys()
+    for key in keys:
+        if key != "custom":
+            names.append(key)
+        try:
+            port = pf_store.load(key)
+        except reference_portfolios.NotStored:
+            continue
+        if port.name:
+            names.append(port.name)
+    return names
 
 
 def _portfolio_names(scope_provider: briefings.ScopeProvider | None) -> list[str]:
     pf_store = getattr(scope_provider, "_pf", None)
     if not isinstance(pf_store, reference_portfolios.Store):
         return []
-    names: list[str] = []
     try:
-        keys = pf_store.keys()
-        for key in keys:
-            names.append(key)
-            try:
-                port = pf_store.load(key)
-            except reference_portfolios.NotStored:
-                continue
-            if port.name:
-                names.append(port.name)
+        names = _read_pf_names(pf_store)
+        runs_dir = pf_store.root / "runs"
+        if runs_dir.is_dir(follow_symlinks=False):
+            for entry in runs_dir.iterdir():
+                if entry.is_dir(follow_symlinks=False):
+                    names.extend(_read_pf_names(reference_portfolios.Store(entry)))
     except (reference_portfolios.StoreError, OSError, ValueError) as err:
         log.warning("portfolio names unavailable for leak guard: %s", type(err).__name__)
         raise PrivateNamesUnavailable("portfolio names unavailable") from err
@@ -418,7 +452,7 @@ def collect_private_names(
         if ref:
             names.append(ref)
         if kind == "private_fund" and (pf := briefings.parse_private_fund_ref(ref)):
-            names.extend(p for p in pf if p != "custom" or ":" in ref)
+            names.extend(p for p in pf if p != "custom")
     pf_rows = db.execute(
         "SELECT DISTINCT scope_ref FROM briefings WHERE scope_kind = 'private_fund'"
         " AND scope_ref != ''"
@@ -427,7 +461,7 @@ def collect_private_names(
         raw_ref = str(pf_ref)
         names.append(raw_ref)
         if parsed := briefings.parse_private_fund_ref(raw_ref):
-            names.extend(p for p in parsed if p != "custom" or ":" in raw_ref)
+            names.extend(p for p in parsed if p != "custom")
     if scope_provider is not None:
         custom = getattr(scope_provider, "private_names", None)
         if callable(custom):
@@ -510,7 +544,7 @@ def _focused_query_and_terms(
     )
     if kind == "public_issuer" and ref:
         parts.append(grounded.get(ref.strip().casefold(), ref))
-    elif kind in ("private_watchlist", "shared_watchlist", "shared_portfolio") and raw_iss:
+    elif kind in ("private_watchlist", "shared_watchlist", "shared_portfolio", "private_fund"):
         if not matched_iss:
             return None, ()
         parts.extend(matched_iss[:3])

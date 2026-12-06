@@ -46,7 +46,7 @@ import sqlite3
 import threading
 import urllib.parse
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, TypedDict, Unpack
 
@@ -97,6 +97,7 @@ class LoopOptions(TypedDict, total=False):
     principal_lookup: ai_briefing.PrincipalLookup | None
     scope_provider: briefings.ScopeProvider | None
     web_search: Any | None
+    web_search_factory: Callable[[date], Any] | None
 
 
 class Loop:
@@ -131,6 +132,7 @@ class Loop:
         self.principal_lookup = options.get("principal_lookup")
         self.scope_provider = options.get("scope_provider")
         self.web_search = options.get("web_search")
+        self.web_search_factory = options.get("web_search_factory")
 
     def run_once(self, now: datetime) -> None:
         """One pass: each job on its own connection; a failing job is logged and recorded."""
@@ -150,6 +152,7 @@ class Loop:
                     principal_lookup=self.principal_lookup,
                     scope_provider=self.scope_provider,
                     web_search=self.web_search,
+                    web_search_factory=self.web_search_factory,
                 ),
             )
         )

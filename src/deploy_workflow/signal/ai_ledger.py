@@ -177,6 +177,10 @@ class ClaimLost(Refused):
     """This digest claim has already been released, recovered or replaced."""
 
 
+class BriefingAuthRevoked(Refused):
+    """Principal, briefing sharing, or scope authorization was revoked before model reservation."""
+
+
 @dataclass(frozen=True)
 class DigestClaim:
     digest_id: int
@@ -653,6 +657,7 @@ __all__ = [
     "DIGESTS_PER_NAME",
     "OUTCOME_MAX",
     "STALE_AFTER",
+    "BriefingAuthRevoked",
     "BriefingClaim",
     "ClaimLost",
     "DigestClaim",
