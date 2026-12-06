@@ -75,6 +75,7 @@ from deploy_workflow.handoff_delivery import (
     delivery_files,
     verify_delivery,
     verify_files,
+    with_receipt,
 )
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_SEALED_NAME,
@@ -2740,9 +2741,25 @@ def replay_handoffs(
     )
 
 
+_COMPARISON_FILE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*|_news_pack\.json|"
+    r"inputs/(?:_news_pack|news_pack_sealed|news_pack_view)\.json"
+)
+
+
+def _comparison_paths(root: Path) -> dict[str, Path]:
+    paths = {path.name: path for path in root.iterdir()}
+    if (inputs := paths.get("inputs")) is not None and _is_plain_dir(inputs):
+        nested = {f"inputs/{path.name}": path for path in inputs.iterdir()}
+        if nested:
+            del paths["inputs"]
+            paths.update(nested)
+    return paths
+
+
 def _comparison_bundle(base: Path, spec: HandoffInput) -> tuple[View, dict[str, bytes]]:
     """Check complete frozen bundle bytes and their embedded report/view consistency."""
-    receipt_path = base / spec.path
+    receipt_path = _check_no_symlink_walk(base, spec.path)
     receipt_raw = receipt_path.read_bytes()
     if _sha(receipt_raw) != spec.sha256:
         raise ValueError("cp8_bundle_changed: delivery receipt")
@@ -2752,14 +2769,17 @@ def _comparison_bundle(base: Path, spec: HandoffInput) -> tuple[View, dict[str, 
     if (
         not required <= set(hashes)
         or "delivery.json" in hashes
-        or any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None for name in hashes)
+        or any(_COMPARISON_FILE.fullmatch(name) is None for name in hashes)
     ):
         raise ValueError("cp8_bundle_files: unsafe or incomplete delivery file set")
-    files = {name: (receipt_path.parent / name).read_bytes() for name in hashes}
+    paths = _comparison_paths(receipt_path.parent)
+    if set(paths) != set(hashes) | {receipt_path.name} or not all(
+        _is_plain_file(path) for path in paths.values()
+    ):
+        raise ValueError("cp8_bundle_files: unlisted, missing or nonregular publication files")
+    files = {name: paths[name].read_bytes() for name in hashes}
     if any(_sha(files[name]) != digest for name, digest in hashes.items()):
         raise ValueError("cp8_bundle_changed: publication bytes")
-    if {p.name for p in receipt_path.parent.iterdir()} != set(hashes) | {receipt_path.name}:
-        raise ValueError("cp8_bundle_files: unlisted or missing publication files")
     if receipt.get("cp_model_published") is True and "model.html" not in files:
         raise ValueError("cp8_bundle_files: declared Model HTML is missing")
     view = View.model_validate_json(files["view.json"])
@@ -2827,9 +2847,14 @@ def _check_comparison_pair(request: ComparisonPlan, prior: View, current: View) 
         )
 
 
+_PORTAL_URL_KEYS = frozenset({"display_only_url", "displayOnlyUrl"})
+
+
 def _strip_display_only_url(value: object) -> object:
     if isinstance(value, Mapping):
-        return {k: _strip_display_only_url(v) for k, v in value.items() if k != "display_only_url"}
+        return {
+            k: _strip_display_only_url(v) for k, v in value.items() if k not in _PORTAL_URL_KEYS
+        }
     if isinstance(value, list):
         return [_strip_display_only_url(v) for v in value]
     return value
@@ -2858,15 +2883,8 @@ def _is_private_comparison_object(obj: Mapping[str, object]) -> bool:
 def _is_portal_comparison_file(obj: object) -> bool:
     return (
         isinstance(obj, Mapping)
-        and "display_only_url" in obj
-        and set(obj)
-        <= {
-            "display_only_url",
-            "source_id",
-            "news_pack_id",
-            "portal",
-            "story_id",
-        }
+        and not _PORTAL_URL_KEYS.isdisjoint(obj)
+        and set(obj) <= _PORTAL_URL_KEYS | {"source_id", "news_pack_id", "portal", "story_id"}
     )
 
 
@@ -2895,7 +2913,7 @@ def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
                 obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_comparison_json_object)
                 if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
                     continue
-                if _has_key_recursive(obj, "display_only_url"):
+                if any(_has_key_recursive(obj, key) for key in _PORTAL_URL_KEYS):
                     raw = (
                         json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
                     ).encode()
@@ -2903,6 +2921,11 @@ def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
                 log.warning("Unreadable JSON excluded from comparison file %s", name)
                 continue
         cleaned[name] = raw
+    if cleaned != files and "delivery.json" in cleaned:
+        # Rebind the model-facing receipt to its sanitized files, including its file inventory.
+        receipt = json.loads(cleaned.pop("delivery.json"))
+        receipt.pop("files", None)
+        return with_receipt(cleaned, receipt)
     return cleaned
 
 
@@ -2941,7 +2964,8 @@ def _bundle_signal_authority(
     has_news = (
         "CP-NEWS.md" in files
         or any(m.module_id == "CP-NEWS" for m in view.modules)
-        or "news_pack_sealed.json" in files
+        or NEWS_PACK_SEALED_NAME in files
+        or f"inputs/{NEWS_PACK_SEALED_NAME}" in files
     )
     deliv_path = _check_no_symlink_walk(base, spec.path)
     run_parent = (
