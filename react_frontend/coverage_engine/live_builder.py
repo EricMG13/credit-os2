@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
+from decimal import localcontext
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
@@ -166,7 +167,7 @@ def _handoffs(workspace: Row, run: Row, key: str) -> tuple[dict[str, list[Row]],
     return sections, sources
 
 
-def _financials(data: statements.StatementExtraction) -> Row:
+def _financials(data: statements.StatementExtraction, trace_meta: Row | None = None) -> Row:
     ratios: dict[str, Row] = {}
     series: dict[str, list[Row]] = {
         metric: [] for metric in (*statements._RATIOS, "revenue", "fcf", "ebitda")
@@ -175,29 +176,41 @@ def _financials(data: statements.StatementExtraction) -> Row:
         key = f"{period.period_kind}:{period.calendar_quarter}"
         values = ratios.setdefault(key, {})
         for metric, points in series.items():
-            point = _financial_point(data, metric, period)
+            point, metadata = _financial_point(data, metric, period)
             values[metric] = point
-            points.append(dict(point, period=key))
+            grain = point.get("cohort_key")
+            points.append(
+                {
+                    "period": key,
+                    "value": point["value"],
+                    "unit": point["unit"],
+                    "origin": point["origin"],
+                    "currency": grain[4] if grain else metadata.get("currency"),
+                }
+            )
+            if trace_meta is not None:
+                trace_meta.setdefault(metric, {})[key] = metadata | point
         values["free_cash_flow"] = values["fcf"]
     return {"ratio": next(reversed(ratios.values()), {}), "ratios": ratios, "series": series}
 
 
 def _financial_point(
     data: statements.StatementExtraction, metric: str, period: statements.ResolvedPeriod
-) -> Row:
+) -> tuple[Row, Row]:
     if metric in statements._RATIOS:
-        return asdict(data.ratio(metric, period.label))
+        point = asdict(data.ratio(metric, period.label))
+        return point, point.pop("physical_cell") or {}
     account = "ebitda_reported" if metric == "ebitda" else metric
     value = data.canonical(account, period.label)
     amount = statements._in_scale(value.value, value.scale, "millions")
     if amount is None or value.unit_kind != "money" or not value.currency:
-        return {"value": None, "unit": None, "origin": "missing"}
+        return {"value": None, "unit": None, "origin": "missing"}, {}
     cell = next(item for item in value.candidates if item.value_decimal is not None)
     unit = f"{value.currency} millions"
     kind, quarter = period.period_kind, period.calendar_quarter
     cohort = kind, quarter, cell.consolidation_basis, unit, value.currency
-    point = dict(asdict(cell), value=amount, unit=unit, origin="stated")
-    return dict(point, cohort_key=None if kind in NOT_GROUPED else cohort)
+    point = {"value": amount, "unit": unit, "origin": "stated"}
+    return dict(point, cohort_key=None if kind in NOT_GROUPED else cohort), asdict(cell)
 
 
 def _as_date(value: str | None) -> date | None:
@@ -266,7 +279,12 @@ def _cell_unit(cell: statements.PhysicalCell) -> str | None:
 
 
 def _issuer_row(
-    workspace: Row, item: tuple[str, Row, Row], names: tuple[str, str], *, preview: bool
+    workspace: Row,
+    item: tuple[str, Row, Row],
+    names: tuple[str, str],
+    *,
+    preview: bool,
+    trace_meta: Row | None = None,
 ) -> tuple[Row, Row]:
     key, run, entry = item
     issuer, name = names
@@ -278,7 +296,7 @@ def _issuer_row(
         run_as_of=as_of or "",
         sections=handoffs.get("CP-1"),
     )
-    cp1 = _financials(data)
+    cp1 = _financials(data, trace_meta)
     currencies = {cell.currency for cell in data.cells if cell.currency}
     forecast = statements.check_forecast_eligibility(run_record=run, models=workspace["models"])
     if forecast.suppress_handoff_tables:
@@ -330,7 +348,48 @@ _FORECAST_RATIOS = {
 }
 
 
-def _forecast_series(layout: Layout, run: Row, row: Row) -> None:
+def _forecast_points(model: Row, currency: str, series: Row, trace_meta: Row, digest: str) -> None:
+    written = model.get("written_forecast", {})
+    reference = {
+        y["year"]: y["lines"] for y in written.get("years", ()) if y["case"] == "REFERENCE"
+    }
+    units = model.get("units")
+    _, reporting_currency, _ = statements._unit(units or written.get("unit") or "", "")
+    reporting_currency = reporting_currency or currency or None
+    for year in model.get("outputs", {}).get("REFERENCE", {}).get("years", ()):
+        if not (end := _as_date(year.get("planning_end"))):
+            continue
+        period = f"FY:{end.year}-Q{(end.month + 2) // 3}E"
+        stated = reference.get(year.get("year"), {})
+        for key, cell in (year | stated).items():
+            if not isinstance(cell, dict):
+                continue
+            value = _number(cell.get("amount"))
+            is_written = key in stated
+            if value is None and not is_written:
+                continue
+            origin = "stated" if is_written else "computed"
+            metric, unit = _FORECAST_RATIOS.get(key, (key, units))
+            if is_written:
+                unit = written["unit"]
+            elif key in statements._RATIOS:
+                unit = statements._RATIOS[key][2]
+            if value is not None and _FORECAST_RATIOS.get(key, ("", ""))[1] == "%":
+                with localcontext() as ctx:
+                    ctx.prec = len(value.as_tuple().digits) + 2
+                    value *= 100
+            point = {
+                "period": period,
+                "value": value,
+                "origin": origin,
+                "unit": unit,
+                "currency": reporting_currency,
+            }
+            series.setdefault(metric, []).append(point)
+            trace_meta.setdefault(metric, {})[period] = dict(cell, source=digest)
+
+
+def _forecast_series(layout: Layout, run: Row, row: Row, trace_meta: Row) -> None:
     if not row["completeness"]["forecast"]:
         return
     for (_, name), file in artifacts.artifacts(run, layout.runs, run["folder"]).items():
@@ -339,19 +398,9 @@ def _forecast_series(layout: Layout, run: Row, row: Row) -> None:
         digest = sha256(raw).hexdigest()
         if digest != artifacts.published_hash(file, name):
             continue
-        model, series = json.loads(raw), row["cp1"]["series"]
-        for year in model.get("outputs", {}).get("REFERENCE", {}).get("years", ()):
-            if not (end := _as_date(year.get("planning_end"))):
-                continue
-            period = f"FY:{end.year}-Q{(end.month + 2) // 3}E"
-            for key, cell in year.items():
-                if not isinstance(cell, dict) or (value := _number(cell.get("amount"))) is None:
-                    continue
-                metric, unit = _FORECAST_RATIOS.get(key, (key, model.get("units")))
-                if key in statements._RATIOS:
-                    unit = statements._RATIOS[key][2]
-                point = {"period": period, "value": value, "origin": "computed", "unit": unit}
-                series.setdefault(metric, []).append(dict(point, source=digest))
+        _forecast_points(
+            json.loads(raw), row.get("currency") or "", row["cp1"]["series"], trace_meta, digest
+        )
         break
 
 
@@ -386,10 +435,13 @@ def build_live_universe(
         for k, (_, run, entry) in newest.items()
     }
     drawn = profiles.drawn_display_names(list(raw.values()))
-    rows, traces = [], {}
+    rows, traces, trace_meta = [], {}, {}
     preview = deps.preview or principal.mode == "preview"
     for key, item in newest.items():
-        row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
+        metadata: Row = {}
+        row, trace = _issuer_row(
+            workspace, item, (key, drawn[raw[key]]), preview=preview, trace_meta=metadata
+        )
         row["completeness"].update(
             market=key in market_rows,
             signal=bool(stories.get(key, {}).get("count7d")),
@@ -397,7 +449,8 @@ def build_live_universe(
         )
         trace_id = f"issuer-{sha256(key.encode()).hexdigest()[:16]}"
         row.update(traceId=trace_id, **market_rows.get(key, {"tranches": []}))
-        _forecast_series(deps.layout, item[1], row)
+        _forecast_series(deps.layout, item[1], row, metadata)
+        trace_meta[key] = metadata
         traces[trace_id] = trace
         rows.append(row)
     return {
@@ -409,6 +462,7 @@ def build_live_universe(
         "signalGeneration": projection.generation if projection else 0,
         "periods": sorted({period for row in rows for period in row["ratios"]}),
         "traces": traces,
+        "_trace_meta": trace_meta,
         "rvHistory": live_market.retained_series(deps.market_desk, snap, rows),
         **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
     }

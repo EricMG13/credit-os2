@@ -1,13 +1,17 @@
 import sqlite3
 from contextlib import closing
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from test_coverage_live_builder import _service
 from test_coverage_service_answer_key import _acct
 from test_live_builder import LOCAL, NOW
+from test_market_history_answer_key import _book, _row
 
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.rv_book import RvValue
 from react_frontend import market_history
 from react_frontend.coverage_engine import live_market
 from react_frontend.coverage_engine.authz import Principal
@@ -56,3 +60,21 @@ def test_rv_history_distinguishes_tranches_and_reports_ambiguity(stored_history:
     reply = _service([], rvHistory=stored_history).series(LOCAL, {"rvOverlay": "Index Statistics"})
     assert not reply["data"]["rvHistory"]
     assert any("ambiguous" in w.lower() and "withheld" in w.lower() for w in reply["warnings"])
+
+
+def test_same_day_conflicting_bids_warn_when_withheld() -> None:
+    figi = "BBG000ALPHA1"
+    alpha = _row(3, "Alpha", "300", figi=figi)
+    rows = tuple(
+        replace(alpha, line=line, values=dict(alpha.values, Bid=RvValue(Decimal(bid))))
+        for line, bid in [(3, "98"), (4, "90")]
+    )
+    with closing(sqlite3.connect(":memory:")) as db:
+        market_history.ensure_history_schema(db)
+        market_history.record_snapshot(db, _book(NOW.date(), NOW, rows))
+        db.commit()
+        history = live_market._stored_series(db, {f"figi:{figi}": ("alpha", "Alpha", "loan-1")})
+    svc = _service([{"key": "alpha"}], rvHistory=history)
+    reply = svc.series(LOCAL, {"entities": ["alpha"], "rvOverlay": "Bid"})
+    assert reply["data"]["rvHistory"] == []
+    assert any("withheld" in warning.lower() for warning in reply["warnings"])

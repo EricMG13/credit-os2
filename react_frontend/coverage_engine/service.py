@@ -285,9 +285,14 @@ class CoverageService:
             (key, m): project.series_cells(row, m)
             for (key, row), m in product(selected.items(), metrics)
         }
-        known = entry.payload.get("periods", ())
-        periods = project.series_periods(periods, payload, rows.values(), metrics, known)
-        data = project.transform(cells, periods, payload, partial(self._register, entry, context))
+        periods = project.series_periods(periods, payload, rows.values(), metrics)
+        data = project.transform(
+            cells,
+            periods,
+            payload,
+            partial(self._register, entry, context),
+            entry.payload.get("_trace_meta", {}),
+        )
         warnings = project.series_history(data, entry.payload, payload, selected, watchlist)
         return dict(self._envelope(entry, data), warnings=warnings)
 

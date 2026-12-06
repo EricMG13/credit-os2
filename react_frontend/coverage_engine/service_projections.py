@@ -294,11 +294,14 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
                 yield dict(row, **nested)
 
 
+def _series_keys(metric: str) -> tuple[str, ...]:
+    key = metric.removeprefix("cp1.ratio.")
+    return (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
+
+
 def series_cells(row: Row, metric: str) -> dict[str, Row]:
     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
-    key = metric.removeprefix("cp1.ratio.")
-    keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
-    points = next((series[name] for name in keys if name in series), ())
+    points = next((series[name] for name in _series_keys(metric) if name in series), ())
     return {point["period"]: point for point in points}
 
 
@@ -311,11 +314,10 @@ def series_periods(
     payload: Row,
     rows: Iterable[Row],
     metrics: Sequence[str],
-    known: Sequence[str],
 ) -> Sequence[str]:
     if "periods" not in payload:
-        observed = {p: None for row in rows for m in metrics for p in series_cells(row, m)}
-        periods = list(dict.fromkeys([*(p for p in known if p in observed), *observed]))
+        observed = {p for row in rows for m in metrics for p in series_cells(row, m)}
+        periods = sorted(observed, key=lambda p: (p.partition(":")[2], p))
     if payload.get("includeForecast") is not True:
         periods = [p for p in periods if not (p.startswith("FY:") and p.endswith("E"))]
     if kind := payload.get("periodKind"):
@@ -361,8 +363,10 @@ def _clip_series(
                 grain: Sequence[str | None] = cell.get("cohort_key") or ()
                 currency = cell.get("currency") or (grain[4] if len(grain) == 5 else None)
                 unit = statements._unit(cell.get("unit") or "", currency or "")
-                separate = entity if unit[0] in {"unknown", "incompatible"} else None
-                buckets[metric, unit, separate].append((name, j, value))
+                kind, currency, scale = unit
+                separate = entity if kind in {"unknown", "incompatible"} else None
+                key = metric, cell.get("unit_kind") or kind, cell.get("unit"), currency
+                buckets[*key, cell.get("scale") or scale, separate].append((name, j, value))
     display = {name: list(line) for name, line in plotted.items()}
     for points in buckets.values():
         raw = {"bucket": [value for _, _, value in points]}
@@ -374,7 +378,11 @@ def _clip_series(
 
 
 def transform(
-    cells: SeriesCells, periods: Sequence[str], payload: Row, trace: Callable[[Row], str]
+    cells: SeriesCells,
+    periods: Sequence[str],
+    payload: Row,
+    trace: Callable[[Row], str],
+    trace_meta: Row | None = None,
 ) -> dict[str, Any]:
     requested = payload.get("transform", "raw")
     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
@@ -402,14 +410,21 @@ def transform(
         line["transformedValues"] = plotted
         for field in ("unit", "origin"):
             line[field + "s"] = [records.get(p, {}).get(field) for p in periods]
-        operands = [dict(records[p], period=p, metric=metric) for p in periods if p in records]
+        metadata = (trace_meta or {}).get(entity, {})
+        series_meta: Row = next(
+            (metadata[key] for key in _series_keys(metric) if key in metadata), {}
+        )
+        by_period = {
+            p: dict(series_meta.get(p, {}) | records[p], period=p, metric=metric)
+            for p in periods
+            if p in records
+        }
+        operands = list(by_period.values())
         formula = "Published financial series"
         if fractions := result.exact_fractions.get(name):
             line["transformedValues"] = [_rounded_fraction(f) if f else None for f in fractions]
             operands = [
-                dict(records[p], period=p, metric=metric, **f)
-                for p, f in zip(periods, fractions, strict=True)
-                if f
+                dict(by_period[p], **f) for p, f in zip(periods, fractions, strict=True) if f
             ]
             line["exactFractions"], formula = fractions, mode
         if operands:

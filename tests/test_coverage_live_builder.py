@@ -65,14 +65,16 @@ def test_selected_issuers_keep_full_cohort_periods() -> None:
 
 
 @pytest.fixture
-def financials() -> dict:
+def statement_series() -> tuple[dict, dict]:
     data = statements.extract_statements(
         issuer_key="tdg", run_folder="tdg-report", run_as_of="2024-09-30", markdown=_tdg_text()
     )
-    return live_builder._financials(data)
+    metadata: dict = {}
+    return live_builder._financials(data, metadata), metadata
 
 
-def test_fcf_joins_comparable_money_cohort(financials: dict) -> None:
+def test_fcf_joins_comparable_money_cohort(statement_series: tuple[dict, dict]) -> None:
+    financials, _ = statement_series
     svc = _service([{"key": k, "ratios": financials["ratios"]} for k in "abc"])
     stats = svc.query(LOCAL, {"periodKey": FY24, "cohortMetric": FCF})["data"]["cohortStats"]
     assert stats is not None and (stats["count"], stats["median"]) == (3, "1880")
@@ -81,15 +83,20 @@ def test_fcf_joins_comparable_money_cohort(financials: dict) -> None:
 
 
 @pytest.mark.parametrize("mode", ["raw", "indexed_100"])
-def test_series_trace_preserves_written_statement_and_source(financials: dict, mode: str) -> None:
-    svc = _service([{"key": "tdg", "cp1": financials}])
-    request = {"entities": ["tdg"], "metrics": [REV], "transform": mode, "periods": [FY24]}
-    reply = svc.series(LOCAL, request)
-    (line,) = reply["data"]["series"]
-    assert line["rawValues"] == ["7940"]
-    trace = svc.trace(LOCAL, line["traceId"], requested_revision=reply["snapshotRevision"])
-    assert trace is not None
-    operand = trace["data"]["operands"][0]
+def test_series_trace_preserves_written_statement_and_source(
+    statement_series: tuple[dict, dict], mode: str
+) -> None:
+    financials, metadata = statement_series
+    svc = _service([{"key": "tdg", "cp1": financials}], _trace_meta={"tdg": metadata})
+    _assert_revenue_trace(svc, "tdg", mode)
+
+
+def _assert_revenue_trace(svc: CoverageService, entity: str, mode: str = "raw") -> None:
+    reply = svc.series(
+        LOCAL, {"entities": [entity], "metrics": [REV], "transform": mode, "periods": [FY24]}
+    )
+    assert reply["data"]["series"][0]["rawValues"] == ["7940"]
+    operand = _series_operand(svc, reply)
     expected = {
         "written_heading": "NET SALES",
         "statement_kind": "T4.4",
@@ -112,29 +119,160 @@ def test_oversize_explicit_periods_rejected_before_filtering() -> None:
 
 @pytest.mark.parametrize("state", ["published", "withheld", "absent"])
 def test_cp1_forecast_projects_published_measures(tmp_path: Path, state: str) -> None:
+    outputs = _reference(
+        revenue="1050", fcf="132", net_leverage="4.125", ebitda="210", ebitda_margin="20"
+    )
+    row = _published_forecast(tmp_path, "acme", "USD", outputs=outputs, state=state)
+    request = {"entities": ["acme"], "metrics": [REV, FCF, LEV, "ebitda", MARGIN]}
+    lines = _service([row]).series(LOCAL, dict(request, includeForecast=True))["data"]["series"]
+    expected = [["1050"], ["132"], ["4.125"], ["210"], ["20"]]
+    assert [line["rawValues"] for line in lines] == (expected if state == "published" else [[]] * 5)
+
+
+def test_clipping_separates_explicit_scales() -> None:
+    points = [
+        {"period": FY24, "value": amount, "unit": "USD", "scale": scale}
+        for amount, scale in [(1000, "millions"), (10, "thousands")]
+    ]
+    rows = [{"key": k, "series": {REV: [point]}} for k, point in zip("ab", points, strict=True)]
+    request = {"entities": ["a", "b"], "metrics": [REV], "clip": True}
+    lines = _service(rows).series(LOCAL, request)["data"]["series"]
+    assert [line["displayValues"] for line in lines] == [["1000"], ["10"]]
+
+
+def test_inferred_forecasts_anchor_on_earliest_period() -> None:
+    years = ["FY:2026-Q4E", "FY:2027-Q4E"]
+    rows = [
+        {"key": "a", "series": {REV: _points(years[1:], [14], "USD millions")}},
+        {"key": "b", "series": {REV: _points(years, [7, 14], "USD millions")}},
+    ]
+    request = {
+        "entities": ["b"],
+        "metrics": [REV],
+        "includeForecast": True,
+        "transform": "indexed_100",
+    }
+    data = _service(rows).series(LOCAL, request)["data"]
+    assert (data["periods"], data["series"][0]["transformedValues"]) == (
+        years,
+        ["100.00", "200.00"],
+    )
+
+
+def _published_forecast(
+    tmp_path: Path,
+    key: str,
+    currency: str,
+    trace_meta: dict | None = None,
+    *,
+    state: str = "published",
+    **details: object,
+) -> dict:
     layout = Layout(tmp_path)
-    relative = "latest/deliveries/" + "0" * 64 + "/forecast_exact.json"
-    run = {"folder": "latest", "evidence": {"downloads": [{"href": f"../runs/{relative}"}]}}
+    relative = f"{key}/deliveries/" + "0" * 64 + "/forecast_exact.json"
+    file = layout.runs / relative
+    raw = json.dumps({"units": f"{currency} millions", **details}).encode()
     if state != "absent":
-        metrics = [REV, "fcf", "net_leverage", "ebitda", MARGIN]
-        values = ["1050", "132", "4.125", "210", "20"]
-        year = {k: {"amount": v} for k, v in zip(metrics, values, strict=True)}
-        year["planning_end"] = "2027-09-30"
-        model = {"scale": 1, "units": "USD millions", "outputs": {"REFERENCE": {"years": [year]}}}
-        raw = json.dumps(model).encode()
-        file = layout.runs / relative
         file.parent.mkdir(parents=True)
         file.write_bytes(raw)
         (file.parent / "delivery.json").write_text(
             json.dumps({"files": {file.name: sha256(raw).hexdigest()}})
         )
+    run = {"folder": key, "evidence": {"downloads": [{"href": f"../runs/{relative}"}]}}
     if state == "withheld":
         run["forecastWithheld"] = "Forecast scale unavailable"
-    model_entry = {"runFolder": "latest", "source": "CP-1"}
-    eligible = statements.check_forecast_eligibility(run_record=run, models=[model_entry])
-    row = {"key": "acme", "cp1": {"series": {}}, "completeness": {"forecast": eligible.eligible}}
-    live_builder._forecast_series(layout, run, row)
-    request = {"entities": ["acme"], "metrics": [REV, FCF, LEV, "ebitda", MARGIN]}
-    lines = _service([row]).series(LOCAL, dict(request, includeForecast=True))["data"]["series"]
-    expected = [["1050"], ["132"], ["4.125"], ["210"], ["20"]]
-    assert [line["rawValues"] for line in lines] == (expected if state == "published" else [[]] * 5)
+    eligibility = statements.check_forecast_eligibility(
+        run_record=run, models=[{"runFolder": key, "source": "CP-1"}]
+    )
+    row = {"key": key, "cp1": {"series": {}}, "completeness": {"forecast": eligibility.eligible}}
+    live_builder._forecast_series(layout, run, row, {} if trace_meta is None else trace_meta)
+    return row
+
+
+def _reference(**metrics: str) -> dict:
+    cells = {key: {"amount": value} for key, value in metrics.items()}
+    year = dict(cells, year=2027, planning_end="2027-09-30")
+    return {"REFERENCE": {"years": [year]}}
+
+
+def test_forecast_ratio_clipping_isolates_reporting_currency(tmp_path: Path) -> None:
+    rows = [
+        _published_forecast(tmp_path, key, ccy, outputs=_reference(net_leverage=value))
+        for key, ccy, value in [("a", "USD", "4"), ("b", "GBP", "20")]
+    ]
+    request = {"entities": ["a", "b"], "metrics": [LEV], "clip": True, "includeForecast": True}
+    lines = _service(rows).series(LOCAL, request)["data"]["series"]
+    assert [line["displayValues"] for line in lines] == [["4"], ["20"]]
+
+
+def test_forecast_fractional_fcf_to_debt_is_published_as_percent(tmp_path: Path) -> None:
+    outputs = _reference(fcf="132", closing_debt="550", fcf_to_debt="0.24")
+    row = _published_forecast(tmp_path, "a", "USD", outputs=outputs)
+    request = {"entities": ["a"], "metrics": ["fcf_to_debt"], "includeForecast": True}
+    (line,) = _service([row]).series(LOCAL, request)["data"]["series"]
+    assert line["rawValues"] in (["24"], ["24.00"])
+    assert line["units"] == ["%"]
+
+
+def test_forecast_written_fcf_and_gross_profit_take_priority(tmp_path: Path) -> None:
+    lines = {
+        "fcf": {"amount": "0.0000", "basis": "Written FCF after commitments"},
+        "gross_profit": {"amount": "420", "basis": "Written gross profit"},
+    }
+    year = {"case": "REFERENCE", "year": 2027, "lines": lines, "business_units": {}}
+    written = {"unit": "USD thousands", "years": [year]}
+    metadata: dict = {}
+    row = _published_forecast(
+        tmp_path, "a", "USD", metadata, outputs=_reference(fcf="132"), written_forecast=written
+    )
+    svc = _service([row], _trace_meta={"a": metadata})
+    request = {"entities": ["a"], "metrics": [FCF, "gross_profit"], "includeForecast": True}
+    reply = svc.series(LOCAL, request)
+    fcf, gross = reply["data"]["series"]
+    assert (fcf["rawValues"], gross["rawValues"]) == (["0.0000"], ["420"])
+    assert _series_operand(svc, reply)["basis"] == "Written FCF after commitments"
+    assert fcf["units"] == gross["units"] == ["USD thousands"]
+
+
+def test_query_50_issuers_keeps_statement_metadata_in_trace(
+    statement_series: tuple[dict, dict],
+) -> None:
+    financials, metadata = statement_series
+    ratios = financials["ratios"]
+    for year, period in zip((2021, 2022), sorted(ratios), strict=True):
+        new_period = f"FY:{year}-Q3"
+        ratios[new_period] = ratios[period]
+        for points in financials["series"].values():
+            points.extend(dict(p, period=new_period) for p in list(points) if p["period"] == period)
+    rows = [{"key": str(i), "cp1": financials, "ratios": ratios} for i in range(50)]
+    svc = _service(rows, _trace_meta={row["key"]: metadata for row in rows})
+    handler = SimpleNamespace(command="POST", sized_body=lambda _: b"{}")
+    response = http_routes.reply(handler, urlsplit(http_routes.QUERY_PATH), svc, LOCAL)
+    assert response is not None and response.status == 200
+    assert len(response.body) <= 2_400_000
+    assert len(json.loads(response.body)["data"]["rows"]) == 50
+    assert b'"physical_line"' not in response.body
+    _assert_revenue_trace(svc, "0")
+
+
+def test_stated_gross_margin_trace_has_physical_locator(
+    statement_series: tuple[dict, dict],
+) -> None:
+    financials, metadata = statement_series
+    svc = _service([{"key": "tdg", "cp1": financials}], _trace_meta={"tdg": metadata})
+    request = {"entities": ["tdg"], "metrics": ["gross_margin"], "periods": [FY24]}
+    reply = svc.series(LOCAL, request)
+    operand = _series_operand(svc, reply)
+    assert (operand.get("written_heading"), operand.get("statement_kind")) == (
+        "Gross margin fraction",
+        "T4.9",
+    )
+    assert operand["physical_line"] == 281
+    assert "Annual income p121" in operand["source"]
+
+
+def _series_operand(svc: CoverageService, reply: dict) -> dict:
+    trace_id = reply["data"]["series"][0]["traceId"]
+    trace = svc.trace(LOCAL, trace_id, requested_revision=reply["snapshotRevision"])
+    assert trace is not None
+    return trace["data"]["operands"][0]
