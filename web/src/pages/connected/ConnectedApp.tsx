@@ -400,7 +400,7 @@ export function ConnectedApp({
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
-  const globalItems = useGlobalPaletteItems({
+  const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
     open: paletteOpen && !(signedIn && sessionEnded),
     routeKind: route.kind,
     readOnly,
@@ -435,6 +435,7 @@ export function ConnectedApp({
       sections={sectionsFor(hasSignal, admin)}
       symbol="/symbol.svg"
       quickItems={quickItems}
+      paletteNotice={paletteNotice}
       onPaletteOpenChange={setPaletteOpen}
       headerExtra={
         !readOnly ? (

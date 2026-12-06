@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Coverage Workbench Redesign Wave 6 companions, global shell `⌘K` search & live browser/Impeccable proof (`feat/cov-w6d-global-shell-search`, base `#559` `e656cbc92`)
+
+- Scope: Persistent `⌘K` header trigger, expanded `CommandPalette` (Issuers on `/` and `/?tab=evidence`, Coverage presets/metrics, Watchlists, Saved Views, Signal headlines via `/signal/api/snapshot?format=2`, Evidence Hub `/?tab=evidence`), degraded-results status banner + `/signal/api/snapshot` `401` session watch, and `.cs-filter-bar > div` `11rem` min-width Impeccable fix (`782` LOC).
+- Reviews: `mx-architect` PASS (`0H/0M`); `mx-precise` Round-1 scoped re-review PASS (`0H/0M/0L/0I`).
+- Live browser & Impeccable: `docs/design/preview/check-render.cjs` 36/36 PASS on `/report/r1`, `/coverage`, `/signal` (`1440`/`1280`/`1024` × `light`/`dim`/`dark` + `--stress light`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:8765`, `final_step_100.png` + `final_step_111.png`) PASS across `/` (6 issuers, 5-chip `R/F/C/M/S`, `11rem` filters, `⌘K`), `/?tab=evidence` (6 PDFs, `176px` `Issuer` dropdown, `⌘K` Issuers), `/report/r1` (Overview 3-col cockpit + `ScopedSignalStrip`, `CapitalStructureView`, `CP-2` Scorecard), `/signal` (`Split pane` + `RunChangesRail`), `/coverage` (`0` `GET /connected/coverage`, `0` `GET /connected/snapshot` on `/`, `/?tab=evidence`, `/coverage`, `0` console/HTTP errors); `npm --prefix web run proof:connected` 2/2 PASS (Chrome + Edge) on final committed HEAD.
+- Gates: targeted Vitest 41/41 (`538/538`), `theme.test.ts` 74/74, `EvidenceHub` + `LibraryIndex` 7/7; `eslint`, `prettier`, `typecheck`, `audit` (`0`), `knip` (`0`), `duplication` (`2.83%`), `build`, `test:scripts` (`120/120`), `test:file:gates`, `classes.test.mjs` + `connected-proof-coverage.test.mjs` `25/25`, `fallow@3.51.0` `0`, `quality_gate` `0`, `test_repo_rules.py` `33/33`. Not verified: populated Signal stories & CP-1 debt-stack/maturities sub-tables in live demo (covered by unit tests); full 4-shard Vitest `--coverage` runs in CI.
+
 ## 2026-12-06 — Coverage Workbench Redesign Wave 5 performance budgets (`feat/cov-w5d-perf-benchmarks`, base `#506` `33fe6dd54`)
 
 - Scope: `perf-150` / `perf-1000` latency budgets, hot-path query/JSON row caching with deadline cancellation, and adversarial cap benchmarks (`tests/test_coverage_perf_budget.py`, `799` LOC).

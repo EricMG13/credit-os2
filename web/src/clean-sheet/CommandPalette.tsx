@@ -93,12 +93,13 @@ type Props = {
   open: boolean;
   onClose: () => void;
   items: readonly PaletteDestination[];
+  notice?: string;
   onSelect?: (item: PaletteDestination) => void;
   triggerRef?: RefObject<HTMLElement | null>;
 };
 
 /** Top-layer `<dialog>` command palette with combobox/listbox ARIA and focus restoration. */
-export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: Props) {
+export function CommandPalette({ open, onClose, items, notice, onSelect, triggerRef }: Props) {
   const headingId = useId();
   const listId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -254,6 +255,14 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             <XClose aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
           </button>
         </div>
+        {open && notice && (
+          <div
+            role="status"
+            className="border-b border-border-hairline bg-surface-subtle px-3.5 py-2 text-small text-text-small-strong"
+          >
+            {notice}
+          </div>
+        )}
         {!open ? null : !hasResults ? (
           <p
             className="m-0 px-3.5 py-5 text-center text-[13.5px] text-[var(--cs-ink-secondary)]"

@@ -57,6 +57,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 
 type Props = ComponentProps<typeof Shell> & {
   quickItems?: readonly PaletteDestination[];
+  paletteNotice?: string;
   headerExtra?: ReactNode;
   onPaletteOpenChange?: (open: boolean) => void;
 };
@@ -193,6 +194,7 @@ export function CleanShell(props: Props) {
         open={paletteOpen}
         onClose={closePalette}
         items={paletteItems}
+        notice={props.paletteNotice}
         triggerRef={triggerRef}
       />
     </div>

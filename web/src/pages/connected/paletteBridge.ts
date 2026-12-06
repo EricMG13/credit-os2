@@ -7,10 +7,8 @@ import type { LibraryIndex } from "./publishedReport";
 import { useResource } from "./useResource";
 import { availableColumnsForMode, SCREENER_PACKS } from "./workbench/screenerPacks";
 
-const WATCHLISTS_ADDRESS = "/connected/watchlists";
-const SIGNAL_SNAPSHOT_ADDRESS = "/signal/api/snapshot?format=2";
-const SAVED_VIEWS_ADDRESS = "/connected/screens?schema=2";
-const NO_ITEMS: readonly PaletteDestination[] = [];
+type PaletteRead = { items: readonly PaletteDestination[]; failed?: string };
+const EMPTY_READ: PaletteRead = { items: [] };
 
 const COVERAGE_ITEMS: readonly PaletteDestination[] = [
   {
@@ -40,21 +38,18 @@ const COVERAGE_ITEMS: readonly PaletteDestination[] = [
 ];
 
 function readSavedViewItems(payload: unknown): PaletteDestination[] {
-  if (!isRecord(payload) || !Array.isArray(payload.screens)) return [];
-  const screens: readonly unknown[] = payload.screens;
-  return screens.flatMap((view) =>
-    isRecord(view) && typeof view.id === "string" && typeof view.name === "string"
-      ? [
-          {
-            id: `saved-view-${view.id}`,
-            label: view.name,
-            href: `/coverage?view=${encodeURIComponent(view.id)}`,
-            group: "Saved Views",
-            keywords: "saved view coverage",
-          },
-        ]
-      : [],
-  );
+  return records(field(payload, "screens")).flatMap(({ id, name }) => {
+    if (typeof id !== "string" || typeof name !== "string") return [];
+    return [
+      {
+        id: `saved-view-${id}`,
+        label: name,
+        href: `/coverage?view=${encodeURIComponent(id)}`,
+        group: "Saved Views",
+        keywords: "saved view coverage",
+      },
+    ];
+  });
 }
 
 const EVIDENCE_ITEM: PaletteDestination = {
@@ -69,32 +64,34 @@ const EVIDENCE_ITEM: PaletteDestination = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+const field = (value: unknown, key: string): unknown => (isRecord(value) ? value[key] : undefined);
+const records = (value: unknown): Record<string, unknown>[] =>
+  Array.isArray(value) ? value.filter(isRecord) : [];
+
 async function fetchItems(
   url: string,
   label: string,
-  signal: AbortSignal,
   parse: (payload: unknown) => PaletteDestination[],
-): Promise<readonly PaletteDestination[]> {
+  signal: AbortSignal,
+): Promise<PaletteRead> {
   try {
     const response = await fetch(url, { cache: "no-store", signal });
-    if (response.status === 404) return NO_ITEMS;
+    if (response.status === 404) return EMPTY_READ;
     if (!response.ok) throw new Error(`HTTP ${String(response.status)}`);
     const payload: unknown = await response.json();
-    return signal.aborted ? NO_ITEMS : parse(payload);
+    return signal.aborted ? EMPTY_READ : { items: parse(payload) };
   } catch (error: unknown) {
     // Fail-open isolated: a transient bridge failure keeps shell navigation and static search working.
-    if (!signal.aborted) console.warn(`CommandPalette failed to load ${label}`, error);
-    return NO_ITEMS;
+    if (signal.aborted) return EMPTY_READ;
+    console.warn(`CommandPalette failed to load ${label}`, error);
+    return { items: EMPTY_READ.items, failed: label };
   }
 }
 
 function readWatchlistItems(payload: unknown): PaletteDestination[] {
-  if (!isRecord(payload) || !Array.isArray(payload.watchlists)) return [];
-  const watchlists: readonly unknown[] = payload.watchlists;
   const items: PaletteDestination[] = [];
-  for (const entry of watchlists) {
+  for (const entry of records(field(payload, "watchlists"))) {
     if (
-      !isRecord(entry) ||
       typeof entry.id !== "string" ||
       typeof entry.name !== "string" ||
       !Array.isArray(entry.items)
@@ -131,8 +128,7 @@ function headlineHref(story: Record<string, unknown>): string {
   ) {
     return `/signal#/signal/main/group/${encodeURIComponent(story.threadRef.groupId)}/thread/${encodeURIComponent(story.threadRef.threadId)}`;
   }
-  const issuers: readonly unknown[] = Array.isArray(story.issuers) ? story.issuers : [];
-  const first = issuers[0];
+  const first: unknown = Array.isArray(story.issuers) ? story.issuers[0] : undefined;
   if (isRecord(first) && typeof first.id === "string") {
     return `/signal#/signal/main/issuer/${encodeURIComponent(first.id)}`;
   }
@@ -140,17 +136,11 @@ function headlineHref(story: Record<string, unknown>): string {
 }
 
 function readSignalHeadlineItems(payload: unknown): PaletteDestination[] {
-  if (!isRecord(payload) || !Array.isArray(payload.scenes)) return [];
-  const scenes: readonly unknown[] = payload.scenes;
-  const scene = scenes.find((s) => isRecord(s) && s.id === "main");
-  if (!isRecord(scene) || !isRecord(scene.snapshot) || !isRecord(scene.snapshot.feed)) return [];
-  if (!Array.isArray(scene.snapshot.feed.stories)) return [];
-  const stories: readonly unknown[] = scene.snapshot.feed.stories;
+  const scene = records(field(payload, "scenes")).find((scene) => scene.id === "main");
+  const feed = field(scene?.snapshot, "feed");
   const items: PaletteDestination[] = [];
-  for (const story of stories) {
-    if (!isRecord(story) || typeof story.id !== "string" || typeof story.headline !== "string") {
-      continue;
-    }
+  for (const story of records(field(feed, "stories"))) {
+    if (typeof story.id !== "string" || typeof story.headline !== "string") continue;
     const headline = story.headline.trim();
     if (!headline) continue;
     const sourceName =
@@ -159,12 +149,9 @@ function readSignalHeadlineItems(payload: unknown): PaletteDestination[] {
     const time = typeof story.time === "string" ? story.time : "";
     const rawTags: readonly unknown[] = Array.isArray(story.tags) ? story.tags : [];
     const tags = rawTags.filter((tag): tag is string => typeof tag === "string");
-    const rawIssuers: readonly unknown[] = Array.isArray(story.issuers) ? story.issuers : [];
-    const issuerNames = rawIssuers
-      .filter(
-        (iss): iss is Record<string, unknown> => isRecord(iss) && typeof iss.name === "string",
-      )
-      .map((iss) => String(iss.name));
+    const issuerNames = records(story.issuers).flatMap(({ name }) =>
+      typeof name === "string" ? [name] : [],
+    );
     items.push({
       id: `signal-headline-${story.id}`,
       label: headline,
@@ -192,19 +179,28 @@ function readLibraryIssuerItems(payload: unknown): PaletteDestination[] {
   return libraryQuickItems(groupIssuers(payload as LibraryIndex));
 }
 
-function usePaletteFetch(
-  enabled: boolean,
+type PaletteSource = readonly [
   url: string,
   label: string,
   parse: (payload: unknown) => PaletteDestination[],
-): readonly PaletteDestination[] {
+];
+const WATCHLISTS = ["/connected/watchlists", "watchlists", readWatchlistItems] as const;
+const VIEWS = ["/connected/screens?schema=2", "saved views", readSavedViewItems] as const;
+const SIGNAL = [
+  "/signal/api/snapshot?format=2",
+  "Signal headlines",
+  readSignalHeadlineItems,
+] as const;
+const ISSUERS = [LIBRARY_ADDRESS, "library issuers", readLibraryIssuerItems] as const;
+
+function usePaletteFetch(enabled: boolean, source: PaletteSource): PaletteRead {
   const load = useCallback(
     (signal: AbortSignal) =>
-      enabled ? fetchItems(url, label, signal, parse) : Promise.resolve(NO_ITEMS),
-    [enabled, url, label, parse],
+      enabled ? fetchItems(...source, signal) : Promise.resolve(EMPTY_READ),
+    [enabled, source],
   );
   const { value } = useResource(load);
-  return enabled ? (value ?? NO_ITEMS) : NO_ITEMS;
+  return enabled ? (value ?? EMPTY_READ) : EMPTY_READ;
 }
 
 /**
@@ -223,38 +219,27 @@ export function useGlobalPaletteItems({
   readOnly: boolean;
   preview: boolean;
   hasSignal: boolean;
-}): readonly PaletteDestination[] {
+}) {
   const canWatchlists = !readOnly && !preview;
   const canSignal = hasSignal && !readOnly;
-  const needsIssuers = routeKind !== "library";
+  const onEvidenceTab =
+    routeKind === "library" &&
+    new URLSearchParams(window.location.search).get("tab") === "evidence";
+  const needsIssuers = routeKind !== "library" || onEvidenceTab;
 
-  const watchlists = usePaletteFetch(
-    open && canWatchlists,
-    WATCHLISTS_ADDRESS,
-    "watchlists",
-    readWatchlistItems,
-  );
-  const views = usePaletteFetch(
-    open && canWatchlists,
-    SAVED_VIEWS_ADDRESS,
-    "saved views",
-    readSavedViewItems,
-  );
-  const headlines = usePaletteFetch(
-    open && canSignal,
-    SIGNAL_SNAPSHOT_ADDRESS,
-    "Signal headlines",
-    readSignalHeadlineItems,
-  );
-  const issuers = usePaletteFetch(
-    open && needsIssuers,
-    LIBRARY_ADDRESS,
-    "library issuers",
-    readLibraryIssuerItems,
-  );
+  const watchlists = usePaletteFetch(open && canWatchlists, WATCHLISTS);
+  const views = usePaletteFetch(open && canWatchlists, VIEWS);
+  const headlines = usePaletteFetch(open && canSignal, SIGNAL);
+  const issuers = usePaletteFetch(open && needsIssuers, ISSUERS);
 
-  return useMemo(
-    () => [...COVERAGE_ITEMS, EVIDENCE_ITEM, ...watchlists, ...views, ...headlines, ...issuers],
-    [watchlists, views, headlines, issuers],
-  );
+  return useMemo(() => {
+    const reads = [watchlists, views, headlines, issuers];
+    const failed = reads.flatMap(({ failed }) => (failed ? [failed] : []));
+    return {
+      items: [...COVERAGE_ITEMS, EVIDENCE_ITEM, ...reads.flatMap(({ items }) => items)],
+      notice: failed.length
+        ? `Some search results could not be loaded (${failed.join(", ")}).`
+        : undefined,
+    };
+  }, [watchlists, views, headlines, issuers]);
 }
