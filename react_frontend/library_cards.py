@@ -604,7 +604,10 @@ def _match_details(
     for k, m in matched.issuers.items():
         if m.matched_by is None or not m.rows:
             continue
-        tranches[k] = [{"rv": {n: c.value for n, c in r.values.items()}} for r in m.rows]
+        tranches[k] = [
+            {"key": f"{k}:{r.tab}:{r.line}", "rv": {n: c.value for n, c in r.values.items()}}
+            for r in m.rows
+        ]
         if any(
             isinstance(c.value, Decimal)
             for r in m.rows

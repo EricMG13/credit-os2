@@ -202,9 +202,15 @@ def build_library_extension(
     store = None if prev else opts.watchlist_store
     own = None if prev else live_builder.run_owner_lookup(layout)
     authz = authz_mod.CoverageAuthorizer(store, own)
+    rows = [{"key": ikey, "tranches": tranches.get(ikey, [])} for ikey in reps]
+    wls = store.list_for(eff.account) if store and eff.account else []
+    watchlists = [
+        {**w, "issuerKeys": [r["key"] for r in service_projections.watchlist_rows(rows, w)]}
+        for w in wls
+    ]
     return rv_reply, {
         "completeness": _completeness_map(visible, run_meta, reps, (priced, sig), opts.preview),
         "portfolios": _authorized_portfolios(layout, visible, reps, tranches, (eff, authz)),
-        "watchlists": store.list_for(eff.account) if store and eff.account else [],
+        "watchlists": watchlists,
         "signalState": sig.state if sig.state in {"ok", "empty"} else "unavailable",
     }

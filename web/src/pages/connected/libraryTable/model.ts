@@ -100,6 +100,8 @@ export type LibraryFilters = {
   pathway: string | null;
   rating: string | null;
   period: string | null;
+  portfolio: string | null;
+  watchlist: string | null;
 };
 
 export const NO_LIBRARY_FILTERS: LibraryFilters = {
@@ -109,6 +111,8 @@ export const NO_LIBRARY_FILTERS: LibraryFilters = {
   pathway: null,
   rating: null,
   period: null,
+  portfolio: null,
+  watchlist: null,
 };
 
 export type LibraryGroup = { l1: string; count: number; rows: readonly LibraryTableRow[] };

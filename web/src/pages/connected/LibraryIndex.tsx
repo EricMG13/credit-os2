@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SearchLg } from "@untitledui/icons";
+import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Skeleton } from "@/components/gap/Skeleton";
 import { Callout } from "@/components/alert/Alert";
 import { useRegisterQuickItems } from "../../clean-sheet/CleanShell";
@@ -10,7 +11,8 @@ import { isUnreachable } from "./useResource";
 import { groupIssuers, libraryChoices } from "./libraryRows/group";
 import { filtersFromAddress, writeFiltersToAddress } from "./libraryTable/address";
 import { libraryDesk, libraryTableRows, type LibraryReply } from "./libraryTable/adapter";
-import { LibraryFilterBar } from "./libraryTable/LibraryFilterBar";
+import { EvidenceHubTab } from "./libraryTable/EvidenceHubTab";
+import { LIBRARY_FIELDS, LibraryFilterBar } from "./libraryTable/LibraryFilterBar";
 import { LibraryTable } from "./libraryTable/LibraryTable";
 import {
   filterLibraryRows,
@@ -20,6 +22,20 @@ import {
 } from "./libraryTable/model";
 import { libraryQuickItems } from "./libraryTable/quickItems";
 import { withSearchText } from "./libraryTable/searchText";
+
+type LibraryTab = "issuers" | "evidence";
+const tabFromAddress = (): LibraryTab =>
+  new URLSearchParams(window.location.search).get("tab") === "evidence" ? "evidence" : "issuers";
+const writeTabToAddress = (tab: LibraryTab) => {
+  const u = new URL(window.location.href);
+  if (tab === "evidence") u.searchParams.set("tab", "evidence");
+  else u.searchParams.delete("tab");
+  if (u.href !== window.location.href) window.history.replaceState(window.history.state, "", u);
+};
+type LibraryPortfolio = NonNullable<LibraryReply["portfolios"]>[number];
+const portfolioId = (p: LibraryPortfolio) => `${p.portfolioScope}:${p.runFolder ?? ""}:${p.key}`;
+const scopeFilter = (p: LibraryPortfolio) =>
+  `${p.portfolioScope === "standing" ? "Standing" : "Fund"} · ${p.name}${p.portfolioScope !== "standing" && p.asOf ? ` · ${p.asOf}` : ""}${p.error ? " (unavailable)" : ""}`;
 
 /** How reading the library failed: the request never arrived, or the service could not give it. */
 type Problem = "unreachable" | "failed";
@@ -35,13 +51,14 @@ const PROBLEMS = {
 } as const;
 
 /** The library index, asked for again by `retry`; a failure stays on screen until the next answer. */
-function useLibrary() {
+function useLibrary(enabled: boolean) {
   const [value, setValue] = useState<LibraryReply | null>();
   const [problem, setProblem] = useState<Problem>();
   const [attempts, setAttempts] = useState(0);
   const [retrying, setRetrying] = useState(false);
   const retryingRef = useRef(false);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     getLibraryIndex(controller.signal).then(
       (index) => {
@@ -63,7 +80,7 @@ function useLibrary() {
     return () => {
       controller.abort();
     };
-  }, [attempts]);
+  }, [attempts, enabled]);
   const retry = () => {
     if (retryingRef.current) return;
     retryingRef.current = true;
@@ -101,7 +118,15 @@ function EmptyLibrary({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-function activeSummary(filters: LibraryFilters, total: number) {
+const scopeChoice = (value: string, label: string, keys: string[]) => ({ value, label, keys });
+const SCOPE_FIELDS = ["portfolio", "watchlist"] as const;
+type Scopes = Record<(typeof SCOPE_FIELDS)[number], ReturnType<typeof scopeChoice>[]>;
+
+function activeSummary(filters: LibraryFilters, total: number, scope: Scopes) {
+  const labels = SCOPE_FIELDS.filter((key) => filters[key]).map(
+    (key) =>
+      scope[key].find((option) => option.value === filters[key])?.label ?? `Unavailable ${key}`,
+  );
   const parts = [
     filters.query.trim() ? `search "${filters.query.trim()}"` : "",
     filters.sectorL1 ? `sector ${filters.sectorL1}` : "",
@@ -109,13 +134,20 @@ function activeSummary(filters: LibraryFilters, total: number) {
     filters.pathway ? `pathway ${filters.pathway}` : "",
     filters.rating ? `rating ${filters.rating}` : "",
     filters.period ? `period ${filters.period}` : "",
+    ...labels,
   ].filter(Boolean);
   return parts.length
     ? `Active filters (${parts.join(", ")}) returned 0 of ${String(total)} ${total === 1 ? "issuer" : "issuers"}.`
     : "Clear filters to see the full library.";
 }
 
-function LibraryBody({ index }: { index: LibraryReply }) {
+const TAB_LABELS = { issuers: "Issuers", evidence: "Evidence Hub" };
+const TAB_LIST =
+  "flex w-fit flex-wrap gap-0.5 rounded-ds-md border border-border-hairline bg-surface-subtle p-1";
+const TAB_CLASS =
+  "flex min-h-8 min-w-8 cursor-pointer items-center rounded-ds-sm border border-transparent px-3 text-small font-medium whitespace-nowrap text-text-secondary outline-focus hover:bg-surface-card hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 selected:border-border-hairline selected:bg-surface-card selected:text-text-primary";
+
+function LibraryBody({ index, readOnly }: { index: LibraryReply; readOnly: boolean }) {
   const [filters, setFilters] = useState<LibraryFilters>(filtersFromAddress);
   const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -131,6 +163,7 @@ function LibraryBody({ index }: { index: LibraryReply }) {
     writeFiltersToAddress(filters);
   }, [filters]);
 
+  const hideScopes = readOnly || Boolean(index.preview);
   const groups = useMemo(() => groupIssuers(index), [index]);
   // A chosen pathway changes which run draws for each issuer, so the groups and rows follow it;
   // the other filters' choices, and the pathway options, come from every run; the period choices
@@ -154,16 +187,33 @@ function LibraryBody({ index }: { index: LibraryReply }) {
       ...libraryFilterChoices(allRows),
       pathway: libraryChoices(index).pathways,
       period: libraryFilterChoices(drawnRows).period,
+      portfolio: (hideScopes ? [] : (index.portfolios ?? [])).map((p) =>
+        scopeChoice(portfolioId(p), scopeFilter(p), p.issuerKeys),
+      ),
+      watchlist: (hideScopes ? [] : (index.watchlists ?? [])).map((w) =>
+        scopeChoice(w.id, w.name, w.issuerKeys ?? (w.kind === "issuers" ? w.items : [])),
+      ),
     }),
-    [allRows, drawnRows, index],
+    [allRows, drawnRows, index, hideScopes],
   );
-  const rows = useMemo(
-    () => filterLibraryRows(drawnRows, { ...filters, pathway: null }),
-    [drawnRows, filters],
-  );
+  const effectiveFilters = hideScopes ? { ...filters, portfolio: null, watchlist: null } : filters;
+  const rows = useMemo(() => {
+    const base = filterLibraryRows(drawnRows, { ...filters, pathway: null });
+    if (hideScopes) return base;
+    const selected = SCOPE_FIELDS.flatMap((field) =>
+      filters[field]
+        ? [new Set(choices[field].find((option) => option.value === filters[field])?.keys)]
+        : [],
+    );
+    return selected.length
+      ? base.filter(
+          ({ coverageKey }) => coverageKey && selected.every((keys) => keys.has(coverageKey)),
+        )
+      : base;
+  }, [drawnRows, filters, hideScopes, choices]);
   useRegisterQuickItems(useMemo(() => libraryQuickItems(groups), [groups]));
 
-  const hasFilters = JSON.stringify(filters) !== JSON.stringify(NO_LIBRARY_FILTERS);
+  const hasFilters = JSON.stringify(effectiveFilters) !== JSON.stringify(NO_LIBRARY_FILTERS);
   const clear = () => {
     setFilters(NO_LIBRARY_FILTERS);
     search.current?.focus();
@@ -173,56 +223,86 @@ function LibraryBody({ index }: { index: LibraryReply }) {
       {NO_DESK.has(libraryDesk(index)) && <Callout title="RV book">{DESK_NOTICE}</Callout>}
       <LibraryFilterBar
         choices={choices}
-        filters={filters}
-        hasFilters={hasFilters}
+        fields={LIBRARY_FIELDS}
+        filters={effectiveFilters}
         searchRef={search}
         onChange={(change) => {
           setFilters((previous) => ({ ...previous, ...change }));
         }}
-        onClear={clear}
+        onClear={hasFilters ? clear : undefined}
       />
       {rows.length === 0 ? (
         <CleanEmptyState
           title="No issuers match these filters."
-          description={activeSummary(filters, drawnRows.length)}
+          description={activeSummary(effectiveFilters, drawnRows.length, choices)}
           statusRole
           icon={SearchLg}
           action={{ label: "Show all issuers", onPress: clear }}
         />
       ) : (
-        <LibraryTable rows={rows} groupOf={groupOf} />
+        <LibraryTable
+          rows={rows}
+          groupOf={groupOf}
+          completeness={index.completeness}
+          signalState={index.signalState}
+        />
       )}
     </div>
   );
 }
 
 export function ReportLibrary({ readOnly = false }: { readOnly?: boolean }) {
-  const { value, problem, retrying, retry } = useLibrary();
+  const [tab, setTab] = useState<LibraryTab>(tabFromAddress);
   useEffect(() => {
     document.title = "Library — Credit OS";
+    const onPopState = () => {
+      setTab(tabFromAddress());
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+    };
   }, []);
+  const select = (selected: string | number) => {
+    if (selected !== "issuers" && selected !== "evidence") return;
+    setTab(selected);
+    writeTabToAddress(selected);
+  };
+  const { value, problem, retrying, retry } = useLibrary(tab === "issuers");
   // No index and an index with no report are one state; with nothing to filter, no filter is shown.
   const canStart = useCanStart(readOnly, Boolean(value?.preview));
   const empty = value === null || value?.catalogue.real.length === 0;
   return (
-    <>
+    <Tabs selectedKey={tab} onSelectionChange={select}>
       <header className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--cs-border)] pb-2">
         <h1 className="cs-heading font-display text-h1 text-text-primary">Library</h1>
+        <TabList aria-label="Library sections" className={TAB_LIST}>
+          {Object.entries(TAB_LABELS).map(([id, name]) => (
+            <Tab key={id} id={id} className={TAB_CLASS}>
+              {name}
+            </Tab>
+          ))}
+        </TabList>
       </header>
-      <section className="mt-2 grid gap-2">
-        {problem && (
-          <CleanErrorState
-            title={PROBLEMS[problem].title}
-            description={PROBLEMS[problem].text}
-            onRetry={retry}
-            isRetrying={retrying}
-          />
-        )}
-        {value === undefined && !problem && <LoadingRows />}
-        {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
-        {empty && <EmptyLibrary readOnly={!canStart} />}
-        {value && !empty && <LibraryBody index={value} />}
-      </section>
-    </>
+      <TabPanel id="evidence" className="mt-2 grid gap-2">
+        {tab === "evidence" && <EvidenceHubTab />}
+      </TabPanel>
+      <TabPanel id="issuers">
+        <section className="mt-2 grid gap-2">
+          {problem && (
+            <CleanErrorState
+              title={PROBLEMS[problem].title}
+              description={PROBLEMS[problem].text}
+              onRetry={retry}
+              isRetrying={retrying}
+            />
+          )}
+          {tab === "issuers" && value === undefined && !problem && <LoadingRows />}
+          {value?.preview && <Callout title="Test preview">{value.preview.reason}</Callout>}
+          {empty && <EmptyLibrary readOnly={!canStart} />}
+          {value && !empty && <LibraryBody index={value} readOnly={readOnly} />}
+        </section>
+      </TabPanel>
+    </Tabs>
   );
 }

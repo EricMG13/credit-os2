@@ -234,8 +234,12 @@ def test_portfolios_watchlists_evidence_hub_and_authz_via_http(tmp_path: Path) -
             library.check_principal(authz.Principal(acct_dis, "account"))
         assert exc.value.status == 403
         ws = wl.WatchlistStore(accounts)
-        for nm, it, sh in (("A Private", ["ridge-key"], False), ("Desk Shared", ["wh-key"], True)):
-            ws.create(acct_a, {"name": nm, "kind": "issuers", "items": it, "shared": sh}, now=NOW)
+        for nm, knd, it, sh in (
+            ("A Private", "issuers", ["ridge-key"], False),
+            ("Desk Shared", "issuers", ["wh-key"], True),
+            ("Tranche Shared", "instruments", ["SYN01884PBNZ"], True),
+        ):
+            ws.create(acct_a, {"name": nm, "kind": knd, "items": it, "shared": sh}, now=NOW)
 
         with (
             closing(_desk(layout.root, tmp_path)) as desk,
@@ -252,10 +256,20 @@ def test_portfolios_watchlists_evidence_hub_and_authz_via_http(tmp_path: Path) -
 
             toks = (("a", tok_a), ("b", tok_b), ("adm", tok_adm))
             libs = {k: _req(srv, "GET", EP, token=t)[1] for k, t in toks}
-            assert {w["name"] for w in libs["a"]["watchlists"]} == {"A Private", "Desk Shared"}
+            assert {w["name"] for w in libs["a"]["watchlists"]} == {
+                "A Private",
+                "Desk Shared",
+                "Tranche Shared",
+            }
             for k in ("b", "adm"):
-                assert {w["name"] for w in libs[k]["watchlists"]} == {"Desk Shared"}
+                assert {w["name"] for w in libs[k]["watchlists"]} == {
+                    "Desk Shared",
+                    "Tranche Shared",
+                }
                 assert all(p["portfolioScope"] != "run" for p in libs[k]["portfolios"])
+            assert next(w for w in libs["b"]["watchlists"] if w["name"] == "Tranche Shared")[
+                "issuerKeys"
+            ] == ["ridge-key"]
             p_a = [p["name"] for p in libs["a"]["portfolios"] if p["portfolioScope"] == "run"]
             assert p_a == ["Analyst A Fund"]
             with closing(sp.SignalProjectionReader()) as rdr:
