@@ -160,6 +160,7 @@ const signOfAbs = (abs: string, negative: boolean): -1 | 0 | 1 =>
 const AMOUNT = /^([+−-]?)\s*(\d[\d,]*(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z ,]*))?$/;
 const BASIS_POINTS =
   /^([+−-]?)\s*(\d[\d,]*(?:\.\d+)?)(\s*)((?:bps?|basis\s+(?:points?|pts?))\b)(.*)$/i;
+const FIGURE = /\d/;
 const POINTS = /^([+−-]?)(\d+(?:\.\d+)?)\s*(?:percentage points?|pp)\b(.*)$/i;
 
 function parsedNumber(mark: string, digits: string) {
@@ -179,6 +180,10 @@ function statedBasisPoints(written: string): Change | null {
   const parsed = parsedNumber(mark, digits);
   if (!parsed) return null;
   const tail = namesSource(rest) ? "" : readerText(rest);
+  // No sign written and words after the unit, or several figures in the cell: the direction is
+  // the module's to state, so the cell stays as written with no sign.
+  if ((!mark && rest.trim()) || (tail && FIGURE.test(rest)))
+    return { text: readable(written), basis: "stated", sign: null, magnitude: 0 };
   // A change stated in basis points keeps its written wording: the row's own unit would call it points.
   const body = `${group(parsed.plain)}${space ? " " : ""}${unitWord}${tail}`;
   return {
