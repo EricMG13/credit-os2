@@ -174,7 +174,8 @@ def test_v2_only_omission_409_protection_cas_and_notify_redaction(tmp_path: Path
         schema=2,
         expected_revision=2,
     )
-    assert adm_view["deskDefault"] is True and adm_view["revision"] == 2
+    # A desk-default change is a new revision (security review Low 1; owner amendment, 2026-12-06).
+    assert adm_view["deskDefault"] is True and adm_view["revision"] == 3
     assert store.get(1, made_v2["id"], schema=2)["notify"] == _SPEC_V2["notify"]
 
 

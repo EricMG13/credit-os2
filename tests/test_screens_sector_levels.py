@@ -261,12 +261,13 @@ def test_m2_an_admin_sets_and_clears_the_desk_default_of_a_pre_c9s_shared_screen
     same = {**PRE_C9S, "deskDefault": True}
     marked = store.update(2, admin=True, screen_id=made["id"], record=same, now=NOW)
     assert marked["deskDefault"] is True
-    assert _stored(tmp_path, made["id"]) == before  # filters, revision: nothing else moved
+    # The record is untouched; a desk-default change is a new revision (security review Low 1).
+    assert _stored(tmp_path, made["id"]) == (before[0], before[1] + 1)
     cleared = store.update(
         2, admin=True, screen_id=made["id"], record={**PRE_C9S, "deskDefault": False}, now=NOW
     )
     assert cleared["deskDefault"] is False
-    assert _stored(tmp_path, made["id"]) == before
+    assert _stored(tmp_path, made["id"]) == (before[0], before[1] + 2)
     edit = {**PRE_C9S, "deskDefault": True, "name": "Renamed"}
     with pytest.raises(store_mod.Forbidden):
         store.update(2, admin=True, screen_id=made["id"], record=edit, now=NOW)
