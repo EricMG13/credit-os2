@@ -8,6 +8,7 @@ import json
 import sqlite3
 import zipfile
 from contextlib import closing
+from dataclasses import asdict
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -108,8 +109,7 @@ def test_preview_matching_windows_and_missing_db(tmp_path: Path) -> None:
     s_v4 = np.build_sealed_news_pack(
         pv, deselected_item_ids=[it.id for it in pv.items if it.title != "Northbridge off"]
     )
-    mv_v4 = np.build_news_pack_model_view(s_v4, signal_root=tmp_path / "sig")
-    assert mv_v4.omitted_counts == {"vendor_ai_disabled": 1} and mv_v4.view["items"] == []
+    assert np.load_sealed_news_pack(s_v4)["selected_items"] == []
     assert bt["Northbridge note"].summary == "" and not bt["Northbridge note"].used_excerpt
     assert bt["Northbridge 8-K"].summary == "" and not bt["Northbridge 8-K"].display_only_url
     assert "Northbridge old" in {
@@ -367,3 +367,62 @@ def test_symlinks_stories_tampering_url_scrub_and_null_cols(tmp_path: Path) -> N
             "ai_permitted,NULL,excerpt_epoch FROM sources_old;"
         )
     assert np.preview_news_pack(tmp_path / "storeA", ENT, AS_OF).items == ()
+
+
+def _preview_without_vendor_ai(root: Path) -> tuple[int, np.NewsPackPreview]:
+    ids, _ = _seed(
+        root,
+        [f"v|{VE}|vendor-email://spglobal.com|approved|0|1|{P_IN}|NBH update|Private|{PORTAL}"],
+    )
+    preview = np.preview_news_pack(root, ENT, AS_OF)
+    assert len(preview.items) == 1 and preview.items[0].ai_permitted is False
+    return ids["v"], preview
+
+
+def test_seal_excludes_vendor_previewed_without_ai_consent(tmp_path: Path) -> None:
+    _, preview = _preview_without_vendor_ai(tmp_path)
+    sealed = np.load_sealed_news_pack(np.build_sealed_news_pack(preview))
+    assert sealed["selected_items"] == []
+    assert sealed["deselected_item_ids"] == [preview.items[0].id]
+
+
+def test_legacy_disabled_vendor_stays_out_after_same_epoch_ai_enable(tmp_path: Path) -> None:
+    source_id, preview = _preview_without_vendor_ai(tmp_path)
+    item = preview.items[0]
+    assert item.ai_epoch == 1
+    legacy = json.loads(np.build_sealed_news_pack(preview))
+    legacy.update(
+        selected_items=[asdict(item)],
+        deselected_item_ids=[],
+        signal_store_id=preview.signal_store_id,
+    )
+    with closing(sqlite3.connect(tmp_path / "signal" / "signal.db")) as db, db:
+        db.execute("UPDATE sources SET ai_permitted=1 WHERE id=? AND ai_epoch=1", (source_id,))
+        assert db.execute("SELECT ai_permitted, ai_epoch FROM sources").fetchone() == (1, 1)
+    result = np.build_news_pack_model_view(json.dumps(legacy).encode(), signal_root=tmp_path)
+    assert result.view["items"] == []
+    assert result.omitted_counts == {"vendor_ai_disabled": 1}
+
+
+def test_run_local_email_respects_utc_as_of_and_keeps_leak_protection() -> None:
+    def email(subject: str, header_date: bytes) -> np.RunLocalEmailItem:
+        raw = _eml(subj=subject, body="Confidential amendment discussion").replace(
+            b"Tue, 01 Dec 2026 10:00:00 +0000", header_date
+        )
+        return np.parse_run_local_email(raw, filename=f"{subject}.eml")
+
+    included = email("same-day", b"Wed, 02 Dec 2026 00:59:59 +0100")
+    excluded = email("future", b"Wed, 02 Dec 2026 10:00:00 +0000")
+    preview = np.preview_news_pack(None, ENT, AS_OF)
+    sealed = np.build_sealed_news_pack(preview, run_local_attachments=[included, excluded])
+    result = np.build_news_pack_model_view(sealed, signal_root=None)
+    view = json.loads(result.view_bytes)
+    assert [item["title"] for item in view["items"]] == ["same-day"]
+    assert view["omitted_counts"] == {"run_local_after_as_of": 1}
+    assert excluded.protected_prose in result.protected_prose
+    assert excluded.filename in result.run_local_filenames
+    attachments = {
+        item["id"]: item for item in np.load_sealed_news_pack(sealed)["run_local_attachments"]
+    }
+    assert attachments[excluded.id]["excluded_reason"] == "run_local_after_as_of"
+    assert "excluded_reason" not in attachments[included.id]

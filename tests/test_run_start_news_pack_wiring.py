@@ -592,6 +592,27 @@ def test_attachment_state_respects_sealed_selection(handler_svc: _Svc) -> None:
     assert selected == {"NBH RSS": True, "NBH cut": False, "Northbridge late": False}
 
 
+def test_preview_marks_attached_email_after_as_of(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    sid = svc.new()
+    base = f"/api/submissions/{sid}/news-pack"
+    _save_sel(svc, sid)
+    eml = _eml().replace(b"Tue, 01 Dec 2026 10:00:00 +0000", b"Wed, 02 Dec 2026 10:00:00 +0000")
+    status, raw = svc.call("POST", f"{base}/run-local?name=future.eml", eml)
+    assert status == 200, raw
+    (attachment,) = json.loads(raw)["run_local_attachments"]
+    assert attachment["excluded_reason"] == "run_local_after_as_of"
+
+    status, raw = svc.call("POST", f"{base}/preview", _query())
+    assert status == 200, raw
+    assert json.loads(raw)["run_local_attachments"] == [attachment]
+
+    status, raw = svc.call("POST", f"{base}/preview", {**_query(), "as_of": "2026-12-02"})
+    assert status == 200, raw
+    (eligible,) = json.loads(raw)["run_local_attachments"]
+    assert "excluded_reason" not in eligible
+
+
 def test_wire_contract_and_live_attachment_state(handler_svc: _Svc) -> None:
     svc = handler_svc
     ids, _ = _seed_two_stories(svc.root)

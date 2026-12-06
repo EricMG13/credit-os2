@@ -66,6 +66,7 @@ from deploy_workflow.intel.news_pack import (
     module_sources,
     parse_run_local_email,
     preview_news_pack,
+    run_local_exclusion,
     update_sealed_run_local_attachments,
 )
 from deploy_workflow.intel.sanitize import QuarantineError
@@ -3456,7 +3457,8 @@ def _read_news_pack_cache_locked(folder: Path) -> dict[str, Any] | None:
         raise Refused("news pack cache could not be read") from exc
 
 
-def _public_local_attachment(att: Mapping[str, Any]) -> dict[str, Any]:
+def _public_local_attachment(att: Mapping[str, Any], as_of: date) -> dict[str, Any]:
+    reason = run_local_exclusion(att["date_utc"], as_of)
     return {
         "id": str(att["id"]),
         "item_id": str(att["id"]),
@@ -3467,6 +3469,7 @@ def _public_local_attachment(att: Mapping[str, Any]) -> dict[str, Any]:
         "subject": str(att["subject"]),
         "summary": str(att["summary"]),
         "sha256": str(att["sha256"]),
+        **({"excluded_reason": reason} if reason else {}),
     }
 
 
@@ -3495,7 +3498,8 @@ def _state_from_preview(
         {
             **asdict(it),
             "item_id": it.id,
-            "selected": it.id not in deselected_ids,
+            "selected": it.id not in deselected_ids
+            and (it.ai_permitted or it.source_kind == "filing"),
             "matched_fields": list(it.matched_fields),
         }
         for it in preview.items
@@ -3511,7 +3515,9 @@ def _state_from_preview(
         "as_of": preview.as_of.isoformat(),
         "items": items,
         "deselected_item_ids": sorted({str(x).strip() for x in deselected if str(x).strip()}),
-        "run_local_attachments": [_public_local_attachment(att) for att in attachments],
+        "run_local_attachments": [
+            _public_local_attachment(att, preview.as_of) for att in attachments
+        ],
         "folder_digest": folder_digest_val,
     }
 

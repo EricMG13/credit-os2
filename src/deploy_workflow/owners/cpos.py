@@ -81,6 +81,7 @@ from deploy_workflow.handoff_delivery import (
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_SEALED_NAME,
     NEWS_PACK_VIEW_NAME,
+    NewsPackModelViewResult,
     build_news_pack_model_view,
     is_news_pack_reserved,
     module_sources,
@@ -1176,18 +1177,16 @@ class _ModuleLoop:
 
     def _prepare_cpnews_sources(
         self, non_prior: Mapping[str, bytes]
-    ) -> tuple[dict[str, bytes], AdmittedSignalSet]:
+    ) -> tuple[dict[str, bytes], NewsPackModelViewResult | None]:
         sealed_raw = non_prior.get(NEWS_PACK_SEALED_NAME)
         if sealed_raw is None:
-            return module_sources(non_prior, "CP-NEWS"), AdmittedSignalSet()
+            return module_sources(non_prior, "CP-NEWS"), None
         view_res = build_news_pack_model_view(sealed_raw, signal_root=self.signal_root)
         verify_admitted_signal(view_res.admitted_signal, self.signal_authority_verifier)
         _write_atomic(self.directory / "inputs" / NEWS_PACK_VIEW_NAME, view_res.view_bytes)
         with self._admitted_lock:
             self.news_pack_admitted["CP-NEWS"] = view_res.admitted_signal
-        return module_sources(non_prior, "CP-NEWS", news_pack_view=view_res.view_bytes), (
-            view_res.admitted_signal
-        )
+        return module_sources(non_prior, "CP-NEWS", news_pack_view=view_res.view_bytes), view_res
 
     def _dispatch(
         self, module_id: str, accepted: Mapping[str, bytes], proceed: Callable[[], None]
@@ -1210,9 +1209,9 @@ class _ModuleLoop:
         # sources only, and News Pack artifacts stay isolated from all non-CP-NEWS modules.
         non_prior = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
         if module_id == "CP-NEWS":
-            task_sources, np_admitted = self._prepare_cpnews_sources(non_prior)
+            task_sources, view_res = self._prepare_cpnews_sources(non_prior)
         else:
-            task_sources, np_admitted = module_sources(non_prior, module_id), AdmittedSignalSet()
+            task_sources, view_res = module_sources(non_prior, module_id), None
         if module_id == "CP-8":
             if request.prior is None:
                 raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
@@ -1228,7 +1227,7 @@ class _ModuleLoop:
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
             task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
-        admitted = upstream_sig.union(np_admitted)
+        admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
         task_proceed = proceed
         if admitted.items:
 
@@ -1251,6 +1250,8 @@ class _ModuleLoop:
             accepted=accepted,
             proceed=task_proceed,
             admitted_signal=admitted,
+            protected_prose=view_res.protected_prose if view_res else (),
+            run_local_filenames=view_res.run_local_filenames if view_res else (),
             first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
         )
         if self.events is not None:
@@ -2981,27 +2982,49 @@ def _is_excluded_comparison_json(obj: object) -> bool:
     return isinstance(obj, list) and any(_is_excluded_comparison_json(value) for value in obj)
 
 
-def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
-    cleaned: dict[str, bytes] = {}
-    for name, raw in files.items():
-        if (
-            name == "delivery.json"
-            or is_news_pack_reserved(name)
-            or name.casefold().endswith(".eml")
+_PRIVATE_COMPARISON_MARKERS = (
+    b"display_only_url",
+    b"displayonlyurl",
+    b"news_pack/1",
+    b"news_pack_sealed",
+    b"run_local_email",
+    b"run_local_attachments",
+)
+
+
+def _sanitize_comparison_file(name: str, raw: bytes) -> bytes | None:
+    if is_news_pack_reserved(name) or name.casefold().endswith(".eml"):
+        return None
+    if name in {"report.html", "model.html"} or re.fullmatch(r"CP-[^/\\]+\.md", name):
+        return raw
+    try:
+        text = raw.decode("utf-8-sig")
+        if text.lstrip().startswith(("{", "[")) or name.casefold().endswith(".json"):
+            obj = json.loads(text, object_pairs_hook=_comparison_json_object)
+            if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
+                return None
+            stripped = _strip_display_only_url(obj)
+            return (
+                raw
+                if stripped == obj
+                else (json.dumps(stripped, sort_keys=True, indent=2) + "\n").encode()
+            )
+    except (ValueError, RecursionError) as error:
+        if name.casefold().endswith(".json") or not isinstance(
+            error, (UnicodeDecodeError, json.JSONDecodeError)
         ):
-            continue
-        if name.casefold().endswith(".json"):
-            try:
-                obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_comparison_json_object)
-                if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
-                    continue
-                stripped = _strip_display_only_url(obj)
-                if stripped != obj:
-                    raw = (json.dumps(stripped, sort_keys=True, indent=2) + "\n").encode()
-            except (ValueError, RecursionError):
-                log.warning("Unreadable JSON excluded from comparison file %s", name)
-                continue
-        cleaned[name] = raw
+            log.warning("Unsafe or unreadable JSON excluded from comparison file %s", name)
+            return None
+    folded = raw.lower()
+    return None if any(marker in folded for marker in _PRIVATE_COMPARISON_MARKERS) else raw
+
+
+def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
+    cleaned = {
+        name: safe
+        for name, raw in files.items()
+        if name != "delivery.json" and (safe := _sanitize_comparison_file(name, raw)) is not None
+    }
     if "delivery.json" not in files:
         return cleaned
     receipt = json.loads(files["delivery.json"])

@@ -161,6 +161,8 @@ class HandoffTask:
     # where it was given then. Read by the checker alone: not in the fingerprint.
     prior_issues: tuple[str, ...] | None = None
     admitted_signal: AdmittedSignalSet = AdmittedSignalSet()
+    protected_prose: tuple[str, ...] = ()
+    run_local_filenames: tuple[str, ...] = ()
 
 
 def _checked_handoff(

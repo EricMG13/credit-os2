@@ -207,7 +207,16 @@ def _news_answer(
         "A confirmed timetable could establish a catalyst date.\n\n"
         "### Limitations\n"
         "Lead: The evidence is limited.\nThe available sources give no timetable.\n\n"
+        "### Credit event timeline\n"
+        "| Date | Pillar | Event | Direction | Corroboration | Source |\n"
+        "|---|---|---|---|---|---|\n"
+        "| Not supplied | Not supplied | No dated event established | Neutral "
+        "| No verified timetable | Not supplied |\n\n"
         f"{golden.ZERO_EVENTS}\n"
+        "### Source coverage and gaps\n"
+        "| Lane | Status | Admitted items | Notes |\n|---|---|---|---|\n"
+        "| Approved news pack | Scope limit | No verified date | Sources are listed above. |\n"
+        "| Public web search | Scope limit | No verified date | No timetable confirmed. |\n\n"
         "## Calculations\nNone.\n\n## Gaps\nNone.\n\n## Next module\nOptional input to CP-2.\n"
     )
 
@@ -293,7 +302,7 @@ def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec
 
     def transport(host: str, _: str) -> tuple[int, dict[str, str], bytes]:
         if host == "api.search.brave.com":
-            return _brave_hits(("Clearance", golden.WEB_PAGE_URL))
+            return _brave_hits(("Clearance", golden.WEB_PAGE_URL), published="2026-10-09")
         assert host == "www.sec.gov"
         return ok(SEC_COMPANIES, "application/json")
 

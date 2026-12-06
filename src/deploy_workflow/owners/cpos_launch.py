@@ -80,6 +80,8 @@ from deploy_workflow.handoff_delivery import (
     MarkdownLayout,
     MarkdownRoute,
     comment_opener,
+    hide_comments,
+    hide_fenced,
     physical_lines,
     refuse_structural_tail,
     section,
@@ -89,6 +91,7 @@ from deploy_workflow.html_text import convert_html
 from deploy_workflow.intel.news_pack import (
     NEWS_PACK_FILENAME,
     NEWS_PACK_SEALED_NAME,
+    NEWS_PACK_VIEW_NAME,
     is_news_pack_reserved,
     load_sealed_news_pack,
     module_sources,
@@ -2476,14 +2479,54 @@ _SOURCE_GATE = (
 
 
 def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
-    """CP-4's source gate (REF_CP-4_STEPS line 31: "Blocked: No executed governing document.
+    """Check source-dependent restrictions before general handoff checks.
+
+    CP-4's source gate (REF_CP-4_STEPS line 31: "Blocked: No executed governing document.
     Output blocked message and STOP."), by the forecast's own rule. Live run 2026-11-16: CP-4
     concluded covenant headroom from a 10-K's summary in a run that declared no legal documents."""
+    if task.module_id == "CP-NEWS":
+        return _cpnews_structure_issues(task, text)
     if task.module_id != "CP-4" or _blocked_at_gate(text):
         return ()
     if no_legal_documents(load_context(task.sources[CONTEXT_SOURCE_ID])):
         return (ReasonedIssue(_SOURCE_GATE, CheckerReason.NO_AGREEMENT_CHOSEN),)
     return ()
+
+
+_CPNEWS_CITATION = re.compile(r"(?<![A-Za-z0-9_.:-])news_pack:[A-Za-z0-9._-]+")
+
+
+def _cpnews_structure_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    if _blocked_at_gate(text):
+        return ()
+    try:
+        visible = hide_fenced(hide_comments(physical_lines(text), "CP-NEWS"))
+    except ValueError as error:
+        return (str(error),)
+    headings = {line.rstrip() for line in visible if line.startswith("### ")}
+    if re.search(
+        r"(?m)^### Bottom line[ \t]*\n(?:[ \t]*\n|Lead:[^\n]*\n)*Not assessable:",
+        "\n".join(visible),
+    ):
+        return ()
+    issues = [
+        f"Include the required CP-NEWS heading `{heading}`."
+        for heading in ("### Credit event timeline", "### Events: Issuer news catalysts")
+        if heading not in headings
+    ]
+    if headings.isdisjoint({"### Source coverage and gaps", "### Source coverage & gaps"}):
+        issues.append("Include the required CP-NEWS heading `### Source coverage and gaps`.")
+    if (raw := task.sources.get(NEWS_PACK_VIEW_NAME)) is not None:
+        ids = {
+            "news_pack:" + item["id"].removeprefix("news_pack:")
+            for item in json.loads(raw)["items"]
+        }
+        for citation in sorted(set(_CPNEWS_CITATION.findall(text))):
+            if citation not in ids and citation.rstrip(".") not in ids:
+                issues.append(
+                    f"Resolve `{citation.rstrip('.')}` against the admitted News Pack items."
+                )
+    return tuple(issues)
 
 
 def checker(layout: MarkdownLayout) -> Check:

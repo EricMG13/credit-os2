@@ -220,6 +220,14 @@ def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None
     )
 
     assert checker(layout)(task, GOLDEN_CP_NEWS_HANDOFF.encode()) == ()
+    for original, replacement, expected in (
+        ("### Credit event timeline", "", "Credit event timeline"),
+        ("### Source coverage and gaps", "### Other coverage", "Source coverage and gaps"),
+        ("news_pack:np-002", "news_pack:np-777", "news_pack:np-777"),
+    ):
+        assert original in GOLDEN_CP_NEWS_HANDOFF
+        changed = GOLDEN_CP_NEWS_HANDOFF.replace(original, replacement)
+        assert any(expected in issue for issue in checker(layout)(task, changed.encode()))
     assert prose_issues(GOLDEN_CP_NEWS_HANDOFF) == ()
     assert lead_issues("CP-NEWS", GOLDEN_CP_NEWS_HANDOFF) == ()
     assert figure_issues(GOLDEN_CP_NEWS_HANDOFF) == ()

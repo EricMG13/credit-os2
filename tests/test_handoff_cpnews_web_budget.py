@@ -98,9 +98,11 @@ def _article_html(quote: str, day: str = "2025-05-10") -> tuple[int, dict[str, s
     return ok(body.encode("utf-8"))
 
 
-def _brave_hits(*items: tuple[str, str]) -> tuple[int, dict[str, str], bytes]:
+def _brave_hits(
+    *items: tuple[str, str], published: str = "2025-05-10"
+) -> tuple[int, dict[str, str], bytes]:
     results = [
-        {"title": title, "url": url, "description": title, "page_age": "2025-05-10"}
+        {"title": title, "url": url, "description": title, "page_age": published}
         for title, url in items
     ]
     return ok(json.dumps({"web": {"results": results}}).encode("utf-8"), "application/json")
@@ -110,7 +112,7 @@ def _news_pack_bytes() -> bytes:
     payload = {
         "schema": "news_pack_model_view/1",
         "issuer": "Northbridge Holdings Ltd",
-        "as_of": "2026-12-01",
+        "as_of": CUTOFF.isoformat(),
         "aliases": ["NBH"],
         "items": [
             {
@@ -154,6 +156,7 @@ def _cpnews_task(
         update={
             "issuer_id": "NBH",
             "issuer_name": "Northbridge Holdings Ltd",
+            "as_of": CUTOFF,
             "case_kind": case_kind,
         }
     )
@@ -1525,3 +1528,45 @@ def test_round3_f4_protect_raw_news_pack_text_linear_and_correct() -> None:
         start = perf_counter()
         _protect_raw_news_pack_text(raw, [], [])
         assert perf_counter() - start < 0.5
+
+
+@pytest.mark.parametrize(
+    ("preset", "freshness"),
+    [
+        ("3M", "2026-09-01to2026-12-01"),
+        ("1Y", "2025-12-01to2026-12-01"),
+    ],
+)
+def test_cpnews_web_search_sends_approved_news_pack_window(
+    tmp_path: Path, preset: str, freshness: str
+) -> None:
+    from datetime import date
+    from urllib.parse import parse_qs, urlsplit
+
+    from test_run_start_news_pack import AS_OF, ENT
+
+    from deploy_workflow.intel import news_pack as np
+
+    preview = np.preview_news_pack(None, ENT, AS_OF, preset)
+    view = np.build_news_pack_model_view(np.build_sealed_news_pack(preview), signal_root=None)
+    news = _cpnews_task(sources={"news_pack_view.json": view.view_bytes})
+    news = replace(news, run=news.run.model_copy(update={"as_of": AS_OF}))
+    net = FakeNet(handler=lambda _host, _path: _brave_hits())
+    runtime = _runtime(net, env={SEARCH_API_KEY_ENV: BRAVE_KEY})
+    cutoff = date(2026, 12, 1)
+    client = WebSearchClient(runtime, cutoff)
+    lookup = WebLookup(RunScope(tmp_path, cutoff, "CP-NEWS"), runtime)
+    init_search_counts(tmp_path, ("CP-NEWS",))
+    tools = ModuleTools(
+        news,
+        tmp_path,
+        lambda _t, _r: (),
+        None,
+        search_client=client,
+        lookup=lookup,
+        lookup_dir=tmp_path,
+    )
+    assert tools.web_search("NBH ratings downgrade").startswith("<<<SEARCH ")
+    (request,) = net.requests
+    assert parse_qs(urlsplit(request[1]).query)["freshness"] == [freshness]
+    assert read_search_counts(tmp_path / "web") == {"CP-NEWS": 1}

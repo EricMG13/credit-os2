@@ -483,9 +483,20 @@ def test_comparison_sanitizes_nested_and_unreadable_json() -> None:
         "duplicate.json": b'{"outer":{"item_kind":"run_local_email"},"outer":{}}',
         "link-only.json": b'{"outer":{"display_only_url":"https://example.com"}}',
         "portal.json": b'{"display_only_url":"https://example.com","portal":"https://example.com"}',
+        "portal.dat": b'[{"schema":"news_pack/1"}]',
+        "private.txt": b"opaque header\nRUN_LOCAL_EMAIL",
+        "malformed.txt": b'{oops "displayOnlyUrl": null',
+        "CP-NEWS.md": b"Coverage omits run_local_email.",
+        "report.html": b"<p>Coverage omits run_local_email.</p>",
     }
     cleaned = cpos._sanitize_comparison_files(files)
-    assert set(cleaned) == {"meta.JSON", "schema.json", "link-only.json"}
+    assert set(cleaned) == {
+        "meta.JSON",
+        "schema.json",
+        "link-only.json",
+        "CP-NEWS.md",
+        "report.html",
+    }
     assert json.loads(cleaned["meta.JSON"]) == {"outer": [{"ok": 1}]}
     assert json.loads(cleaned["link-only.json"]) == {"outer": {}}
 
@@ -606,3 +617,102 @@ def test_standalone_comparison_task_carries_admitted_signal(tmp_path: Path) -> N
         signal_authority_verifier=cpos.make_signal_authority_verifier(sig_root),
     )
     assert seen == [AdmittedSignalSet(store, (prior_item, current_item))]
+
+
+@pytest.mark.parametrize("query_kind", ["vendor", "email_body"])
+def test_dispatch_seeds_private_prose_for_sec_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, query_kind: str
+) -> None:
+    from deploy_workflow.model.handoff import ModuleTools
+    from deploy_workflow.run_events import EVENTS, read_events
+
+    _patch_cpnews_plan(monkeypatch)
+    sig_root = tmp_path / "sig"
+    headline = "Northbridge credit update"
+    hidden = "Confidential Polaris covenant waiver negotiations"
+    ids, _ = _seed(
+        sig_root,
+        [f"v|{VE}|vendor-email://spglobal.com|approved|1|1|{P_IN}|{headline}|Desk note|{PORTAL}"],
+    )
+    with closing(sqlite3.connect(sig_root / "signal" / "signal.db")) as db, db:
+        db.execute("UPDATE sources SET name='Morning Desk' WHERE id=?", (ids["v"],))
+    email = np.parse_run_local_email(
+        _eml(body=("Routine internal discussion. " * 120) + hidden), filename="private.eml"
+    )
+    assert hidden in email.protected_prose and hidden not in email.summary
+    preview = np.preview_news_pack(sig_root, ENT, AS_OF)
+    sealed = np.build_sealed_news_pack(preview, run_local_attachments=[email])
+    events = tmp_path / "outbound-events"
+    query = headline if query_kind == "vendor" else hidden
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        if task.module_id == "CP-NEWS":
+            assert hidden.encode() not in task.sources[np.NEWS_PACK_VIEW_NAME]
+            tools = ModuleTools(task, tmp_path, lambda _t, _r: (), events)
+            assert "QUERY_BLOCKED_LEAK" in tools.sec_efts_search(query)
+            event_path = events / EVENTS
+            (event,) = read_events(event_path)
+            assert event["event"] == "web_query_blocked"
+            assert event["tool"] == "sec_efts_search"
+            assert query not in event_path.read_text()
+            assert task.run_local_filenames == ("private.eml",)
+        return _MD
+
+    cpos.run_handoffs(
+        _cpnews_manifest(tmp_path, sealed),
+        tmp_path / "run",
+        execute=execute,
+        check=lambda _t, _r: (),
+        signal_root=sig_root,
+    )
+
+
+@pytest.mark.parametrize("display_value", [None, PORTAL])
+def test_hash_listed_metadata_txt_is_sanitized_before_cp8_page_reads(
+    tmp_path: Path, display_value: str | None
+) -> None:
+    from deploy_workflow.handoff_delivery import with_receipt
+    from deploy_workflow.model.handoff import ModuleTools
+
+    prior = Run(
+        run_id="prior",
+        issuer_id=ENT.issuer_id,
+        issuer_name=ENT.canonical_name,
+        as_of=date(2026, 11, 30),
+        case_kind="public",
+        pathway="credit_snapshot",
+        requested_modules=("CP-8",),
+    )
+    current = prior.model_copy(update={"run_id": "current", "as_of": AS_OF})
+    # Use legacy bundles without Signal authority so CP-8 can run wholly offline.
+    prior_folder = tmp_path / "prior"
+    _make_bundle(prior_folder, prior, AdmittedSignalSet(), strip_sig=True)
+    files = {path.name: path.read_bytes() for path in prior_folder.iterdir()}
+    receipt = json.loads(files.pop("delivery.json"))
+    files["metadata.txt"] = json.dumps(
+        {"outer": {"displayOnlyUrl": display_value, "ok": 1}}
+    ).encode()
+    for name, raw in with_receipt(files, receipt).items():
+        (prior_folder / name).write_bytes(raw)
+    (tmp_path / "cp8.md").write_bytes(b"Compare.\n")
+    plan = cpos.ComparisonPlan(
+        run=current.model_copy(update={"run_id": "comparison"}),
+        prior=HandoffInput(
+            path="prior/delivery.json",
+            sha256=hashlib.sha256((prior_folder / "delivery.json").read_bytes()).hexdigest(),
+        ),
+        current=_make_bundle(tmp_path / "current", current, AdmittedSignalSet(), strip_sig=True),
+        instructions=HandoffInput(path="cp8.md", sha256=hashlib.sha256(b"Compare.\n").hexdigest()),
+        execution="synthetic",
+    )
+    manifest = tmp_path / "comparison.json"
+    manifest.write_text(plan.model_dump_json())
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        tools = ModuleTools(task, tmp_path, lambda _t, _r: (), None)
+        page = tools.read_pages("prior/metadata.txt", 1, 1)
+        assert '"ok": 1' in page
+        assert "displayOnlyUrl" not in page and PORTAL not in page
+        return cp8_answer(ALL_DIMENSIONS)
+
+    cpos.run_comparison(manifest, tmp_path / "out", execute=execute, check=lambda _t, _r: ())

@@ -24,7 +24,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, DecimalException, Inexact, localcontext
 from functools import partial
 from pathlib import Path, PurePath
@@ -1102,8 +1102,14 @@ def _extract_news_pack_protections(
     extra_files: Sequence[str],
     extra_aliases: Sequence[str],
 ) -> tuple[list[str], list[str], list[str]]:
-    prose = [p.strip() for p in extra_prose if isinstance(p, str) and p.strip()]
-    files = [f.strip() for f in extra_files if isinstance(f, str) and f.strip()]
+    prose = [
+        p.strip() for p in (*task.protected_prose, *extra_prose) if isinstance(p, str) and p.strip()
+    ]
+    files = [
+        f.strip()
+        for f in (*task.run_local_filenames, *extra_files)
+        if isinstance(f, str) and f.strip()
+    ]
     aliases = [a.strip() for a in extra_aliases if isinstance(a, str) and a.strip()]
     if getattr(task, "module_id", "") == "CP-NEWS":
         for source_name in ("news_pack_view.json", "_news_pack.json"):
@@ -1520,7 +1526,27 @@ class ModuleTools:
             return None
         return constructed
 
-    def _reserve_search_slot_if_active(self, query: str, count: int) -> str | None:
+    def _cpnews_search_window(self) -> dict[str, date]:
+        as_of = self.task.run.as_of
+        # Old views and runs without an approved pack use the standard trailing year.
+        fallback = {
+            "date_from": as_of - timedelta(days=min(365, as_of.toordinal() - 1)),
+            "date_to": as_of,
+        }
+        raw = self.task.sources.get("news_pack_view.json")
+        if raw is None:
+            return fallback
+        try:
+            view = json.loads(raw)
+            start = date.fromisoformat(view["window_from"])
+            end = date.fromisoformat(view["window_to"])
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return fallback
+        return {"date_from": start, "date_to": min(end, as_of)}
+
+    def _reserve_search_slot_if_active(
+        self, query: str, count: int, bounds: Mapping[str, date]
+    ) -> str | None:
         if self.lookup_dir is None:
             return None
         counts_path = self.lookup_dir / "web" / SEARCH_COUNTS_FILE
@@ -1533,7 +1559,7 @@ class ModuleTools:
         prepare = getattr(self.search_client, "_prepare_search", None)
         if callable(prepare):
             read_search_counts(self.lookup_dir / "web", allowed_modules=WEB_LOOKUP_MODULES)
-            if isinstance(prepare(query, count), Refused):
+            if isinstance(prepare(query, count, **bounds), Refused):
                 return None
         slot = reserve_search_slot(
             self.lookup_dir,
@@ -1566,8 +1592,6 @@ class ModuleTools:
             if (blocked := self._block_outgoing("web_search", constructed)) is not None:
                 return None, blocked
             query = constructed
-        if (slot_err := self._reserve_search_slot_if_active(query, count)) is not None:
-            return None, slot_err
         return query, None
 
     def web_search(self, query: str, count: int = 8) -> str:
@@ -1576,7 +1600,10 @@ class ModuleTools:
         prepared, error = self._prepare_web_search(query, count)
         if error is not None or prepared is None:
             return error or "ERROR: web_search is not offered to this module"
-        result = self.search_client.search(prepared, count=count)
+        bounds = self._cpnews_search_window() if self.task.module_id == "CP-NEWS" else {}
+        if (slot_err := self._reserve_search_slot_if_active(prepared, count, bounds)) is not None:
+            return slot_err
+        result = self.search_client.search(prepared, count=count, **bounds)
         if (
             self.depth_tracker is not None
             and prepared.strip()

@@ -157,6 +157,24 @@ def _parse_utc(raw: object) -> datetime | None:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
+def run_local_exclusion(date_utc: object, as_of: date) -> str | None:
+    published = _parse_utc(date_utc)
+    return "run_local_after_as_of" if published is not None and published.date() > as_of else None
+
+
+def _seal_local_attachments(
+    attachments: Iterable[RunLocalEmailItem], as_of: date
+) -> list[dict[str, Any]]:
+    dedup = {(item.id, item.sha256): item for item in attachments}
+    sealed = []
+    for _, item in sorted(dedup.items()):
+        record = asdict(item)
+        if reason := run_local_exclusion(item.date_utc, as_of):
+            record["excluded_reason"] = reason
+        sealed.append(record)
+    return sealed
+
+
 def _cjson(payload: Mapping[str, Any]) -> bytes:
     txt = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return txt.encode() + b"\n"
@@ -386,8 +404,7 @@ def update_sealed_run_local_attachments(
 ) -> bytes:
     """Replace ``run_local_attachments`` on an existing sealed pack without re-querying Signal."""
     sealed = load_sealed_news_pack(sealed_raw)
-    dedup = {(a.id, a.sha256): a for a in attachments}
-    loc_d = [asdict(dedup[k]) for k in sorted(dedup)]
+    loc_d = _seal_local_attachments(attachments, date.fromisoformat(sealed["as_of"]))
     updated = _cjson({**sealed, "run_local_attachments": loc_d})
     load_sealed_news_pack(updated)
     return updated
@@ -400,22 +417,25 @@ def build_sealed_news_pack(
     run_local_attachments: Iterable[RunLocalEmailItem] = (),
 ) -> bytes:
     """Serialize canonical sorted-key UTF-8 news_pack/1 JSON bytes."""
-    desel = sorted({str(x).strip() for x in deselected_item_ids if str(x).strip()})
+    desel = {str(x).strip() for x in deselected_item_ids if str(x).strip()}
+    desel.update(
+        it.id for it in preview.items if not it.ai_permitted and it.source_kind != "filing"
+    )
     sel = sorted(
-        (it for it in preview.items if it.id not in frozenset(desel)),
+        (it for it in preview.items if it.id not in desel),
         key=lambda it: (_parse_utc(it.published_at) or datetime.min.replace(tzinfo=UTC), it.id),
         reverse=True,
     )
     sid = preview.signal_store_id.strip() if sel and preview.signal_store_id else None
     if sel and not sid:
         raise ValueError("signal_store_id is required when Signal items are selected")
-    dedup, win = {(a.id, a.sha256): a for a in run_local_attachments}, preview.window
+    win = preview.window
     sel_d = [{**asdict(it), "matched_fields": list(it.matched_fields)} for it in sel]
-    loc_d = [asdict(dedup[k]) for k in sorted(dedup)]
+    loc_d = _seal_local_attachments(run_local_attachments, preview.as_of)
     return _cjson(
         {
             "as_of": preview.as_of.isoformat(),
-            "deselected_item_ids": desel,
+            "deselected_item_ids": sorted(desel),
             "issuer_id": preview.issuer_id,
             "issuer_name": preview.issuer_name,
             **({"issuer_entity": asdict(preview.entity)} if preview.entity is not None else {}),
@@ -613,7 +633,9 @@ def _eval_and_admit(
         l_ex, l_ex_ep = _int_val(ex_p, "shared_excerpt_permitted"), _int_val(ex_ep, "excerpt_epoch")
     except ValueError:
         return _record_ev(acc, item, f"{pfx}_ai_disabled")
-    if kd_s != "filing" and (l_ai != 1 or l_ai_ep != item["ai_epoch"]):
+    if kd_s != "filing" and (
+        item.get("ai_permitted") is not True or l_ai != 1 or l_ai_ep != item["ai_epoch"]
+    ):
         return _record_ev(acc, item, f"{pfx}_ai_disabled")
     if (res := _eval_story_summary(item, st_row, (kd_s, l_ex, l_ex_ep), acc)) is None:
         return None
@@ -628,6 +650,26 @@ def _eval_and_admit(
     acc.view_items.append(_vr(iid, item["published_at"], v_sn, v_tt, v_sm))
     acc.admitted.append(AdmittedSignalItem(sid, kd_s, s_url, used_ex, l_ai_ep, l_ex_ep))
     return None
+
+
+def _add_local_evidence(acc: _Acc, attachments: Iterable[Mapping[str, Any]], as_of: date) -> None:
+    for att in attachments:
+        summary = str(att["summary"])
+        subject = str(att["subject"])
+        acc.prose.extend(x for x in (subject, summary, str(att["protected_prose"])) if x.strip())
+        if reason := run_local_exclusion(att["date_utc"], as_of):
+            _record_ev(acc, att, reason)
+            continue
+        label = _scrub_urls(f"Run-local email ({att['filename']})")
+        acc.view_items.append(
+            _vr(
+                str(att["id"]),
+                att["date_utc"],
+                label,
+                _scrub_urls(subject),
+                _scrub_urls(summary)[: _san.SUMMARY_LIMIT],
+            )
+        )
 
 
 def build_news_pack_model_view(
@@ -659,13 +701,7 @@ def build_news_pack_model_view(
                 _eval_and_admit(
                     it, live[1].get(int(it["source_id"])), live[2].get(int(it["story_id"])), acc
                 )
-    for att in sealed["run_local_attachments"]:
-        sm, fn = _scrub_urls(str(att["summary"]))[: _san.SUMMARY_LIMIT], str(att["filename"])
-        lbl, subj = _scrub_urls(f"Run-local email ({fn})"), _scrub_urls(str(att["subject"]))
-        acc.view_items.append(_vr(str(att["id"]), att["date_utc"], lbl, subj, sm))
-        acc.prose.extend(
-            x for x in (str(att["subject"]), sm, str(att["protected_prose"])) if x.strip()
-        )
+    _add_local_evidence(acc, sealed["run_local_attachments"], date.fromisoformat(sealed["as_of"]))
     _min_dt = datetime.min.replace(tzinfo=UTC)
     acc.view_items.sort(
         key=lambda r: (_parse_utc(r["published_at"]) or _min_dt, str(r["id"])), reverse=True
@@ -678,7 +714,9 @@ def build_news_pack_model_view(
         "omitted_counts": om_c,
         "redacted_excerpt_counts": red_c,
         "schema": NEWS_PACK_VIEW_SCHEMA,
+        "window_from": sealed["window_from"],
         "window_label": sealed["window_label"],
+        "window_to": sealed["window_to"],
     }
     adm = (
         AdmittedSignalSet(sealed_sid).with_items(acc.admitted, signal_store_id=sealed_sid)
