@@ -14,7 +14,7 @@ import { fetchCoverageTracePage } from "./workbenchApi";
 import type { CoverageEnvelope, IssuerDetail, QueryRow, TraceOperand } from "./workbenchTypes";
 
 const hCls = "text-small font-semibold text-text-primary";
-const link = { color: "link-gray", className: "min-h-8" } as const;
+const link = { color: "link-gray", className: "min-h-8 min-w-8" } as const;
 const s = (v?: string | number | null) => String(v ?? "");
 const w = (v?: string | number | null) => serviceText(s(v) || "–");
 const rtg = (v?: string | null) => w(v === "NR" ? null : v);

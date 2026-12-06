@@ -46,6 +46,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   let sectorEntities: string[] | undefined;
   vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     const route = address.split("/").at(-1);
+    if (address.startsWith("/connected/screens")) return new Response(null, { status: 404 });
     if (route === "meta") return envelope("R1", meta);
     if (route?.startsWith("written?")) {
       const { searchParams } = new URL(address, "https://test.invalid");

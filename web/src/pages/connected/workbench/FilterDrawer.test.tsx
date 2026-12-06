@@ -32,6 +32,8 @@ function renderWorkbench(rvLoaded = false) {
         Response.json({ schemaVersion: 2, snapshotRevision: "one", warnings: [], data }),
       );
     if (url === "/connected/coverage/meta") return envelope({ ...meta, rvLoaded });
+    if (typeof url === "string" && url.startsWith("/connected/screens"))
+      return Promise.resolve(new Response("{}", { status: 404 }));
     if (url !== "/connected/coverage/query" || typeof init?.body !== "string")
       throw new Error("Expected a Coverage query");
     queries.push(JSON.parse(init.body) as QuerySpec);

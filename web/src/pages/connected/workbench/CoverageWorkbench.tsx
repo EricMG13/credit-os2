@@ -25,17 +25,17 @@ import {
   toggleKey,
   written,
 } from "./MonitorLens";
-import { DEFAULT_SELECTION, ScopeBar, type WorkbenchLens } from "./ScopeBar";
+import { useSavedViewState } from "./SavedViewsMenu";
+import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
 import { QualitativeLens } from "./QualitativeLens";
 import { ScreenerLens } from "./ScreenerLens";
-import type { ScreenerMode } from "./screenerPacks";
 import {
   CoverageHttpError,
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
-import type { CoverageEnvelope, HeatmapCell, MetaPayload, SortSpec } from "./workbenchTypes";
+import type { CoverageEnvelope, HeatmapCell, MetaPayload } from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
   if (error instanceof CoverageHttpError) return error;
@@ -208,17 +208,11 @@ function Monitor({
   const refreshedNotice = useRef(false);
   const [trace, setTrace] = useState<string | null>(null);
   const checked = useState(() => new Set<string>());
-  const [lens, setLens] = useState<WorkbenchLens>("monitor");
-  const [screenerMode, setScreenerMode] = useState<ScreenerMode>("issuers");
-  const [screenerSort, setScreenerSort] = useState<SortSpec>({ field: "issuer.name", dir: "asc" });
-  const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
-    ...DEFAULT_SELECTION,
-    filters: linkedIssuer
-      ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
-      : DEFAULT_SELECTION.filters,
-  }));
-  const queryMode: ScreenerMode = lens === "screener" ? screenerMode : "issuers";
-  const activeSort = lens === "screener" ? screenerSort : undefined;
+  const preview = meta.data.runStates.includes("Test preview");
+  const view = useSavedViewState(meta.data, linkedIssuer, readOnly || preview);
+  const { selection, setSelection, lens, setLens, screenerMode, unsupported } = view;
+  const queryMode = lens === "screener" ? screenerMode : "issuers";
+  const activeSort = lens === "screener" ? view.screener.sort : undefined;
   const { heatmap } = selection.filters;
   const baseKey = JSON.stringify([
     selection.scope,
@@ -226,7 +220,6 @@ function Monitor({
     selection.period,
     withoutField(selection.filters, "heatmap"),
   ]);
-  const cohortKey = `${baseKey}:${queryMode}`;
   const { selector: period } = selection.period;
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
@@ -237,6 +230,7 @@ function Monitor({
   }, []);
   const loadQuery = useCallback(
     async (signal: AbortSignal) => {
+      if (unsupported) return undefined;
       const snapshotRevision = revision.current;
       const spec = {
         snapshotRevision,
@@ -244,11 +238,11 @@ function Monitor({
         recommendationReference: selection.reference.selector,
         periodKey,
         ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
-        ...(activeSort ? { sort: [activeSort] } : {}),
+        ...(activeSort ? { sort: activeSort } : {}),
         cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
         filter: filterAst({ ...selection.filters, heatmap: undefined }),
       };
-      const cellFilter = heatmap ? filterAst(selection.filters) : null;
+      const cellFilter = selection.filters.heatmap ? filterAst(selection.filters) : null;
       const reply = await queryWithRevisionRecovery(
         spec,
         cellFilter,
@@ -260,9 +254,9 @@ function Monitor({
       if (revision.current !== reply.snapshotRevision) refreshRevision(reply.snapshotRevision);
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, baseKey, cohortKey, queryMode, selection, activeSort, refreshed };
+      return { ...reply, baseKey, queryMode, selection, activeSort, refreshed };
     },
-    [selection, heatmap, baseKey, cohortKey, periodKey, queryMode, activeSort, refreshRevision],
+    [selection, baseKey, periodKey, queryMode, activeSort, refreshRevision, unsupported],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const reloadRevision = useCallback<typeof refreshRevision>(
@@ -275,11 +269,10 @@ function Monitor({
     [refreshRevision, retry],
   );
   const getRevision = useCallback(() => revision.current, []);
-  const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
   const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
   const result =
-    okValue?.cohortKey === cohortKey && okValue.queryMode === queryMode ? okValue : undefined;
+    okValue?.baseKey === baseKey && okValue.queryMode === queryMode ? okValue : undefined;
   const modePending = Boolean(
     okValue && okValue.baseKey === baseKey && okValue.queryMode !== queryMode,
   );
@@ -287,15 +280,9 @@ function Monitor({
   const viewPending =
     modePending || revisionPending || Boolean(result && result.activeSort !== activeSort);
   const updating = viewPending || Boolean(result && result.selection !== selection);
-  const changeLens = (next: WorkbenchLens) => {
-    if (next === "monitor") setScreenerSort({ field: "issuer.name", dir: "asc" });
-    setLens(next);
-  };
   const showScreener = lens === "screener" && Boolean(result || modePending);
   const workspaceEmpty = meta.data.totalCount === 0;
-  const clearAll = () => {
-    setSelection(DEFAULT_SELECTION);
-  };
+  const clearAll = setSelection.bind(null, DEFAULT_SELECTION);
   const toggleHeatmap = ({ credit, valuation }: HeatmapCell) => {
     setSelection((current) => {
       const active = current.filters.heatmap;
@@ -378,7 +365,8 @@ function Monitor({
         meta={meta.data}
         selection={selection}
         lens={lens}
-        onLensChange={changeLens}
+        onLensChange={setLens}
+        toolbarExtra={view.toolbarExtra}
         onChange={(next) => {
           setSelection(
             JSON.stringify(next.reference.selector) === JSON.stringify(selection.reference.selector)
@@ -395,7 +383,9 @@ function Monitor({
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />
       ))}
-      {showScreener ? (
+      {unsupported ? (
+        <Alert tone="info" title={unsupported} />
+      ) : showScreener ? (
         <ScreenerLens
           rows={data?.rows ?? []}
           totalCount={data?.totalCount ?? 0}
@@ -407,9 +397,8 @@ function Monitor({
           periodKey={periodKey}
           filter={filterAst(selection.filters)}
           mode={screenerMode}
-          onModeChange={setScreenerMode}
-          sort={screenerSort}
-          onSortChange={setScreenerSort}
+          key={view.seq}
+          {...view.screener}
           selectedIssuer={linked}
           onRevisionRefresh={reloadRevision}
           onIssuer={(key) => {
@@ -418,8 +407,7 @@ function Monitor({
         />
       ) : !data ? (
         <Pending value={failure} error={error} retry={retry} />
-      ) : data.rows.length === 0 &&
-        (!data.portfolioSummary || selection.filters.leaves.length > 0 || heatmap) ? (
+      ) : data.rows.length === 0 && (!data.portfolioSummary || filterAst(selection.filters)) ? (
         <CleanEmptyState
           title={workspaceEmpty ? "No published runs yet" : "No issuers match current filters"}
           description={

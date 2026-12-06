@@ -44,6 +44,7 @@ const gone = (c: string) =>
   Response.json({ error: "snapshot_expired", currentRevision: c }, { status: 410 });
 function reply(address: string, rev?: string) {
   const { pathname: p, searchParams: q } = new URL(address, location.origin);
+  if (p.startsWith("/connected/screens")) return new Response("{}", { status: 404 });
   if (p.endsWith("/meta")) return ok(meta);
   if (p === url) return ok(iss);
   if (p.endsWith("/issuer/peer")) return ok(peer);

@@ -56,7 +56,11 @@ beforeEach(() => {
   fetcher.mockImplementation((url) =>
     Promise.resolve(url === COVERAGE_META_ADDRESS ? envelope(meta) : result()),
   );
-  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
+    url === "/connected/screens?schema=2"
+      ? Promise.resolve(new Response(null, { status: 404 }))
+      : fetcher(url, init),
+  );
 });
 afterEach(() => {
   cleanup();

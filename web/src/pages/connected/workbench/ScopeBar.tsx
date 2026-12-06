@@ -1,18 +1,18 @@
+import type { ReactNode } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { RemovableChip } from "@/components/kit/Chip";
 import { serviceText } from "../api";
-import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
-import type { FilterSet } from "./FilterDrawerTabs";
+import { AppliedChips, FilterDrawer, filterAst, NO_FILTERS, withoutField } from "./FilterDrawer";
+import { isCompletenessFlag, type FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
-export type WorkbenchLens =
-  "monitor" | "screener" | "charts_compare" | "credit_risk" | "qualitative";
+import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
   "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
 const LENS_OFF = "text-text-secondary hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
-type Selection = {
+export type Selection = {
   scope: Choice<ScopeSelector>;
   reference: Choice<RecRefSelector>;
   period: Choice<PeriodSelector>;
@@ -66,18 +66,74 @@ function periodChoice(key: string): Choice<PeriodSelector> {
   const label = key.replace(/^(FY|FQ|LTM|9M|H1|H2|YTD|PYTD|PF):(\d{4})-Q([1-4])$/, "Q$3 $2 · $1");
   return { label, selector: { kind: "group", key } };
 }
+const isLeaf = (n: FilterNode) => n.op === "eq" || n.op === "in" || n.op === "between";
+function filtersFromNode(node: FilterNode): FilterSet {
+  const children = node.op === "and" ? node.children : [node];
+  const score = (axis: "credit" | "valuation") => {
+    const fields = [`rec.${axis}_score`, `cp2.scores.${axis}`];
+    const matches = children.filter((n) => "field" in n && fields.includes(n.field));
+    const [match] = matches.length === 1 ? matches : [];
+    return match?.op === "eq" && typeof match.value === "number" && !match.includeMissing
+      ? { node: match, value: match.value }
+      : undefined;
+  };
+  const credit = score("credit");
+  const valuation = score("valuation");
+  const heatmap = credit && valuation && { credit: credit.value, valuation: valuation.value };
+  const groups = children
+    .filter((n) => "children" in n)
+    .filter((n) => n.children.length > 0 && n.children.every(isCompletenessFlag));
+  const leaves = children.filter(isLeaf);
+  const noFlags = leaves.every((n) => !n.field.startsWith("completeness."));
+  const [group] = noFlags && groups.length === 1 ? groups : [];
+  const scores: FilterNode[] = heatmap ? [credit.node, valuation.node] : [];
+  const flags = group?.children.filter(isLeaf);
+  return {
+    heatmap,
+    completeness: group?.op === "or" ? "or" : "and",
+    leaves: leaves.filter((leaf) => !scores.includes(leaf)).concat(flags ?? []),
+    extra: children.filter((child) => child !== group && !isLeaf(child)),
+  };
+}
+const selectorKey = (selector: ScopeSelector | RecRefSelector) =>
+  JSON.stringify(Object.entries(selector).sort(([a], [b]) => a.localeCompare(b)));
+function savedPeriodChoice(period: SavedViewV2["period"]): Choice<PeriodSelector> {
+  if (period.mode === "group") return periodChoice(period.groupId);
+  if (period.mode === "latest") return DEFAULT_SELECTION.period;
+  const { start, end } = period;
+  return { label: `${start} – ${end}`, selector: { kind: "range", start, end } };
+}
+export function selectionFromSavedView(view: SavedViewV2, meta: MetaPayload): Selection {
+  const { scope, period, recommendationReference } = view;
+  const pick = <T extends ScopeSelector | RecRefSelector>(choices: Choice<T>[], selector: T) => {
+    const key = selectorKey(selector);
+    return (
+      choices.find((c) => selectorKey(c.selector) === key) ?? { label: "Saved selection", selector }
+    );
+  };
+  const target: ScopeSelector =
+    scope.kind === "sector" ? { kind: "sector", values: [scope.sector] } : scope;
+  return {
+    scope: pick(scopeChoices(meta), target),
+    reference: pick(referenceChoices(meta), recommendationReference),
+    period: savedPeriodChoice(period),
+    filters: filtersFromNode(view.filter),
+  };
+}
 export function ScopeBar({
   meta,
   selection,
   lens = "monitor",
   onLensChange,
   onChange,
+  toolbarExtra,
 }: {
   meta: MetaPayload;
   selection: Selection;
-  lens?: WorkbenchLens;
-  onLensChange?: (lens: WorkbenchLens) => void;
+  lens?: SavedViewV2["lens"];
+  onLensChange?: (lens: SavedViewV2["lens"]) => void;
   onChange: (selection: Selection) => void;
+  toolbarExtra?: ReactNode;
 }) {
   const choose = <K extends "scope" | "reference" | "period">(
     key: K,
@@ -86,10 +142,11 @@ export function ScopeBar({
   ) => {
     const options = new Map(choices.map((choice) => [JSON.stringify(choice.selector), choice]));
     const selected = JSON.stringify(selection[key].selector);
+    if (!options.has(selected)) options.set(selected, selection[key]);
     return (
       <SelectMenu
         label={label}
-        value={options.has(selected) ? selected : null}
+        value={selected}
         options={Array.from(options, ([value, choice]) => ({
           value,
           label: serviceText(choice.label),
@@ -137,10 +194,11 @@ export function ScopeBar({
             </button>
           ))}
         </nav>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span role="status" className="text-small text-text-secondary">
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
           </span>
+          {toolbarExtra}
           <FilterDrawer meta={meta} filters={selection.filters} onApply={changeFilters} />
         </div>
       </div>
@@ -149,7 +207,7 @@ export function ScopeBar({
         {choose("reference", "Recommendation reference", referenceChoices(meta))}
         {choose("period", "Period", [DEFAULT_SELECTION.period, ...meta.periods.map(periodChoice)])}
       </div>
-      {(active.length > 0 || selection.filters.leaves.length > 0 || selection.filters.heatmap) && (
+      {(active.length > 0 || filterAst(selection.filters)) && (
         <div role="group" aria-label="Active filters" className="flex flex-wrap items-center gap-2">
           {active.map((key) => (
             <RemovableChip key={key} onRemove={clear(key)}>
