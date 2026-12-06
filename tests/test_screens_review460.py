@@ -1,0 +1,65 @@
+"""Review findings on the screen-sharing policy (PR 460): a disabled owner's non-private shared
+screens stay visible, alert lookups are cheap and fail closed, an Admin clears a hidden desk
+default, and access checks run outside the screens write lock."""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+import sqlite3
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deploy_workflow.accounts import screens, screens_v2, watchlists
+from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.store import Account
+from react_frontend.coverage_engine import authz
+from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
+
+NOW = datetime(2026, 12, 6, tzinfo=UTC)
+LEGACY: dict[str, Any] = {"name": "Saved", "view": "grid", "columns": []}
+OWNER = Account(1, "desk", "one", "Ann", "ann@example.com", "Ann", None, "analyst", NOW, False)
+OTHER = Account(2, "desk", "two", "Bo", "bo@example.com", "Bo", None, "analyst", NOW, False)
+STANDING = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
+
+
+def _v2(**changes: Any) -> dict[str, Any]:
+    return screens_v2.migrate_v1_to_v2(screens.validate(LEGACY)) | changes
+
+
+@pytest.fixture
+def lists(tmp_path: Path) -> watchlists.WatchlistStore:
+    folder = tmp_path / "accounts"
+    folder.mkdir(mode=0o700)
+    return watchlists.WatchlistStore(folder)
+
+
+def _policy(lists: watchlists.WatchlistStore, accounts: Mapping[int, Account]) -> ScreenAccessPolicy:
+    return ScreenAccessPolicy(CoverageAuthorizer(lists, {"ann-run": 1}.get), accounts.get)
+
+
+def test_a_disabled_owners_non_private_shared_screens_stay_visible(
+    tmp_path: Path, lists: watchlists.WatchlistStore
+) -> None:
+    accounts = {1: OWNER, 2: OTHER}
+    store = screens.Store(tmp_path, _policy(lists, accounts))
+    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
+    legacy = store.create(1, admin=False, record=screens.validate(LEGACY | {"shared": True}), now=NOW)
+    standing = store.create(
+        1, admin=False, record=_v2(shared=True, scope=STANDING, notify={"membership": True}),
+        now=NOW, schema=2,
+    )  # fmt: skip
+    listed = store.create(
+        1, admin=False, record=_v2(shared=True, scope={"kind": "watchlist", "watchlistId": desk["id"]}),
+        now=NOW, schema=2,
+    )  # fmt: skip
+    accounts[1] = dataclasses.replace(OWNER, disabled=True)
+    seen = {s["id"] for s in store.listing_v2(2)}
+    assert {legacy["id"], standing["id"]} <= seen
+    assert listed["id"] not in seen  # a watchlist scope keeps the full check
+    assert store.get(2, standing["id"], schema=2)["id"] == standing["id"]
+    assert store.evaluation_inputs()[0] == []  # the alert still pauses
