@@ -104,18 +104,106 @@ def test_a_failing_compaction_is_retried_at_most_every_fifteen_minutes(
 
     real = sqlite3.connect
     monkeypatch.setattr(market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Counting))
-    desk.purge_history()
+    desk.purge_history()  # the owed state comes from the public path: a purge whose VACUUM fails
     assert len(attempts) == 1
     attempts.clear()
-    with closing(real(tmp_path / "_engine" / "market.sqlite")) as db:
-        db.execute("UPDATE store_compaction SET pending = 1")
-        db.commit()
-    now = [datetime(2026, 12, 6, 9, tzinfo=UTC)]
-    other = market.Desk(tmp_path, clock=lambda: now[0])
-    other._compact_if_owed()
-    now[0] += timedelta(minutes=14)
-    other._compact_if_owed()
-    assert len(attempts) == 1
-    now[0] += timedelta(minutes=2)
-    other._compact_if_owed()
+    other = market.Desk(tmp_path)
+    mono = [1000.0]
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", lambda: mono[0])
+        other._compact_if_owed()
+        mono[0] += 14 * 60
+        other._compact_if_owed()
+        assert len(attempts) == 1
+        mono[0] += 2 * 60
+        other._compact_if_owed()
     assert len(attempts) == 2
+
+
+class _Counting(_VacuumFails):
+    """A connection whose VACUUM fails; every attempt is recorded in `ATTEMPTS`."""
+
+    ATTEMPTS: list[str] = []  # noqa: RUF012
+
+    def execute(self, sql: str, *args: Any) -> Any:
+        if sql.strip().upper().startswith("VACUUM"):
+            self.ATTEMPTS.append(sql)
+        return super().execute(sql, *args)
+
+
+def _stepping(value: list[float]) -> Any:
+    return lambda: value[0]
+
+
+def test_the_retry_timer_follows_the_monotonic_clock_not_the_wall_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
+    _Counting.ATTEMPTS = []
+    real = sqlite3.connect
+    monkeypatch.setattr(market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_Counting))
+    desk.purge_history()
+    _Counting.ATTEMPTS.clear()
+    wall = [datetime(2026, 12, 6, 9, tzinfo=UTC)]
+    other = market.Desk(tmp_path, clock=lambda: wall[0])
+    mono = [1000.0]
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", _stepping(mono))
+        other._compact_if_owed()
+        assert len(_Counting.ATTEMPTS) == 1
+        wall[0] -= timedelta(hours=1)  # the wall clock steps back an hour
+        mono[0] += 16 * 60
+        other._compact_if_owed()
+    assert len(_Counting.ATTEMPTS) == 2  # the monotonic 16 minutes elapsed: it retries
+
+
+def test_a_wall_clock_jump_forward_does_not_trigger_an_early_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
+    _Counting.ATTEMPTS = []
+    real = sqlite3.connect
+    monkeypatch.setattr(market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_Counting))
+    desk.purge_history()
+    _Counting.ATTEMPTS.clear()
+    wall = [datetime(2026, 12, 6, 9, tzinfo=UTC)]
+    other = market.Desk(tmp_path, clock=lambda: wall[0])
+    mono = [1000.0]
+    with monkeypatch.context() as patch:
+        patch.setattr(market, "monotonic", _stepping(mono))
+        other._compact_if_owed()
+        wall[0] += timedelta(days=1)
+        mono[0] += 60
+        other._compact_if_owed()
+    assert len(_Counting.ATTEMPTS) == 1
+
+
+def _pending(root: Path) -> int:
+    with closing(sqlite3.connect(root / "_engine" / "market.sqlite")) as db:
+        return int(db.execute("SELECT pending FROM store_compaction WHERE id = 1").fetchone()[0])
+
+
+def test_a_mark_landing_between_vacuum_and_the_clear_survives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = _replaced_desk(tmp_path, monkeypatch, MARK)
+    other = market.Desk(tmp_path)
+    other._compact = lambda: None  # type: ignore[method-assign,assignment]  # it only marks
+    real = sqlite3.connect
+    fired = [False]
+
+    class Interleaved(sqlite3.Connection):
+        def execute(self, sql: str, *args: Any) -> Any:
+            result = super().execute(sql, *args)
+            if sql.strip().upper().startswith("VACUUM") and not fired[0]:
+                fired[0] = True  # a purge in another desk commits right after the VACUUM
+                other.purge_history()
+            return result
+
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=Interleaved)
+    )
+    desk.purge_history()
+    monkeypatch.setattr(market.sqlite3, "connect", real)
+    assert fired[0]
+    assert _pending(tmp_path) == 1  # the later mark was not cleared by the earlier VACUUM

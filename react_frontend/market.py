@@ -417,7 +417,8 @@ _STORE_TABLES = (
     # `_bring_to_shape` refuses a table with extra columns, so a column there would break a
     # downgrade, while main ignores extra tables.
     """CREATE TABLE IF NOT EXISTS store_compaction (
-        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0)""",
+        id INTEGER PRIMARY KEY CHECK (id = 1), pending INTEGER NOT NULL DEFAULT 0,
+        generation INTEGER NOT NULL DEFAULT 0, stamp INTEGER NOT NULL DEFAULT -1)""",
     *market_history.HISTORY_TABLES,
 )
 
@@ -1447,7 +1448,7 @@ class Desk:
         self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
         self._pinned_loaded: bool = False
         self._pin_epoch = 0
-        self._compact_retry_at: datetime | None = None
+        self._compact_retry_at: float | None = None  # a `monotonic()` time
         self._pin_inflight: threading.Event | None = None
         self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
@@ -1565,7 +1566,9 @@ class Desk:
         retried by the worker, not an error."""
         with self._lock, closing(self._connect()) as db, _transaction(db, "BEGIN IMMEDIATE"):
             revision = market_history.purge_history_rows(db, self._clock())
-            db.execute("UPDATE store_compaction SET pending = 1 WHERE id = 1")
+            db.execute(
+                "UPDATE store_compaction SET pending = 1, generation = generation + 1 WHERE id = 1"
+            )
             hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
@@ -1583,8 +1586,14 @@ class Desk:
             _refuse_links(self._store)
             with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
                 db.execute("PRAGMA secure_delete = ON")
+                generation = db.execute(
+                    "SELECT generation FROM store_compaction WHERE id = 1"
+                ).fetchone()[0]
                 db.execute("VACUUM")
-                db.execute("UPDATE store_compaction SET pending = 0 WHERE id = 1")
+                db.execute(
+                    "UPDATE store_compaction SET pending = 0 WHERE id = 1 AND generation = ?",
+                    (generation,),
+                )
         except sqlite3.Error as error:
             _LOGGER.warning(
                 "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
@@ -1603,12 +1612,12 @@ class Desk:
         """The worker's retry of an owed compaction, at most once per `_COMPACT_RETRY` after a
         failure. VACUUM runs with `_lock` released."""
         retry_at = self._compact_retry_at
-        if retry_at is not None and self._clock() < retry_at:
+        if retry_at is not None and monotonic() < retry_at:
             return
         if not self._compaction_owed():
             return
         if not self._compact():
-            self._compact_retry_at = self._clock() + _COMPACT_RETRY
+            self._compact_retry_at = monotonic() + _COMPACT_RETRY.total_seconds()
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
         with self._lock:
