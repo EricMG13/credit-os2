@@ -1628,10 +1628,10 @@ class Desk:
         generation: int | None = None,
         deadline_s: float | None = None,
     ) -> None:
-        """Store the Signal projection's pins. It writes only when the identities or generation differ from what is stored, found first
-        without the write lock. With `deadline_s`, the desk lock and SQLite's busy wait are bounded
-        by what remains of it: on timeout the stored pins stay as they are, one warning is logged
-        and the caller keeps its cached pins."""
+        """Store the Signal projection's pins. It writes only when the identities or generation
+        differ from what is stored, found first without the write lock. With `deadline_s`, the
+        desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
+        pins stay as they are, one warning is logged and the caller keeps its cached pins."""
         t0 = monotonic()
 
         def left() -> float | None:

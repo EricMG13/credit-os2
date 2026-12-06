@@ -1,4 +1,4 @@
-"""D: a failing `on_pass` is logged and the signal loop survives; the answer path reports the commit."""
+"""D: a failing `on_pass` is logged and the signal loop survives; the answer path survives."""
 
 from __future__ import annotations
 
