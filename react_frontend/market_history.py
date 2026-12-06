@@ -315,7 +315,9 @@ def instrument_series(
         if keys is not None and key not in keys:
             continue
         if kind == _INSTRUMENT_CONFLICT:
-            withheld.add(key)
+            if conflicts is not None:
+                conflicts.add(key)
+            continue
         if kind not in durable:
             continue
         if key.startswith("bbg:"):

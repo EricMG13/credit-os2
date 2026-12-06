@@ -1,6 +1,7 @@
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
@@ -67,14 +68,24 @@ def test_same_day_conflicting_bids_warn_when_withheld() -> None:
     alpha = _row(3, "Alpha", "300", figi=figi)
     rows = tuple(
         replace(alpha, line=line, values=dict(alpha.values, Bid=RvValue(Decimal(bid))))
-        for line, bid in [(3, "98"), (4, "90")]
+        for line, bid in [(2, "96"), (3, "98"), (4, "90")]
     )
     with closing(sqlite3.connect(":memory:")) as db:
         market_history.ensure_history_schema(db)
-        market_history.record_snapshot(db, _book(NOW.date(), NOW, rows))
-        db.commit()
-        history = live_market._stored_series(db, {f"figi:{figi}": ("alpha", "Alpha", "loan-1")})
-    svc = _service([{"key": "alpha"}], rvHistory=history)
-    reply = svc.series(LOCAL, {"entities": ["alpha"], "rvOverlay": "Bid"})
-    assert reply["data"]["rvHistory"] == []
-    assert any("withheld" in warning.lower() for warning in reply["warnings"])
+        dec4, dec5 = date(2026, 12, 4), date(2026, 12, 5)
+        warning = "Ambiguous RV instrument history rows were withheld."
+        for day, snapshot, expected, warnings in (
+            (dec4, rows[:1], [("2026-12-04", "96")], []),
+            (dec5, rows[1:], [("2026-12-04", "96")], [warning]),
+            (dec5, rows[1:2], [("2026-12-04", "96"), ("2026-12-05", "98")], []),
+        ):
+            assert market_history.record_snapshot(db, _book(day, NOW, snapshot))
+            db.commit()
+            owners = {f"figi:{figi}": ("alpha", "Alpha", "loan-1")}
+            history = live_market._stored_series(db, owners)
+            db.commit()
+            svc = _service([{"key": "alpha"}], rvHistory=history)
+            reply = svc.series(LOCAL, {"entities": ["alpha"], "rvOverlay": "Bid"})
+            (series,) = reply["data"]["rvHistory"]
+            assert [(p["date"], p["value"]) for p in series["points"]] == expected
+            assert reply["warnings"] == warnings
