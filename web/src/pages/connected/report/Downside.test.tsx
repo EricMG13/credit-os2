@@ -508,6 +508,19 @@ it("reads retained CP-2A scenario and metric registers without losing units, sig
   expect(tile()).not.toHaveTextContent(/Calculation status|negative FCF is a valid numerator/);
 });
 
+it("reads typed T2DS.1 cases the same with an added Designation column", () => {
+  const plain = downsideView(typedEntry());
+  const source = typedEntry();
+  const register = source.sections[1]?.blocks[0];
+  if (register?.type !== "table") throw new Error("scenario register missing");
+  register.headers.splice(1, 0, "Designation");
+  const labels = ["Control", "Sensitivity", "Downside", "Sensitivity"];
+  register.rows.forEach(({ cells }, at) => cells.splice(1, 0, labels[at] ?? ""));
+  const data = downsideView(source);
+  expect(plain?.cases.length).toBe(4);
+  expect(data?.cases).toEqual(plain?.cases);
+});
+
 it("does not attach a rounded summary label to a different exact shock pair", () => {
   const source = typedEntry();
   const register = source.sections[1]?.blocks[0];

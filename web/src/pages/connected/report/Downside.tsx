@@ -117,7 +117,7 @@ function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
 }
 
 function typedScenarioCases(entry: OutputEntry, register: Table): Scenario[] {
-  if (register.headers.join("|") !== TYPED_SCENARIOS.join("|")) return [];
+  if (!TYPED_SCENARIOS.every((header) => register.headers.includes(header))) return [];
   const summary = namedTable(entry, "Downside stress", [
     "Case",
     "EBITDA fall / cash-interest increase",

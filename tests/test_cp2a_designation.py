@@ -1,6 +1,7 @@
 """CP-2A designates its downside scenario in T2DS.1 (`docs/rulings/2026-12-06-cp2a-
 downside-designation.md`). Expected values here are written by hand."""
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -277,24 +278,32 @@ def test_an_unreadable_table_holding_only_gap_wording_is_a_gap(prepared: Prepare
     assert _issues(prepared, text) == ()
 
 
-def test_an_unreadable_table_with_a_filled_cell_is_not_a_gap(prepared: Prepared) -> None:
+def test_an_unreadable_table_with_a_filled_cell_is_not_a_gap(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Not a gap, so it reaches the designation check, which cannot read it: no issue, one
+    WARNING (brief 5, superseding A1's one-issue rule)."""
     text = _table(
         "Not supplied: no source | 0.20 | 0.05 | x",
         header="Item | EBITDA decline s | Cash-interest increase k",
     )
     assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
-    issues = _issues(prepared, text)
-    assert len(issues) == 1
-    assert "cannot be read" in issues[0]
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, text) == ()
+    assert _unchecked(caplog)
 
 
-def test_an_unreadable_table_with_no_separator_keeps_its_first_line(prepared: Prepared) -> None:
+def test_an_unreadable_table_with_no_separator_keeps_its_first_line(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
     """(L1) With no separator the second line is a data line, not a divider to skip."""
     text = "## Findings\n\n<!-- table-id: T2DS.1 -->\n| Not supplied: a |\n| Not supplied: b |\n"
     assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
     assert _issues(prepared, text) == ()
     filled = text.replace("Not supplied: b", "s01 | 0.1 | 0")
-    assert len(_issues(prepared, filled)) == 1
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, filled) == ()
+    assert _unchecked(caplog)
 
 
 def test_a_row_with_shocks_is_not_a_gap_row_whatever_its_first_cell_says(
@@ -317,17 +326,54 @@ def test_no_t2ds_1_and_a_gate_block_without_one_ask_nothing(prepared: Prepared) 
     assert _issues(prepared, blocked) == ()
 
 
-def test_an_unreadable_table_is_one_issue_unless_the_pins_report_it(
-    tmp_path: Path, prepared: Prepared
+def _unchecked(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and r.getMessage().startswith("CP-2A designation not checked: ")
+    ]
+
+
+def test_an_unread_not_supplied_prose_gap_is_no_issue_and_one_warning(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
+    text = "## Findings\n\n### T2DS.1 Scenarios\n\nNot supplied: no source states a stress.\n"
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, text) == ()
+    assert len(_unchecked(caplog)) == 1
+
+
+def test_an_unread_header_is_no_issue_and_one_warning(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
+    text = _table(
+        "s00 | Control | 0.1 | 0 | a",
+        "s01 | Severe | 0.2 | 0.05 | b",
+        header="Scenario | EBITDA haircut | Rate shock | Designation",
+    )
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, text) == ()
+    assert len(_unchecked(caplog)) == 1
+
+
+def test_a_ragged_row_is_no_issue_and_one_warning(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
 ) -> None:
     text = _table(ROWS[1], ROWS[2], header="Scenario ID | Name | Designation | Anchor | Note")
-    issues = _issues(prepared, text)
-    assert len(issues) == 1
-    assert issues[0].startswith("Downside designation (CP-2A table T2DS.1): ")
-    assert "cannot be read" in issues[0]
-    (tmp_path / "pinned").mkdir()
-    pinned, _ = _prepared(tmp_path / "pinned", PINS)
-    assert _issues(pinned, text) == ()
+    assert isinstance(method_scripts.register_table(text, "T2DS.1"), str)
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, text) == ()
+    assert len(_unchecked(caplog)) == 1
+
+
+def test_an_unreadable_table_under_the_pins_is_left_to_the_pinned_check_which_is_unchanged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    text = _table(ROWS[1], ROWS[2], header="Scenario ID | Name | Designation | Anchor | Note")
+    pinned, _ = _prepared(tmp_path, PINS)
+    with caplog.at_level(logging.WARNING):
+        assert _issues(pinned, text) == ()
 
 
 def test_instructions_without_the_marker_keep_their_verdicts(prepared: Prepared) -> None:

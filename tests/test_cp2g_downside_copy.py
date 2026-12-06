@@ -173,3 +173,11 @@ def test_a_readable_downside_row_with_another_unreadable_row_logs_no_fail_open(
     assert len(issues) == 1
     assert "is not CP-2A's Downside row" in issues[0]
     assert not [r for r in caplog.records if "not checked against downside_shock" in r.getMessage()]
+
+
+def test_the_rule_states_each_ruling_d3_fallback_case() -> None:
+    rule = " ".join(prompts.DOWNSIDE_COPY_RULE.split())
+    assert "has no `Designation` column" in rule
+    assert "has not exactly one `Downside`" in rule
+    assert "shocks that do not read or are not stressed, copy any scenario row" in rule
+    assert "stays null when no shock was supplied or no row can be copied" in rule

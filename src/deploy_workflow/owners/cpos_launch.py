@@ -2828,29 +2828,33 @@ def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     (`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Asked only where
     the instructions carry `CP2A_DESIGNATION_CONTRACT`, so a run prepared without it keeps its
     verdicts. Silent for a handoff with no T2DS.1, a `Not supplied:` gap or no stressed row: the
-    reader reports those gaps. An unreadable table is left to `_pinned_scenario_issues` when the
-    run pins scenarios, else one issue. A T2DS.1 with no stressed row is left to the reader, and
+    reader reports those gaps. A T2DS.1 the check cannot read (no table, prose gap, unparseable
+    table, shock columns not found) gives no issue in any run: one WARNING, "CP-2A designation
+    not checked: <reason>", a documented fail-open because a live run has one attempt (coordinator
+    decision, brief 5). The pins' own check (`_pinned_scenario_issues`) stays fail-closed.
+    A T2DS.1 with no stressed row is left to the reader, and
     no row is stressed when no shock cell reads as a Share above 0, so a table whose shocks are
-    all written in a form Python does not read (for example `20%`) is not checked. Otherwise the
-    check fails closed: live runs allow one attempt, so the rules stay the ones the contract
+    all written in a form Python does not read (for example `20%`) is not checked. A table that
+    reads is checked closed: live runs allow one attempt, so the rules stay the ones the contract
     states."""
     head = task.instructions.partition(METHOD_MARK.encode())[0]
     if task.module_id != "CP-2A" or f"\n\n{CP2A_DESIGNATION_CONTRACT}.".encode() not in head:
         return ()
     if not _has_register(text, "T2DS.1") or _not_supplied(text):
         return ()
-    pinned = f"\n\n{CP2A_SCENARIOS_PIN}.".encode() in head  # the pinned check reports a bad read
-    problem = _designation_problem(text, pinned)
+    problem = _designation_problem(text)
     return (f"{_DESIGNATION_PREFIX}{problem}",) if problem else ()
 
 
-def _designation_problem(text: str, pinned: bool) -> str:
-    """What is wrong with the designations of the written T2DS.1, or an empty string."""
+def _designation_problem(text: str) -> str:
+    """What is wrong with the designations of the written T2DS.1, or an empty string. A table
+    that cannot be read is no problem: documented fail-open, logged at WARNING with its reason."""
     shocks = _written_shocks(text, skip_gaps=True)
     table = method_scripts.register_table(text, "T2DS.1")
     if isinstance(shocks, str) or isinstance(table, str):
         why = shocks if isinstance(shocks, str) else table
-        return "" if pinned else f"the table cannot be read ({why}). Write it as the method says."
+        log.warning("CP-2A designation not checked: T2DS.1 cannot be read (%s)", why)
+        return ""
     header = table[0]
     columns = _shock_columns(header)
     rows = [row for row in table[1] if not _gap_row(row, columns)]  # a gap row is no scenario

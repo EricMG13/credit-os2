@@ -449,9 +449,10 @@ ZERO_YEAR_RULE = (
 CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
 DOWNSIDE_COPY_RULE = (
     f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "
-    "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Only when T2DS.1 has no "
-    "`Designation` column (an older handoff) copy one scenario row, as above. `downside_shock` "
-    "stays null when no shock was supplied or the row cannot be copied."
+    "CP-2A's table T2DS.1 whose `Designation` is `Downside`. Where T2DS.1 has no "
+    "`Designation` column (an older handoff), has not exactly one `Downside`, or its `Downside` "
+    "row has shocks that do not read or are not stressed, copy any scenario row, as above. "
+    "`downside_shock` stays null when no shock was supplied or no row can be copied."
 )
 FORECAST_LINES_RULE = (
     f"\n\n{cpos_forecast.FORECAST_LINES_PIN}. Put `forecast_lines` in the inputs block. "
