@@ -44,15 +44,14 @@ function LanesStatusRow({ lanes }: { lanes: Record<string, string> | undefined }
   );
 }
 
+function safeHttpsUrl(value: unknown): string | null {
+  return typeof value === "string" && /^https:\/\//i.test(value) ? value : null;
+}
+
 function CitationRow({ citation }: { citation: BriefingCitation }) {
-  const title = citation.headline ?? citation.title ?? "Untitled story";
-  const displayOnlyUrl =
-    typeof citation.display_only_url === "string" && /^https:\/\//i.test(citation.display_only_url)
-      ? citation.display_only_url
-      : null;
-  const webUrl =
-    displayOnlyUrl ??
-    (typeof citation.url === "string" && /^https?:\/\//i.test(citation.url) ? citation.url : null);
+  const title = citation.title ?? citation.headline ?? "Untitled story";
+  const displayOnlyUrl = safeHttpsUrl(citation.display_only_url);
+  const webUrl = displayOnlyUrl ?? safeHttpsUrl(citation.link) ?? safeHttpsUrl(citation.url);
 
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 rounded-ds-sm border border-border-hairline bg-surface-subtle px-3 py-2 text-small">
@@ -169,18 +168,23 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
     );
   }
   if (result.nothing_material === true) {
+    const emptySummary = result.summary ?? result.executive_summary ?? null;
     return (
-      <EmptyState className="py-8">
-        <EmptyState.Header>
-          <EmptyState.FeaturedIcon />
-        </EmptyState.Header>
-        <EmptyState.Content>
-          <EmptyState.Title as="h3">Nothing material</EmptyState.Title>
-          <EmptyState.Description>
-            No material credit developments were found for this scope and horizon.
-          </EmptyState.Description>
-        </EmptyState.Content>
-      </EmptyState>
+      <div className="flex flex-col gap-4">
+        <LanesStatusRow lanes={result.lanes_status} />
+        <EmptyState className="py-8">
+          <EmptyState.Header>
+            <EmptyState.FeaturedIcon />
+          </EmptyState.Header>
+          <EmptyState.Content>
+            <EmptyState.Title as="h3">Nothing material</EmptyState.Title>
+            <EmptyState.Description>
+              {emptySummary ??
+                "No material credit developments were found for this scope and horizon."}
+            </EmptyState.Description>
+          </EmptyState.Content>
+        </EmptyState>
+      </div>
     );
   }
   const summary = result.executive_summary ?? result.summary ?? null;
@@ -204,7 +208,10 @@ export function RunDetailBody({ run }: { run: BriefingRun }) {
           <h3 className="text-h4 font-medium text-text-primary">Cited stories</h3>
           <ul className="mt-2 flex flex-col gap-2">
             {citations.map((citation, index) => (
-              <CitationRow key={String(citation.story_id ?? index)} citation={citation} />
+              <CitationRow
+                key={String(citation.id ?? citation.story_id ?? index)}
+                citation={citation}
+              />
             ))}
           </ul>
         </div>

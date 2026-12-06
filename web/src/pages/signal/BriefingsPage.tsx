@@ -10,7 +10,7 @@ import { Button } from "@/components/base/buttons/button";
 import { Segmented } from "@/components/kit/Segmented";
 import { cx } from "@/utils/cx";
 import { useSignalActions } from "./actions";
-import { BriefingComposer, PRIVATE_SCOPES, scopeLabel } from "./BriefingComposer";
+import { BriefingComposer, PRIVATE_SCOPES, PUBLIC_SCOPES, scopeLabel } from "./BriefingComposer";
 import { RunDetailBody, RunStatusPill } from "./BriefingRunView";
 import {
   briefingErrorText,
@@ -83,7 +83,10 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
         }
       })
       .catch((failure: unknown) => {
-        if (!controller.signal.aborted) setActionError(briefingErrorText(failure));
+        if (!controller.signal.aborted) {
+          setDetail(null);
+          setActionError(briefingErrorText(failure));
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingDetail(false);
@@ -93,11 +96,13 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
     };
   }, [live, selectedId, detailReload]);
 
+  const activeDetail = detail !== null && detail.id === selectedId ? detail : null;
+
   const handleRun = () => {
-    if (!detail || busyAction) return;
+    if (!activeDetail || busyAction) return;
     setBusyAction(true);
     setActionError(null);
-    void runBriefing(detail.id)
+    void runBriefing(activeDetail.id)
       .then((run) => {
         setDetail((prev) => (prev ? { ...prev, runs: [run, ...prev.runs] } : prev));
       })
@@ -110,11 +115,11 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
   };
 
   const handleShareToggle = () => {
-    if (!detail || busyAction) return;
+    if (!activeDetail || busyAction) return;
     setBusyAction(true);
     setActionError(null);
-    const nextShared = detail.visibility !== "shared";
-    void shareBriefing(detail.id, nextShared)
+    const nextShared = activeDetail.visibility !== "shared";
+    void shareBriefing(activeDetail.id, nextShared)
       .then((updated) => {
         setDetail((prev) => (prev ? { ...prev, ...updated } : prev));
         setBriefings((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
@@ -127,11 +132,15 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
       });
   };
 
-  const latestRun = detail?.runs[0] ?? null;
+  const latestRun = activeDetail?.runs[0] ?? null;
+  const isOwner = activeDetail !== null && activeDetail.owner === viewerName;
   const canToggleShare =
-    detail !== null &&
-    !PRIVATE_SCOPES.has(detail.scope_kind) &&
-    (detail.owner === viewerName || (isAdmin && detail.visibility === "shared"));
+    activeDetail !== null &&
+    !PRIVATE_SCOPES.has(activeDetail.scope_kind) &&
+    (isOwner ||
+      (isAdmin &&
+        activeDetail.visibility === "shared" &&
+        PUBLIC_SCOPES.has(activeDetail.scope_kind)));
 
   return (
     <div className="flex flex-col gap-6">
@@ -216,6 +225,8 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                           type="button"
                           onClick={() => {
                             if (item.id !== selectedId) {
+                              setDetail(null);
+                              setActionError(null);
                               setLoadingDetail(true);
                               setSelectedId(item.id);
                             }
@@ -252,22 +263,27 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
               aria-label="Briefing run details"
               className="rounded-ds-lg border border-border-subtle bg-surface-card p-5 sm:p-6 lg:col-span-8"
             >
-              {!detail ? (
-                <p className="text-small text-text-secondary">
-                  {loadingDetail
-                    ? "Loading briefing details..."
-                    : "Select a briefing to inspect runs or trigger a new run."}
-                </p>
+              {!activeDetail ? (
+                <div className="flex flex-col gap-3">
+                  {actionError ? <Alert tone="error" title={actionError} /> : null}
+                  <p className="text-small text-text-secondary">
+                    {loadingDetail
+                      ? "Loading briefing details..."
+                      : "Select a briefing to inspect runs or trigger a new run."}
+                  </p>
+                </div>
               ) : (
                 <div className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-hairline pb-4">
                     <div>
-                      <h2 className="font-display text-h3 text-text-primary">{detail.name}</h2>
+                      <h2 className="font-display text-h3 text-text-primary">
+                        {activeDetail.name}
+                      </h2>
                       <p className="mt-1 text-small text-text-secondary">
-                        {detail.mode === "pulse" ? "Pulse" : "Focused Research"} ·{" "}
-                        {scopeLabel(detail.scope_kind)}
-                        {detail.scope_ref ? ` (${detail.scope_ref})` : ""} ·{" "}
-                        <span className="font-mono tabular-nums">{detail.window_preset}</span>
+                        {activeDetail.mode === "pulse" ? "Pulse" : "Focused Research"} ·{" "}
+                        {scopeLabel(activeDetail.scope_kind)}
+                        {activeDetail.scope_ref ? ` (${activeDetail.scope_ref})` : ""} ·{" "}
+                        <span className="font-mono tabular-nums">{activeDetail.window_preset}</span>
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
@@ -288,7 +304,7 @@ export function BriefingsPage({ scene }: { scene: SignalScene }) {
                           isDisabled={busyAction}
                           onPress={handleShareToggle}
                         >
-                          {detail.visibility === "shared" ? "Make private" : "Share"}
+                          {activeDetail.visibility === "shared" ? "Make private" : "Share"}
                         </Button>
                       ) : null}
                       <Button

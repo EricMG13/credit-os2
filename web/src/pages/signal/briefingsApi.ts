@@ -15,14 +15,16 @@ export type BriefingScopeKind =
 export type BriefingWindowPreset = "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "custom";
 
 export type BriefingCitation = {
+  id?: string | number;
   story_id?: string | number | null;
-  headline?: string;
+  kind?: string;
   title?: string;
+  headline?: string;
   source?: string;
   published_at?: string | null;
+  link?: string | null;
   url?: string | null;
   display_only_url?: string | null;
-  kind?: string;
 };
 
 export type BriefingTheme =

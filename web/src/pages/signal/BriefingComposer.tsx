@@ -20,6 +20,7 @@ import { SIGNAL_MARKETS, SIGNAL_WINDOWS } from "./FeedControls";
 import { FOCUS, TARGET } from "./parts/classes";
 
 export const PRIVATE_SCOPES = new Set<BriefingScopeKind>(["private_watchlist", "private_fund"]);
+export const PUBLIC_SCOPES = new Set<BriefingScopeKind>(["desk_all", "market", "public_issuer"]);
 
 const SCOPE_OPTIONS: readonly SelectMenuOption<BriefingScopeKind>[] = [
   { value: "desk_all", label: "Desk all" },
@@ -73,8 +74,10 @@ export function BriefingComposer({
   const handleScopeChange = (next: BriefingScopeKind) => {
     setScopeKind(next);
     if (next === "desk_all") setScopeRef("");
-    else if (next === "market") setScopeRef(SIGNAL_MARKETS[0]);
-    else if (scopeKind === "market" || scopeKind === "desk_all") setScopeRef("");
+    else if (next === "market") {
+      setScopeRef(SIGNAL_MARKETS[0]);
+      setMarkets([]);
+    } else if (scopeKind === "market" || scopeKind === "desk_all") setScopeRef("");
     if (PRIVATE_SCOPES.has(next)) setVisibility("private");
   };
 
@@ -102,7 +105,7 @@ export function BriefingComposer({
       window_preset: windowPreset,
       ...(windowPreset === "custom" ? { date_from: dateFrom, date_to: dateTo } : {}),
       topic_query: mode === "focused" ? topicQuery.trim() : "",
-      markets,
+      markets: scopeKind === "market" ? [] : markets,
       allow_web_search: allowWebSearch,
     })
       .then((created) => {
@@ -261,34 +264,36 @@ export function BriefingComposer({
           />
         ) : null}
 
-        <div className="flex flex-col gap-1.5">
-          <span className="text-small font-medium text-text-tertiary">Markets (optional)</span>
-          <div role="group" aria-label="Briefing markets" className="flex flex-wrap gap-1.5">
-            {SIGNAL_MARKETS.map((market) => {
-              const selected = markets.includes(market);
-              return (
-                <button
-                  key={market}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => {
-                    toggleMarket(market);
-                  }}
-                  className={cx(
-                    "cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium transition duration-100",
-                    TARGET,
-                    FOCUS,
-                    selected
-                      ? "border-action bg-surface-selected text-text-link"
-                      : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
-                  )}
-                >
-                  {market}
-                </button>
-              );
-            })}
+        {scopeKind !== "market" ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-small font-medium text-text-tertiary">Markets (optional)</span>
+            <div role="group" aria-label="Briefing markets" className="flex flex-wrap gap-1.5">
+              {SIGNAL_MARKETS.map((market) => {
+                const selected = markets.includes(market);
+                return (
+                  <button
+                    key={market}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => {
+                      toggleMarket(market);
+                    }}
+                    className={cx(
+                      "cursor-pointer rounded-ds-sm border px-2.5 text-caption font-medium transition duration-100",
+                      TARGET,
+                      FOCUS,
+                      selected
+                        ? "border-action bg-surface-selected text-text-link"
+                        : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle hover:text-text-primary",
+                    )}
+                  >
+                    {market}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : null}
 
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-small font-medium text-text-tertiary">Visibility</span>

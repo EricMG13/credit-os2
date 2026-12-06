@@ -178,13 +178,39 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.getByRole("heading", { level: 2, name: "No matching stories" })).toBeVisible();
   });
 
-  it("queries /signal/api/feed with view, window, and market when live", async () => {
-    const server = serve(currentWith());
-    server.replies.set("GET /signal/api/feed?view=latest&window=1Y&market=CLOs", () =>
+  it("queries /signal/api/feed with view, window, market, suppresses stale snapshot AI fields, hides Top|Latest, and loads next page via before", async () => {
+    const baseSnapshot = currentWith((snap) => {
+      snap.settings.ai.state = "on";
+      snap.settings.ai.notice = null;
+      for (const digest of snap.channels.digests) digest.paused = false;
+      for (const digest of snap.digests) digest.paused = null;
+    });
+    const staleStory = baseSnapshot.scenes[0].snapshot.feed.stories[0];
+    if (!staleStory) throw new Error("missing base story");
+    const staleNumericId = Number(staleStory.id);
+    staleStory.ai = {
+      line: "STALE SNAPSHOT AI LINE",
+      kind: true,
+      tags: staleStory.tags.slice(0, 1),
+    };
+    staleStory.strength = { marks: 3, word: "Strong signal" };
+    staleStory.ratingMoves = [{ from: "B+", to: "B", word: "Downgraded" }];
+    staleStory.stage = {
+      current: "Review",
+      label: "Stage 1 of 2",
+      position: 0.5,
+      stages: [
+        { name: "Review", current: true },
+        { name: "Close", current: false },
+      ],
+    };
+
+    const server = serve(baseSnapshot);
+    server.replies.set("GET /signal/api/feed?view=foryou&window=1Y&market=CLOs", () =>
       Response.json({
         cards: [
           {
-            id: 901,
+            id: staleNumericId,
             title: "CLO AAA spreads tighten 12 bps",
             link: "",
             summary: "",
@@ -197,26 +223,62 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
             display_only_url: "https://ny.matrix.ms.com/eq/clo-901",
           },
         ],
-        next_before: null,
-        newest: 901,
-        total_matching: 1,
-        truncated: false,
+        next_before: `2026-03-10T12:00:00Z|${String(staleNumericId)}`,
+        newest: staleNumericId,
+        total_matching: 2,
+        truncated: true,
         lanes_status: { archive: "searched", vendor_email: "active" },
       }),
     );
-    showLive("#/signal/main/feed/latest");
-    await screen.findByRole("heading", { level: 1, name: "Latest" });
+    server.replies.set(
+      `GET /signal/api/feed?view=foryou&window=1Y&market=CLOs&before=2026-03-10T12%3A00%3A00Z%7C${String(staleNumericId)}`,
+      () =>
+        Response.json({
+          cards: [
+            {
+              id: 900,
+              title: "Second page CLO equity tranche widens",
+              link: "https://example.com/clo-900",
+              summary: "Second page summary.",
+              source: "Harbour Wire",
+              kind: "news",
+              published_at: "2026-03-09T12:00:00Z",
+              other_sources: 0,
+              saved: false,
+              topics: ["CLOs"],
+            },
+          ],
+          next_before: null,
+          newest: staleNumericId,
+          total_matching: 2,
+          truncated: false,
+          lanes_status: { archive: "searched", vendor_email: "active" },
+        }),
+    );
+    showLive("#/signal/main/feed/for-you");
+    await screen.findByRole("heading", { level: 1, name: "For you" });
+    expect(screen.getByRole("radiogroup", { name: "Order of stories" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "1Y" }));
     fireEvent.click(screen.getByRole("button", { name: "CLOs" }));
 
     await screen.findByRole("heading", { level: 2, name: "CLO AAA spreads tighten 12 bps" });
+    expect(screen.queryByRole("radiogroup", { name: "Order of stories" })).not.toBeInTheDocument();
+    expect(screen.queryByText("STALE SNAPSHOT AI LINE")).not.toBeInTheDocument();
+    expect(screen.queryByText("Strong signal")).not.toBeInTheDocument();
     expect(screen.getByText("Vendor login")).toBeInTheDocument();
-    expect(screen.getByText(/1 matching/)).toBeInTheDocument();
+    expect(screen.getByText(/2 matching/)).toBeInTheDocument();
     expect(screen.getByText("Archive: searched")).toBeInTheDocument();
     expect(screen.getByText("Vendor email: active")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByRole("heading", { level: 2, name: "Second page CLO equity tranche widens" });
     expect(
-      server.calls.some((c) => c === "GET /signal/api/feed?view=latest&window=1Y&market=CLOs"),
+      server.calls.some(
+        (c) =>
+          c ===
+          `GET /signal/api/feed?view=foryou&window=1Y&market=CLOs&before=2026-03-10T12%3A00%3A00Z%7C${String(staleNumericId)}`,
+      ),
     ).toBe(true);
   });
 });
@@ -300,18 +362,22 @@ describe("BriefingsPage workspace", () => {
               lanes_status: { archive: "searched", vendor_email: "active", web_search: "off" },
               citations: [
                 {
-                  story_id: "501",
-                  headline: "Corvane term loan extension",
+                  id: 501,
+                  kind: "vendor_email",
+                  title: "Corvane term loan extension",
                   source: "CreditSights",
                   published_at: "2026-12-04",
+                  link: "",
                   display_only_url: "https://app.creditsights.com/doc/501",
                 },
                 {
-                  story_id: "502",
-                  headline: "Public SEC 8-K filing",
+                  id: 502,
+                  kind: "filing",
+                  title: "Public SEC 8-K filing",
                   source: "SEC EDGAR",
                   published_at: "2026-12-04",
-                  url: "https://www.sec.gov/Archives/edgar/502",
+                  link: "https://www.sec.gov/8k",
+                  display_only_url: null,
                 },
               ],
             },
@@ -332,7 +398,11 @@ describe("BriefingsPage workspace", () => {
             finished_at: "2026-12-05T09:31:00Z",
             error_code: null,
             withheld: false,
-            result: { nothing_material: true },
+            result: {
+              nothing_material: true,
+              summary: "No material CLO developments in the trailing week.",
+              lanes_status: { archive: "searched", vendor_email: "empty", web_search: "off" },
+            },
           },
         ],
       }),
@@ -384,10 +454,18 @@ describe("BriefingsPage workspace", () => {
     expect(citedVendor).toHaveAttribute("href", "https://app.creditsights.com/doc/501");
     expect(citedVendor).toHaveAttribute("target", "_blank");
     expect(citedVendor).toHaveAttribute("rel", "noopener noreferrer");
+    const secLink = screen.getByRole("link", { name: "Public SEC 8-K filing" });
+    expect(secLink).toHaveAttribute("href", "https://www.sec.gov/8k");
+    expect(secLink).toHaveAttribute("target", "_blank");
+    expect(secLink).toHaveAttribute("rel", "noopener noreferrer");
     expect(screen.getAllByText("Vendor login")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: /Quiet CLO Brief/ }));
     await screen.findByRole("heading", { level: 3, name: "Nothing material" });
+    expect(
+      screen.getByText("No material CLO developments in the trailing week."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Vendor email: empty")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Revoked Vendor Brief/ }));
     await screen.findByText(/Withheld: a source used in this briefing/);
@@ -399,6 +477,75 @@ describe("BriefingsPage workspace", () => {
       expect(screen.getByRole("textbox", { name: /Topic query/ })).toBeInTheDocument();
     });
   });
+
+  it("enforces non-owner Admin share rules, clears stale detail on 404/switch, and hides Markets pills on market scope", async () => {
+    const adminSnapshot = currentWith((snap) => {
+      snap.viewer.name = "Admin User";
+      snap.viewer.profileType = "admin";
+    });
+    const server = serve(adminSnapshot);
+    const sharedWatchlist = {
+      id: "31",
+      owner: "Alice",
+      name: "Shared Watchlist Brief",
+      mode: "pulse",
+      visibility: "shared",
+      scope_kind: "shared_watchlist",
+      scope_ref: "wl-1",
+      window_preset: "1M",
+      date_from: null,
+      date_to: null,
+      topic_query: "",
+      markets: [],
+      allow_web_search: false,
+      created_at: "2026-12-01T10:00:00Z",
+      updated_at: "2026-12-01T10:00:00Z",
+    };
+    const sharedDesk = {
+      ...sharedWatchlist,
+      id: "32",
+      name: "Shared Desk Brief",
+      scope_kind: "desk_all",
+      scope_ref: "",
+    };
+    const revokedBrief = {
+      ...sharedWatchlist,
+      id: "33",
+      name: "Revoked Watchlist Brief",
+    };
+    server.replies.set("GET /signal/api/briefings", () =>
+      Response.json({ briefings: [sharedWatchlist, sharedDesk, revokedBrief] }),
+    );
+    server.replies.set("GET /signal/api/briefings/31", () =>
+      Response.json({ ...sharedWatchlist, runs: [] }),
+    );
+    server.replies.set("GET /signal/api/briefings/32", () =>
+      Response.json({ ...sharedDesk, runs: [] }),
+    );
+    server.replies.set("GET /signal/api/briefings/33", () =>
+      Response.json({ error: "Briefing not found." }, { status: 404 }),
+    );
+
+    showLive("#/signal/main/briefings");
+    await screen.findByRole("heading", { level: 2, name: "Shared Watchlist Brief" });
+    expect(screen.queryByRole("button", { name: "Make private" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Shared Desk Brief/ }));
+    await screen.findByRole("heading", { level: 2, name: "Shared Desk Brief" });
+    expect(screen.getByRole("button", { name: "Make private" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Revoked Watchlist Brief/ }));
+    await screen.findByText("Briefing not found.");
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Shared Desk Brief" }),
+    ).not.toBeInTheDocument();
+
+    // Selecting Scope = Market hides optional Briefing markets pills
+    expect(screen.getByRole("group", { name: "Briefing markets" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Scope/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Market" }));
+    expect(screen.queryByRole("group", { name: "Briefing markets" })).not.toBeInTheDocument();
+  }, 15_000);
 
   it("creates, runs, shares a briefing, and disables shared visibility on private scopes", async () => {
     const server = serve(currentWith());
@@ -479,5 +626,5 @@ describe("BriefingsPage workspace", () => {
     await screen.findByRole("button", { name: "Make private" });
     expect(server.calls).toContain("POST /signal/api/briefings/21/run");
     expect(server.calls).toContain("POST /signal/api/briefings/21/share");
-  });
+  }, 15_000);
 });

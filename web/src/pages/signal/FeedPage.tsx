@@ -403,6 +403,8 @@ type ServerFilterState = {
   key: string;
   entries: FeedEntry[];
   meta: FeedFilterMeta | null;
+  nextBefore: string | null;
+  loadingMore: boolean;
   error: "unreachable" | "request" | "unreadable" | null;
 };
 
@@ -446,8 +448,11 @@ function useFeedView(
     ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle])
     : null;
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
+  const moreAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    moreAbort.current?.abort();
+    moreAbort.current = null;
     if (requestKey === null || serverView === undefined) return;
     const controller = new AbortController();
     void readFilteredFeed(
@@ -471,6 +476,8 @@ function useFeedView(
             truncated: result.truncated,
             lanesStatus: result.lanesStatus,
           },
+          nextBefore: result.nextBefore,
+          loadingMore: false,
           error: null,
         });
       } else {
@@ -478,12 +485,16 @@ function useFeedView(
           key: requestKey,
           entries: [],
           meta: null,
+          nextBefore: null,
+          loadingMore: false,
           error: result.failure.kind,
         });
       }
     });
     return () => {
       controller.abort();
+      moreAbort.current?.abort();
+      moreAbort.current = null;
     };
   }, [
     serverFiltered,
@@ -521,6 +532,60 @@ function useFeedView(
     setFocusAt(rest.length > 0 ? shown.length : "title");
     setOlderShown(true);
   };
+  const loadMore = () => {
+    if (
+      !serverFiltered ||
+      !serverReady ||
+      serverState.nextBefore === null ||
+      serverState.loadingMore
+    ) {
+      return;
+    }
+    moreAbort.current?.abort();
+    const controller = new AbortController();
+    moreAbort.current = controller;
+    const activeKey = requestKey;
+    const cursor = serverState.nextBefore;
+    setServerState((prev) =>
+      prev && prev.key === activeKey ? { ...prev, loadingMore: true } : prev,
+    );
+    void readFilteredFeed(
+      controller.signal,
+      {
+        view: serverView,
+        window: windowFilter ?? undefined,
+        market: marketFilter ?? undefined,
+        kind: kind === "all" ? undefined : kind,
+        q: needle || undefined,
+        before: cursor,
+      },
+      existingById,
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      setServerState((prev) => {
+        if (!prev || prev.key !== activeKey) return prev;
+        if (!result.ok) return { ...prev, loadingMore: false, error: result.failure.kind };
+        const seen = new Set(
+          prev.entries.map((e) => (e.kind === "story" ? e.story.id : e.digest.id)),
+        );
+        const added: FeedEntry[] = result.cards
+          .filter((story) => !seen.has(story.id))
+          .map((story) => ({ kind: "story", story }));
+        return {
+          ...prev,
+          entries: [...prev.entries, ...added],
+          meta: {
+            totalMatching: result.totalMatching,
+            truncated: result.truncated,
+            lanesStatus: result.lanesStatus,
+          },
+          nextBefore: result.nextBefore,
+          loadingMore: false,
+          error: null,
+        };
+      });
+    });
+  };
 
   return {
     inboundIssuer,
@@ -535,9 +600,16 @@ function useFeedView(
       setWindowFilter,
       marketFilter,
       setMarketFilter,
+      serverFiltered,
       filterMeta: serverFiltered && serverReady ? serverState.meta : null,
       serverLoading: requestKey !== null && !serverReady,
       serverError: serverFiltered && serverReady ? serverState.error : null,
+      loadingMore: serverFiltered && serverReady ? serverState.loadingMore : false,
+      hasMoreServer:
+        serverFiltered &&
+        serverReady &&
+        serverState.meta?.truncated === true &&
+        serverState.nextBefore !== null,
     },
     listing: {
       waiting,
@@ -546,7 +618,7 @@ function useFeedView(
       revealed,
       olderShown,
     },
-    actions: { reveal, showOlder, dismissInboundIssuer },
+    actions: { reveal, showOlder, loadMore, dismissInboundIssuer },
     refs: { list, title },
   };
 }
@@ -709,7 +781,7 @@ export function FeedPage({
             : null
         }
         order={feed.header.order}
-        onOrder={switchable ? feed.header.setOrder : null}
+        onOrder={switchable && !feed.filter.serverFiltered ? feed.header.setOrder : null}
       />
       {!issuerRoom && feed.inboundIssuer !== null && feed.filter.query === feed.inboundIssuer ? (
         <InboundIssuerBanner
@@ -769,6 +841,18 @@ export function FeedPage({
             onShow={feed.actions.showOlder}
           />
         )}
+        {!effectiveLoading && feed.filter.hasMoreServer ? (
+          <div className="mt-4 flex justify-center">
+            <Button
+              color="secondary"
+              size="sm"
+              isDisabled={feed.filter.loadingMore}
+              onPress={feed.actions.loadMore}
+            >
+              {feed.filter.loadingMore ? "Loading..." : "Load more"}
+            </Button>
+          </div>
+        ) : null}
       </FeedControls>
     </>
   );
