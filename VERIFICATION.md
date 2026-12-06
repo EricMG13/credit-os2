@@ -18,6 +18,25 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
   check; full suite not run.
 
+## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
+
+- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
+  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
+  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
+  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
+  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
+  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
+  the owner's word naming PR, candidate and base.
+- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
+  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
+  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
+- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
+  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
+- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
+  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
+  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
+
 ## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
 
 - **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
@@ -975,18 +994,3 @@ pass); prettier 0; gitleaks 0.
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
 - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
 - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
-
-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
-
-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
-
-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
