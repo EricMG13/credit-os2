@@ -13,7 +13,9 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import closing
+from email.message import Message
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +23,7 @@ from inbox_fixtures import CONTEXT, layout, pump, settings
 from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _env, _seed
 
 from deploy_vii.registry import dependencies
+from deploy_workflow.http_base import Reply
 from deploy_workflow.inbox.layout import ensure_layout
 from deploy_workflow.inbox.runs import load_all
 from deploy_workflow.inbox.scheduler import Scheduler
@@ -150,6 +153,7 @@ def test_reserved_upload_block_and_carry_exclusion(svc: _Svc, fake_env: Any) -> 
         "_news_pack.json",
         "_NEWS_PACK.JSON",
         "sub/_news_pack.json",
+        "_news_pack.json/annual.txt",
         "news_pack_sealed.json",
         "news_pack_view.json",
     ):
@@ -358,7 +362,7 @@ def test_run_local_security_authz_and_missing_signal_db(svc: _Svc) -> None:
     outside.write_text("{}", encoding="utf-8")
     (files / "_news_pack.json").symlink_to(outside)
     with pytest.raises(submissions.Refused):
-        submissions.folder_digest(files, _answers_for())  # type: ignore[arg-type]
+        submissions.folder_digest(files, submissions.validated(_answers_for()))
 
 
 def test_module_task_inputs_isolates_non_cpnews_and_reacts_to_revocation() -> None:
@@ -414,3 +418,202 @@ def test_module_task_inputs_isolates_non_cpnews_and_reacts_to_revocation() -> No
         assert view2["omitted_counts"] == {"vendor_ai_disabled": 1}
         assert {it["title"] for it in view2["items"]} == {"NBH RSS", "NBH Update"}
         assert lay.root == sig_root.resolve()
+
+
+def _query() -> dict[str, Any]:
+    return {
+        "issuer": f" {ENT.canonical_name} ",
+        "as_of": AS_OF.isoformat(),
+        "aliases": list(ENT.aliases),
+        "ticker": ENT.tickers[0],
+        "cik": "123",
+    }
+
+
+@pytest.fixture
+def handler_svc(root: Path) -> Iterator[_Svc]:
+    watcher = Scheduler(settings(root))
+
+    class InProcess(_Svc):
+        def call(
+            self,
+            method: str,
+            path: str,
+            body: bytes | dict[str, Any] | None = None,
+            *,
+            origin: str | None = "",
+            headers: dict[str, str] | None = None,
+        ) -> tuple[int, bytes]:
+            raw = json.dumps(body).encode() if isinstance(body, dict) else (body or b"")
+            handler = object.__new__(service.Handler)
+            handler.server = self.server
+            handler.rfile = io.BytesIO(raw)
+            handler.headers = Message()
+            handler.headers["Content-Length"] = str(len(raw))
+            handler.headers["X-Shown-Cap"] = "30"
+            for name, value in (headers or {}).items():
+                handler.headers[name] = value
+            route = {"POST": handler._post, "DELETE": handler._delete}[method]
+            with pytest.raises(Reply) as reply:
+                route(urllib.parse.urlsplit(path))
+            return reply.value.status, json.dumps(reply.value.body).encode()
+
+    server = SimpleNamespace(scheduler=watcher, server_address=("unused", 0))
+    try:
+        yield InProcess(watcher, server, root)
+    finally:
+        watcher.close()
+
+
+def test_wire_contract_and_live_attachment_state(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    ids, _ = _seed_two_stories(svc.root)
+    sid = svc.new()
+    base = f"/api/submissions/{sid}/news-pack"
+    status, raw = svc.call("POST", f"{base}/preview", _query())
+    assert status == 200, raw
+    items = {item["title"]: item for item in json.loads(raw)["items"]}
+    vendor = items["NBH cut"]
+    assert vendor["shared_excerpt_permitted"] is True and vendor["selected"] is True
+    item_id = vendor["item_id"]
+    status, raw = svc.call(
+        "POST", f"{base}/selection", {**_query(), "deselected_item_ids": [item_id]}
+    )
+    assert status == 200, raw
+    selected = {item["item_id"]: item["selected"] for item in json.loads(raw)["items"]}
+    assert selected == {item_id: False, items["NBH RSS"]["item_id"]: True}
+
+    with closing(sqlite3.connect(svc.root / "signal" / "signal.db")) as db, db:
+        db.execute(
+            "UPDATE sources SET shared_excerpt_permitted=0, excerpt_epoch=2 WHERE id=?",
+            (ids["v1"],),
+        )
+    status, raw = svc.call("POST", f"{base}/run-local?name=a.eml", _eml())
+    assert status == 200, raw
+    state = json.loads(raw)
+    matches = {item["item_id"]: item for item in state["items"]}
+    assert matches[item_id]["selected"] is False and matches[item_id]["summary"] == ""
+    assert matches[item_id]["shared_excerpt_permitted"] is False
+    (attachment,) = state["run_local_attachments"]
+    assert attachment["sender_domain"] == "client.local"
+
+    folder = submissions.files_folder(layout(svc.root), sid).parent
+    (folder / ".news_pack_preview.json").unlink()
+    status, raw = svc.call("DELETE", f"{base}/run-local?id={attachment['item_id']}")
+    assert status == 200, raw
+    state = json.loads(raw)
+    assert state["signal_db_available"] is True and state["run_local_attachments"] == []
+    assert {item["item_id"]: item["selected"] for item in state["items"]} == selected
+
+    (svc.root / "signal" / "signal.db").unlink()
+    status, raw = svc.call("POST", f"{base}/run-local?name=a.eml", _eml())
+    assert status == 200, raw
+    state = json.loads(raw)
+    assert state["signal_db_available"] is False and state["items"] == []
+    assert state["signal_db_warning"] == np.SIGNAL_DB_UNAVAILABLE_WARNING
+
+
+def test_news_pack_owner_checked_before_signal_query(
+    handler_svc: _Svc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = handler_svc
+    owner = submissions.RunActor(10, "Ana L")
+    actor = owner
+    monkeypatch.setattr(service.Handler, "run_actor", lambda _handler: actor)
+    sid = svc.new()
+    root = f"/api/submissions/{sid}"
+    good = {**_query(), "issuer": _issuer_payload()}
+    assert svc.call("POST", f"{root}/news-pack/selection", good)[0] == 200
+    actor = submissions.RunActor(20, "Joe M")
+
+    def unexpected_query(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Signal queried before checking draft access")
+
+    monkeypatch.setattr(submissions, "preview_news_pack", unexpected_query)
+    for method, path, body in (
+        ("POST", "news-pack/preview", good),
+        ("POST", "news-pack/selection", good),
+        ("POST", "news-pack/run-local?name=a.eml", _eml()),
+        ("DELETE", "news-pack/run-local?id=missing", None),
+        ("POST", "files?name=annual.txt", b"Annual."),
+        ("POST", "summary", _answers_for()),
+        ("POST", "submit", {"answers": _answers_for(), "digest": "wrong"}),
+    ):
+        assert svc.call(method, f"{root}/{path}", body)[0] == 403
+    actor = owner
+    assert svc.call("POST", f"{root}/files?name=annual.txt", b"Annual.")[0] == 200
+
+
+@pytest.mark.parametrize("action", ["preview", "selection"])
+def test_news_pack_refuses_missing_or_sealed_draft_before_query(
+    root: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    lay = ensure_layout(root)
+    endpoint = {
+        "preview": submissions.preview_submission_news_pack,
+        "selection": submissions.save_submission_news_pack,
+    }[action]
+    body = {**_query(), "issuer": _issuer_payload()}
+
+    def unexpected_query(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Signal queried before checking draft state")
+
+    monkeypatch.setattr(submissions, "preview_news_pack", unexpected_query)
+    with pytest.raises(submissions.Refused, match="unknown submission"):
+        endpoint(lay, "0" * 32, body)
+    sid = submissions.new(lay)
+    submissions.seal(lay, sid)
+    with pytest.raises(submissions.Refused, match="submitted"):
+        endpoint(lay, sid, body)
+
+
+def test_news_pack_storage_limits(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    lay = ensure_layout(root)
+    sid = submissions.new(lay)
+    files = submissions.files_folder(lay, sid)
+    pack = files / "_news_pack.json"
+    cache = files.parent / ".news_pack_preview.json"
+    query = {**_query(), "issuer": _issuer_payload()}
+    with monkeypatch.context() as patch:
+        patch.setattr(submissions, "MAX_STORE", 1)
+        with pytest.raises(submissions.Refused, match="storage"):
+            submissions.preview_submission_news_pack(lay, sid, query)
+        assert not cache.exists()
+        with pytest.raises(submissions.Refused, match="storage"):
+            submissions.save_submission_news_pack(lay, sid, query)
+        assert not pack.exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(submissions, "MAX_TOTAL", 1)
+        with pytest.raises(submissions.Refused, match="in total"):
+            submissions.preview_submission_news_pack(lay, sid, query)
+        assert not cache.exists()
+    query["issuer"]["aliases"] = ["x" * (64 * 1024)]
+    with pytest.raises(submissions.Refused, match="cache size limit"):
+        submissions.preview_submission_news_pack(lay, sid, query)
+    assert not cache.exists()
+
+
+def test_failed_attachment_update_preserves_pack(root: Path) -> None:
+    lay = ensure_layout(root)
+    sid = submissions.new(lay)
+    pack = submissions.files_folder(lay, sid) / "_news_pack.json"
+    query = {**_query(), "issuer": _issuer_payload()}
+    raw = _eml()
+    item = np.parse_run_local_email(raw, filename="a.eml")
+    submissions.save_submission_news_pack(lay, sid, {**query, "deselected_item_ids": [item.id]})
+    before = pack.read_bytes()
+    with pytest.raises(submissions.Refused, match="deselected"):
+        submissions.add_submission_news_pack_email(lay, sid, "a.eml", raw)
+    assert pack.read_bytes() == before
+
+
+def test_carry_refuses_reserved_parent(root: Path) -> None:
+    lay = ensure_layout(root)
+    source = root / "prior"
+    bad = source / "_news_pack.json"
+    bad.mkdir(parents=True)
+    (bad / "report.txt").write_text("Issuer report.", encoding="utf-8")
+    sid = submissions.new(lay)
+    with pytest.raises(submissions.Refused, match="News Pack"):
+        submissions.carry(lay, sid, source)
+    assert list(submissions.files_folder(lay, sid).iterdir()) == []

@@ -37,7 +37,7 @@ def test_actor_binding_rejects_foreign_or_changed_summary_and_persists_provenanc
 
     folder = layout(root).uploads / sid
     before_mtime = (folder.stat().st_mtime_ns, (folder / "files").stat().st_mtime_ns)
-    with pytest.raises(submissions.Refused, match="another account or name"):
+    with pytest.raises(submissions.DraftForbidden):
         scheduler.submit(sid, answers, issued["digest"], actor=second)
     assert (folder.stat().st_mtime_ns, (folder / "files").stat().st_mtime_ns) == before_mtime
     assert (submissions.files_folder(layout(root), sid) / "a.txt").is_file()
@@ -126,7 +126,7 @@ def test_signed_summary_cannot_replace_or_clear_approval_after_seal(root) -> Non
     submissions.seal(layout(root), sid)
 
     with pytest.raises(submissions.Refused, match="being submitted"):
-        submissions.summary(layout(root), sid, answers, actor=submissions.RunActor(4, "Sam K"))
+        submissions.summary(layout(root), sid, answers, actor=actor)
     refused = submissions.summary(layout(root), sid, [], actor=actor)  # type: ignore[arg-type]
     assert "answers need exactly" in refused["error"]
     assert submissions.issued_approval(layout(root), sid) == before
@@ -153,7 +153,7 @@ def test_foreign_actor_cannot_unseal_an_interrupted_signed_submission(root) -> N
     sealed = submissions.seal(layout(root), sid, actor)
     before_mtime = (sealed.stat().st_mtime_ns, (sealed / "a.txt").stat().st_mtime_ns)
 
-    with pytest.raises(submissions.Refused, match="another account or name"):
+    with pytest.raises(submissions.DraftForbidden):
         scheduler.submit(sid, answers, issued["digest"], actor=other)
     assert sealed.is_dir()
     assert (sealed.stat().st_mtime_ns, (sealed / "a.txt").stat().st_mtime_ns) == before_mtime
@@ -182,23 +182,26 @@ def test_signed_writer_cannot_use_an_unsigned_legacy_approval(root) -> None:
     scheduler.close()
 
 
-def test_account_b_reviews_after_a_then_only_b_can_win_race_or_replay(root) -> None:
+def test_first_reviewer_owns_legacy_draft_and_only_owner_can_submit_or_replay(root) -> None:
     sid = upload(root)
     answers = answers_for(submitted_by="Client L")
     account_a = submissions.RunActor(3, "Eric G")
     account_b = submissions.RunActor(4, "Sam K")
     scheduler = Scheduler(settings(root))
     reviewed_a = scheduler.issue_summary(sid, answers, actor=account_a)
-    with pytest.raises(submissions.Refused, match="another account or name"):
+    before = submissions.issued_approval(layout(root), sid)
+    with pytest.raises(submissions.DraftForbidden):
         scheduler.submit(sid, answers, reviewed_a["digest"], actor=account_b)
-    reviewed_b = scheduler.issue_summary(sid, answers, actor=account_b)
+    with pytest.raises(submissions.DraftForbidden):
+        scheduler.issue_summary(sid, answers, actor=account_b)
+    assert submissions.issued_approval(layout(root), sid) == before
 
     start = Barrier(2)
 
     def accepted_or_refused(actor):
         start.wait(timeout=10)
         try:
-            return scheduler.submit(sid, answers, reviewed_b["digest"], actor=actor)
+            return scheduler.submit(sid, answers, reviewed_a["digest"], actor=actor)
         except submissions.Refused as refused:
             return refused
 
@@ -208,14 +211,31 @@ def test_account_b_reviews_after_a_then_only_b_can_win_race_or_replay(root) -> N
     refusals = [outcome for outcome in outcomes if isinstance(outcome, submissions.Refused)]
     assert len(records) == len(refusals) == 1
     accepted = records[0]
-    assert accepted.account_id == 4 and accepted.submitted_by == "Sam K"
+    assert accepted.account_id == 3 and accepted.submitted_by == "Eric G"
     saved = (layout(root).state / f"{accepted.id}.json").read_bytes()
     with pytest.raises(submissions.Refused, match="another account"):
-        scheduler.submit(sid, answers, reviewed_b["digest"], actor=account_a)
+        scheduler.submit(sid, answers, reviewed_a["digest"], actor=account_b)
     assert (layout(root).state / f"{accepted.id}.json").read_bytes() == saved
     assert len(runs.load_all(layout(root))) == 1
-    assert scheduler.submit(sid, answers, reviewed_b["digest"], actor=account_b) == accepted
+    assert scheduler.submit(sid, answers, reviewed_a["digest"], actor=account_a) == accepted
     scheduler.close()
+
+
+def test_legacy_signed_approval_preserves_draft_owner(root) -> None:
+    sid = upload(root)
+    answers = answers_for()
+    owner = submissions.RunActor(3, "Eric G")
+    foreign = submissions.RunActor(4, "Sam K")
+    lay = layout(root)
+    issued = submissions.summary(lay, sid, answers, owner)
+    folder = lay.uploads / sid
+    (folder / "owner").unlink(missing_ok=True)
+    assert submissions.issued_approval(lay, sid).digest == issued["digest"]
+
+    with pytest.raises(submissions.DraftForbidden):
+        submissions.summary(lay, sid, answers, foreign)
+    assert submissions.issued_approval(lay, sid).actor_id == owner.account_id
+    assert submissions.summary(lay, sid, answers, owner)["digest"] == issued["digest"]
 
 
 def test_historical_accepted_record_replays_without_new_account_id(root) -> None:

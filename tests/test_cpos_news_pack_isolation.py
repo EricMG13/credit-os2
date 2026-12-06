@@ -201,19 +201,19 @@ def _cpnews_manifest(tmp_path: Path, sealed: bytes) -> Path:
     return mf
 
 
-def _patch_cpnews_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+def _patch_cpnews_plan(monkeypatch: pytest.MonkeyPatch, *, news_first: bool = False) -> None:
     orig_plan = _reg.plan
     orig_deps = _reg.dependencies
     orig_mods = _reg.modules
 
     def p_fn(mods: Any, **kw: Any) -> tuple[str, ...]:
         if tuple(mods) == ("CP-0", "CP-NEWS"):
-            return ("CP-0", "CP-NEWS")
+            return ("CP-NEWS", "CP-0") if news_first else ("CP-0", "CP-NEWS")
         return orig_plan(mods, **kw)
 
     def d_fn(mods: Any) -> dict[str, set[str]]:
         if set(mods) == {"CP-0", "CP-NEWS"}:
-            return {"CP-0": set(), "CP-NEWS": set()}
+            return {"CP-0": {"CP-NEWS"} if news_first else set(), "CP-NEWS": set()}
         return orig_deps(mods)
 
     cpnews_desc = _reg.Responsibility(
@@ -247,6 +247,11 @@ def test_cpnews_view_wiring_store_matrix_and_resume_rebuilds(
     calls: list[str] = []
 
     def exec_fn(task: cpos.HandoffTask) -> bytes:
+
+        if task.module_id == "CP-NEWS":
+            assert task.admitted_signal.signal_store_id == (
+                sid_a if task.admitted_signal.items else None
+            )
         calls.append(task.module_id)
         seen[task.module_id] = dict(task.sources)
         return _MD
@@ -342,6 +347,7 @@ def test_cpnews_mid_run_proceed_revocation_and_comparison_sanitization(
     assert list(out_rev.glob("requests/CP-0/*/1.response.md"))
     assert not list(out_rev.glob("requests/CP-NEWS/*/1.response.md"))
     assert (out_rev / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
+    assert not (out_rev / "inputs" / "news_pack_view.json").exists()
 
     # Comparison sanitization excludes all news pack files, raw .eml, and display_only_url
     dirty = {
@@ -356,3 +362,169 @@ def test_cpnews_mid_run_proceed_revocation_and_comparison_sanitization(
     cleaned = cpos._sanitize_comparison_files(dirty)
     assert set(cleaned) == {"CP-0.md", "meta.json"}
     assert PORTAL.encode() not in cleaned["meta.json"]
+
+
+@pytest.mark.parametrize("module", ["CP-0", "CP-NEWS"])
+def test_module_sources_exclude_unverified_artifacts(module: str) -> None:
+    given = {
+        "annual.txt": b"Annual.",
+        "inputs/_NEWS_PACK.JSON/annual.txt": b"Private pack content.",
+        "news_pack_sealed.json": b"Sealed.",
+        "news_pack_view.json": b"Unverified view.",
+    }
+    assert np.module_sources(given, module) == {"annual.txt": b"Annual."}
+    assert np.module_sources(given, module, news_pack_view=b"Verified.") == (
+        {"annual.txt": b"Annual.", "news_pack_view.json": b"Verified."}
+        if module == "CP-NEWS"
+        else {"annual.txt": b"Annual."}
+    )
+
+
+def test_cpnews_ignores_unpinned_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_cpnews_plan(monkeypatch)
+    sig_root = tmp_path / "sig"
+    _, _, sealed, _ = _make_sealed(sig_root)
+    manifest = _cpnews_manifest(tmp_path, sealed)
+    data = json.loads(manifest.read_bytes())
+    del data["sources"]["news_pack_sealed.json"]
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "out"
+    (out / "inputs").mkdir(parents=True)
+    (out / "inputs" / "news_pack_sealed.json").write_bytes(sealed)
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        assert set(task.sources) == {"annual.txt"}
+        return _MD
+
+    cpos.run_handoffs(manifest, out, execute=execute, check=lambda _t, _r: (), signal_root=sig_root)
+    assert not (out / "inputs" / "news_pack_view.json").exists()
+
+
+@pytest.mark.parametrize("changed", ["issuer", "date"])
+def test_prepare_refuses_pack_mismatched_to_run(tmp_path: Path, changed: str) -> None:
+    pv = np.preview_news_pack(None, ENT, AS_OF)
+    sealed = json.loads(np.build_sealed_news_pack(pv))
+    if changed == "issuer":
+        sealed.update(issuer_id="another", issuer_name="Another Issuer")
+    else:
+        sealed["as_of"] = "2026-12-02"
+    with pytest.raises(cpos_launch.LaunchRefused, match="news pack"):
+        _prepare_with_pack(tmp_path, tmp_path / "signal_root", json.dumps(sealed).encode())
+
+
+@pytest.mark.parametrize("same_inode", [False, True])
+def test_read_documents_refuses_pack_symlink_alias(tmp_path: Path, same_inode: bool) -> None:
+    import os
+
+    canonical = tmp_path / "_news_pack.json"
+    canonical.write_bytes(np.build_sealed_news_pack(np.preview_news_pack(None, ENT, AS_OF)))
+    target = canonical
+    if same_inode:
+        target = tmp_path / "ordinary.txt"
+        os.link(canonical, target)
+    (tmp_path / "alias.txt").symlink_to(target)
+    with pytest.raises(cpos_launch.LaunchRefused, match="reserved"):
+        cpos_launch.read_documents(tmp_path)
+
+
+def test_failed_sector_rv_requires_issuer_documents() -> None:
+    from deploy_workflow import sector_rv_refresh as srv
+
+    spec = cpos.HandoffInput(path="inputs/example", sha256="0" * 64)
+    pinned = {"sector_rv.xlsx": spec, "news_pack_sealed.json": spec}
+    covers = {"sector_rv.xlsx": ("sector_rv.xlsx", (), False)}
+    check = srv.SectorRvCheck(workbooks=(srv.RefreshReceipt("failed", "sector_rv.xlsx", "0" * 64),))
+    with pytest.raises(cpos_launch.LaunchRefused, match="no other issuer source"):
+        cpos_launch._apply_sector_rv(pinned, covers, check)
+
+
+def test_comparison_sanitizes_nested_and_unreadable_json() -> None:
+    files = {
+        "meta.JSON": b'{"outer":[{"display_only_url":"https://example.com","ok":1}]}',
+        "unreadable.JSON": b"unreadable",
+        "private.json": b'{"outer":[{"item_kind":"run_local_email","subject":"Private"}]}',
+        "sealed.json": b'{"outer":[{"schema":"news_pack_sealed"}]}',
+        "attachment.json": b'{"outer":[{"run_local_attachments":[]}]}',
+        "schema.json": b'{"schema":[],"safe":true}',
+        "duplicate.json": b'{"outer":{"item_kind":"run_local_email"},"outer":{}}',
+        "link-only.json": b'{"outer":{"display_only_url":"https://example.com"}}',
+        "portal.json": b'{"display_only_url":"https://example.com","portal":"https://example.com"}',
+    }
+    cleaned = cpos._sanitize_comparison_files(files)
+    assert set(cleaned) == {"meta.JSON", "schema.json", "link-only.json"}
+    assert json.loads(cleaned["meta.JSON"]) == {"outer": [{"ok": 1}]}
+    assert json.loads(cleaned["link-only.json"]) == {"outer": {}}
+
+
+def test_view_write_refuses_symlink_parent(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    out.mkdir()
+    other = tmp_path / "other"
+    other.mkdir()
+    (out / "inputs").symlink_to(other, target_is_directory=True)
+    with pytest.raises(cpos.SignalAuthorityRevoked, match="symlink"):
+        cpos._write_atomic(out / "inputs" / "news_pack_view.json", b"view")
+    assert list(other.iterdir()) == []
+
+
+@pytest.mark.parametrize("directory_link", [True, False])
+def test_bound_verifier_refuses_signal_symlinks(tmp_path: Path, directory_link: bool) -> None:
+    original = tmp_path / "original"
+    _, _, sealed, _ = _make_sealed(original)
+    admitted = np.build_news_pack_model_view(sealed, signal_root=original).admitted_signal
+    replacement = tmp_path / "replacement"
+    replacement.mkdir()
+    if directory_link:
+        (replacement / "signal").symlink_to(original / "signal", target_is_directory=True)
+    else:
+        (replacement / "signal").mkdir()
+        (replacement / "signal" / "signal.db").symlink_to(original / "signal" / "signal.db")
+    verifier = cpos.make_signal_authority_verifier(replacement)
+    assert verifier is not None
+    with pytest.raises(cpos.SignalAuthorityRevoked, match="symlink"):
+        verifier(admitted)
+
+
+def test_cpnews_checks_authority_before_writing_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_cpnews_plan(monkeypatch)
+    sig_root = tmp_path / "sig"
+    _, _, sealed, _ = _make_sealed(sig_root)
+    manifest = _cpnews_manifest(tmp_path, sealed)
+    out = tmp_path / "out"
+
+    def revoke(admitted: cpos.AdmittedSignalSet) -> None:
+        assert admitted.items
+        assert not (out / "inputs" / "news_pack_view.json").exists()
+        raise cpos.SignalAuthorityRevoked("test revoke")
+
+    monkeypatch.setattr(cpos, "make_signal_authority_verifier", lambda _root: revoke)
+    with pytest.raises(cpos.SignalAuthorityRevoked, match="test revoke"):
+        cpos.run_handoffs(
+            manifest, out, execute=lambda _t: _MD, check=lambda _t, _r: (), signal_root=sig_root
+        )
+    assert not (out / "inputs" / "news_pack_view.json").exists()
+
+
+def test_downstream_task_carries_admitted_news_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_cpnews_plan(monkeypatch, news_first=True)
+    sig_root = tmp_path / "sig"
+    ids, store, sealed, _ = _make_sealed(sig_root)
+    manifest = _cpnews_manifest(tmp_path, sealed)
+    seen: dict[str, cpos.AdmittedSignalSet] = {}
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        seen[task.module_id] = task.admitted_signal
+        if task.module_id == "CP-0":
+            assert set(task.sources) == {"annual.txt"}
+        return _MD
+
+    cpos.run_handoffs(
+        manifest, tmp_path / "out", execute=execute, check=lambda _t, _r: (), signal_root=sig_root
+    )
+    assert seen["CP-0"] == seen["CP-NEWS"]
+    assert seen["CP-0"].signal_store_id == store
+    assert {item.source_id for item in seen["CP-0"].items} == {ids["v1"], ids["n1"], ids["f1"]}
