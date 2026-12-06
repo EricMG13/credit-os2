@@ -5,15 +5,15 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import pytest
-from test_market_history_answer_key import _book, _row
-from test_snapshot_ring_answer_key import _key
 
 from deploy_workflow import rv_book
 from deploy_workflow.market_file import MarketIssuer
+from deploy_workflow.rv_book import RvBookRead, RvRow, RvValue, TabRead
 from react_frontend import market
 from react_frontend.coverage_engine import signal_projection as sp
 from react_frontend.coverage_engine import snapshot_store as ss
@@ -23,6 +23,40 @@ MAIN_STATE_COLUMNS = (
     "catalog_version", "book_version", "attempt_seq", "book_seq", "check_started",
     "check_seen", "schema_version", "workbook_as_of_date", "date_source", "book_notices_json",
 )  # fmt: skip
+
+
+def _row(line: int, borrower: str, dm: str, *, figi: str) -> RvRow:
+    vals = {
+        "Borrower Name": RvValue(borrower),
+        "Company": RvValue(borrower),
+        "Currency": RvValue("USD"),
+        "Loan Type": RvValue("TLB"),
+        "Ranking": RvValue("1L"),
+        "Maturity": RvValue(date(2030, 6, 15)),
+        "Mid 3Y DM": RvValue(Decimal(dm)),
+        "FIGI": RvValue(figi),
+    }
+    return RvRow("Universe", line, vals)
+
+
+def _book(as_of: date, read_at: datetime, rows: tuple[RvRow, ...]) -> RvBookRead:
+    tab = TabRead("Universe", "ok", rows, {}, False, read_at, (), (), (), rv_book.TAB_KIND_UNIVERSE)
+    return RvBookRead(read_at, (tab,), rv_book.SCHEMA_TWO_TAB_V2, as_of, "header")
+
+
+def _key(**over: Any) -> ss.SnapshotKey:
+    base: dict[str, Any] = {
+        "library_revision": "lib-1",
+        "market_read_at": "2026-12-05T10:00:00+00:00",
+        "market_catalog_version": 1,
+        "market_history_revision": 0,
+        "standing_store_revision": "std-1",
+        "run_portfolio_revisions": (("run-a", "1"),),
+        "signal_store_revision": "sig-1",
+        "utc_hour": "2026-12-05T10",
+        "caller_watchlist_revision": "wl-1",
+    }
+    return ss.SnapshotKey(**(base | over))
 
 
 def _store(root: Path) -> Path:
@@ -141,6 +175,30 @@ def test_purge_leaves_no_history_bytes_in_the_store_file(
         assert marker.encode() not in path.read_bytes(), path.name
     book = desk.snapshot().book
     assert book is not None and len(book.rows()) == 1
+
+
+def test_purge_compacts_outside_the_desk_lock_after_the_hooks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = market.Desk(tmp_path)
+    desk.set_retain_history(True)
+    events: list[str] = []
+    desk.register_on_purge(lambda _rev: events.append("hook"))
+    real_connect = sqlite3.connect
+
+    def traced(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        db = real_connect(*args, **kwargs)
+
+        def trace(statement: str) -> None:
+            if statement.strip().upper().startswith("VACUUM"):
+                events.append("vacuum-locked" if desk._lock.locked() else "vacuum")
+
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(market.sqlite3, "connect", traced)
+    desk.purge_history()
+    assert events == ["hook", "vacuum"]
 
 
 def test_ring_recovers_when_the_store_goes_backwards() -> None:

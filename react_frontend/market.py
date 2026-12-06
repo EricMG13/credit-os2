@@ -1544,25 +1544,31 @@ class Desk:
             market_history.require_meta(db.execute(sql, (enabled,)).fetchone())
 
     def purge_history(self) -> int:
-        compact_error: sqlite3.Error | None = None
         with self._lock, closing(self._connect()) as db:
             db.execute("PRAGMA secure_delete = ON")  # freed pages are zeroed, not left readable
             with _transaction(db, "BEGIN IMMEDIATE"):
                 revision = market_history.purge_history_rows(db, self._clock())
                 hooks = tuple(self._purge_hooks)
-            try:  # also drops bytes freed earlier (a same-day snapshot replaced)
-                db.execute("VACUUM")
-            except sqlite3.Error as error:
-                compact_error = error
         _LOGGER.warning("RV history purged (revision %s).", revision)
-        for hook in hooks:
+        for hook in hooks:  # eviction never waits for the compaction
             hook(revision)
-        if compact_error is not None:
-            _LOGGER.warning("RV history compaction failed (%s).", type(compact_error).__name__)
+        self._compact()
+        return revision
+
+    def _compact(self) -> None:
+        """VACUUM on its own connection with `_lock` released (it takes SQLite's own exclusive
+        lock), so other desk calls are not held for the whole compaction. It also drops bytes
+        freed earlier (a same-day snapshot replaced)."""
+        try:
+            _refuse_links(self._store)
+            with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
+                db.execute("PRAGMA secure_delete = ON")
+                db.execute("VACUUM")
+        except sqlite3.Error as error:
+            _LOGGER.warning("RV history compaction failed (%s).", type(error).__name__)
             raise MarketFileError(
                 "RV history was purged, but the store file could not be compacted; purge again."
-            ) from compact_error
-        return revision
+            ) from error
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
         with self._lock:
