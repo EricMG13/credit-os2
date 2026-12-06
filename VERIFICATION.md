@@ -4,6 +4,12 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Coverage Workbench Redesign Wave 5 performance budgets (`feat/cov-w5d-perf-benchmarks`, base `#506` `33fe6dd54`)
+
+- Scope: `perf-150` / `perf-1000` latency budgets, hot-path query/JSON row caching with deadline cancellation, and adversarial cap benchmarks (`tests/test_coverage_perf_budget.py`, `799` LOC).
+- Benchmarks (quiet host, `uv run pytest -s tests/test_coverage_perf_budget.py` 3/3 PASS): `150` issuers (`< 50 ms` target): cold `88.9 ms`, HTTP miss p95 `25.0 ms`, hit p95 `7.8 ms`, series p95 `10.3 ms`; `1,000` issuers (`< 200 ms` target): cold `505.5 ms`, HTTP miss p95 `60.1 ms`, hit p95 `7.7 ms`, series p95 `13.5 ms`; 10 adversarial reject probes `1.09–1.56 ms`.
+- Reviews & gates: Codex B `gpt-6.2-astra` R3 PASS (`0H/0M`); targeted Python 49/49; `quality_gate all+security` 0; `lint-imports` 5/5. Not verified: multi-host load / weekly CI suite.
+
 ## 2026-12-06 — Coverage Workbench Redesign Wave 5 atomic cutover, legacy retirement & live browser/Impeccable proof (`feat/cov-w5c3-atomic-cutover-retire`, base `#504` `ca8af6083`)
 
 - Scope: Owner-waived mixed cutover-and-retirement PR (`D-W4-01` Option A): promotes `CoverageWorkbench` as the sole `/coverage` surface, removes the `?workbench=1` gate, serves desk `creditBands` directly inside revisioned `/connected/coverage/meta` and `/connected/coverage/query` (zero `GET /connected/coverage` and zero `GET /connected/snapshot` on populated/Preview/`readOnly` loads), retires `88` legacy files (`-20,097` LOC, `+441` LOC net across `117` files), preserves `direction.ts` byte-identical (`39/39` `test_screens_membership_cases.py`) and all `16` retained `directionRule.answerKey.test.ts` assertions, and applies 4 Impeccable polish fixes (`SavedViewsMenu` bordered input, `CollectionParts` bordered submit button, `OverlaidTrendsView` empty-selection copy, `ScreenerPreview` `instruments`-mode tranche suffix, `IssuerInspector` `580px` width).
