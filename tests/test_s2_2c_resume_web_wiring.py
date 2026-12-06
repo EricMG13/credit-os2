@@ -325,6 +325,24 @@ def test_marked_resume_requires_planned_counter(stopped_public_run) -> None:
 
 
 @pytest.mark.parametrize("stopped_public_run", ["synthetic"], indirect=True)
+def test_marked_lookup_off_resume_requires_planned_counter(stopped_public_run) -> None:
+    lay, old_id, live, _ = stopped_public_run
+    loop = live / "loop.json"
+    metadata = json.loads(loop.read_bytes())
+    loop.write_text(json.dumps({**metadata, "web_search_accounting": "search_counts/1"}))
+    web = live / "web"
+    web.mkdir(exist_ok=True)
+    counter = web / COUNTER
+    counter.write_text('{"CP-DR": 0}')
+    plan = submissions.inspect_resume(lay, old_id)
+    assert not plan.web_lookup
+    assert "CP-DR" in plan.ordered
+    counter.write_text('{"CP-NEWS": 0}')
+    with pytest.raises(submissions.Refused, match=ASSET_ERROR):
+        submissions.inspect_resume(lay, old_id)
+
+
+@pytest.mark.parametrize("stopped_public_run", ["synthetic"], indirect=True)
 def test_lookup_off_resume_binds_existing_web_files(stopped_public_run) -> None:
     lay, old_id, live, _ = stopped_public_run
     metadata = json.loads((live / "loop.json").read_bytes())

@@ -2679,7 +2679,9 @@ def _build_resume_plan(
         )
     ):
         verified = _verify_live_web_folder(
-            live_dir, require_search_counts=require_search_counts, required_modules=lookup_modules
+            live_dir,
+            require_search_counts=require_search_counts,
+            required_modules=tuple(m for m in prepared.ordered if m in WEB_LOOKUP_MODULES),
         )
         if verified is None:
             raise Refused(
