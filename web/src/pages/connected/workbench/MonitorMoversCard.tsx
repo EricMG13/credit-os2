@@ -99,7 +99,7 @@ export function MonitorMoversCard(p: {
             {trs}
           </WorkbenchTable>
         ) : (
-          <p className="text-small text-text-secondary">{empty}</p>
+          <p className="text-small text-text-small-strong">{empty}</p>
         )}
       </div>
     </WorkbenchBentoCard>

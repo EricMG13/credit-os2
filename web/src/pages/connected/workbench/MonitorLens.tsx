@@ -242,7 +242,7 @@ export function MonitorLens({
         />
       </WorkbenchBentoRow>
       {missing.length > 0 && (
-        <details className="justify-self-start text-small text-text-secondary">
+        <details className="justify-self-start text-small text-text-small-strong">
           <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">
             What's missing · {missing.length}
           </summary>

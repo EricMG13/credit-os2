@@ -16,7 +16,8 @@ const BASE = ["Base", "Downside", "Severe"] as const;
 const DOT = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full";
 const PILL = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
 const P_ON = "border-border-strong bg-surface-selected text-text-primary";
-const P_OFF = "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle";
+const P_OFF =
+  "border-border-hairline bg-surface-card text-text-small-strong hover:bg-surface-subtle";
 const VAL_R =
   "inline-flex min-w-0 flex-wrap items-center justify-end gap-2 font-medium text-text-primary";
 const DS_G = "grid min-w-0 grid-cols-[minmax(5rem,1fr)_minmax(0,auto)] items-center gap-3";
@@ -116,7 +117,7 @@ function dsRowEl({ row, db }: DsRow, b: [number, number, string], onI: OnIss, on
   const scen = `${nm.get(db.base_scenario) || db.base_scenario} → ${nm.get(db.downside_scenario) || db.downside_scenario}`;
   const rHdr = (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-caption text-text-secondary">{serviceText(scen)}</span>
+      <span className="text-caption text-text-small-strong">{serviceText(scen)}</span>
       {traceBtn(row.traceId, `Trace ${written(row.name)}`, onT)}
     </div>
   );
@@ -151,7 +152,7 @@ function recRowEl(row: QueryRow, active: string, onIssuer: OnIss, onTrace?: OnTr
     <div key={row.key} className="grid gap-2 py-2.5 first:pt-0 last:pb-0">
       {rowHead(row, onIssuer, tr, ful && badge("warning", `Fulcrum: ${ful}`))}
       {!match?.classes.length ? (
-        <p className="text-small text-text-secondary">Not supplied for {serviceText(active)}</p>
+        <p className="text-small text-text-small-strong">Not supplied for {serviceText(active)}</p>
       ) : (
         <ul className="grid gap-2 text-small tabular-nums">{match.classes.map(renderRecClass)}</ul>
       )}
@@ -200,7 +201,7 @@ export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
   );
   const dsBody = (
     <div className="grid min-w-0 gap-3">
-      <div className="flex flex-wrap items-center gap-4 text-caption text-text-secondary">
+      <div className="flex flex-wrap items-center gap-4 text-caption text-text-small-strong">
         {legDot("border-2 border-chart-2 bg-surface-card", "Base")}
         {legDot("bg-chart-4", "Downside")}
       </div>

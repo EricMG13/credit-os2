@@ -19,7 +19,7 @@ const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hove
 const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
 const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-primary`;
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
-const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-secondary hover:bg-surface-card ${FOCUS}`;
+const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-small-strong hover:bg-surface-card ${FOCUS}`;
 const clean = (s?: string | null) => (s ? serviceText(s) : null);
 type Tap = (e: { currentTarget: Element }) => void;
 function btn(label: string, onClick: Tap, on?: boolean, disabled = false) {
@@ -237,7 +237,7 @@ export function ScreenerLens(
             {text !== "–" && <span className="cs-cov-computed">computed</span>}
             {r.ratings?.map((a, i) => (
               <span key={`${a.agency}-${String(i)}`} className="inline-flex items-baseline gap-1">
-                <span className="text-caption text-text-secondary">{serviceText(a.agency)}</span>
+                <span className="text-caption text-text-small-strong">{serviceText(a.agency)}</span>
                 <AgencyMark item={ag(a)} />
               </span>
             ))}
@@ -309,7 +309,7 @@ export function ScreenerLens(
         </div>
       )}
       {!p.loading && sorted.length === 0 ? (
-        <p role="status" className="mt-1 py-6 text-center text-small text-text-secondary">
+        <p role="status" className="mt-1 py-6 text-center text-small text-text-small-strong">
           No {p.mode} match current filters
         </p>
       ) : (
@@ -331,6 +331,7 @@ export function ScreenerLens(
                 {cols.map((c) => {
                   const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
+                  const help = P.screenerColumnHelp(c);
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
                     onViewStateChange(activeIds, [
@@ -340,7 +341,7 @@ export function ScreenerLens(
                   };
                   return (
                     <th key={c.id} scope="col" aria-sort={dir} className={al(c)}>
-                      <button type="button" onClick={flip} className={cls}>
+                      <button type="button" onClick={flip} className={cls} title={help}>
                         {c.label}
                         {on && <span aria-hidden="true">{sDir === "asc" ? "▲" : "▼"}</span>}
                       </button>

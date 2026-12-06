@@ -59,7 +59,7 @@ export function MonitorHeatmapCard({
     >
       {showRec ? (
         <>
-          <p className="pb-2 text-center text-small text-text-secondary">
+          <p className="pb-2 text-center text-small text-text-small-strong">
             Valuation 1 Attractive · 5 Rich
           </p>
           <div role="table" aria-label={title} className="grid gap-1 text-center text-small">
@@ -68,7 +68,9 @@ export function MonitorHeatmapCard({
                 <div
                   role="columnheader"
                   key={head}
-                  className={index ? "font-semibold" : "text-left font-medium text-text-secondary"}
+                  className={
+                    index ? "font-semibold" : "text-left font-medium text-text-small-strong"
+                  }
                 >
                   {head}
                 </div>
@@ -82,7 +84,7 @@ export function MonitorHeatmapCard({
                 >
                   <span>{credit}</span>
                   {edges[credit] && (
-                    <span className="text-caption text-text-secondary">{edges[credit]}</span>
+                    <span className="text-caption text-text-small-strong">{edges[credit]}</span>
                   )}
                 </div>
                 {levels.map((valuation) => {
@@ -118,7 +120,7 @@ export function MonitorHeatmapCard({
                           )}
                         </button>
                       ) : (
-                        <span className="flex min-h-12 items-center justify-center text-text-secondary">
+                        <span className="flex min-h-12 items-center justify-center text-text-small-strong">
                           0
                         </span>
                       )}
@@ -130,7 +132,7 @@ export function MonitorHeatmapCard({
           </div>
         </>
       ) : (
-        <p className="text-small text-text-secondary">
+        <p className="text-small text-text-small-strong">
           Select a recommendation reference to plot Credit Score × Valuation
         </p>
       )}

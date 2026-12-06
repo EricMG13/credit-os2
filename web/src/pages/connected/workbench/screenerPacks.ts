@@ -1,4 +1,4 @@
-import { temperatureMark } from "@/utils/creditColour";
+import { temperatureBandLabels, temperatureMark } from "@/utils/creditColour";
 import { compareDecimal, decimalText, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
@@ -225,6 +225,22 @@ const TEMP: Record<string, Parameters<typeof temperatureMark>[0]> = {
   "cp1.ratio.int_cov": "interestCover",
   "covenant.headroom_pct": "covenantHeadroom",
 };
+export function screenerColumnHelp({ id, unit }: ScreenerColumn) {
+  if (id === "rating.rank") return "Composite of the agency ratings, computed.";
+  if (id === "rv.Size") return "Size in the instrument’s currency and reported scale.";
+  const metric = TEMP[id];
+  const bands = metric && temperatureBandLabels(metric);
+  return (
+    [
+      unit && `Default unit: ${unit}.`,
+      bands && `A dot marks ${bands.warm} (amber) or ${bands.hot} (red).`,
+      id === "cp1.ratio.net_lev" &&
+        "△ above · ▽ below · ○ at the cohort median (computed; three or more issuers).",
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined
+  );
+}
 function shadeOf(id: string, status: QueryRow["status"], text: string, level?: "warm" | "hot") {
   const prop = id === "rec.final" && status === "proposed";
   const clr = id === "clearance.status";
@@ -266,8 +282,14 @@ export function screenerSeries(row: QueryRow, col: ScreenerColumn): (number | nu
   });
 }
 function rowComparator(col: ScreenerColumn, dir: SortDirection, pk: string | null) {
+  if (col.id === "rv.Maturity" || col.id === "maturity") {
+    const maturity = (row: QueryRow) =>
+      (typeof row.maturity === "object" && row.maturity?.value) ||
+      readScreenerField(row, col.field, pk);
+    return (a: QueryRow, b: QueryRow) => compareIsoMaturity(maturity(a), maturity(b), dir);
+  }
   const fn =
-    col.id === "rv.Maturity" || col.id === "maturity" || col.id === "run.asOf"
+    col.id === "run.asOf"
       ? compareIsoMaturity
       : col.align === "right" || NUMERIC.test(col.field)
         ? compareNumericBottomNull

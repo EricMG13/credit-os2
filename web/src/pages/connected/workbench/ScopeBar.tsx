@@ -10,7 +10,7 @@ import type { FilterNode, SavedViewV2 } from "./workbenchTypes";
 const LENS_BTN =
   "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
-const LENS_OFF = "text-text-secondary hover:text-text-primary";
+const LENS_OFF = "text-text-small-strong hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
 export type Selection = {
   scope: Choice<ScopeSelector>;
@@ -223,7 +223,7 @@ export function ScopeBar({
           ))}
         </nav>
         <div className="flex flex-wrap items-center gap-3">
-          <span role="status" className="text-small text-text-secondary">
+          <span role="status" className="text-small text-text-small-strong">
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
           </span>
           {toolbarExtra}
