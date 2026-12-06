@@ -17,7 +17,12 @@ from deploy_workflow.credit_os.source import (
     sha256,
     strict_loads,
 )
+from deploy_workflow.intel.sanitize import unwrap_and_validate_portal_url
 from deploy_workflow.library_index import REPORT_KIND, completion_records
+
+NEWS_PACK_MAX_BYTES = 10 * 1024 * 1024
+NEWS_PACK_SCHEMA = "news_pack/1"
+NEWS_PACK_FILES = frozenset({"_news_pack.json", "news_pack_sealed.json", "news_pack_view.json"})
 
 SHA_TEXT = re.compile(r"[0-9a-f]{64}")
 EXTENSION_WORDS = re.compile(r"((?:\.[A-Za-z]+)+)$")
@@ -472,6 +477,89 @@ def fetched_origins(
     return found
 
 
+def _nonempty_text(value: Any) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+def _news_pack_link(item: object) -> tuple[str, dict[str, Any]] | None:
+    """Resolve one sealed vendor_email item to its validated Delivery-only portal link."""
+    if not isinstance(item, dict):
+        return None
+    item_id = _nonempty_text(item.get("id"))
+    if item_id is None or item_id.startswith("news_pack:"):
+        return None
+    source_kind = _nonempty_text(item.get("source_kind"))
+    if item.get("item_kind") != "signal_vendor_email" or (
+        source_kind is None or source_kind.lower() != "vendor_email"
+    ):
+        return None
+    raw_url = _nonempty_text(item.get("display_only_url"))
+    if raw_url is None:
+        return None
+    sanitized_url = unwrap_and_validate_portal_url(raw_url)
+    if sanitized_url is None:
+        return None
+    citation_id = f"news_pack:{item_id}"
+    return citation_id, {
+        "citationId": citation_id,
+        "displayOnlyUrl": sanitized_url,
+        "badge": "Vendor login",
+        "fetchEligible": False,
+        "sourceName": stored_text(item.get("source_name")),
+        "title": stored_text(item.get("title")),
+        "publishedAt": stored_text(item.get("published_at")),
+    }
+
+
+def news_pack_evidence(run_dir: Path, issues: list[str]) -> dict[str, Any] | None:
+    """Delivery-only metadata and validated vendor portal links from inputs/news_pack_sealed.json.
+
+    Fails closed (returns None with a diagnostic appended to ``issues``) on symlinks, non-regular
+    files, oversize files, or corrupt payloads. Returns None cleanly when absent."""
+    folder = run_dir.name
+    inputs_dir = run_dir / "inputs"
+    if leaves_run(inputs_dir, run_dir):
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json could not be read (a link out of the run)"
+        )
+        return None
+    pack_path = inputs_dir / "news_pack_sealed.json"
+    try:
+        raw = b"".join(regular_chunks(pack_path, follow=False, limit=NEWS_PACK_MAX_BYTES))
+        payload = strict_loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, UnicodeDecodeError, RecursionError, MemoryError) as error:
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json could not be read ({describe(error)})"
+        )
+        return None
+    if not isinstance(payload, dict) or payload.get("schema") != NEWS_PACK_SCHEMA:
+        issues.append(f"{folder}: inputs/news_pack_sealed.json has an invalid or missing schema")
+        return None
+    window_label = _nonempty_text(payload.get("window_label"))
+    selected = payload.get("selected_items")
+    if window_label is None or not isinstance(selected, list):
+        issues.append(
+            f"{folder}: inputs/news_pack_sealed.json is missing required News Pack fields"
+        )
+        return None
+    links: dict[str, dict[str, Any]] = {}
+    for item in selected:
+        resolved = _news_pack_link(item)
+        if resolved is not None:
+            citation_id, entry = resolved
+            links[citation_id] = entry
+    return {
+        "windowLabel": window_label,
+        "windowFrom": _nonempty_text(payload.get("window_from")),
+        "windowTo": _nonempty_text(payload.get("window_to")),
+        "asOf": _nonempty_text(payload.get("as_of")),
+        "lookbackPreset": _nonempty_text(payload.get("lookback_preset")),
+        "links": links,
+    }
+
+
 class EvidenceReads(NamedTuple):
     """What the store holds when Evidence is built: the workspace root, the outputs, the parsed
     handoffs by hash and the models."""
@@ -499,7 +587,11 @@ def run_evidence(
     supplied = workflow.get("sources")
     supplied = supplied if isinstance(supplied, dict) else {}
     # The earlier run's handoffs, pinned for CP-8 alone (owner, 2026-11-11), are not issuer files.
-    names = [name for name in supplied if name != "context" and not name.startswith("prior/")]
+    names = [
+        name
+        for name in supplied
+        if name != "context" and not name.startswith("prior/") and name not in NEWS_PACK_FILES
+    ]
     for module, entry in run["modules"].items():
         output = held.outputs.get(entry["default"] or "")
         if output is None:
@@ -548,6 +640,7 @@ def run_evidence(
         "zip": f"downloads/{quote(folder)}/handoffs.zip" if handoffs else None,
         "downloads": run_downloads(run, key, held.models),
         "scriptChecks": run_script_checks(run_dir, run, held.outputs, issues),
+        "newsPack": news_pack_evidence(run_dir, issues),
         "record": {
             "hashes": run_hashes(run_dir, workflow, issues),
             "instructions": instruction_rows(workflow, folder, issues),

@@ -57,6 +57,13 @@ const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
 const UNREADABLE_REASON = "An event row could not be read.";
 const UNREADABLE_ROW = "This row could not be read";
 
+const EVENT_INLINE_CITATION =
+  /(?:news_pack:[A-Za-z0-9._-]+|web-[0-9a-f]{8,}|https?:\/\/[^\s)>\]]+)/i;
+const EVENT_INLINE_REFERENCE = new RegExp(
+  String.raw`(?:\s+(?:per|from|in|see)\s+)?(?:\(\s*(?:(?:per|from|in|see)\s+)?${EVENT_INLINE_CITATION.source}\s*\)|${EVENT_INLINE_CITATION.source}|[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  "gi",
+);
+
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
 function eventDisplay(cells: string[]) {
   return cells.map((text, index) => {
@@ -77,13 +84,11 @@ function eventDisplay(cells: string[]) {
     }
     if (index === 3) {
       const name = text
-        .replace(
-          /(?:\s+(?:per|from|in|see)\s+)?[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?/gi,
-          "",
-        )
+        .replace(EVENT_INLINE_REFERENCE, "")
+        .replace(/\(\s*\)/g, "")
         .trim()
         .replace(/[\s,;:(]+$/, "");
-      return name && !containsReference(name) ? name : "See Evidence";
+      return name && !containsReference(name) ? readerText(name) : "See Evidence";
     }
     return "See Evidence";
   });

@@ -237,6 +237,25 @@ type ForecastReplay = {
   calculationLine: number;
 };
 
+export type NewsPackLink = {
+  citationId: string;
+  displayOnlyUrl: string;
+  badge: string;
+  fetchEligible: boolean;
+  sourceName: string | null;
+  title: string | null;
+  publishedAt: string | null;
+};
+
+export type NewsPackEvidence = {
+  windowLabel: string;
+  windowFrom: string | null;
+  windowTo: string | null;
+  asOf: string | null;
+  lookbackPreset: string | null;
+  links: Record<string, NewsPackLink>;
+};
+
 export type PublishedRun = {
   history?: {
     modules: string[];
@@ -275,6 +294,7 @@ export type PublishedRun = {
   methodChanges?: string[] | null;
   evidence: {
     scriptChecks?: ScriptCheckRecord[];
+    newsPack?: NewsPackEvidence | null;
     sources: Source[];
     unused: Source[];
     unrecorded: Source[];
@@ -787,6 +807,9 @@ const RUN_CODE = /\b\d{8}-\d{6}-\d{2}\b/;
 // "(calculation R9)", "the Downside scenario S02"): machinery, drawn only in Evidence.
 const REGISTER_CODE_IN_TEXT =
   /\bCP-[A-Z0-9]+ T[A-Z0-9]{0,4}\.\d+(?:\.\d+)?\b|\b[Cc]alculations? [KR]\d+\b|\bscenario S\d{2}\b/;
+const NEWS_PACK_ID = /\bnews_pack:[A-Za-z0-9._-]+\b/i;
+const WEB_SOURCE_ID = /\bweb-[0-9a-f]{8,}\b/i;
+const HTTP_URL = /\bhttps?:\/\/\S+/i;
 
 function contextualMatch(
   text: string,
@@ -874,6 +897,9 @@ export function containsReference(text: string) {
   return (
     FILE_REFERENCE.test(text) ||
     ADDRESS_REFERENCE.test(text) ||
+    HTTP_URL.test(text) ||
+    NEWS_PACK_ID.test(text) ||
+    WEB_SOURCE_ID.test(text) ||
     LONG_HASH.test(text) ||
     REGISTER_ID.test(text) ||
     GAP_ID.test(text) ||
