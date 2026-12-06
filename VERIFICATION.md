@@ -4,6 +4,15 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — #477 coverage vocabulary registry (T1)
+
+- **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
+- **Review:** `mx-precise` found one Medium (`legacy:` metric resolution), fixed and re-reviewed in round 1. The round-2 pre-merge review found two Mediums, fixed and re-reviewed, plus Low findings fixed in the same round. Basis-point units for `bench.*` follow ruling 1.5. The PR review also records first-round tests were not fully red-before-code.
+- **Historical evidence:** the earlier integrated tree `a29303b8947c085ef10666404726140e8e7f7777` against `40e845998c445eaea57a686cb2ac1647cfbbe3d9` had 247 targeted tests, five import contracts kept, and zero quality-gate findings. Its checks are not attributed to this candidate. CI had 16 successful checks on earlier candidate `862fdb55a`.
+- **Current integrated candidate:** base `f427fb37d4e02e3dc382188a48a04f631fc95d25`. Clean-environment targeted tests: 247 passed. `lint-imports`: 5 kept, 0 broken. Scoped quality gate: 0 findings in 24 changed files, 4,649 lines in scope.
+- **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
+- **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
+
 ## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
 
 - **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
@@ -980,18 +989,3 @@ pass); prettier 0; gitleaks 0.
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
 - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
 - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
-
-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
-
-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
-
-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
