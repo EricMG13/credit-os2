@@ -3,6 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { entry, table } from "../overview/rows.fixture";
 import { DownsideLead } from "./cp2a";
 import { bottomLine, leadProps, tableSection } from "./lead.fixture";
+import { modulePage } from "./lead.page";
 import { fixtureEntry, retained } from "./markdown.fixture";
 
 afterEach(cleanup);
@@ -167,4 +168,77 @@ it("keeps the break-point basis and view switch together and shows the scenario 
   });
   expect(basis.parentElement).toBe(switch_.parentElement);
   expect(within(ladder).getAllByRole("group")).toHaveLength(2);
+});
+
+it("renders downside scenarios and trace lines by tableId under reworded headings and ignores T2DS.40", () => {
+  const reworded = proof();
+  const scenarios = reworded.sections.find((item) => item.heading.startsWith("T2DS.1"));
+  const results = reworded.sections.find((item) => item.heading.startsWith("T2DS.4"));
+  const breaks = reworded.sections.find((item) => item.heading.startsWith("T2DS.6"));
+  if (!scenarios || !results || !breaks) throw new Error("proof sections missing");
+  const scenariosTable = scenarios.blocks.find((block) => block.type === "table");
+  const resultsTable = results.blocks.find((block) => block.type === "table");
+  const breaksTable = breaks.blocks.find((block) => block.type === "table");
+  if (
+    scenariosTable?.type !== "table" ||
+    resultsTable?.type !== "table" ||
+    breaksTable?.type !== "table"
+  )
+    throw new Error("proof tables missing");
+  scenarios.heading = "Scenarios";
+  scenariosTable.tableId = "T2DS.1";
+  results.heading = "Stressed metrics";
+  resultsTable.tableId = "T2DS.4";
+  breaks.heading = "Break points";
+  breaksTable.tableId = "T2DS.6";
+
+  render(<DownsideLead {...leadProps(reworded)} />);
+  const tile = screen.getByRole("region", { name: "Downside scenarios" });
+  expect(within(tile).getByRole("img")).toHaveAccessibleName(
+    /All-in cover \(x\): Control \(Unstressed\) 3\.10x, Cost Shock 2\.00x, Cost and Rate Shock 1\.40x/,
+  );
+  const ladder = screen.getByRole("region", { name: "EBITDA break points" });
+  expect(within(ladder).getByRole("img")).toHaveAccessibleName(/FCF reaches zero 10%/);
+  cleanup();
+
+  const unbindable = entry(
+    "CP-2A",
+    [],
+    [
+      tableSection("Stressed flows", {
+        ...table(40, ["Scenario", "Net leverage", "Source"], [["s01", "7.07x", "C2"]]),
+        tableId: "T2DS.4",
+      }),
+      tableSection("Other table", {
+        ...table(60, ["Scenario", "Net leverage", "Source"], [["s01", "8.00x", "C3"]]),
+        tableId: "T2DS.40",
+      }),
+    ],
+  );
+  render(<DownsideLead {...leadProps(unbindable)} />);
+  const gap = screen.getByRole("region", { name: "Downside scenarios" });
+  expect(within(gap).getByRole("link", { name: "Source for Downside scenarios" })).toHaveAttribute(
+    "href",
+    expect.stringMatching(/#evidence\/.*40/),
+  );
+});
+
+it("never leaks tableError diagnostics or tableWarnings onto Findings while rendering healthy tables", () => {
+  const withFault = proof();
+  withFault.output.tableWarnings = ["Malformed table at line 99"];
+  const keyFindings = withFault.sections.find((section) => section.heading === "Key findings");
+  if (!keyFindings) throw new Error("proof Key findings missing");
+  keyFindings.blocks.push(
+    { type: "text", line: 96, end: 96, text: "Cash covers interest across mild shocks." },
+    {
+      type: "tableError",
+      line: 98,
+      message: "Malformed table at line 99",
+      raw: "| Broken | Header |\n| only-one-cell |",
+    },
+  );
+  render(modulePage(withFault, "CP-2A", "Downside pathway"));
+  expect(screen.getByText("Cash covers interest across mild shocks.")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Downside scenarios" })).toBeVisible();
+  expect(document.body.textContent).not.toMatch(/Malformed table|Broken \| Header|only-one-cell/);
 });

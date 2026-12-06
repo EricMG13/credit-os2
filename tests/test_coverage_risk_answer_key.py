@@ -128,6 +128,27 @@ def test_cp2a_downside_stress_dumbbells_preserve_gaps() -> None:
     """CP-2A T2DS.4 extracts Base->Downside pairs and preserves Not calculated gaps."""
     prof = extract_downside_stress(markdown=(PROOF / "CP-2A.md").read_text(encoding="utf-8"))
     assert len(prof.scenarios) >= 2
-    # owner ruling 2026-12-06 M6: CP-2A designates no downside scenario, so a gap, not a pick
-    assert prof.dumbbells == ()
-    assert prof.gap_reason
+    # ruling 2026-12-06 D2: the proof CP-2A designates s02 Downside, so s00 -> s02, gaps kept
+    assert prof.gap_reason is None
+    assert [
+        (
+            d.metric,
+            d.base_scenario,
+            d.downside_scenario,
+            d.base_value,
+            d.downside_value,
+            d.gap_reason,
+        )
+        for d in prof.dumbbells
+    ] == [
+        ("Stressed FCF (USD millions)", "s00", "s02", Decimal("10.00"), Decimal("-5.1250"), None),
+        ("All-in cover (x)", "s00", "s02", Decimal("3.10"), Decimal("1.40"), None),
+        (
+            "Net leverage (x)",
+            "s00",
+            "s02",
+            Decimal("1.25"),
+            None,
+            "Not calculated: net debt is missing",
+        ),
+    ]
