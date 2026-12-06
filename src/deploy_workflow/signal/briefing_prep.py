@@ -1,0 +1,484 @@
+"""Briefing candidate retrieval, §2.5 entitlement matrix, RRF fusion, and web search."""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import sqlite3
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+from deploy_workflow.accounts import store as acct_store
+from deploy_workflow.accounts import watchlists
+from deploy_workflow.intel import email_parsers, fusion, grounding, leak_guard, windows
+from deploy_workflow.research import weblookup, websearch
+from deploy_workflow.signal import ai_ledger, briefings, store
+from deploy_workflow.signal.store import FILING, MARKET, VENDOR_EMAIL
+
+log = logging.getLogger(__name__)
+SUMMARY_LIMIT, TITLE_LIMIT, MAX_BRIEFING_WEB_SEARCHES = 300, 500, 8
+MAX_ITEMS_IN_PROMPT, MAX_TOPIC_QUERY_CHARS = 40, 120
+_TOK_RE = re.compile(r"[a-z0-9]{2,}")
+_KIND_TO_CAT = {"rating action": "rating_action", "regulatory case": "regulator_decision"}
+
+
+@dataclass(frozen=True)
+class Candidate:
+    story_id: int
+    title: str
+    prompt_summary: str
+    prompt_why: str | None
+    link: str
+    display_only_url: str | None
+    published_at: str
+    published_utc: datetime
+    source_name: str
+    category: str | None
+    admitted: ai_ledger.AdmittedSource
+    event_category: str
+    publisher_family: str
+    corroborators: tuple[fusion.Corroborator, ...] = ()
+
+
+@dataclass(frozen=True)
+class WebItem:
+    item_id: str
+    title: str
+    snippet: str
+    published_date: str | None
+    source_host: str
+    url: str
+
+
+@dataclass(frozen=True)
+class BriefingContext:
+    claim: ai_ledger.BriefingClaim
+    caller: briefings.ScopePrincipal
+    briefing: sqlite3.Row
+    store_id: str
+    window: windows.DateWindow | None
+    markets: tuple[str, ...]
+    issuers: tuple[str, ...] | None
+    scope_label: str
+
+
+def _briefing_source_ok(db: sqlite3.Connection, src: ai_ledger.AdmittedSource) -> bool:
+    sql = (
+        "SELECT state, kind, url, ai_permitted, shared_excerpt_permitted, ai_epoch, excerpt_epoch"
+        " FROM sources WHERE id = ?"
+    )
+    row = db.execute(sql, (src.source_id,)).fetchone()
+    if row is None or row[0] != "approved" or row[1] == MARKET:
+        return False
+    if (row[1], row[2]) != (src.source_kind, src.source_url):
+        return False
+    if row[1] == FILING:
+        return True
+    if (int(row[3]), int(row[5])) != (1, src.ai_epoch):
+        return False
+    if row[1] == VENDOR_EMAIL and src.used_excerpt:
+        return (int(row[4]), int(row[6])) == (1, src.excerpt_epoch)
+    return True
+
+
+def verify_briefing_sources(
+    db: sqlite3.Connection,
+    expected_store_id: str | None,
+    sources: Sequence[ai_ledger.AdmittedSource],
+) -> None:
+    """Verify store identity and briefing source entitlements, preserving filing metadata."""
+    live = store.get_meta(db, "store_id")
+    bad_store = not live or (expected_store_id is not None and live != expected_store_id)
+    if bad_store or any(not _briefing_source_ok(db, src) for src in sources):
+        raise ai_ledger.SourceRevoked("source sharing or AI permission revoked")
+
+
+def resolve_briefing_window(row: sqlite3.Row, now: datetime) -> windows.DateWindow | None:
+    anchor, preset = now.astimezone(UTC).date(), str(row["window_preset"])
+    if preset != "custom":
+        return windows.resolve_window(preset, anchor)
+    d_from = date.fromisoformat(str(row["date_from"]))
+    d_to = date.fromisoformat(str(row["date_to"]))
+    if d_from > anchor:
+        return None
+    return windows.resolve_window("custom", anchor, from_date=d_from, to_date=min(d_to, anchor))
+
+
+def effective_markets(row: sqlite3.Row) -> tuple[str, ...] | None:
+    raw = tuple(str(m) for m in json.loads(str(row["markets"])))
+    if row["scope_kind"] != "market":
+        return raw
+    mkt = str(row["scope_ref"])
+    return None if (raw and mkt not in raw) else (mkt,)
+
+
+def scope_label(kind: str, issuers: tuple[str, ...] | None, ref: str) -> str:
+    if kind in ("private_watchlist", "private_fund", "shared_watchlist", "shared_portfolio"):
+        return f"Selected public issuers ({0 if issuers is None else len(issuers)})"
+    if kind == "public_issuer":
+        return f"Public issuer: {ref}"
+    return f"Market: {ref}" if kind == "market" else "Desk all"
+
+
+def resolve_scope_issuers(
+    caller: briefings.ScopePrincipal,
+    row: sqlite3.Row,
+    scope_provider: briefings.ScopeProvider | None,
+) -> tuple[bool, tuple[str, ...] | None]:
+    kind, ref = str(row["scope_kind"]), str(row["scope_ref"])
+    if kind in ("desk_all", "market"):
+        return True, None
+    if scope_provider is not None:
+        resolved = scope_provider.resolve_issuers(caller, kind, ref)
+        return (False, None) if resolved is None else (True, resolved)
+    if kind == "public_issuer" and briefings.valid_public_ref(kind, ref):
+        return True, (ref,)
+    return False, None
+
+
+def _publisher_family(kind: str, source_url: str, source_name: str) -> str:
+    if kind == VENDOR_EMAIL:
+        dom = source_url.removeprefix("vendor-email://").strip().lower()
+        return email_parsers.VENDOR_FAMILY_BY_DOMAIN.get(dom, dom or source_name.lower())
+    return urlsplit(source_url).netloc.lower() or source_name.strip().lower()
+
+
+def _event_category(row: sqlite3.Row) -> str:
+    kind = str(row["source_kind"])
+    fixed = {
+        FILING: "official_filing",
+        "regulator": "regulator_decision",
+        "ratings": "rating_action",
+    }
+    if kind in fixed:
+        return fixed[kind]
+    if isinstance(ai_kind := row["ai_kind"], str) and ai_kind in _KIND_TO_CAT:
+        return _KIND_TO_CAT[ai_kind]
+    cat = row["category"]
+    return cat if (isinstance(cat, str) and cat in fusion.CATEGORY_MULTIPLIER) else "commentary"
+
+
+def _parse_utc(text: str) -> datetime:
+    dt = datetime.fromisoformat(text)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _issuer_entities(
+    db: sqlite3.Connection, scope_issuers: Sequence[str]
+) -> tuple[list[grounding.IssuerEntity], set[int]]:
+    wanted = {name.casefold() for name in scope_issuers if name.strip()}
+    if not wanted:
+        return [], set()
+    entities, matched_db_ids, seen_names = [], set[int](), set[str]()
+    for r in db.execute("SELECT id, name, aliases, cik FROM issuers").fetchall():
+        aliases = tuple(str(a) for a in json.loads(str(r["aliases"])))
+        names_cf = {str(r["name"]).casefold(), *(a.casefold() for a in aliases)}
+        if names_cf & wanted:
+            matched_db_ids.add(int(r["id"]))
+            seen_names.update(names_cf)
+            entities.append(
+                grounding.IssuerEntity(f"db:{r['id']}", str(r["name"]), aliases, (), (), r["cik"])
+            )
+    for raw in scope_issuers:
+        if raw.strip() and raw.casefold() not in seen_names:
+            entities.append(grounding.IssuerEntity(f"raw:{raw}", raw))
+    story_ids: set[int] = set()
+    if matched_db_ids:
+        linked = db.execute(
+            "SELECT story_id FROM issuer_stories"
+            " WHERE issuer_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(sorted(matched_db_ids)),),
+        ).fetchall()
+        story_ids.update(int(r[0]) for r in linked)
+    return entities, story_ids
+
+
+def _matches_topic(query: str, title: str, summary: str, why: str | None) -> bool:
+    cleaned = query.strip().casefold()
+    if not cleaned:
+        return True
+    hay = " ".join(part for part in (title, summary, why or "") if part).casefold()
+    tokens = _TOK_RE.findall(cleaned)
+    return all(tok in hay for tok in tokens) if tokens else cleaned in hay
+
+
+def _corroborators_map(
+    db: sqlite3.Connection, story_ids: Sequence[int]
+) -> dict[int, tuple[fusion.Corroborator, ...]]:
+    if not story_ids:
+        return {}
+    sql = (
+        "SELECT d.story_id, d.duplicate_source_id, src.name, src.kind, src.url"
+        " FROM story_duplicates d JOIN sources src ON src.id = d.duplicate_source_id"
+        " WHERE d.story_id IN (SELECT value FROM json_each(?)) ORDER BY d.duplicate_source_id"
+    )
+    out: dict[int, list[fusion.Corroborator]] = {}
+    for r in db.execute(sql, (json.dumps(list(story_ids)),)).fetchall():
+        sid = int(r["story_id"])
+        fam = _publisher_family(str(r["kind"]), str(r["url"]), str(r["name"]))
+        out.setdefault(sid, []).append(
+            fusion.Corroborator(f"dup:{sid}:{r['duplicate_source_id']}", fam, "", f"story:{sid}")
+        )
+    return {k: tuple(v) for k, v in out.items()}
+
+
+def _build_candidate(row: sqlite3.Row, corrs: tuple[fusion.Corroborator, ...]) -> Candidate:
+    kind, ex_ok = str(row["source_kind"]), bool(row["shared_excerpt_permitted"])
+    if kind == FILING:
+        p_sum, p_why, link, used_ex = "", None, "", False
+    elif kind == VENDOR_EMAIL:
+        link = ""
+        if not ex_ok:
+            p_sum, p_why, used_ex = "", None, False
+        else:
+            p_sum = str(row["summary"])[:SUMMARY_LIMIT]
+            p_why = None if row["ai_why"] is None else str(row["ai_why"])
+            used_ex = bool(p_sum.strip() or (p_why and p_why.strip()))
+    else:
+        p_sum = str(row["summary"])[:SUMMARY_LIMIT]
+        p_why = None if row["ai_why"] is None else str(row["ai_why"])
+        link, used_ex = str(row["link"]), False
+    admitted = ai_ledger.AdmittedSource(
+        int(row["source_id"]),
+        kind,
+        str(row["source_url"]),
+        used_ex,
+        int(row["ai_epoch"]),
+        int(row["excerpt_epoch"]),
+    )
+    return Candidate(
+        int(row["id"]),
+        str(row["title"])[:TITLE_LIMIT],
+        p_sum,
+        p_why,
+        link,
+        None if row["display_only_url"] is None else str(row["display_only_url"]),
+        str(row["published_at"]),
+        _parse_utc(str(row["published_at"])),
+        str(row["source_name"]),
+        None if row["category"] is None else str(row["category"]),
+        admitted,
+        _event_category(row),
+        _publisher_family(kind, str(row["source_url"]), str(row["source_name"])),
+        corrs,
+    )
+
+
+def load_candidates(db: sqlite3.Connection, ctx: BriefingContext) -> list[Candidate]:
+    """Load and filter eligible briefing stories enforcing the §2.5 data-use matrix."""
+    if ctx.window is None or (ctx.issuers is not None and not ctx.issuers):
+        return []
+    start_utc, end_utc = windows.utc_bounds(ctx.window)
+    sql = (
+        "SELECT s.id, s.title, s.summary, s.link, s.display_only_url, s.published_at, s.category,"
+        " src.id AS source_id, src.name AS source_name, src.kind AS source_kind,"
+        " src.url AS source_url, src.shared_excerpt_permitted, src.ai_epoch, src.excerpt_epoch,"
+        " a.why AS ai_why, a.kind AS ai_kind"
+        " FROM stories s JOIN sources src ON src.id = s.source_id"
+        " LEFT JOIN story_ai a ON a.story_id = s.id AND a.outcome = 'written'"
+        " WHERE src.state = 'approved' AND src.kind != ? AND (src.kind = ? OR src.ai_permitted = 1)"
+        " AND replace(s.published_at, 'Z', '+00:00') >= ?"
+        " AND replace(s.published_at, 'Z', '+00:00') < ?"
+    )
+    params: list[object] = [MARKET, FILING, start_utc.isoformat(), end_utc.isoformat()]
+    if ctx.markets:
+        sql += (
+            " AND EXISTS (SELECT 1 FROM story_markets sm WHERE sm.story_id = s.id"
+            " AND sm.market IN (SELECT value FROM json_each(?)))"
+        )
+        params.append(json.dumps(list(ctx.markets)))
+    rows = db.execute(sql + " ORDER BY s.published_at DESC, s.id DESC", params).fetchall()
+    entities, linked_ids = (
+        _issuer_entities(db, ctx.issuers) if ctx.issuers is not None else ([], set())
+    )
+    corrs_by_id = _corroborators_map(db, [int(r["id"]) for r in rows])
+    topic, out = str(ctx.briefing["topic_query"]), []
+    for r in rows:
+        cand = _build_candidate(r, corrs_by_id.get(int(r["id"]), ()))
+        if not windows.in_window(cand.published_utc, ctx.window):
+            continue
+        if not _matches_topic(topic, cand.title, cand.prompt_summary, cand.prompt_why):
+            continue
+        if (
+            ctx.issuers is not None
+            and cand.story_id not in linked_ids
+            and not grounding.match_entities(f"{cand.title}\n{cand.prompt_summary}", entities)
+        ):
+            continue
+        out.append(cand)
+    return out
+
+
+def rank_candidates(
+    candidates: Sequence[Candidate],
+) -> tuple[list[Candidate], fusion.FusionOutcome]:
+    """Score and MMR-rank archive candidates deterministically via Weighted RRF."""
+    by_lane: dict[str, list[Candidate]] = {}
+    for c in candidates:
+        lane = c.admitted.source_kind if c.admitted.source_kind in fusion.LANE_WEIGHTS else "news"
+        by_lane.setdefault(lane, []).append(c)
+    ranks: dict[int, list[fusion.LaneHit]] = {}
+    for lane, grp in by_lane.items():
+        ordered = sorted(grp, key=lambda c: (-c.published_utc.timestamp(), f"story:{c.story_id}"))
+        for idx, c in enumerate(ordered, start=1):
+            ranks.setdefault(c.story_id, []).append(fusion.LaneHit(lane, idx))
+    f_items = [
+        fusion.FusionItem(
+            f"story:{c.story_id}",
+            c.title,
+            c.event_category,
+            c.publisher_family,
+            c.published_utc,
+            tuple(ranks[c.story_id]),
+            c.corroborators,
+        )
+        for c in candidates
+    ]
+    outcome = fusion.fuse_items(f_items, apply_mmr=True, limit=MAX_ITEMS_IN_PROMPT)
+    by_key = {f"story:{c.story_id}": c for c in candidates}
+    return [by_key[s.item_key] for s in outcome.items], outcome
+
+
+def admitted_sources(candidates: Sequence[Candidate]) -> tuple[ai_ledger.AdmittedSource, ...]:
+    """Deduplicate admitted source entitlements per source_id, preserving any excerpt flag."""
+    by_src: dict[int, ai_ledger.AdmittedSource] = {}
+    for c in candidates:
+        adm = c.admitted
+        prev = by_src.get(adm.source_id)
+        by_src[adm.source_id] = (
+            adm
+            if prev is None
+            else ai_ledger.AdmittedSource(
+                prev.source_id,
+                prev.source_kind,
+                prev.source_url,
+                prev.used_excerpt or adm.used_excerpt,
+                prev.ai_epoch,
+                prev.excerpt_epoch,
+            )
+        )
+    return tuple(by_src.values())
+
+
+def _private_names(
+    ctx: BriefingContext, scope_provider: briefings.ScopeProvider | None
+) -> list[str]:
+    names: list[str] = []
+    kind, ref = str(ctx.briefing["scope_kind"]), str(ctx.briefing["scope_ref"])
+    if kind in ("private_watchlist", "private_fund", "shared_watchlist", "shared_portfolio"):
+        if ref:
+            names.append(ref)
+        if kind == "private_fund" and (pf := briefings.parse_private_fund_ref(ref)):
+            names.extend(pf)
+    if scope_provider is None:
+        return names
+    custom = getattr(scope_provider, "private_names", None)
+    if callable(custom):
+        names.extend(str(n) for n in custom(ctx.caller))
+    wl_store = getattr(scope_provider, "_wl", None)
+    if isinstance(wl_store, watchlists.WatchlistStore) and ctx.caller.account is not None:
+        try:
+            for item in wl_store.list_for(ctx.caller.account):
+                if item.get("name"):
+                    names.append(str(item["name"]))
+        except (acct_store.StoreError, watchlists.WatchlistError, OSError) as err:
+            log.warning("watchlist names unavailable for leak guard: %s", type(err).__name__)
+    return names
+
+
+def _vendor_protected_prose(db: sqlite3.Connection) -> list[str]:
+    rows = db.execute(
+        "SELECT s.title, s.summary FROM stories s JOIN sources src ON src.id = s.source_id"
+        " WHERE src.kind = ?",
+        (VENDOR_EMAIL,),
+    ).fetchall()
+    return [str(val) for r in rows for val in (r["title"], r["summary"]) if val]
+
+
+def _focused_query(ctx: BriefingContext, window: windows.DateWindow) -> str:
+    parts: list[str] = []
+    kind, ref = str(ctx.briefing["scope_kind"]), str(ctx.briefing["scope_ref"])
+    if kind == "public_issuer" and ref:
+        parts.append(ref)
+    elif ctx.issuers:
+        parts.extend(ctx.issuers[:3])
+    if ctx.markets:
+        parts.extend(ctx.markets[:2])
+    if topic := str(ctx.briefing["topic_query"]).strip()[:MAX_TOPIC_QUERY_CHARS]:
+        parts.append(topic)
+    parts.append(f"{window.from_date.isoformat()} {window.to_date.isoformat()}")
+    return " ".join(p for p in parts if p).strip()
+
+
+def _invoke_search(client: Any, query: str, window: windows.DateWindow) -> Any:
+    search_fn = getattr(client, "search", None)
+    if callable(search_fn):
+        return search_fn(query, count=8, date_from=window.from_date, date_to=window.to_date)
+    return client(query, date_from=window.from_date, date_to=window.to_date)
+
+
+def _collect_web_hits(
+    client: Any, queries: Sequence[str], window: windows.DateWindow
+) -> tuple[list[WebItem], str]:
+    hits: list[WebItem] = []
+    truncated = len(queries) > MAX_BRIEFING_WEB_SEARCHES
+    for query in queries[:MAX_BRIEFING_WEB_SEARCHES]:
+        res = _invoke_search(client, query, window)
+        if isinstance(res, weblookup.Refused):
+            return hits, "unavailable" if "unconfigured" in str(res) else "refused"
+        raw: Iterable[websearch.SearchHit] = (
+            res.hits if isinstance(res, websearch.SearchOutcome) else res
+        )
+        for h in raw:
+            if h.status != "post_cutoff":
+                hits.append(
+                    WebItem(
+                        f"web:{len(hits) + 1}",
+                        h.title,
+                        h.snippet[:SUMMARY_LIMIT],
+                        h.published_date,
+                        h.source_host,
+                        h.url,
+                    )
+                )
+    return hits, ("truncated" if truncated else "searched")
+
+
+def run_web_search(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    scope_provider: briefings.ScopeProvider | None,
+    web_search: Any | None,
+) -> tuple[list[WebItem], str]:
+    """Execute opt-in bounded public web search after host-construction or leak-guard screening."""
+    if not bool(ctx.briefing["allow_web_search"]):
+        return [], "disabled"
+    if web_search is None or ctx.window is None:
+        return [], "unavailable"
+    if str(ctx.briefing["mode"]) == "pulse":
+        labels = list(ctx.markets) if ctx.markets else list(email_parsers.MARKETS)
+        queries = list(
+            leak_guard.build_pulse_queries(labels[:MAX_BRIEFING_WEB_SEARCHES], ctx.window)
+        )
+    else:
+        q = _focused_query(ctx, ctx.window)
+        pub_iss = (
+            (str(ctx.briefing["scope_ref"]),)
+            if ctx.briefing["scope_kind"] == "public_issuer"
+            else tuple(ctx.issuers or ())
+        )
+        reason = leak_guard.check_outbound_text(
+            q,
+            private_names=_private_names(ctx, scope_provider),
+            protected_prose=_vendor_protected_prose(db),
+            allowed_terms=tuple(ctx.markets) + pub_iss,
+        )
+        if reason is not None:
+            log.info("Briefing %s web_search blocked: %s", ctx.briefing["id"], reason)
+            return [], "blocked_leak_guard"
+        queries = [q]
+    return _collect_web_hits(web_search, queries, ctx.window)

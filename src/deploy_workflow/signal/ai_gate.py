@@ -473,7 +473,12 @@ def shown_status(
 
 
 def status(
-    db: sqlite3.Connection, now: datetime, environ: Mapping[str, str], rulings_root: Path
+    db: sqlite3.Connection,
+    now: datetime,
+    environ: Mapping[str, str],
+    rulings_root: Path,
+    *,
+    purpose: str | None = None,
 ) -> Status:
     """Everything about the pass at `now`, read without writing (the caller's transaction)."""
     gate = check(db, environ, rulings_root, now)
@@ -490,6 +495,7 @@ def status(
     if row is not None:
         at = datetime.fromisoformat(row["reserved_at"]).astimezone(UTC)
         problem = (f"{at:%Y-%m-%d %H:%M}", str(row["outcome"]))
-    state: State = "off" if not gate.on else "capped" if _capped(gate, month) else "on"
+    gate_ok = gate.on if purpose is None else gate.allows(purpose)
+    state: State = "off" if not gate_ok else "capped" if _capped(gate, month) else "on"
     today, per_day = ai_ledger.digest_calls_on(db, now), ai_ledger.digests_per_day(db)
     return Status(gate, month, int(invalid), problem, state, today, per_day)
