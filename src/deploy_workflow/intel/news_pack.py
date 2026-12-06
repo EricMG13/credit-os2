@@ -53,7 +53,9 @@ _SOURCE_SQL = (
     "ai_epoch, excerpt_epoch FROM sources WHERE id = ?"
 )
 _STORY_SQL = "SELECT id, source_id, title, summary FROM stories WHERE id = ?"
-_ANY_URL_RE = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>\"')\]]+")
+_ANY_URL_RE = re.compile(
+    r"(?i)(?:https?://|(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://|www\.)[^\s<>\"')\]]+"
+)
 _PORTAL_HOSTS = "|".join(
     re.escape(h) for h in sorted(_san.APPROVED_PORTAL_HOSTS, key=len, reverse=True)
 )

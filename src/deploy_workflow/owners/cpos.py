@@ -17,6 +17,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
@@ -74,6 +75,14 @@ from deploy_workflow.handoff_delivery import (
     delivery_files,
     verify_delivery,
     verify_files,
+)
+from deploy_workflow.intel.news_pack import (
+    NEWS_PACK_FILENAME,
+    NEWS_PACK_SEALED_NAME,
+    NEWS_PACK_VIEW_NAME,
+    build_news_pack_model_view,
+    is_news_pack_reserved,
+    module_sources,
 )
 from deploy_workflow.library_index import (
     Refused,
@@ -483,6 +492,7 @@ class _AttemptCtx:
     manifest_dir: Path | None = None
     execution: str = "synthetic"
     retained_spec: RetainedHandoff | None = None
+    seeded_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
 
 
 def _resolve_retained_authority(
@@ -562,7 +572,9 @@ def _existing_attempt_authority(
     module_admitted = (
         AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
     )
-    verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+    verify_admitted_signal(
+        ctx.upstream_admitted.union(module_admitted).union(ctx.seeded_admitted), ctx.verifier
+    )
     return module_admitted, auth_bytes
 
 
@@ -591,10 +603,11 @@ def _prepare_attempt_response(
         module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
         response = ctx.retained
     else:
+        verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
-        module_admitted = _executor_admitted_signal(execute)
+        module_admitted = ctx.seeded_admitted.union(_executor_admitted_signal(execute))
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
@@ -619,6 +632,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     manifest_dir: Path | None = None,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     upstream_admitted: AdmittedSignalSet | None = None,
+    seeded_admitted: AdmittedSignalSet | None = None,
     execution: str = "synthetic",
     on_admitted: Callable[[AdmittedSignalSet], None] | None = None,
 ) -> tuple[bytes, str]:
@@ -626,6 +640,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
     answer is not a fresh execution, so the cash bridge record is not made for it."""
     upstream = AdmittedSignalSet() if upstream_admitted is None else upstream_admitted
+    seeded = AdmittedSignalSet() if seeded_admitted is None else seeded_admitted
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -662,6 +677,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
                 manifest_dir,
                 execution,
                 retained_spec,
+                seeded,
             ),
         )
         if retained is not None and response != retained:
@@ -1015,9 +1031,11 @@ class _ModuleLoop:
     events: Path | None
     manifest_dir: Path | None = None
     signal_authority_verifier: SignalAuthorityVerifier | None = None
+    signal_root: Path | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    news_pack_admitted: dict[str, AdmittedSignalSet] = field(default_factory=dict)
     _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
@@ -1155,6 +1173,34 @@ class _ModuleLoop:
             self.handoffs[module_id] = raw
             self._accept(task, raw, path)
 
+    def _sealed_news_pack_bytes(self, non_prior: Mapping[str, bytes]) -> bytes | None:
+        for name in (NEWS_PACK_SEALED_NAME, NEWS_PACK_FILENAME):
+            if name in non_prior:
+                return non_prior[name]
+        inputs_dir = self.directory / "inputs"
+        for name in (NEWS_PACK_SEALED_NAME, NEWS_PACK_FILENAME):
+            candidate = inputs_dir / name
+            if candidate.is_symlink():
+                raise SignalAuthorityRevoked("signal_authority_symlink")
+            if candidate.is_file():
+                return candidate.read_bytes()
+        return None
+
+    def _prepare_cpnews_sources(
+        self, non_prior: Mapping[str, bytes]
+    ) -> tuple[dict[str, bytes], AdmittedSignalSet]:
+        sealed_raw = self._sealed_news_pack_bytes(non_prior)
+        if sealed_raw is None:
+            return module_sources(non_prior, "CP-NEWS"), AdmittedSignalSet()
+        view_res = build_news_pack_model_view(sealed_raw, signal_root=self.signal_root)
+        _write_atomic(self.directory / "inputs" / NEWS_PACK_VIEW_NAME, view_res.view_bytes)
+        verify_admitted_signal(view_res.admitted_signal, self.signal_authority_verifier)
+        with self._admitted_lock:
+            self.news_pack_admitted["CP-NEWS"] = view_res.admitted_signal
+        return module_sources(non_prior, "CP-NEWS", news_pack_view=view_res.view_bytes), (
+            view_res.admitted_signal
+        )
+
     def _dispatch(
         self, module_id: str, accepted: Mapping[str, bytes], proceed: Callable[[], None]
     ) -> HandoffTask | None:
@@ -1173,8 +1219,12 @@ class _ModuleLoop:
         )
         verify_admitted_signal(upstream_sig, self.signal_authority_verifier)
         # The earlier run's handoffs are for CP-8 alone: every other module is sent the run's own
-        # sources only.
-        task_sources = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
+        # sources only, and News Pack artifacts stay isolated from all non-CP-NEWS modules.
+        non_prior = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
+        if module_id == "CP-NEWS":
+            task_sources, np_admitted = self._prepare_cpnews_sources(non_prior)
+        else:
+            task_sources, np_admitted = module_sources(non_prior, module_id), AdmittedSignalSet()
         if module_id == "CP-8":
             if request.prior is None:
                 raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
@@ -1189,7 +1239,18 @@ class _ModuleLoop:
                 return None
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
-            task_sources = {**self.sources, PACK_NAME: pack}
+            task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
+        task_proceed = proceed
+        if np_admitted.items:
+
+            def _checked_proceed(
+                base: Callable[[], None] = proceed,
+                admitted: AdmittedSignalSet = np_admitted,
+            ) -> None:
+                base()
+                verify_admitted_signal(admitted, self.signal_authority_verifier)
+
+            task_proceed = _checked_proceed
         task = HandoffTask(
             request.run,
             module_id,
@@ -1199,7 +1260,7 @@ class _ModuleLoop:
             1,
             (),
             accepted=accepted,
-            proceed=proceed,
+            proceed=task_proceed,
             first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
         )
         if self.events is not None:
@@ -1214,6 +1275,8 @@ class _ModuleLoop:
             if task.module_id == "CP-8"
             else self._transitive_admitted(task.module_id)
         )
+        with self._admitted_lock:
+            seeded_sig = self.news_pack_admitted.get(task.module_id)
         return _handoff(
             task,
             self.directory,
@@ -1226,6 +1289,7 @@ class _ModuleLoop:
             manifest_dir=self.manifest_dir,
             signal_authority_verifier=self.signal_authority_verifier,
             upstream_admitted=upstream_sig,
+            seeded_admitted=seeded_sig,
             execution=self.request.execution,
             on_admitted=lambda admitted: self._record_admitted(
                 task.module_id,
@@ -1688,6 +1752,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     events: Path | None = None,
     width: int = 1,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
+    signal_root: Path | None = None,
     _locked: bool = False,
 ) -> Path:
     """CP-OS exchange: plan, retain, check, pass current handoffs, deliver.
@@ -1720,7 +1785,16 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     verifier = (
         signal_authority_verifier
         if signal_authority_verifier is not None
-        else (execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None)
+        else (
+            execute.signal_authority_verifier
+            if isinstance(execute, HandoffExecutor)
+            else make_signal_authority_verifier(signal_root)
+        )
+    )
+    effective_signal_root = (
+        signal_root
+        if signal_root is not None
+        else (verifier.signal_root if isinstance(verifier, _BoundSignalVerifier) else None)
     )
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
@@ -1826,6 +1900,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             *model_raws.values(),
         ):
             _put(directory / "inputs" / _sha(raw), raw)
+        if (
+            NEWS_PACK_SEALED_NAME in sources
+            and not (directory / "inputs" / NEWS_PACK_SEALED_NAME).exists()
+        ):
+            _put(directory / "inputs" / NEWS_PACK_SEALED_NAME, sources[NEWS_PACK_SEALED_NAME])
         modules = _ModuleLoop(
             request,
             directory,
@@ -1840,6 +1919,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             events,
             manifest_dir=manifest.parent,
             signal_authority_verifier=verifier,
+            signal_root=effective_signal_root,
         )
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
@@ -2463,13 +2543,33 @@ def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
         _verify_admitted_row(item, by_id.get(item.source_id))
 
 
+def _write_atomic(path: Path, raw: bytes) -> None:
+    if path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.parent / f".{path.name}.{uuid4().hex}.tmp"
+    try:
+        with temp.open("xb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+class _BoundSignalVerifier:
+    def __init__(self, signal_root: Path) -> None:
+        self.signal_root = signal_root
+        self._db_path = signal_root / "signal" / "signal.db"
+
+    def __call__(self, admitted: AdmittedSignalSet) -> None:
+        verify_signal_authority(self._db_path, admitted)
+
+
 def make_signal_authority_verifier(signal_root: Path | None) -> SignalAuthorityVerifier | None:
     """Return a live read-only Signal authority verifier for ``signal_root/signal/signal.db``."""
-    return (
-        None
-        if signal_root is None
-        else (lambda a: verify_signal_authority(signal_root / "signal" / "signal.db", a))
-    )
+    return None if signal_root is None else _BoundSignalVerifier(signal_root)
 
 
 def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes every run option
@@ -2562,6 +2662,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 on_handoff=on_handoff,
                 events=directory,
                 width=module_width,
+                signal_root=signal_root,
                 _locked=True,
             )
         except BaseException as stop:
@@ -2719,10 +2820,26 @@ def _strip_display_only_url(value: object) -> object:
     return value
 
 
+def _is_excluded_comparison_json(obj: object) -> bool:
+    if not isinstance(obj, Mapping):
+        return False
+    if obj.get("schema") in {"news_pack/1", "news_pack_model_view/1", "import_envelope/1"}:
+        return True
+    if obj.get("item_kind") == "run_local_email" or "run_local_attachments" in obj:
+        return True
+    return "display_only_url" in obj and set(obj) <= {
+        "display_only_url",
+        "source_id",
+        "news_pack_id",
+        "portal",
+        "story_id",
+    }
+
+
 def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
     cleaned: dict[str, bytes] = {}
     for name, raw in files.items():
-        if Path(name).name == "news_pack_sealed.json":
+        if is_news_pack_reserved(name) or name.casefold().endswith(".eml"):
             continue
         if name.endswith(".json"):
             try:
@@ -2730,14 +2847,9 @@ def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
             except (UnicodeDecodeError, ValueError):
                 log.warning("Non-JSON content in comparison file %s during sanitization", name)
                 obj = None
+            if _is_excluded_comparison_json(obj):
+                continue
             if _has_key_recursive(obj, "display_only_url"):
-                if (
-                    isinstance(obj, Mapping)
-                    and "display_only_url" in obj
-                    and set(obj)
-                    <= {"display_only_url", "source_id", "news_pack_id", "portal", "story_id"}
-                ):
-                    continue
                 raw = (
                     json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
                 ).encode()

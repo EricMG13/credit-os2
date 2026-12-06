@@ -86,6 +86,13 @@ from deploy_workflow.handoff_delivery import (
     table_faults,
 )
 from deploy_workflow.html_text import convert_html
+from deploy_workflow.intel.news_pack import (
+    NEWS_PACK_FILENAME,
+    NEWS_PACK_SEALED_NAME,
+    is_news_pack_reserved,
+    load_sealed_news_pack,
+    module_sources,
+)
 from deploy_workflow.markdown_delivery import (
     STRIP_FIGURES,
     literal_module,
@@ -627,6 +634,65 @@ def _folder_entries(folder: Path) -> list[Path]:
     return entries
 
 
+def _pin_news_pack(
+    path: Path,
+    name: str,
+    *,
+    host: bool,
+    converted: dict[str, bytes],
+    pinned: dict[str, HandoffInput],
+) -> None:
+    if path.is_symlink():
+        raise LaunchRefused(f"--sources: {name} must not be a symbolic link")
+    if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
+        raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
+    raw = path.read_bytes()
+    try:
+        load_sealed_news_pack(raw)
+    except (ValueError, TypeError) as error:
+        raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+    converted[f"inputs/{NEWS_PACK_SEALED_NAME}"] = raw
+    pinned[NEWS_PACK_SEALED_NAME] = HandoffInput(
+        path=f"inputs/{NEWS_PACK_SEALED_NAME}", sha256=_sha(raw)
+    )
+
+
+def _pin_one_issuer_file(
+    path: Path,
+    name: str,
+    *,
+    cover_only: bool,
+    host: bool,
+    origins: dict[str, str],
+) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
+    if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
+        # A host session reads both the source name and its resolved path in the request block:
+        # a line break or control character in either could forge a line of it.
+        raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
+    raw = path.read_bytes()
+    is_html = path.suffix.lower() in CONVERTED_SUFFIXES
+    key = f"{name}.jsonl" if is_html else name
+    if key in origins:  # An HTML filing's text is pinned as `<name>.jsonl`, a real file name.
+        raise LaunchRefused(
+            f"--sources: {origins[key]} and {name} would both be source {key}; rename or remove one"
+        )
+    origins[key] = name
+    try:
+        readable = _html_page_rows(name, raw) if is_html else raw
+        pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
+    except Exception as error:  # Any parser failure refuses, naming the file.
+        raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+    if not any(page.strip() for page in pages):
+        raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
+    return (
+        key,
+        (readable if is_html else raw),
+        tuple(pages[:FIRST_PAGES]),
+        _has_readable_text(pages),
+        is_html,
+    )
+
+
 def _issuer_files(
     folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
@@ -646,39 +712,27 @@ def _issuer_files(
         parts = path.relative_to(folder).parts
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
             continue
+        if name == NEWS_PACK_FILENAME:
+            _pin_news_pack(path, name, host=host, converted=converted, pinned=pinned)
+            continue
+        if is_news_pack_reserved(name):
+            raise LaunchRefused(f"--sources: {name} is a reserved news pack filename")
         # "~$" marks Office's lock file beside a document someone has open.
         if path.suffix.lower() not in SOURCE_SUFFIXES or any(
             p.startswith(("_", "~$")) for p in parts
         ):
             ignored.append(name)
             continue
-        if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
-            # A host session reads both the source name and its resolved path in the request block:
-            # a line break or control character in either could forge a line of it.
-            raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
-        raw = path.read_bytes()
-        is_html = path.suffix.lower() in CONVERTED_SUFFIXES
-        key = f"{name}.jsonl" if is_html else name
-        if key in origins:  # An HTML filing's text is pinned as `<name>.jsonl`, a real file name.
-            raise LaunchRefused(
-                f"--sources: {origins[key]} and {name} would both be source {key}; "
-                "rename or remove one"
-            )
-        origins[key] = name
-        try:
-            readable = _html_page_rows(name, raw) if is_html else raw
-            pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
-        except Exception as error:  # Any parser failure refuses, naming the file.
-            raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
-        if not any(page.strip() for page in pages):
-            raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
-        covers[key] = (name, tuple(pages[:FIRST_PAGES]), _has_readable_text(pages))
+        key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
+            path, name, cover_only=cover_only, host=host, origins=origins
+        )
+        covers[key] = (name, first_pages, readable_text)
         if is_html:
-            converted[f"source-text/{key}"] = readable
-            pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(readable))
+            converted[f"source-text/{key}"] = data
+            pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
-            pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(raw))
-    if not pinned:
+            pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+    if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
 
@@ -1724,10 +1778,11 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         for module, text in texts.items()
         if module != "CP-8"
     )
+    cp0_sources = module_sources(sources, "CP-0")
     first_hold = first_handoff_reservation(
         run,
         texts["CP-0"],
-        {name: spec.sha256 for name, spec in sources.items()},
+        {name: spec.sha256 for name, spec in cp0_sources.items()},
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
