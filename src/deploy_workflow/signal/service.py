@@ -140,12 +140,20 @@ class Loop:
 
     def _job(self, name: str, job: Callable[[sqlite3.Connection], object]) -> str | None:
         """Run `job`; None when it finished, else the text /api/status shows for its failure."""
-        try:
+
+        def run() -> None:
             db = store.open_db(self.root)
             try:
                 job(db)
             finally:
                 db.close()
+
+        return self._guarded(name, run)
+
+    def _guarded(self, name: str, work: Callable[[], object]) -> str | None:
+        """Run `work` under the loop's one documented fail-open (see `_job`)."""
+        try:
+            work()
         except Exception as error:
             # The one documented fail-open of the loop: whatever a job raises (a bug, a locked
             # store) must not end the service or stop the other job, so the traceback goes to the
@@ -159,7 +167,7 @@ class Loop:
         while True:
             self.run_once(datetime.now(UTC))
             if self.on_pass is not None:
-                self.on_pass()
+                self._guarded("projection", self.on_pass)
             if stop.wait(tick):
                 return
 
