@@ -18,11 +18,12 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 import sqlite3
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -52,6 +53,7 @@ from deploy_workflow.changes import (
 )
 from deploy_workflow.handoff_contract import (
     HEADINGS,
+    SIGNAL_AUTHORITY_NOTE,
     AdmittedSignalSet,
     HandoffTask,
     SignalAuthorityRevoked,
@@ -60,6 +62,7 @@ from deploy_workflow.handoff_contract import (
     _proceed,
     _unheard,
     request_fingerprint,
+    verify_admitted_signal,
 )
 from deploy_workflow.handoff_delivery import (
     DeliveryRequest,
@@ -329,6 +332,93 @@ def _judge(
     return feedback
 
 
+def _is_plain_dir(path: Path) -> bool:
+    return not path.is_symlink() and path.is_dir()
+
+
+def _is_plain_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _existing_attempt_authority(
+    authority_path: Path,
+    review_path: Path,
+    upstream_admitted: AdmittedSignalSet,
+    verifier: SignalAuthorityVerifier | None,
+) -> tuple[AdmittedSignalSet, bytes | None]:
+    if authority_path.is_symlink() or review_path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    auth_bytes: bytes | None = None
+    if review_path.exists():
+        prev_review = json.loads(review_path.read_bytes())
+        if "signal_authority_sha256" in prev_review:
+            if not authority_path.is_file():
+                raise SignalAuthorityRevoked("signal_authority_missing")
+            auth_bytes = authority_path.read_bytes()
+            if _sha(auth_bytes) != prev_review["signal_authority_sha256"]:
+                raise SignalAuthorityRevoked("signal_authority_tampered")
+        elif authority_path.exists():
+            raise SignalAuthorityRevoked("signal_authority_spurious")
+    elif authority_path.is_file():
+        auth_bytes = authority_path.read_bytes()
+    module_admitted = (
+        AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
+    )
+    verify_admitted_signal(upstream_admitted.union(module_admitted), verifier)
+    return module_admitted, auth_bytes
+
+
+def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> AdmittedSignalSet:
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    return (
+        execute.admitted_signal_set if isinstance(execute, HandoffExecutor) else AdmittedSignalSet()
+    )
+
+
+@dataclass(frozen=True)
+class _AttemptCtx:
+    retained: bytes | None = None
+    fresh: bool = True
+    verifier: SignalAuthorityVerifier | None = None
+    upstream_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
+
+
+def _prepare_attempt_response(
+    current: HandoffTask,
+    folder: Path,
+    execute: Callable[[HandoffTask], bytes],
+    ctx: _AttemptCtx,
+) -> tuple[bytes, AdmittedSignalSet, bytes | None]:
+    attempt = current.attempt
+    response_path = folder / f"{attempt}.response.md"
+    review_path = folder / f"{attempt}.review.json"
+    authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
+    if response_path.exists():
+        module_admitted, auth_bytes = _existing_attempt_authority(
+            authority_path, review_path, ctx.upstream_admitted, ctx.verifier
+        )
+        return response_path.read_bytes(), module_admitted, auth_bytes
+    if ctx.retained is not None:
+        module_admitted = AdmittedSignalSet()
+        verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+        response = ctx.retained
+    else:
+        response = execute(current)
+        if not isinstance(response, bytes):
+            raise ValueError("cpos_response: executor must return bytes")
+        module_admitted = _executor_admitted_signal(execute)
+        verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+    auth_bytes = module_admitted.to_bytes()
+    # first: the retained response is what a resume trusts, so the note is already there
+    _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}")
+    if ctx.retained is None and ctx.fresh:
+        _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
+    _put(authority_path, auth_bytes)
+    _put(response_path, response)
+    return response, module_admitted, auth_bytes
+
+
 def _handoff(  # noqa: PLR0913 - existing signature
     task: HandoffTask,
     directory: Path,
@@ -338,10 +428,14 @@ def _handoff(  # noqa: PLR0913 - existing signature
     *,
     retained: bytes | None = None,
     fresh: bool = True,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
+    upstream_admitted: AdmittedSignalSet | None = None,
+    on_admitted: Callable[[AdmittedSignalSet], None] | None = None,
 ) -> tuple[bytes, str]:
     """Retain before checking; resume checked bytes, never a half-finished call. ``fresh`` is
     False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
     answer is not a fresh execution, so the cash bridge record is not made for it."""
+    upstream = AdmittedSignalSet() if upstream_admitted is None else upstream_admitted
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -363,26 +457,26 @@ def _handoff(  # noqa: PLR0913 - existing signature
         request = {**inputs, "attempt": attempt, "feedback": feedback}
         raw_request = json.dumps(request, sort_keys=True, indent=2).encode()
         already_started = _retain_request(request_path, raw_request, task.module_id)
-        if response_path.exists():
-            response = response_path.read_bytes()
-        elif already_started:
+        if already_started and not response_path.exists():
             raise ValueError(f"cpos_interrupted: response not retained for {task.module_id}")
-        else:
-            response = retained if retained is not None else execute(current)
-            if not isinstance(response, bytes):
-                raise ValueError("cpos_response: executor must return bytes")
-            # first: the retained response is what a resume trusts, so the note is already there
-            _retain_compaction(execute, retained, folder / f"{attempt}{COMPACTION_NOTE}")
-            if retained is None and fresh:
-                _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
-            _put(response_path, response)
+        response, module_admitted, auth_bytes = _prepare_attempt_response(
+            current,
+            folder,
+            execute,
+            _AttemptCtx(retained, fresh, signal_authority_verifier, upstream),
+        )
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
         feedback = _judge(current, response, check, review_path)
-        review = {"response_sha256": _sha(response), "issues": feedback}
+        review: dict[str, Any] = {"response_sha256": _sha(response), "issues": feedback}
+        if auth_bytes is not None:
+            review["signal_authority_sha256"] = _sha(auth_bytes)
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:
+            verify_admitted_signal(upstream.union(module_admitted), signal_authority_verifier)
+            if on_admitted is not None:
+                on_admitted(module_admitted)
             return response, str(response_path.relative_to(directory))
         if retained is not None:
             message = f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}"
@@ -720,12 +814,65 @@ class _ModuleLoop:
     check: Callable[[HandoffTask, bytes], tuple[str, ...]]
     on_handoff: Callable[[HandoffTask, bytes], None] | None
     events: Path | None
+    signal_authority_verifier: SignalAuthorityVerifier | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
+    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
+
+    def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
+        with self._admitted_lock:
+            self.admitted_by_module[module_id] = admitted
+
+    def _transitive_producers(self, module_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(self.producers.get(module_id, ()))
+        while stack:
+            prod = stack.pop()
+            if prod not in seen:
+                seen.add(prod)
+                stack.extend(self.producers.get(prod, ()))
+        return seen
+
+    def _transitive_admitted(self, module_id: str) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        acc = AdmittedSignalSet()
+        for prod in self.ordered:
+            if prod in self._transitive_producers(module_id) and prod in snap:
+                acc = acc.union(snap[prod])
+        return acc
+
+    def aggregate_admitted(self, modules: Sequence[str]) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        acc = AdmittedSignalSet()
+        for mod in modules:
+            if mod in snap:
+                acc = acc.union(snap[mod])
+        return acc
+
+    def affected_modules_on_revocation(self) -> set[str]:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        direct = {m for m, e in self.failures.items() if isinstance(e, SignalAuthorityRevoked)}
+        for mod, admitted in snap.items():
+            if admitted.items:
+                try:
+                    verify_admitted_signal(admitted, self.signal_authority_verifier)
+                except SignalAuthorityRevoked:
+                    direct.add(mod)
+        if not direct:
+            direct = {mod for mod, admitted in snap.items() if admitted.items}
+        return {
+            mod
+            for mod in self.ordered
+            if mod in direct or (self._transitive_producers(mod) & direct)
+        }
 
     def run(self, width: int) -> None:
         from deploy_workflow.model.handoff import HandoffExecutor
@@ -744,12 +891,14 @@ class _ModuleLoop:
 
     def _one_at_a_time(self) -> None:
         for module_id in self.ordered:
-            task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
-            if task is None:
-                break
             try:
+                task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
+                if task is None:
+                    break
                 raw, path = self._work(task)
             except (ValueError, RuntimeError) as error:
+                if isinstance(error, SignalAuthorityRevoked):
+                    self.failures[module_id] = error
                 if not self._unaccepted(module_id, error):
                     raise
                 break
@@ -767,6 +916,7 @@ class _ModuleLoop:
         supplied = {m: handoffs[m] for m in self.ordered if m in self.producers[module_id]}
         if spec is not None and spec.upstream != {m: _sha(raw) for m, raw in supplied.items()}:
             raise ValueError(f"cpos_retained_stale: {module_id}")
+        verify_admitted_signal(self._transitive_admitted(module_id), self.signal_authority_verifier)
         # The earlier run's handoffs are for CP-8 alone: every other module is sent the run's own
         # sources only.
         task_sources = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
@@ -812,6 +962,9 @@ class _ModuleLoop:
             self.request.max_attempts,
             retained=self.retained.get(task.module_id),
             fresh=self.request.execution != "retained-response-replay",
+            signal_authority_verifier=self.signal_authority_verifier,
+            upstream_admitted=self._transitive_admitted(task.module_id),
+            on_admitted=lambda admitted: self._record_admitted(task.module_id, admitted),
         )
 
     def _unaccepted(self, module_id: str, error: BaseException) -> bool:
@@ -1068,6 +1221,133 @@ def _refuse_pins_of_replayed(
             raise ValueError(f"cpos_retained_stale: {module_id}")
 
 
+def _invocation_module_id(invocation_path: Path) -> str | None:
+    try:
+        msgs = json.loads(invocation_path.read_bytes().decode("utf-8")).get("messages")
+        if isinstance(msgs, list) and len(msgs) >= 2 and isinstance(msgs[1].get("content"), str):
+            mod = json.loads(msgs[1]["content"]).get("module_id")
+            return mod if isinstance(mod, str) else None
+    except (OSError, ValueError, UnicodeDecodeError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _is_revoked_marker(path: Path) -> bool:
+    if not path.name.endswith(".response.json") or not _is_plain_file(path):
+        return False
+    try:
+        obj = json.loads(path.read_bytes().decode("utf-8"))
+        return isinstance(obj, dict) and obj.get("kind") == "revoked_after_dispatch"
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+
+
+def _affected_digests(live_dir: Path, affected: Collection[str]) -> set[str]:
+    digests: set[str] = set()
+    if _is_plain_file(calls_path := live_dir / "calls.jsonl"):
+        try:
+            for line in calls_path.read_text(encoding="utf-8").splitlines():
+                rec = json.loads(line) if line.strip() else None
+                if (
+                    isinstance(rec, dict)
+                    and rec.get("module_id") in affected
+                    and isinstance(dig := rec.get("invocation_digest"), str)
+                ):
+                    digests.add(dig)
+        except (OSError, ValueError, UnicodeDecodeError):
+            log.warning("calls.jsonl unreadable during Signal revocation purge in %s", live_dir)
+    if _is_plain_dir(mods_dir := live_dir / "modules"):
+        for entry in mods_dir.iterdir():
+            if (
+                _is_plain_dir(entry)
+                and _is_plain_file(inv := entry / "invocation.json")
+                and _invocation_module_id(inv) in affected
+            ):
+                digests.add(entry.name)
+    return digests
+
+
+def _purge_live_mod_dir(mod_dir: Path) -> None:
+    if not _is_plain_dir(mod_dir):
+        return
+    for entry in list(mod_dir.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        elif _is_plain_file(entry) and not _is_revoked_marker(entry):
+            entry.unlink(missing_ok=True)
+    if not any(mod_dir.iterdir()):
+        mod_dir.rmdir()
+
+
+def _purge_live_tree(directory: Path, affected: Collection[str]) -> None:
+    live_dir = directory / "live"
+    if not _is_plain_dir(live_dir):
+        return
+    digests = _affected_digests(live_dir, affected)
+    if _is_plain_dir(mods_dir := live_dir / "modules"):
+        for name in (*affected, *digests):
+            _purge_live_mod_dir(mods_dir / name)
+    if _is_plain_dir(raw_dir := live_dir / "raw"):
+        for dig in digests:
+            for raw_file in raw_dir.glob(f"{dig}-*.json"):
+                if _is_plain_file(raw_file):
+                    raw_file.unlink(missing_ok=True)
+
+
+_PURGED_REQUEST_SUFFIXES = (
+    ".response.md",
+    ".review.json",
+    SIGNAL_AUTHORITY_NOTE,
+    COMPACTION_NOTE,
+    method_scripts.RECORD_SUFFIX,
+    CASH_BRIDGE_NOTE,
+)
+
+
+def _is_purged_request_file(name: str) -> bool:
+    return (
+        name.endswith(_PURGED_REQUEST_SUFFIXES) or ".review-" in name or ".method-checks-" in name
+    )
+
+
+def _purge_unpublished_on_revocation(
+    modules: _ModuleLoop,
+    retained: Mapping[str, bytes],
+    sources: Mapping[str, bytes],
+    preserved_shas: Collection[str],
+    pending: tuple[Path | None, Path | None] = (None, None),
+) -> None:
+    """Purge all unpublished revoked-module content across the 6 output trees."""
+    directory = modules.directory
+    affected = modules.affected_modules_on_revocation()
+    staging, delivery_manifest = pending
+    _purge_live_tree(directory, affected)
+    if _is_plain_dir(req_root := directory / "requests"):
+        for mod in affected:
+            if not _is_plain_dir(mod_dir := req_root / mod):
+                continue
+            for fp_dir in mod_dir.iterdir():
+                if _is_plain_dir(fp_dir):
+                    for item in fp_dir.iterdir():
+                        if _is_plain_file(item) and _is_purged_request_file(item.name):
+                            item.unlink(missing_ok=True)
+    if _is_plain_dir(inputs_dir := directory / "inputs"):
+        extra = (
+            {modules.changes.sha256}
+            | {_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)}
+            if modules.changes is not None and "CP-8" in affected
+            else set()
+        )
+        remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
+        for sha in remove_shas - set(preserved_shas):
+            if _is_plain_file(target := inputs_dir / sha):
+                target.unlink(missing_ok=True)
+    if staging is not None and staging.exists() and not staging.is_symlink():
+        shutil.rmtree(staging)
+    if delivery_manifest is not None and _is_plain_file(delivery_manifest):
+        delivery_manifest.unlink(missing_ok=True)
+
+
 def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrator; events is one more observer
     manifest: Path,
     directory: Path,
@@ -1077,6 +1357,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int = 1,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
     _locked: bool = False,
 ) -> Path:
     """CP-OS exchange: plan, retain, check, pass current handoffs, deliver.
@@ -1104,6 +1385,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     workflow_raw = manifest.read_bytes()
     request = HandoffPlan.model_validate_json(workflow_raw)
     live = _live_binding(request, execute, directory, check)
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    verifier = (
+        signal_authority_verifier
+        if signal_authority_verifier is not None
+        else (execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None)
+    )
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
     if request.layout is None and (
@@ -1220,10 +1508,18 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             check,
             on_handoff,
             events,
+            signal_authority_verifier=verifier,
         )
-        # A retained module is refused before any call once an accepted module contradicts its pin
-        # (``_refuse_pins_of_replayed``): that order of refusal and call holds only one at a time.
-        modules.run(1 if request.retained_handoffs else width)
+        preserved_shas = {
+            _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
+        } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
+        try:
+            # A retained module is refused before any call once an accepted module contradicts its
+            # pin (``_refuse_pins_of_replayed``): that order holds one at a time.
+            modules.run(1 if request.retained_handoffs else width)
+        except SignalAuthorityRevoked:
+            _purge_unpublished_on_revocation(modules, retained, sources, preserved_shas)
+            raise
         handoffs, selected = modules.handoffs, modules.selected
         changes, not_produced = modules.changes, modules.not_produced
         layout = request.layout
@@ -1262,6 +1558,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                     append_event(events, "model_not_published", reason=failure)
         if events is not None:
             append_event(events, "delivery_started")
+        aggregate_admitted = modules.aggregate_admitted(ordered)
         delivery_request = DeliveryRequest(
             run=request.run,
             handoffs={
@@ -1278,6 +1575,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             if request.layout is not None
             else None,
+            signal_authority_schema="signal_authority/1",
+            signal_authority=aggregate_admitted.to_dict(),
             model=None
             if request.model is None
             else request.model.model_copy(
@@ -1308,10 +1607,17 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         destination = directory / "deliveries" / delivery_id
         if not destination.exists():
             staging = directory / "pending-deliveries" / uuid4().hex
-            deliver(delivery_manifest, staging)
-            verify_delivery(delivery_manifest, staging)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            platform_io.replace(staging, destination)
+            try:
+                deliver(delivery_manifest, staging)
+                verify_delivery(delivery_manifest, staging)
+                verify_admitted_signal(aggregate_admitted, verifier)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                platform_io.replace(staging, destination)
+            except SignalAuthorityRevoked:
+                _purge_unpublished_on_revocation(
+                    modules, retained, sources, preserved_shas, (staging, delivery_manifest)
+                )
+                raise
         receipt = verify_delivery(delivery_manifest, destination)
         completion = {
             "kind": "cpos-handoff-snapshot/1"

@@ -1,0 +1,300 @@
+"""Causal tests for S1.3a-2b1: unconditional provenance, T_accept/T_publish 6-tree purge,
+transitive downstream, open-feed/filing, and parallel width=2."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_cpos_signal_authority_runtime import CUTOFF, _Ad, _ok, _rt, _seed, _upd
+
+from deploy_vii.registry import dependencies
+from deploy_vii.registry import plan as plan_modules
+from deploy_workflow import handoff_contract, run_events
+from deploy_workflow.model import adapter, handoff, turn
+from deploy_workflow.owners import cpos
+
+hc, hm, tr = handoff_contract, handoff, turn
+
+
+def _md(body: str = "B.") -> bytes:
+    return (
+        "## Request\nNorthbridge (NBH).\n\n## Sources\n| N | D |\n|---|---|\n| A | 2025-05-10 |\n\n"
+        f"## Findings\n{body}\n\n## Calculations\nN.\n\n## Gaps\nN.\n\n## Next module\nGo.\n"
+    ).encode()
+
+
+def _manifest(
+    base: Path, modules: tuple[str, ...], retained: dict[str, cpos.RetainedHandoff] | None = None
+) -> Path:
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "i.md").write_bytes(b"Do.\n<!-- METHOD_MARK -->\nTDR.6")
+    (base / "s.txt").write_bytes(b"Src.")
+    ih = hashlib.sha256((base / "i.md").read_bytes()).hexdigest()
+    sh = hashlib.sha256(b"Src.").hexdigest()
+    ordered = tuple(m for m in plan_modules(modules) if m != "CP-MODEL")
+    route = {
+        "module_id": ordered[0],
+        "heading": "Findings",
+        "kind": "prose",
+        "block_id": "key-findings",
+    }
+    plan_obj = {
+        "execution": "synthetic",
+        "run": {
+            "run_id": "r1",
+            "issuer_id": "NBH",
+            "issuer_name": "Northbridge",
+            "as_of": CUTOFF.isoformat(),
+            "case_kind": "public",
+            "pathway": "credit_snapshot",
+            "requested_modules": list(ordered),
+        },
+        "instructions": {m: {"path": "i.md", "sha256": ih} for m in ordered},
+        "sources": {"s.txt": {"path": "s.txt", "sha256": sh}},
+        "layout": {"blocks": ["key-findings"], "routes": [route], "scope": "Test scope."},
+        "retained_handoffs": {k: v.model_dump() for k, v in (retained or {}).items()},
+        "provider_cap_usd": "0",
+        "max_attempts": 1,
+    }
+    mpath = base / "workflow.json"
+    mpath.write_text(json.dumps(plan_obj), encoding="utf-8")
+    return mpath
+
+
+def _executor(root: Path, out: Path, fn: Any) -> hm.HandoffExecutor:
+    _, rt = _rt(root)
+    return hm.HandoffExecutor(
+        out / "live",
+        adapter=_Ad(fn),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        events=out,
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        signal_authority_verifier=cpos.make_signal_authority_verifier(root),
+    )
+
+
+def _dr_handler(query: str | None = "Desk", body_fn: Any = None) -> Any:
+    def fn(req: tr.TurnRequest, idx: int, _rid: str) -> adapter.AdapterReply:
+        mod = json.loads(req.messages[1].text)["module_id"]
+        if query is not None and mod == "CP-DR" and idx == 0:
+            return _ok(tr.ToolCall("s1", "signal_search", {"query": query}))
+        body = body_fn(mod) if body_fn else f"Out {mod}"
+        return _ok(tr.ToolCall("w1", "write_handoff", {"markdown": _md(body).decode()}))
+
+    return fn
+
+
+def _run_live(
+    tmp: Path, name: str, sig_root: Path, modules: tuple[str, ...], handler: Any, **kw: Any
+) -> Path:
+    out = tmp / name
+    mf = _manifest(tmp / f"in_{name}", modules, kw.pop("retained", None))
+    ex = _executor(sig_root, out, handler)
+    return cpos.run_handoffs(mf, out, execute=ex, check=lambda _t, _r: (), events=out, **kw)
+
+
+def _snapshot(folder: Path) -> dict[str, str]:
+    return {
+        p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(folder.rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_unconditional_provenance_and_delivery_manifest(tmp_path: Path, monkeypatch: Any) -> None:
+    sig_root = tmp_path / "sig"
+    _db, ids, sid = _seed(sig_root)
+    wrote, orig_put = [], cpos._put
+    monkeypatch.setattr(cpos, "_put", lambda p, d: (wrote.append(p.name), orig_put(p, d))[1])
+    receipt_path = _run_live(tmp_path, "run", sig_root, ("CP-0", "CP-DR"), _dr_handler())
+    assert wrote.index("1.signal_authority.json") < wrote.index("1.response.md")
+    for mod in ("CP-0", "CP-DR"):
+        (fp,) = (tmp_path / "run" / "requests" / mod).iterdir()
+        rev = json.loads((fp / "1.review.json").read_text())
+        auth_b = (fp / "1.signal_authority.json").read_bytes()
+        assert rev["signal_authority_sha256"] == hashlib.sha256(auth_b).hexdigest()
+        assert len(json.loads(auth_b)["items"]) == (0 if mod == "CP-0" else 1)
+    receipt = json.loads(receipt_path.read_text())
+    assert receipt["signal_authority_schema"] == "signal_authority/1"
+    assert receipt["signal_authority"]["signal_store_id"] == sid
+    assert [i["source_id"] for i in receipt["signal_authority"]["items"]] == [ids["v_ok"]]
+
+
+def test_t_accept_and_t_publish_6_tree_purge(tmp_path: Path, monkeypatch: Any) -> None:
+    sig_root = tmp_path / "sig"
+    db, ids, _ = _seed(sig_root)
+    out_a = tmp_path / "run_a"
+    ex_a = _executor(sig_root, out_a, _dr_handler())
+    orig_run = ex_a._run
+
+    def revoke_accept(t: hc.HandoffTask) -> bytes:
+        res = orig_run(t)
+        if t.module_id == "CP-DR":
+            _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
+        return res
+
+    monkeypatch.setattr(ex_a, "_run", revoke_accept)
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos.run_handoffs(
+            _manifest(tmp_path / "in_a", ("CP-0", "CP-DR")),
+            out_a,
+            execute=ex_a,
+            check=lambda _t, _r: (),
+            events=out_a,
+        )
+    assert not any(out_a.glob("requests/CP-DR/*/1.response.md"))
+    assert not any((out_a / "live" / "raw").glob("*"))
+    assert list(out_a.glob("requests/CP-0/*/1.response.md"))
+
+    _upd(db, "UPDATE sources SET ai_permitted=1, ai_epoch=1 WHERE id=?", ids["v_ok"])
+    secret = "UNIQUE_WITHDRAWN_PASSAGE"
+    _run_live(
+        tmp_path,
+        "run1",
+        sig_root,
+        ("CP-0", "CP-DR"),
+        _dr_handler("Desk", lambda m: f"{secret} CP-DR" if m == "CP-DR" else f"Clean {m}"),
+    )
+    out1 = tmp_path / "run1"
+    run1_snap = _snapshot(out1)
+
+    in2 = tmp_path / "in_run2"
+    in2.mkdir()
+    r2_md = _md(f"Retained {secret} CP-2")
+    (in2 / "r2.md").write_bytes(r2_md)
+    up_2 = {
+        m: hashlib.sha256(_md(f"{secret} {m}" if m == "CP-DR" else f"Clean {m}")).hexdigest()
+        for m in dependencies(("CP-0", "CP-DR", "CP-2"))["CP-2"]
+    }
+    pin_2 = cpos.RetainedHandoff(
+        path="r2.md",
+        sha256=hashlib.sha256(r2_md).hexdigest(),
+        source_hashes={"s.txt": hashlib.sha256(b"Src.").hexdigest()},
+        upstream=up_2,
+    )
+    barrier, orig_verify = threading.Barrier(2), cpos.verify_delivery
+
+    def pause_before_publish(m_path: Path, st_dir: Path) -> Path:
+        res = orig_verify(m_path, st_dir)
+        if "pending-deliveries" in st_dir.parts:
+            t = threading.Thread(
+                target=lambda: (
+                    barrier.wait(5),
+                    _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"]),
+                ),
+                daemon=True,
+            )
+            t.start()
+            barrier.wait(5)
+            t.join(5)
+        return res
+
+    monkeypatch.setattr(cpos, "verify_delivery", pause_before_publish)
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        _run_live(
+            tmp_path,
+            "run2",
+            sig_root,
+            ("CP-0", "CP-DR", "CP-2"),
+            lambda req, idx, r: _dr_handler(
+                "Desk" if json.loads(req.messages[1].text)["module_id"] == "CP-DR" else None,
+                lambda m: f"{secret} {m}" if m == "CP-DR" else f"Clean {m}",
+            )(req, idx, r),
+            retained={"CP-2": pin_2},
+        )
+    out2 = tmp_path / "run2"
+    assert not any(out2.glob("deliveries/*")) and not any(out2.glob("pending-deliveries/*"))
+    for p in (
+        *out2.glob("requests/CP-DR/**/*"),
+        *out2.glob("requests/CP-2/**/*"),
+        *(out2 / "live").rglob("*"),
+        *(out2 / "inputs").glob("*"),
+    ):
+        if p.is_file() and p.name != "calls.jsonl":
+            assert secret not in p.read_text(errors="ignore")
+    assert (
+        list(out2.glob("requests/CP-0/*/1.response.md"))
+        and (out2 / "live" / "calls.jsonl").is_file()
+    )
+    assert _snapshot(out1) == run1_snap
+
+
+def test_downstream_open_feed_filing_and_parallel_width_two(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    sig_root = tmp_path / "sig"
+    db, ids, _ = _seed(sig_root)
+    _run_live(tmp_path, "of", sig_root, ("CP-DR",), _dr_handler("8-K"))
+    ex_of2 = _executor(sig_root, tmp_path / "of2", _dr_handler("News"))
+    orig_exec = ex_of2._execute_turn_tools
+    monkeypatch.setattr(
+        ex_of2,
+        "_execute_turn_tools",
+        lambda mt, *a: (
+            orig_exec(mt, *a),
+            _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["n_ok"])
+            if mt.task.module_id == "CP-DR"
+            else None,
+        )[0],
+    )
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos.run_handoffs(
+            _manifest(tmp_path / "in_of2", ("CP-DR",)),
+            tmp_path / "of2",
+            execute=ex_of2,
+            check=lambda _t, _r: (),
+        )
+
+    _upd(db, "UPDATE sources SET ai_permitted=1, ai_epoch=1 WHERE id=?", ids["v_ok"])
+    cp2_calls: list[str] = []
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        _run_live(
+            tmp_path,
+            "ds",
+            sig_root,
+            ("CP-0", "CP-DR", "CP-2"),
+            lambda req, idx, r: (
+                cp2_calls.append("CP-2")
+                if json.loads(req.messages[1].text)["module_id"] == "CP-2"
+                else None,
+                _dr_handler()(req, idx, r),
+            )[1],
+            on_handoff=lambda t, _r: (
+                _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
+                if t.module_id == "CP-DR"
+                else None
+            ),
+        )
+    assert (
+        cp2_calls == []
+        and list((tmp_path / "ds").glob("requests/CP-0/*/1.response.md"))
+        and not list((tmp_path / "ds").glob("requests/CP-DR/*/1.response.md"))
+    )
+
+    out_par = tmp_path / "par"
+    with pytest.raises(hc.SignalAuthorityRevoked) as exc_par:
+        cpos.run_handoffs(
+            _manifest(tmp_path / "in_par", ("CP-0", "CP-1")),
+            out_par,
+            execute=lambda t: (
+                (_ for _ in ()).throw(hc.SignalAuthorityRevoked("signal_ai_revoked"))
+                if t.module_id == "CP-1"
+                else _md("Clean")
+            ),
+            check=lambda _t, _r: (),
+            width=2,
+        )
+    assert run_events.stop_reason(exc_par.value) == "signal_authority_revoked"
+    assert list(out_par.glob("requests/CP-0/*/1.response.md")) and not list(
+        out_par.glob("requests/CP-1/*/1.response.md")
+    )

@@ -66,6 +66,49 @@ class AdmittedSignalSet:
             "items": [asdict(item) for item in sorted(self.items, key=astuple)],
         }
 
+    def to_bytes(self) -> bytes:
+        return json.dumps(self.to_dict(), sort_keys=True).encode("utf-8")
+
+    @classmethod
+    def from_dict(cls, data: object) -> AdmittedSignalSet:
+        if not isinstance(data, Mapping) or data.get("schema") != "signal_authority/1":
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+        sid = data.get("signal_store_id")
+        if sid is not None and (not isinstance(sid, str) or not sid.strip()):
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+        keys = frozenset(
+            {"source_id", "source_kind", "source_url", "used_excerpt", "ai_epoch", "excerpt_epoch"}
+        )
+        parsed: list[AdmittedSignalItem] = []
+        for entry in raw_items:
+            if not isinstance(entry, Mapping) or set(entry) != keys:
+                raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+            src_id, src_kind = entry["source_id"], entry["source_kind"]
+            src_url, used_ex = entry["source_url"], entry["used_excerpt"]
+            ai_ep, ex_ep = entry["ai_epoch"], entry["excerpt_epoch"]
+            ints_ok = all(
+                not isinstance(v, bool) and isinstance(v, int) and v >= 1
+                for v in (src_id, ai_ep, ex_ep)
+            )
+            strs_ok = (
+                isinstance(src_kind, str) and bool(src_kind.strip()) and isinstance(src_url, str)
+            )
+            if not (ints_ok and strs_ok and isinstance(used_ex, bool)):
+                raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+            parsed.append(AdmittedSignalItem(src_id, src_kind, src_url, used_ex, ai_ep, ex_ep))
+        return cls().with_items(parsed, signal_store_id=sid)
+
+    @classmethod
+    def from_bytes(cls, raw: bytes) -> AdmittedSignalSet:
+        try:
+            obj = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+        return cls.from_dict(obj)
+
 
 SignalAuthorityVerifier = Callable[[AdmittedSignalSet], None]
 

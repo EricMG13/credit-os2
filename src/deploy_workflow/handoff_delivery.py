@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -183,6 +183,8 @@ class DeliveryRequest(Contract):
         dict[str, Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]]
         | None
     ) = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 SOURCE_NUMBER = re.compile(
@@ -822,6 +824,10 @@ def delivery_files(manifest: Path) -> dict[str, bytes]:
         "analytical_runtime_executed": False,
         "cp_model_published": has_model,
     }
+    if request.signal_authority_schema is not None:
+        record["signal_authority_schema"] = request.signal_authority_schema
+    if request.signal_authority is not None:
+        record["signal_authority"] = request.signal_authority
     return with_receipt(files, record)
 
 
