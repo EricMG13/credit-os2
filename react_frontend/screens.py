@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, Unpack
 from urllib.parse import SplitResult
@@ -31,6 +32,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
@@ -38,7 +40,7 @@ from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
-from .coverage_engine import query_engine, statements
+from .coverage_engine import query_engine, screens_v2_eval, statements
 from .coverage_engine.authz import AuthzDenied, CoverageAuthorizer, Principal, SharePolicyError
 from .failure_streak import FailureStreak
 from .market import MarketStoreCorrupt
@@ -742,11 +744,7 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     if reply is None:
         return 0, False
     listed, marks = store.evaluation_inputs()
-    names = {str(i["key"]) for i in reply.get("issuers", [])}
-    adds = store_mod.MarketMarks(
-        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
-        frozenset(_matched(reply, names)),
-    )
+    adds = _market_adds(reply, marks)
     told = {} if skipped is None else skipped  # each screen's last logged skip reason
     listed_ids = {item["screen"]["id"] for item in listed}
     for gone in set(streaks) - listed_ids:
@@ -800,6 +798,14 @@ def _log_cut_over(
         )
 
 
+def _market_adds(reply: Mapping[str, Any], marks: store_mod.MarketMarks) -> store_mod.MarketMarks:
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    return store_mod.MarketMarks(
+        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
+        frozenset(_matched(reply, names)),
+    )
+
+
 def _log_skip(
     screen_id: str,
     screen: Mapping[str, Any],
@@ -841,6 +847,38 @@ def _log_skip(
     _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
 
 
+def _evaluate_legacy_item(
+    item: Mapping[str, Any],
+    tick: screens_v2_eval._Tick,
+    told: dict[str, str],
+    projection: Mapping[str, Any] | None = None,
+) -> screens_v2_eval.Result | None:
+    screen = screens_v2.project_v1(item["screen"])
+    if group := screen.get("periodGroup"):
+        screen["periodGroup"] = group.replace(":", "/", 1)
+    reply, news = tick.legacy()
+    if reply is None:
+        return None
+    if projection is not None:
+        news = {
+            key: dict(story, recent=screens_v2_eval._stories(story))
+            for key, story in projection.items()
+        }
+    found = evaluate(screen, reply, news, item["baseline"], tick.now, tick.marks)
+    if found is None:
+        _log_skip(screen["id"], screen, reply, news, told)
+        return None
+    return *found, _market_adds(reply, tick.marks)
+
+
+def _legacy_level_view(screen: Mapping[str, Any], tick: screens_v2_eval._Tick) -> _Reply | None:
+    reply, _ = tick.legacy()
+    group = screen["period"].get("groupId")
+    return (
+        _Reply(reply, group.replace(":", "/", 1) if group else None) if reply is not None else None
+    )
+
+
 class Evaluator:
     """Evaluates after the inputs change: after a market read, a publication or a new Signal
     story. `probe` is a cheap fingerprint of those three; `build` makes the reply and the News.
@@ -852,6 +890,7 @@ class Evaluator:
         probe: Callable[[], str],
         build: Callable[[], tuple[dict[str, Any] | None, dict[str, Any] | None]],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        **options: Unpack[screens_v2_eval.Options],
     ) -> None:
         self._store, self._probe, self._build, self._clock = store, probe, build, clock
         self._seen: str | None = None
@@ -861,6 +900,24 @@ class Evaluator:
         self._failures = FailureStreak(_LOGGER)  # the loop's passes
         self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
         self._skips: dict[str, str] = {}  # each screen's last logged skip reason
+        self._v2 = None
+        if (service := options.get("v2_service")) is not None:
+            self._v2 = screens_v2_eval.EvaluationPass(
+                service, options["account_lookup"], options.get("local_user_id")
+            )
+
+    def _tick_v2(self, pass_: screens_v2_eval.EvaluationPass, fingerprint: str) -> int:
+        if fingerprint != self._seen:
+            pass_._v2_checked.clear()
+            pass_.attempts.clear()
+        self._seen = fingerprint
+        listed, marks = self._store.evaluation_inputs(native_v2=True)
+        active = {item["screen"]["id"] for item in listed}
+        for tracked in (self._screen_failures, self._skips, pass_._v2_checked, pass_.attempts):
+            for gone in tracked.keys() - active:
+                del tracked[gone]
+        tick = screens_v2_eval._Tick(cache(self._build), marks, self._clock())
+        return pass_.run(self._store, tick, self._screen_failures, self._skips, listed)
 
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last clean pass; the notifications
@@ -873,6 +930,8 @@ class Evaluator:
         (no notification changes)."""
         with self._lock:
             fingerprint = self._probe()
+            if self._v2 is not None:
+                return self._tick_v2(self._v2, fingerprint)
             if fingerprint == self._seen:
                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
                     return 0
@@ -955,6 +1014,9 @@ class Sources:
     read_at: Callable[[], str | None]
     signal_root: Path | None
     publication: Path
+    watchlists: WatchlistStore | None = None
+    portfolios: Callable[[], object] | None = None
+    signal_projection_path: Path | None = None
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -1045,21 +1107,28 @@ def probe(sources: Sources) -> str:
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
             stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
+    projection = sources.signal_projection_path
+    projection_bytes = http_base.read_regular(projection) if projection is not None else None
     return fingerprint(
         digest,
         published,
         _market_read_at(sources),
         _catalog_version(sources),
         stories,
+        sources.watchlists.revision() if sources.watchlists is not None else None,
+        sources.portfolios() if sources.portfolios is not None else None,
+        hashlib.sha256(projection_bytes).hexdigest() if projection_bytes is not None else None,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
     )
 
 
 @contextmanager
-def notifications(store: store_mod.Store, sources: Sources) -> Iterator[Evaluator]:
+def notifications(
+    store: store_mod.Store, sources: Sources, **options: Unpack[screens_v2_eval.Options]
+) -> Iterator[Evaluator]:
     """Run the evaluator on its own thread for the length of the block."""
-    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources))
+    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources), **options)
     evaluator.start()
     try:
         yield evaluator

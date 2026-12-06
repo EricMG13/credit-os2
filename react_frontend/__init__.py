@@ -13,7 +13,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
@@ -56,9 +56,10 @@ from . import (
     signal_host,
     sources,
 )
-from .coverage_engine import http_routes, live_builder, watchlist_routes
+from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
 from .coverage_engine.authz import CoverageAuthorizer, Principal
 from .coverage_engine.service import CoverageService
+from .coverage_engine.signal_projection import projection_path
 from .library_cards import (
     calendar_payload,
     lead_summary,
@@ -1014,23 +1015,36 @@ def _screen_notifications(
     layout: Layout,
     desk: market.Desk | None,
     hosted: signal_host.SignalHost | None,
+    **options: Unpack[screens_v2_eval.Options],
 ) -> Iterator[None]:
     """Run the notification evaluator beside the live application (never in the read-only
     preview or synthetic mode, which have no market desk)."""
     if store is None or desk is None:
         yield
         return
+    signal_root = hosted.loop.root if hosted is not None else None
+    service = options.get("v2_service")
     sources = screens.Sources(
         scope=lambda: _admitted_scope(layout, None),
         library=lambda: _library_issuers(layout),
         coverage=coverage.coverage,
         desk=desk,
         read_at=lambda: desk.snapshot().read_at,
-        signal_root=hosted.loop.root if hosted is not None else None,
+        signal_root=signal_root,
         publication=layout.engine / "library" / "data.js",
+        watchlists=service.watchlist_store if service else None,
+        portfolios=lambda: live_builder._portfolio_revisions(layout, False),
+        signal_projection_path=projection_path(signal_root) if signal_root else None,
     )
-    with screens.notifications(store, sources):
+    with screens.notifications(store, sources, **options):
         yield
+
+
+def _account_lookup(accounts: Path | None, account_id: int) -> account_store.Account | None:
+    if accounts is None:
+        return None
+    with closing(account_store.open_db(accounts, create=False)) as db:
+        return account_store.account_by_id(db, account_id)
 
 
 def _coverage_resources(
@@ -1167,7 +1181,15 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
             server.public = None if hosted is None else public_sources.Desk(root)
             server.coverage_v2 = cov_service
             server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
-            with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+            with _screen_notifications(
+                screen_db,
+                scheduler.layout,
+                market_desk,
+                hosted,
+                v2_service=cov_service,
+                local_user_id=handler.local_user_id,
+                account_lookup=lambda account_id: _account_lookup(accounts, account_id),
+            ):
                 yield server
 
 

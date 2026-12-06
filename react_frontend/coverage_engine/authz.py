@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -34,6 +34,7 @@ class SharePolicyError(ValueError):
 class Principal:
     account: Account | None
     mode: Literal["account", "local_user", "preview"]
+    background: bool = False
 
 
 def _check_principal(principal: Principal) -> None:
@@ -64,7 +65,7 @@ class CoverageAuthorizer:
         self._watchlists = watchlist_store
         self._run_owner_lookup = run_owner_lookup
 
-    def _watchlist_is_private(self, principal: Principal, watchlist_id: object) -> bool:
+    def _watchlist(self, principal: Principal, watchlist_id: object) -> dict[str, Any]:
         if (
             self._watchlists is None
             or principal.account is None
@@ -73,7 +74,7 @@ class CoverageAuthorizer:
         ):
             raise AuthzDenied(404, _WATCHLIST_MISSING)
         try:
-            return self._watchlists.get(principal.account, watchlist_id)["shared"] is False
+            return self._watchlists.get(principal.account, watchlist_id)
         except Missing:
             raise AuthzDenied(404, _WATCHLIST_MISSING) from None
 
@@ -99,7 +100,7 @@ class CoverageAuthorizer:
         if principal.mode == "preview":
             raise AuthzDenied(404, _PREVIEW)
         if kind == "watchlist":
-            return self._watchlist_is_private(principal, scope.get("watchlistId"))
+            return self._watchlist(principal, scope.get("watchlistId"))["shared"] is False
         _require_portfolio_key(scope.get("key"), _SCOPE_INVALID)
         portfolio_scope = scope.get("portfolioScope")
         if portfolio_scope == "standing":
@@ -129,7 +130,7 @@ class CoverageAuthorizer:
         if principal.mode == "preview":
             raise AuthzDenied(404, _PREVIEW)
         if kind == "watchlist":
-            return self._watchlist_is_private(principal, rec_ref.get("watchlistId"))
+            return self._watchlist(principal, rec_ref.get("watchlistId"))["shared"] is False
         _require_portfolio_key(rec_ref.get("key"), _REFERENCE_INVALID)
         if kind == "run":
             self._authorize_run(principal, rec_ref.get("runFolder"))
@@ -168,9 +169,29 @@ class CoverageAuthorizer:
         scope: Mapping[str, object],
         rec_ref: Mapping[str, object],
         mode: Literal["account", "local_user"] = "account",
+        watchlists: dict[str, dict[str, Any]] | None = None,
     ) -> tuple[bool, str | None]:
+        """Authorize and optionally retain the exact lists read for this evaluation."""
+        principal = Principal(owner, mode)
+        if watchlists is not None:
+            watchlists.clear()
         try:
-            self.authorize_query_request(Principal(owner, mode), scope, rec_ref)
+            _check_principal(principal)
+            for selector, authorize in (
+                (scope, self.authorize_scope),
+                (rec_ref, self.authorize_recommendation_reference),
+            ):
+                if (
+                    watchlists is None
+                    or not isinstance(selector, Mapping)
+                    or selector.get("kind") != "watchlist"
+                ):
+                    authorize(principal, selector)
+                elif (
+                    not isinstance(key := selector.get("watchlistId"), str) or key not in watchlists
+                ):
+                    record = self._watchlist(principal, key)
+                    watchlists[record["id"]] = record
         except AuthzDenied:
             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
         return True, None

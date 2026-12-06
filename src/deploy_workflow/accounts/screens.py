@@ -562,7 +562,9 @@ class Store:
         """Every screen with a notification switched on: the record, its revision and baseline."""
         return self.evaluation_inputs()[0]
 
-    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
+    def evaluation_inputs(
+        self, *, native_v2: bool = False
+    ) -> tuple[list[dict[str, Any]], MarketMarks]:
         """`to_evaluate`'s list and the market marks, read in one read transaction."""
         from deploy_workflow.accounts import screens_v2
 
@@ -586,17 +588,18 @@ class Store:
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
-            if screens_v2.is_v1_representable(record):
+            if not native_v2 and screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
-            self._read[record["id"]] = row["baseline"] if current else None
-            found.append(
-                {
-                    "screen": record,
-                    "revision": row["revision"],
-                    "baseline": json.loads(row["baseline"]) if current else None,
-                }
-            )
+            raw = self._read[record["id"]] = row["baseline"] if current else None
+            item = {
+                "screen": record,
+                "revision": row["revision"],
+                "baseline": json.loads(raw) if raw is not None else None,
+            }
+            if native_v2:
+                item.update(owner=row["owner"], raw_baseline=raw)
+            found.append(item)
         return found, marks
 
     def record_evaluation(

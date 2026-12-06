@@ -119,7 +119,7 @@ def build_snapshot_key(
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
     preview = deps.preview or principal.mode == "preview"
-    if store is not None and account is not None and not preview:
+    if store is not None and account is not None and not preview and not principal.background:
         watchlist = _digest(store.list_for(account))
     standing_revision, revisions = _portfolio_revisions(layout, preview)
     return SnapshotKey(

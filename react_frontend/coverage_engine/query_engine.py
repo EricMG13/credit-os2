@@ -79,6 +79,23 @@ _ALIASES = {
     "figi": "FIGI",
 }
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
+_RATIO_ALIASES = {
+    "net_lev": "net_debt_to_ebitda",
+    "net_leverage": "net_debt_to_ebitda",
+    "gross_lev": "total_debt_to_ebitda",
+    "int_cov": "ebitda_to_cash_interest",
+}
+
+_ALERT_UNITS = {
+    **dict.fromkeys(("rv.mid_3y_dm", "rv.oas", "rv.z_spread", "rv.zSpread"), "bps"),
+    **dict.fromkeys(("rv.mid_ytm", "rv.ytw", "rv.Coupon", "rv.Margin"), "%"),
+    **dict.fromkeys(("rv.bid", "rv.ask", "rv.Mid", "rv.Δ1D", "rv.Δ1W", "rv.Δ1M", "rv.ΔYTD"), "pts"),
+    "rv.Size": "$m",
+    "rv.size": "$m",
+    "rating.rank": "rank",
+    "rec.credit_score": "score",
+    "rec.valuation_score": "score",
+}
 
 
 class QueryError(ValueError):
@@ -233,6 +250,8 @@ def _field_record(row: Row, field: str, period: object) -> Any:
     if field in _RV_SIZE_FIELDS:
         key, alias = "Size", "size"
     nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
+    if group == "cp1.ratio" and nested is None and isinstance(data, Mapping):
+        nested = data.get(_RATIO_ALIASES.get(key, key))
     if group == "cp1.ratio" and period not in (None, ""):
         return nested
     return row.get(_FIELDS.get(field, field), nested)
@@ -262,6 +281,14 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
 def field_unit(row: Row, field: str, period: object = None) -> str | None:
     """Return the unit for a Coverage query field, if available."""
     return _field_unit(row, field, period)
+
+
+def alert_unit(row: Row, field: str, period: str | None) -> str | None:
+    """Unit of a level alert, including implicit units of live Coverage measures."""
+    if field in _RV_SIZE_FIELDS:
+        row = dict(row, currency=None)  # trading currency alone does not state the size unit
+    default = "" if field.startswith("cp2.factor.") else _ALERT_UNITS.get(field)
+    return field_unit(row, field, period) or default
 
 
 def _field(row: Row, field: str, period: object) -> Any:

@@ -136,16 +136,20 @@ def _choice(value: object, *options: str) -> str:
     return value
 
 
-def _variant(value: object, tag: str, variants: Mapping[str, tuple[str, ...]]) -> None:
+def _variant(value: object, tag: str, variants: Mapping[str, tuple[str, ...]]) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ScreenError(f"invalid {tag}")
     variant = _choice(value.get(tag), *variants)
     keys = variants[variant]
     if variant == "portfolio" and _choice(value.get("portfolioScope"), "standing", "run") == "run":
         keys = (*keys, "runFolder")
+    if variant == "sector" and value.keys() == {"kind", "value"}:
+        value = {"kind": "sector", "sector": value["value"]}
     obj = _object(value, (tag, *keys))
     for key in keys:
         _text(obj[key])
+
+    return obj
 
 
 def _scalar(value: object) -> None:
@@ -223,7 +227,7 @@ def validate_v2(record: object) -> dict[str, Any]:
             raise ScreenError(f"{key} must be a safe integer")
     _choice(one["lens"], "monitor", "screener", "charts_compare", "credit_risk", "qualitative")
     _text(one["subView"])
-    _variant(one["scope"], "kind", _SCOPES)
+    scope = _variant(one["scope"], "kind", _SCOPES)
     _variant(one["recommendationReference"], "kind", _REFERENCES)
     _variant(one["period"], "mode", _PERIODS)
     _choice(one["instrumentMatchMode"], "same_tranche", "any_tranche")
@@ -238,6 +242,7 @@ def validate_v2(record: object) -> dict[str, Any]:
     if flags["deskDefault"] and not flags["shared"]:
         raise ScreenError("a desk default must be a shared screen")
     body = {key: one[key] for key in _REQUIRED} | flags
+    body["scope"] = scope
     body["name"] = _text(_text(one["name"]).strip(), 80)
     body["notify"] = screens._notify(screens._kind(one.get("notify", {}), dict, "notify"), 207)
     if one.get("trend") is not None:
