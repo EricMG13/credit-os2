@@ -755,6 +755,9 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
         if only_new and item["baseline"] is not None:
             continue
         screen_id = item["screen"]["id"]
+        if "filters" not in item["screen"]:
+            _log_v2_only(screen_id, told)
+            continue
         streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
         try:
             found = evaluate(item["screen"], reply, news, item["baseline"], now, marks)
@@ -773,6 +776,17 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
             level = logging.WARNING if data else logging.ERROR
             streak.failed(error, f"Screen {screen_id} could not be evaluated", level=level)
     return stored, failed
+
+
+_V2_ONLY_REASON = "v2 screens are not evaluated until the v2 evaluator ships"
+
+
+def _log_v2_only(screen_id: str, told: dict[str, str]) -> None:
+    """Leave a v2-only screen (no v1 `filters`) alone, as a documented skip: not a failure, its
+    baseline untouched. Logged once per screen id in `told` (kept for the evaluator's lifetime)."""
+    if told.get(screen_id) != _V2_ONLY_REASON:
+        told[screen_id] = _V2_ONLY_REASON
+        _LOGGER.info("Screen %s was not evaluated: %s.", screen_id, _V2_ONLY_REASON)
 
 
 def _log_cut_over(
@@ -870,7 +884,10 @@ class Evaluator:
         with self._lock:
             fingerprint = self._probe()
             if fingerprint == self._seen:
-                if all(item["baseline"] is not None for item in self._store.to_evaluate()):
+                if all(
+                    item["baseline"] is not None or "filters" not in item["screen"]
+                    for item in self._store.to_evaluate()
+                ):
                     return 0
                 reply, news = self._build()
                 return _evaluate_pass(
