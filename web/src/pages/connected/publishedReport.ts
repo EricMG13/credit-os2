@@ -281,7 +281,7 @@ export type NewsPackLink = {
   publishedAt: string | null;
 };
 
-type NewsPackEvidence = {
+export type NewsPackEvidence = {
   windowLabel: string;
   windowFrom: string | null;
   windowTo: string | null;
