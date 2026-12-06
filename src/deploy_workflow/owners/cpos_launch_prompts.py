@@ -301,7 +301,7 @@ UPSTREAM_SCOPE_NOTE = (
 # the later correction (LEAD adaptation, ruling Q2), and the owner allowed labelled judgment for
 # CP-2G's drivers on 2026-11-10 ("Yes, allow judgment").
 # The checker (`_designation_issues`) asks for the Designation column only where the instructions
-# carry this marker. Source: owner ruling 2026-12-06 (M6 comment on EricMG13/credit-os2#458); the
+# carry this marker. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`; the
 # stress design revision `5c6e61b` stays the selected method.
 CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
 STRESS_BLOCK = (
@@ -318,7 +318,8 @@ STRESS_BLOCK = (
     "`Name`. The unstressed control row is `Control`. Exactly one other scenario is `Downside`: "
     "the one this handoff treats as its downside case, the case its bottom line and its "
     "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
-    "is `Sensitivity`. The cell holds only that one word.\n\n"
+    "is `Sensitivity`. The cell holds only that one word; write any analyst-judgement label in "
+    "the row's `Category` column. Write the control row's two shocks as `0`.\n\n"
 )
 # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
 # compares T2DS.1 with the pins only where the instructions carry this marker.

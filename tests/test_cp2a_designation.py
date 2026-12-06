@@ -1,5 +1,5 @@
-"""CP-2A designates its downside scenario in T2DS.1 (owner ruling 2026-12-06, M6 comment on
-EricMG13/credit-os2#458). Expected values here are written by hand."""
+"""CP-2A designates its downside scenario in T2DS.1 (`docs/rulings/2026-12-06-cp2a-
+downside-designation.md`). Expected values here are written by hand."""
 
 from pathlib import Path
 
@@ -52,6 +52,12 @@ def test_the_stress_block_states_the_designation_contract() -> None:
     assert f"\n\n{MARKER}." in "\n\n" + block
     for word in ("Designation", "Control", "Downside", "Sensitivity", "Name"):
         assert word in block.partition(MARKER)[2]
+
+
+def test_the_stress_block_says_where_the_judgement_label_goes() -> None:
+    after = prompts.STRESS_BLOCK.partition(MARKER)[2]
+    assert "`Category` column" in after
+    assert "control row's two shocks as `0`" in after
 
 
 def test_every_cp_2a_prompt_carries_the_marker_before_the_method(prepared: Prepared) -> None:
@@ -142,6 +148,24 @@ def test_one_issue_names_the_broken_rule(
     assert len(issues) == 1
     assert issues[0].startswith("Downside designation (CP-2A table T2DS.1): ")
     assert named in issues[0]
+
+
+@pytest.mark.parametrize("zero", ["0%", "—", "n/a", "None", "0.00000"])
+def test_a_control_row_with_a_written_zero_passes(prepared: Prepared, zero: str) -> None:
+    rows = (f"s00 | Control | Control | {zero} | {zero} | a", ROWS[1], ROWS[2])
+    assert _issues(prepared, _table(*rows)) == ()
+
+
+def test_a_control_row_with_a_readable_shock_still_fails(prepared: Prepared) -> None:
+    rows = ("s00 | Control | Control | 0.1 | 0 | a", ROWS[1], ROWS[2])
+    issues = _issues(prepared, _table(*rows))
+    assert len(issues) == 1
+    assert "`Control` is on a row with a shock" in issues[0]
+
+
+def test_a_downside_row_with_an_unreadable_shock_is_not_proof_of_zero(prepared: Prepared) -> None:
+    rows = (ROWS[0], ROWS[1], "s02 | Severe | Downside | 0 | n/a | a")
+    assert _issues(prepared, _table(*rows)) == ()
 
 
 def test_a_table_without_a_stressed_row_is_left_to_the_reader(prepared: Prepared) -> None:

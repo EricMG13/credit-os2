@@ -2787,6 +2787,12 @@ def _not_supplied(text: str) -> bool:
     return bool(cells) and all(_gap_cell(c) for c in cells)
 
 
+def _share_value(cell: str) -> Decimal | None:
+    """The Share a shock cell reads as (`_share`), or None when it does not read as one."""
+    read = _share(cell)
+    return None if read is None else Decimal(read)
+
+
 def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) -> list[str]:
     """The rules the cells break; `shocks` holds each data row's shocks, aligned to the cells."""
     broken = [
@@ -2795,23 +2801,25 @@ def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) ->
         if d.casefold() not in _DESIGNATIONS
     ]
     flagged = [d.casefold() for d in designations]
-    zero = [_is_control(row) for row in shocks]
+    values = [[_share_value(cell) for cell in row.values()] for row in shocks]
+    zero = [all(x == 0 for x in v) for v in values]  # an unreadable shock is not proof of zero
+    stressed = [any(x is not None and x > 0 for x in v) for v in values]
     downside = flagged.count("downside")
     if downside != 1:
         broken.append(f"exactly one scenario must be `Downside`; found {downside}")
     if any(f == "downside" and z for f, z in zip(flagged, zero, strict=True)):
         broken.append("`Downside` is on the unstressed control row")
-    controls = [z for f, z in zip(flagged, zero, strict=True) if f == "control"]
+    controls = [st for f, st in zip(flagged, stressed, strict=True) if f == "control"]
     if len(controls) > 1:
         broken.append("more than one `Control` row")
-    if not all(controls):
+    if any(controls):
         broken.append("`Control` is on a row with a shock")
     return broken
 
 
 def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
     """CP-2A's T2DS.1, where the handoff writes one, designates exactly one stressed scenario
-    `Downside` (owner ruling 2026-12-06, M6 comment on EricMG13/credit-os2#458). Asked only where
+    `Downside` (`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Asked only where
     the instructions carry `CP2A_DESIGNATION_CONTRACT`, so a run prepared without it keeps its
     verdicts. Silent for a handoff with no T2DS.1, a `Not supplied:` gap or no stressed row: the
     reader reports those gaps. An unreadable table is left to `_pinned_scenario_issues` when the
