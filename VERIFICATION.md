@@ -13,6 +13,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
     - M2: a malformed table beside a paragraph is held in Evidence and no longer reads "No records".
     - M3: an unsigned basis-point change keeps its text and gets no sign.
   - The `mx-precise` re-review found 1 Medium, fixed: `50bps` with no space no longer gets a `+` that main did not give it.
+  - `/code-review` found 3 important, fixed in round 2 by `mx-feature`: "must be stated" text cells use the strict `STATED_GAP` again; `STATED_GAP` is case-sensitive again; an unclosed `<!--` is a flagged `tableError` tail block and earlier sections still parse. `mx-precise` round-2 re-review: all three closed, no High or Medium, 3 Lows queued.
   - #468's web shard 4 failure (`ReportLibrary.place.test.tsx`) was traced to a timing failure that existed before the stack, from 2026-12-04; it passed on this head.
 - **Ledger:**
   - #466–#471 (originals): agent=mx-feature, as recorded in their own entries above.
@@ -20,10 +21,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - PM fix M2: agent=mx-feature fix-rounds=1 gates-first-pass=y.
   - PM fix M3: agent=mx-feature fix-rounds=1 gates-first-pass=y.
   - PM fix unspaced bps sign: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix strict text-cell gap: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - PM fix exact `STATED_GAP`: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - PM fix unclosed comment tail block: agent=mx-feature fix-rounds=2 gates-first-pass=y.
 - **Not verified:**
   - The confidence-review, tournament, sweep, Impeccable and `adversarial-reviewer` skills are absent in the cloud.
   - Full and slow suites not run.
-  - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` hides that model.
+  - Lows queued: H5 guidance vs launcher readers; gap words in web and Coverage; two quadratic parser paths; parity BOM and split; governance; H4a scope; an unclosed comment in `forecast.md` leaves an empty register with no issue; duplicate line key for a fault block sharing a line; tail `raw` starts at the last `<!--`.
 
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
