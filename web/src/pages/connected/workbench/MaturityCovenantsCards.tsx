@@ -1,0 +1,275 @@
+import type { ReactNode } from "react";
+import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { decimalText, readDecimal, tenTo } from "@/utils/decimalText";
+import { displayNumber, type NumberContext } from "@/utils/displayNumber";
+import { serviceText } from "../api";
+import { scrollRegion } from "../report/overview/useFrameWidth";
+import { LinkBtn, written } from "./MonitorLens";
+import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
+import type { QueryRow } from "./workbenchTypes";
+
+export type Val = string | number | null | undefined;
+export type OnIss = (k: string, e: { target: Element }) => void;
+export type OnTrc = (id: string, e: { target: Element }) => void;
+type Props = { rows: readonly QueryRow[]; onIssuer: OnIss; onTrace?: OnTrc };
+type CovTest = NonNullable<NonNullable<QueryRow["covenants"]>["tests"]>[number];
+type Slot = [y: number, v: string[], g: string[], ids: Set<string>];
+const noop = () => {};
+const CCY: Record<string, string> = { US$: "USD", $: "USD", "€": "EUR", "£": "GBP", "¥": "JPY" };
+const SC: Record<string, string> = { m: "millions", b: "billions", k: "thousands", t: "thousands" };
+const U_RE = /^(US\$|[A-Z]{3}|[$€£¥])\s*(millions?|m|billions?|bn|b|thousands?|k)?$/i;
+const MAT_HDR = "Issuer|Total liquidity|24M liquidity coverage|Schedule note|Trace";
+const COV_HDR =
+  "Issuer|Test|Direction|Threshold|Current|Headroom|Reported leverage|Waiver / Date|Trace";
+const INL = "inline-flex flex-wrap items-center gap-1.5";
+const WRAP = "whitespace-normal!";
+const M_BAR = "block h-full rounded-ds-full bg-chart-1";
+const M_LIM = "absolute -inset-y-0.5 border-l-2 border-border-strong";
+const C_TRK = "flex h-24 w-10 items-end overflow-hidden rounded-ds-sm bg-surface-subtle";
+const C_BAR = "block w-full rounded-ds-sm bg-chart-1";
+const C_X =
+  "w-full border-t border-border-hairline pt-1 text-center font-medium text-text-small-strong";
+
+export const numOf = (v: Val) =>
+  v == null || String(v).trim() === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null;
+function canonicalUnit(raw?: string | null) {
+  const m = U_RE.exec((raw ?? "").trim().replace(/\s+/g, " "));
+  if (!m?.[1]) return raw?.trim() || "Unspecified unit";
+  const ccy = CCY[m[1].toUpperCase()] ?? m[1].toUpperCase();
+  const sc = m[2] ? SC[m[2].charAt(0).toLowerCase()] : "";
+  return sc ? `${ccy} ${sc}` : ccy;
+}
+export function safeUnit(raw?: string | null) {
+  const s = (raw ?? "").trim();
+  if (/^[x×]$/i.test(s)) return "x";
+  if (/^(?:%|pp|percent(?:age)?)$/i.test(s)) return "%";
+  if (/^(?:fraction|bps?|pts?)$/i.test(s)) return s.toLowerCase();
+  return U_RE.test(s.replace(/\s+/g, " ")) ? canonicalUnit(s) : "";
+}
+export const fmtNum = (v: Val, u?: string | null, ctx: NumberContext = "table") =>
+  v != null && String(v).trim() !== ""
+    ? serviceText(displayNumber(String(v), safeUnit(u), ctx))
+    : "–";
+export const badge = (c: "gap" | "gray" | "warning", text: string) => (
+  <Badge size="sm" color={c} className="max-w-full whitespace-normal text-left">
+    {serviceText(text)}
+  </Badge>
+);
+const BTN = { size: "sm" as const, color: "tertiary" as const, className: "min-h-8 min-w-8" };
+export const traceBtn = (id: string | null | undefined, label: string, onTrace?: OnTrc) =>
+  id && onTrace ? (
+    <Button {...BTN} aria-label={label} onPress={onTrace.bind(null, id)}>
+      Trace
+    </Button>
+  ) : null;
+const B12 = { defaultSpan: 12 as const, expanded: false, onToggleExpand: noop };
+const card12 = (title: string, subtitle: string, kind: "chart" | "table", body: ReactNode) => (
+  <WorkbenchBentoCard {...B12} {...{ title, subtitle, kind }}>
+    {body}
+  </WorkbenchBentoCard>
+);
+const sumExact = (vals: readonly string[]) => {
+  const p = vals.map(readDecimal).filter((d): d is NonNullable<typeof d> => d !== null);
+  if (!p.length) return null;
+  const pl = Math.max(...p.map((d) => d.places));
+  const sum = p.reduce((s, d) => s + d.n * tenTo(pl - d.places), 0n);
+  return decimalText(sum, pl);
+};
+
+function groupBars(rows: readonly QueryRow[]) {
+  const g = new Map<string, Map<string, Slot>>();
+  for (const r of rows)
+    for (const b of r.maturities?.annual_bars ?? []) {
+      const u = canonicalUnit(b.unit);
+      const m = g.get(u) ?? new Map<string, Slot>();
+      const e: Slot = m.get(b.period) ?? [b.year ?? 9999, [], [], new Set()];
+      if (numOf(b.amount) !== null) {
+        e[1].push(String(b.amount));
+        e[3].add(r.issuerKey ?? r.key);
+      } else if (b.gap_reason) e[2].push(b.gap_reason);
+      g.set(u, m.set(b.period, e));
+    }
+  return Array.from(g, ([unit, map]) => {
+    const raw = [...map.entries()].sort((a, b) => a[1][0] - b[1][0] || a[0].localeCompare(b[0]));
+    const items = raw.map(([period, [, vals, gaps]]) => ({ period, gaps, total: sumExact(vals) }));
+    const max = Math.max(1, ...items.map((i) => Math.max(0, numOf(i.total) ?? 0)));
+    return { unit, max, computed: raw.some(([, [, , , ids]]) => ids.size >= 2), items };
+  });
+}
+
+function formatHeadroom(t: CovTest) {
+  if (t.applies !== true || String(t.headroom ?? "").trim() === "") return "–";
+  const u = safeUnit(t.unit);
+  const f = displayNumber(String(t.headroom), u, "table");
+  const out =
+    u === "x" ? f.replace(/x(\)?)$/, "×$1") : u === "%" ? f.replace(/%(\)?)$/, "pp$1") : f;
+  return serviceText(out);
+}
+
+function reportedLeverage(row: QueryRow, t: CovTest) {
+  const u = safeUnit(t.unit);
+  const lbl = t.financial_marker_label || "not the tested ratio";
+  const fm = t.financial_marker;
+  if (fm != null && String(fm).trim() !== "") return { v: fmtNum(fm, u || "x"), lbl };
+  if (!/leverage/i.test(t.name ?? "") || u !== "x") return null;
+  const r = row.cp1?.ratio;
+  const c = /gross|total/i.test(t.name ?? "")
+    ? r?.total_debt_to_ebitda
+    : (r?.net_debt_to_ebitda ?? r?.net_leverage);
+  return safeUnit(c?.unit) === "x" && numOf(c?.value) !== null
+    ? { v: fmtNum(c?.value, "x"), lbl }
+    : null;
+}
+const COMP_TAG = <span className="cs-cov-computed">computed</span>;
+function liqCell(m: QueryRow["maturities"]) {
+  if (m?.coverage_24m_status === "computed" && m.coverage_24m_ratio != null)
+    return (
+      <span className={INL}>
+        {fmtNum(m.coverage_24m_ratio, "x")}
+        {COMP_TAG}
+      </span>
+    );
+  if (m?.coverage_24m_status === "No maturities due within 24M") return m.coverage_24m_status;
+  const gap = serviceText(m?.coverage_24m_gap || "Not supplied");
+  return (
+    <span className={INL}>
+      {badge("gap", "24M liquidity withheld")}
+      <span className="text-caption text-text-secondary">{gap}</span>
+    </span>
+  );
+}
+function meterEl(t: CovTest) {
+  const [cur, thr] = [numOf(t.current), numOf(t.threshold)];
+  if (!t.bullet_eligible || cur === null || thr === null || thr <= 0) return null;
+  const w = `${String(Math.max(0, Math.min(100, (cur / (thr * 1.5)) * 100)))}%`;
+  return (
+    <span aria-hidden="true" className="relative h-2 w-16 rounded-ds-full bg-surface-subtle">
+      <span className={M_BAR} style={{ width: w, minWidth: "2px" }} />
+      <span className={M_LIM} style={{ left: `${String(100 / 1.5)}%` }} />
+    </span>
+  );
+}
+
+const wrapTd = (a: ReactNode, b?: ReactNode, c?: ReactNode) => (
+  <td className={WRAP}>
+    <span className={INL}>
+      {a}
+      {b}
+      {c}
+    </span>
+  </td>
+);
+const linkTh = (r: QueryRow, onIssuer: OnIss) => (
+  <th scope="row" className="wrap-anywhere whitespace-normal">
+    <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
+  </th>
+);
+const riskTable = (label: string, hdr: string, body: ReactNode) => (
+  <div className="cs-cov-table-wrap" {...scrollRegion(true, label)}>
+    <table className="cs-cov-table tabular-nums" aria-label={label}>
+      <thead>
+        <tr>
+          {hdr.split("|").map((x) => (
+            <th key={x} scope="col">
+              {x}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>{body}</tbody>
+    </table>
+  </div>
+);
+
+type WallItem = { period: string; gaps: string[]; total: string | null };
+const gapOf = (i: WallItem) =>
+  i.total === null ? i.gaps[0] : i.gaps.length ? `Partial · ${String(i.gaps.length)} missing` : "";
+function wallCol(i: WallItem, max: number, unit: string) {
+  const n = numOf(i.total);
+  const h = n !== null && n > 0 ? `${String(Math.max(0, (n / max) * 100))}%` : "";
+  const bar = h && <span className={C_BAR} style={{ height: h, minHeight: "2px" }} />;
+  const gap = gapOf(i);
+  return (
+    <li key={i.period} className="flex min-w-20 flex-col items-center gap-1.5">
+      <span className="font-medium text-text-primary">{fmtNum(i.total, unit, "inline")}</span>
+      {gap && badge("gap", gap)}
+      <span aria-hidden="true" className={C_TRK}>
+        {bar}
+      </span>
+      <span className={C_X}>{serviceText(i.period)}</span>
+    </li>
+  );
+}
+
+const W_MUT = `${WRAP} text-text-secondary`;
+const C_GRP = "flex flex-wrap items-center gap-2 text-caption font-semibold text-text-secondary";
+const C_UL = "flex min-w-max items-end gap-3 px-1 py-1 text-caption tabular-nums";
+const W_SCR = scrollRegion(true, "Maturity wall chart");
+
+function covRowEl(row: QueryRow, t: CovTest, i: number, onIssuer: OnIss, onTrace?: OnTrc) {
+  const mk = reportedLeverage(row, t);
+  const gap = t.applies !== true || (t.bullet_eligible === false && Boolean(t.gap_reason));
+  const msg = t.gap_reason || (t.applies === false ? "Does not apply" : "Not assessed");
+  const wv = serviceText([t.waiver_status, t.test_date].filter(Boolean).join(" · ") || "–");
+  const tLbl = `Trace ${written(row.name)} ${serviceText(t.name || "covenant")}`;
+  return (
+    <tr key={`${row.key}-${String(i)}`}>
+      {linkTh(row, onIssuer)}
+      <td>{serviceText(t.name || "–")}</td>
+      <td>{t.test_direction ?? "–"}</td>
+      <td>{fmtNum(t.threshold, t.unit)}</td>
+      <td>{fmtNum(t.current, t.unit)}</td>
+      {wrapTd(formatHeadroom(t), meterEl(t), gap && badge("gray", msg))}
+      {mk ? wrapTd(mk.v, badge("gap", mk.lbl)) : <td>–</td>}
+      <td className={W_MUT}>{wv}</td>
+      <td>{traceBtn(row.traceId, tLbl, onTrace) ?? "–"}</td>
+    </tr>
+  );
+}
+
+const noteOf = (r: QueryRow) =>
+  serviceText(r.maturities?.seniority_note || "Seniority split supplied");
+export function MaturityCovenantsCards({ rows, onIssuer, onTrace }: Props) {
+  const matRows = rows.filter(
+    (r) => r.maturities?.annual_bars.length || r.maturities?.total_liquidity != null,
+  );
+  const covList = rows.flatMap((r) =>
+    (r.covenants?.tests ?? []).map((t, i) => covRowEl(r, t, i, onIssuer, onTrace)),
+  );
+  if (!matRows.length && !covList.length) return null;
+  const matSub = `Unstacked annual bars · ${matRows.some((r) => !r.maturities?.stacked_by_seniority) ? "Seniority split not supplied" : "24M liquidity coverage"}`;
+  const covSub = "Active headroom (× / pp) · Financial foundation leverage marked separately";
+  const matBody = matRows.map((r) => (
+    <tr key={r.key}>
+      {linkTh(r, onIssuer)}
+      <td>{fmtNum(r.maturities?.total_liquidity, r.maturities?.liquidity_unit)}</td>
+      <td className={WRAP}>{liqCell(r.maturities)}</td>
+      <td className={W_MUT}>{noteOf(r)}</td>
+      <td>{traceBtn(r.traceId, `Trace ${written(r.name)} maturities`, onTrace) ?? "–"}</td>
+    </tr>
+  ));
+  const wallBody = (
+    <div className="grid min-w-0 gap-4">
+      <div className="cs-cov-table-wrap grid min-w-0 gap-4" {...W_SCR}>
+        {groupBars(matRows).map((g) => (
+          <div key={g.unit} className="grid min-w-0 gap-2">
+            <div className={C_GRP}>
+              <span>{serviceText(g.unit)} · Unstacked annual bars</span>
+              {g.computed && COMP_TAG}
+            </div>
+            <ul className={C_UL}>{g.items.map((i) => wallCol(i, g.max, g.unit))}</ul>
+          </div>
+        ))}
+      </div>
+      {riskTable("Maturity and liquidity table", MAT_HDR, matBody)}
+    </div>
+  );
+  const covTbl = riskTable("Covenants and headroom table", COV_HDR, covList);
+  return (
+    <WorkbenchBentoRow>
+      {matRows.length > 0 && card12("Maturity & liquidity wall", matSub, "chart", wallBody)}
+      {covList.length > 0 && card12("Covenants & headroom", covSub, "table", covTbl)}
+    </WorkbenchBentoRow>
+  );
+}

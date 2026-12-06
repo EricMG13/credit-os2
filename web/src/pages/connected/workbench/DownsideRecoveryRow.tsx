@@ -1,0 +1,226 @@
+import { useState, type ReactNode } from "react";
+import { serviceText } from "../api";
+import { badge, fmtNum, numOf, safeUnit, traceBtn } from "./MaturityCovenantsCards";
+import type { OnIss, OnTrc, Val } from "./MaturityCovenantsCards";
+import { LinkBtn, written } from "./MonitorLens";
+import { FOCUS } from "./ScreenerControls";
+import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
+import type { QueryRow } from "./workbenchTypes";
+
+const C6 = { kind: "chart" as const, defaultSpan: 6 as const, minPlotWidth: 460 };
+type CardId = "downside" | "recovery";
+type Props = { rows: readonly QueryRow[]; onIssuer: OnIss; onTrace?: OnTrc };
+type RecS = NonNullable<NonNullable<QueryRow["recovery"]>["scenarios"]>[string];
+type DsRow = { row: QueryRow; db: NonNullable<QueryRow["downside"]>["dumbbells"][number] };
+const BASE = ["Base", "Downside", "Severe"] as const;
+const DOT = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full";
+const PILL = `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS}`;
+const P_ON = "border-border-strong bg-surface-selected text-text-primary";
+const P_OFF = "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle";
+const VAL_R =
+  "inline-flex min-w-0 flex-wrap items-center justify-end gap-2 font-medium text-text-primary";
+const DS_G = "grid min-w-0 grid-cols-[minmax(5rem,1fr)_minmax(0,auto)] items-center gap-3";
+const R_LI = "grid grid-cols-[minmax(8rem,12rem)_1fr_auto] items-center gap-3";
+const R_TRK = "h-2.5 min-w-0 rounded-ds-full bg-surface-subtle";
+
+const DS_SUB = "Stress shift from base scenario to downside shock";
+const REC_SUB = "Independent 0%–100% recovery bars by debt class";
+const R_BG = "relative h-5 min-w-0 rounded-ds-full bg-surface-subtle px-2";
+const R_LN = "absolute top-1/2 h-0.5 -translate-y-1/2 bg-border-control";
+const posOf = (raw: Val, min: number, max: number) => {
+  const n = numOf(raw);
+  return n === null
+    ? null
+    : max <= min
+      ? 50
+      : Math.max(0, Math.min(100, ((n - min) / (max - min)) * 100));
+};
+const dot = (c: string, p: number | null) =>
+  p !== null && <span className={`${DOT} ${c}`} style={{ left: `${String(p)}%` }} />;
+const pills = (l: string, xs: readonly string[], on: string, set: (v: string) => void) => (
+  <div role="group" aria-label={l} className="flex flex-wrap gap-1.5">
+    {xs.map((x) => (
+      <button
+        key={x}
+        type="button"
+        aria-pressed={on === x}
+        onClick={set.bind(null, x)}
+        className={`${PILL} ${on === x ? P_ON : P_OFF}`}
+      >
+        {serviceText(x)}
+      </button>
+    ))}
+  </div>
+);
+
+function usePick(items: readonly string[], init = "") {
+  const [v, set] = useState(init);
+  return [items.includes(v) ? v : (items[0] ?? init), set] as const;
+}
+function collectScenarios(rows: readonly QueryRow[]) {
+  const m = new Map<string, string>(BASE.map((s) => [s.toLowerCase(), s]));
+  for (const r of rows)
+    for (const k of Object.keys(r.recovery?.scenarios ?? {}))
+      if (!m.has(k.toLowerCase())) m.set(k.toLowerCase(), k);
+  return [...m.values()];
+}
+function renderRecClass(c: RecS["classes"][number], idx: number) {
+  const pct = numOf(c.recovery_pct);
+  const w = pct !== null ? Math.max(0, Math.min(100, pct)) : null;
+  const bCls = `block h-full rounded-ds-full ${c.is_fulcrum ? "bg-chart-4" : "bg-chart-1"}`;
+  const bar = w !== null && w > 0 && (
+    <span className={bCls} style={{ width: `${String(w)}%`, minWidth: "2px" }} />
+  );
+  return (
+    <li key={`${c.class_name}:${String(idx)}`} className={R_LI}>
+      <span className="flex min-w-0 items-center gap-1.5 font-medium text-text-primary">
+        <span className="truncate">{serviceText(c.class_name)}</span>
+        {c.is_fulcrum && badge("warning", "Fulcrum")}
+      </span>
+      <span aria-hidden="true" className={R_TRK}>
+        {bar}
+      </span>
+      <span className={VAL_R}>
+        {fmtNum(c.recovery_pct, "%", "inline")}
+        {c.recovery_pct == null && c.gap_reason && badge("gap", c.gap_reason)}
+      </span>
+    </li>
+  );
+}
+const rowHead = (r: QueryRow, onIssuer: OnIss, right: ReactNode, extra?: ReactNode) => (
+  <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
+      {extra}
+    </div>
+    {right}
+  </div>
+);
+function railEl(bPos: number | null, dPos: number | null) {
+  const span =
+    bPos !== null && dPos !== null
+      ? { left: `${String(Math.min(bPos, dPos))}%`, width: `${String(Math.abs(dPos - bPos))}%` }
+      : null;
+  return (
+    <span aria-hidden="true" className={R_BG}>
+      <span className="absolute inset-x-2 top-1/2 h-0.5 -translate-y-1/2 bg-border-hairline" />
+      {span && <span className={R_LN} style={span} />}
+      {dot("border-2 border-chart-2 bg-surface-card", bPos)}
+      {dot("bg-chart-4", dPos)}
+    </span>
+  );
+}
+
+function dsRowEl({ row, db }: DsRow, b: [number, number, string], onI: OnIss, onT?: OnTrc) {
+  const nm = new Map((row.downside?.scenarios ?? []).map((s) => [s.scenario_id, s.name]));
+  const scen = `${nm.get(db.base_scenario) || db.base_scenario} → ${nm.get(db.downside_scenario) || db.downside_scenario}`;
+  const rHdr = (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="text-caption text-text-secondary">{serviceText(scen)}</span>
+      {traceBtn(row.traceId, `Trace ${written(row.name)}`, onT)}
+    </div>
+  );
+  return (
+    <li key={row.key} className="grid min-w-0 gap-1.5 py-2">
+      {rowHead(row, onI, rHdr)}
+      <div className={DS_G}>
+        {railEl(posOf(db.base_value, b[0], b[1]), posOf(db.downside_value, b[0], b[1]))}
+        <span className={VAL_R}>
+          {fmtNum(db.base_value, b[2], "inline")} → {fmtNum(db.downside_value, b[2], "inline")}
+          {db.gap_reason && badge("gap", db.gap_reason)}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+const legDot = (c: string, l: string) => (
+  <span className="inline-flex items-center gap-1.5">
+    <span aria-hidden="true" className={`inline-block size-2.5 rounded-full ${c}`} />
+    {l}
+  </span>
+);
+
+function recRowEl(row: QueryRow, active: string, onIssuer: OnIss, onTrace?: OnTrc) {
+  const match = Object.entries(row.recovery?.scenarios ?? {}).find(
+    ([k]) => k.toLowerCase() === active.toLowerCase(),
+  )?.[1];
+  const ful = match?.fulcrum_class || match?.classes.find((c) => c.is_fulcrum)?.class_name;
+  const tr = traceBtn(row.traceId, `Trace ${written(row.name)} recovery`, onTrace);
+  return (
+    <div key={row.key} className="grid gap-2 py-2.5 first:pt-0 last:pb-0">
+      {rowHead(row, onIssuer, tr, ful && badge("warning", `Fulcrum: ${ful}`))}
+      {!match?.classes.length ? (
+        <p className="text-small text-text-secondary">Not supplied for {serviceText(active)}</p>
+      ) : (
+        <ul className="grid gap-2 text-small tabular-nums">{match.classes.map(renderRecClass)}</ul>
+      )}
+    </div>
+  );
+}
+
+export function DownsideRecoveryRow({ rows, onIssuer, onTrace }: Props) {
+  const [expanded, setExpanded] = useState<CardId | null>(null);
+  const dsRows = rows.filter((r) =>
+    r.downside?.dumbbells.some((d) => d.base_value != null || d.downside_value != null),
+  );
+  const metrics = [
+    ...new Set(dsRows.flatMap((r) => (r.downside?.dumbbells ?? []).map((d) => d.metric))),
+  ];
+  const [activeMetric, setMetricChoice] = usePick(metrics);
+  const recRows = rows.filter((r) =>
+    Object.values(r.recovery?.scenarios ?? {}).some((s) => s.classes.length),
+  );
+  const scenarios = collectScenarios(recRows);
+  const [activeScenario, setScenarioChoice] = usePick(scenarios, "Base");
+  if (!dsRows.length && !recRows.length) return null;
+
+  const dsItems = dsRows.flatMap((row) => {
+    const db = row.downside?.dumbbells.find((d) => d.metric === activeMetric);
+    return db ? [{ row, db }] : [];
+  });
+  const nums = dsItems
+    .flatMap(({ db }) => [numOf(db.base_value), numOf(db.downside_value)])
+    .filter((n): n is number => n !== null);
+  const [lo, hi] = [nums.length ? Math.min(...nums) : 0, nums.length ? Math.max(...nums) : 1];
+  const unit = safeUnit(/\(([^)]+)\)\s*$/.exec(activeMetric)?.[1]);
+  const bnd: [number, number, string] = lo === hi ? [lo - 1, hi + 1, unit] : [lo, hi, unit];
+  const tog = (id: CardId) => () => {
+    setExpanded((c) => (c === id ? null : id));
+  };
+  const c6 = (id: CardId, title: string, subtitle: string, act: ReactNode, b: ReactNode) => (
+    <WorkbenchBentoCard
+      {...C6}
+      {...{ title, subtitle, headerActions: act }}
+      expanded={expanded === id}
+      onToggleExpand={tog(id)}
+    >
+      {b}
+    </WorkbenchBentoCard>
+  );
+  const dsBody = (
+    <div className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center gap-4 text-caption text-text-secondary">
+        {legDot("border-2 border-chart-2 bg-surface-card", "Base")}
+        {legDot("bg-chart-4", "Downside")}
+      </div>
+      <ul className="divide-y divide-border-hairline text-small tabular-nums">
+        {dsItems.map((it) => dsRowEl(it, bnd, onIssuer, onTrace))}
+      </ul>
+    </div>
+  );
+  const recBody = (
+    <div className="divide-y divide-border-hairline">
+      {recRows.map((r) => recRowEl(r, activeScenario, onIssuer, onTrace))}
+    </div>
+  );
+  const mPills = pills("Downside metric", metrics, activeMetric, setMetricChoice);
+  const dsAct = metrics.length > 1 ? mPills : undefined;
+  const recAct = pills("Recovery scenario", scenarios, activeScenario, setScenarioChoice);
+  return (
+    <WorkbenchBentoRow>
+      {dsRows.length > 0 && c6("downside", "Base → Downside", DS_SUB, dsAct, dsBody)}
+      {recRows.length > 0 && c6("recovery", "Recovery by scenario", REC_SUB, recAct, recBody)}
+    </WorkbenchBentoRow>
+  );
+}
