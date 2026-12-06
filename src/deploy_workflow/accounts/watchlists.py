@@ -175,7 +175,7 @@ def _visible(db: sqlite3.Connection, account: Account, watchlist_id: str) -> sql
 def _update_values(account: Account, payload: Mapping[str, Any], row: sqlite3.Row) -> _Values:
     admin = account.profile_type == "admin"
     previous = bool(row["desk_default"]), bool(row["preset"])
-    values = _validate(payload, (False, False) if admin else previous)
+    values = _validate(payload, previous)
     content = values.name, values.kind, values.items_json, values.shared
     if row["owner"] != account.id and content != (
         row["name"],
