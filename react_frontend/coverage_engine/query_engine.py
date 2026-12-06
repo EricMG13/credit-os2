@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from hashlib import sha256
 from operator import ge, gt, le, lt
 from typing import Any, TypeGuard
@@ -231,6 +232,7 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     return dict(spec)
 
 
+@lru_cache(maxsize=512)
 def _field_keys(group: str, key: str) -> tuple[str, ...]:
     keys = (key, _ALIASES.get(key, key))
     return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
