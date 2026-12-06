@@ -332,11 +332,6 @@ def admin_reply(
 
 _STORE_VERSION = 2
 _PINS_SQL = "SELECT * FROM pinned_signal_identities ORDER BY library_key, name, cik"
-_HISTORY_ROWS_SQL = (
-    "SELECT (SELECT COUNT(*) FROM rv_history_instruments)"
-    " + (SELECT COUNT(*) FROM rv_history_indices)"
-    " + (SELECT COUNT(*) FROM rv_snapshots)"
-)
 _PINS_GENERATION_SQL = """SELECT MAX(generation,
     (SELECT COALESCE(MAX(generation), 0) FROM pinned_signal_identities),
     COALESCE((SELECT pinned_signal_generation FROM state WHERE id = 1), 0)), epoch
@@ -1556,14 +1551,12 @@ class Desk:
         with self._lock, closing(self._connect()) as db:
             db.execute("PRAGMA secure_delete = ON")  # freed pages are zeroed, not left readable
             with _transaction(db, "BEGIN IMMEDIATE"):
-                held = db.execute(_HISTORY_ROWS_SQL).fetchone()[0]
                 revision = market_history.purge_history_rows(db, self._clock())
                 hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
             hook(revision)
-        if held or self.compaction_pending:  # a pending compaction is retried
-            self._compact()
+        self._compact()  # always: a restart forgets a pending compaction, the freed bytes remain
         return revision
 
     def _compact(self) -> None:

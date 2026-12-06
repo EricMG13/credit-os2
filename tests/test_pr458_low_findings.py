@@ -307,7 +307,7 @@ def test_committed_purge_reports_success_when_compaction_fails(
     assert "compactionPending" not in desk.admin_status()
 
 
-def test_purge_that_removed_no_rows_does_not_vacuum(
+def test_purge_that_removed_no_rows_still_vacuums(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = market.Desk(tmp_path)
@@ -322,7 +322,7 @@ def test_purge_that_removed_no_rows_does_not_vacuum(
 
     monkeypatch.setattr(market.sqlite3, "connect", traced)
     desk.purge_history()
-    assert not [s for s in statements if s.strip().upper().startswith("VACUUM")]
+    assert [s for s in statements if s.strip().upper().startswith("VACUUM")]
 
 
 def test_main_reads_the_pin_generation_from_a_migrated_store(tmp_path: Path) -> None:
