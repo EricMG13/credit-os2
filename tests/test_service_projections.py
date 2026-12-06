@@ -187,16 +187,15 @@ def test_delta_without_period_compares_the_same_kind_and_end_quarter() -> None:
     assert period is None and gap and "common period" in gap
 
 
-def test_default_series_periods_are_chronological_in_one_duration_class() -> None:
+def test_default_series_periods_mix_kinds_in_chronological_order() -> None:
     observed = ["LTM:2025-Q1", "FY:2024-Q4", "FQ:2025-Q1", "FY:2023-Q4"]
-    assert sp.default_periods(observed) == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1"]
-    sp.check_periods(["FY:2023-Q4", "FY:2024-Q4"])
-    with pytest.raises(ValueError, match="duration"):
-        sp.check_periods(["FQ:2025-Q1", "FY:2024-Q4"])
+    assert sp.default_periods(observed) == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1", "FQ:2025-Q1"]
     assert sp.default_periods(["FY24", "FY23"]) == ["FY24", "FY23"]
+    with pytest.raises(ValueError, match="cannot be ordered"):
+        sp.default_periods(["FY24", "FY:2023-Q4"])
 
 
-def test_series_defaults_anchor_at_the_earliest_period_of_one_class() -> None:
+def test_series_defaults_anchor_at_the_earliest_period_across_kinds() -> None:
     from react_frontend.coverage_engine import authz, service, snapshot_store
 
     periods = ["FQ:2025-Q1", "FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1"]
@@ -212,10 +211,46 @@ def test_series_defaults_anchor_at_the_earliest_period_of_one_class() -> None:
     prin = authz.Principal(None, "local_user")
     payload = {"entities": ["A"], "metrics": ["gross_margin"], "transform": "indexed_100"}
     data = svc.series(prin, payload)["data"]
-    assert data["periods"] == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1"]
+    assert data["periods"] == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1", "FQ:2025-Q1"]
     assert data["anchorPeriod"] == "FY:2023-Q4"
-    with pytest.raises(ValueError, match="duration"):
-        svc.series(prin, payload | {"periods": ["FQ:2025-Q1", "FY:2024-Q4"]})
+    mixed = ["FY:2023-Q4", "FY:2024-Q4", "FQ:2025-Q1"]
+    assert svc.series(prin, payload | {"periods": mixed})["data"]["periods"] == mixed
+
+
+def test_delta_period_prefers_the_longer_duration_at_one_end_quarter() -> None:
+    def issuer(*kinds: str) -> dict[str, object]:
+        return {"ratios": {f"{kind}:2024-Q4": {"gross_margin": Decimal(1)} for kind in kinds}}
+
+    for kinds in (("FY", "H", "FQ"), ("FQ", "H", "FY"), ("H", "FQ", "FY")):
+        assert sp.delta_period(issuer(*kinds), issuer(*kinds), None) == ("FY:2024-Q4", None)
+    assert sp.delta_period(issuer("H", "FQ"), issuer("FQ", "H"), None) == ("H:2024-Q4", None)
+    assert sp.delta_period(issuer("FY", "FQ"), issuer("FQ:2025-Q1"), None)[0] is None
+
+
+_DELTA_PERIOD_SCRIPT = """
+from decimal import Decimal
+from react_frontend.coverage_engine import service_projections as sp
+kinds = ("FY", "LTM", "FQ")
+row = {"ratios": {f"{k}:2024-Q4": {"gross_margin": Decimal(1)} for k in kinds}}
+print(sp.delta_period(row, row, None))
+"""
+
+
+def test_delta_period_ties_prefer_ltm_over_fy_whatever_the_hash_seed() -> None:
+    import os
+    import subprocess
+    import sys
+
+    for seed in range(16):
+        env = {**os.environ, "PYTHONHASHSEED": str(seed)}
+        done = subprocess.run(
+            [sys.executable, "-c", _DELTA_PERIOD_SCRIPT],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.strip() == "('LTM:2024-Q4', None)", f"seed {seed}"
 
 
 def test_instrument_watchlist_lists_the_named_tranche_alone() -> None:

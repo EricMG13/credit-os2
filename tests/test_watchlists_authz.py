@@ -182,3 +182,21 @@ def test_concurrent_writers_at_the_shared_budget_boundary_admit_exactly_one(
         thread.join()
     assert sorted(outcomes) == ["ok", "shared_budget_exceeded"]
     assert len(store.list_for(OWNER)) == 1
+
+
+def test_admin_rename_keeps_desk_default_and_preset(store: watchlists.WatchlistStore) -> None:
+    admin = replace(OWNER, profile_type="admin")
+    shared = PAYLOAD | {"shared": True}
+    made = store.create(admin, shared | {"deskDefault": True, "preset": True}, now=AT)
+    renamed = store.update(
+        admin, made["id"], shared | {"name": "Renamed"}, expected_revision=made["revision"], now=AT
+    )
+    assert (renamed["name"], renamed["deskDefault"], renamed["preset"]) == ("Renamed", True, True)
+    cleared = store.update(
+        admin,
+        made["id"],
+        shared | {"deskDefault": False},
+        expected_revision=renamed["revision"],
+        now=AT,
+    )
+    assert (cleared["deskDefault"], cleared["preset"]) == (False, True)

@@ -319,3 +319,30 @@ def test_tranche_keys_are_durable_identities_not_tab_and_line() -> None:
     assert keys["Universe", 4][1] == "unresolved_ephemeral"
     moved = live_market.tranche_keys((row("Other", 99, "Alpha", FIGI="SYNFIGI01"),))
     assert moved["Other", 99][0] == "figi:SYNFIGI01"
+
+
+def test_financials_name_the_ungrouped_kind_in_the_exclusion_reason() -> None:
+    cp1 = live._financials(_extract(("YTD2024", "40")))
+    assert [(g["period"], g["reason"]) for g in cp1["periodGaps"]] == [
+        ("YTD2024", "YTD periods are not grouped")
+    ]
+
+
+def test_tranche_keys_never_share_a_durable_key_within_a_snapshot() -> None:
+    from datetime import date
+
+    from deploy_workflow.rv_book import RvRow, RvValue
+    from react_frontend.coverage_engine import live_market
+
+    def row(line: int, **extra: Any) -> RvRow:
+        base = {"Company": "Alpha", "Borrower Name": "Alpha", "Loan Type": "TLB"}
+        base |= {"Ranking": "1L", "Maturity": date(2030, 6, 15), "FIGI": "SYNFIGI01"}
+        return RvRow("Universe", line, {k: RvValue(v) for k, v in (base | extra).items()})
+
+    keys = live_market.tranche_keys((row(2), row(3), row(4, FIGI="SYNFIGI02")))
+    first, second, other = keys["Universe", 2], keys["Universe", 3], keys["Universe", 4]
+    assert first[0] != second[0]
+    assert first[0].startswith("id_conflict:") and second[0].startswith("id_conflict:")
+    assert first[1] == second[1] == "id_conflict"
+    assert first[2] and "SYNFIGI01" in first[2]
+    assert other[:2] == ("figi:SYNFIGI02", "figi")

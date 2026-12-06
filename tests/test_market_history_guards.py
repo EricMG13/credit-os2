@@ -70,3 +70,38 @@ def test_a_back_dated_insert_is_refused_and_logged(caplog: pytest.LogCaptureFixt
     assert set(_dms(db)) == {"2026-12-05"}
     assert db.execute("SELECT COUNT(*) FROM rv_snapshots").fetchone()[0] == 1
     assert any("2026-09-30" in r.getMessage() for r in caplog.records)
+
+
+def test_a_far_future_dated_book_is_refused_and_does_not_block_later_books(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    db = _db()
+    with caplog.at_level(logging.WARNING):
+        typo = market_history.record_snapshot(db, _dated(date(2027, 12, 5), _at(12, 6, 9), "365"))
+    assert not typo
+    assert any(
+        "2027-12-05" in r.getMessage() and "2026-12-06" in r.getMessage() for r in caplog.records
+    )
+    for n in (6, 7, 8):
+        assert market_history.record_snapshot(db, _dated(date(2026, 12, n), _at(12, 6, 9), str(n)))
+    assert set(_dms(db)) == {"2026-12-06", "2026-12-07", "2026-12-08"}
+
+
+def test_a_book_dated_four_days_ahead_is_still_stored() -> None:
+    db = _db()
+    assert market_history.record_snapshot(db, _dated(date(2026, 12, 10), _at(12, 6, 9), "365"))
+
+
+def test_composite_rating_is_stored_on_the_sp_fitch_scale_in_both_forms() -> None:
+    db = _db()
+    rows = (
+        _row(3, "Alpha", "300", figi="BBG000ALPHA1", rating="Ba2"),
+        _row(4, "Beta", "310", figi="BBG000BETA001", rating="Ba2 / BB"),
+        _row(5, "Gamma", "320", figi="BBG000GAMMA01", rating="BB"),
+    )
+    assert market_history.record_snapshot(db, _book(date(2026, 12, 5), _at(12, 5, 9), rows))
+    stored = db.execute(
+        "SELECT borrower_name, composite_rating, composite_rank FROM rv_history_instruments"
+        " ORDER BY borrower_name"
+    ).fetchall()
+    assert stored == [("Alpha", "BB", 12), ("Beta", "BB", 12), ("Gamma", "BB", 12)]

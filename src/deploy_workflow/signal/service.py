@@ -157,8 +157,9 @@ class Loop:
         except Exception as error:
             # The one documented fail-open of the loop: whatever a job raises (a bug, a locked
             # store) must not end the service or stop the other job, so the traceback goes to the
-            # log, the failure is shown by /api/status (its type only, never the cause), and the
-            # next tick tries again. KeyboardInterrupt and SystemExit are not caught.
+            # log and the next tick tries again. The returned message reaches /api/status only for
+            # the jobs (`_job`); the projection pass's result is discarded, so its failure is only
+            # logged. KeyboardInterrupt and SystemExit are not caught.
             log.exception("%s pass failed", name)
             return f"the last {name} pass failed ({type(error).__name__}); see the log"
         return None

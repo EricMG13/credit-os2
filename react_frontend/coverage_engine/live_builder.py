@@ -178,7 +178,8 @@ def _financials(data: statements.StatementExtraction) -> Row:
     labels: dict[str, list[str]] = {}
     for period in sorted(data.periods.values(), key=lambda item: item.period_end):
         if period.period_kind in NOT_GROUPED or _PRO_FORMA.search(period.label):
-            gaps.append({"period": period.label, "reason": "Pro forma periods are not grouped"})
+            kind = period.period_kind if period.period_kind in NOT_GROUPED else "Pro forma"
+            gaps.append({"period": period.label, "reason": f"{kind} periods are not grouped"})
         else:
             key = f"{period.period_kind}:{period.calendar_quarter}"
             labels.setdefault(key, []).append(period.label)

@@ -325,6 +325,8 @@ def _eval_leaf(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
 def _eval_equality(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
     bounds = node["values"] if op == "in" else (node["value"],)
     if numeric:
+        if value is None and node.get("includeMissing") is True:
+            return True
         # Validation ensures only explicit missing sentinels normalize to None.
         return any(value == _number(bound) for bound in bounds)
     if value in _MISSING:

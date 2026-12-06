@@ -1,5 +1,6 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from dataclasses import asdict
@@ -68,9 +69,10 @@ def tranche_keys(
     """Each book row's (key, identity kind, reason), never keyed by tab and line (spec 3.1.4).
 
     A unique FIGI or Bloomberg ID gives `figi:` / `bbg:`; an unresolved row keeps rv_book's
-    `ephemeral:` key. A row whose ID conflicts has no durable key: it is keyed `id_conflict:<n>`
-    by its place in the book, which exists only to tell the row apart within this snapshot."""
-    result = {}
+    `ephemeral:` key. A row whose ID conflicts, or repeats a durable key within the book, has no
+    durable key: it is keyed `id_conflict:<n>` by its place in the book, which exists only to tell
+    the row apart within this snapshot."""
+    keyed = []
     for ordinal, (row, identity) in enumerate(
         zip(rows, rv_book.assign_tranche_identities(rows), strict=True)
     ):
@@ -79,7 +81,19 @@ def tranche_keys(
             key = f"{identity.kind}:{ordinal}"
         else:
             key = f"{prefix}:{identity.key}" if prefix else identity.key
-        result[row.tab, row.line] = (key, identity.kind, identity.reason)
+        keyed.append((row, key, identity))
+    counts = Counter(key for _, key, _ in keyed)
+    result: dict[tuple[str, int], tuple[str, str, str | None]] = {}
+    for ordinal, (row, key, identity) in enumerate(keyed):
+        if counts[key] > 1:
+            # The same durable key on several rows would let one overwrite the others.
+            result[row.tab, row.line] = (
+                f"{rv_book.IDENTITY_ID_CONFLICT}:{ordinal}",
+                rv_book.IDENTITY_ID_CONFLICT,
+                f"The identifier {key} repeats within this snapshot; supply a unique identifier",
+            )
+        else:
+            result[row.tab, row.line] = (key, identity.kind, identity.reason)
     return result
 
 

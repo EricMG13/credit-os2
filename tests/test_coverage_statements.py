@@ -168,3 +168,29 @@ def test_unstated_leverage_ratios_are_gaps_not_computed() -> None:
         ratio = result.ratio(metric, PERIOD)
         assert (ratio.origin, ratio.value) == ("missing", None), metric
         assert ratio.gap_reason, metric
+
+
+def test_billions_and_millions_operands_convert_exactly() -> None:
+    statement = """### T4.6 Balance sheet
+| Line item | FY2024 | Unit |
+| --- | --- | --- |
+| Total debt | 1.2 | USD bn |
+| Total equity | 1800 | USD m |
+"""
+    result = extract_statements(**RUN, markdown=DATES + statement)
+    ratio = result.ratio("debt_to_cap", PERIOD)
+    assert (ratio.value, ratio.origin, ratio.unit) == (Decimal(40), "computed", "%")
+    assert not result.canonical("total_debt", PERIOD).ambiguous
+
+
+def test_prose_only_fraction_above_one_is_an_ambiguous_scale_gap() -> None:
+    register = (
+        "### T4.9 Calculation register\n"
+        "| Metric Name | Period | Currency | Unit | Calculated Value | Calculation Status"
+        " | Limitations |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+        "| Gross margin | FY2024 | USD | US$m | 59 | Calculated"
+        " | Ratio of gross profit to net sales; 59% of sales |\n"
+    )
+    ratio = extract_statements(**RUN, markdown=DATES + register).ratio("gross_margin", PERIOD)
+    assert (ratio.origin, ratio.value) == ("missing", None)
+    assert ratio.gap_reason and "Ambiguous scale" in ratio.gap_reason

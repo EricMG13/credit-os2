@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal, NamedTuple, TypedDict, Unpack
@@ -75,7 +75,7 @@ _VALUE_UNIT = re.compile(r"(calculated value|value)\s*\(?(%|percent(?:age)?|frac
 _PRIMARY = {"T4.4", "T4.5", "T4.6", "Net debt data"}
 _SCALE = {"k": "thousands", "m": "millions", "mm": "millions", "mn": "millions", "bn": "billions"}
 _SCALE.update({name: name for name in ("thousands", "millions", "billions")})
-_POWERS = {"thousands": 3, "millions": 6}
+_POWERS = {"thousands": 3, "millions": 6, "billions": 9}
 _MONEY = re.compile(r"([A-Z]{1,3}\$?|[€£])\s*(thousands?|millions?|billions?|mm|mn|bn|m|k)?")
 _CURRENCY = {"US$": "USD", "C$": "CAD", "A$": "AUD", "€": "EUR", "£": "GBP"}
 _NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[+-]?\.\d+")
@@ -273,6 +273,7 @@ class StatementExtraction:
     cells: tuple[PhysicalCell, ...]
     _basis: str
     _stated: dict[tuple[str, str], list[_Stated]]
+    _ambiguous: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def canonical(self, account: str, period_label: str) -> CanonicalValue:
         key = account, period_label
@@ -316,8 +317,10 @@ class StatementExtraction:
             cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
             cohort = _cohort(period, self._basis, unit, cell.currency)
             return RatioValue(*key, value, unit, "stated", note, None, cohort)
-        if metric in _STATED_ONLY:
-            return RatioValue(*key, None, unit, "missing", None, _STATED_ONLY_GAP, None)
+        if reason := self._ambiguous.get(key) or (
+            _STATED_ONLY_GAP if metric in _STATED_ONLY else ""
+        ):
+            return RatioValue(*key, None, unit, "missing", None, reason, None)
         left = self.canonical(numerator, period_label)
         right = self.canonical(denominator, period_label)
         currency = left.currency if left.currency == right.currency else None
@@ -348,7 +351,7 @@ def _cohort(p: ResolvedPeriod | None, basis: str, unit: str, ccy: str | None) ->
     return None
 
 
-def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, Decimal] | None:
+def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, Decimal | str] | None:
     name = _name(cell.written_heading)
     alias = re.sub(r"\s+\(?fraction\b\)?", "", name)
     metric = _RATIO_BY_NAME.get(alias) or _RATIO_BY_NAME.get(re.sub(r"\s+(?:%|\(%\))$", "", alias))
@@ -367,11 +370,18 @@ def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, De
     if (unit == "%" and multiple) or (unit == "x" and (percent or name.endswith(("%", "(%)")))):
         return None
     # A known quotient heading declares a ratio, as in the retained "Capex / revenue" rows.
-    declaration = f"{cell.unit_raw.casefold()} {name} {wording}"
-    fraction = not percent and (re.search(_FRACTION, declaration) or " / " in name)
-    if not (percent or multiple or fraction):
+    # A fraction declared by the unit or the name converts as written; one declared only in the
+    # prose converts a value of at most one in magnitude, and a larger one is an ambiguous scale.
+    structural = f"{cell.unit_raw.casefold()} {name}"
+    fraction = not percent and (re.search(_FRACTION, structural) or " / " in name)
+    prose = not percent and not fraction and re.search(_FRACTION, wording)
+    if prose and abs(value) > 1:
+        return metric, "Ambiguous scale: a fraction declared only in prose, but the value exceeds 1"
+    if not (percent or multiple or fraction or prose):
         return None
-    return metric, _ratio_number(value, Decimal(1), "%" if unit == "%" and fraction else "x")
+    return metric, _ratio_number(
+        value, Decimal(1), "%" if unit == "%" and (fraction or prose) else "x"
+    )
 
 
 class _StatementSource(TypedDict, total=False):
@@ -437,6 +447,7 @@ def extract_statements(
         if cell.consolidation_basis == consolidation_basis and cell.currency is not None:
             currencies[cell.period_label, cell.statement_kind in _PRIMARY].add(cell.currency)
     cells: list[PhysicalCell] = []
+    ambiguous: dict[tuple[str, str], str] = {}
     for cell, note, declaration in observations:
         label = cell.period_label
         if label not in periods:
@@ -447,13 +458,19 @@ def extract_statements(
             and (parsed := _stated(cell, f"{declaration}; {note or ''}", declaration))
         ):
             metric, value = parsed
+            if isinstance(value, str):
+                ambiguous[metric, label] = value
+                cells.append(cell)
+                continue
             reporting = currencies[label, True] or currencies[label, False]
             if cell.currency is None and len(reporting) == 1:
                 cell = replace(cell, currency=next(iter(reporting)))
             stated[metric, label].append((cell, value, note))
         cells.append(cell)
     period_gaps = tuple({"period": p, "reason": r} for p, r in gaps.items())
-    return StatementExtraction(periods, period_gaps, tuple(cells), consolidation_basis, stated)
+    return StatementExtraction(
+        periods, period_gaps, tuple(cells), consolidation_basis, stated, ambiguous
+    )
 
 
 def _model_source(explicit: object, sources: Sequence[Mapping[str, Any]], recorded: object) -> str:
