@@ -23,6 +23,7 @@ function Chart(props: Partial<React.ComponentProps<typeof WorkbenchBentoCard>>) 
       >
         Plot
       </WorkbenchBentoCard>
+      <div>Peer data</div>
     </WorkbenchBentoRow>
   );
 }
@@ -139,6 +140,8 @@ it("keeps the full 5×5 cohort available while applying and clearing the cell co
   expect(await screen.findByText(/Select a recommendation reference/)).toBeVisible();
   expect(screen.queryByRole("table", { name: "Credit Score × Valuation" })).toBeNull();
   await selectRef();
+  expect(await screen.findByRole("region", { name: "Fundamental credit" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Expand Credit Score × Valuation" })).toBeVisible();
   const table = within(await screen.findByRole("table", { name: "Credit Score × Valuation" }));
   expect(table.getAllByRole("cell")).toHaveLength(25);
   expect(table.getAllByText("0")).toHaveLength(23);
@@ -169,6 +172,7 @@ it("gives the heatmap the whole row when the scorecard is suppressed", async () 
   const card = await screen.findByRole("region", { name: "Credit Score × Valuation" });
   expect(card.parentElement).toHaveClass("grid-cols-1");
   expect(screen.queryByRole("region", { name: "Fundamental credit" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Expand Credit Score × Valuation" })).toBeNull();
 });
 
 it("uses every query page, shows the 17 factors and withholds means below three scores", async () => {
