@@ -29,8 +29,7 @@ PULSE_ALLOWED_LABELS: frozenset[str] = frozenset(_PULSE_RAW.split("|"))
 CPNEWS_ALLOWED_PILLARS: frozenset[str] = frozenset(_PILLARS_RAW.split("|"))
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
 _BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl\d{7}(?![a-z0-9])")
-_ZW_RE, _NA_RE = re.compile(r"[\u200b-\u200d\ufeff]"), re.compile(r"[\W_]+")
-_WS_RE = re.compile(r"[\s\u200b-\u200d\ufeff]+")
+_NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
 _PRIV_RE = re.compile(
     r"(?i:\b(?:MNPI|Debtdomain|Private\s+investor|desk\s+is\s+private)\b)|\bLOR\b"
@@ -43,8 +42,16 @@ class _CpnewsOpts(TypedDict, total=False):
     protected_prose: Iterable[str]
 
 
+def _strip_invisible(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    kept = "".join(
+        ch for ch in nfkd if not (unicodedata.category(ch)[0] in ("M", "C") and ch not in "\t\n\r")
+    )
+    return unicodedata.normalize("NFKC", kept)
+
+
 def _pnorm(text: str) -> str:
-    return _NA_RE.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
+    return _NA_RE.sub(" ", _strip_invisible(text).casefold()).strip()
 
 
 def _views(text: str) -> tuple[str, ...]:
@@ -56,7 +63,9 @@ def _views(text: str) -> tuple[str, ...]:
             break
         seen.update(cur)
         raws.extend(cur)
-    ex = [x for v in raws for t in (v, _ZW_RE.sub("", v)) for x in (v, _WS_RE.sub(" ", t).strip())]
+    ex = [
+        x for v in raws for t in (v, _strip_invisible(v)) for x in (t, _WS_RE.sub(" ", t).strip())
+    ]
     return tuple(dict.fromkeys(x for x in ex if x))
 
 

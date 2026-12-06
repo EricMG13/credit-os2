@@ -52,7 +52,10 @@ from deploy_workflow.changes import (
 )
 from deploy_workflow.handoff_contract import (
     HEADINGS,
+    AdmittedSignalSet,
     HandoffTask,
+    SignalAuthorityRevoked,
+    SignalAuthorityVerifier,
     _checked_handoff,
     _proceed,
     _unheard,
@@ -1594,40 +1597,109 @@ def host_web_search_run(config: str) -> bool:
 
 
 _SIGNAL_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
+_V12_COLS = frozenset(
+    (
+        "kind",
+        "state",
+        "url",
+        "ai_permitted",
+        "shared_excerpt_permitted",
+        "ai_epoch",
+        "excerpt_epoch",
+    )
+)
+_V12_EX = (
+    "LOWER(TRIM(src.kind))!='filing' AND "
+    "(LOWER(TRIM(src.kind))!='vendor_email' OR src.shared_excerpt_permitted=1)"
+)
+_V12_WHERE = (
+    "LOWER(TRIM(src.state))='approved' AND LOWER(TRIM(src.kind))!='market' AND "
+    "(LOWER(TRIM(src.kind))='filing' OR src.ai_permitted=1)"
+)
+_ORDER_LIMIT = "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
+
+
+def _table_cols(conn: sqlite3.Connection, table: str) -> frozenset[str]:
+    return frozenset(str(r[1]).lower() for r in conn.execute(f"PRAGMA table_info({table})"))
+
+
+def _run_signal_query(
+    conn: sqlite3.Connection, where: str, params: Sequence[Any], *, v12: bool, fts: bool = False
+) -> list[tuple[Any, ...]]:
+    sc, stc = _table_cols(conn, "sources"), _table_cols(conn, "stories")
+    hp = ["LOWER(TRIM(src.kind))='vendor_email'"] if "kind" in sc else []
+    hp += ["COALESCE(s.fetch_eligible,0)=0"] if "fetch_eligible" in stc else []
+    hp += ["s.display_only_url IS NOT NULL"] if "display_only_url" in stc else []
+    hid = " OR ".join(hp)
+    lk = f"CASE WHEN ({hid}) THEN '' ELSE s.link END" if hid else "s.link"
+    if not v12:
+        src = "stories_fts f JOIN stories s ON s.id=f.rowid" if fts else "stories s"
+        sm = "CASE WHEN LOWER(TRIM(src.kind))='filing' THEN '' ELSE s.summary END"
+        w = [where] + (["LOWER(TRIM(src.state))='approved'"] if "state" in sc else [])
+        w += ["LOWER(TRIM(src.kind))!='market'"] if "kind" in sc else []
+        if "ai_permitted" in sc:
+            ex = "(LOWER(TRIM(src.kind))='filing' OR src.ai_permitted=1)"
+            w.append(ex if "kind" in sc else "src.ai_permitted=1")
+        sel = f"SELECT s.title,src.name,s.published_at,{lk},{sm if 'kind' in sc else 's.summary'}"
+        sql = f"{sel} FROM {src} JOIN sources src ON src.id=s.source_id WHERE {' AND '.join(w)}"
+        return conn.execute(f"{sql} {_ORDER_LIMIT}", params).fetchall()
+    sm = f"CASE WHEN {_V12_EX} THEN substr(s.summary, 1, 300) ELSE '' END"
+    c = "src.id,src.kind,src.url,src.shared_excerpt_permitted,src.ai_epoch,src.excerpt_epoch"
+    q = f"SELECT s.title,src.name,s.published_at,{lk},{sm},CASE WHEN ({hid}) THEN 0 ELSE 1 END,{c}"
+    q += f" FROM stories s JOIN sources src ON src.id=s.source_id WHERE {_V12_WHERE} AND {where}"
+    return conn.execute(f"{q} {_ORDER_LIMIT}", params).fetchall()
 
 
 def _query_signal_fts(
-    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+    c: sqlite3.Connection, toks: Sequence[str], cut: str, n: int, *, v12: bool = True
 ) -> list[tuple[Any, ...]]:
-    match_expr = " ".join(f'"{tok}"' for tok in tokens)
-    sql = (
-        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
-        "FROM stories_fts f "
-        "JOIN stories s ON s.id = f.rowid "
-        "JOIN sources src ON src.id = s.source_id "
-        "WHERE stories_fts MATCH ? AND date(s.published_at) <= ? "
-        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
-    )
-    return conn.execute(sql, (match_expr, cutoff_iso, bounded)).fetchall()
+    m = " ".join(f'"{tok}"' for tok in toks)
+    src_cols = _table_cols(c, "sources")
+    sub = "s.id IN (SELECT rowid FROM stories_fts WHERE stories_fts MATCH ?)"
+    if not v12 and "kind" not in src_cols:
+        w = "stories_fts MATCH ? AND date(s.published_at) <= ?"
+        return _run_signal_query(c, w, (m, cut, n), v12=False, fts=True)
+    ex = _V12_EX if v12 else "LOWER(TRIM(src.kind))!='filing'"
+    w = f"date(s.published_at)<=? AND (({ex} AND {sub}) OR ((NOT ({ex})) AND {sub}))"
+    return _run_signal_query(c, w, (cut, m, f"{{title}} : ({m})", n), v12=v12)
 
 
 def _query_signal_like(
-    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+    c: sqlite3.Connection, toks: Sequence[str], cut: str, n: int, *, v12: bool = True
 ) -> list[tuple[Any, ...]]:
-    clauses = " AND ".join("(s.title LIKE ? OR s.summary LIKE ?)" for _ in tokens)
-    params: list[Any] = [cutoff_iso]
-    for tok in tokens:
-        pattern = f"%{tok}%"
-        params.extend((pattern, pattern))
-    params.append(bounded)
-    sql = (
-        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
-        "FROM stories s "
-        "JOIN sources src ON src.id = s.source_id "
-        f"WHERE date(s.published_at) <= ? AND {clauses} "
-        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
-    )
-    return conn.execute(sql, params).fetchall()
+    ex = _V12_EX if v12 else "LOWER(TRIM(src.kind))!='filing'"
+    use_ex = v12 or "kind" in _table_cols(c, "sources")
+    s_expr = f"(CASE WHEN {ex} THEN s.summary ELSE '' END)" if use_ex else "s.summary"
+    clauses = " AND ".join(f"(s.title LIKE ? OR {s_expr} LIKE ?)" for _ in toks)
+    params: list[Any] = [cut, *(f"%{tok}%" for tok in toks for _ in (0, 1)), n]
+    return _run_signal_query(c, f"date(s.published_at) <= ? AND {clauses}", params, v12=v12)
+
+
+def _signal_store_id(conn: sqlite3.Connection) -> str | None:
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone():
+        return None
+    row = conn.execute("SELECT value FROM meta WHERE key = 'store_id'").fetchone()
+    val = str(row[0]).strip() if row and row[0] is not None else ""
+    return val or None
+
+
+_K5 = ("title", "source", "published_at", "link", "summary")
+_K9 = ("fetch_eligible", "source_id", "source_kind", "source_url", "shared_excerpt_permitted")
+_ROW_KEYS = (*_K5, *_K9, "used_excerpt", "ai_epoch", "excerpt_epoch", "signal_store_id")
+
+
+def _signal_row_dict(row: tuple[Any, ...], store_id: str | None) -> dict[str, Any]:
+    if len(row) == 5:
+        return dict(zip(_ROW_KEYS[:5], row, strict=True))
+    t, src, pub, lk, sm, el, sid, kd, su, ex, ae, ee = row
+    kd_s, ex_ok = str(kd).strip().lower(), ex == 1
+    sum_txt = str(sm or "") if (kd_s != "filing" and (kd_s != "vendor_email" or ex_ok)) else ""
+    ve = kd_s == "vendor_email"
+    vals: tuple[Any, ...] = (t, src, pub, "" if ve else lk, sum_txt, 0 if ve else int(el))
+    vals += (int(sid), kd_s, str(su), ex_ok, bool(sum_txt), int(ae), int(ee), store_id)
+    return dict(zip(_ROW_KEYS, vals, strict=True))
 
 
 def _signal_rows_from_db(
@@ -1641,38 +1713,31 @@ def _signal_rows_from_db(
     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
     if not tokens:
         return []
-    bounded = min(max(1, limit), 50)
-    cutoff_iso = cutoff.isoformat()
-    uri = db_path.resolve().as_uri() + "?mode=ro"
-    conn: sqlite3.Connection | None = None
+    bounded, cutoff_iso, conn = min(max(1, limit), 50), cutoff.isoformat(), None
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
         conn.execute("PRAGMA query_only = ON")
-        has_fts = (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories_fts'"
-            ).fetchone()
-            is not None
-        )
-        if has_fts:
+        cols = _table_cols(conn, "sources")
+        v12 = _V12_COLS <= cols
+        ve_q = "SELECT 1 FROM sources WHERE LOWER(TRIM(kind))='vendor_email' LIMIT 1"
+        if not v12 and "kind" in cols and conn.execute(ve_q).fetchone():
+            log.warning("signal_search refused legacy schema for vendor_email on %s", db_path.name)
+            return []
+        store_id = _signal_store_id(conn) if v12 else None
+        if v12 and not store_id:
+            log.warning("signal_search refused v12 DB missing meta.store_id on %s", db_path.name)
+            return []
+        fts_q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories_fts'"
+        if conn.execute(fts_q).fetchone() is not None:
             try:
-                rows = _query_signal_fts(conn, tokens, cutoff_iso, bounded)
+                rows = _query_signal_fts(conn, tokens, cutoff_iso, bounded, v12=v12)
             except sqlite3.OperationalError as exc:
                 if "no such table" not in str(exc).lower():
                     raise
-                rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
+                rows = _query_signal_like(conn, tokens, cutoff_iso, bounded, v12=v12)
         else:
-            rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
-        return [
-            {
-                "title": row[0],
-                "source": row[1],
-                "published_at": row[2],
-                "link": row[3],
-                "summary": row[4],
-            }
-            for row in rows
-        ]
+            rows = _query_signal_like(conn, tokens, cutoff_iso, bounded, v12=v12)
+        return [_signal_row_dict(row, store_id) for row in rows]
     except sqlite3.Error as exc:
         # Documented fail-open: local Signal archive is auxiliary; a busy/corrupt DB must not
         # crash CP-DR's research loop, so we log a warning and return an empty hit list.
@@ -1689,12 +1754,83 @@ def make_signal_story_search(
     """Return a read-only SQLite story callback for ``signal_root/signal/signal.db``."""
     if signal_root is None:
         return None
-    db_path = signal_root / "signal" / "signal.db"
+    db = signal_root / "signal" / "signal.db"
+    return lambda q, c, lim: _signal_rows_from_db(db, q, c, lim)
 
-    def search(query: str, cutoff: date, limit: int) -> list[dict[str, Any]]:
-        return _signal_rows_from_db(db_path, query, cutoff, limit)
 
-    return search
+def _col_int(val: Any, reason: str) -> int:
+    try:
+        if val is not None and not isinstance(val, bool) and isinstance(val, int | str):
+            return int(val)
+    except ValueError as exc:
+        raise SignalAuthorityRevoked(reason) from exc
+    raise SignalAuthorityRevoked(reason)
+
+
+def _verify_admitted_row(item: Any, row: tuple[Any, ...] | None) -> None:
+    if row is None:
+        raise SignalAuthorityRevoked("signal_source_missing")
+    _, st, kd, url, ai_p, ex_p, ai_ep, ex_ep = row
+    st_s, kd_s = str(st or "").strip().lower(), str(kd or "").strip().lower()
+    if st_s != "approved" or kd_s != item.source_kind or url != item.source_url or kd_s == "market":
+        raise SignalAuthorityRevoked("signal_source_revoked")
+    if kd_s == "filing":
+        if item.used_excerpt:
+            raise SignalAuthorityRevoked("signal_filing_excerpt_disallowed")
+        return
+    r_ai, r_ex = "signal_ai_revoked", "signal_excerpt_revoked"
+    if _col_int(ai_p, r_ai) != 1 or _col_int(ai_ep, r_ai) != item.ai_epoch:
+        raise SignalAuthorityRevoked(r_ai)
+    if (
+        kd_s == "vendor_email"
+        and item.used_excerpt
+        and (_col_int(ex_p, r_ex) != 1 or _col_int(ex_ep, r_ex) != item.excerpt_epoch)
+    ):
+        raise SignalAuthorityRevoked(r_ex)
+
+
+def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
+    """Verify every admitted Signal source against a live read-only WAL snapshot."""
+    if not admitted.items:
+        return
+    if not (admitted.signal_store_id and admitted.signal_store_id.strip()):
+        raise SignalAuthorityRevoked("signal_store_id_missing")
+    if not db_path.is_file():
+        raise SignalAuthorityRevoked("signal_db_unavailable")
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    try:
+        with contextlib.closing(
+            sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None)
+        ) as conn:
+            conn.execute("PRAGMA query_only = ON")
+            conn.execute("BEGIN DEFERRED")
+            try:
+                if _signal_store_id(conn) != admitted.signal_store_id:
+                    raise SignalAuthorityRevoked("signal_store_mismatch")
+                ids = sorted({item.source_id for item in admitted.items})
+                f = "id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch"
+                rows = conn.execute(
+                    f"SELECT {f} FROM sources WHERE id IN ({','.join('?' * len(ids))})", ids
+                ).fetchall()
+            finally:
+                if conn.in_transaction:
+                    conn.execute("COMMIT")
+    except SignalAuthorityRevoked:
+        raise
+    except (sqlite3.Error, OSError) as exc:
+        raise SignalAuthorityRevoked("signal_db_unavailable") from exc
+    by_id = {int(r[0]): r for r in rows}
+    for item in admitted.items:
+        _verify_admitted_row(item, by_id.get(item.source_id))
+
+
+def make_signal_authority_verifier(signal_root: Path | None) -> SignalAuthorityVerifier | None:
+    """Return a live read-only Signal authority verifier for ``signal_root/signal/signal.db``."""
+    return (
+        None
+        if signal_root is None
+        else (lambda a: verify_signal_authority(signal_root / "signal" / "signal.db", a))
+    )
 
 
 def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes every run option

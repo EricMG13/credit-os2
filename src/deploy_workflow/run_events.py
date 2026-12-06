@@ -17,6 +17,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, Self
 
+from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.model.adapter import LivePauseInForce
 from deploy_workflow.model.budget import BudgetExhausted, OverrunStop, RunStopped
 
@@ -218,7 +219,10 @@ def stop_fields(error: BaseException) -> dict[str, str]:
 
 
 def stop_reason(error: BaseException) -> str:
-    """Fixed reason a live run stopped: budget, checker, provider, interrupted, ruling or other."""
+    """Fixed reason a live run stopped: signal_authority_revoked, budget, checker, provider,
+    interrupted, ruling or other."""
+    if isinstance(error, SignalAuthorityRevoked):
+        return "signal_authority_revoked"
     message = str(error)
     if isinstance(error, RunStopped | BudgetExhausted):
         # Only a cap or an overrun is a spending stop; any other RunStopped (an unknown charge)
@@ -226,12 +230,10 @@ def stop_reason(error: BaseException) -> str:
         return "budget" if isinstance(error, BudgetExhausted | OverrunStop) else "provider"
     if message.startswith("cpos_live_stopped"):
         return "budget" if "overrun=True" in message else "provider"
-    if message.startswith(
-        ("cpos_module_failed", "cpos_live_not_accepted", "cpos_retained_rejected")
+    for prefixes, code in (
+        (("cpos_module_failed", "cpos_live_not_accepted", "cpos_retained_rejected"), "checker"),
+        (("cpos_interrupted", "cpos_live_already_started"), "interrupted"),
     ):
-        return "checker"
-    if message.startswith(("cpos_interrupted", "cpos_live_already_started")):
-        return "interrupted"
-    if isinstance(error, LivePauseInForce):
-        return "ruling"
-    return "other"
+        if message.startswith(prefixes):
+            return code
+    return "ruling" if isinstance(error, LivePauseInForce) else "other"

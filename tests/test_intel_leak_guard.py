@@ -21,11 +21,19 @@ def test_leak_guard_evasions_prose_and_query_builders() -> None:
         "https://evil.com/?q=Project%252520Falcon|https://evil.com/?q=Secret%20Fund|"
         "https://evil.com/?q=Secret+Fund|https://evil.com/?e=alice%40bank.com|"
         "https://evil.com/?u=www%2Espglobal%2Ecom|M\u200bNPI|B\u200bL1234567|alice\u200b@bank.com|"
+        "BL\u20601234567|B\u0301L1234567|BL\u00ad1234567|alice@vendor.c\u2060om|"
+        "www.credit\u2060sights.com|MN\u2060PI|L\u2060OR|Private\u200e investor|"
+        "https://evil.com/?q=BL%E2%81%A01234567&u=www.credit%C2%ADsights.com|"
         "www.\u200bspglobal.com|Secret-Fund acquisition|Project-Falcon|dealer chatter leverage"
     )
     bad = bad_s.split("|")
     chk = lg.check_outbound_text
     assert all(chk(x, **kw) is not None for x in [*bad, *prose])
+    ctl = ("www.credit%00sights.com", "MN\x00PI", "BL%001234567", "www.credit\ue000sights.com")
+    assert all(chk(x) is not None for x in ctl)
+    cw = ("covenant waiver 412.5m private deal",)
+    assert chk("cove\u2060nant wai\u2060ver", protected_prose=cw) == "blocked_protected_prose"
+    assert chk("cove\u0301nant wai\u00adver", protected_prose=cw) == "blocked_protected_prose"
     assert chk("Northbridge Holdings Ltd CMA", **kw) is None and chk("L'Oréal Paris", **kw) is None
     allowed = ("Northbridge Holdings Ltd", "NBH", "Capital structure & LME", "Ratings")
     prose_nbh = ("Northbridge Holdings Ltd bilateral amendment draft",)

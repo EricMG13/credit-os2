@@ -4,13 +4,79 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import asdict, astuple, dataclass
 from types import MappingProxyType
 
 from deploy_vii.contracts import Run
 
 HEADINGS = ("Request", "Sources", "Findings", "Calculations", "Gaps", "Next module")
+SIGNAL_AUTHORITY_NOTE = ".signal_authority.json"
+
+
+class SignalAuthorityRevoked(RuntimeError):
+    """Primary fail-closed stop when admitted Signal authority or excerpt sharing is revoked."""
+
+
+@dataclass(frozen=True)
+class AdmittedSignalItem:
+    """Provenance and epoch binding for one admitted Signal source."""
+
+    source_id: int
+    source_kind: str
+    source_url: str
+    used_excerpt: bool
+    ai_epoch: int
+    excerpt_epoch: int
+
+
+@dataclass(frozen=True)
+class AdmittedSignalSet:
+    """Canonical deduplicated set of admitted Signal sources for one store."""
+
+    signal_store_id: str | None = None
+    items: tuple[AdmittedSignalItem, ...] = ()
+
+    def with_items(
+        self, extra: Iterable[AdmittedSignalItem], *, signal_store_id: str | None = None
+    ) -> AdmittedSignalSet:
+        extra_items = tuple(extra)
+        self_sid = s.strip() if isinstance(s := self.signal_store_id, str) and s.strip() else None
+        other_sid = s.strip() if isinstance(s := signal_store_id, str) and s.strip() else None
+        if (self.items and self_sid is None) or (extra_items and other_sid is None):
+            raise SignalAuthorityRevoked("signal_store_id_mismatch")
+        if self_sid is not None and other_sid is not None and self_sid != other_sid:
+            raise SignalAuthorityRevoked("signal_store_id_mismatch")
+        resolved = self_sid if self_sid is not None else other_sid
+        merged = tuple(sorted({*self.items, *extra_items}, key=astuple))
+        return AdmittedSignalSet(signal_store_id=resolved, items=merged)
+
+    def add(
+        self, item: AdmittedSignalItem, *, signal_store_id: str | None = None
+    ) -> AdmittedSignalSet:
+        return self.with_items((item,), signal_store_id=signal_store_id)
+
+    def union(self, other: AdmittedSignalSet) -> AdmittedSignalSet:
+        return self.with_items(other.items, signal_store_id=other.signal_store_id)
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "schema": "signal_authority/1",
+            "signal_store_id": self.signal_store_id,
+            "items": [asdict(item) for item in sorted(self.items, key=astuple)],
+        }
+
+
+SignalAuthorityVerifier = Callable[[AdmittedSignalSet], None]
+
+
+def verify_admitted_signal(
+    admitted: AdmittedSignalSet, verifier: SignalAuthorityVerifier | None
+) -> None:
+    if admitted.items:
+        if verifier is None:
+            raise SignalAuthorityRevoked("signal_authority_verifier_missing")
+        verifier(admitted)
 
 
 def _proceed() -> None:
