@@ -847,7 +847,14 @@ def verify_delivery(manifest: Path, destination: Path) -> Path:
     return verify_files(destination, delivery_files(manifest))
 
 
-def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[str, bytes]:
+def comparison_files(
+    run: Run,
+    response: bytes,
+    inputs: dict[str, str],
+    *,
+    signal_authority_schema: str | None = None,
+    signal_authority: Mapping[str, object] | None = None,
+) -> dict[str, bytes]:
     """Publish the checked CP-8 answer; input hashes retain prior/current lineage."""
     response_sha = hashlib.sha256(response).hexdigest()
     from deploy_vii.report_view import _refs_by_fact, _slot
@@ -968,11 +975,15 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
         "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "comparison-inputs.json": (json.dumps(inputs, sort_keys=True, indent=2) + "\n").encode(),
     }
-    receipt = {
+    receipt: dict[str, object] = {
         "kind": "checked_deliverable_comparison",
         "scope": scope,
         "analytical_runtime_executed": False,
     }
+    if signal_authority_schema is not None:
+        receipt["signal_authority_schema"] = signal_authority_schema
+    if signal_authority is not None:
+        receipt["signal_authority"] = signal_authority
     return with_receipt(files, receipt)
 
 

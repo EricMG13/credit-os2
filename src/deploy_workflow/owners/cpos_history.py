@@ -20,7 +20,14 @@ from deploy_workflow.changes import (
     pack_builder,
     prior_sources,
 )
-from deploy_workflow.library_index import json_object, read_pinned, report_completion
+from deploy_workflow.handoff_contract import (
+    SIGNAL_AUTHORITY_NOTE,
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+    SignalAuthorityVerifier,
+    verify_admitted_signal,
+)
+from deploy_workflow.library_index import json_object, read_inside, read_pinned, report_completion
 from deploy_workflow.workflow import _put
 
 if TYPE_CHECKING:
@@ -75,6 +82,113 @@ class EarlierInputs(Contract):
     runs: tuple[HistoryPin, ...] = Field(default=(), max_length=25)
     overflow_count: int = Field(default=0, ge=0)
     handoffs: dict[str, bytes] = Field(default_factory=dict)
+
+
+def _receipt_signal_authority(receipt: Mapping[str, Any], label: str) -> AdmittedSignalSet:
+    files, handoffs = receipt.get("files"), receipt.get("handoffs")
+    has_cp_news = (isinstance(files, Mapping) and "CP-NEWS.md" in files) or (
+        isinstance(handoffs, Mapping) and "CP-NEWS" in handoffs
+    )
+    if "signal_authority" not in receipt and "signal_authority_schema" not in receipt:
+        if has_cp_news:
+            raise SignalAuthorityRevoked(f"signal_authority_missing: {label}")
+        return AdmittedSignalSet()
+    raw = receipt.get("signal_authority")
+    if receipt.get("signal_authority_schema") != "signal_authority/1" or not isinstance(
+        raw, Mapping
+    ):
+        raise SignalAuthorityRevoked(f"signal_authority_manifest_invalid: {label}")
+    return AdmittedSignalSet.from_dict(raw)
+
+
+def _handoff_attempt_authority(
+    folder: Path, mod_id: str, entry: Mapping[str, Any], require_sealed: bool
+) -> AdmittedSignalSet:
+    resp_rel = entry.get("path")
+    if not isinstance(resp_rel, str):
+        raise SignalAuthorityRevoked(f"signal_authority_manifest_invalid: {mod_id}")
+    resp_path = (folder / resp_rel).resolve()
+    try:
+        rel_dir = resp_path.parent.relative_to(folder.resolve())
+    except ValueError as exc:
+        raise SignalAuthorityRevoked(f"signal_authority_manifest_invalid: {mod_id}") from exc
+    attempt = resp_path.name.removesuffix(".response.md")
+    review_path, auth_path = (
+        resp_path.with_name(f"{attempt}.review.json"),
+        resp_path.with_name(f"{attempt}{SIGNAL_AUTHORITY_NOTE}"),
+    )
+    if review_path.is_symlink() or auth_path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    if review_path.exists():
+        rev = json_object(read_inside(folder, f"{rel_dir}/{review_path.name}"), mod_id)
+        if "signal_authority_sha256" in rev:
+            sig_sha = rev["signal_authority_sha256"]
+            if not isinstance(sig_sha, str) or not auth_path.is_file():
+                raise SignalAuthorityRevoked("signal_authority_missing")
+            return AdmittedSignalSet.from_bytes(
+                read_pinned(folder, f"{rel_dir}/{auth_path.name}", sig_sha)
+            )
+        if auth_path.exists():
+            raise SignalAuthorityRevoked("signal_authority_spurious")
+    elif auth_path.is_file():
+        return AdmittedSignalSet.from_bytes(auth_path.read_bytes())
+    if mod_id == "CP-NEWS" or require_sealed:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    return AdmittedSignalSet()
+
+
+def run_signal_authority(folder: Path, manifest_sha: str | None = None) -> AdmittedSignalSet:
+    """Read-only extraction and integrity check of a historical run's sealed Signal authority."""
+    if folder.is_symlink() or not folder.is_dir():
+        raise SignalAuthorityRevoked("signal_authority_missing: historical folder")
+    completion = {} if manifest_sha is not None else report_completion(folder)
+    sha = manifest_sha or completion.get("delivery_manifest_sha256")
+    deliv_id = completion.get("delivery_id")
+    if not isinstance(sha, str) or not sha:
+        raise SignalAuthorityRevoked("signal_authority_missing: delivery manifest")
+    man_name = f"delivery-{sha}.json"
+    manifest = json_object(read_pinned(folder, man_name, sha), man_name)
+    deliv_set = _receipt_signal_authority(manifest, man_name)
+    sealed = "signal_authority" in manifest or "signal_authority_schema" in manifest
+    mod_acc = AdmittedSignalSet()
+    handoffs = manifest.get("handoffs")
+    if isinstance(handoffs, Mapping):
+        for mod_id, entry in handoffs.items():
+            if isinstance(mod_id, str) and isinstance(entry, Mapping):
+                mod_acc = mod_acc.union(_handoff_attempt_authority(folder, mod_id, entry, sealed))
+    if (
+        isinstance(deliv_id, str)
+        and (deliv_path := folder / "deliveries" / deliv_id / "delivery.json").is_file()
+    ):
+        if deliv_path.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+        inner_set = _receipt_signal_authority(
+            json_object(deliv_path.read_bytes(), str(deliv_path)), "delivery.json"
+        )
+        if sealed and inner_set != deliv_set:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid: delivery mismatch")
+        deliv_set = deliv_set.union(inner_set)
+    if sealed and not set(mod_acc.items).issubset(set(deliv_set.items)):
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid: omitted module item")
+    return deliv_set.union(mod_acc)
+
+
+def historical_signal_authority(
+    base: Path, prior: PriorRun | None, runs: Sequence[HistoryPin]
+) -> AdmittedSignalSet:
+    """Read-only union of Signal authority across historical runs in a workspace or runs dir."""
+    runs_dir = base / "runs" if base.name != "runs" and (base / "runs").is_dir() else base
+    seen: set[str] = set()
+    acc = AdmittedSignalSet()
+    for pin in (*runs, *(() if prior is None else (prior,))):
+        if pin.folder in seen:
+            continue
+        seen.add(pin.folder)
+        folder = runs_dir / pin.folder
+        if folder.name != pin.folder or pin.folder.startswith("."):
+            raise SignalAuthorityRevoked("signal_authority_missing: invalid prior folder")
+        acc = acc.union(run_signal_authority(folder, pin.manifest_sha256))
+    return acc
 
 
 def comparison_builder(
@@ -160,12 +274,18 @@ def store_approved(workspace: Path, directory: Path, plan: HandoffPlan, context_
     return f"history:{digest}"
 
 
-def _approved_handoffs(workspace: Path, approval: Approval) -> dict[str, bytes]:
+def _approved_handoffs(
+    workspace: Path,
+    approval: Approval,
+    *,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
+) -> dict[str, bytes]:
     """Verify only the pinned run receipts. Read raw handoffs only for the immediate run."""
     inputs = approval.inputs
     if inputs.prior is None:
         return {}
     raw: dict[str, bytes] = {}
+    admitted = AdmittedSignalSet()
     for pin in inputs.runs or (inputs.prior,):
         folder = workspace / "runs" / pin.folder
         if (
@@ -183,6 +303,7 @@ def _approved_handoffs(workspace: Path, approval: Approval) -> dict[str, bytes]:
             raise ValueError("A reviewed earlier delivery changed. Review the run again.")
         name = f"delivery-{sha}.json"
         manifest = json_object(read_pinned(folder, name, sha), name)
+        admitted = admitted.union(run_signal_authority(folder, sha))
         if pin.folder == inputs.prior.folder:
             for module in pin.modules:
                 name = f"{PRIOR_PREFIX}{module}.md"
@@ -190,10 +311,18 @@ def _approved_handoffs(workspace: Path, approval: Approval) -> dict[str, bytes]:
                     folder, manifest["handoffs"][module]["path"], approval.handoff_sha256[name]
                 )
                 raw[name] = data
+    if signal_authority_verifier is not None:
+        verify_admitted_signal(admitted, signal_authority_verifier)
     return raw
 
 
-def load_approved(workspace: Path, reference: str, context_sha: str) -> EarlierInputs:
+def load_approved(
+    workspace: Path,
+    reference: str,
+    context_sha: str,
+    *,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
+) -> EarlierInputs:
     if reference == "none":
         return EarlierInputs(note=describe(None))
     match = APPROVED_SET.fullmatch(reference)
@@ -210,7 +339,11 @@ def load_approved(workspace: Path, reference: str, context_sha: str) -> EarlierI
     if approved.context_sha256 != context_sha:
         raise ValueError("The reviewed comparison belongs to a different run context.")
     try:
-        handoffs = _approved_handoffs(workspace, approved)
+        handoffs = _approved_handoffs(
+            workspace, approved, signal_authority_verifier=signal_authority_verifier
+        )
+    except SignalAuthorityRevoked:
+        raise
     except (OSError, KeyError, ValueError) as exc:
         raise ValueError(
             "A reviewed earlier delivery changed or is missing. Review the run again."

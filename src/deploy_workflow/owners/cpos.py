@@ -981,6 +981,25 @@ class _ModuleLoop:
                 acc = acc.union(snap[prod])
         return acc
 
+    def _historical_admitted(self) -> AdmittedSignalSet:
+        acc = AdmittedSignalSet()
+        if self.request.historical_signal_authority is not None:
+            acc = acc.union(AdmittedSignalSet.from_dict(self.request.historical_signal_authority))
+        prior = self.request.prior
+        if prior is not None:
+            for base in (self.directory.parent, self.manifest_dir):
+                if base is not None and _is_plain_dir(base / prior.folder):
+                    acc = acc.union(
+                        cpos_history.historical_signal_authority(
+                            base, prior, self.request.prior_runs
+                        )
+                    )
+                    break
+        return acc
+
+    def _cp8_upstream_admitted(self) -> AdmittedSignalSet:
+        return self._transitive_admitted("CP-8").union(self._historical_admitted())
+
     def aggregate_admitted(self, modules: Sequence[str]) -> AdmittedSignalSet:
         with self._admitted_lock:
             snap = dict(self.admitted_by_module)
@@ -1050,7 +1069,12 @@ class _ModuleLoop:
         supplied = {m: handoffs[m] for m in self.ordered if m in self.producers[module_id]}
         if spec is not None and spec.upstream != {m: _sha(raw) for m, raw in supplied.items()}:
             raise ValueError(f"cpos_retained_stale: {module_id}")
-        verify_admitted_signal(self._transitive_admitted(module_id), self.signal_authority_verifier)
+        upstream_sig = (
+            self._cp8_upstream_admitted()
+            if module_id == "CP-8"
+            else self._transitive_admitted(module_id)
+        )
+        verify_admitted_signal(upstream_sig, self.signal_authority_verifier)
         # The earlier run's handoffs are for CP-8 alone: every other module is sent the run's own
         # sources only.
         task_sources = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
@@ -1088,6 +1112,11 @@ class _ModuleLoop:
     def _work(self, task: HandoffTask) -> tuple[bytes, str]:
         """One module's exchange, on whichever thread runs it: it writes only under the module's
         own request folder."""
+        upstream_sig = (
+            self._cp8_upstream_admitted()
+            if task.module_id == "CP-8"
+            else self._transitive_admitted(task.module_id)
+        )
         return _handoff(
             task,
             self.directory,
@@ -1099,7 +1128,7 @@ class _ModuleLoop:
             retained_spec=self.request.retained_handoffs.get(task.module_id),
             manifest_dir=self.manifest_dir,
             signal_authority_verifier=self.signal_authority_verifier,
-            upstream_admitted=self._transitive_admitted(task.module_id),
+            upstream_admitted=upstream_sig,
             execution=self.request.execution,
             on_admitted=lambda admitted: self._record_admitted(task.module_id, admitted),
         )
@@ -2505,10 +2534,134 @@ def _check_comparison_pair(request: ComparisonPlan, prior: View, current: View) 
         )
     if request.prior.sha256 == request.current.sha256:
         raise ValueError("cp8_same_delivery: prior and current pin the same delivery receipt")
+    if (
+        prior.run.case_kind != request.run.case_kind
+        or current.run.case_kind != request.run.case_kind
+    ):
+        raise ValueError("cp8_case_kind: both deliveries must match the comparison case_kind")
     if prior.run.as_of > current.run.as_of:
         raise ValueError(
             "cp8_order: the prior delivery's financial date is after the current delivery's"
         )
+
+
+def _strip_display_only_url(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {k: _strip_display_only_url(v) for k, v in value.items() if k != "display_only_url"}
+    if isinstance(value, list):
+        return [_strip_display_only_url(v) for v in value]
+    return value
+
+
+def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
+    cleaned: dict[str, bytes] = {}
+    for name, raw in files.items():
+        if Path(name).name == "news_pack_sealed.json":
+            continue
+        if name.endswith(".json") and b"display_only_url" in raw:
+            obj = json.loads(raw.decode("utf-8"))
+            if (
+                isinstance(obj, Mapping)
+                and "display_only_url" in obj
+                and set(obj)
+                <= {"display_only_url", "source_id", "news_pack_id", "portal", "story_id"}
+            ):
+                continue
+            raw = (
+                json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
+            ).encode()
+        cleaned[name] = raw
+    return cleaned
+
+
+def _bundle_signal_authority(
+    base: Path, spec: HandoffInput, view: View, files: Mapping[str, bytes]
+) -> tuple[AdmittedSignalSet, bool]:
+    receipt = json.loads(files["delivery.json"].decode("utf-8"))
+    deliv_sig = cpos_history._receipt_signal_authority(receipt, "delivery.json")
+    has_sig = "signal_authority" in receipt or "signal_authority_schema" in receipt
+    has_news = (
+        "CP-NEWS.md" in files
+        or any(m.module_id == "CP-NEWS" for m in view.modules)
+        or "news_pack_sealed.json" in files
+    )
+    run_parent = (
+        (base / spec.path).parent.parent.parent
+        if (base / spec.path).parent.parent.name == "deliveries"
+        else None
+    )
+    run_acc = (
+        cpos_history.run_signal_authority(run_parent)
+        if run_parent is not None and _is_plain_dir(run_parent)
+        else AdmittedSignalSet()
+    )
+    parent_sealed = bool(run_acc.items) or (
+        run_parent is not None
+        and any(p.is_file() for p in run_parent.glob(f"requests/*/*/1{SIGNAL_AUTHORITY_NOTE}"))
+    )
+    if has_sig:
+        if parent_sealed and not set(run_acc.items).issubset(set(deliv_sig.items)):
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+        return deliv_sig.union(run_acc), True
+    if has_news or parent_sealed:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    return AdmittedSignalSet(), False
+
+
+def _comparison_verifier(
+    execute: Callable[[HandoffTask], bytes],
+    signal_authority_verifier: SignalAuthorityVerifier | None,
+) -> SignalAuthorityVerifier | None:
+    if signal_authority_verifier is not None:
+        return signal_authority_verifier
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    return execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None
+
+
+def _verify_comparison_bundles_authority(
+    base: Path,
+    request: ComparisonPlan,
+    bundles: tuple[tuple[View, dict[str, bytes]], tuple[View, dict[str, bytes]]],
+    verifier: SignalAuthorityVerifier | None,
+) -> tuple[AdmittedSignalSet, bool]:
+    (prior_view, prior_files), (curr_view, curr_files) = bundles
+    if request.execution == "retained-response-replay":
+        return AdmittedSignalSet(), False
+    prior_sig, prior_sealed = _bundle_signal_authority(base, request.prior, prior_view, prior_files)
+    curr_sig, curr_sealed = _bundle_signal_authority(base, request.current, curr_view, curr_files)
+    union_sig = prior_sig.union(curr_sig)
+    require_seal = (
+        request.execution == "live-provider"
+        or prior_sealed
+        or curr_sealed
+        or bool(union_sig.items)
+        or verifier is not None
+    )
+    if require_seal and verifier is None:
+        raise SignalAuthorityRevoked("signal_authority_verifier_missing")
+    verify_admitted_signal(union_sig, verifier)
+    return union_sig, require_seal
+
+
+def _stage_comparison_sources(
+    manifest_dir: Path,
+    request: ComparisonPlan,
+    prior: Mapping[str, bytes],
+    current: Mapping[str, bytes],
+    live: bool,
+) -> tuple[bytes, dict[str, bytes], dict[str, str], dict[str, Any]]:
+    instructions = _pinned_inputs(manifest_dir, {"CP-8": request.instructions})["CP-8"]
+    instructions.decode("utf-8")
+    sources = {
+        **{"prior/" + k: v for k, v in _sanitize_comparison_files(prior).items()},
+        **{"current/" + k: v for k, v in _sanitize_comparison_files(current).items()},
+    }
+    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
+    identity = request.model_dump(mode="json", exclude={"prior", "current", "instructions"})
+    if not live:
+        identity["provider_cap_usd"] = 0  # Preserve identities of existing provider-free runs.
+    return instructions, sources, source_hashes, identity
 
 
 def run_comparison(
@@ -2517,6 +2670,7 @@ def run_comparison(
     *,
     execute: Callable[[HandoffTask], bytes],
     check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
 ) -> Path:
     """CP-OS: verify both deliveries, request/check CP-8, publish its actual handoff."""
     request = ComparisonPlan.model_validate_json(manifest.read_bytes())
@@ -2526,16 +2680,13 @@ def run_comparison(
     prior_view, prior = _comparison_bundle(manifest.parent, request.prior)
     current_view, current = _comparison_bundle(manifest.parent, request.current)
     _check_comparison_pair(request, prior_view, current_view)
-    instructions = _pinned_inputs(manifest.parent, {"CP-8": request.instructions})["CP-8"]
-    instructions.decode("utf-8")
-    sources = {
-        **{"prior/" + k: v for k, v in prior.items()},
-        **{"current/" + k: v for k, v in current.items()},
-    }
-    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
-    identity = request.model_dump(mode="json", exclude={"prior", "current", "instructions"})
-    if not live:
-        identity["provider_cap_usd"] = 0  # Preserve identities of existing provider-free runs.
+    verifier = _comparison_verifier(execute, signal_authority_verifier)
+    union_sig, seal_sig = _verify_comparison_bundles_authority(
+        manifest.parent, request, ((prior_view, prior), (current_view, current)), verifier
+    )
+    instructions, sources, source_hashes, identity = _stage_comparison_sources(
+        manifest.parent, request, prior, current, live
+    )
     directory.mkdir(parents=True, exist_ok=True)
     with _single_writer(directory):
         _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
@@ -2550,10 +2701,18 @@ def run_comparison(
             1,
             (),
         )
+        sig_kw: dict[str, Any] = (
+            {
+                "signal_authority_schema": "signal_authority/1",
+                "signal_authority": union_sig.to_dict(),
+            }
+            if seal_sig
+            else {}
+        )
 
         def checked_response(current_task: HandoffTask, raw: bytes) -> tuple[str, ...]:
             try:
-                comparison_files(current_task.run, raw, source_hashes)
+                comparison_files(current_task.run, raw, source_hashes, **sig_kw)
             except ValueError as error:
                 if str(error).startswith("cp8_dimensions:"):
                     return (str(error),)
@@ -2561,21 +2720,37 @@ def run_comparison(
             return check(current_task, raw)
 
         response, response_path = _handoff(
-            task, directory, execute, checked_response, request.max_attempts
+            task,
+            directory,
+            execute,
+            checked_response,
+            request.max_attempts,
+            signal_authority_verifier=None
+            if request.execution == "retained-response-replay"
+            else verifier,
+            upstream_admitted=union_sig,
+            execution=request.execution,
         )
         report_compaction(directory, response_path, "CP-8")
-        files = comparison_files(request.run, response, source_hashes)
+        files = comparison_files(request.run, response, source_hashes, **sig_kw)
         delivery_id = _sha(
             json.dumps({name: _sha(raw) for name, raw in files.items()}, sort_keys=True).encode()
         )
         destination = directory / "deliveries" / delivery_id
         if not destination.exists():
             staging = directory / "pending-deliveries" / uuid4().hex
-            for name, raw in files.items():
-                _put(staging / name, raw)
-            verify_files(staging, files)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            platform_io.replace(staging, destination)
+            try:
+                for name, raw in files.items():
+                    _put(staging / name, raw)
+                verify_files(staging, files)
+                if request.execution != "retained-response-replay":
+                    verify_admitted_signal(union_sig, verifier)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                platform_io.replace(staging, destination)
+            except SignalAuthorityRevoked:
+                if staging.exists() and not staging.is_symlink():
+                    shutil.rmtree(staging)
+                raise
         receipt = verify_files(destination, files)
         completion = {
             "kind": "cpos-deliverable-comparison/1",
