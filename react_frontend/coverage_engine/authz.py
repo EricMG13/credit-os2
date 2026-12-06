@@ -246,7 +246,8 @@ class ScreenAccessPolicy:
     ) -> ShareVerdict:
         """May the owner mark the screen shared? The full check: "account" when the owner is
         missing, disabled or has an invalid role, whatever the selectors; "policy" when a selector
-        is private or the flag is not the owner's to set; "unknown" when a lookup failed."""
+        is private, a scope or reference is malformed, or a watchlist or run is missing or
+        unreadable; "unknown" when a lookup failed."""
         return self._verdict(owner, scope, reference, viewing=False)
 
     def _verdict(

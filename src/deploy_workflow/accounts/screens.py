@@ -83,7 +83,8 @@ class ScreenAccess(Protocol):
     "unknown" when the check itself failed (a lookup error: fail closed, yet not a verdict);
     `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
     check on the acting owner, run when a screen is marked shared: "shareable"; "policy" when a
-    selector is private or the owner may not set the flag; "account" when the owner is missing,
+    selector is private, a scope or reference is malformed, or a watchlist or run is missing or
+    unreadable; "account" when the owner is missing,
     disabled or has an invalid role; "unknown" when the check itself failed."""
 
     def view_state(

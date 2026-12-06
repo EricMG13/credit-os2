@@ -29,6 +29,7 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
+from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
@@ -1132,6 +1133,47 @@ def _check_levels(body: Any) -> None:
             raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
 
 
+def _spec_error(status: int, code: str, message: str) -> http_base.Reply:
+    """The Coverage workbench error envelope (spec 2026-12-05-coverage-workbench.md)."""
+    return http_base.Reply(status, {"error": code, "message": message})
+
+
+def _spec_guard(call: Callable[[], Any], context: str) -> Any:
+    """`_guard` for the v2 PUT: the same faults, as the spec envelope. A schema-2 call cannot raise
+    V2SchemaRequired, so it has no branch here."""
+    try:
+        return call()
+    except store_mod.AccessUnavailable:
+        _LOGGER.warning("screen access check unavailable: %s", context)
+        raise _spec_error(
+            503, "access_unavailable", "Screen access could not be checked; try again."
+        ) from None
+    except store_mod.ScreenError as error:
+        raise _spec_error(400, "invalid_screen", str(error)) from None
+    except store_mod.Forbidden as error:
+        raise _spec_error(403, "forbidden", str(error)) from None
+    except store_mod.Missing as error:
+        raise _spec_error(404, "not_found", str(error)) from None
+    except store_mod.RevisionConflict as error:
+        raise _spec_error(409, "revision_conflict", str(error)) from None
+
+
+def _check_v2_levels(body: Mapping[str, Any]) -> None:
+    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
+    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
+    notify = body.get("notify")
+    levels = notify.get("levels") if isinstance(notify, Mapping) else None
+    if not isinstance(levels, list):
+        return
+    allowed = level_fields()
+    for level in levels:
+        field = level.get("field") if isinstance(level, Mapping) else None
+        if isinstance(field, str) and screens_v2.legacy_field(field) not in allowed:
+            raise _spec_error(
+                400, "invalid_screen", "a level takes a numeric Coverage data field id"
+            )
+
+
 def _put_v2(
     handler: http_base.Handler,
     store: store_mod.Store,
@@ -1139,13 +1181,14 @@ def _put_v2(
     screen_id: str,
 ) -> http_base.Reply:
     """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
-    missing or non-int one is the store's 409). No v2 notify-level field check exists, so level
-    validation is the store's alone."""
+    missing or non-int one is the store's 409). Notify levels face the v1 field rule; every
+    refusal is the spec envelope."""
     body = handler.json_body(_MAX_BODY)
     if not isinstance(body, dict):
-        raise http_base.refuse(400, "Send a JSON object.")
+        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    _spec_guard(lambda: _check_v2_levels(body), "check levels")
     record = {key: value for key, value in body.items() if key != "revision"}
-    done = _guard(
+    done = _spec_guard(
         lambda: store.update(
             account.id,
             admin=account.profile_type == "admin",
@@ -1162,18 +1205,16 @@ def _put_v2(
 
 def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
     """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
-    (both, if present, agree). Any other query or header value is a 400; only that PUT may carry
-    either."""
+    (both, if present, agree). Any other query or header value, or a repeated header, is a 400;
+    only that PUT may carry either."""
     if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
         if url.query or url.fragment:
             raise http_base.refuse(400, "Invalid request.")
         return False
-    header = handler.headers.get("X-Coverage-Schema")
-    if url.fragment or url.query not in ("", "schema=2"):
+    headers = handler.headers.get_all("X-Coverage-Schema") or []
+    if url.fragment or url.query not in ("", "schema=2") or headers not in ([], ["2"]):
         raise http_base.refuse(400, "Invalid request.")
-    if header is not None and header != "2":
-        raise http_base.refuse(400, "Invalid request.")
-    return bool(url.query) or header is not None
+    return bool(url.query) or bool(headers)
 
 
 def _screens_reply(
