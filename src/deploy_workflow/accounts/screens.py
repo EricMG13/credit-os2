@@ -17,7 +17,7 @@ import sqlite3
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -315,6 +315,7 @@ class MarketMarks:
 class _EvaluationOptions(TypedDict, total=False):
     marks: MarketMarks | None
     expected_baseline: str | None
+    commit_guard: Callable[[], AbstractContextManager[bool]] | None
 
 
 def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -395,9 +396,11 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
-                db.execute("COMMIT")
+                if db.in_transaction:
+                    db.execute("COMMIT")
             except BaseException:
-                db.execute("ROLLBACK")
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
 
     # -- screens
@@ -562,7 +565,9 @@ class Store:
         """Every screen with a notification switched on: the record, its revision and baseline."""
         return self.evaluation_inputs()[0]
 
-    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
+    def evaluation_inputs(
+        self, *, native_v2: bool = False
+    ) -> tuple[list[dict[str, Any]], MarketMarks]:
         """`to_evaluate`'s list and the market marks, read in one read transaction."""
         from deploy_workflow.accounts import screens_v2
 
@@ -586,7 +591,7 @@ class Store:
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
                 continue
-            if screens_v2.is_v1_representable(record):
+            if not native_v2 and screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
             self._read[record["id"]] = row["baseline"] if current else None
@@ -597,6 +602,8 @@ class Store:
                     "baseline": json.loads(row["baseline"]) if current else None,
                 }
             )
+            if native_v2:
+                found[-1].update(owner=row["owner"], raw_baseline=self._read[record["id"]])
         return found, marks
 
     def record_evaluation(
@@ -615,13 +622,14 @@ class Store:
         another evaluator on the same file has recorded the change already."""
         if type(revision) is not int:
             return False
+        commit_guard = options.pop("commit_guard", None)
         if unknown := options.keys() - {"marks", "expected_baseline"}:
             raise TypeError(f"unexpected evaluation options: {sorted(unknown)}")
         if len(market_marks) > 1 or (market_marks and "marks" in options):
             raise TypeError("expected at most one marks argument")
         marks = market_marks[0] if market_marks else options.get("marks")
         read = options.get("expected_baseline", self._read.get(screen_id, _UNREAD))
-        with self._write() as db:
+        with self._write() as db, ExitStack() as stack:
             row = db.execute(
                 "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
             ).fetchone()
@@ -635,6 +643,8 @@ class Store:
                 if (stored["state"] if stored else None) != read:
                     return False
             name = json.loads(row["record"])["name"]
+            if commit_guard is not None and not stack.enter_context(commit_guard()):
+                return False
             if marks is not None:
                 self._add_marks(db, marks, now)
             db.execute(
@@ -659,6 +669,7 @@ class Store:
                 ],
             )
             self._trim(db, row["owner"])
+            db.execute("COMMIT")
         self._read.pop(screen_id, None)
         return True
 

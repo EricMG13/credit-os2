@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -34,6 +34,7 @@ class SharePolicyError(ValueError):
 class Principal:
     account: Account | None
     mode: Literal["account", "local_user", "preview"]
+    background: bool = False
 
 
 def _check_principal(principal: Principal) -> None:
@@ -174,3 +175,11 @@ class CoverageAuthorizer:
         except AuthzDenied:
             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
         return True, None
+
+    def background_watchlists(
+        self, principal: Principal, scope: Mapping[str, Any], ref: Mapping[str, Any]
+    ) -> dict[str, dict[str, Any]]:
+        self.authorize_query_request(principal, scope, ref)
+        store, account = self._watchlists, principal.account
+        ids = {s["watchlistId"] for s in (scope, ref) if s["kind"] == "watchlist"}
+        return {key: store.get(account, key) for key in ids} if store and account else {}

@@ -191,9 +191,8 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
     key = metric.removeprefix("cp1.ratio.")
-    canonical = qe._ALIASES.get(key, key)
-    aliases = (metric, key, canonical, _REVERSE_ALIASES.get(canonical, canonical))
-    points = next((series[name] for name in aliases if name in series), ())
+    keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
+    points = next((series[name] for name in keys if name in series), ())
     return {point["period"]: qe._number(point.get("value")) for point in points}
 
 
@@ -261,7 +260,8 @@ def _currency(row: Row, field: str, record: Any, unit: str) -> str:
 
 
 def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
-    unit = (qe.field_unit(row, field, period) or "").strip()
+    source = dict(row, units={}) if field in qe._RV_SIZE_FIELDS else row
+    unit = (qe.field_unit(source, field, period) or "").strip()
     if not unit:
         return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
     stated = _currency(row, field, qe._field_record(row, field, period), unit)
