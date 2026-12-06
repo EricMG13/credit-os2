@@ -166,6 +166,7 @@ function toSignalStory(
   const id = String(raw["id"]);
   const kind = raw["kind"];
   const prior = existingById?.get(id);
+  const sourceId = raw["source_id"];
   const rawLink = typeof raw["link"] === "string" ? raw["link"] : "";
   const url = kind === "vendor_email" ? null : /^https?:\/\//i.test(rawLink) ? rawLink : null;
   const rawDisplayUrl = raw["display_only_url"];
@@ -182,12 +183,11 @@ function toSignalStory(
   const market = Object.hasOwn(raw, "market")
     ? readStoryDetail("market", raw["market"])
     : prior?.market;
-  const issuers = Object.hasOwn(raw, "issuers")
-    ? readStoryDetail("issuers", raw["issuers"])
-    : kind === "vendor_email"
-      ? prior?.issuers.map(({ id, name }) => ({ id, name }))
-      : prior?.issuers;
   const aiAllowed = kind !== "filing" && kind !== "market";
+  const ai = aiAllowed ? (readStoryDetail("ai", raw["ai"]) ?? null) : null;
+  const issuers =
+    (Object.hasOwn(raw, "issuers") ? readStoryDetail("issuers", raw["issuers"]) : prior?.issuers) ??
+    [];
   const preserveThread = kind !== "vendor_email";
   return {
     id,
@@ -195,11 +195,12 @@ function toSignalStory(
     kindLabel: KIND_LABELS[kind],
     headline: raw["title"],
     url,
-    source: prior?.source ?? {
+    isVendorEmail: kind === "vendor_email",
+    source: {
       name: raw["source"],
-      monogram: monogramOf(raw["source"]),
-      id: null,
-      logo: false,
+      monogram: prior?.source.monogram ?? monogramOf(raw["source"]),
+      id: typeof sourceId === "number" ? String(sourceId) : (prior?.source.id ?? null),
+      logo: prior?.source.logo ?? false,
     },
     time,
     summary,
@@ -215,14 +216,14 @@ function toSignalStory(
           }
         : null),
     sharedBy: preserveThread ? (prior?.sharedBy ?? null) : null,
-    ai: aiAllowed ? (readStoryDetail("ai", raw["ai"]) ?? null) : null,
+    ai,
     strength: aiAllowed ? (readStoryDetail("strength", raw["strength"]) ?? null) : null,
     saved: typeof raw["saved"] === "boolean" ? raw["saved"] : false,
     commentCount: preserveThread ? (prior?.commentCount ?? null) : null,
     threadRef: preserveThread ? (prior?.threadRef ?? null) : null,
     stage: aiAllowed ? (readStoryDetail("stage", raw["stage"]) ?? null) : null,
     ratingMoves: aiAllowed ? (readStoryDetail("ratingMoves", raw["ratingMoves"]) ?? []) : [],
-    issuers: issuers ?? [],
+    issuers: ai === null ? issuers.map(({ id, name }) => ({ id, name })) : issuers,
     market: kind === "market" ? (market ?? null) : null,
     displayOnlyUrl,
   };

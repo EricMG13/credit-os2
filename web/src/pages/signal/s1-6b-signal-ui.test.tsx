@@ -178,7 +178,7 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.getByRole("heading", { level: 2, name: "No matching stories" })).toBeVisible();
   });
 
-  it.each(["save", "revocation"])("keeps filtered pages through %s", async (change) => {
+  it.each(["save", "redacted", "duplicate", "ratings"])("refreshes after %s", async (change) => {
     const baseSnapshot = currentWith((snap) => {
       snap.settings.ai.state = "on";
       snap.settings.ai.notice = null;
@@ -208,8 +208,29 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
       ],
     };
 
+    const snap = baseSnapshot.scenes[0].snapshot;
+    snap.policyEpoch = 7;
+    const issuer = { id: "12", name: "Acme Corp", doubt: true };
+    const pageTwoTitle = "Second page CLO equity tranche widens";
+    const headlineAi = { line: "Headline-only insight." };
+    let ai: { line: string } | undefined = { line: "Vendor AI." };
+    if (change === "duplicate") {
+      const source = snap.settings.sources.find((row) => row.health === "Failing");
+      assert(source, "fixture needs a source");
+      snap.settings.sources = Array.from({ length: 200 }, (_, i) => ({
+        ...source,
+        id: String(i + 1),
+        name: "Harbour Wire",
+        kind: "Vendor email",
+        aiPermitted: true,
+        sharedExcerptPermitted: true,
+      }));
+    }
+    const feedRequest = "GET /signal/api/feed?view=foryou&window=1Y&market=CLOs";
+    const moreRequest = `${feedRequest}&before=2026-03-10T12%3A00%3A00Z%7C${String(staleNumericId)}`;
+    let revoked = false;
     const server = serve(baseSnapshot);
-    server.replies.set("GET /signal/api/feed?view=foryou&window=1Y&market=CLOs", () =>
+    server.replies.set(feedRequest, () =>
       Response.json({
         cards: [
           {
@@ -241,16 +262,18 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
           cards: [
             {
               id: 900,
-              title: "Second page CLO equity tranche widens",
+              title: pageTwoTitle,
               link: "",
-              summary: "Vendor excerpt.",
-              ai: { line: "Vendor AI." },
+              summary: revoked ? "" : "Vendor excerpt.",
+              ai,
               source: "Harbour Wire",
+              source_id: 999,
               kind: "vendor_email",
               published_at: "2026-03-09T12:00:00Z",
               other_sources: 0,
               saved: false,
               topics: ["CLOs"],
+              issuers: [{ ...issuer, doubt: !revoked }],
             },
           ],
           next_before: null,
@@ -279,23 +302,18 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
     expect(screen.getByText("Vendor email: active")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Load more" }));
-    await screen.findByRole("heading", { level: 2, name: "Second page CLO equity tranche widens" });
-    expect(
-      server.calls.some(
-        (c) =>
-          c ===
-          `GET /signal/api/feed?view=foryou&window=1Y&market=CLOs&before=2026-03-10T12%3A00%3A00Z%7C${String(staleNumericId)}`,
-      ),
-    ).toBe(true);
+    await screen.findByRole("heading", { level: 2, name: pageTwoTitle });
+    expect(server.calls).toContain(moreRequest);
 
     const refreshed = structuredClone(baseSnapshot);
-    const { channels, feed, settings } = refreshed.scenes[0].snapshot;
+    const { channels, feed } = refreshed.scenes[0].snapshot;
     const feedReads = () => server.calls.filter((call) => call.startsWith("GET /signal/api/feed?"));
     const pages = feedReads();
     server.snapshot = refreshed;
+    const story = { ...staleStory, headline: pageTwoTitle, issuers: [issuer] };
+    const secondStory = { ...story, id: "900", threadRef: null, commentCount: null };
     if (change === "save") {
-      const story = { ...staleStory, headline: "Second page CLO equity tranche widens" };
-      feed.stories.push({ ...story, id: "900", saved: true, threadRef: null, commentCount: null });
+      feed.stories.push({ ...secondStory, saved: true });
       for (const ids of [feed.views.saved.top, feed.views.saved.latest]) ids.push("900");
       channels.savedCount = "2";
       expect(readSlice(refreshed)).toMatchObject({ kind: "ok" });
@@ -304,23 +322,48 @@ describe("FeedControls and FeedPage server-backed window and market filters", ()
         await Promise.resolve();
       });
       expect(screen.getByRole("button", { name: /Saved: Second page CLO/ })).toBeVisible();
+    } else if (change === "redacted") {
+      expect(screen.getByText("AI: may be another meaning")).toBeVisible();
+      feed.stories.push({ ...secondStory, summary: null, ai: null });
+      await lookAgain();
+      const card = screen.getByRole("heading", { name: pageTwoTitle }).closest("article");
+      assert(card, "expected page-two card");
+      for (const text of ["Vendor excerpt.", "Vendor AI.", "AI: may be another meaning"]) {
+        expect(within(card).queryByText(text)).toBeNull();
+      }
     } else {
-      const vendorText = ["Vendor AI.", "Vendor excerpt."];
-      for (const text of vendorText) expect(screen.getAllByText(text)).toHaveLength(2);
-      assert(feed.stories[0] && settings.sources[0], "fixture needs a story and source");
-      Object.assign(feed.stories[0], { summary: "", ai: undefined });
-      Object.assign(settings.sources[0], {
-        name: "Harbour Wire",
-        kind: "Vendor email",
-        aiPermitted: false,
-        sharedExcerptPermitted: false,
+      if (change === "ratings") {
+        feed.stories.push({ ...secondStory, kind: "ratings", kindLabel: "Ratings" });
+        await lookAgain();
+        expect(screen.getByText("Ratings", { exact: true })).toBeVisible();
+        feed.stories.pop();
+      }
+      refreshed.scenes[0].snapshot.policyEpoch = 8;
+      const reply = server.replies.get(moreRequest);
+      assert(reply, "expected page-two reply");
+      let release: (() => void) | undefined;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      server.replies.set(feedRequest, async () => {
+        await pending;
+        return reply(undefined);
       });
       await lookAgain();
-      for (const text of vendorText) expect.soft(screen.queryAllByText(text)).toHaveLength(0);
+      expect.soft(screen.queryByRole("heading", { name: pageTwoTitle })).toBeNull();
+      expect.soft(screen.queryAllByText("Vendor excerpt.")).toHaveLength(0);
+      expect(feedReads()).toHaveLength(pages.length + 1);
+      revoked = true;
+      ai = change === "ratings" ? headlineAi : undefined;
+      await act(() => Promise.resolve(release?.()));
+      expect(screen.getByRole("heading", { name: pageTwoTitle })).toBeVisible();
+      expect(screen.queryByText("AI: may be another meaning")).toBeNull();
+      expect(screen.queryByText("Vendor excerpt.")).toBeNull();
+      expect(screen.queryByText("Vendor AI.")).toBeNull();
+      expect(screen.queryByText(headlineAi.line) !== null).toBe(change === "ratings");
+      return;
     }
-    expect(
-      screen.getByRole("heading", { name: "Second page CLO equity tranche widens" }),
-    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: pageTwoTitle })).toBeVisible();
     expect(feedReads()).toEqual(pages);
   });
 

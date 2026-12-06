@@ -203,9 +203,7 @@ def _me(req: _Req) -> _Reply:
     return _Reply(200, {"name": req.user.name, "role": req.user.role})
 
 
-_FEED_CARD_EXCLUDED = frozenset(
-    {"source_id", "display_only_url", "shared_excerpt_permitted", "ai_permitted"}
-)
+_FEED_CARD_EXCLUDED = frozenset({"display_only_url", "shared_excerpt_permitted", "ai_permitted"})
 
 
 def _add_feed_ai(row: dict[str, object], card: feedview.Card, found: ai_view.StoryAi) -> None:

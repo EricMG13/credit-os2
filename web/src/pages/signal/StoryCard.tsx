@@ -369,7 +369,7 @@ export function StoryCard(props: Props) {
   const link =
     story.url !== null && isWebLink(story.url)
       ? story.url
-      : story.kind === "vendor_email"
+      : story.isVendorEmail === true || story.kind === "vendor_email"
         ? vendorLoginUrl
         : null;
   const { headline } = story;

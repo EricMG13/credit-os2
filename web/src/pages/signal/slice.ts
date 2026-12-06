@@ -55,6 +55,7 @@ export type SignalMarketRow = {
 /** `notices`: the attribution texts the rows' publishers require, as delivered; empty where none is owed. */
 export type SignalMarket = { asOf: string; rows: SignalMarketRow[]; notices: string[] };
 export type SignalStory = {
+  isVendorEmail?: boolean;
   id: string;
   kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market" | "vendor_email";
   kindLabel: string;
@@ -384,6 +385,7 @@ type SignalSettings = {
   filings: { contactSet: boolean; note: string } | null;
 };
 type SignalSnapshot = {
+  policyEpoch?: number;
   viewer: SignalViewer;
   channels: SignalChannels;
   feed: SignalFeed;
@@ -615,6 +617,7 @@ const storyDetails = {
 };
 
 const storyShape = shape<SignalStory>({
+  isVendorEmail: optional(bool, undefined),
   id,
   kind: oneOf(
     ["regulator", "news", "ratings", "research", "filing", "market", "vendor_email"],
@@ -661,7 +664,7 @@ function kindProblem(one: SignalStory, path: string): Got<never> | null {
         : "null on a story that is no market post",
     );
   }
-  if (one.kind === "vendor_email" && one.url !== null) {
+  if ((one.isVendorEmail === true || one.kind === "vendor_email") && one.url !== null) {
     return bad(`${path}.url`, "null on a vendor_email story");
   }
   if (one.kind !== "filing" && one.kind !== "market") return null;
@@ -1347,6 +1350,7 @@ const sampleLogo: Reader<string> = (v, path) =>
     ? bad(path, "a data: URL of a PNG, JPEG, GIF, WebP or ICO image of at most 32 KiB")
     : good(v as string);
 const snapshotBase = shape<SignalSnapshot>({
+  policyEpoch: optional(count, undefined),
   viewer,
   channels,
   feed,

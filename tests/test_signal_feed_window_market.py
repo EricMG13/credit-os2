@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.parse
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -479,9 +480,16 @@ def _seed_vendor_story(
                 now.strftime("%Y-%m"),
             ),
         )
+        issuer = issuers.add_issuer(db, issuers.Form("Acme Corp"), "owner")
+        db.execute(
+            "INSERT INTO issuer_story_ai VALUES(?,?,0,'c',?)", (issuer, story, now.isoformat())
+        )
     folder = tmp_path / "rulings"
-    write_ruling(folder)
-    loop = service.Loop(tmp_path, ai=ai_run.Setup(environ(tmp_path), folder))
+    ruling = write_ruling(folder)
+    with ruling.open("a") as handle:
+        handle.write('issuer_check_public: {"Acme Corp":["Acme Corp"]}\n')
+    env = environ(tmp_path, CREDIT_OS_SIGNAL_ISSUER_CHECK="1")
+    loop = service.Loop(tmp_path, ai=ai_run.Setup(env, folder))
 
     return db, loop, source, story
 
@@ -492,6 +500,8 @@ def test_filtered_feed_gates_retained_vendor_ai(
 ) -> None:
     db, loop, source, story = _seed_vendor_story(tmp_path, request)
     card = _live_cards(loop.root, loop)[story]
+    assert card["source_id"] == source
+    assert card["issuers"][0]["doubt"] is True
     assert card["kind"] == VENDOR_EMAIL
     assert card["display_only_url"] == "https://app.creditsights.com/doc/9"
     assert card["ai"] == {"line": "Vendor AI insight.", "kind": False, "tags": ["High Yield"]}
@@ -507,8 +517,29 @@ def test_filtered_feed_gates_retained_vendor_ai(
         )
     denied = _live_cards(loop.root, loop)[story]
     assert {"ai", "strength", "stage", "ratingMoves", "tags"}.isdisjoint(denied)
+    assert denied["issuers"] == [{"id": card["issuers"][0]["id"], "name": "Acme Corp"}]
+    snapshot = _ask(tmp_path, "/api/snapshot?format=2", loop).body["scenes"][0]["snapshot"]
+    assert "doubt" not in snapshot["feed"]["stories"][0]["issuers"][0]
     if flag == "shared_excerpt_permitted":
         assert denied["summary"] == ""
         with db:
             db.execute("UPDATE story_ai SET used_vendor_excerpt=0 WHERE story_id=?", (story,))
         assert _live_cards(loop.root, loop)[story]["ai"]["line"] == "Vendor AI insight."
+
+
+def test_snapshot_policy_epoch_tracks_admin_revocation(tmp_path: Path) -> None:
+    with open_db(tmp_path) as db:
+        source = _seed_source(db, "Vendor", VENDOR_EMAIL, "vendor-email://creditsights.com")
+    db.close()
+    before = _ask(tmp_path, "/api/snapshot?format=2").body["scenes"][0]["snapshot"]
+    request = Incoming(
+        "POST",
+        f"/api/sources/{source}/policy",
+        "",
+        replace(READER, profile_type="admin"),
+        body=lambda: {"ai_permitted": False},
+        optional_body=dict,
+    )
+    assert service.answer(tmp_path, None, request).status == 200
+    after = _ask(tmp_path, "/api/snapshot?format=2").body["scenes"][0]["snapshot"]
+    assert (before["policyEpoch"], after["policyEpoch"]) == (0, 1)

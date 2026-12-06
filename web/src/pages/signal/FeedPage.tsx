@@ -32,7 +32,6 @@ import { Pill } from "./parts/Pill";
 import { Tags } from "./parts/Tags";
 import { sceneHref } from "./SignalFrame";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
-import type { SignalSource } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
 import { writes } from "./writes";
 
@@ -410,18 +409,6 @@ type ServerFilterState = {
   error: "unreachable" | "request" | "unreadable" | null;
 };
 
-function redactVendorStory(story: SignalStory, sources: SignalSource[]): SignalStory {
-  if (story.kind !== "vendor_email") return story;
-  const { id, name } = story.source;
-  const source = sources.find((row) => (id === null ? row.name === name : row.id === id));
-  const excerptOff = source?.sharedExcerptPermitted === false;
-  // Cached AI has no excerpt provenance.
-  if (!excerptOff && source?.aiPermitted !== false) return story;
-  const summary = excerptOff ? "" : story.summary;
-  const tags = story.tags.filter((tag) => !story.ai?.tags.includes(tag));
-  return { ...story, summary, ai: null, strength: null, stage: null, ratingMoves: [], tags };
-}
-
 function useFeedView(
   scene: SignalScene,
   entries: FeedEntries,
@@ -460,21 +447,31 @@ function useFeedView(
     actions !== null &&
     serverView !== undefined &&
     (windowFilter !== null || marketFilter !== null);
+  const policy =
+    scene.snapshot.policyEpoch ??
+    scene.snapshot.settings.sources
+      .filter(({ kind }) => kind === "Vendor email")
+      .map((source) => [source.id, source.aiPermitted, source.sharedExcerptPermitted]);
   const requestKey = serverFiltered
-    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle])
+    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle, policy])
     : null;
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
   const moreAbort = useRef<AbortController | null>(null);
-  if (serverState && serverState.snapshotStories !== snapshotStories) {
+  if (serverState && serverState.key !== requestKey) {
+    setServerState(null);
+  } else if (serverState && serverState.snapshotStories !== snapshotStories) {
     const fresh = new Map(snapshotStories.map((story) => [story.id, story]));
-    const sources = scene.snapshot.settings.sources;
     setServerState({
       ...serverState,
       snapshotStories,
       entries: serverState.entries.map((entry) => {
         if (entry.kind !== "story") return entry;
-        const story = fresh.get(entry.story.id) ?? redactVendorStory(entry.story, sources);
-        return { kind: "story", story };
+        const story = fresh.get(entry.story.id);
+        if (!story) return entry;
+        const issuers = story.ai
+          ? story.issuers
+          : story.issuers.map(({ id, name }) => ({ id, name }));
+        return { kind: "story", story: { ...story, issuers } };
       }),
     });
   }
