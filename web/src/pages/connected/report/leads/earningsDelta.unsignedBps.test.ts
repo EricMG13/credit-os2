@@ -40,6 +40,7 @@ it.each([
   "50 bps lower",
   "50 basis points of compression",
   "+50 bps / -20 bps",
+  "50bps",
 ])("keeps %s as written with no sign", (cell) => {
   expect(change(cell)).toMatchObject({ text: cell, sign: null });
 });

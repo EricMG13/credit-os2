@@ -182,7 +182,8 @@ function statedBasisPoints(written: string): Change | null {
   const tail = namesSource(rest) ? "" : readerText(rest);
   // No sign written and words after the unit, or several figures in the cell: the direction is
   // the module's to state, so the cell stays as written with no sign.
-  if ((!mark && rest.trim()) || (tail && FIGURE.test(rest)))
+  // An unsigned figure with no space before the unit (`50bps`) is likewise left as written.
+  if ((!mark && (!space || rest.trim())) || (tail && FIGURE.test(rest)))
     return { text: readable(written), basis: "stated", sign: null, magnitude: 0 };
   // A change stated in basis points keeps its written wording: the row's own unit would call it points.
   const body = `${group(parsed.plain)}${space ? " " : ""}${unitWord}${tail}`;
