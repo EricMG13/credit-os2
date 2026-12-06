@@ -206,7 +206,7 @@ def _accepted_prefix(run: Path) -> tuple["sub.AcceptedHandoff", ...]:
         request = (fp / "1.request.json").read_bytes()
         loaded = sub._read_accepted_fp(fp, request)
         assert loaded is not None, module_dir.name
-        req, resp, review, compaction, checks, bridge = loaded
+        req, resp, review, compaction, checks, bridge, sig_auth = loaded
         found.append(
             sub.AcceptedHandoff(
                 module_id=module_dir.name,
@@ -218,6 +218,7 @@ def _accepted_prefix(run: Path) -> tuple["sub.AcceptedHandoff", ...]:
                 compaction_sha256=compaction,
                 method_checks_sha256=checks,
                 cash_bridge_sha256=bridge,
+                signal_authority_sha256=sig_auth,
             )
         )
     return tuple(found)
