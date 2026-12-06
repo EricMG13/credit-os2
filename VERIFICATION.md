@@ -4,7 +4,6 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
-
 ## 2026-12-06 — CP-2A designates its downside; CP-2G copies it (#465, `claude/cool-goodall-oi7pet`)
 
 - **Scope & base:** Ruling `docs/rulings/2026-12-06-cp2a-downside-designation.md` (D1–D3). Base `9951961` (merged up to `origin/main` `884cd2b4` by merge commit); candidate CI-green `5208a414`. CP-2A prompt adds a T2DS.1 `Designation` column (Control / one Downside / Sensitivity), checked by `_designation_issues` behind the contract marker; an unreadable or gap T2DS.1 is logged and left to the reader (owner confirmed 2026-12-06). CP-2G's `downside_shock` copies the Downside row behind its own marker. `Downside.tsx` reads both T2DS.1 forms by header. Method revisions unchanged (CP-2A `5c6e61b`, CP-2G `0337a01d8379`).
@@ -14,6 +13,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Fidelity check (presentation):** connected proof in Playwright Chromium on `ef42137f`, `a8c4e6d3` and `5208a414` (out-of-tree copy, brand assertion relaxed, Edge dropped; no branded browser here); the Downside page draws the same three cases and shocks as before; the Forecast page renders. Scope: Downside and Forecast pages of the proof run only.
 - **Gates & reviews:** targeted pytest 271 passed; Downside vitest 33 passed; `tsc` clean; quality gate 0; CI 16/16 on `5208a414`. `/advisor`; `mx-precise` task reviews (rounds 1 and 3 re-reviews); `mx-architect` pre-merge at `43a333c5` and `6aefacc0` (0 High / 0 Medium at the latter); `mx-autonomous` root cause (round 3); `/code-review` (3 important, fixed in `5208a414`).
 - **Ledger:** `cp2a-designation`: agent=mx-feature fix-rounds=3 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
+- **Ledger (#560, D-PR-10/D-PR-12):** agent=pr492_round3_writer fix-rounds=0 gates-first-pass=y (TDD red intentional); Fable 5.2 High requested; combined probe 111 passed; scoped quality 0; one historical retained run skipped in the separate full focused set.
 - **Instruction budget:** `cp2a-budget`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. The two contracts add +943 characters to the Covenant & refinancing, Credit snapshot, Deep and Distressed pathways and +526 to Lite. Only Lite exceeded its ceiling, by 523 after the merge with #475, so only Lite rises, to 697,746 (`tests/test_cpos_launch.py`).
 - **Not verified:** live or paid CP-2A/CP-2G behaviour under the new prompt; branded Chrome/Edge; the purpose report's T2DS.1 exhibit (now shows the column); Impeccable critique; full suite; `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer` (absent in cloud); `/security-review` (no sensitive code). Open Lows (owner aware): all-`20%` shocks unchecked; a gap-labelled row with `—` shocks counts as a scenario; `Downside` accepted on `0 | —`; 0/0 `Sensitivity` passes; designation words case-insensitive. Follow-up: #458's extractor reads `Designation` first.
 

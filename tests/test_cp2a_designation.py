@@ -179,13 +179,22 @@ def test_a_lone_zero_row_without_a_designation_column_is_silent(prepared: Prepar
     assert _issues(prepared, _table("s00 | Control | 0% | 0% | a", header=header)) == ()
 
 
-def test_shocks_the_parser_cannot_read_are_no_proof_of_stress(prepared: Prepared) -> None:
+def test_shocks_the_parser_cannot_read_are_no_proof_of_stress(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
     rows = (
         "s00 | C | Control | 0% | 0% | a",
         "s01 | M | Sensitivity | 20% | 5% | a",
         "s02 | S | Sensitivity | 40% | 5% | a",
     )
-    assert _issues(prepared, _table(*rows)) == ()
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, _table(*rows)) == ()
+    assert _unchecked(caplog) == [
+        (
+            "CP-2A designation not checked: T2DS.1 stress cannot be determined because one or more "
+            "shock cells are unreadable"
+        )
+    ]
 
 
 def test_a_lone_control_row_with_a_shock_is_one_issue(prepared: Prepared) -> None:
@@ -206,8 +215,12 @@ def test_a_downside_row_with_an_unreadable_shock_is_not_proof_of_zero(prepared: 
     assert _issues(prepared, _table(*rows)) == ()
 
 
-def test_a_table_without_a_stressed_row_is_left_to_the_reader(prepared: Prepared) -> None:
-    assert _issues(prepared, _table(ROWS[0])) == ()
+def test_a_table_without_a_stressed_row_is_left_to_the_reader(
+    prepared: Prepared, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        assert _issues(prepared, _table(ROWS[0])) == ()
+    assert _unchecked(caplog) == []
 
 
 def test_a_not_supplied_gap_is_left_to_the_reader(prepared: Prepared) -> None:
