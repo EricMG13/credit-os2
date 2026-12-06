@@ -132,11 +132,10 @@ def _run_rebuilt_and_conc(fx: pf.PerfFixture, rev_1: str) -> tuple[float, Any, A
 
 def test_perf_budgets(tmp_path: pf.Path) -> None:
     o = pf.open_perf_fixture
-    with o(tmp_path / "p150", 150) as fx150, o(tmp_path / "p1000", 1000) as fx1000:
-        r150, r1000 = _run_scale(fx150), _run_scale(fx1000)
+    with o(tmp_path / "p150", 150) as fx150:
+        r150 = _run_scale(fx150)
         reb_1, reb, conc = _run_rebuilt_and_conc(fx150, r150["rev"])
-        c150, c1000 = fx150.clients[0], fx1000.clients[0]
-        body = b"{" + b" " * 66_000 + b"}"
+        c150, body = fx150.clients[0], b"{" + b" " * 66_000 + b"}"
         ms_big, (st_big, err_big, _) = _ms(lambda: c150.raw("POST", _Q, body))
         assert st_big == 413 and pf.json.loads(err_big)["error"] == "body_too_large"
         measured = {"body_65kb": ms_big}
@@ -145,11 +144,13 @@ def test_perf_budgets(tmp_path: pf.Path) -> None:
             ms, (st, err, _) = _ms(partial(c150.send, "POST", path, req))
             assert st == 400 and err.get("error")
             measured[key] = ms
+    with o(tmp_path / "p1000", 1000) as fx1000:
+        r1000 = _run_scale(fx1000)
         exp = {"columns": ["qualitative.text"] * 450}
-        ms_exp, (st_exp, _, _) = _ms(lambda: c1000.send("POST", _E, exp))
+        ms_exp, (st_exp, _, _) = _ms(lambda: fx1000.clients[0].send("POST", _E, exp))
         assert st_exp == 413
-        cells = [["A" * 20_000] for _ in range(500)]
-        pytest.raises(csv_export.ExportTooLarge, csv_export.build_csv_bytes, ["Big"], cells)
+    cells = [["A" * 20_000] for _ in range(500)]
+    pytest.raises(csv_export.ExportTooLarge, csv_export.build_csv_bytes, ["Big"], cells)
 
     with o(tmp_path / "p4", 4, text_pad=1_200_000) as f4:
         send = f4.clients[0].send
