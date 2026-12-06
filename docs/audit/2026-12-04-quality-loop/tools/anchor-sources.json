@@ -5,6 +5,7 @@
  {"kind": "http", "file": "react_frontend/coverage_engine/watchlist_routes.py"},
  {"kind": "http", "file": "react_frontend/coverage_engine/http_routes.py"},
  {"kind": "http", "file": "react_frontend/signal_host.py"},
+ {"kind": "http", "file": "react_frontend/signal_companions.py"},
  {"kind": "http", "file": "react_frontend/artifacts.py"},
  {"kind": "http", "file": "react_frontend/deliverables.py"},
  {"kind": "http", "file": "react_frontend/library_evidence.py"},

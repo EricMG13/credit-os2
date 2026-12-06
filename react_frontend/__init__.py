@@ -55,6 +55,7 @@ from . import (
     portfolio,
     run_activity,
     screens,
+    signal_companions,
     signal_host,
     sources,
 )
@@ -716,6 +717,32 @@ def _library_request(handler: _SignalReplies, url: SplitResult, routes: _AppRout
     raise _library_index(handler._layout, library_ctx=ctx)
 
 
+def _signal_companions_request(
+    handler: _SignalReplies, url: SplitResult, routes: _AppRoutes
+) -> None:
+    if not signal_companions.is_signal_companion_path(url.path):
+        return
+    if routes.preview or routes.signal is None:
+        raise http_base.refuse(404, "Signal companions are unavailable here.")
+    if handler.account is None:
+        body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
+        raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
+    mode: Literal["local_user", "account"] = (
+        "local_user" if handler.local_user_id is not None else "account"
+    )
+    principal = Principal(handler.account, mode)
+    reply = signal_companions.reply(
+        handler,
+        url,
+        principal,
+        signal_companions.CompanionDeps(
+            handler._layout, watchlists=routes.watchlists, market_desk=routes.market_desk
+        ),
+    )
+    if reply is not None:
+        raise reply
+
+
 _PAGE_HEADERS = {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Security-Policy": "frame-ancestors 'none'",
@@ -768,6 +795,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
     _library_request(handler, url, routes)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
+    _signal_companions_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
         if routes.rv_configured is None:
             raise http_base.refuse(404, "Bloomberg runner status is unavailable")
@@ -847,6 +875,7 @@ def _handler(
             _library_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
+            _signal_companions_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "POST", url.path)
             signal_host.divert(signal, self, url)
@@ -859,6 +888,7 @@ def _handler(
             _library_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
+            _signal_companions_request(self, url, routes)
             _only_get(self.accounts, url.path)
             _require_run_preparer(self, "DELETE", url.path)
             signal_host.divert(signal, self, url)
