@@ -439,7 +439,11 @@ def _verify_legacy_origin_delivery(
         if deliv_path.parent.parent.is_symlink():
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
         run_dir = deliv_path.parent.parent.parent
-        if run_dir.is_symlink() or cpos_history.requests_signal_authority(run_dir)[1]:
+        if (
+            run_dir.is_symlink()
+            or cpos_history.requests_signal_authority(run_dir)[1]
+            or _parent_run_signal_authority(run_dir)[1]
+        ):
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
     deliv_raw = _read_verified_pin(base, spec, f"{module_id} legacy_origin_delivery")
     try:
@@ -1040,29 +1044,28 @@ class _ModuleLoop:
 
     def _historical_admitted(self) -> AdmittedSignalSet:
         acc = AdmittedSignalSet()
-        if self.request.historical_signal_authority is not None:
-            acc = acc.union(AdmittedSignalSet.from_dict(self.request.historical_signal_authority))
         prior = self.request.prior
         if prior is not None:
             found = False
             for base in (self.directory.parent, self.manifest_dir):
                 if base is not None and _is_plain_dir(base / prior.folder):
-                    acc = acc.union(
-                        cpos_history.historical_signal_authority(
-                            base, prior, self.request.prior_runs
+                    try:
+                        acc = acc.union(
+                            cpos_history.historical_signal_authority(
+                                base, prior, self.request.prior_runs
+                            )
                         )
-                    )
+                    except Refused as exc:
+                        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
                     found = True
                     break
-            if (
-                not found
-                and self.request.historical_signal_authority is None
-                and (
-                    self.signal_authority_verifier is not None
-                    or self.request.execution == "live-provider"
-                )
+            if not found and (
+                self.signal_authority_verifier is not None
+                or self.request.execution == "live-provider"
             ):
                 raise SignalAuthorityRevoked("signal_authority_prior_unverifiable")
+        if self.request.historical_signal_authority is not None:
+            acc = acc.union(AdmittedSignalSet.from_dict(self.request.historical_signal_authority))
         return acc
 
     def _cp8_upstream_admitted(self) -> AdmittedSignalSet:
@@ -1090,7 +1093,7 @@ class _ModuleLoop:
             hist = self._historical_admitted()
             if hist.items:
                 verify_admitted_signal(hist, self.signal_authority_verifier)
-        except SignalAuthorityRevoked:
+        except (SignalAuthorityRevoked, Refused):
             direct.add("CP-8")
 
     def affected_modules_on_revocation(self) -> set[str]:
@@ -1115,6 +1118,10 @@ class _ModuleLoop:
     def run(self, width: int) -> None:
         from deploy_workflow.model.handoff import HandoffExecutor
 
+        if "CP-8" in self.ordered and self.request.prior is not None:
+            hist = self._historical_admitted()
+            if hist.items:
+                verify_admitted_signal(hist, self.signal_authority_verifier)
         if self.events is not None:
             # A launch boundary for the readers of the log (``run_events.progress``): what an
             # earlier, killed launch left running ended before this one started anything.
@@ -2738,24 +2745,24 @@ def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, b
         return AdmittedSignalSet(), False
     try:
         records = completion_records(run_parent)
+        if any(rec.get("kind") == "cpos-markdown-delivery/1" for _, rec in records):
+            acc = cpos_history.run_signal_authority(run_parent)
+            return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
+        snap_shas = [
+            sha
+            for _, rec in records
+            if rec.get("kind") == "cpos-handoff-snapshot/1"
+            and isinstance(sha := rec.get("delivery_manifest_sha256"), str)
+            and sha
+            and _is_plain_file(run_parent / f"delivery-{sha}.json")
+        ]
+        if snap_shas:
+            acc = AdmittedSignalSet()
+            for sha in snap_shas:
+                acc = acc.union(cpos_history.run_signal_authority(run_parent, manifest_sha=sha))
+            return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
     except Refused as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
-    if any(rec.get("kind") == "cpos-markdown-delivery/1" for _, rec in records):
-        acc = cpos_history.run_signal_authority(run_parent)
-        return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
-    snap_shas = [
-        sha
-        for _, rec in records
-        if rec.get("kind") == "cpos-handoff-snapshot/1"
-        and isinstance(sha := rec.get("delivery_manifest_sha256"), str)
-        and sha
-        and _is_plain_file(run_parent / f"delivery-{sha}.json")
-    ]
-    if snap_shas:
-        acc = AdmittedSignalSet()
-        for sha in snap_shas:
-            acc = acc.union(cpos_history.run_signal_authority(run_parent, manifest_sha=sha))
-        return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
     return cpos_history.requests_signal_authority(run_parent)
 
 

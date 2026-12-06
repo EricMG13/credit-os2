@@ -67,6 +67,11 @@ from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
+from deploy_workflow.handoff_contract import (
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+    verify_admitted_signal,
+)
 from deploy_workflow.handoff_delivery import (
     BLANK_SPLITS,
     DeliveryRequest,
@@ -151,6 +156,7 @@ from deploy_workflow.owners.cpos import (
     HandoffTask,
     _require_live_route,
     grant_ruled,
+    make_signal_authority_verifier,
     run_live_handoffs,
     web_search_ruled,
     web_search_run,
@@ -301,7 +307,7 @@ from deploy_workflow.research.weblookup import (
     usable_user_agent,
 )
 from deploy_workflow.research.websearch import configured_provider, usable_search_key
-from deploy_workflow.run_events import CheckerReason, ReasonedIssue
+from deploy_workflow.run_events import CheckerReason, ReasonedIssue, append_event, stop_fields
 from deploy_workflow.run_expectations import (
     Item,
     edges_for,
@@ -1747,6 +1753,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     web_lookup: str = "default",
+    signal_root: Path | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1808,7 +1815,12 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         if prior is not None or history_workspace is None:
             raise LaunchRefused("A reviewed comparison needs its workspace and one history choice.")
         approved = cpos_history.load_approved(
-            history_workspace, approved_history, _sha(resolved[2])
+            history_workspace,
+            approved_history,
+            _sha(resolved[2]),
+            signal_authority_verifier=(
+                None if signal_root is None else make_signal_authority_verifier(signal_root)
+            ),
         )
 
     def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
@@ -1830,6 +1842,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
             web_lookup=web_lookup,
+            signal_root=signal_root,
             _write_stack=write_stack,
         )
 
@@ -1937,6 +1950,39 @@ def _lock_for_write(
         )
 
 
+def _verified_historical_signal(
+    directory: Path,
+    workspace: Path | None,
+    history: cpos_history.EarlierInputs,
+    held: HandoffPlan | None,
+    signal_root: Path | None,
+) -> dict[str, Any] | None:
+    if history.prior is None:
+        return None if held is None else held.historical_signal_authority
+    hist_base = workspace if workspace is not None else workspace_of(directory)
+    hist_sig = AdmittedSignalSet()
+    if held is not None and held.historical_signal_authority is not None:
+        hist_sig = hist_sig.union(AdmittedSignalSet.from_dict(held.historical_signal_authority))
+    if hist_base is not None:
+        runs_dir = (
+            hist_base / "runs"
+            if hist_base.name != "runs" and (hist_base / "runs").is_dir()
+            else hist_base
+        )
+        if (
+            not (runs_dir / history.prior.folder).is_symlink()
+            and (runs_dir / history.prior.folder).is_dir()
+        ):
+            hist_sig = hist_sig.union(
+                cpos_history.historical_signal_authority(hist_base, history.prior, history.runs)
+            )
+    if signal_root is not None and hist_sig.items:
+        verify_admitted_signal(hist_sig, make_signal_authority_verifier(signal_root))
+    if held is not None:
+        return held.historical_signal_authority
+    return hist_sig.to_dict() if hist_sig.items else None
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     target: tuple[Path, Path, bytes, RunContext, Path],
     *,
@@ -1956,6 +2002,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
     web_lookup: str = "default",
+    signal_root: Path | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2179,6 +2226,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         prior_runs=history.runs,
         overflow_count=history.overflow_count,
         changes_note=note,
+        historical_signal_authority=_verified_historical_signal(
+            directory, workspace, history, held, signal_root
+        ),
         selection=selection,
         test_adaptations=test_adaptations,
         preset_requested_modules=pathway_modules(settings)
@@ -3439,6 +3489,29 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
     )
 
 
+def _handle_launch_prepare_error(
+    args: argparse.Namespace, context: RunContext | None, error: BaseException
+) -> int:
+    if isinstance(error, SignalAuthorityRevoked):
+        if args.live and context is not None:
+            run_id = (
+                f"{context.identity.issuer_id}-{context.run.as_of}"
+                f"-{context.run.pathway}-{args.config}"
+            )
+            run_dir = (
+                (ROOT / "runs" / run_id if args.out is None else Path(args.out))
+                .expanduser()
+                .resolve()
+            )
+            if not run_dir.is_symlink():
+                run_dir.mkdir(parents=True, exist_ok=True)
+                append_event(run_dir, "stopped", **stop_fields(error))
+        print(f"Stopped: {with_notes(error)}", file=sys.stderr)
+        return 1
+    print(error, file=sys.stderr)
+    return 2
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -3448,6 +3521,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     args = _parser().parse_args(argv)
     if args.config == HOST:
         return _main_host(args, allow_live=allow_live)
+    context: RunContext | None = None
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
@@ -3483,6 +3557,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             named_high=tuple(args.high_modules),
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
+            signal_root=args.signal_root,
         )
         efforts = (
             _high_efforts(
@@ -3499,9 +3574,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         lookup = settled_web_lookup(
             args.web_lookup, prepared.ordered, prepared.plan.run.case_kind, recorded
         )
-    except (ValueError, OSError, LivePauseInForce) as error:
-        print(error, file=sys.stderr)
-        return 2
+    except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
+        return _handle_launch_prepare_error(args, context, error)
     print(
         _readiness(
             prepared, args.config, args.ruling, web_lookup=args.web_lookup, web_hosts=args.web_host

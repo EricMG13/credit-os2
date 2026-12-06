@@ -1522,6 +1522,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         # The summary prepares in a temporary folder, so it names where the
                         # earlier runs are: the launcher's own `_engine` folder.
                         workspace=layout.engine,
+                        signal_root=layout.root,
                     )
                     after = folder_digest(files, answers)
                 except OSError as error:  # a file went away while it was being read: it changed
@@ -1536,7 +1537,10 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                     prepared.plan,
                     _sha256_bytes(context_bytes(answers)),
                 )
-            except ValueError as refusal:  # Refused, ContextRefused and LaunchRefused included
+            except (
+                SignalAuthorityRevoked,
+                ValueError,
+            ) as refusal:  # Refused, ContextRefused and LaunchRefused included
                 return {"error": _without_path(_without_path(str(refusal), files), work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(after, chosen)
@@ -2058,11 +2062,15 @@ def _fp_signal_authority(
 
 
 def _run_requires_signal_seal(layout_root: Path | None, req_root: Path) -> bool:
-    if layout_root is not None and (layout_root / "signal" / "signal.db").is_file():
-        return True
+    if layout_root is not None:
+        db_path = layout_root / "signal" / "signal.db"
+        if db_path.is_symlink() or db_path.is_file():
+            return True
     if not req_root.is_dir():
         return False
-    if any(not p.is_symlink() for p in req_root.glob(f"*/*/1{SIGNAL_AUTHORITY_NOTE}")):
+    if os.path.lexists(req_root / "CP-NEWS") or any(
+        p.is_symlink() or p.is_file() for p in req_root.glob(f"*/*/1{SIGNAL_AUTHORITY_NOTE}")
+    ):
         return True
     for rev_path in req_root.glob("*/*/1.review.json"):
         if rev_path.is_file() and not rev_path.is_symlink():
@@ -2482,6 +2490,7 @@ def _prepare_resume_candidate(
             workspace=layout.engine,
             approved_history=prior_arg,
             refresh_rv=False,
+            signal_root=layout.root,
         )
     except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
         shown = _without_path(str(err), layout.runs / old_record.id)
