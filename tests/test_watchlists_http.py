@@ -253,3 +253,50 @@ def test_watchlist_collection_stops_when_the_estimate_undercounts(
     monkeypatch.setattr(watchlist_routes, "MAX_RESPONSE_BYTES", 520)
     status, _, raw = signed_in.send("GET", COLLECTION)
     assert (status, json.loads(raw), public.call_count) == (413, RESPONSE_TOO_LARGE, 2)
+
+
+def _big(index: int, *, shared: bool) -> dict[str, object]:
+    items = [f"{index:03d}-{n:03d}" + "x" * 108 for n in range(480)]
+    return {"name": f"Big {index:03d}", "kind": "issuers", "items": items, "shared": shared}
+
+
+def test_one_account_cannot_make_the_shared_list_too_large_for_others(tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts"
+    token_a, token_b, _ = _mint_accounts(accounts)
+    account_a, account_b = Client(accounts, token_a), Client(accounts, token_b)
+    statuses = [account_a.send("POST", COLLECTION, _big(i, shared=True))[0] for i in range(90)]
+    status, _, raw = account_b.send("GET", COLLECTION)
+    assert status == 200
+    assert len(raw) <= watchlist_routes.MAX_RESPONSE_BYTES
+    assert set(statuses) <= {201, 409}
+    assert 409 in statuses
+
+
+def test_shared_budget_refusal_is_a_clear_409(tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts"
+    token_a, token_b, _ = _mint_accounts(accounts)
+    account_a, account_b = Client(accounts, token_a), Client(accounts, token_b)
+    for index in range(90):
+        if account_a.send("POST", COLLECTION, _big(index, shared=True))[0] != 201:
+            break
+    status, _, raw = account_b.send("POST", COLLECTION, _big(500, shared=True))
+    assert (status, json.loads(raw)["error"]) == (409, "shared_budget_exceeded")
+    kept = account_b.send("POST", COLLECTION, _big(501, shared=False))
+    assert kept[0] == 201
+    mine = json.loads(account_b.send("GET", COLLECTION)[2])["watchlists"]
+    private = next(row for row in mine if not row["shared"])
+    body = {key: private[key] for key in ("name", "kind", "items", "revision")}
+    status, _, raw = account_b.send(
+        "PUT", f"{COLLECTION}/{private['id']}", {**body, "shared": True}
+    )
+    assert (status, json.loads(raw)["error"]) == (409, "shared_budget_exceeded")
+
+
+def test_owner_budget_refusal_is_a_clear_409(tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts"
+    token_a, _, _ = _mint_accounts(accounts)
+    account_a = Client(accounts, token_a)
+    statuses = [account_a.send("POST", COLLECTION, _big(i, shared=False))[0] for i in range(90)]
+    assert 409 in statuses and set(statuses) <= {201, 409}
+    status, _, raw = account_a.send("POST", COLLECTION, _big(900, shared=False))
+    assert (status, json.loads(raw)["error"]) == (409, "owner_budget_exceeded")

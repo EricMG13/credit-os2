@@ -13,6 +13,7 @@ from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import (
     RESPONSE_LIMIT_MESSAGE,
+    BudgetExceeded,
     Forbidden,
     Missing,
     ResponseTooLarge,
@@ -46,6 +47,8 @@ def _guard[T](call: Callable[[], T]) -> T:
         raise _error(404, "not_found", str(error)) from None
     except RevisionConflict as error:
         raise _error(409, "revision_conflict", str(error)) from None
+    except BudgetExceeded as error:
+        raise _error(409, error.code, str(error)) from None
     except ResponseTooLarge as error:
         raise _error(413, "response_too_large", str(error)) from None
 

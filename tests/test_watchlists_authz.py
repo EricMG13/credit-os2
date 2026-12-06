@@ -1,5 +1,6 @@
 """Focused checks complementing the frozen watchlist and authorization examples."""
 
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -152,3 +153,32 @@ def test_watchlist_limit_is_per_owner(store: watchlists.WatchlistStore) -> None:
     with pytest.raises(watchlists.WatchlistError):
         store.create(OWNER, PAYLOAD, now=AT)
     assert store.create(replace(OWNER, id=2), PAYLOAD, now=AT)["ownerId"] == 2
+
+
+def test_concurrent_writers_at_the_shared_budget_boundary_admit_exactly_one(
+    store: watchlists.WatchlistStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = {"name": "Race", "kind": "issuers", "items": ["x" * 100] * 20, "shared": True}
+    probe = store.create(OWNER, payload, now=AT)
+    row_bytes = len(watchlists.json.dumps(probe, ensure_ascii=False).encode()) + 2
+    store.delete(OWNER, probe["id"])
+    monkeypatch.setattr(watchlists, "SHARED_BUDGET_BYTES", row_bytes * 3 // 2)
+    writers = [replace(OWNER, id=2), replace(OWNER, id=3)]
+    barrier = threading.Barrier(2)
+    outcomes: list[str] = []
+
+    def write(account: Account) -> None:
+        barrier.wait()
+        try:
+            store.create(account, payload, now=AT)
+            outcomes.append("ok")
+        except watchlists.BudgetExceeded as error:
+            outcomes.append(error.code)
+
+    threads = [threading.Thread(target=write, args=(account,)) for account in writers]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes) == ["ok", "shared_budget_exceeded"]
+    assert len(store.list_for(OWNER)) == 1
