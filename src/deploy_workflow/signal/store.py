@@ -22,6 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from deploy_workflow import platform_io
+from deploy_workflow.intel.email_parsers import VENDOR_FAMILY_BY_DOMAIN
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.fold import MIN_TITLE_WORDS, TITLE_WINDOW, link_key, title_key
 
@@ -1198,6 +1199,57 @@ def insert_source(db: sqlite3.Connection, name: str, kind: str, url: str, propos
     return source_id
 
 
+def create_vendor_email_source(
+    db: sqlite3.Connection, name: str, domain: str, created_by: str
+) -> int:
+    """Create an approved vendor_email source bound to one of the 11 allowlisted domains."""
+    dom = domain.strip().lower()
+    if dom not in VENDOR_FAMILY_BY_DOMAIN:
+        raise StoreError(f"unknown vendor email domain {domain!r}")
+    _require_name(name)
+    label = plain_text(name, MAX_SOURCE_NAME, "a source name")
+    if not created_by.strip():
+        raise StoreError("created_by must not be empty")
+    url, actor = f"vendor-email://{dom}", created_by.strip()
+    with _write_transaction(db):
+        if db.execute("SELECT 1 FROM sources WHERE url=?", (url,)).fetchone() is not None:
+            raise Conflict(f"source url {url!r} already exists")
+        source_id = fresh_id(db, "sources")
+        db.execute(
+            "INSERT INTO sources(id, name, kind, url, state, proposed_by, created_at,"
+            " shared_excerpt_permitted, ai_permitted, excerpt_epoch, ai_epoch)"
+            " VALUES(?, ?, ?, ?, 'approved', ?, ?, 0, 0, 1, 1)",
+            (source_id, label, VENDOR_EMAIL, url, actor, _utc_text(datetime.now(UTC))),
+        )
+        bump_signal_generation(db)
+    return source_id
+
+
+@dataclass(frozen=True)
+class EmailAudit:
+    """Metadata-only audit record for `email_ingest_audit` (never holds email prose)."""
+
+    source_id: int | None
+    transport: str
+    reason_code: str
+    count: int = 1
+    recorded_at: datetime | None = None
+
+
+def record_email_ingest_audit(db: sqlite3.Connection, audit: EmailAudit) -> None:
+    """Write a non-secret audit row into `email_ingest_audit`."""
+    ok_tr = audit.transport in ("cli", "http", "drop_dir")
+    if not ok_tr or audit.count < 1 or not audit.reason_code.strip():
+        raise StoreError("invalid email ingest audit parameters")
+    stamp = _utc_text(datetime.now(UTC) if audit.recorded_at is None else audit.recorded_at)
+    with _write_transaction(db):
+        q = (
+            "INSERT INTO email_ingest_audit(at, source_id, transport, reason_code, count)"
+            " VALUES(?,?,?,?,?)"
+        )
+        db.execute(q, (stamp, audit.source_id, audit.transport, audit.reason_code, audit.count))
+
+
 def _spelled_otherwise(db: sqlite3.Connection, url: str) -> bool:
     """Whether a stored source is this address in another spelling: one stored before its
     canonical form was (or a later rule of it), compared by its canonical form now. Sources are
@@ -1561,18 +1613,20 @@ def _earliest_match(
     another source, this title key within the window. A source never folds into itself by title,
     and a filing folds by its link only, in both directions: filings of one issuer from two filing
     sources share generic titles ("<issuer>: 8-K, current report") and are distinct filings."""
-    filing = f"(SELECT id FROM sources WHERE kind = '{FILING}')"
+    incoming = db.execute("SELECT kind FROM sources WHERE id=?", (source_id,)).fetchone()
+    if incoming is not None and incoming["kind"] == VENDOR_EMAIL:
+        return None
+    isolated = f"(SELECT id FROM sources WHERE kind IN ('{FILING}', '{VENDOR_EMAIL}'))"
     rows = db.execute(
         "SELECT id, published_at, link_key = ? AS same_link FROM stories"
-        f" WHERE link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {filing})"
+        f" WHERE link_key = ? OR (title_key = ? AND source_id != ? AND source_id NOT IN {isolated})"
         " UNION ALL"
         " SELECT s.id, s.published_at, 1 AS same_link FROM story_duplicates d"
         " JOIN stories s ON s.id = d.story_id WHERE d.link_key = ? AND s.source_id != ?",
         (lkey, lkey, tkey, source_id, lkey, source_id),
     ).fetchall()
-    incoming = db.execute("SELECT kind FROM sources WHERE id=?", (source_id,)).fetchone()
-    is_filing = incoming is not None and incoming["kind"] == FILING
-    long_title = len(tkey.split()) >= MIN_TITLE_WORDS and not is_filing
+    is_isolated = incoming is not None and incoming["kind"] == FILING
+    long_title = len(tkey.split()) >= MIN_TITLE_WORDS and not is_isolated
     found: list[tuple[datetime, int]] = []
     for row in rows:
         at = datetime.fromisoformat(row["published_at"])
@@ -1586,7 +1640,7 @@ def _fold_or_insert(
 ) -> Literal["new", "duplicate", "seen"]:
     if entry.published is not None:
         _utc_text(entry.published)  # refuses a time without a zone
-    lkey = link_key(entry.link)
+    lkey = entry.item_key if entry.item_key is not None else link_key(entry.link)
     tkey = title_key(entry.title)
     if db.execute(
         "SELECT 1 FROM stories WHERE source_id=? AND link_key=?"
@@ -1608,7 +1662,8 @@ def _fold_or_insert(
         return "duplicate"
     db.execute(
         "INSERT INTO stories(id, source_id, title, link, link_key, title_key, published_at,"
-        " fetched_at, summary, category) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " fetched_at, summary, category, display_only_url, fetch_eligible)"
+        " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             fresh_id(db, "stories"),
             source_id,
@@ -1620,6 +1675,8 @@ def _fold_or_insert(
             _utc_text(fetched_at),
             entry.summary,
             entry.category,
+            entry.display_only_url,
+            int(entry.fetch_eligible),
         ),
     )
     return "new"

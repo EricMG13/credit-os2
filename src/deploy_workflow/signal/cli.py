@@ -15,12 +15,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from deploy_workflow import platform_io
+from deploy_workflow.intel import sanitize
 from deploy_workflow.signal import (
     ai_run,
     cli_ai,
     cli_clean,
     cli_issuers,
     cli_logos,
+    email_ingest,
     fetch,
     groups,
     threads,
@@ -35,8 +37,10 @@ from deploy_workflow.signal.ingest import health, run_due
 from deploy_workflow.signal.store import (
     KINDS,
     StoreError,
+    create_vendor_email_source,
     open_db,
     propose_source,
+    set_source_policy,
     set_source_state,
     sources,
 )
@@ -69,6 +73,14 @@ def _parser() -> argparse.ArgumentParser:
     propose.add_argument("--by", required=True)
     for action in ("approve", "pause"):
         srcs.add_parser(action).add_argument("id", type=_positive_int)
+    add_ve = srcs.add_parser("add-vendor-email")
+    add_ve.add_argument("--domain", required=True)
+    add_ve.add_argument("--name", required=True)
+    add_ve.add_argument("--by", default="owner")
+    pol = srcs.add_parser("set-policy")
+    pol.add_argument("id", type=_positive_int)
+    pol.add_argument("--shared-excerpt", choices=("0", "1"), default=None)
+    pol.add_argument("--ai", choices=("0", "1"), default=None)
     srcs.add_parser("list")
     cli_clean.add_source_remove(srcs)
 
@@ -86,6 +98,10 @@ def _parser() -> argparse.ArgumentParser:
     imp = commands.add_parser("import", help="import an RSS or Atom feed file for a source")
     imp.add_argument("--source", type=_positive_int, required=True)
     imp.add_argument("file", type=Path)
+
+    imp_email = commands.add_parser("import-email", help="import a vendor email envelope")
+    imp_email.add_argument("--source", type=_positive_int, required=True)
+    imp_email.add_argument("file", type=Path)
 
     stories = commands.add_parser("stories")
     stories.add_argument("--limit", type=_positive_int, default=20)
@@ -187,6 +203,16 @@ def _sources(db: sqlite3.Connection, args: argparse.Namespace) -> None:
         check_form(args.url)
         check_address(args.url)
         propose_source(db, args.name, args.kind, args.url, args.by)
+    elif args.action == "add-vendor-email":
+        sid = create_vendor_email_source(db, args.name, args.domain, args.by)
+        print(f"{sid}  {args.name.strip()}  vendor-email://{args.domain.strip().lower()}")
+    elif args.action == "set-policy":
+        if args.shared_excerpt is None and args.ai is None:
+            raise StoreError("specify --shared-excerpt or --ai")
+        ex = None if args.shared_excerpt is None else bool(int(args.shared_excerpt))
+        ai = None if args.ai is None else bool(int(args.ai))
+        upd = set_source_policy(db, args.id, shared_excerpt_permitted=ex, ai_permitted=ai)
+        print(f"{args.id}: excerpt={upd['shared_excerpt_permitted']} ai={upd['ai_permitted']}")
     elif args.action == "list":
         _list_sources(db)
     elif args.action == "remove":
@@ -221,6 +247,18 @@ def _import_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     print(f"{name}: imported {outcome.new} new ({outcome.folded} folded)")
 
 
+def _import_email_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
+    flags = platform_io.flags("O_RDONLY", "O_NOFOLLOW", "O_CLOEXEC", "O_NONBLOCK")
+    try:
+        with os.fdopen(platform_io.regular_open(args.file, flags), "rb") as handle:
+            raw = handle.read(email_ingest.EMAIL_MAX_BYTES + 1)
+    except OSError as error:
+        raise StoreError(f"cannot read email file {args.file}: {error}") from error
+    pl = email_ingest.EmailPayload(raw, args.file.name)
+    out = email_ingest.import_email_bytes(db, args.source, pl, datetime.now(UTC), transport="cli")
+    print(f"source {args.source}: imported {out.new} new ({out.folded} folded)")
+
+
 def _stories_command(db: sqlite3.Connection, args: argparse.Namespace) -> None:
     _stories(db, args.limit)
 
@@ -231,6 +269,7 @@ _HANDLERS: dict[str, Handler] = {
     "topics": _topics,
     "ingest": _ingest_command,
     "import": _import_command,
+    "import-email": _import_email_command,
     "digests": cli_clean.run_digests,
     "threads": _moderate,
     "comments": _moderate,
@@ -276,7 +315,7 @@ def main(argv: Sequence[str] | None = None, ai: ai_run.Setup | None = None) -> i
         if args.command == "ai":
             return _ai(args, ai_run.Setup() if ai is None else ai)
         _dispatch(args)
-    except (StoreError, FetchRefused, FeedError, GroupError) as error:
+    except (StoreError, FetchRefused, FeedError, GroupError, sanitize.QuarantineError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except (sqlite3.Error, OverflowError, OSError) as error:  # a store that cannot be used

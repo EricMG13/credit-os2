@@ -64,6 +64,7 @@ from deploy_workflow.signal.routing import Incoming
 
 __all__ = [
     "AI_SWITCH",
+    "IMPORT_EMAIL_MAX_BODY",
     "IMPORT_MAX_BODY",
     "PAGE_PATHS",
     "REPLY_HEADERS",
@@ -84,7 +85,9 @@ PAGE_PATHS = frozenset({"/signal", "/signal/"})
 MAX_QUERY = 512
 MAX_BODY = 64 * 1024
 IMPORT_MAX_BODY = fetch.MAX_BYTES
+IMPORT_EMAIL_MAX_BODY = 2 * 1024 * 1024
 _IMPORT_PATH = re.compile(r"/signal/api/sources/[0-9]{1,18}/import")
+_IMPORT_EMAIL_PATH = re.compile(r"/signal/api/sources/[0-9]{1,18}/import-email", re.ASCII)
 TICK = 60.0  # seconds between two passes of the loop
 STOP_SECONDS = 5.0  # how long shutdown waits for a pass in flight (the thread is a daemon)
 AI_SWITCH = "CREDIT_OS_SIGNAL_AI"
@@ -525,10 +528,21 @@ class SignalHost:
         if len(query) > MAX_QUERY or not _QUERY.fullmatch(query):
             raise refuse(400, "the query string is not valid")
         is_import = handler.command == "POST" and _IMPORT_PATH.fullmatch(url.path) is not None
-        data = None if is_import else _body(handler)
+        is_email = handler.command == "POST" and _IMPORT_EMAIL_PATH.fullmatch(url.path) is not None
+        account = cast(_AccountHandler, handler).account
+        if is_email:
+            if account is None or account.disabled:
+                raise refuse(401, "sign in first")
+            if account.profile_type != "admin":
+                raise refuse(403, "only an Admin can do this")
+        data = None if (is_import or is_email) else _body(handler)
         if data and handler.command == "POST":
             _json_object(data, required=True)  # a body that is sent is an object on every route
-        account = cast(_AccountHandler, handler).account
+        raw_body = (
+            (lambda: handler.sized_body(IMPORT_EMAIL_MAX_BODY))
+            if is_email
+            else ((lambda: handler.sized_body(IMPORT_MAX_BODY)) if is_import else _unused_raw_body)
+        )
         request = Incoming(
             handler.command,
             url.path.removeprefix("/signal"),  # Signal's own routes start at /api/
@@ -536,9 +550,7 @@ class SignalHost:
             account,
             body=lambda: _json_object(data, required=True),
             optional_body=lambda: _json_object(data, required=False),
-            raw_body=(
-                (lambda: handler.sized_body(IMPORT_MAX_BODY)) if is_import else _unused_raw_body
-            ),
+            raw_body=raw_body,
         )
         return service.answer(self.loop.root, self.loop, request)
 

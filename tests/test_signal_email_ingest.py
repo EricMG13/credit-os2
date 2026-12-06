@@ -1,0 +1,275 @@
+"""Tests for vendor_email lifecycle, ingest, non-folding isolation, API, CLI, and EX-1."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import io
+import json
+import urllib.parse
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
+from email.message import Message
+from pathlib import Path
+from typing import Any
+
+import pytest
+from signal_app import PAGE, Live, short_folder, start_serving
+
+from deploy_workflow import http_base
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.intel import email_parsers as ep
+from deploy_workflow.intel import sanitize
+from deploy_workflow.signal import (
+    ai_tags,
+    cli,
+    email_ingest,
+    feedview,
+    filings,
+    ingest,
+    issuers,
+    logos,
+    store,
+    topics,
+)
+from deploy_workflow.signal.feeds import Entry
+from react_frontend import make_server, signal_host
+
+NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+URL = "https://www.spglobal.com/ratings/doc?docId=42"
+
+
+def _eml(dom: str, subj: str, body: str, mid: str = "<m1@v>") -> bytes:
+    mh = f"Message-ID: {mid}\r\n" if mid else ""
+    hdr = f"From: D <d@{dom}>\r\nSubject: {subj}\r\nDate: Tue, 01 Dec 2026 11:00:00 +0000\r\n"
+    return f"{hdr}{mh}Content-Type: text/plain; charset=utf-8\r\n\r\n{body}".encode()
+
+
+def _env(dom: str, subj: str, body: str, mid: str = "<m1@v>", folder: str = "Inbox") -> bytes:
+    b64 = base64.b64encode(_eml(dom, subj, body, mid)).decode("ascii")
+    ts = "2026-12-01T11:05:00Z"
+    doc = {"schema": "import_envelope/1", "exporter_version": "1.0", "mailbox_folder": folder}
+    return json.dumps({**doc, "exported_at_utc": ts, "raw_eml_b64": b64}).encode("utf-8")
+
+
+def _cli(root: Path, *args: str) -> tuple[int, str]:
+    buf = io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(buf):
+        return cli.main(["--root", str(root), *args]), buf.getvalue()
+
+
+def test_markets_taxonomy_creation_paused_and_rss_logo_exclusions(tmp_path: Path) -> None:
+    assert ai_tags.MARKETS == ep.MARKETS
+    with closing(store.open_db(tmp_path)) as db:
+        for dom in ep.VENDOR_FAMILY_BY_DOMAIN:
+            sid = store.create_vendor_email_source(db, f"V-{dom}", dom.upper(), "Ida")
+            r = db.execute("SELECT * FROM sources WHERE id=?", (sid,)).fetchone()
+            exp_row = (store.VENDOR_EMAIL, f"vendor-email://{dom}", "approved")
+            assert (r["kind"], r["url"], r["state"]) == exp_row
+            assert (r["shared_excerpt_permitted"], r["ai_permitted"]) == (0, 0)
+            assert (r["excerpt_epoch"], r["ai_epoch"]) == (1, 1)
+        with pytest.raises(store.Conflict):
+            store.create_vendor_email_source(db, "Dup", "spglobal.com", "Ida")
+        for bad in ("unknown.example", "syndtrak.com"):
+            with pytest.raises(store.StoreError):
+                store.create_vendor_email_source(db, "Bad", bad, "Ida")
+        sp_id = int(db.execute("SELECT id FROM sources LIMIT 1").fetchone()[0])
+
+        def _no_net(*_: object, **__: object) -> Any:
+            raise AssertionError("no net")
+
+        with pytest.raises(store.StoreError, match="vendor_email"):
+            ingest.import_feed_bytes(db, sp_id, b"<rss/>", NOW)
+        assert not ingest._plans(db, NOW, _no_net, filings.Pace())
+        assert not logos.run_due(db, NOW, _no_net)
+        with pytest.raises(store.StoreError, match="vendor_email"):
+            logos.refresh(db, sp_id, NOW, _no_net)
+        store.set_source_state(db, sp_id, "paused")
+        with pytest.raises(store.StoreError, match="approved"):
+            email_ingest.import_email_bytes(db, sp_id, _env("spglobal.com", "P", "B"), NOW)
+
+
+def test_email_ingest_policy_quarantine_isolation_dates_and_toctou(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        md_id = store.create_vendor_email_source(db, "Moodys", "moodys.com", "Ida")
+        ms_id = store.create_vendor_email_source(db, "MS", "morganstanley.com", "Ida")
+        news_id = store.propose_source(db, "Wire", "news", "https://wire.example/rss", "Ida")
+        store.set_source_state(db, news_id, "approved")
+        topics.add_topic(db, "Zeb", ["zebraco-covenant-waiver"], [], "Ida")
+        topics.add_topic(db, "Northbridge", ["Northbridge"], [], "Ida")
+        issuers.add_issuer(db, issuers.Form("Northbridge Holdings"), "Ida")
+
+        def imp(raw: bytes, *, target: int = sid, tr: str = "http") -> int:
+            return email_ingest.import_email_bytes(db, target, raw, NOW, transport=tr).new
+
+        body_a = f"zebraco-covenant-waiver\n{URL}"
+        raw_a = _env("spglobal.com", "Northbridge Holdings Credit Review Today", body_a)
+        assert imp(raw_a, tr="api") == 1
+        st = db.execute("SELECT * FROM stories WHERE source_id=?", (sid,)).fetchone()
+        assert (st["link"], st["summary"], st["display_only_url"]) == ("", "", URL)
+        assert st["fetch_eligible"] == 0 and str(st["link_key"]).startswith(
+            "vendor-email://spglobal.com/"
+        )
+        assert (
+            imp(_env("morganstanley.com", "Loan Primary", "Lender Call: 2026-12-15"), target=ms_id)
+            == 1
+        )
+        cals = db.execute(
+            "SELECT event_date, label FROM story_calendar_dates WHERE story_id=?",
+            (db.execute("SELECT id FROM stories WHERE source_id=?", (ms_id,)).fetchone()[0],),
+        ).fetchall()
+        assert [(r["event_date"], r["label"]) for r in cals] == [("2026-12-15", "Lender Call")]
+        assert not feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
+        nb = feedview.feed(db, "Ida", "latest", query="Northbridge").cards
+        assert [c.id for c in nb] == [st["id"]]
+        assert db.execute(
+            "SELECT market FROM story_markets WHERE story_id=?", (st["id"],)
+        ).fetchall()
+        assert imp(raw_a) == 0
+        # Cross-vendor shared Message-ID and >=5-word title must NOT fold across sources
+        md_env = _env("moodys.com", "Northbridge Holdings Credit Review Today", "Other")
+        assert imp(md_env, target=md_id) == 1
+        news_e = Entry(
+            "Northbridge Holdings Credit Review Today", "https://wire.example/1", NOW, "Wire"
+        )
+        assert store.add_story(db, news_id, news_e, NOW) == "new"
+        assert db.execute("SELECT COUNT(*) FROM story_duplicates").fetchone()[0] == 0
+        assert (
+            imp(_env("spglobal.com", "A1", "1", "")) == 1
+            and imp(_env("spglobal.com", "A1", "2", "")) == 1
+        )
+
+
+def test_email_policy_toctou_and_quarantine(tmp_path: Path, monkeypatch: Any) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        topics.add_topic(db, "Zeb", ["zebraco-covenant-waiver"], [], "Ida")
+
+        def imp(raw: bytes, *, target: int = sid, tr: str = "http") -> int:
+            return email_ingest.import_email_bytes(db, target, raw, NOW, transport=tr).new
+
+        assert imp(_env("spglobal.com", "Zebco", "zebraco-covenant-waiver")) == 1
+        st = db.execute("SELECT id FROM stories WHERE source_id=?", (sid,)).fetchone()
+        store.set_source_policy(db, sid, shared_excerpt_permitted=True, ai_permitted=True)
+        assert db.execute("SELECT summary FROM stories WHERE id=?", (st["id"],)).fetchone()[0] == ""
+        assert imp(_env("spglobal.com", "NB2", "Has zebraco-covenant-waiver", "<m2@v>")) == 1
+        assert feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
+        store.set_source_policy(db, sid, shared_excerpt_permitted=False)
+        assert not feedview.feed(db, "Ida", "latest", query="zebraco-covenant-waiver").cards
+
+        store.set_source_policy(db, sid, shared_excerpt_permitted=True)
+        orig = ep.parse_vendor_envelope
+
+        def flip(raw: bytes, **kw: Any) -> Any:
+            with closing(store.open_db(tmp_path)) as c2:
+                store.set_source_policy(c2, sid, shared_excerpt_permitted=False)
+            return orig(raw, **kw)
+
+        monkeypatch.setattr(ep, "parse_vendor_envelope", flip)
+        assert imp(_env("spglobal.com", "TOCTOU", "Secret", "<t@v>")) == 1
+        assert db.execute("SELECT summary FROM stories WHERE title='TOCTOU'").fetchone()[0] == ""
+        monkeypatch.undo()
+
+        before = db.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
+        bad = [
+            (_env("moodys.com", "W", "B"), "QUARANTINE_DOMAIN_MISMATCH"),
+            (_env("spglobal.com", "MNPI", "B"), "QUARANTINE_PRIVATE_MARKER"),
+            (_env("spglobal.com", "S", "B", folder="SyndTrak"), "QUARANTINE_SYNDTRAK"),
+            (_eml("spglobal.com", "Bare", "B"), "REJECT_UNATTESTED"),
+            (sanitize.OLE2_MAGIC + b"ole2", "REJECT_BINARY_MSG"),
+            (b"{bad", "REJECT_MALFORMED_ENVELOPE"),
+        ]
+        for raw_bad, exp_code in bad:
+            with pytest.raises(sanitize.QuarantineError) as exc:
+                imp(raw_bad, tr="cli")
+            assert exc.value.reason_code == exp_code
+        assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == before
+        aud = {r[0] for r in db.execute("SELECT reason_code FROM email_ingest_audit").fetchall()}
+        assert {code for _, code in bad} <= aud
+
+
+def test_http_api_signal_host_guards_and_cli_oversize_audit(tmp_path: Path) -> None:
+    root = tmp_path / "r"
+    with closing(store.open_db(root)) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+    host, sized_calls = signal_host.SignalHost(root, environ={}), 0
+
+    class _FakeHandler(http_base.Handler):
+        def __init__(self, acct: Account | None) -> None:
+            self.command, self.headers = "POST", Message()
+            self.headers["Content-Length"] = "100"
+            self.account = acct
+
+        def sized_body(self, limit: int) -> bytes:
+            nonlocal sized_calls
+            sized_calls += 1
+            return b""
+
+    url = urllib.parse.urlsplit(f"/signal/api/sources/{sid}/import-email")
+    for acct, exp_st in (
+        (None, 401),
+        (Account(1, "t", "o", "D", "d@e.org", None, None, "admin", NOW, True), 401),
+        (Account(1, "t", "o", "R", "r@e.org", None, None, "reader", NOW, False), 403),
+        (Account(1, "t", "o", "A", "a@e.org", None, None, "analyst", NOW, False), 403),
+    ):
+        with pytest.raises(http_base.Reply) as exc:
+            host.answer(_FakeHandler(acct), url)
+        assert exc.value.status == exp_st and sized_calls == 0
+
+    with short_folder() as td_raw:
+        td = Path(td_raw)
+        (td / "web").mkdir()
+        (td / "app").mkdir()
+        (td / "web" / "index.html").write_text(PAGE, encoding="utf-8")
+        for kw in ({"read_only": True}, {"synthetic": True, "launcher": ("true",)}):
+            with make_server(td / "app", web=td / "web", environ={}, **kw) as srv:
+                start_serving(srv, daemon=True)
+                port = srv.server_address[1]
+                hdrs = {"Host": f"127.0.0.1:{port}", "Origin": f"http://127.0.0.1:{port}"}
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                try:
+                    conn.request("POST", f"/signal/api/sources/{sid}/import-email", b"{}", hdrs)
+                    assert conn.getresponse().status == 404
+                    assert srv.signal is None
+                finally:
+                    conn.close()
+                    srv.shutdown()
+
+    with Live(root, signed_in=True) as app:
+        ac = f"credit_os_session={app.create_account_session('A', 'analyst')[1]}"
+        oc = f"credit_os_session={app.create_account_session('O', 'admin')[1]}"
+        ve, mb = "/api/sources/vendor-email", {"name": "M", "domain": "moodys.com"}
+        assert app.call("POST", ve, body=mb, cookie=ac)[0] == 403
+        st, _, created = app.call("POST", ve, body=mb, cookie=oc)
+        mid, pol_p = int(created["id"]), f"/api/sources/{created['id']}/policy"
+        assert st == 200
+        assert app.call("POST", pol_p, body={"shared_excerpt_permitted": 1}, cookie=oc)[0] == 400
+        assert app.call("POST", pol_p, body={"shared_excerpt_permitted": True}, cookie=oc)[0] == 200
+        imp = f"/api/sources/{mid}/import-email"
+        assert app.call("POST", imp, raw=b"{}", cookie=ac)[0] == 403
+        large = _env("moodys.com", "Moody's affirms Acme B1", "x" * 96_000)
+        assert len(large) > 65_536
+        exp = {"source_id": str(mid), "new": 1, "folded": 0, "total": 1}
+        assert app.call("POST", imp, raw=large, cookie=oc)[::2] == (200, exp)
+        over = {"Content-Length": str(email_ingest.EMAIL_MAX_BYTES + 1)}
+        assert app.call("POST", imp, raw=b"", headers=over, cookie=oc)[0] == 413
+
+
+def test_cli_vendor_email_and_oversize_audit(tmp_path: Path) -> None:
+    cr, ef, big = tmp_path / "cli_r", tmp_path / "m.json", tmp_path / "big.json"
+    ef.write_bytes(_env("rbccm.com", "RBC Wrap", "Loan commentary"))
+    big.write_bytes(b"x" * (email_ingest.EMAIL_MAX_BYTES + 1))
+    rc, out = _cli(
+        cr, "sources", "add-vendor-email", "--domain", "rbccm.com", "--name", "RBC", "--by", "I"
+    )
+    rid = int(out.split()[0])
+    assert rc == 0 and _cli(cr, "sources", "set-policy", str(rid), "--shared-excerpt", "1")[0] == 0
+    assert _cli(cr, "import-email", "--source", str(rid), str(ef))[0] == 0
+    assert _cli(cr, "import-email", "--source", str(rid), str(big))[0] == 2
+    with closing(store.open_db(cr)) as db:
+        assert db.execute("SELECT COUNT(*) FROM stories").fetchone()[0] == 1
+        codes = [r[0] for r in db.execute("SELECT reason_code FROM email_ingest_audit").fetchall()]
+        assert codes == ["IMPORTED", "REJECT_OVERSIZE_ENVELOPE"]
