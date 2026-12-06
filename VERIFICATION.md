@@ -56,6 +56,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** `renderer-handoffs-H4a`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
 - **Not verified:** Full weekly pytest suite; live LLM runs.
 
+## 2026-12-06 — Renderer Handoffs H4b: Stated Basis-Point Wording Fix (`feat/handoffs-h4b-stated-bps`)
+
+- **Scope & base:** Base `origin/main` `99519612c` (4 files, +225/-22). Fixed stated basis-point wording in `earningsDeltaData.ts` (`docs/TODO.md` #17 & #19) with independent fidelity tests.
+- **Gates & reviews:** Vitest 7 files (`278/278` passed incl. `notation.contract.test.ts`), `tsc`/`eslint`/`prettier`/`knip`/`build` (0), duplication `2.94%`, `gitleaks_pr_history.sh` (0); real Chrome 158 & Edge 158 `proof:connected` 2/2 PASS (`proof-artifacts/run-ZSLOiN`); `mx-precise` PASS (0H/0M/1L/1I), `mx-architect` whole-branch PASS (0H/0M/1L/1I).
+- **Ledger:** `renderer-handoffs-H4b`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
+- **Not verified:** Full web suite; live LLM runs.
+
 ## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
 
 - **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
