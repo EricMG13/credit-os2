@@ -1888,6 +1888,9 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # quarterly/LTM period sentence add text; only relative_value exceeds its prior ceiling (+231,
 # after the S7-T1 review reworded the period sentence twice), so only relative_value rises, to
 # 1,077,609; the other ten ceilings hold unchanged.
+# 2026-12-06 (D-03 / H5): _VOICE_HEAD adds 175 chars of \| pipe-escaping and table-id placement
+# guidance before METHOD_MARK; only relative_value (+2,090) and short_snapshot (+510) exceed
+# their prior ceilings, while the other nine ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
@@ -1900,8 +1903,8 @@ INSTRUCTION_BUDGET = {
     "distressed_restructuring": 1_188_321,
     "earnings_update": 661_559,
     "portfolio_decision": 956_947,
-    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
-    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
+    "relative_value": 1_080_889,  # G-29, O-9, D-03 (+2,090: pipe-escape & table-id sentence)
+    "short_snapshot": 166_553,  # O-9, D-03 (+510 over the old ceiling; 15 slack absorbed the rest)
 }
 
 
@@ -2624,9 +2627,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
 # Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
-# and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
+# and shortens the shared transport wording before METHOD_MARK. D-03 (H5) adds the \| pipe
+# escaping and table-id placement sentence to _VOICE_HEAD before METHOD_MARK, so the digest was
+# recomputed again. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
+    "b60c4958e6ea9893a1a456017a2e2eab7bee31a26f9666eaf8792e690ff423a6"
 )
 
 
@@ -11595,3 +11600,191 @@ def test_h02_prepare_refuses_held_run_directory_without_modifying_files(tmp_path
         (out / "workflow.json").read_bytes(),
         (out / "instructions/CP-0.md").read_bytes(),
     ) == before
+
+
+def test_handoff_schemas_is_stdlib_only_and_matches_launcher_and_reader_exports():
+    import ast
+    import sys
+
+    from deploy_workflow import handoff_schemas as schemas
+    from deploy_workflow.credit_os import handoff_fields as fields
+    from deploy_workflow.owners import cpos_launch_tables as tables
+
+    source_text = (ROOT / "src/deploy_workflow/handoff_schemas.py").read_text(encoding="utf-8")
+    tree = ast.parse(source_text)
+    imported_roots: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported_roots.update(alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported_roots.add(node.module.split(".", 1)[0])
+    assert imported_roots <= sys.stdlib_module_names
+    assert "deploy_workflow" not in imported_roots
+    assert "deploy_vii" not in imported_roots
+
+    assert fields.DIRECTIONS is schemas.DIRECTIONS is tables.DIRECTIONS is cpos_launch.DIRECTIONS
+    assert fields.EVENT_PREFIX is schemas.EVENT_PREFIX
+    assert fields.EVENT_HEADERS == list(schemas.EVENT_COLUMNS)
+    assert tables.EVENT_COLUMNS is schemas.EVENT_COLUMNS is cpos_launch.EVENT_COLUMNS
+    assert fields.EVENT_SHAPES is schemas.EVENT_SHAPES is tables.EVENT_SHAPES
+    assert fields.EVENT_STATUS is schemas.EVENT_STATUS is tables.EVENT_STATUS
+    assert fields.EVENT_STATUS is cpos_launch.EVENT_STATUS
+    assert fields.MAP_PREFIX is schemas.MAP_PREFIX
+    assert fields.MAP_HEADERS == list(schemas.EDGE_COLUMNS)
+    assert tables.EDGE_COLUMNS is schemas.EDGE_COLUMNS
+    assert fields.MAP_EDGES is schemas.MAP_EDGES is tables.MAP_EDGES
+    assert tables.FACTS is schemas.FACTS and fields._FACTS is schemas.FACTS
+    assert tables.DASHES is schemas.DASHES
+    assert fields.CHART_PREFIX is schemas.CHART_PREFIX
+    assert fields.CHART_LAST_COLUMNS == list(schemas.CHART_LAST_COLUMNS)
+    assert tables.CHART_LAST_COLUMNS is schemas.CHART_LAST_COLUMNS
+    assert fields.BRIDGE_HEADING is schemas.BRIDGE_HEADING
+    assert fields.ALLOCATION_HEADING is schemas.ALLOCATION_HEADING
+    assert fields.MONEY_UNIT is schemas.MONEY_UNIT is tables.MONEY_UNIT
+    assert fields.PLAIN_AMOUNT is schemas.PLAIN_NUMBER is tables.PLAIN_NUMBER
+    assert tables.PAIR_COLUMNS is schemas.PAIR_COLUMNS
+    assert tables.PEER_COLUMNS is schemas.PEER_COLUMNS
+    assert tables.YIELD_COLUMNS is schemas.YIELD_COLUMNS
+    assert tables.RECOVERY_BY_CLASS is schemas.RECOVERY_BY_CLASS
+    assert tables.DEBT_STACK_HEADING is schemas.DEBT_STACK_HEADING
+    assert tables.MARKET_YIELD_HEADING is schemas.MARKET_YIELD_HEADING
+
+    assert tables.NOT_SUPPLIED == "Not supplied:"
+    assert not fields.STATED_GAP.match("Not calculable: negative EBITDA")
+    assert fields.READER_STATED_GAP.match("Not calculable: negative EBITDA")
+
+
+def test_checker_catches_source_table_error_and_avoids_duplicate_faults(tmp_path):
+    prepared, task, context = good_task(tmp_path, "CP-4")
+    good = answer(context, list(prepared.plan.layout.routes))
+    check = checker(prepared.layout)
+    assert _checked_handoff(task, good.encode(), check) == ()
+
+    # Escaped backslash before pipe splits into 3 cells in source.py (2 in table_faults).
+    escape_table = (
+        "\n### Escaped backslash note\n\n"
+        "| Col A | Col B |\n| --- | --- |\n| left \\\\| right | ok |\n"
+    )
+    bad_escape = good.replace("## Gaps\n\nNone.", f"## Gaps\n{escape_table}")
+    escape_issues = _checked_handoff(task, bad_escape.encode(), check)
+    assert any("Malformed table at line" in issue for issue in escape_issues), escape_issues
+
+    # Body before first heading passes markdown_files when routes exist, but collapses store.
+    preamble = "Stray body before first heading.\n\n" + good
+    preamble_issues = _checked_handoff(task, preamble.encode(), check)
+    assert any("Body before first heading" in issue for issue in preamble_issues), preamble_issues
+
+    # A table already caught by table_faults is NOT duplicated with a second tableError message.
+    mismatch_table = "\n### Mismatched note\n\n| Col A | Col B |\n| --- | --- |\n| only one |\n"
+    bad_mismatch = good.replace("## Gaps\n\nNone.", f"## Gaps\n{mismatch_table}")
+    mismatch_issues = _checked_handoff(task, bad_mismatch.encode(), check)
+    assert any(
+        "Markdown table row does not match its header at line" in issue for issue in mismatch_issues
+    ), mismatch_issues
+    assert not any("Malformed table at line" in issue for issue in mismatch_issues), mismatch_issues
+
+
+def test_checker_catches_reader_fields_structural_error_without_duplicating_chart_issues(tmp_path):
+    prepared, task, context = good_task(tmp_path, "CP-4")
+    good = answer(context, list(prepared.plan.layout.routes))
+    check = checker(prepared.layout)
+
+    bad_summary = good.replace(
+        "## Calculations",
+        "### Reader summary\n\n| Bottom line | Confidence |\n| --- | --- |\n| x | High |\n\n"
+        "## Calculations",
+    )
+    summary_issues = _checked_handoff(task, bad_summary.encode(), check)
+    assert any("Reader summary is not in its two tables" in issue for issue in summary_issues), (
+        summary_issues
+    )
+
+    unknown_chart = good.replace(
+        "## Calculations",
+        "### Chart data: unrecognized figure\n\n| Foo | Bar |\n| --- | --- |\n| 1 | 2 |\n\n"
+        "## Calculations",
+    )
+    chart_err_issues = _checked_handoff(task, unknown_chart.encode(), check)
+    assert any(
+        "Chart data: unrecognized figure is not in its fixed table" in issue
+        for issue in chart_err_issues
+    ), chart_err_issues
+
+    # Existing chart_issues refusal on Chart data: covenant headroom is not duplicated.
+    bad_chart_val = good.replace("| 5.0 | 4.2 |", "| 5.0 | not_a_number |")
+    headroom_issues = _checked_handoff(task, bad_chart_val.encode(), check)
+    assert any("Chart data: covenant headroom" in issue for issue in headroom_issues)
+    assert not any("is not in its fixed table" in issue for issue in headroom_issues), (
+        headroom_issues
+    )
+
+    # Prefix collision guard: "Chart data: debt" is not suppressed by "Chart data: debt stack".
+    (tmp_path / "cp1").mkdir()
+    cp1_prep, cp1_task, cp1_ctx = good_task(tmp_path / "cp1", "CP-1")
+    cp1_good = answer(cp1_ctx, list(cp1_prep.plan.layout.routes))
+    cp1_prefix = re.sub(
+        r"### Chart data: debt stack\n\n(?:\|.*\n)+",
+        "### Chart data: debt\n\n| Foo | Bar |\n| --- | --- |\n| 1 | 2 |\n",
+        cp1_good,
+    )
+    cp1_issues = _checked_handoff(cp1_task, cp1_prefix.encode(), checker(cp1_prep.layout))
+    assert any("Chart data: debt stack" in issue for issue in cp1_issues), cp1_issues
+    assert any("Chart data: debt is not in its fixed table" in issue for issue in cp1_issues), (
+        cp1_issues
+    )
+
+
+def test_checker_skips_parser_parity_on_blocked_handoff(tmp_path):
+    prepared, task, context = good_task(tmp_path, "CP-4", "covenant_refinancing")
+    task = legal_declared(task, "none")
+    routes = [r for r in prepared.plan.layout.routes if r.module_id == "CP-4"]
+    blocked_text = blocked_cp4(context, routes)
+    escape_table = (
+        "\n### Escaped backslash note\n\n"
+        "| Col A | Col B |\n| --- | --- |\n| left \\\\| right | ok |\n"
+    )
+    blocked_with_escape = blocked_text.replace("## Gaps\n\nNone.", f"## Gaps\n{escape_table}")
+    check = checker(prepared.layout)
+    blocked_issues = _checked_handoff(task, blocked_with_escape.encode(), check)
+    assert blocked_issues == (), blocked_issues
+
+    unblocked_task = legal_declared(task, "executed")
+    unblocked_text = blocked_with_escape.replace(
+        "module_status: Blocked", "module_status: Complete"
+    )
+    unblocked_issues = _checked_handoff(unblocked_task, unblocked_text.encode(), check)
+    assert any("Malformed table at line" in issue for issue in unblocked_issues), unblocked_issues
+
+
+def test_every_module_prompt_carries_pipe_escape_and_table_id_placement_without_duplication(
+    tmp_path,
+):
+    _, texts = all_instructions(tmp_path, "lite_credit_assessment")
+    assert texts
+    placement = "on its own line immediately between the register heading and its pipe table"
+    for module, text in texts.items():
+        head = text.partition(cpos_launch.METHOD_MARK)[0]
+        assert "`\\|`" in head and "Markdown table cell" in head, module
+        assert "where used, place `<!-- table-id: ... -->`" in head, module
+        assert head.count(placement) == 1, module
+    assert "Nowhere write an HTML comment" in texts["CP-1"].partition(cpos_launch.METHOD_MARK)[0]
+
+    pinned_dir = tmp_path / "pinned"
+    pinned_dir.mkdir()
+    settings = context_file(pinned_dir, "lite_credit_assessment")
+    data = json.loads(settings.read_text())
+    data["assumptions"]["cp2a"] = {
+        "scenarios": [{"ebitda_decline_pct": "20", "interest_increase_pct": "10"}],
+        "rationale": "Committee stress case",
+    }
+    settings.write_text(json.dumps(data))
+    prepared = prepare(
+        settings, issuer_folder(pinned_dir), pinned_dir / "out", config="sol-medium", cap="20"
+    )
+    cp2a_head = (
+        (pinned_dir / "out" / prepared.plan.instructions["CP-2A"].path)
+        .read_text()
+        .partition(cpos_launch.METHOD_MARK)[0]
+    )
+    assert "<!-- table-id: T2DS.1 -->" in cp2a_head
+    assert cp2a_head.count("on its own line") == 1

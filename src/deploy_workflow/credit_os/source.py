@@ -16,6 +16,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Never
 
+from deploy_vii.markdown_comments import inline_comments
+
 HANDOFF_NAME = re.compile(r"CP-[A-Z0-9]+")
 MONTHS = (
     "January",
@@ -107,6 +109,11 @@ def equity_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
 # pulls in the engine's contracts and pydantic.
 TABLE_ROW = re.compile(r" {0,3}(\|.*?)\s*")
 SEPARATOR_ROW = re.compile(r"\|[\s:|\-]+\|")
+SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
+SEPARATOR_CELL = re.compile(r":?-+:?")
+TABLE_ID_TAG = re.compile(r"^\s*<!--\s*table-id\s*:\s*([\w.:-]+?)\s*-->\s*$", re.IGNORECASE)
+_PIPE_ESCAPE = re.compile(r"(\\+)\||\|")
+_UNESCAPED_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|\Z")
 
 
 def table_row(line: str) -> str | None:
@@ -116,26 +123,80 @@ def table_row(line: str) -> str | None:
 
 
 def source_table_cells(value: str) -> list[str]:
-    """Cells of one row: one boundary pipe is dropped each side, so `||` is an empty cell."""
-    inner = value.strip().removeprefix("|").removesuffix("|")
+    """Cells of one row: one unescaped boundary pipe is dropped each side, so `||` is an
+    empty cell, and odd/even backslash runs before `|` split or unescape cleanly."""
+    inner = value.strip().removeprefix("|")
+    cells: list[str] = []
+    parts: list[str] = []
+    pos = 0
     # Repeated cell values share one string. Interned strings are released when unreferenced on
     # the pinned Python (pyproject: >=3.13,<3.14); on 3.12 they would be immortal.
-    return [sys.intern(c.strip()) for c in re.split(r"(?<!\\)\|", inner)]
+    for match in _PIPE_ESCAPE.finditer(inner):
+        parts.append(inner[pos : match.start()])
+        slashes = len(match[1] or "")
+        parts.append("\\" * (slashes // 2))
+        pos = match.end()
+        if slashes % 2:
+            parts.append("|")
+        elif pos == len(inner):
+            break
+        else:
+            cells.append(sys.intern("".join(parts).strip()))
+            parts.clear()
+    parts.append(inner[pos:])
+    cells.append(sys.intern("".join(parts).strip()))
+    return cells
 
 
 def table_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
-    """The pipe table whose header is `lines[i]`; the separator row follows it."""
+    """The pipe table whose header is `lines[i]`; a malformed separator or row isolates into a
+    `tableError` block over the contiguous pipe rows instead of collapsing the handoff."""
+    start_idx = i
     start = i + 1
     headers = source_table_cells(lines[i])
-    i += 2
+    divider = table_row(lines[i + 1]) or ""
+    sep_cells = source_table_cells(divider)
+    end = i + 2
+    body_rows: list[tuple[int, str]] = []
+    while end < len(lines) and (text := table_row(lines[end])) is not None:
+        body_rows.append((end, text))
+        end += 1
+    raw = "\n".join(lines[start_idx:end])
+    if _UNESCAPED_TRAILING_PIPE.search(divider) is None or not all(
+        SEPARATOR_CELL.fullmatch(c) for c in sep_cells
+    ):
+        return {
+            "type": "tableError",
+            "line": start,
+            "message": f"Malformed table separator at line {start + 1}",
+            "raw": raw,
+        }, end
     rows = []
-    while i < len(lines) and (text := table_row(lines[i])) is not None:
+    for row_idx, text in body_rows:
         row = source_table_cells(text)
         if len(row) != len(headers):
-            raise ValueError(f"Malformed table at line {i + 1}")
-        rows.append({"line": i + 1, "cells": row})
-        i += 1
-    return {"type": "table", "line": start, "headers": headers, "rows": rows}, i
+            return {
+                "type": "tableError",
+                "line": start,
+                "message": f"Malformed table at line {row_idx + 1}",
+                "raw": raw,
+            }, end
+        rows.append({"line": row_idx + 1, "cells": row})
+    return {"type": "table", "line": start, "headers": headers, "rows": rows}, end
+
+
+def _fence_close(lines: list[str], i: int) -> int | None:
+    """Closing line index for a ``` fence at `lines[i]`, or None when unclosed."""
+    heads = (n for n in range(i + 1, len(lines)) if lines[n].startswith(("## ", "### ")))
+    stop = next(heads, len(lines))
+    close = next((n for n in range(i + 1, len(lines)) if lines[n].rstrip() == "```"), None)
+    if close is not None and close > stop:
+        fences = [n for n in range(i + 1, len(lines)) if lines[n].startswith("```")]
+        inside = [n for n in fences if n < close]
+        after = [n for n in fences if n > close]
+        if inside or len(after) % 2:
+            return None
+    return close
 
 
 def text_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
@@ -146,23 +207,13 @@ def text_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
     lines pair up and none has an info string (a heading-looking line inside code); otherwise it
     is unclosed and is a paragraph. A fence line ends the paragraph before it."""
     start = i + 1
-    if lines[i].startswith("```"):
-        heads = (n for n in range(i + 1, len(lines)) if lines[n].startswith(("## ", "### ")))
-        stop = next(heads, len(lines))
-        close = next((n for n in range(i + 1, len(lines)) if lines[n].rstrip() == "```"), None)
-        if close is not None and close > stop:
-            fences = [n for n in range(i + 1, len(lines)) if lines[n].startswith("```")]
-            inside = [n for n in fences if n < close]
-            after = [n for n in fences if n > close]
-            if inside or len(after) % 2:
-                close = None
-        if close is not None:
-            return {
-                "type": "text",
-                "line": start,
-                "end": close + 1,
-                "text": "\n".join(lines[i : close + 1]),
-            }, close + 1
+    if lines[i].startswith("```") and (close := _fence_close(lines, i)) is not None:
+        return {
+            "type": "text",
+            "line": start,
+            "end": close + 1,
+            "text": "\n".join(lines[i : close + 1]),
+        }, close + 1
     parts = [lines[i]]
     i += 1
     while (
@@ -177,58 +228,145 @@ def text_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
     return {"type": "text", "line": start, "end": i, "text": "\n".join(parts)}, i
 
 
-def parse_source(text: str) -> list[dict[str, Any]]:
-    """Keep every nonblank body line in one typed block with its source locator."""
-    lines = physical_lines(text)
-    sections: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-    i = 0
-    first = next((n for n, line in enumerate(lines) if line.strip()), None)
-    if first is not None and lines[first] == "---":
-        close = next((n for n in range(first + 1, len(lines)) if lines[n] == "---"), None)
-        if close is not None:
-            # YAML front matter: kept whole as the leading section, never dropped.
-            body = [line for line in lines[first + 1 : close] if line.strip()]
-            current = {"heading": "Front matter", "level": 2, "line": first + 1, "blocks": []}
-            if body:
-                start = next(n for n in range(first + 1, close) if lines[n].strip())
-                end = max(n for n in range(first + 1, close) if lines[n].strip()) + 1
-                current["blocks"].append(
-                    {
-                        "type": "text",
-                        "line": start + 1,
-                        "end": end,
-                        "text": "\n".join(lines[start:end]),
-                    }
-                )
-            sections.append(current)
-            current = None  # a stray body line after the marker is not front matter: it raises
-            i = close + 1
+def _clean_after_comments(line: str, text: str, *, keep_blank: bool = False) -> str:
+    if text != line and text.lstrip().startswith("#"):
+        text = text.strip()
+    return text if text.strip() or (keep_blank and not line.strip()) else ""
+
+
+def _strip_comments_and_table_ids(
+    lines: list[str], start: int
+) -> tuple[list[str], dict[int, str], int | None]:
+    """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line.
+
+    The third value is the 1-based line of a comment never closed by `-->`, else None: every line
+    after it is blank in the result, and the caller keeps the tail as a flagged block."""
+    cleaned = list(lines)
+    table_ids: dict[int, str] = {}
+    i, opened, opener = start, False, 0
     while i < len(lines):
         line = lines[i]
-        heading = re.match(r"^(#{1,4}) (.+)$", line)
+        if opened:
+            end = line.find("-->")
+            text, opened = ("", True) if end < 0 else inline_comments(line[end + 3 :])
+            opener = opener if end < 0 else i + 1
+            cleaned[i] = _clean_after_comments(line, text)
+            i += 1
+            continue
+        if line.startswith("```") and (close := _fence_close(lines, i)) is not None:
+            i = close + 1
+            continue
+        if match := TABLE_ID_TAG.fullmatch(line):
+            table_ids[i] = match[1]
+            cleaned[i] = ""
+            i += 1
+            continue
+        text, opened = inline_comments(line)
+        opener = i + 1
+        cleaned[i] = _clean_after_comments(line, text, keep_blank=True)
+        i += 1
+    return cleaned, table_ids, opener if opened else None
+
+
+def _unclosed_comment_block(raw_lines: list[str], opener: int) -> dict[str, Any]:
+    """The text from an unclosed `<!--` to the end of the file as a `tableError` block, the
+    reported-fault block the Evidence page and trace drawer already draw."""
+    tail = raw_lines[opener - 1 :]
+    tail[0] = tail[0][tail[0].rfind("<!--") :]
+    return {
+        "type": "tableError",
+        "line": opener,
+        "message": f"An HTML comment opened at line {opener} is never closed by -->",
+        "raw": "\n".join(tail),
+    }
+
+
+def _next_block(lines: list[str], i: int, heading: str) -> tuple[dict[str, Any], int]:
+    """Parse one block inside a section starting at `lines[i]`."""
+    line = lines[i]
+    if line == "```text" and heading.startswith("T4.4 —"):
+        return equity_block(lines, i)
+    if (
+        table_row(line) is not None
+        and i + 1 < len(lines)
+        and (divider := table_row(lines[i + 1])) is not None
+        and (SEPARATOR_ROW.fullmatch(divider) or SEPARATOR_LIKE.fullmatch(divider))
+    ):
+        return table_block(lines, i)
+    return text_block(lines, i)
+
+
+def _leading_front_matter(
+    raw_lines: list[str],
+) -> tuple[dict[str, Any] | None, int]:
+    """Extract leading YAML front matter if closed, else `(None, 0)`."""
+    first = next((n for n, line in enumerate(raw_lines) if line.strip()), None)
+    if first is None or raw_lines[first] != "---":
+        return None, 0
+    close = next((n for n in range(first + 1, len(raw_lines)) if raw_lines[n] == "---"), None)
+    if close is None:
+        return None, 0
+    # YAML front matter: kept whole as the leading section, never dropped.
+    section: dict[str, Any] = {
+        "heading": "Front matter",
+        "level": 2,
+        "line": first + 1,
+        "blocks": [],
+    }
+    if any(line.strip() for line in raw_lines[first + 1 : close]):
+        start = next(n for n in range(first + 1, close) if raw_lines[n].strip())
+        end = max(n for n in range(first + 1, close) if raw_lines[n].strip()) + 1
+        section["blocks"].append(
+            {
+                "type": "text",
+                "line": start + 1,
+                "end": end,
+                "text": "\n".join(raw_lines[start:end]),
+            }
+        )
+    return section, close + 1
+
+
+def parse_source(text: str) -> list[dict[str, Any]]:
+    """Keep every nonblank body line in one typed block with its source locator."""
+    raw_lines = physical_lines(text)
+    sections: list[dict[str, Any]] = []
+    front, i = _leading_front_matter(raw_lines)
+    if front is not None:
+        sections.append(front)
+    # a stray body line after the front-matter marker is not front matter: it raises
+    current: dict[str, Any] | None = None
+    lines, table_ids, unclosed = _strip_comments_and_table_ids(raw_lines, i)
+    pending_id: str | None = None
+    saw_heading = False
+    while i < len(lines):
+        if i in table_ids:
+            pending_id, saw_heading = table_ids[i], False
+            i += 1
+            continue
+        line = lines[i]
+        heading = re.match(r"^(#{1,6}) (.+)$", line)
         if heading:
             current = {"heading": heading[2], "level": len(heading[1]), "line": i + 1, "blocks": []}
             sections.append(current)
+            if pending_id is not None:
+                pending_id = None if saw_heading else pending_id
+                saw_heading = not saw_heading
             i += 1
-        elif not line.strip() or re.fullmatch(r"<!-- table-id: [\w.-]+ -->", line):
-            # Blank, or a transport identifier preserved in the downloadable original.
+        elif not line.strip():
             i += 1
         elif current is None:
             raise ValueError("Body before first heading")
         else:
-            if line == "```text" and current["heading"].startswith("T4.4 —"):
-                block, i = equity_block(lines, i)
-            elif (
-                table_row(line) is not None
-                and i + 1 < len(lines)
-                and (divider := table_row(lines[i + 1])) is not None
-                and SEPARATOR_ROW.fullmatch(divider)
-            ):
-                block, i = table_block(lines, i)
-            else:
-                block, i = text_block(lines, i)
+            block, i = _next_block(lines, i, current["heading"])
+            if block["type"] == "table" and pending_id is not None:
+                block["tableId"] = pending_id
+            pending_id, saw_heading = None, False
             current["blocks"].append(block)
+    if unclosed is not None:
+        if current is None:
+            raise ValueError("Body before first heading")
+        current["blocks"].append(_unclosed_comment_block(raw_lines, unclosed))
     return sections
 
 

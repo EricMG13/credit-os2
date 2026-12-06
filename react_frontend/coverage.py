@@ -161,7 +161,12 @@ def _cell(
         return {"state": "not-assessable"}, output
     cell = {"state": "assessed", "gaps": _stated_gaps(output, sections)}
     typed = coverage_typed.read(code, sections)
-    if output.get("issue") or typed.state == coverage_typed.UNREADABLE or typed.unknown:
+    if (
+        output.get("issue")
+        or output.get("tableWarnings")
+        or typed.state == coverage_typed.UNREADABLE
+        or typed.unknown
+    ):
         cell["issue"] = True  # A fixed table was not in its shape, so its figures are not read.
     if typed.unknown:  # Field names no list holds are counted, never dropped silently.
         cell["unknownFields"] = typed.unknown

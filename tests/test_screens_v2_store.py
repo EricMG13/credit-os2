@@ -58,16 +58,22 @@ def test_shared_v2_admin_and_explicit_baseline_cas(tmp_path: Path) -> None:
     assert "notify" not in visible
     with pytest.raises(screens.Forbidden):
         edit(2, admin=True, record=visible | {"notify": body["notify"]})
-    assert edit(2, admin=True, record=visible | {"deskDefault": True})["deskDefault"] is True
+    marked = edit(2, admin=True, record=visible | {"deskDefault": True})
+    assert marked["deskDefault"] is True and marked["revision"] == 2  # a desk change is a revision
     assert not owner.record_evaluation(key, True, {}, [], NOW)
-    assert owner.record_evaluation(key, 1, {"members": ["a"]}, [], NOW, expected_baseline=None)
+    assert owner.record_evaluation(key, 2, {"members": ["a"]}, [], NOW, expected_baseline=None)
     for _ in range(2):
-        assert not other.record_evaluation(key, 1, {}, [], NOW, expected_baseline=None)
+        assert not other.record_evaluation(key, 2, {}, [], NOW, expected_baseline=None)
     assert owner.to_evaluate()[0]["baseline"] == {"members": ["a"]}
-    edit(1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"})
+    with pytest.raises(screens.RevisionConflict):  # the read before the desk change is stale
+        edit(1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"})
+    edit(
+        1, admin=False, record=owner.get(1, key, schema=2) | {"name": "Changed"},
+        expected_revision=2,
+    )  # fmt: skip
     evaluated, _ = owner.evaluation_inputs()
     expected = body | {"id": key, "owner": 1, "name": "Changed", "deskDefault": True}
-    assert evaluated == [{"screen": expected, "revision": 2, "baseline": None}]
+    assert evaluated == [{"screen": expected, "revision": 3, "baseline": None}]
 
 
 def test_legacy_projection_budget(tmp_path: Path) -> None:

@@ -133,6 +133,43 @@ describe("a module's record", () => {
       "Fundamental credit: Synthetic adapter responses",
     ]);
   });
+
+  it("surfaces tableWarnings in Record issues via readerText and skips empty warning arrays", () => {
+    serve(null);
+    const warned: OutputEntry = {
+      output: {
+        id: "warn",
+        module: "CP-2A",
+        label: "Downside",
+        href: "cp2a.md",
+        sha256: "b".repeat(64),
+        tableWarnings: ["Malformed table row at line 12 in CP-2A"],
+      },
+      sections: [],
+      selected: true,
+    };
+    const clean: OutputEntry = {
+      output: {
+        id: "clean",
+        module: "CP-1",
+        label: "Foundation",
+        href: "cp1.md",
+        sha256: "c".repeat(64),
+        tableWarnings: [],
+      },
+      sections: [],
+      selected: true,
+    };
+    showRecord(recorded, [warned, clean], "record/CP-2A");
+    expect(
+      screen.getByRole("heading", { level: 4, name: "Downside · Handoff issues" }),
+    ).toBeVisible();
+    expect(screen.getByText("Malformed table row at line 12 in Downside")).toBeVisible();
+    cleanup();
+
+    showRecord(recorded, [clean], "record/CP-1");
+    expect(screen.queryByRole("heading", { level: 4, name: /Handoff issues/ })).toBeNull();
+  });
 });
 
 describe("the delivery line", () => {
