@@ -1,12 +1,14 @@
 // Opens the built library from file:// in a headless Chromium browser and checks the page.
 // Usage: node scripts/open-from-disk.mjs [distDir]
 // Exit 0: every page check passed. 1: a check failed. 77: no browser found and CI is unset.
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { chromium } from "playwright";
+import { readConnectedAsset } from "./connected-static.mjs";
 import { assetProblems, fontProblems, referencedAssets } from "./assets.mjs";
 import { classProblems, focusOutlineProblems, NOT_CLASSES } from "./classes.mjs";
 import { checkKitInChrome } from "./kit-chrome.mjs";
@@ -153,9 +155,6 @@ function checkDefaultAddress(label, browser, folder, expected) {
   return ok;
 }
 
-// Positive control for the violation detector. A copy of the built page gets an inline <style>
-// element, which the policy forbids, so the browser must log a violation. If it does not, the
-// browser's log never reaches this script and a green run on the real page proves nothing.
 function connectedNewsSnapshot() {
   const sha = "a".repeat(64);
   const b = (line, value) => ({ type: "text", line, end: line, text: value });
@@ -263,8 +262,10 @@ function connectedNewsSnapshot() {
           ]),
           sec("Findings", 2, 5),
           sec("Bottom line", 3, 7, [
-            b(8, "Liquidity strengthened after senior notes pricing."),
-            b(9, "Basis: Bloomberg [news_pack:np-001]."),
+            b(
+              8,
+              "Liquidity strengthened after senior notes pricing.\nBasis: Bloomberg [news_pack:np-001].",
+            ),
           ]),
           sec("Key findings", 3, 11, [
             b(12, "1. Senior notes extend near-term maturities to 2031."),
@@ -343,67 +344,29 @@ const MIME_TYPES = {
   ".json": "application/json; charset=utf-8",
 };
 
-function dumpUrl(browser, url) {
-  return new Promise((resolve, reject) => {
-    const profile = mkdtempSync(path.join(tmpdir(), "credit-os-profile-"));
-    const args = [
-      "--headless=new",
-      "--dump-dom",
-      "--virtual-time-budget=5000",
-      "--enable-logging=stderr",
-      `--user-data-dir=${profile}`,
-      "--disable-gpu",
-      ...(process.env["CI"] ? ["--no-sandbox"] : []),
-      url,
-    ];
-    const child = spawn(browser, args, { stdio: ["ignore", "pipe", "pipe"] });
-    const stdout = [];
-    const stderr = [];
-    let timedOut = false;
-    child.stdout.on("data", (chunk) => stdout.push(chunk));
-    child.stderr.on("data", (chunk) => stderr.push(chunk));
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, browserTimeoutMs);
-    const cleanProfile = () =>
-      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      cleanProfile();
-      reject(error);
-    });
-    child.once("close", () => {
-      clearTimeout(timer);
-      cleanProfile();
-      if (timedOut) {
-        reject(
-          new Error(`the browser did not finish within ${browserTimeoutMs} ms and was killed`),
-        );
-        return;
-      }
-      resolve({
-        dom: Buffer.concat(stdout).toString("utf8"),
-        log: Buffer.concat(stderr).toString("utf8"),
-      });
-    });
-  });
-}
-
+// The connected proof serves an in-memory HTML copy over HTTP. The shipped file:// policy stays
+// at connect-src 'none' and is exercised by the offline checks.
 async function checkConnectedNewsAndEvidence({ browser, folder }) {
-  const htmlPath = path.join(folder, "connected.html");
-  if (!existsSync(htmlPath)) {
+  const { body: html } = readConnectedAsset(folder, "/connected.html");
+  if (!html) {
     console.log("FAIL connected bundle present: missing connected.html");
     return false;
   }
-  const connectedHtml = readFileSync(htmlPath, "utf8")
+  const connectedHtml = html
+    .toString("utf8")
     .replace("connect-src 'none'", "connect-src 'self'")
     .replaceAll('src="./', 'src="/')
     .replaceAll('href="./', 'href="/');
-  const root = path.resolve(folder);
   const snapshotJson = JSON.stringify(connectedNewsSnapshot());
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    let url;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch (error) {
+      if (!(error instanceof TypeError)) console.error("Invalid connected request", error);
+      res.writeHead(400).end();
+      return;
+    }
     if (url.pathname === "/connected/snapshot" && url.searchParams.get("run") === "nb-news") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(snapshotJson);
@@ -419,71 +382,78 @@ async function checkConnectedNewsAndEvidence({ browser, folder }) {
       res.end(connectedHtml);
       return;
     }
-    const cleanPath = decodeURIComponent(url.pathname).replace(/^\/+/, "");
-    const target = path.resolve(root, cleanPath);
-    if (!target.startsWith(`${root}${path.sep}`) || !existsSync(target)) {
-      res.writeHead(404);
-      res.end("not found");
-      return;
-    }
-    const ext = path.extname(target);
-    res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
-    res.end(readFileSync(target));
+    const { status, body, extension } = readConnectedAsset(folder, url.pathname);
+    res.writeHead(status, { "Content-Type": MIME_TYPES[extension] ?? "application/octet-stream" });
+    res.end(body);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    await new Promise((resolve) => server.close(resolve));
-    console.log("FAIL connected server failed to bind an ephemeral port");
-    return false;
-  }
+  let chrome;
   try {
-    const base = `http://127.0.0.1:${address.port}/report/nb-news`;
-    const newsPage = await dumpUrl(browser, `${base}#news`);
-    const newsBody = (/<body[\s\S]*<\/body>/i.exec(newsPage.dom)?.[0] ?? newsPage.dom).replace(
-      /<[^>]+>/g,
-      " ",
-    );
-    const newsProblems = [
-      ...problems(newsPage.log),
-      ...["Issuer news", "Trailing 3M", "Credit event timeline", "Priced senior secured notes"]
-        .filter((expected) => !newsBody.includes(expected))
-        .map((missing) => `missing "${missing}"`),
-      ...["CP-NEWS", "news_pack:np-001", "https://www.bloomberg.com"]
-        .filter((forbidden) => newsPage.dom.includes(forbidden))
-        .map((leaked) => `forbidden "${leaked}"`),
-    ];
-    const newsOk = newsProblems.length === 0;
-    console.log(`${newsOk ? "PASS" : "FAIL"} connected #news tab renders without raw tokens`);
-    for (const issue of newsProblems) console.log(`  ${issue}`);
-
-    const evidencePage = await dumpUrl(browser, `${base}#evidence/sources`);
-    const evidenceProblems = [
-      ...problems(evidencePage.log),
-      ...(evidencePage.dom.includes('href="https://www.bloomberg.com/news/articles/nb-001"')
-        ? []
-        : ["missing rendered https Vendor login href on #evidence"]),
-      ...(evidencePage.dom.includes("Vendor login")
-        ? []
-        : ['missing "Vendor login" badge on #evidence']),
-      ...(evidencePage.dom.includes('target="_blank"') && evidencePage.dom.includes("noopener")
-        ? []
-        : ['missing target="_blank" / rel="noopener" on Vendor login link']),
-    ];
-    const evidenceOk = evidenceProblems.length === 0;
-    console.log(`${evidenceOk ? "PASS" : "FAIL"} connected #evidence renders Vendor login link`);
-    for (const issue of evidenceProblems) console.log(`  ${issue}`);
-    return newsOk && evidenceOk;
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No assigned HTTP port");
+    const origin = `http://127.0.0.1:${address.port}`;
+    for (const [request, expected] of [
+      ["/%", 400],
+      ["/assets/", 404],
+    ]) {
+      const response = await fetch(origin + request);
+      await response.text();
+      if (response.status !== expected) throw new Error(`${request}: expected HTTP ${expected}`);
+    }
+    chrome = await chromium.launch({ executablePath: browser, timeout: browserTimeoutMs });
+    const page = await chrome.newPage();
+    page.setDefaultTimeout(Math.min(browserTimeoutMs, 10_000));
+    const issues = [];
+    page.on("pageerror", (error) => issues.push(error.message));
+    page.on("console", (message) => issues.push(...problems(message.text())));
+    const base = `${origin}/report/nb-news`;
+    await page.goto(`${base}#news`);
+    await page.getByRole("heading", { name: "Issuer news", level: 2 }).waitFor();
+    for (const expected of ["Trailing 3M", "Priced senior secured notes"]) {
+      await page.getByText(expected, { exact: true }).first().waitFor();
+    }
+    await page.getByRole("grid", { name: "Credit event timeline" }).waitFor();
+    const newsHtml = await page.content();
+    for (const forbidden of ["CP-NEWS", "news_pack:np-001", "https://www.bloomberg.com"]) {
+      if (newsHtml.includes(forbidden)) issues.push(`News displays "${forbidden}"`);
+    }
+    await page.getByRole("button", { name: "Show sources for the news bottom line" }).click();
+    const drawer = page.getByRole("dialog");
+    await checkVendorAnchor(drawer, "Trace", issues);
+    await page.goto(`${base}#evidence/sources`);
+    await checkVendorAnchor(page.locator('[data-report-tab="evidence"]'), "Evidence", issues);
+    for (const issue of issues) console.log(`  ${issue}`);
+    console.log(`${issues.length === 0 ? "PASS" : "FAIL"} connected HTTP News, Trace and Evidence`);
+    return issues.length === 0;
   } catch (error) {
     console.log(
       `FAIL connected News & Evidence check threw: ${error instanceof Error ? error.message : String(error)}`,
     );
     return false;
   } finally {
-    await new Promise((resolve) => server.close(resolve));
+    await chrome?.close();
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
   }
 }
 
+async function checkVendorAnchor(scope, label, issues) {
+  const anchor = scope.locator('a[href="https://www.bloomberg.com/news/articles/nb-001"]').first();
+  await anchor.waitFor();
+  await scope.getByText("Vendor login", { exact: true }).first().waitFor();
+  if (
+    (await anchor.getAttribute("target")) !== "_blank" ||
+    (await anchor.getAttribute("rel")) !== "noopener noreferrer"
+  ) {
+    issues.push(`${label} Vendor login anchor lacks target="_blank" or rel="noopener noreferrer"`);
+  }
+}
+
+// Positive control for the violation detector. A copy of the built page gets an inline <style>
+// element, which the policy forbids, so the browser must log a violation. If it does not, the
+// browser's log never reaches this script and a green run on the real page proves nothing.
 function canary(browser, folder, scratch) {
   const copy = path.join(scratch, "canary");
   cpSync(folder, copy, { recursive: true });
@@ -524,7 +494,7 @@ try {
   const dataFile = path.join(folder, "data.js");
   const original = readFileSync(dataFile, "utf8");
   const results = [checkAssets(folder), checkStyleUrls(folder), checkClasses(folder)];
-  results.push(await checkConnectedNewsAndEvidence({ browser, folder }));
+  results.push(await checkConnectedNewsAndEvidence({ browser, folder: distDir }));
   if (!connectedOnly) {
     results.push(checkDefaultAddress("data.js present", browser, folder, "No runs yet"));
     // The dump is the live DOM: a style element injected by a library would appear in it.

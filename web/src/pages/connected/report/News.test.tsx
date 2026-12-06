@@ -1,7 +1,17 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PublishedSource, PublishedTraceProvider } from "./PublishedTrace";
+import { NewsPackText } from "./newsPackLinks";
+import { newsParagraphParts } from "./newsModel";
 import { ReportReader } from "../ReportLibrary";
-import type { Block, NewsPackEvidence, NewsPackLink, Section, Snapshot } from "../publishedReport";
+import {
+  evidencePath,
+  type Block,
+  type NewsPackEvidence,
+  type NewsPackLink,
+  type Section,
+  type Snapshot,
+} from "../publishedReport";
 import { EVENT_HEADERS } from "../visuals/EventLane";
 
 const textBlock = (line: number, text: string): Block => ({ type: "text", line, end: line, text });
@@ -21,23 +31,24 @@ const sec = (heading: string, level: number, line: number, blocks: Block[] = [])
 const SHA_CREDIT = "2".repeat(64);
 const SHA_NEWS = "9".repeat(64);
 
+const VALID_LINK: NewsPackLink = {
+  citationId: "news_pack:np-001",
+  displayOnlyUrl: "https://www.bloomberg.com/news/articles/nb-001",
+  badge: "Vendor login",
+  fetchEligible: false,
+  sourceName: "Bloomberg News",
+  title: "Northbridge prices $500M senior secured notes due 2031",
+  publishedAt: "2026-10-14",
+};
+
 function makeNewsPack(overrides: Partial<NewsPackEvidence> = {}): NewsPackEvidence {
-  const validLink: NewsPackLink = {
-    citationId: "news_pack:np-001",
-    displayOnlyUrl: "https://www.bloomberg.com/news/articles/nb-001",
-    badge: "Vendor login",
-    fetchEligible: false,
-    sourceName: "Bloomberg News",
-    title: "Northbridge prices $500M senior secured notes due 2031",
-    publishedAt: "2026-10-14",
-  };
   return {
     windowLabel: "Trailing 3M",
     windowFrom: "2026-07-15",
     windowTo: "2026-10-15",
     asOf: "2026-10-15",
     lookbackPreset: "3M",
-    links: { [validLink.citationId]: validLink },
+    links: { [VALID_LINK.citationId]: VALID_LINK },
     ...overrides,
   };
 }
@@ -163,11 +174,16 @@ function buildSnapshot({
   includeNews = true,
   newsPack = makeNewsPack(),
   asOf = "2026-10-15",
+  newsMetadata,
 }: {
   newsSections?: Section[];
   includeNews?: boolean;
   newsPack?: NewsPackEvidence | null;
-  asOf?: string;
+  asOf?: string | null;
+  newsMetadata?: {
+    state?: { established: boolean; declared: null };
+    events?: { table: number; gap: string }[];
+  };
 } = {}): Snapshot {
   const modules: Record<string, { outputs: string[]; default: string }> = {
     "CP-2": { outputs: ["nb/cp2"], default: "nb/cp2" },
@@ -204,6 +220,7 @@ function buildSnapshot({
             module: "CP-NEWS",
             sha256: SHA_NEWS,
             label: "CP-NEWS",
+            ...newsMetadata,
             href: "",
           },
         }
@@ -394,11 +411,25 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
           ["—", "—", "—", "Not supplied: no dated catalysts", "—", "—", "—"],
         ]),
       ]),
+      sec("Gaps", 3, 12, [
+        tableBlock(13, ["Severity", "Gap", "Impact"], [["High", "Subject coverage limited", ""]]),
+      ]),
     ];
     const main = await openReport("#news", buildSnapshot({ newsSections: gapSections }));
     expect(await within(main).findByText(/Not supplied: no dated events/)).toBeVisible();
     expect(within(main).getByText(/Not supplied: no dated catalysts/)).toBeVisible();
+    expect(
+      within(main).getByRole("button", {
+        name: "Show sources for coverage gap: Subject coverage limited",
+      }),
+    ).toBeVisible();
     expect(within(main).queryByRole("grid", { name: "Credit event timeline" })).toBeNull();
+    for (const name of ["timeline gap", "catalyst gap"]) {
+      fireEvent.click(within(main).getByRole("button", { name: `Show sources for ${name}` }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("Not supplied");
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    }
     cleanup();
 
     const missingMain = await openReport(
@@ -436,6 +467,131 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
 
     await openReport("#overview", buildSnapshot({ includeNews: false, newsPack: null }));
     expect(screen.queryByRole("list", { name: "Frozen issuer news highlights" })).toBeNull();
+  });
+
+  it("uses the pack cutoff for both the freeze label and event selection", async () => {
+    const main = await openReport("#overview", buildSnapshot({ asOf: null }));
+    expect(within(main).getByText("Frozen as of 15 Oct 2026")).toBeVisible();
+    expect(within(main).queryByText("Post-cutoff preliminary earnings flash")).toBeNull();
+  });
+
+  it.each([null, "2026-02-31", "2026-10-15\n"])(
+    "omits the strip without a valid cutoff (%s)",
+    async (asOf) => {
+      const main = await openReport("#overview", buildSnapshot({ asOf, newsPack: null }));
+      expect(
+        within(main).queryByRole("list", { name: "Frozen issuer news highlights" }),
+      ).toBeNull();
+    },
+  );
+
+  it("withholds dated catalysts when the analysis is not established", async () => {
+    const main = await openReport(
+      "#news",
+      buildSnapshot({
+        newsMetadata: { state: { established: false, declared: null } },
+      }),
+    );
+    expect(within(main).queryByText("Quarterly leverage covenant compliance test")).toBeNull();
+    expect(within(main).getByText(/dated events are withheld because the state/)).toBeVisible();
+  });
+
+  it("keeps the recorded catalyst gap alongside published events", async () => {
+    const main = await openReport(
+      "#news",
+      buildSnapshot({
+        newsMetadata: { events: [{ table: 29, gap: "The issuer supplied no January dates." }] },
+      }),
+    );
+    expect(within(main).getByText("Quarterly leverage covenant compliance test")).toBeVisible();
+    expect(within(main).getByText("The issuer supplied no January dates.")).toBeVisible();
+  });
+
+  it("keeps blank analytical cells distinct from recorded labels and zero", async () => {
+    const main = await openReport(
+      "#news",
+      buildSnapshot({
+        newsSections: [
+          sec("Credit event timeline", 3, 18, [
+            tableBlock(
+              19,
+              ["Date", "Pillar", "Event", "Direction", "Corroboration"],
+              [["2026-10-14", "Financing", "Notes priced", "", ""]],
+            ),
+          ]),
+          sec("Events: Issuer news catalysts", 3, 28, [
+            tableBlock(29, EVENT_HEADERS, [
+              ["2026-12-01", "day", "2026-10-14", "Test date", "", "", ""],
+            ]),
+          ]),
+          sec("Source coverage and gaps", 3, 33, [
+            tableBlock(
+              34,
+              ["Lane", "Status", "Admitted", "Notes"],
+              [
+                ["Press releases", "Covered", "", ""],
+                ["Ratings", "Covered", "0", ""],
+              ],
+            ),
+          ]),
+        ],
+      }),
+    );
+    expect(main).not.toHaveTextContent(/Neutral|Reported|Scheduled/);
+    const lanes = within(main).getByRole("list", { name: "News source coverage" });
+    const [blank, zero] = within(lanes).getAllByRole("listitem");
+    expect(blank).not.toHaveTextContent("0 admitted");
+    expect(zero).toHaveTextContent("0 admitted");
+  });
+
+  it.each([false, true])(
+    "excludes uncited vendor links (news module selected: %s)",
+    async (includeNews) => {
+      const main = await openReport(
+        "#evidence/sources",
+        buildSnapshot({ includeNews, newsSections: [] }),
+      );
+      expect(within(main).queryByRole("link", { name: "news_pack:np-001" })).toBeNull();
+    },
+  );
+
+  it("keeps a citation in another module's Evidence handoff as plain text", async () => {
+    const snap = buildSnapshot();
+    snap.workspace.handoffs[SHA_CREDIT] = [
+      sec("Bottom line", 3, 3, [textBlock(4, "Basis: [news_pack:np-001].")]),
+    ];
+    const main = await openReport(`#evidence/nb%2Fcp2~${SHA_CREDIT}-4`, snap);
+    expect(main).toHaveTextContent("news_pack:np-001");
+    expect(within(main).queryByRole("link", { name: "news_pack:np-001" })).toBeNull();
+  });
+
+  it("keeps another module's Trace citation as plain text", async () => {
+    const snapshot = buildSnapshot();
+    const output = snapshot.workspace.outputs["nb/cp2"];
+    if (!output) throw new Error("Missing the fundamental credit fixture output.");
+    const entry = {
+      output,
+      selected: true,
+      sections: [
+        sec("Key findings", 3, 3, [textBlock(4, "Cover is thin.\nBasis: [news_pack:np-001].")]),
+      ],
+    };
+    render(
+      <PublishedTraceProvider
+        snapshot={snapshot}
+        folder="nb-2026"
+        entries={[entry]}
+        route="overview"
+      >
+        <PublishedSource href={evidencePath("nb-2026", entry, 4)} name="interest cover">
+          View source
+        </PublishedSource>
+      </PublishedTraceProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Show sources for interest cover" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("news_pack:np-001");
+    expect(within(dialog).queryByRole("link", { name: "news_pack:np-001" })).toBeNull();
   });
 
   it("allows only valid https Vendor login hyperlinks inside Evidence and rejects unsafe schemes or fetchable flags", async () => {
@@ -512,4 +668,77 @@ describe("CP-NEWS Issuer Report UI (News tab, Overview NewsStrip, Trace/Evidence
       expect(within(main).queryByRole("link", { name: unsafeId })).toBeNull();
     }
   });
+});
+
+const token = "news_pack:np-001";
+const portal = "https://www.bloomberg.com/news/articles/nb-001";
+it.each([
+  ` ${portal}`,
+  `${portal} `,
+  "https://unknown.example/article",
+  "https://evil-app.creditsights.com/article",
+  "https://analyst:secret@app.creditsights.com/article",
+  "https://app.creditsights.com:8443/article",
+])("rejects an unsafe vendor URL (%s)", (displayOnlyUrl) => {
+  const newsPack = makeNewsPack();
+  newsPack.links[token] = { ...VALID_LINK, displayOnlyUrl };
+  render(<NewsPackText text={`[${token}]`} newsPack={newsPack} />);
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+it.each(["news_pack:NP-001", "NEWS_PACK:np-001", "news_pack:np-001:other", "news_pack:np-001-"])(
+  "resolves only an exact case-sensitive citation (%s)",
+  (text) => {
+    render(<NewsPackText text={text} newsPack={makeNewsPack()} />);
+    expect(screen.queryByRole("link")).toBeNull();
+  },
+);
+
+it("requires the citation map key and record ID to agree", () => {
+  const newsPack = makeNewsPack();
+  newsPack.links[token] = { ...VALID_LINK, citationId: "news_pack:np-002" };
+  render(<NewsPackText text={`${token}, news_pack:np-002`} newsPack={newsPack} />);
+  expect(screen.queryByRole("link")).toBeNull();
+});
+
+it("ignores a null vendor citation record", async () => {
+  const newsPack = makeNewsPack();
+  Object.assign(newsPack.links, { "news_pack:broken": null });
+  const newsSections = [
+    ...defaultNewsSections(),
+    sec("Sources", 2, 43, [textBlock(44, "[news_pack:broken]")]),
+  ];
+  const main = await openReport("#evidence/sources", buildSnapshot({ newsPack, newsSections }));
+  expect(within(main).getByRole("link", { name: token })).toBeVisible();
+});
+
+it("cleans portal hosts with ports, mail headers and closing instrument codes in prose", () => {
+  const block = {
+    type: "text" as const,
+    line: 8,
+    end: 8,
+    text: "From: Vendor sender\nSent: Tuesday\nSubject: Vendor alert\nTo: Analyst\nTerm Loan B, BL4793859 Corp. Consult app.creditsights.com:443/x for details.",
+  };
+  expect(newsParagraphParts(block).body).toBe("Term Loan B. Consult for details.");
+});
+
+it("cleans a 10,000-character whitespace run in under 50 ms", () => {
+  const block = {
+    type: "text" as const,
+    line: 8,
+    end: 8,
+    text: `Notes${" ".repeat(10_000)}priced.`,
+  };
+  const start = performance.now();
+  expect(newsParagraphParts(block).body).toBe("Notes priced.");
+  expect(performance.now() - start).toBeLessThan(50);
+});
+
+it("resolves an exact citation before sentence punctuation on an approved subdomain", () => {
+  const newsPack = makeNewsPack();
+  const displayOnlyUrl = "https://research.app.creditsights.com:443/article";
+  newsPack.links[token] = { ...VALID_LINK, displayOnlyUrl };
+  const { container } = render(<NewsPackText text={`Basis: ${token}.`} newsPack={newsPack} />);
+  expect(screen.getByRole("link", { name: token })).toHaveAttribute("href", displayOnlyUrl);
+  expect(container.textContent.endsWith(".")).toBe(true);
 });
