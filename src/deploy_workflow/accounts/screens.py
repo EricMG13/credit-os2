@@ -539,6 +539,8 @@ class Store:
         with self._write() as db:
             row = self._visible(db, account, screen_id)
             if not self._may_see(row, account):
+                if admin and row["desk_default"]:
+                    return self._clear_hidden_desk(db, row, record, schema, expected)
                 raise Missing("no such screen")
             owns_screen = row["owner"] == account
             if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
@@ -563,6 +565,25 @@ class Store:
             else:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
+
+    def _clear_hidden_desk(
+        self,
+        db: sqlite3.Connection,
+        row: sqlite3.Row,
+        record: object,
+        schema: int,
+        expected: int | None,
+    ) -> dict[str, Any]:
+        """An Admin may un-default a desk default that is no longer shareable (its watchlist was
+        unshared, say), though the screen is hidden from them. Only ``deskDefault: false`` is
+        taken and only the id, the flag and the revision come back: nothing of the screen's
+        selectors or content."""
+        if not isinstance(record, dict) or record.get("deskDefault") is not False:
+            raise Forbidden("only the owner may change a shared screen")
+        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+            raise RevisionConflict("screen revision changed")
+        self._set_desk(db, row["id"], 0)
+        return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
 
     @staticmethod
     def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:

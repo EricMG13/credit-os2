@@ -109,3 +109,27 @@ def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
             store.get(2, made["id"], schema=2)
         assert store.evaluation_inputs()[0] == []
     assert any(r.levelno == logging.WARNING and type(error).__name__ in r.getMessage() for r in caplog.records)
+
+
+def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
+    tmp_path: Path, lists: watchlists.WatchlistStore
+) -> None:
+    store = screens.Store(tmp_path, _policy(lists, {1: OWNER, 2: OTHER}))
+    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
+    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
+    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
+    seen = store.get(9, made["id"], schema=2)
+    store.update(
+        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    lists.update(OWNER, desk["id"], {"name": "D", "kind": "issuers", "items": ["x"], "shared": False}, expected_revision=desk["revision"], now=NOW)
+    with pytest.raises(screens.Missing):
+        store.get(9, made["id"], schema=2)
+    with pytest.raises(screens.Missing):  # a non-admin learns nothing
+        store.update(2, admin=False, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+    done = store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+    assert done == {"id": made["id"], "deskDefault": False, "revision": 3}
+    assert store.get(1, made["id"], schema=2)["deskDefault"] is False
+    with pytest.raises(screens.Missing):  # no longer a desk default: nothing left to reach
+        store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
