@@ -4,6 +4,30 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — PR manager: #459 lands as integration PR #479 (Signal pins and RV purge Lows)
+
+- **Scope:** #459 head `25cea0b90` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #459's branch.
+- **Reviews:**
+  - `mx-adversary` on #459: Lows only.
+  - `/security-review`: no findings.
+  - `/code-review`: 3 important findings and 2 nits. The 3 important findings and the ring nit were fixed test-first by `mx-feature`. The CI bandit ratchet's new B608 was fixed with a static SQL literal.
+  - `mx-adversary` re-review of round 1: 2 Medium (M1 epoch freeze, M2 purge compaction), fixed in round 2. The round-2 re-review closed M1 and L3 but M2 stayed open: the pending compaction lived only in memory and the UI could not purge again. Round 3: `mx-autonomous` root cause and plan, then a fresh `mx-feature`: every desk connection sets `secure_delete`, an owed compaction is stored in the side table `store_compaction`, and the desk worker retries it at most every 15 minutes.
+- **Ledger:**
+  - #459 (original): agent=not known fix-rounds=not known gates-first-pass=not known.
+  - PM fix epoch ordering: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix purge result: agent=mx-feature fix-rounds=1 gates-first-pass=n.
+  - PM fix rollback generation: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix ring nit: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+  - PM fix B608: agent=mx-scaffold fix-rounds=0 gates-first-pass=n.
+  - PM fix M1 self-healing epochs: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 purge always compacts: agent=mx-feature fix-rounds=2 gates-first-pass=y.
+  - PM fix L3 unmigrated column: agent=mx-feature fix-rounds=2 gates-first-pass=n.
+  - PM fix M2 owed compaction (after `mx-autonomous`): agent=mx-feature fix-rounds=3 gates-first-pass=n.
+- **Not verified:**
+  - No browser check (no UI change).
+  - Full and slow suites not run.
+  - Multi-process publisher/desk runs not tested; the legacy-store compaction path is simulated, not run on a real old store.
+
 ## 2026-12-06 — PR manager: #460 lands as integration PR #478 (screen sharing and alert authorisation)
 
 - **Scope:** #460 head `34eb13b49` merged into main `4c553c0a8`, then review fixes added. The owner chose integration on 2026-12-06. Nothing was pushed to #460's branch. The owner ruled on 2026-12-06 that a disabled owner's shared screens with non-private selectors stay visible while their alerts pause.
@@ -955,34 +979,3 @@ passes, rotated 10 px text fails as `text at 10.0px`. Fix (`df62bce36`): scale b
 - T17: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. model=sonnet effort=low/unverified cost=subscription.
 - CI: `checks.yml` run 46877785918 on `897fecb5b`: success.
 - Not verified: skew or non-uniform SVG transforms; a rendered scatter page (S3's render check covers it at L-S3b).
-
-## 2026-12-02 — Design grill L-S2d: Overview gauges read CP-1 through the module page's reader (`a3b891f10`)
-
-`design/base` `6e7caa9ad` → `a3b891f10`. S2 (5): `aee90ec2` (key), `ad8a4e50`, `0780d890` (controller key amendment:
-MetricTile draws "<period> · <basis>" in one span, so the exact "Adjusted"/"Reported" texts become anchored
-`/^\S+ · Adjusted$/`-style matches, basis still exact), `ea3b940f`, `8f0d5b77`; `web/` equals `design/s2-display-kit`. No code
-commit edits a key. Item T (C-S2-T): the Overview credit-gauge strip reads CP-1 through `foundationGaugeReading` (typed
-Coverage data first, chart table second) with that source's basis tag and written net pro forma; the change on both pages
-comes from one `gaugeChange` → `changeBetween`, so a gap year, a half-year against a year, or ends not a year apart draw
-no badge on either page. On the proof handoff only the trace drawer's basis text changes ("Leverage table"). Gates: `npm
---prefix web run gates` 1 on two load-sensitive tests (`ConnectedApp.test.tsx`, `CustomRun.test.tsx`; 266/266 alone), the
-remaining steps 0; `proof:connected` 0 (Chrome and Edge, this Mac); quality gate `--base 6e7caa9ad` 0; `--checks security` 0;
-Fallow 0; gitleaks 0. S2's planned landings are complete.
-
-- S2-itemT: agent=mx-scaffold+mx-feature fix-rounds=2 gates-first-pass=n (round 0 High, the Overview badge without the period check; round 1 Medium, end dates dropped; round 2 approve). model=sonnet effort=low+medium/unverified cost=subscription.
-- CI: `checks.yml` run 46875113282 on `1026f3ce4`: first attempt failed on two `ConnectedApp.test.tsx` timeouts at 5,000 ms (the file took 490 s; load-sensitive); rerun of the failed job success.
-
-## 2026-12-02 — Design grill D-6: one direction rule for `tone()` and Coverage's Trend (`3b0b48ae1`)
-
-`design/base` `63313a49b` → `3b0b48ae1` (docs only; `mx-architect`, Fable). Owner approved C-D5-2 (c) ("4. yes"). §1.9.2 gains
-"The direction rule": one 15-row table gives each measure its better direction, endpoint rule, `tone()` keys and Coverage
-fields. The three multiples (both leverage rows and EBITDA / cash interest) have a direction only when both endpoints are
-read and neither is below zero, and a zero endpoint is judged. C-D6 (coordinator, financial meaning, reported to the owner):
-a negative cover gets no direction in the badge or in Trend. –0.70x → –0.20x can be interest rising from 100 to 350, so
-judging it by the change would be wrong; Coverage's code moves to `DESIGN.md`'s "a negative multiple" row. `DESIGN.md`: the
-leverage row reads "zero or positive multiples only", a gross debt row is added (S2 item A), and a pointer to §1.9.2.
-`01` records C-D5-2 (c) and C-D6. Checks: the §1.9 compare is identical (530 lines each side); `test_repo_rules.py` 32
-passed. The code change is T15 (brief written, gitignored), which lands after L-S3b and L-S6b.
-
-- D-6: agent=mx-architect fix-rounds=1 gates-first-pass=y (the follow-up applied C-D6; the first draft judged a negative cover).
-- Not verified: no code ran against the rule (T15's key is unexecuted); `DESIGN.md` still omits net debt, liquidity and free cash flow, which `tone()` judges (end-batch docs pass); saved-screen alerts on the membership change (T15 traces them).
