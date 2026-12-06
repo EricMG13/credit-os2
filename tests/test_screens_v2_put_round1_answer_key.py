@@ -177,7 +177,7 @@ def test_a_malformed_notify_is_400_never_a_stray_exception(
 
 
 # R2
-def test_a_stale_revision_is_the_envelope_without_current_revision(
+def test_a_stale_revision_is_the_envelope_with_current_revision(
     tmp_path: Path, lists: watchlists.WatchlistStore
 ) -> None:
     store = _store(tmp_path, lists, _World())
@@ -187,7 +187,8 @@ def test_a_stale_revision_is_the_envelope_without_current_revision(
     assert refused.body["error"] == "revision_conflict"
     assert isinstance(refused.body["message"], str)
     assert refused.body["message"]
-    assert "currentRevision" not in refused.body
+    assert refused.body["currentRevision"] == store.get(1, made["id"], schema=2)["revision"]
+    assert refused.body["currentRevision"] == 1
 
 
 def test_other_v2_refusals_use_the_envelope(
