@@ -150,11 +150,16 @@ def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
         store.get(9, made["id"], schema=2)
     with pytest.raises(screens.Missing):  # a non-admin learns nothing
         store.update(2, admin=False, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
-    done = store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+    done = store.update(
+        9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW,
+        schema=2, expected_revision=2,
+    )  # fmt: skip
     assert done == {"id": made["id"], "deskDefault": False, "revision": 3}
     assert store.get(1, made["id"], schema=2)["deskDefault"] is False
     with pytest.raises(screens.Missing):  # no longer a desk default: nothing left to reach
-        store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+        store.update(
+            9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW, schema=2
+        )
 
 
 class _Probe:
@@ -176,13 +181,16 @@ class _Probe:
         finally:
             db.close()
 
-    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+    def view_state(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> screens.ViewState:
+        return "shareable" if self.may_share(owner, scope, reference) else "denied"
+
+    def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
         self.locked.append(self._held())
         if self.during is not None:
             self.during()
         return True
-
-    may_share = shareable
 
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
@@ -226,9 +234,7 @@ def test_a_screen_whose_owner_account_is_missing_is_not_shareable(
 ) -> None:
     accounts = {1: OWNER, 2: OTHER}
     store = screens.Store(tmp_path, _policy(lists, accounts))
-    made = store.create(
-        1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2
-    )
+    made = store.create(1, admin=False, record=_v2(shared=True, scope=STANDING), now=NOW, schema=2)
     del accounts[1]
     assert store.listing_v2(2) == []
     with pytest.raises(screens.Missing):
@@ -250,3 +256,74 @@ def test_a_disabled_or_invalid_account_cannot_mark_a_screen_shared(
             1, admin=False, screen_id=private["id"], record=private | {"shared": True},
             now=NOW, schema=2, expected_revision=1,
         )  # fmt: skip
+
+
+def _hidden_desk(
+    tmp_path: Path, lists: watchlists.WatchlistStore, accounts: dict[int, Account]
+) -> tuple[screens.Store, dict[str, Any]]:
+    """A desk default whose watchlist was then unshared: hidden from the Admin (account 9)."""
+    store = screens.Store(tmp_path, _policy(lists, accounts))
+    desk = lists.create(
+        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
+    )
+    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
+    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
+    seen = store.get(9, made["id"], schema=2)
+    store.update(
+        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    lists.update(
+        OWNER, desk["id"],
+        {"name": "D", "kind": "issuers", "items": ["x"], "shared": False},
+        expected_revision=desk["revision"], now=NOW,
+    )  # fmt: skip
+    return store, made
+
+
+@pytest.mark.parametrize("body", [{"deskDefault": True}, {"name": "x"}, {}, "text", None])
+def test_a_hidden_desk_default_and_an_absent_screen_answer_alike(
+    tmp_path: Path, lists: watchlists.WatchlistStore, body: object
+) -> None:
+    store, made = _hidden_desk(tmp_path, lists, {1: OWNER, 2: OTHER})
+    with pytest.raises(screens.Missing):
+        store.update(9, admin=True, screen_id=made["id"], record=body, now=NOW, schema=2)
+
+
+def test_a_hidden_desk_default_asks_for_schema_2_when_v1_cannot_express_it(
+    tmp_path: Path, lists: watchlists.WatchlistStore
+) -> None:
+    store, made = _hidden_desk(tmp_path, lists, {1: OWNER, 2: OTHER})
+    with pytest.raises(screens.V2SchemaRequired):
+        store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+    assert store.get(1, made["id"], schema=2)["deskDefault"] is True
+
+
+def test_a_lookup_failure_does_not_open_the_hidden_desk_path(
+    tmp_path: Path, lists: watchlists.WatchlistStore
+) -> None:
+    broken = False
+
+    def lookup(owner: int) -> Account | None:
+        if broken:
+            raise sqlite3.OperationalError("locked")
+        return {1: OWNER, 2: OTHER}.get(owner)
+
+    store = screens.Store(tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), lookup))
+    desk = lists.create(
+        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
+    )
+    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
+    made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
+    seen = store.get(9, made["id"], schema=2)
+    store.update(
+        9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    broken = True
+    with pytest.raises(screens.Missing):  # unknown is not denied: nothing is cleared
+        store.update(
+            9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW, schema=2
+        )
+    broken = False
+    assert store.get(1, made["id"], schema=2)["deskDefault"] is True

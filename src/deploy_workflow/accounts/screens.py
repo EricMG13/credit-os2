@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Protocol, TypedDict, Unpack, cast
+from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
 
 _LOG = logging.getLogger(__name__)
 FILE = "screens.db"
@@ -69,15 +69,19 @@ class V2SchemaRequired(ValueError):
     """The legacy contract cannot express the stored screen (409)."""
 
 
+ViewState = Literal["shareable", "denied", "unknown"]
+
+
 class ScreenAccess(Protocol):
     """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
-    screen's owner: `shareable` is False when either is private or no longer the owner's,
+    screen's owner: `view_state` is "denied" when either is private or no longer the owner's and
+    "unknown" when the check itself failed (a lookup error: fail closed, yet not a verdict);
     `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
     check on the acting owner, run when a screen is marked shared."""
 
-    def shareable(
+    def view_state(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
-    ) -> bool: ...
+    ) -> ViewState: ...
 
     def may_share(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
@@ -474,7 +478,12 @@ class Store:
         and reference are still shareable (a watchlist unshared since, say)."""
         if row["owner"] == account or self._access is None:
             return True
-        return self._access.shareable(row["owner"], *_selectors(json.loads(row["record"])))
+        return self._view_state(row) == "shareable"
+
+    def _view_state(self, row: sqlite3.Row) -> ViewState:
+        if self._access is None:
+            return "shareable"
+        return self._access.view_state(row["owner"], *_selectors(json.loads(row["record"])))
 
     @staticmethod
     def _paused(allowed: AlertCheck | None, owner: int, record: Mapping[str, Any]) -> bool:
@@ -554,7 +563,8 @@ class Store:
         with self._db() as db:
             row = self._visible(db, account, screen_id)
         if not self._may_see(row, account):
-            if not (admin and row["desk_default"]):
+            # Only a definite denial opens the hidden path; a failed check is not a verdict.
+            if not (admin and row["desk_default"]) or self._view_state(row) != "denied":
                 raise Missing("no such screen")
             return self._clear_hidden_desk(account, row, record, schema, expected)
         owns_screen = row["owner"] == account
@@ -596,9 +606,13 @@ class Store:
         """An Admin may un-default a desk default that is no longer shareable (its watchlist was
         unshared, say), though the screen is hidden from them. Only ``deskDefault: false`` is
         taken and only the id, the flag and the revision come back: nothing of the screen's
-        selectors or content."""
+        selectors or content. Anything else is answered as an absent screen (404), so the reply
+        does not tell this Admin the id exists. A schema-1 request is refused (409) when v1 cannot
+        express the screen, as on the visible path; that check comes after the body check, so
+        it too is shown only for the one request this path serves."""
         if not isinstance(record, dict) or record.get("deskDefault") is not False:
-            raise Forbidden("only the owner may change a shared screen")
+            raise Missing("no such screen")
+        _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
             raise RevisionConflict("screen revision changed")
         with self._write() as db:
@@ -841,6 +855,7 @@ __all__ = [
     "ScreenError",
     "Store",
     "V2SchemaRequired",
+    "ViewState",
     "decimal_text",
     "validate",
 ]

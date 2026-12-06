@@ -8,13 +8,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE
+from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ViewState
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
 
 _LOG = logging.getLogger(__name__)
 # What a failing account, watchlist or run lookup raises: the account store's refusal, sqlite and
-# the filesystem. Nothing else is caught.
+# the filesystem (OSError). Nothing else is caught. OSError is also the base of AuthzDenied
+# (PermissionError), so every clause that names AuthzDenied lists it before this tuple: a denial is
+# a verdict, not a failed lookup.
 _LOOKUP_ERRORS = (StoreError, sqlite3.Error, OSError)
 _PREVIEW = "Not available in preview mode."
 _RUN_MISSING = "Run portfolio not found."
@@ -220,34 +222,36 @@ class ScreenAccessPolicy:
     def _mode(self, owner: int) -> Literal["account", "local_user"]:
         return "local_user" if owner == self._local_user_id else "account"
 
-    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+    def view_state(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> ViewState:
         """May another account still see the screen? Non-private selectors skip the owner's
-        account-state check, not the owner's existence."""
+        account-state check, not the owner's existence. "unknown" is a failed lookup."""
         return self._judge(owner, scope, reference, viewing=True)
 
     def may_share(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
         """May the owner mark the screen shared? The full check: a disabled account, or one with
-        an invalid role, cannot share, whatever the selectors."""
-        return self._judge(owner, scope, reference, viewing=False)
+        an invalid role, cannot share, whatever the selectors. A failed lookup refuses."""
+        return self._judge(owner, scope, reference, viewing=False) == "shareable"
 
     def _judge(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any], *, viewing: bool
-    ) -> bool:
+    ) -> ViewState:
         try:
             account = self._lookup(owner)
             if account is None:
-                return False
+                return "denied"
             if viewing and non_private_selectors(scope, reference):
-                return True
+                return "shareable"
             self._authorizer.authorize_share_view(
                 Principal(account, self._mode(owner)), scope=scope, rec_ref=reference
             )
         except (AuthzDenied, SharePolicyError):
-            return False
+            return "denied"
         except _LOOKUP_ERRORS as error:
             _LOG.warning("screen share check failed closed for owner %s: %r", owner, error)
-            return False
-        return True
+            return "unknown"
+        return "shareable"
 
     def alert_allowed(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
