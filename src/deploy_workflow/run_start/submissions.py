@@ -3237,10 +3237,18 @@ def _parse_issuer_entity(raw: object, siblings: Mapping[str, object] | None = No
         typed_name = raw.strip()
         if not typed_name:
             raise Refused("issuer name is required")
+        fields = siblings or {}
+        default_name = (
+            re.sub(r"[-_]", " ", typed_name)
+            if re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)+", typed_name)
+            else typed_name
+        )
         raw = {
-            **(siblings or {}),
+            **fields,
             "issuer_id": issuer_slug(typed_name) or issuer_key(typed_name),
-            "canonical_name": typed_name,
+            "canonical_name": fields.get("canonical_name")
+            or fields.get("issuer_name")
+            or default_name,
         }
     if not isinstance(raw, Mapping):
         raise Refused("issuer must be a name or an object")
@@ -3448,12 +3456,18 @@ def _preview_from_sealed(layout: Layout, sealed: Mapping[str, Any]) -> NewsPackP
 def _state_from_sealed(
     layout: Layout, sealed: Mapping[str, Any], folder_digest_val: str
 ) -> dict[str, Any]:
-    return _state_from_preview(
+    state = _state_from_preview(
         _preview_from_sealed(layout, sealed),
         sealed["deselected_item_ids"],
         sealed["run_local_attachments"],
         folder_digest_val,
     )
+    sealed_selected_ids = {item["id"] for item in sealed["selected_items"]}
+    for item in state["items"]:
+        item["selected"] = item["item_id"] in sealed_selected_ids and (
+            item["ai_permitted"] or item["source_kind"] == "filing"
+        )
+    return state
 
 
 def _news_pack_draft(layout: Layout, sid: str, actor: RunActor | None) -> tuple[Path, Path]:

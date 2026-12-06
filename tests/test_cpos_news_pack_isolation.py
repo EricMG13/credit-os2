@@ -7,15 +7,22 @@ import json
 import shutil
 import sqlite3
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
 from inbox_fixtures import CONTEXT
+from test_cp8_comparison import ALL_DIMENSIONS
+from test_cp8_comparison import answer as cp8_answer
+from test_cpos_signal_history_and_comparison import _make_bundle
 from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _seed
 
 from deploy_vii import registry as _reg
+from deploy_vii.contracts import Run
 from deploy_workflow import markdown_delivery
+from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+from deploy_workflow.handoff_delivery import HandoffInput
 from deploy_workflow.intel import news_pack as np
 from deploy_workflow.owners import cpos, cpos_launch
 
@@ -412,6 +419,13 @@ def test_prepare_refuses_pack_mismatched_to_run(tmp_path: Path, changed: str) ->
         _prepare_with_pack(tmp_path, tmp_path / "signal_root", json.dumps(sealed).encode())
 
 
+def test_prepare_refuses_foreign_pack_with_run_issuer_alias(tmp_path: Path) -> None:
+    foreign = np.IssuerEntity("other-issuer", "Other Issuer", aliases=(ENT.canonical_name,))
+    sealed = np.build_sealed_news_pack(np.preview_news_pack(None, foreign, AS_OF))
+    with pytest.raises(cpos_launch.LaunchRefused, match="different issuer"):
+        _prepare_with_pack(tmp_path, tmp_path / "signal_root", sealed)
+
+
 @pytest.mark.parametrize("same_inode", [False, True])
 def test_read_documents_refuses_pack_symlink_alias(tmp_path: Path, same_inode: bool) -> None:
     import os
@@ -528,3 +542,47 @@ def test_downstream_task_carries_admitted_news_authority(
     assert seen["CP-0"] == seen["CP-NEWS"]
     assert seen["CP-0"].signal_store_id == store
     assert {item.source_id for item in seen["CP-0"].items} == {ids["v1"], ids["n1"], ids["f1"]}
+
+
+def test_standalone_comparison_task_carries_admitted_signal(tmp_path: Path) -> None:
+    sig_root = tmp_path / "sig"
+    ids, store = _seed_matrix(sig_root)
+    prior_item = AdmittedSignalItem(ids["v1"], VE, "vendor-email://spglobal.com", True, 1, 1)
+    current_item = AdmittedSignalItem(ids["n1"], "news", "https://ft.com/rss", False, 1, 1)
+    prior = Run(
+        run_id="prior",
+        issuer_id=ENT.issuer_id,
+        issuer_name=ENT.canonical_name,
+        as_of=date(2026, 11, 30),
+        case_kind="public",
+        pathway="credit_snapshot",
+        requested_modules=("CP-8",),
+    )
+    current = prior.model_copy(update={"run_id": "current", "as_of": AS_OF})
+    instructions = b"Compare.\n"
+    (tmp_path / "cp8.md").write_bytes(instructions)
+    plan = cpos.ComparisonPlan(
+        run=current.model_copy(update={"run_id": "comparison"}),
+        prior=_make_bundle(tmp_path / "prior", prior, AdmittedSignalSet(store, (prior_item,))),
+        current=_make_bundle(
+            tmp_path / "current", current, AdmittedSignalSet(store, (current_item,))
+        ),
+        instructions=HandoffInput(path="cp8.md", sha256=hashlib.sha256(instructions).hexdigest()),
+        execution="synthetic",
+    )
+    manifest = tmp_path / "comparison.json"
+    manifest.write_text(plan.model_dump_json(), encoding="utf-8")
+    seen: list[AdmittedSignalSet] = []
+
+    def execute(task: cpos.HandoffTask) -> bytes:
+        seen.append(task.admitted_signal)
+        return cp8_answer(ALL_DIMENSIONS)
+
+    cpos.run_comparison(
+        manifest,
+        tmp_path / "out",
+        execute=execute,
+        check=lambda _t, _r: (),
+        signal_authority_verifier=cpos.make_signal_authority_verifier(sig_root),
+    )
+    assert seen == [AdmittedSignalSet(store, (prior_item, current_item))]

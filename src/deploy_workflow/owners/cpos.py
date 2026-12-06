@@ -3054,6 +3054,7 @@ def run_comparison(
             MappingProxyType({}),
             1,
             (),
+            admitted_signal=union_sig,
         )
         sig_kw: dict[str, Any] = (
             {

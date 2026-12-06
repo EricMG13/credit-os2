@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 from inbox_fixtures import CONTEXT, layout, pump, settings
-from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _env, _seed
+from test_run_start_news_pack import AS_OF, ENT, P_FRAC, P_IN, PORTAL, VE, _eml, _env, _seed
 
 from deploy_vii.registry import dependencies
 from deploy_workflow.http_base import Reply
@@ -463,6 +463,62 @@ def handler_svc(root: Path) -> Iterator[_Svc]:
         yield InProcess(watcher, server, root)
     finally:
         watcher.close()
+
+
+@pytest.mark.parametrize(
+    ("issuer", "siblings", "expected_fields"),
+    [
+        ("northbridge-holdings", {}, ["canonical_name"]),
+        ("northbridge_holdings", {}, ["canonical_name"]),
+        ("nbh", {"issuer_name": "Northbridge Holdings"}, ["canonical_name"]),
+        (
+            "nbh",
+            {
+                "canonical_name": "Northbridge Holdings",
+                "aliases": ["Northbridge"],
+                "tickers": ["TLB"],
+            },
+            ["aliases", "canonical_name", "tickers"],
+        ),
+    ],
+)
+def test_preview_grounds_string_issuer(
+    handler_svc: _Svc, issuer: str, siblings: dict[str, Any], expected_fields: list[str]
+) -> None:
+    svc = handler_svc
+    title = "Northbridge Holdings launches EUR 450m TLB"
+    _seed(svc.root, [f"n1|news|https://ft.com/rss|approved|1|1|{P_IN}|{title}|Open summary|"])
+    sid = svc.new()
+    status, raw = svc.call(
+        "POST",
+        f"/api/submissions/{sid}/news-pack/preview",
+        {"issuer": issuer, "as_of": AS_OF.isoformat(), **siblings},
+    )
+    assert status == 200, raw
+    (story,) = json.loads(raw)["items"]
+    assert story["title"] == title
+    assert story["matched_fields"] == expected_fields
+
+
+def test_attachment_state_respects_sealed_selection(handler_svc: _Svc) -> None:
+    svc = handler_svc
+    _seed_two_stories(svc.root)
+    sid = svc.new()
+    _save_sel(svc, sid)
+    with closing(sqlite3.connect(svc.root / "signal" / "signal.db")) as db, db:
+        db.execute("UPDATE sources SET ai_permitted=0, ai_epoch=2 WHERE id=1")
+        db.execute(
+            "INSERT INTO stories(source_id,title,link,link_key,title_key,published_at,"
+            "fetched_at,summary,fetch_eligible) VALUES(2,'Northbridge late',"
+            "'https://ft.com/late','late','late',?,?, 'Late',1)",
+            (P_FRAC, P_FRAC),
+        )
+    status, raw = svc.call("POST", f"/api/submissions/{sid}/news-pack/run-local?name=a.eml", _eml())
+    assert status == 200, raw
+    state = json.loads(raw)
+    assert len(state["run_local_attachments"]) == 1
+    selected = {item["title"]: item["selected"] for item in state["items"]}
+    assert selected == {"NBH RSS": True, "NBH cut": False, "Northbridge late": False}
 
 
 def test_wire_contract_and_live_attachment_state(handler_svc: _Svc) -> None:

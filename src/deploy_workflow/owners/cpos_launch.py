@@ -647,12 +647,13 @@ def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
 
 def _validate_news_pack_for_run(raw: bytes, run: Run) -> None:
     pack = load_sealed_news_pack(raw)
-    entity = pack.get("issuer_entity", {})
-    aliases = entity.get("aliases", ()) if isinstance(entity, dict) else ()
-    known_names = aliases if isinstance(aliases, list) else []
-    names = (pack["issuer_id"], pack["issuer_name"], *known_names)
-    identities = {issuer_key(run.issuer_id), issuer_key(run.issuer_name)} - {""}
-    if not any(isinstance(name, str) and issuer_key(name) in identities for name in names):
+    pack_id, run_id = issuer_key(pack["issuer_id"]), issuer_key(run.issuer_id)
+    matches = (
+        pack_id == run_id
+        if pack_id and run_id
+        else issuer_key(pack["issuer_name"]) in {run_id, issuer_key(run.issuer_name)} - {""}
+    )
+    if not matches:
         raise LaunchRefused("--sources: the news pack was prepared for a different issuer")
     if date.fromisoformat(pack["as_of"]) > run.as_of:
         raise LaunchRefused("--sources: the news pack as-of date is later than the run as-of date")
