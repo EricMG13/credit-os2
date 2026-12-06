@@ -11,6 +11,7 @@ import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useCanStart } from "../startAction";
 import { useResource } from "../useResource";
 import { ChartsCompareLens } from "./ChartsCompareLens";
+import { CreditRiskLens } from "./CreditRiskLens";
 import { filterAst, withoutField } from "./FilterDrawer";
 import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import {
@@ -441,6 +442,17 @@ function Monitor({
           marketOnly={result.data.excludedCounts.marketOnly}
           onIssuer={setInspector}
           onTrace={setTrace}
+        />
+      ) : lens === "credit_risk" && result ? (
+        <CreditRiskLens
+          rows={rows}
+          snapshotRevision={result.snapshotRevision}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
+          onTrace={(id) => {
+            setTrace(id);
+          }}
         />
       ) : (
         <MonitorLens

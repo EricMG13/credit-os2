@@ -86,6 +86,23 @@ type S = string | null;
 type N = number | null;
 type SN = string | number | null;
 type Series = Record<string, { period?: string; value?: string | null }[]>;
+type CovTest = Partial<
+  Record<"name" | "test_date" | "waiver_status" | "gap_reason" | "financial_marker_label", S>
+> &
+  Partial<Record<"threshold" | "current" | "headroom" | "financial_marker", SN>> &
+  Partial<{
+    unit: string;
+    test_direction: "max" | "min" | null;
+    applies: boolean | null;
+    bullet_eligible: boolean;
+  }>;
+type MatBar = { period: string; year?: number | null; amount: SN; unit: string } & Partial<
+  Record<"seniority" | "gap_reason", S>
+>;
+type RecCls = { class_name: string; recovery_pct: SN } & Partial<
+  Record<"claim" | "recovery_amount", SN>
+> &
+  Partial<{ unit: string; is_fulcrum: boolean; stacked: boolean; gap_reason: S }>;
 export type QueryRow = {
   key: string;
   issuerKey?: string;
@@ -133,8 +150,24 @@ export type QueryRow = {
   clearanceStatus?: string | null;
   postureStatus?: string | null;
   trendDirection?: string | null;
-  covenants?: {
-    tests?: { applies?: boolean | null; unit?: string; headroom?: string | number | null }[];
+  covenants?: { tests?: CovTest[] };
+  maturities?: {
+    annual_bars: MatBar[];
+    stacked_by_seniority: boolean;
+    coverage_24m_status: string;
+    liquidity_unit: S;
+  } & Partial<Record<"seniority_note" | "coverage_24m_gap", S>> &
+    Record<"total_liquidity" | "coverage_24m_ratio", SN>;
+  downside?: {
+    scenarios?: Record<"scenario_id" | "name" | "ebitda_decline" | "interest_increase", string>[];
+    dumbbells: (Record<"metric" | "base_scenario" | "downside_scenario", string> & {
+      base_value: SN;
+      downside_value: SN;
+      gap_reason?: S;
+    })[];
+  };
+  recovery?: {
+    scenarios?: Record<string, { scenario: string; fulcrum_class?: S; classes: RecCls[] }>;
   };
 };
 type Excluded = [issuer: string, reason: string][];
