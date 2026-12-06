@@ -183,11 +183,21 @@ export function lookupSentence(line: string) {
   const text = line.replace(LOOKUP_LABEL, "");
   const [body = "", hosts] = text.split("; case hosts: ");
   const rest = hosts ? ` Case hosts: ${hosts}.` : "";
-  const recorded = /^(on|off) \(as recorded when this run folder was started\)$/.exec(body);
-  if (recorded)
-    return `${ON_OFF(recorded[1] ?? "")}, as recorded when this run folder was started.${rest}`;
-  const forced = /^(on|off) \(forced by --web-lookup (?:on|off)\)$/.exec(body);
-  if (forced) return `${ON_OFF(forced[1] ?? "")}, because it was set that way for this run.${rest}`;
+  const recorded =
+    /^(on|off)( for \S+(?: and \S+)*)? \(as recorded when this run folder was started\)$/.exec(
+      body,
+    );
+  const status =
+    recorded ??
+    /^(on|off)( for \S+(?: and \S+)*)? \(forced by --web-lookup (?:on|off)\)$/.exec(body);
+  if (status) {
+    const [, setting = "", scope = ""] = status;
+    const reason = recorded
+      ? "as recorded when this run folder was started"
+      : "because it was set that way for this run";
+    const services = scope.replace(/(?<= )CP-DR(?= |$)/g, "External research");
+    return serviceText(`${ON_OFF(setting)}${services}, ${reason}.${rest}`);
+  }
   const allowed =
     /^on: (\S+(?: and \S+)*) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(
       body,

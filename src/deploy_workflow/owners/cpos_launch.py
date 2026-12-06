@@ -32,7 +32,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypedDict, Unpack, cast
 
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
@@ -3077,14 +3077,24 @@ def web_search_on(prepared: Prepared, config: str, ruling: Path | None) -> bool:
     )
 
 
+class _WebLineOptions(TypedDict, total=False):
+    web_lookup: str
+    signal_root: Path | None
+
+
+class _ReadinessLookup(_WebLineOptions, total=False):
+    web_hosts: Sequence[str]
+
+
 def _copilot_web_line(
     modules: tuple[str, ...],
     kind: str,
     env: Mapping[str, str] | None,
     *,
-    web_lookup: str = "default",
     recorded: str | None = None,
+    **lookup: Unpack[_WebLineOptions],
 ) -> tuple[str, ...]:
+    web_lookup = lookup.get("web_lookup", "default")
     label = " and ".join(modules)
     scope = f" for {label}" if "CP-NEWS" in modules else ""
     if web_lookup == "off":
@@ -3116,7 +3126,11 @@ def _copilot_web_line(
     )
     verb = "uses" if len(modules) == 1 else "use"
     edgar = "SEC EDGAR, local Signal archive," if modules == ("CP-DR",) else "SEC EDGAR"
-    archive = "; CP-DR can also search the local Signal archive" if len(modules) > 1 else ""
+    archive = (
+        "; CP-DR can also search the local Signal archive"
+        if len(modules) > 1 and lookup.get("signal_root") is not None
+        else ""
+    )
     return (f"Web:      {label} {verb} {edgar} and public HTTPS fetch ({reason}){archive}",)
 
 
@@ -3125,8 +3139,7 @@ def _web_line(
     config: str,
     ruling: Path | None,
     env: Mapping[str, str] | None = None,
-    *,
-    web_lookup: str = "default",
+    **lookup: Unpack[_WebLineOptions],
 ) -> tuple[str, ...]:
     """Disclose Copilot host search or the separate OpenAI hosted-search grant."""
     provider = CONFIGS[config].provider
@@ -3137,7 +3150,7 @@ def _web_line(
     kind = prepared.plan.run.case_kind
     if provider == "copilot":
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
-        return _copilot_web_line(modules, kind, env, web_lookup=web_lookup, recorded=recorded)
+        return _copilot_web_line(modules, kind, env, recorded=recorded, **lookup)
     if web_search_ruled(ruling) and provider != "openai":
         return ("Web:      off: web search is offered on GPT Sol only, not on this config",)
     if web_search_ruled(ruling) and kind not in WEB_SEARCH_CASE_KINDS:
@@ -3214,9 +3227,7 @@ def _readiness(
     prepared: Prepared,
     config: str,
     ruling: Path | None = None,
-    *,
-    web_lookup: str = "default",
-    web_hosts: Sequence[str] = (),
+    **lookup: Unpack[_ReadinessLookup],
 ) -> str:
     run = prepared.plan.run
     names = (n for n in prepared.plan.sources if n != CONTEXT_SOURCE_ID)
@@ -3233,7 +3244,7 @@ def _readiness(
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
             f"Manifest: {prepared.manifest}",
-            *_provider_lines(prepared, config, ruling, web_lookup, web_hosts),
+            *_provider_lines(prepared, config, ruling, **lookup),
         )
     )
 
@@ -3257,16 +3268,18 @@ def _provider_lines(
     prepared: Prepared,
     config: str,
     ruling: Path | None,
-    web_lookup: str,
-    web_hosts: Sequence[str],
+    **lookup: Unpack[_ReadinessLookup],
 ) -> tuple[str, ...]:
     """The readiness lines for web search and lookups; a host run does neither."""
     if config == HOST:
         return ()
     recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
+    setting = lookup.get("web_lookup", "default")
     return (
-        *_web_line(prepared, config, ruling, os.environ, web_lookup=web_lookup),
-        *_lookup_lines(prepared, web_lookup, web_hosts, os.environ, recorded),
+        *_web_line(
+            prepared, config, ruling, web_lookup=setting, signal_root=lookup.get("signal_root")
+        ),
+        *_lookup_lines(prepared, setting, lookup.get("web_hosts", ()), os.environ, recorded),
     )
 
 
@@ -3692,7 +3705,12 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         return _handle_launch_prepare_error(args, context, error)
     print(
         _readiness(
-            prepared, args.config, args.ruling, web_lookup=args.web_lookup, web_hosts=args.web_host
+            prepared,
+            args.config,
+            args.ruling,
+            web_lookup=args.web_lookup,
+            web_hosts=args.web_host,
+            signal_root=args.signal_root,
         ),
         flush=True,
     )

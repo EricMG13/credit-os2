@@ -4,47 +4,45 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
+import shutil
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import Barrier, Event
 from typing import Any
 
 import pytest
+import test_cp_news_registration as golden
+import test_cpos_launch as launch_fixture
 from inbox_fixtures import layout as inbox_layout
 from inbox_fixtures import settings
-from test_cp_news_registration import (
-    GOLDEN_CP_NEWS_HANDOFF,
-    NEWS_PACK_VIEW_BYTES,
-    WEB_PAGE_BODY,
-    WEB_PAGE_URL,
-)
 from test_cpdr_websearch import BRAVE_KEY, _runtime
-from test_cpos_launch import AS_OF as SYNTHETIC_AS_OF
-from test_cpos_launch import ISSUER as SYNTHETIC_ISSUER
-from test_cpos_launch import answer
-from test_cpos_launch import launch as launcher_args
 from test_cpos_news_pack_isolation import _ctx_json
+from test_cpos_signal_authority_runtime import _ok, _upd
+from test_cpos_signal_provenance_purge import _snapshot
 from test_handoff_cpnews_web_budget import _brave_hits, _LockedClock
 from test_handoff_loop import turn
 from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _seed
 from test_run_start_submissions import answers_for, upload_issuer
+from test_watchlists_authz import AT, OWNER, PAYLOAD
 from test_weblookup import UA_ENV, UA_VALUE, FakeNet, ok
 
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.handoff_contract import SignalAuthorityRevoked
 from deploy_workflow.inbox import runs
+from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler
 from deploy_workflow.model import handoff
 from deploy_workflow.model.adapter import AdapterReply
+from deploy_workflow.model.budget import Budget, read_reservation_snapshot
 from deploy_workflow.model.copilot_adapter import CopilotAdapter
 from deploy_workflow.model.turn import ModelSpec, ToolCall, TurnRequest
 from deploy_workflow.owners import cpos, cpos_launch_host
 from deploy_workflow.owners import cpos_launch as launch
 from deploy_workflow.research import weblookup
-from deploy_workflow.run_events import stop_fields
+from deploy_workflow.run_events import EVENTS, read_events, stop_fields
 from deploy_workflow.run_start import news_pack, submissions
 from tests.model.test_copilot_adapter import Await, Invoke, Rig, said, usage
 
@@ -60,13 +58,7 @@ pytest_plugins = ["inbox_fixtures"]
         for effort, price in (("fast", "0.51"), ("high", "0.67"))
     ],
 )
-def test_custom_news_summary(
-    root: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    modules: tuple[str, ...],
-    case: tuple[str, str, str],
-) -> None:
+def test_custom_news_summary(root, tmp_path, monkeypatch, modules, case):
     kind, effort, price = case
     layout = inbox_layout(root)
     _seed(root, [])
@@ -106,21 +98,14 @@ VENDOR_HEADLINE = "Northbridge lender talks resume"
 VENDOR_SUMMARY = "The lender group is reviewing a refinancing timetable."
 WITHHELD = "WITHHELD_S_AND_P_EXCERPT"
 RAW_EMAIL = "RAW_PRIVATE_EMAIL_TOKEN"
-REVOKED_REPLY = "UNPUBLISHED_VENDOR_REPLY_TOKEN"
+REVOKED_REPLY = "The lenders postponed the bilateral review until spring"
 
 
-def _offline_client(*_: object) -> Any:
-    pytest.fail("this test must stop at the model adapter transport boundary")
-
-
-class _ScriptedAdapter(CopilotAdapter):
-    """Replace only the model exchange. CP-OS retains, checks and settles normally."""
-
+class _Recorded(CopilotAdapter):
     def __init__(self, exchange: Callable[[TurnRequest, int], AdapterReply]) -> None:
         super().__init__(
             ModelSpec(CONFIG, "copilot", "gpt-6.1-sol", "medium"),
             submissions.STANDING_RULING,
-            client_factory=_offline_client,
             environ={},
         )
         self.exchange = exchange
@@ -128,7 +113,8 @@ class _ScriptedAdapter(CopilotAdapter):
     def complete(
         self, request: TurnRequest, *, invocation_digest: str, call_index: int, reservation_id: str
     ) -> AdapterReply:
-        return replace(self.exchange(request, call_index), billed_usd=Decimal(0))
+        reply = self.exchange(request, call_index)
+        return replace(reply, billed_usd=Decimal(0)) if reply.billed_usd is None else reply
 
 
 def _write(markdown: str) -> AdapterReply:
@@ -142,9 +128,9 @@ def _context(request: TurnRequest) -> dict[str, Any]:
 
 def _upstream(prepared: launch.Prepared, request: TurnRequest) -> AdapterReply:
     context = _context(request)
-    markdown = answer(context, list(prepared.layout.routes))
-    markdown = markdown.replace(SYNTHETIC_AS_OF, context["run"]["as_of"])
-    return _write(markdown.replace(SYNTHETIC_ISSUER, context["run"]["issuer_name"]))
+    markdown = launch_fixture.answer(context, list(prepared.layout.routes))
+    markdown = markdown.replace(launch_fixture.AS_OF, context["run"]["as_of"])
+    return _write(markdown.replace(launch_fixture.ISSUER, context["run"]["issuer_name"]))
 
 
 def _prepare(root: Path, modules: tuple[str, ...], pack: bytes | None = None) -> launch.Prepared:
@@ -167,17 +153,18 @@ def _execute(
     adapter: CopilotAdapter,
     runtime: weblookup.Runtime,
     *,
-    width: int = 1,
     host_search: bool = True,
+    signal_root: Path | None = None,
+    **loop: Any,
 ) -> Path:
     check = launch.checker(prepared.layout)
-    verifier = cpos.make_signal_authority_verifier(prepared.directory.parent)
+    verifier = cpos.make_signal_authority_verifier(signal_root or prepared.directory.parent)
     executor = handoff.HandoffExecutor(
         prepared.directory / "live",
         adapter=adapter,
         cap_usd=prepared.plan.provider_cap_usd,
         check=check,
-        max_turns=3 if width == 2 else 24,
+        max_turns=3 if loop.get("width") == 2 else 24,
         events=prepared.directory,
         web_lookup="on",
         host_web_search=host_search,
@@ -191,8 +178,8 @@ def _execute(
             prepared.directory,
             execute=executor,
             check=check,
-            width=width,
             events=prepared.directory,
+            **loop,
         )
         assert executor.budget.spent == 0
         return delivered
@@ -200,12 +187,13 @@ def _execute(
         adapter.close()
 
 
-def _news_answer(request: TurnRequest) -> AdapterReply:
+def _news_answer(
+    request: TurnRequest, finding: str = "No dated event was established."
+) -> AdapterReply:
     """Evidence-limited answer for runs where no dated catalyst is established."""
     context = _context(request)
     pins = [f"- {name} {digest}" for name, digest in context["sources"].items()]
     pins += [f"- {name} {item['sha256']}" for name, item in context["handoffs"].items()]
-    gap = "Not supplied: no dated catalyst established"
     return _write(
         f"## Request\n{context['run']['issuer_name']} as of {context['run']['as_of']}.\n\n"
         "## Sources\n" + "\n".join(pins) + "\n\n"
@@ -213,16 +201,13 @@ def _news_answer(request: TurnRequest) -> AdapterReply:
         "Lead: Catalyst timing remains uncertain.\n"
         "The available evidence gives no dated catalyst.\n\n"
         "### Key findings\n"
-        "Lead: No verified catalyst date.\nNo dated event was established.\n\n"
+        f"Lead: No verified catalyst date.\n{finding}\n\n"
         "### Contrary evidence and what would change the view\n"
         "Lead: A published timetable would change the view.\n"
         "A confirmed timetable could establish a catalyst date.\n\n"
         "### Limitations\n"
         "Lead: The evidence is limited.\nThe available sources give no timetable.\n\n"
-        "### Events: Issuer news catalysts\n"
-        "| Event date | Date precision | Published | Event | Status | Source | Credit relevance |\n"
-        "| --- | --- | --- | --- | --- | --- | --- |\n"
-        "| " + " | ".join([gap] * 7) + " |\n\n"
+        f"{golden.ZERO_EVENTS}\n"
         "## Calculations\nNone.\n\n## Gaps\nNone.\n\n## Next module\nOptional input to CP-2.\n"
     )
 
@@ -245,86 +230,70 @@ def _web_search(call_id: str) -> ToolCall:
     return ToolCall(call_id, "web_search", {"query": "Northbridge ratings"})
 
 
-def test_registered_news_accepts_golden_handoff(tmp_path: Path) -> None:
-    prepared = _prepare(tmp_path, MODULES)
-    checked = launch.checker(prepared.layout)
-    plan = prepared.plan
-    instruction = plan.instructions["CP-NEWS"]
-    task = cpos.HandoffTask(
-        plan.run,
-        "CP-NEWS",
-        (prepared.directory / instruction.path).read_bytes(),
-        {"news_pack_view.json": NEWS_PACK_VIEW_BYTES},
-        {},
-        1,
-        (),
+def _plan(layout: Layout, drop: Path, run: Path, config: str, **selection) -> launch.Prepared:
+    return launch.prepare(
+        drop / "context.json",
+        drop,
+        run,
+        config=config,
+        workspace=layout.engine,
+        **selection,
+        signal_root=layout.root,
     )
 
-    body = f"Published: 2026-10-09\n\n{WEB_PAGE_BODY}".encode()
-    network = FakeNet(
-        pages={
-            ("www.gov.uk", "/cma-cases/northbridge-logistics-disposal"): ok(body, "text/plain"),
-        }
-    )
-    runtime = _runtime(network)
-    live = prepared.directory / "live"
-    scope = weblookup.RunScope(live, AS_OF, "CP-NEWS", frozenset({"www.gov.uk"}))
-    retained = weblookup.WebLookup(scope, runtime).fetch_page(WEB_PAGE_URL)
-    assert isinstance(retained, weblookup.Retained)
-    markdown = GOLDEN_CP_NEWS_HANDOFF.replace(
-        "web-4b753bc16daf", f"web-{hashlib.sha256(body).hexdigest()[:12]}"
-    ).replace("1 of 12 searches used", "0 of 12 searches used")
-    adapter = _ScriptedAdapter(lambda _request, _index: _write(markdown))
-    executor = handoff.HandoffExecutor(
-        prepared.directory / "live",
-        adapter=adapter,
-        cap_usd=plan.provider_cap_usd,
-        check=checked,
-        web_lookup="on",
-        host_web_search=True,
-        lookup_runtime=runtime,
-        planned_modules=prepared.ordered,
-    )
-    try:
-        assert executor(task) == markdown.encode()
-        assert executor.budget.spent == 0
-    finally:
-        adapter.close()
-    [tool_log] = live.glob("modules/*/0.tools.json")
-    assert json.loads(tool_log.read_bytes())[0]["text"] == "ACCEPTED"
-    assert not list(prepared.directory.rglob("depth_pushback.*"))
-    host_text = cpos_launch_host.for_host(task.instructions)
-    assert cpos_launch_host.HOST_READING.encode() in host_text
-    assert cpos_launch_host.LIVE_READING.encode() not in host_text
 
-
-@pytest.mark.parametrize("sec_only", [False, True])
-def test_run_start_resumes_registered_news_search_accounting(
-    root: Path,
-    tmp_path: Path,
-    sec_only: bool,
-) -> None:
+def _submitted(root, tmp, modules, *, with_pack=False):
     layout = inbox_layout(root)
-    sid, _ = upload_issuer(layout, tmp_path)
-    answers = answers_for(tmp_path, modules=list(MODULES), effort="fast", level="advanced")
+    sid, _ = upload_issuer(layout, tmp)
+    answers = answers_for(tmp, modules=list(modules), effort="fast", level="advanced")
+    if with_pack:
+        answers["context"] = json.loads(_ctx_json())
+        submissions.save_submission_news_pack(
+            layout,
+            sid,
+            {
+                "issuer": ENT.canonical_name,
+                "issuer_id": ENT.issuer_id,
+                "aliases": list(ENT.aliases),
+                "as_of": AS_OF.isoformat(),
+            },
+        )
     answers["context"]["run"].update(pathway="custom", case_kind="public")
     summary = submissions.summary(layout, sid, answers)
     assert summary["error"] == ""
     record = Scheduler(settings(root)).submit(sid, answers, summary["digest"])
-    drop = layout.drops / record.id
-    original = launch.prepare(
-        drop / "context.json",
-        drop,
-        layout.runs / record.id,
-        config=record.config,
-        cap=record.cap,
-        modules=record.modules,
-        workspace=layout.engine,
+    return (
+        layout,
+        record,
+        _plan(
+            layout,
+            layout.drops / record.id,
+            layout.runs / record.id,
+            record.config,
+            cap=record.cap,
+            modules=record.modules,
+        ),
     )
+
+
+def _resume(layout, record, original):
+    runs.save(layout, replace(record, status="failed"))
+    plan = submissions.inspect_resume(layout, record.id)
+    old_web = original.directory / "live/web"
+    assert {name for name, _ in plan.live_web_files} == {p.name for p in old_web.iterdir()}
+    drop, staged, _ = submissions.stage_resume_files(layout, plan, "resumed-news")
+    counts = "live/web/search_counts.json"
+    assert (staged / counts).read_bytes() == (original.directory / counts).read_bytes()
+    return plan, _plan(layout, drop, staged, plan.config, cap=plan.cap, modules=record.modules)
+
+
+@pytest.mark.parametrize("sec_only", [False, True])
+def test_run_start_resumes_registered_news_search_accounting(root, tmp_path, sec_only):
+    layout, record, original = _submitted(root, tmp_path, MODULES)
 
     def transport(host: str, _: str) -> tuple[int, dict[str, str], bytes]:
         if host == "api.search.brave.com":
-            return _brave_hits(("Clearance", WEB_PAGE_URL))
+            return _brave_hits(("Clearance", golden.WEB_PAGE_URL))
         assert host == "www.sec.gov"
         return ok(SEC_COMPANIES, "application/json")
 
@@ -339,48 +308,33 @@ def test_run_start_resumes_registered_news_search_accounting(
         return replace(turn(), kind="not_sent", turn=None, error_class="OfflineInterruption")
 
     with pytest.raises((RuntimeError, ValueError), match="not_sent|OfflineInterruption"):
-        _execute(original, _ScriptedAdapter(interrupted), _runtime(old_net, env=env))
-    runs.save(layout, replace(record, status="failed"))
+        _execute(original, _Recorded(interrupted), _runtime(old_net, env=env))
     old_web = original.directory / "live/web"
     assert weblookup.read_search_counts(old_web) == {"CP-NEWS": 0 if sec_only else 11}
     assert len(old_net.requests) == (1 if sec_only else 11)
-    plan = submissions.inspect_resume(layout, record.id)
+    assert len(weblookup.retained_rows(original.directory / "live", module="CP-NEWS")) == int(
+        sec_only
+    )
+    plan, resumed = _resume(layout, record, original)
     assert tuple(row.module_id for row in plan.accepted) == tuple(
         module for module in original.ordered if module != "CP-NEWS"
     )
     assert plan.remaining == ("CP-NEWS",)
-    assert {name for name, _ in plan.live_web_files} == {p.name for p in old_web.iterdir()}
-    resumed_drop, staged, _ = submissions.stage_resume_files(layout, plan, "resumed-news")
-    resumed = launch.prepare(
-        resumed_drop / "context.json",
-        resumed_drop,
-        staged,
-        config=plan.config,
-        cap=plan.cap,
-        modules=record.modules,
-        workspace=layout.engine,
-    )
-    assert (staged / "live/web/search_counts.json").read_bytes() == (
-        old_web / "search_counts.json"
-    ).read_bytes()
     new_net = FakeNet(handler=transport)
 
     def finish(request: TurnRequest, index: int) -> AdapterReply:
         assert _context(request)["module_id"] == "CP-NEWS"
-        if sec_only:
-            assert index == 0
-            return _news_answer(request)
         if index == 0:
-            return turn(_web_search("twelfth"), _web_search("thirteenth"))
+            return turn(*(_web_search(str(i)) for i in range(13 if sec_only else 2)))
         assert index == 1
         transcript = handoff._request_bytes(request)
         assert b"<<<SEARCH " in transcript
         assert b"ERROR: the run's search budget of 12 web searches is spent" in transcript
         return _news_answer(request)
 
-    assert _execute(resumed, _ScriptedAdapter(finish), _runtime(new_net, env=env)).is_file()
-    assert len(new_net.requests) == (0 if sec_only else 1)
-    assert weblookup.read_search_counts(staged / "live/web") == {"CP-NEWS": 0 if sec_only else 12}
+    assert _execute(resumed, _Recorded(finish), _runtime(new_net, env=env)).is_file()
+    assert len(new_net.requests) == (12 if sec_only else 1)
+    assert weblookup.read_search_counts(resumed.directory / "live/web") == {"CP-NEWS": 12}
     _assert_accepted(resumed)
 
 
@@ -388,40 +342,35 @@ def test_run_start_resumes_registered_news_search_accounting(
 @pytest.mark.parametrize(
     "case",
     [
-        ("public", "default", "offline-key", "brave", "host Search API (brave)"),
-        ("private", "default", "", "brave", "CREDIT_OS_SEARCH_API_KEY not set"),
-        ("private", "default", "offline-key", "invalid-provider", "is unsupported"),
-        ("public", "off", "offline-key", "brave", "--web-lookup off"),
-        ("synthetic", "default", "offline-key", "brave", "synthetic case"),
+        ("public", "default", "offline-key", "brave", "host Search API (brave)", False),
+        ("private", "default", "", "brave", "CREDIT_OS_SEARCH_API_KEY not set", False),
+        ("private", "default", "", "brave", "CREDIT_OS_SEARCH_API_KEY not set", True),
+        ("private", "default", "offline-key", "invalid-provider", "is unsupported", False),
+        ("private", "default", "offline-key", "invalid-provider", "is unsupported", True),
+        ("public", "off", "offline-key", "brave", "--web-lookup off", False),
+        ("synthetic", "default", "offline-key", "brave", "synthetic case", False),
     ],
 )
-def test_copilot_launcher_names_lookup_modules(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    modules: tuple[str, ...],
-    case: tuple[str, str, str, str, str],
-) -> None:
-    kind, flag, key, provider, expected = case
+def test_copilot_launcher_names_lookup_modules(tmp_path, monkeypatch, capsys, modules, case):
+    kind, flag, key, provider, expected, signal_root = case
     monkeypatch.setenv(SEARCH_KEY, key)
     monkeypatch.setenv(SEARCH_PROVIDER, provider)
-    argv = launcher_args(
+    argv = launch_fixture.launch(
         tmp_path,
-        "--config",
-        CONFIG,
-        "--cap",
-        "9",
-        "--modules",
-        *modules,
-        "--web-lookup",
-        flag,
+        *("--config", CONFIG, "--cap", "9", "--modules", *modules, "--web-lookup", flag),
         pathway="custom",
     )
     context = tmp_path / "context.json"
     raw = json.loads(context.read_bytes())
     raw["run"]["case_kind"] = kind
     context.write_text(json.dumps(raw))
+    if signal_root:
+        argv.extend(("--signal-root", str(tmp_path)))
     assert launch.main(argv) == 0
+    instructions = (tmp_path / "out/instructions/CP-NEWS.md").read_bytes()
+    host_text = cpos_launch_host.for_host(instructions)
+    assert cpos_launch_host.HOST_READING.encode() in host_text
+    assert cpos_launch_host.LIVE_READING.encode() not in host_text
     output = capsys.readouterr().out
     [web] = [line for line in output.splitlines() if line.startswith("Web:")]
     [lookup] = [line for line in output.splitlines() if line.startswith("Lookup:")]
@@ -434,116 +383,294 @@ def test_copilot_launcher_names_lookup_modules(
     elif key and provider == "brave":
         assert "SEC EDGAR" in web and "allowlisted public pages" in lookup
     else:
-        assert ("local Signal archive" in web) is ("CP-DR" in modules)
+        assert ("local Signal archive" in web) is (signal_root and "CP-DR" in modules)
 
 
-def _pack(root: Path, *, vendor: bool, private_email: bool = False) -> tuple[bytes, int]:
-    rows = (
-        [
-            (
-                f"cs|{VE}|vendor-email://creditsights.com|approved|1|1|{P_IN}|"
-                f"{VENDOR_HEADLINE}|{VENDOR_SUMMARY}|{CREDITSIGHTS_URL}"
-            ),
-            (
-                f"sp|{VE}|vendor-email://spglobal.com|approved|1|0|{P_IN}|"
-                f"Northbridge ratings note|{WITHHELD}|{PORTAL}"
-            ),
-        ]
-        if vendor
-        else [
-            (
-                f"news|news|https://ft.com/rss|approved|1|1|{P_IN}|Northbridge open-feed update|"
-                "The company reported ongoing talks.|"
-            ),
-            (
-                f"filing|filing|https://sec.gov/northbridge|approved|0|0|{P_IN}|"
-                "Northbridge filing metadata|Unlicensed filing excerpt|"
-            ),
-        ]
-    )
+FILING = "Northbridge filing metadata"
+FILING_PROSE = "Unlicensed filing excerpt"
+OPEN_TITLE = "Northbridge open-feed update"
+DENIED_OPEN = "Northbridge denied open-feed update"
+DENIED_VENDOR = "Northbridge denied vendor note"
+MARKET = "Northbridge ICE BofA FRED 987.654"
+LONG_SUMMARY = (VENDOR_SUMMARY + " Refinancing discussions continue." * 15)[:500]
+VENDOR_ROWS = [
+    (
+        f"cs|{VE}|vendor-email://creditsights.com|approved|1|1|{P_IN}|"
+        f"{VENDOR_HEADLINE}|{LONG_SUMMARY}|{CREDITSIGHTS_URL}"
+    ),
+    (
+        f"sp|{VE}|vendor-email://spglobal.com|approved|1|0|{P_IN}|"
+        f"Northbridge ratings note|{WITHHELD}|{PORTAL}"
+    ),
+]
+FILING_ROW = (
+    f"filing|filing|https://sec.gov/northbridge|approved|0|0|{P_IN}|{FILING}|{FILING_PROSE}|"
+)
+OPEN_ROW = f"news|news|https://ft.com/rss|approved|1|1|{P_IN}|{OPEN_TITLE}|Ongoing talks.|"
+
+
+def _pack(root: Path, rows: list[str], *, private_email: bool = False) -> dict[str, int]:
     ids, _ = _seed(root, rows)
-    preview = news_pack.preview_news_pack(root, ENT, AS_OF)
     attachments = []
     if private_email:
         raw = b"Received: by private.mail.invalid\r\nMessage-ID: <private@client.local>\r\n" + _eml(
             body="Independent review in progress. " * 13 + RAW_EMAIL
         )
-        (root / "private.eml").write_bytes(raw)
         attachments.append(news_pack.parse_run_local_email(raw, filename="private.eml"))
-    return (
-        news_pack.build_sealed_news_pack(preview, run_local_attachments=attachments),
-        ids["cs" if vendor else "news"],
+    (root / "_news_pack.json").write_bytes(
+        news_pack.build_sealed_news_pack(
+            news_pack.preview_news_pack(root, ENT, AS_OF), run_local_attachments=attachments
+        )
+    )
+    return ids
+
+
+def _revoke(root: Path, source: int) -> None:
+    _upd(
+        root / "signal/signal.db",
+        "UPDATE sources SET ai_permitted=0, ai_epoch=ai_epoch+1 WHERE id=?",
+        source,
     )
 
 
-def _revoke(root: Path, source_id: int) -> None:
-    with closing(sqlite3.connect(root / "signal/signal.db")) as db, db:
-        db.execute(
-            "UPDATE sources SET ai_permitted=0, ai_epoch=ai_epoch+1 WHERE id=?", (source_id,)
-        )
-
-
-def _assert_revoked_tree(directory: Path) -> None:
-    sealed = (directory / "inputs/news_pack_sealed.json").read_bytes()
-    authority_inputs = {
-        Path("inputs/news_pack_sealed.json"),
-        Path("inputs") / hashlib.sha256(sealed).hexdigest(),
-    }
-    for file in directory.rglob("*"):
-        if not file.is_file():
-            continue
-        relative = file.relative_to(directory)
+def _assert_revoked_tree(directory: Path, sealed: bytes) -> None:
+    immutable = directory / "inputs/news_pack_sealed.json"
+    assert immutable.read_bytes() == sealed
+    assert not list((directory / "deliveries").glob("*"))
+    assert not list((directory / "pending-deliveries").glob("*"))
+    for file in (path for path in directory.rglob("*") if path.is_file()):
         raw = file.read_bytes()
-        assert REVOKED_REPLY.encode() not in raw, relative
-        assert WITHHELD.encode() not in raw, relative
-        assert file.name != "news_pack_view.json", relative
-        if relative in authority_inputs:
+        assert all(token.encode() not in raw for token in (REVOKED_REPLY, WITHHELD)), file
+        assert file.name != "news_pack_view.json", file
+        if file in (immutable, directory / "inputs" / cpos._sha(sealed)):
             assert raw == sealed
-            continue  # The ruling retains immutable sealed inputs.
-        assert VENDOR_HEADLINE.encode() not in raw, relative
-        assert VENDOR_SUMMARY.encode() not in raw, relative
-        assert CREDITSIGHTS_URL.encode() not in raw, relative
+        else:
+            assert all(
+                token.encode() not in raw
+                for token in (VENDOR_HEADLINE, VENDOR_SUMMARY, CREDITSIGHTS_URL)
+            ), file
     assert not list((directory / "requests/CP-NEWS").rglob("*.response.md"))
     assert not list(directory.rglob("delivery.json"))
 
 
-def test_registered_news_mid_call_revocation_purges_unpublished_tree(tmp_path: Path) -> None:
-    sealed, source = _pack(tmp_path, vendor=True)
-    prepared = _prepare(tmp_path, MODULES, sealed)
-
-    def exchange(request: TurnRequest, index: int) -> AdapterReply:
-        if _context(request)["module_id"] != "CP-NEWS":
-            return _upstream(prepared, request)
-        if index == 0:
-            return replace(turn(NEWS_READ), raw=REVOKED_REPLY.encode())
-        assert index == 1
-        assert VENDOR_SUMMARY.encode() in handoff._request_bytes(request)
-        _revoke(tmp_path, source)
-        return replace(_write(REVOKED_REPLY), raw=REVOKED_REPLY.encode())
-
-    with pytest.raises(SignalAuthorityRevoked, match="signal_ai_revoked") as revoked:
-        _execute(prepared, _ScriptedAdapter(exchange), _runtime(FakeNet()))
-    assert stop_fields(revoked.value) == {"reason": "signal_authority_revoked"}
-    assert stop_fields(SignalAuthorityRevoked("/private/path secret")) == stop_fields(revoked.value)
-    _assert_revoked_tree(prepared.directory)
+def _assert_revocation_receipt(prepared):
     live = prepared.directory / "live"
     [receipt] = [
-        path
-        for path in live.glob("modules/*/*.response.json")
-        if json.loads(path.read_bytes()).get("kind") == "revoked_after_dispatch"
+        p
+        for p in live.glob("modules/*/*.response.json")
+        if json.loads(p.read_bytes())["kind"] == "revoked_after_dispatch"
     ]
     assert list(receipt.parent.iterdir()) == [receipt]
-    assert json.loads(receipt.read_bytes())["kind"] == "revoked_after_dispatch"
-    assert list((prepared.directory / "requests/CP-0").glob("*/1.response.md"))
+    ledger = Budget(prepared.plan.provider_cap_usd, live)
+    [settled] = [r for r in read_reservation_snapshot(live) if r.settled_usd == Decimal("0.05")]
+    assert json.loads(receipt.read_bytes()) == {
+        "kind": "revoked_after_dispatch",
+        "error_class": "signal_authority_revoked",
+        "reservation_id": settled.call_id,
+    }
+    assert settled.call_id in ledger.settled_calls and ledger.spent == Decimal("0.05")
+    assert not ledger.unsettled
 
 
-@pytest.mark.parametrize("revoke", [False, True])
-def test_registered_news_open_feed_two_turns(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    revoke: bool,
-) -> None:
-    sealed, source = _pack(tmp_path, vendor=False)
+class _ReviewPause(Exception):
+    pass
+
+
+def _accepted(directory: Path, module: str) -> Path:
+    [response] = (directory / "requests" / module).glob("*/1.response.md")
+    return response
+
+
+def test_news_revocation_after_rendering_prevents_publication(tmp_path, monkeypatch):
+    source = _pack(tmp_path, VENDOR_ROWS)["cs"]
+    original = _prepare(tmp_path, MODULES, (tmp_path / "_news_pack.json").read_bytes())
+    directory = original.directory
+    sealed = (directory / "inputs/news_pack_sealed.json").read_bytes()
+
+    def exchange(request, index):
+        if _context(request)["module_id"] != "CP-NEWS":
+            return _upstream(original, request)
+        if index == 0:
+            return turn(NEWS_READ)
+        assert VENDOR_SUMMARY.encode() in handoff._request_bytes(request)
+        answer = _news_answer(request, REVOKED_REPLY + ".")
+        assert answer.turn is not None
+        return _ok(*answer.turn.tool_calls, raw=REVOKED_REPLY.encode())
+
+    def pause(task, raw):
+        if task.module_id == "CP-NEWS":
+            assert REVOKED_REPLY.encode() in raw
+            raise _ReviewPause
+
+    runtime = _runtime(FakeNet())
+    with pytest.raises(_ReviewPause):
+        _execute(original, _Recorded(exchange), runtime, on_handoff=pause)
+    previous = _accepted(directory, "CP-NEWS")
+    response = previous.read_bytes()
+    assert any(
+        REVOKED_REPLY.encode() in f.read_bytes() for f in (directory / "live/raw").glob("*.json")
+    )
+    request = json.loads(previous.with_name("1.request.json").read_bytes())
+    clean_dir = directory / "requests/CP-0"
+    clean = _snapshot(clean_dir)
+
+    # Stage the accepted handoff as a retained input beside the replay manifest.
+    replay = tmp_path / "replay"
+    replay.mkdir()
+    for name in ("inputs", "instructions"):
+        shutil.copytree(directory / name, replay / name)
+
+    def pin(path):
+        raw = path.read_bytes()
+        (replay / path.name).write_bytes(raw)
+        return cpos.HandoffInput(path=path.name, sha256=cpos._sha(raw))
+
+    kept = cpos.RetainedHandoff(
+        **pin(previous).model_dump(),
+        source_hashes={name: spec.sha256 for name, spec in original.plan.sources.items()},
+        upstream=request["handoffs"],
+        review=pin(previous.with_name("1.review.json")),
+        signal_authority=pin(previous.with_name("1.signal_authority.json")),
+    )
+    resumed = _updated_plan(
+        replace(original, manifest=replay / "workflow.json"), retained_handoffs={"CP-NEWS": kept}
+    )
+    verify = cpos.verify_delivery
+
+    def revoke_at_publish(manifest, staging):
+        receipt = verify(manifest, staging)
+        assert staging.parent == directory / "pending-deliveries"
+        assert receipt.is_file()
+        assert any(
+            REVOKED_REPLY.encode() in f.read_bytes() for f in staging.rglob("*") if f.is_file()
+        )
+        assert previous.read_bytes() == response
+        assert (directory / "inputs" / kept.sha256).read_bytes() == response
+        _revoke(tmp_path, source)
+        return receipt
+
+    monkeypatch.setattr(cpos, "verify_delivery", revoke_at_publish)
+    adapter = _Recorded(lambda *_: pytest.fail("retained or accepted module dispatched"))
+    monkeypatch.setattr(cpos, "live_adapter_for", lambda *_: adapter)
+    with pytest.raises(SignalAuthorityRevoked, match="signal_ai_revoked"):
+        cpos.run_live_handoffs(
+            resumed.manifest,
+            directory,
+            ruling=submissions.STANDING_RULING,
+            check=launch.checker(resumed.layout),
+            config=CONFIG,
+            environ={},
+            signal_root=tmp_path,
+        )
+    _assert_publication_stop(directory)
+    _assert_revoked_tree(directory, sealed)
+    assert clean and _snapshot(clean_dir) == clean
+    ledger = Budget(original.plan.provider_cap_usd, directory / "live")
+    assert ledger.spent == Decimal("0.05") and not ledger.unsettled
+
+
+def _assert_publication_stop(directory: Path) -> None:
+    [receipt] = [event for event in read_events(directory / EVENTS) if event["event"] == "stopped"]
+    datetime.strptime(receipt["at"], "%Y-%m-%dT%H:%M:%S%z")
+    assert receipt == {
+        "at": receipt["at"],
+        "event": "stopped",
+        "reason": "signal_authority_revoked",
+    }
+
+
+def _updated_plan(prepared, **updates):
+    plan = prepared.plan.model_copy(update=updates)
+    prepared.manifest.write_text(plan.model_dump_json())
+    return replace(prepared, plan=plan)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_news_reply_revocation_preserves_clean_handoffs(root, tmp_path, monkeypatch, parallel):
+    source, _ = _seed(root, VENDOR_ROWS)
+    modules = ("CP-DR", "CP-NEWS") if parallel else MODULES
+    layout, record, original = _submitted(root, tmp_path, modules, with_pack=True)
+    if parallel:
+        original = _updated_plan(original, provider_cap_usd=Decimal(50))
+    directory = original.directory
+    sealed = (directory / "inputs/news_pack_sealed.json").read_bytes()
+    research_accepted, together = Event(), Barrier(2, timeout=10)
+    clean_research: list[bytes] = []
+    runtime = _runtime(FakeNet())
+
+    def observe(task, raw):
+        if task.module_id == "CP-DR":
+            clean_research.append(raw)
+            research_accepted.set()
+
+    def exchange(request, index):
+        module = _context(request)["module_id"]
+        if parallel and module in {"CP-NEWS", "CP-DR"} and index == 0:
+            together.wait()
+        if module != "CP-NEWS":
+            return _upstream(original, request)
+        if index == 0:
+            return replace(turn(NEWS_READ), raw=REVOKED_REPLY.encode())
+        assert index == 1 and VENDOR_SUMMARY.encode() in handoff._request_bytes(request)
+        if parallel:
+            assert research_accepted.wait(timeout=10)
+        _revoke(root, source["cs"])
+        return _ok(
+            ToolCall("write", "write_handoff", {"markdown": REVOKED_REPLY}),
+            raw=REVOKED_REPLY.encode(),
+        )
+
+    cause = cpos._ModuleLoop._cause
+
+    def primary(loop):
+        error = cause(loop)
+        _, future = loop.flights["CP-NEWS"]
+        assert loop._failure("CP-NEWS", future) is error
+        return error
+
+    monkeypatch.setattr(cpos._ModuleLoop, "_cause", primary)
+    width = 2 if parallel else 1
+    with pytest.raises(SignalAuthorityRevoked, match="signal_ai_revoked") as failure:
+        _execute(
+            original,
+            _Recorded(exchange),
+            runtime,
+            width=width,
+            signal_root=root,
+            on_handoff=observe,
+        )
+    assert launch_fixture.launched_widths(directory) == [width]
+    assert stop_fields(failure.value) == {"reason": "signal_authority_revoked"}
+    assert stop_fields(SignalAuthorityRevoked("/private/path secret")) == stop_fields(failure.value)
+    _assert_revoked_tree(directory, sealed)
+    _assert_revocation_receipt(original)
+    assert _accepted(directory, "CP-0").is_file()
+    if parallel:
+        assert clean_research == [_accepted(directory, "CP-DR").read_bytes()]
+        _resume_without_research(layout, record, original, runtime)
+
+
+def _resume_without_research(layout, record, original, runtime):
+    research = _accepted(original.directory, "CP-DR").read_bytes()
+    plan, resumed = _resume(layout, record, original)
+    assert plan.remaining == ("CP-NEWS",)
+
+    def finish(request, index):
+        assert _context(request)["module_id"] == "CP-NEWS"
+        if index == 0:
+            return turn(NEWS_READ)
+        assert VENDOR_SUMMARY.encode() not in handoff._request_bytes(request)
+        return _news_answer(request)
+
+    assert _execute(resumed, _Recorded(finish), runtime, signal_root=layout.root).is_file()
+    assert _accepted(resumed.directory, "CP-DR").read_bytes() == research
+    _assert_accepted(resumed)
+
+
+@pytest.mark.parametrize(("include_open", "revoke"), [(False, False), (True, False), (True, True)])
+def test_registered_news_open_feed_two_turns(tmp_path, monkeypatch, include_open, revoke):
+    sources = _pack(tmp_path, [FILING_ROW, *([OPEN_ROW] if include_open else [])])
+    sealed = (tmp_path / "_news_pack.json").read_bytes()
     prepared = _prepare(tmp_path, MODULES, sealed)
     turns: list[int] = []
     real_read = handoff.ModuleTools.read_pages
@@ -552,7 +679,7 @@ def test_registered_news_open_feed_two_turns(
         result = real_read(tools, source_id, first, last)
         assert tools.task.module_id == "CP-NEWS"
         if revoke:
-            _revoke(tmp_path, source)
+            _revoke(tmp_path, sources["news"])
         return result
 
     monkeypatch.setattr(handoff.ModuleTools, "read_pages", read)
@@ -564,32 +691,27 @@ def test_registered_news_open_feed_two_turns(
         if index == 0:
             return turn(NEWS_READ)
         wire = handoff._request_bytes(request)
-        assert b"Northbridge open-feed update" in wire
-        assert b"Northbridge filing metadata" in wire
-        assert b"Unlicensed filing excerpt" not in wire
+        assert (OPEN_TITLE.encode() in wire) is include_open
+        assert FILING.encode() in wire
+        assert FILING_PROSE.encode() not in wire
         return _news_answer(request)
 
     if revoke:
         with pytest.raises(SignalAuthorityRevoked, match="signal_ai_revoked"):
-            _execute(prepared, _ScriptedAdapter(exchange), _runtime(FakeNet()))
+            _execute(prepared, _Recorded(exchange), _runtime(FakeNet()))
         assert turns == [0]
-        _assert_revoked_tree(prepared.directory)
+        _assert_revoked_tree(prepared.directory, sealed)
     else:
-        assert _execute(prepared, _ScriptedAdapter(exchange), _runtime(FakeNet())).is_file()
+        assert _execute(prepared, _Recorded(exchange), _runtime(FakeNet())).is_file()
         assert turns == [0, 1]
         _assert_accepted(prepared)
 
 
 def test_registered_parallel_news_and_research_share_sec_pacing_and_retention(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+    tmp_path, monkeypatch
+):
     prepared = _prepare(tmp_path, ("CP-DR", "CP-NEWS"))
-    # Admission reserves both three-turn modules at the full context hold. Use a test-only
-    # cap and attempt bound while preserving the registered module plan.
-    plan = prepared.plan.model_copy(update={"provider_cap_usd": Decimal(50), "max_attempts": 1})
-    prepared.manifest.write_text(plan.model_dump_json())
-    prepared = replace(prepared, plan=plan)
+    prepared = _updated_plan(prepared, provider_cap_usd=Decimal(50), max_attempts=1)
     together = Barrier(2, timeout=10)
     clock = _LockedClock()
     first_sec = Event()
@@ -653,9 +775,7 @@ def test_registered_parallel_news_and_research_share_sec_pacing_and_retention(
         assert all(value not in result for key, value in source_ids.items() if key != module)
         return _news_answer(request) if module == "CP-NEWS" else _upstream(prepared, request)
 
-    assert _execute(
-        prepared, _ScriptedAdapter(exchange), runtime, width=2, host_search=False
-    ).is_file()
+    assert _execute(prepared, _Recorded(exchange), runtime, width=2, host_search=False).is_file()
     assert len(clock.sec_starts) == len(network.requests) == 2
     assert budgets["CP-DR"] is budgets["CP-NEWS"]
     assert clock.sec_starts[1] - clock.sec_starts[0] >= 0.2
@@ -669,11 +789,30 @@ def test_registered_parallel_news_and_research_share_sec_pacing_and_retention(
     _assert_accepted(prepared)
 
 
-def test_registered_news_outbound_serialized_payload(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sealed, _ = _pack(tmp_path, vendor=True, private_email=True)
+def test_registered_news_outbound_serialized_payload(tmp_path, monkeypatch):
+    private_name = "Northbridge Private Watchlist"
+    accounts = tmp_path / "accounts"
+    accounts.mkdir(mode=0o700)
+    watchlist = WatchlistStore(accounts).create(OWNER, {**PAYLOAD, "name": private_name}, now=AT)
+    assert watchlist["shared"] is False
+    _pack(
+        tmp_path,
+        [
+            *VENDOR_ROWS,
+            FILING_ROW,
+            (
+                f"vd|{VE}|vendor-email://moodys.com|approved|0|1|{P_IN}|"
+                f"{DENIED_VENDOR}|Unlicensed vendor excerpt|{PORTAL}"
+            ),
+            (
+                f"nd|news|https://ft.com/rss|approved|0|1|{P_IN}|"
+                f"{DENIED_OPEN}|Unlicensed open-feed excerpt|"
+            ),
+            f"mk|market|https://fred.stlouisfed.org/|approved|0|1|{P_IN}|{MARKET}|{MARKET}|",
+        ],
+        private_email=True,
+    )
+    sealed = (tmp_path / "_news_pack.json").read_bytes()
     assert CREDITSIGHTS_URL.encode() in sealed
     assert RAW_EMAIL.encode() in sealed
     prepared = _prepare(tmp_path, MODULES, sealed)
@@ -710,7 +849,15 @@ def test_registered_news_outbound_serialized_payload(
     session = rig.session
     sdk_payload = json.dumps([session.options["system_message"], session.sent, session.results])
     wire = b"\n".join([*payloads, sdk_payload.encode()])
-    assert VENDOR_SUMMARY in session.results[NEWS_READ.call_id]
+    result = session.results[NEWS_READ.call_id]
+    items = json.loads(result[result.index("{") : result.rindex("}") + 1])["items"]
+    by_title = {item["title"]: item for item in items}
+    assert by_title[FILING]["summary"] == ""
+    excerpt = by_title[VENDOR_HEADLINE]["summary"]
+    assert len(LONG_SUMMARY) == 500 and 0 < len(excerpt) <= 300
+    assert excerpt.startswith(VENDOR_SUMMARY)
+    assert r"\"display_only_url\"" not in sdk_payload
+    assert all("display_only_url" not in item for item in items)
     for admitted in (
         VENDOR_HEADLINE,
         VENDOR_SUMMARY,
@@ -721,6 +868,13 @@ def test_registered_news_outbound_serialized_payload(
     for blocked in (
         CREDITSIGHTS_URL,
         PORTAL,
+        DENIED_VENDOR,
+        DENIED_OPEN,
+        "Unlicensed vendor excerpt",
+        "Unlicensed open-feed excerpt",
+        "987.654",
+        FILING_PROSE,
+        private_name,
         "news_pack_sealed.json",
         "_news_pack.json",
         WITHHELD,

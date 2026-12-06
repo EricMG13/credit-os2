@@ -822,29 +822,12 @@ def test_launcher_web_line_and_pre_method_mark_prompt_injection(tmp_path: Path) 
     priv_ctx = _context_file(tmp_path / "priv", case_kind="private")
     syn_ctx = _context_file(tmp_path / "syn", case_kind="synthetic")
 
-    prep_pub = prepare(
-        pub_ctx,
-        issuer,
-        tmp_path / "out_pub",
-        config="copilot-sol-medium",
-        cap="20",
-        modules=("CP-DR",),
-    )
-    prep_priv = prepare(
-        priv_ctx,
-        issuer,
-        tmp_path / "out_priv",
-        config="copilot-sol-medium",
-        cap="20",
-        modules=("CP-DR",),
-    )
-    prep_syn = prepare(
-        syn_ctx,
-        issuer,
-        tmp_path / "out_syn",
-        config="copilot-sol-medium",
-        cap="20",
-        modules=("CP-DR",),
+    research = ("CP-DR",)
+    prep_pub, prep_priv, prep_syn = (
+        prepare(
+            ctx, issuer, tmp_path / name, config="copilot-sol-medium", cap="20", modules=research
+        )
+        for ctx, name in ((pub_ctx, "out_pub"), (priv_ctx, "out_priv"), (syn_ctx, "out_syn"))
     )
     prep_oai = prepare(pub_ctx, issuer, tmp_path / "out_oai", config="sol-medium", cap="20")
 

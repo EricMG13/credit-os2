@@ -5,10 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
+
+from test_cpdr_two_pass import CopilotFakeAdapter
+from test_cpdr_websearch import BRAVE_KEY, _runtime
+from test_handoff_cpnews_web_budget import _brave_hits
+from test_handoff_loop import turn
+from test_weblookup import FakeNet
 
 from deploy_vii import registry
 from deploy_vii.contracts import (
@@ -22,7 +29,8 @@ from deploy_vii.report_view import MODULE_FAMILY, family_color
 from deploy_workflow import credit_os_chips, method_specs
 from deploy_workflow.handoff_contract import HandoffTask
 from deploy_workflow.handoff_delivery import MarkdownLayout, MarkdownRoute
-from deploy_workflow.model.handoff import web_source_issues
+from deploy_workflow.model.handoff import HandoffExecutor, web_source_issues
+from deploy_workflow.model.turn import ToolCall
 from deploy_workflow.owners import (
     cpos_custom,
     cpos_launch_host,
@@ -169,7 +177,7 @@ GOLDEN_CP_NEWS_HANDOFF = (
 )
 
 
-def test_golden_cp_news_handoff_passes_all_real_checkers() -> None:
+def test_golden_cp_news_handoff_passes_all_real_checkers(tmp_path: Path) -> None:
     assert hashlib.sha256(NEWS_PACK_VIEW_BYTES).hexdigest() == NEWS_PACK_VIEW_SHA256
     assert hashlib.sha256(WEB_PAGE_BODY.encode("utf-8")).hexdigest() == WEB_PAGE_SHA256
 
@@ -241,21 +249,54 @@ def test_golden_cp_news_handoff_passes_all_real_checkers() -> None:
         == []
     )
 
+    # The frozen capture has a separately recorded date, outside its hashed body.
+    budget = weblookup.RunWebBudget(tmp_path / "web")
+    reservation = budget.reserve("CP-NEWS", WEB_PAGE_URL)
+    assert not isinstance(reservation, weblookup.Refused)
+    budget.commit_retained(
+        reservation, body_name=f"{WEB_PAGE_SHA256}.html", body=WEB_PAGE_BODY.encode(), item=retained
+    )
+    network = FakeNet(handler=lambda _host, _: _brave_hits(("Clearance", WEB_PAGE_URL)))
+    calls = (
+        ToolCall("search", "web_search", {"query": "Northbridge"}),
+        ToolCall("page", "read_pages", {"source_id": retained.source_id, "first": 1, "last": 1}),
+        ToolCall("write", "write_handoff", {"markdown": GOLDEN_CP_NEWS_HANDOFF}),
+    )
+    executor = HandoffExecutor(
+        tmp_path,
+        adapter=CopilotFakeAdapter(*(replace(turn(c), billed_usd=Decimal(0)) for c in calls)),
+        cap_usd=Decimal(20),
+        check=checker(layout),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_runtime=_runtime(network, env={"CREDIT_OS_SEARCH_API_KEY": BRAVE_KEY}),
+        planned_modules=("CP-NEWS",),
+    )
+    assert executor(task) == GOLDEN_CP_NEWS_HANDOFF.encode()
+    assert executor.budget.spent == 0 and len(network.requests) == 1
+    assert weblookup.read_search_counts(tmp_path / "web") == {"CP-NEWS": 1}
+    [tool_log] = tmp_path.glob("modules/*/2.tools.json")
+    assert json.loads(tool_log.read_bytes())[0]["text"] == "ACCEPTED"
+    assert WEB_PAGE_BODY in json.loads(tool_log.with_name("1.tools.json").read_text())[0]["text"]
+    assert not list(tmp_path.rglob("depth_pushback.*"))
+
+
+ZERO_EVENTS = (
+    "### Events: Issuer news catalysts\n\n"
+    "| Event date | Date precision | Published | Event | Status | Source | Credit relevance |\n"
+    "|---|---|---|---|---|---|---|\n"
+    "| Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
+    "Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
+    "Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
+    "Not supplied: no dated catalysts |\n"
+)
+
 
 def test_cp_news_zero_catalyst_stated_gap_events_table_passes() -> None:
-    zero_events = (
-        "### Events: Issuer news catalysts\n\n"
-        "| Event date | Date precision | Published | Event | Status | Source | Credit relevance |\n"
-        "|---|---|---|---|---|---|---|\n"
-        "| Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
-        "Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
-        "Not supplied: no dated catalysts | Not supplied: no dated catalysts | "
-        "Not supplied: no dated catalysts |\n"
-    )
     events_spec = next(
         t for t in OWNER_TABLES["CP-NEWS"] if t.heading == "Events: Issuer news catalysts"
     )
-    assert chart_issues(zero_events, events_spec) == ()
+    assert chart_issues(ZERO_EVENTS, events_spec) == ()
 
 
 def test_cp_news_pathway_membership_and_dependencies() -> None:

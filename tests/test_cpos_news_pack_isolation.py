@@ -152,11 +152,17 @@ def test_cp0_cpdr_never_receive_news_pack_on_fresh_or_resume(tmp_path: Path) -> 
         check=lambda _t, _r: (),
         signal_root=sig_root,
     )
+    assert "CP-0" in seen_sources and "CP-DR" in seen_sources and "CP-NEWS" in seen_sources
     for mod, srcs in seen_sources.items():
-        assert mod != "CP-NEWS"
-        assert not (srcs & np.NEWS_PACK_RESERVED_NAMES)
+        if mod == "CP-NEWS":
+            assert "news_pack_view.json" in srcs
+            assert not (srcs & (np.NEWS_PACK_RESERVED_NAMES - {"news_pack_view.json"}))
+        else:
+            assert not (srcs & np.NEWS_PACK_RESERVED_NAMES)
     assert (out_dir / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
-    assert not (out_dir / "inputs" / "news_pack_view.json").exists()
+    view_path = out_dir / "inputs" / "news_pack_view.json"
+    assert view_path.exists()
+    assert b"display_only_url" not in view_path.read_bytes()
 
 
 def _cpnews_manifest(tmp_path: Path, sealed: bytes) -> Path:
