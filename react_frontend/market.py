@@ -1526,9 +1526,8 @@ class Desk:
     def query_history[T](
         self, fn: Callable[[sqlite3.Connection], T], *, timeout: float = 5.0
     ) -> T | None:
-        exists = self._store.exists()
         _refuse_links(self._store)
-        if not exists:
+        if not self._store.exists():
             return None
         try:
             db = sqlite3.connect(
@@ -1579,9 +1578,9 @@ class Desk:
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
         expires = monotonic() + (deadline_s or 0.0)
-        exists = deadline_s is None and self._store.exists()
-        if exists:
+        if deadline_s is None:
             _refuse_links(self._store)
+        exists = deadline_s is None and self._store.exists()
         with self._pin_lock:
             if self._pinned_loaded and (deadline_s is not None or exists):
                 return self._pinned_snapshot
