@@ -27,7 +27,15 @@ from deploy_workflow.handoff_contract import (
     SignalAuthorityVerifier,
     verify_admitted_signal,
 )
-from deploy_workflow.library_index import json_object, read_inside, read_pinned, report_completion
+from deploy_workflow.library_index import (
+    Refused,
+    completion_records,
+    delivery_folder,
+    json_object,
+    read_inside,
+    read_pinned,
+    report_completion,
+)
 from deploy_workflow.workflow import _put
 
 if TYPE_CHECKING:
@@ -101,6 +109,94 @@ def _receipt_signal_authority(receipt: Mapping[str, Any], label: str) -> Admitte
     return AdmittedSignalSet.from_dict(raw)
 
 
+def _read_request_attempt_signal(
+    folder: Path, mod_id: str, fp_dir: Path
+) -> tuple[AdmittedSignalSet, bool]:
+    """Inspect one request fingerprint directory for Signal sidecars."""
+    rel_dir = fp_dir.relative_to(folder).as_posix()
+    review_path = fp_dir / "1.review.json"
+    auth_path = fp_dir / f"1{SIGNAL_AUTHORITY_NOTE}"
+    if review_path.is_symlink() or auth_path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    if any(p.is_symlink() for p in fp_dir.iterdir() if p.name.endswith(SIGNAL_AUTHORITY_NOTE)):
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    extra_sa = any(p.is_file() for p in fp_dir.iterdir() if p.name.endswith(SIGNAL_AUTHORITY_NOTE))
+    if review_path.exists():
+        try:
+            rev = json_object(read_inside(folder, f"{rel_dir}/{review_path.name}"), mod_id)
+        except Refused as exc:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+        if "signal_authority_sha256" in rev:
+            sig_sha = rev["signal_authority_sha256"]
+            if not isinstance(sig_sha, str) or not auth_path.is_file():
+                raise SignalAuthorityRevoked("signal_authority_missing")
+            return AdmittedSignalSet.from_bytes(
+                read_pinned(folder, f"{rel_dir}/{auth_path.name}", sig_sha)
+            ), True
+        if auth_path.exists() or extra_sa:
+            raise SignalAuthorityRevoked("signal_authority_spurious")
+        return AdmittedSignalSet(), False
+    if auth_path.is_file():
+        return AdmittedSignalSet.from_bytes(
+            read_inside(folder, f"{rel_dir}/{auth_path.name}")
+        ), True
+    return AdmittedSignalSet(), extra_sa
+
+
+def requests_signal_authority(folder: Path) -> tuple[AdmittedSignalSet, bool]:
+    """Scan ``requests/*/*/`` sidecars for Signal sealing and extract admitted sets."""
+    req_root = folder / "requests"
+    if req_root.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    if not req_root.exists():
+        return AdmittedSignalSet(), False
+    if not req_root.is_dir():
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+    acc = AdmittedSignalSet()
+    sealed = (req_root / "CP-NEWS").exists()
+    for mod_dir in sorted(req_root.iterdir()):
+        if mod_dir.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+        if not mod_dir.is_dir():
+            continue
+        for fp_dir in sorted(mod_dir.iterdir()):
+            if fp_dir.is_symlink():
+                raise SignalAuthorityRevoked("signal_authority_symlink")
+            if not fp_dir.is_dir():
+                continue
+            item_set, item_sealed = _read_request_attempt_signal(folder, mod_dir.name, fp_dir)
+            acc = acc.union(item_set)
+            sealed = sealed or item_sealed
+    return acc, sealed
+
+
+def _matching_delivery_json(
+    folder: Path, completion: Mapping[str, Any], require_sealed: bool
+) -> bytes | None:
+    deliv_id = completion.get("delivery_id")
+    if isinstance(deliv_id, str):
+        deliveries = folder / "deliveries"
+        deliv_dir = deliveries / deliv_id
+        deliv_file = deliv_dir / "delivery.json"
+        if deliveries.is_symlink() or deliv_dir.is_symlink() or deliv_file.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+        if deliv_file.is_file():
+            return read_inside(folder, f"deliveries/{deliv_id}/delivery.json")
+        if require_sealed:
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid: delivery missing")
+        return None
+    deliv_sha = completion.get("delivery_sha256")
+    if isinstance(deliv_sha, str) and deliv_sha:
+        try:
+            deliv_rel, _ = delivery_folder(folder, deliv_sha, receipt_hash=True)
+        except Refused as exc:
+            raise SignalAuthorityRevoked(
+                "signal_authority_manifest_invalid: delivery mismatch"
+            ) from exc
+        return read_inside(folder, f"{deliv_rel}/delivery.json")
+    return None
+
+
 def _handoff_attempt_authority(
     folder: Path, mod_id: str, entry: Mapping[str, Any], require_sealed: bool
 ) -> AdmittedSignalSet:
@@ -131,7 +227,7 @@ def _handoff_attempt_authority(
         if auth_path.exists():
             raise SignalAuthorityRevoked("signal_authority_spurious")
     elif auth_path.is_file():
-        return AdmittedSignalSet.from_bytes(auth_path.read_bytes())
+        return AdmittedSignalSet.from_bytes(read_inside(folder, f"{rel_dir}/{auth_path.name}"))
     if mod_id == "CP-NEWS" or require_sealed:
         raise SignalAuthorityRevoked("signal_authority_missing")
     return AdmittedSignalSet()
@@ -141,34 +237,44 @@ def run_signal_authority(folder: Path, manifest_sha: str | None = None) -> Admit
     """Read-only extraction and integrity check of a historical run's sealed Signal authority."""
     if folder.is_symlink() or not folder.is_dir():
         raise SignalAuthorityRevoked("signal_authority_missing: historical folder")
-    completion = {} if manifest_sha is not None else report_completion(folder)
+    if manifest_sha is None:
+        completion: dict[str, Any] = report_completion(folder)
+    else:
+        completion = next(
+            (
+                rec
+                for _, rec in completion_records(folder)
+                if rec.get("delivery_manifest_sha256") == manifest_sha
+            ),
+            {},
+        )
     sha = manifest_sha or completion.get("delivery_manifest_sha256")
-    deliv_id = completion.get("delivery_id")
     if not isinstance(sha, str) or not sha:
         raise SignalAuthorityRevoked("signal_authority_missing: delivery manifest")
     man_name = f"delivery-{sha}.json"
     manifest = json_object(read_pinned(folder, man_name, sha), man_name)
     deliv_set = _receipt_signal_authority(manifest, man_name)
     sealed = "signal_authority" in manifest or "signal_authority_schema" in manifest
+    _, req_sealed = requests_signal_authority(folder)
+    require_sealed = sealed or req_sealed
+    if require_sealed and not sealed:
+        raise SignalAuthorityRevoked("signal_authority_missing: delivery manifest unsealed")
     mod_acc = AdmittedSignalSet()
     handoffs = manifest.get("handoffs")
     if isinstance(handoffs, Mapping):
         for mod_id, entry in handoffs.items():
             if isinstance(mod_id, str) and isinstance(entry, Mapping):
-                mod_acc = mod_acc.union(_handoff_attempt_authority(folder, mod_id, entry, sealed))
-    if (
-        isinstance(deliv_id, str)
-        and (deliv_path := folder / "deliveries" / deliv_id / "delivery.json").is_file()
-    ):
-        if deliv_path.is_symlink():
-            raise SignalAuthorityRevoked("signal_authority_symlink")
+                mod_acc = mod_acc.union(
+                    _handoff_attempt_authority(folder, mod_id, entry, require_sealed)
+                )
+    if (inner_raw := _matching_delivery_json(folder, completion, require_sealed)) is not None:
         inner_set = _receipt_signal_authority(
-            json_object(deliv_path.read_bytes(), str(deliv_path)), "delivery.json"
+            json_object(inner_raw, "delivery.json"), "delivery.json"
         )
-        if sealed and inner_set != deliv_set:
+        if require_sealed and inner_set != deliv_set:
             raise SignalAuthorityRevoked("signal_authority_manifest_invalid: delivery mismatch")
         deliv_set = deliv_set.union(inner_set)
-    if sealed and not set(mod_acc.items).issubset(set(deliv_set.items)):
+    if require_sealed and not set(mod_acc.items).issubset(set(deliv_set.items)):
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid: omitted module item")
     return deliv_set.union(mod_acc)
 

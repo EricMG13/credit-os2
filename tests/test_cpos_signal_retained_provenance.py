@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
 from test_cpos_signal_authority_runtime import _seed, _upd
 from test_cpos_signal_provenance_purge import _dr_handler, _manifest, _md, _run_live
 
+from deploy_vii.contracts import ModuleView, Run, View
 from deploy_vii.registry import dependencies
 from deploy_workflow import handoff_contract
 from deploy_workflow.handoff_delivery import HandoffInput
@@ -44,7 +46,41 @@ def test_retained_common_origin_legacy_and_epoch_non_resurrection(tmp_path: Path
     r_sha, src_h = _sha(resp_b), {"s.txt": _sha(b"Src.")}
     (base / "leg").mkdir()
     (base / "leg" / "CP-DR.md").write_bytes(resp_b)
-    leg_deliv = json.dumps({"files": {"CP-DR.md": r_sha}}).encode()
+    leg_view = View(
+        run=Run(
+            run_id="r0",
+            issuer_id="NBH",
+            issuer_name="Northbridge",
+            as_of=date(2025, 5, 10),
+            case_kind="public",
+            pathway="credit_snapshot",
+            requested_modules=("CP-DR",),
+        ),
+        mode="accepted",
+        modules=(
+            ModuleView(
+                module_id="CP-DR",
+                title="Direct",
+                aliases=(),
+                status="accepted",
+                artifact_sha256=r_sha,
+            ),
+        ),
+    )
+    leg_view_b = leg_view.__pydantic_serializer__.to_json(leg_view, indent=2)
+    leg_rv_b = b"{}"
+    (base / "leg" / "view.json").write_bytes(leg_view_b)
+    (base / "leg" / "report-view.json").write_bytes(leg_rv_b)
+    leg_deliv = json.dumps(
+        {
+            "kind": "manual_handoff_delivery",
+            "files": {
+                "CP-DR.md": r_sha,
+                "view.json": _sha(leg_view_b),
+                "report-view.json": _sha(leg_rv_b),
+            },
+        }
+    ).encode()
     (base / "leg" / "delivery.json").write_bytes(leg_deliv)
 
     def _run_ret(name: str, pin: cpos.RetainedHandoff) -> None:

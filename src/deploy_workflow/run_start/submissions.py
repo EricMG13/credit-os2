@@ -2069,7 +2069,7 @@ def _run_requires_signal_seal(layout_root: Path | None, req_root: Path) -> bool:
             try:
                 rev = json.loads(_read_regular_bytes(rev_path).decode("utf-8"))
             except (OSError, ValueError, UnicodeError):
-                continue
+                return True
             if isinstance(rev, dict) and "signal_authority_sha256" in rev:
                 return True
     return False
@@ -2159,19 +2159,19 @@ def _module_task_inputs(
 def _verify_signal_folders(
     folders_with_sig: list[tuple[Path, str]], layout_root: Path | None
 ) -> None:
-    admitted = AdmittedSignalSet()
-    for fp_dir, sig_sha in folders_with_sig:
-        if sig_sha:
-            admitted = admitted.union(
-                AdmittedSignalSet.from_bytes(
-                    _read_regular_bytes(fp_dir / f"1{SIGNAL_AUTHORITY_NOTE}")
+    try:
+        admitted = AdmittedSignalSet()
+        for fp_dir, sig_sha in folders_with_sig:
+            if sig_sha:
+                admitted = admitted.union(
+                    AdmittedSignalSet.from_bytes(
+                        _read_regular_bytes(fp_dir / f"1{SIGNAL_AUTHORITY_NOTE}")
+                    )
                 )
-            )
-    if admitted.items:
-        try:
+        if admitted.items:
             verify_admitted_signal(admitted, cpos.make_signal_authority_verifier(layout_root))
-        except SignalAuthorityRevoked as exc:
-            raise Refused(str(exc)) from exc
+    except SignalAuthorityRevoked as exc:
+        raise Refused(str(exc)) from exc
 
 
 def _collect_accepted_prefix(
@@ -2483,7 +2483,7 @@ def _prepare_resume_candidate(
             approved_history=prior_arg,
             refresh_rv=False,
         )
-    except (LaunchRefused, ValueError) as err:
+    except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
         shown = _without_path(str(err), layout.runs / old_record.id)
         raise Refused(_without_path(shown, drop)) from err
     _verify_plan_parity(old_plan, prepared)
