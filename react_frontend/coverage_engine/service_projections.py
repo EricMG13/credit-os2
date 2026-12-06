@@ -1,5 +1,6 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import date
@@ -178,14 +179,56 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
         yield from (row for row in rows if row["key"] in items)
         return
     for row in rows:
-        if _listed(row, items):
+        legs = [k for k in _LEGS if k in row]
+        if not legs:
+            if _listed(row, items):
+                yield row
+        elif row.get("key") in items:
             yield row
         else:
-            nested = {
-                k: [leg for leg in row[k] or () if _listed(leg, items)] for k in _LEGS if k in row
-            }
+            # The parent's own identifiers are its representative tranche's, copied up: only a
+            # tranche's own identifiers list it, so a listed FIGI gives that tranche alone.
+            nested = {k: [leg for leg in row[k] or () if _listed(leg, items)] for k in legs}
             if any(nested.values()):
                 yield dict(row, **nested)
+
+
+_PERIOD_KEY = re.compile(r"([A-Z0-9]+):(\d{4})-Q([1-4])")
+# Months a period of each kind spans: FY and LTM both cover twelve, so they share an axis.
+_DURATION = {"FQ": 3, "Q": 3, "H": 6, "9M": 9, "LTM": 12, "FY": 12}
+
+
+def chronological(period: str) -> tuple[int, str]:
+    found = _PERIOD_KEY.fullmatch(period)
+    return (int(found[2]) * 4 + int(found[3]), found[1]) if found else (0, period)
+
+
+def _duration(period: str) -> tuple[int, str]:
+    """The months a period spans and its duration class; a key without a kind is its own class."""
+    found = _PERIOD_KEY.fullmatch(period)
+    if found is None:
+        return 0, "unparsed"
+    months = _DURATION.get(found[1])
+    return (months, f"{months}M") if months else (0, found[1])
+
+
+def check_periods(periods: Sequence[str]) -> None:
+    if len({_duration(p)[1] for p in periods}) > 1:
+        raise ValueError("series: periods must share one duration class")
+
+
+def default_periods(observed: Iterable[str]) -> list[str]:
+    """One axis: the longest duration class observed, oldest first. Keys that state no kind and
+    end quarter keep their given order and cannot share an axis with keys that do."""
+    unique = list(dict.fromkeys(observed))
+    classes = {_duration(p) for p in unique}
+    unparsed = any(name == "unparsed" for _, name in classes)
+    if unparsed and len(classes) > 1:
+        raise ValueError("series: periods must share one duration class")
+    if unparsed or not unique:
+        return unique
+    longest = max(classes)
+    return sorted((p for p in unique if _duration(p) == longest), key=chronological)
 
 
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
@@ -283,13 +326,37 @@ def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] |
     return (kind, code, scale or "") if code is not None else None
 
 
+def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | None, str | None]:
+    """The period a delta compares and, when none is common, the reason there is no delta.
+
+    A named period is used as given. Otherwise the latest period key (kind and end quarter) both
+    issuers carry, never each issuer's own latest period of whatever kind."""
+    if period:
+        return period, None
+    own, other = (
+        {k for k, v in _mapping(r.get("ratios")).items() if isinstance(v, Mapping)}
+        for r in (row, benchmark)
+    )
+    if not own or not other:
+        return None, None
+    if common := own & other:
+        return max(common, key=chronological), None
+    return None, "No common period of the same kind and end quarter."
+
+
 def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
     deltas = {}
     row, benchmark = (
         dict(r, ratios=_mapping(r.get("ratios")), rv=_mapping(r.get("rv")))
         for r in (row, benchmark)
     )
+    period, gap = delta_period(row, benchmark, period)
     fields, bench_fields = _metric_fields(row, period), _metric_fields(benchmark, period)
+    if gap:
+        fields, bench_fields = (
+            {k: v for k, v in f.items() if not k.startswith("cp1.ratio.")}
+            for f in (fields, bench_fields)
+        )
     for field in fields.keys() & bench_fields.keys():
         own, other = fields[field], bench_fields[field]
         value = qe._number(qe._field(row, own, period))

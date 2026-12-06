@@ -25,7 +25,7 @@ _GAP_PREFIX = re.compile(
 _DECIMAL = r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
 _PLAIN_DEC = re.compile(_DECIMAL, re.ASCII)
 _LEAD_DEC = re.compile(_DECIMAL + r"(?:\s*\(.*\)|\s*[x%])?", re.ASCII)
-_SHOCK_DEC = re.compile(_DECIMAL + r"\s*(%)?(?=$|[\s;(x])", re.ASCII)
+_DESIGNATED = re.compile(r"\b(?:downside|stress|stressed|severe|adverse|worst)\b", re.IGNORECASE)
 _ANNUAL = re.compile(r"(?:[FC]Y\s*)?((?:19|20)\d{2})(?:\s*/\s*\1-12-31)?", re.IGNORECASE | re.ASCII)
 _MONEY_SCALE = r"m|millions?|k|thousands?|bn|b|billions?"
 _MONEY_CODE = r"US\$|[A-Z]{3}|[$€£]"
@@ -141,6 +141,7 @@ class DownsideDumbbell:
 class DownsideProfile:
     scenarios: tuple[DownsideScenario, ...]
     dumbbells: tuple[DownsideDumbbell, ...]
+    gap_reason: str | None = None
 
 
 def _sec(md: str | None, sections: SectionsArg) -> Sequence[Mapping[str, Any]]:
@@ -432,19 +433,15 @@ def extract_recovery(
     return RecoveryProfile(scens)
 
 
-def _shock(raw: str) -> Decimal:
-    match = _SHOCK_DEC.match(raw.replace("−", "-", 1))
-    if match is None:
-        return Decimal(0)
-    amount = Decimal(match[1].replace(",", ""))
-    return amount * Decimal("0.01") if match[2] else amount
-
-
 def _scenario_key(value: str) -> str:
     return _SCENARIO_SEP.sub(" — ", value.casefold(), count=1)
 
 
-def _pick_stress(scens: Sequence[str], indexed: Mapping[str, DownsideScenario]) -> tuple[str, str]:
+def _pick_stress(
+    scens: Sequence[str], indexed: Mapping[str, DownsideScenario]
+) -> tuple[str, str | None, str | None]:
+    """Base column and the module-designated downside column, else a gap reason."""
+
     def is_control(column: str) -> bool:
         key = _scenario_key(column)
         info = indexed.get(key)
@@ -453,14 +450,17 @@ def _pick_stress(scens: Sequence[str], indexed: Mapping[str, DownsideScenario]) 
             and (info.scenario_id.casefold() == "s00" or "control" in info.name.casefold())
         )
 
-    def severity(column: str) -> tuple[Decimal, Decimal, str]:
+    def designated(column: str) -> bool:
         info = indexed.get(_scenario_key(column))
-        decline = _shock(info.ebitda_decline) if info else Decimal(0)
-        increase = _shock(info.interest_increase) if info else Decimal(0)
-        return decline + increase, decline, column.casefold()
+        return any(_DESIGNATED.search(t) for t in (column, info.name if info else ""))
 
     base = next((c for c in scens if is_control(c)), scens[0])
-    return base, max((c for c in scens if c != base), key=severity)
+    named = [c for c in scens if c != base and designated(c)]
+    if len(named) == 1:
+        return base, named[0], None
+    if not named:
+        return base, None, "No scenario is designated Downside, Stress or Severe in the handoff"
+    return base, None, f"Several scenarios are designated downside: {', '.join(named)}"
 
 
 def extract_downside_stress(
@@ -491,12 +491,15 @@ def extract_downside_stress(
     allowed = indexed if t1 is not None else keys
     sc = [headers[pos] for key, pos in idx.items() if key and _scenario_key(key) in allowed]
     dumbbells: list[DownsideDumbbell] = []
+    gap_reason: str | None = None
     if len(sc) >= 2:
-        bc, dc = _pick_stress(sc, indexed)
+        bc, dc, gap_reason = _pick_stress(sc, indexed)
         for r in rows:
+            if dc is None:
+                break
             br, dr = _c(r, idx, bc), _c(r, idx, dc)
             bv, dv = _dec(br, _LEAD_DEC), _dec(dr, _LEAD_DEC)
             gaps = "; ".join(_gap(raw) or raw for raw, v in ((br, bv), (dr, dv)) if v is None)
             met = _c(r, idx, "metric") or r[0]
             dumbbells.append(DownsideDumbbell(met, bc, dc, bv, dv, gaps or None))
-    return DownsideProfile(tuple(scenarios), tuple(dumbbells))
+    return DownsideProfile(tuple(scenarios), tuple(dumbbells), gap_reason)

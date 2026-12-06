@@ -129,6 +129,13 @@ class SignalHost:
         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, store.StoreError) as error:
             log.warning("Signal projection refresh failed (%s)", type(error).__name__)
             return None
+        except Exception:
+            # Documented fail-open: the projection is derived from a store change that is already
+            # committed (the answer path) or from a loop pass that must go on, so a bug here is
+            # logged with its traceback, the caller keeps the committed result and the cached
+            # projection stays as published. KeyboardInterrupt and SystemExit are not caught.
+            log.exception("Signal projection refresh failed unexpectedly")
+            return None
 
     def answer(self, handler: http_base.Handler, url: urllib.parse.SplitResult) -> Reply:
         """The reply to one request under ``/signal/api/``; a refusal is raised as ``Reply``."""

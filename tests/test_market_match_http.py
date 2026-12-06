@@ -69,7 +69,7 @@ def test_match_http_classification(
     body = json.loads(raw)
     assert status == 200 and body["matchState"] == ("stale" if stale or kept else "unique")
     cls = body["classification"]
-    assert cls["suggestedSector"] == "Communications / Telecommunications"
+    assert cls["suggestedSector"] == "Telecommunications"
     expected_bics = (None, None) if variant else ("Communications", "Media")
     assert (cls["bicsL1"], cls["bicsL2"]) == expected_bics
     assert body["catalog"]["l2ByL1"]["Communications"] == ["Telecommunications"]

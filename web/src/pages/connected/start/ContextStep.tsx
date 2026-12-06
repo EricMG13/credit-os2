@@ -279,13 +279,16 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
   const rvMatch = view.rvMatch;
   const catalog = rvMatch?.catalog;
   const sector = (view.identity.sector ?? "").trim();
-  const matches = (l1: string, l2: string) => `${l1} / ${l2}` === sector;
+  const [pickedL1, setPickedL1] = useState("");
+  // The run's sector carries Level 2 only (owner, 2026-12-06); Level 1 is its own field. With
+  // no Level 2 the sector is the Level 1 itself.
+  const holders = (catalog?.l1 ?? []).filter(
+    (l1) => l1 === sector || catalog?.l2ByL1[l1]?.includes(sector),
+  );
   const selectedL1 =
-    catalog?.l1.find((l1) => l1 === sector) ??
-    catalog?.l1.find((l1) => catalog.l2ByL1[l1]?.some((l2) => matches(l1, l2))) ??
-    "";
+    [pickedL1, rvMatch?.suggestedL1].find((l1) => l1 && holders.includes(l1)) ?? holders[0] ?? "";
   const l2Options = catalog?.l2ByL1[selectedL1] ?? [];
-  const selectedL2 = l2Options.find((l2) => matches(selectedL1, l2)) ?? "";
+  const selectedL2 = l2Options.find((l2) => l2 === sector) ?? "";
   const suggested =
     rvMatch?.matchState === "unique" && !rvMatch.overridden && rvMatch.suggestedSector;
   return (
@@ -310,6 +313,7 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
             value={selectedL1}
             choices={{ "": "Choose level 1", ...Object.fromEntries(catalog.l1.map((x) => [x, x])) }}
             onChange={(value) => {
+              setPickedL1(value);
               view.changeIdentity("sector", value);
             }}
           />
@@ -319,7 +323,7 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
             value={selectedL2}
             choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
             onChange={(nextL2) => {
-              view.changeIdentity("sector", nextL2 ? `${selectedL1} / ${nextL2}` : selectedL1);
+              view.changeIdentity("sector", nextL2 || selectedL1);
             }}
           />
         </>

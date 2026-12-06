@@ -1,4 +1,5 @@
 import json
+import logging
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
@@ -12,6 +13,8 @@ from deploy_vii.inputs.portfolio_export import agency_parts, folded
 from deploy_workflow import rv_book
 from deploy_workflow.owners.cp2h import COMBINED_SCALE
 from deploy_workflow.rv_book import RvBookRead, RvValue
+
+_LOGGER = logging.getLogger(__name__)
 
 HISTORY_TABLES = (
     """CREATE TABLE IF NOT EXISTS rv_history_meta (id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -179,6 +182,32 @@ def _indices(book: RvBookRead) -> list[_Observation]:
     return result
 
 
+# Only a dated (point-in-time eligible) snapshot is history: an undated read, keyed by its UTC read
+# date, never blocks a correction and is never a reason to refuse an insert.
+_LATER_DATED = (
+    "SELECT 1 FROM rv_snapshots WHERE date_source != 'read_time' AND workbook_as_of_date > ?"
+)
+
+
+def _log_refusal(db: sqlite3.Connection, day: str, digest: str) -> None:
+    """Say why a snapshot was not stored when a later dated snapshot is the reason."""
+    later = db.execute(
+        "SELECT MAX(workbook_as_of_date) FROM rv_snapshots"
+        " WHERE date_source != 'read_time' AND workbook_as_of_date > ?",
+        (day,),
+    ).fetchone()
+    same = db.execute(
+        "SELECT content_sha256 FROM rv_snapshots WHERE workbook_as_of_date = ?", (day,)
+    ).fetchone()
+    if later and later[0] and not (same and same[0] == digest):
+        _LOGGER.warning(
+            "An RV book dated %s was not stored: the history already holds a snapshot dated %s "
+            "and history is never backfilled or rewritten before it.",
+            day,
+            later[0],
+        )
+
+
 def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     day = (book.workbook_as_of_date or book.read_at.astimezone(UTC).date()).isoformat()
     stated = book.date_source in (rv_book.DATE_SOURCE_HEADER, "workbook_cell")
@@ -187,17 +216,19 @@ def record_snapshot(db: sqlite3.Connection, book: RvBookRead) -> bool:
     # Hash the unresolved quote dates so the read date cannot alter the digest.
     digest = sha256(json.dumps((source, book.schema_version, payload)).encode()).hexdigest()
     changed = db.execute(
-        """INSERT INTO rv_snapshots SELECT ?, ?, ?, ?, ? WHERE ? != 'read_time' OR NOT COALESCE(
+        f"""INSERT INTO rv_snapshots SELECT ?, ?, ?, ?, ? WHERE (? != 'read_time' OR NOT COALESCE(
             (SELECT date_source = 'read_time' AND content_sha256 = ? FROM rv_snapshots
-             ORDER BY read_at DESC LIMIT 1), FALSE)
+             ORDER BY read_at DESC LIMIT 1), FALSE)) AND NOT EXISTS ({_LATER_DATED})
         ON CONFLICT (workbook_as_of_date) DO UPDATE SET date_source = excluded.date_source,
         content_sha256 = excluded.content_sha256, read_at = excluded.read_at,
         schema_version = excluded.schema_version WHERE content_sha256 != excluded.content_sha256
         AND NOT (rv_snapshots.date_source = 'workbook_cell' AND excluded.date_source = 'read_time')
-        AND NOT EXISTS (SELECT 1 FROM rv_snapshots WHERE workbook_as_of_date > ?)""",
-        (day, source, digest, book.read_at.isoformat(), book.schema_version, source, digest, day),
+        AND NOT EXISTS ({_LATER_DATED})""",
+        (day, source, digest, book.read_at.isoformat(), book.schema_version, source, digest)
+        + (day, day),
     ).rowcount
     if not changed:
+        _log_refusal(db, day, digest)
         return False
     db.execute("DELETE FROM rv_history_instruments WHERE workbook_as_of_date = ?", (day,))
     db.execute("DELETE FROM rv_history_indices WHERE workbook_as_of_date = ?", (day,))

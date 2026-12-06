@@ -86,8 +86,9 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
     duplicate = result.ratio("ebit_margin", PERIOD)
     assert (duplicate.origin, duplicate.value, duplicate.note) == ("stated", 25, "Register basis")
     assert duplicate.cohort_key == ("FY", "2024-Q4", "consolidated", "percent", "USD")
-    assert result.ratio("gross_margin", PERIOD).value == Decimal("0.50")
-    assert result.ratio("rd_pct", PERIOD).value == Decimal("0.50")
+    # Unit "US$m" with "%" only in prose is ambiguous: a gap, not a guess (H2).
+    assert result.ratio("gross_margin", PERIOD).value is None
+    assert result.ratio("rd_pct", PERIOD).value is None
     assert result.ratio("capex_pct", PERIOD).value is None
     assert result.canonical("sga", PERIOD).currency is None
     mismatch = DATES + register.replace("| FY2024 | | pct", "| FY2024 | EUR | pct")
@@ -124,3 +125,46 @@ def test_raw_forecast_runs_stated_scale_check() -> None:
         model = {"runFolder": "r2", "sources": [None, {"run": "r1", **source}]}
         published = check_forecast_eligibility(run_record={"folder": "r1"}, models=[model])
         assert published.source == "CP-1"
+
+
+def _gross_margin_row(limitation: str) -> object:
+    register = (
+        "### T4.9 Calculation register\n"
+        "| Metric Name | Period | Currency | Unit | Calculated Value | Calculation Status"
+        " | Limitations |\n| --- | --- | --- | --- | --- | --- | --- |\n"
+        f"| Gross margin | FY2024 | USD | US$m | 0.59 | Calculated | {limitation} |\n"
+    )
+    return extract_statements(**RUN, markdown=DATES + register).ratio("gross_margin", PERIOD)
+
+
+def test_percent_is_never_inferred_from_limitation_prose() -> None:
+    for limitation in (
+        "Ratio of gross profit to net sales.",
+        "Ratio of gross profit to net sales. prior year was 57%.",
+        "Fraction. Rounded to two decimals; tariff of 10% not reflected.",
+    ):
+        ratio = _gross_margin_row(limitation)
+        assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal("59.00"), "%"), (
+            limitation
+        )
+
+
+def test_ambiguous_unit_with_percent_prose_is_a_gap_not_a_guess() -> None:
+    ratio = _gross_margin_row("Margin in %, tariff of 10% not reflected")
+    assert (ratio.origin, ratio.value) == ("missing", None)
+
+
+def test_unstated_leverage_ratios_are_gaps_not_computed() -> None:
+    statements = """### T4.4 Income statement
+| Line item | FY2024 | Unit |
+| --- | --- | --- |
+| Reported EBITDA | 80 | USD millions |
+| Net debt | 160 | USD millions |
+| Total debt | 240 | USD millions |
+| Cash interest paid | 20 | USD millions |
+"""
+    result = extract_statements(**RUN, markdown=DATES + statements)
+    for metric in ("net_debt_to_ebitda", "total_debt_to_ebitda", "ebitda_to_cash_interest"):
+        ratio = result.ratio(metric, PERIOD)
+        assert (ratio.origin, ratio.value) == ("missing", None), metric
+        assert ratio.gap_reason, metric
