@@ -8,6 +8,7 @@ import sqlite3
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
+from http.client import HTTPMessage
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -81,6 +82,13 @@ def _hidden_desk(store: screens.Store, lists: watchlists.WatchlistStore) -> dict
     return made
 
 
+def _message(headers: Mapping[str, str] | None) -> HTTPMessage:
+    message = HTTPMessage()
+    for name, value in (headers or {}).items():
+        message[name] = value
+    return message
+
+
 class _Handler(SimpleNamespace):
     def json_body(self, _limit: int) -> Any:
         return self.body
@@ -94,7 +102,7 @@ def _call(  # noqa: PLR0913 - one request: store, caller, method, target, body, 
     body: Any = None,
     headers: Mapping[str, str] | None = None,
 ) -> http_base.Reply:
-    handler = _Handler(command=command, body=body, headers=dict(headers or {}))
+    handler = _Handler(command=command, body=body, headers=_message(headers))
     result = http_screens.reply(handler, urlsplit(target), store, account)
     assert result is not None
     return result
