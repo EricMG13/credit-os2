@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Renderer Handoffs H1: Parser Hardening & Per-Table Fault Isolation (`feat/handoffs-h1-parser`)
+
+- **Scope & base:** Base `origin/main` `99519612c` (10 files, +637/-119). Escaped pipe (`\|`) & comment-aware Markdown table parsing in `source.py`, per-table `tableError` fault isolation, `tableId` propagation, `READER_STATED_GAP` vs strict `STATED_GAP`, and `tableWarnings` emission.
+- **Gates & reviews:** `quality_gate.py --base origin/main` (0), `--checks security` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy --strict` (0), pytest (`675`+`139`+`188` passed), `gitleaks_pr_history.sh` (0); `mx-precise` PASS, `mx-adversary` PASS (0H/0M), `mx-architect` whole-branch PASS (0H/0M/1L/1I). Chrome/Edge `proof:connected` 2/2 PASS verified with H3.
+- **Ledger:** `renderer-handoffs-H1`: agent=mx-feature model=pro fix-rounds=1 gates-first-pass=y.
+- **Not verified:** Full weekly pytest suite; live LLM generation runs (offline retained fixtures only).
+
 ## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
 
 - **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
@@ -958,22 +965,3 @@ this Mac); quality gate `--base 164ebe334` 0 (no Python changed); `--checks secu
 - S1-T11 C-D3-5b `DESIGN.md`: agent=mx-scaffold fix-rounds=0 gates-first-pass=y model=sonnet effort=low/unverified cost=subscription.
 - CI: run 46840258458 on `097a982c3`, success.
 - Not verified: S1's render check shows only S2's two Overview `<summary>` targets (fixed on S2's branch).
-
-## 2026-12-02 — Design grill L-S5b part 1: S5-T5a (Secured lev reader, calendar payload) with landing fix (`3a30ac39b`)
-
-`design/base` `ad7525953` → `3a30ac39b`. S5 (10, keys before code): `6833635c8`, `91d7a8352`, `c84fdeaf3`,
-`b15e557ce`, `0cd82b9bc`, `d478b510e`, `5fd5d5342`, `011a46cbe`, `70d6cf774`, `941e436b5` (tree-equal to
-`design/s5-library` `6d7ac1431` for their 9 files). No conflicts. Keys: K5c amendments `c84fdeaf3`, `0cd82b9bc`
-stricter (explicit gaps for `None`; added cases); K5b `70d6cf774` re-wraps the docstring only (no code or
-assertion changed). `react_frontend/__init__.py` passes `calendar` (C-D3-2) and `securedLeverage` (O-18 revised).
-Landing fix `3a30ac39b` (mx-scaffold): `tests/test_react_performance.py` and `connected-proof.mjs`
-`checkCompactLibrary` pin the index's run fields exactly and now include both (exact sets kept, size bound
-kept); S5's gates did not include either. Gates: `npm --prefix web run gates` 0 (760 files, 11,634 tests,
-before the fix); after the fix lint 0, `test:scripts` 0, build 0, `proof:connected` 0 (Chrome and Edge, this
-Mac); Python 125 passed (performance, library cards, both keys, repo rules); quality gate `--base ad7525953` 0;
-`--checks security` 0; `lint-imports` 0; gitleaks 0; Fallow 0.
-
-- S5-T5a-1 Secured lev reader: agent=mx-feature fix-rounds=2 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S5-T5a-2 calendar payload: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- T9 landing fix (index field sets): agent=mx-scaffold fix-rounds=0 gates-first-pass=n (ruff E501 on its comment, rewrapped) model=sonnet effort=low cost=subscription.
-- Not verified: 4 local pytest failures (`test_react_frontend_failure_logging.py` x2, `test_react_frontend_run_activity_modules.py` x2) are this Mac's 119-character pytest temp root against `inbox/layout.py`'s 80-character limit, unrelated (CI runs them); the desk fields (K5) wait for L-S4b1; (CI run 46833615979 on `164ebe334`: success).
