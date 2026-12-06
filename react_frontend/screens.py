@@ -18,9 +18,10 @@ import json
 import logging
 import re
 import sqlite3
+import stat
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -137,18 +138,23 @@ def _number(text: object) -> Decimal | None:
 class _Reply:
     """The reply indexed for one screen: figures by (field, issuer) in one period group."""
 
-    def __init__(self, reply: Mapping[str, Any], group: str | None) -> None:
-        self.reply = reply
+    def __init__(
+        self, reply: Mapping[str, Any], group: str | None, allowed: set[str] | None = None
+    ) -> None:
         groups = (reply.get("periodGroups") or {}).get("groups") or []
         self.group = group if group is not None else (reply.get("periodGroups") or {}).get("opens")
         self.periods: dict[tuple[str, str], str] = {
-            (m["issuer"], g["id"]): str(m["period"]) for g in groups for m in g.get("members", [])
+            (m["issuer"], g["id"]): str(m["period"])
+            for g in groups
+            for m in g.get("members", [])
+            if allowed is None or m["issuer"] in allowed
         }
         self.labels = {f["id"]: f for f in reply.get("fields", [])}
         self.facts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
         for fact in reply.get("facts", []):
             if (
                 fact.get("row") is None
+                and (allowed is None or fact["issuer"] in allowed)
                 and not fact.get("gap")
                 and _number(fact.get("text")) is not None  # a written 0 is a figure
             ):
@@ -156,6 +162,8 @@ class _Reply:
         market = reply.get("market") or {}
         self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
         self.instruments: list[Mapping[str, Any]] = market.get("instruments") or []
+        if allowed is not None:
+            self.instruments = [one for one in self.instruments if one.get("issuer") in allowed]
         # The classification is read only with a market read (rules 2 and 5 of C9s).
         self.sectors: Mapping[str, Any] = {} if _no_market(reply) else market.get("sectors") or {}
 
@@ -187,6 +195,14 @@ class _Reply:
         if cash is None or undrawn is None or cash[1] != undrawn[1]:
             return None
         return cash[0] + undrawn[0], cash[1]
+
+    def alert_cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
+        field = field.removeprefix("legacy:")
+        if field in MARKET_MEASURES:
+            measure = (self.three_year(issuer) or {}).get(field) or {}
+            value = _market_number(measure)
+            return (value, str(measure.get("unit") or "")) if value is not None else None
+        return self.liquidity(issuer) if field == LIQUIDITY else self.cell(field, issuer)
 
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
@@ -871,14 +887,6 @@ def _evaluate_legacy_item(
     return *found, _market_adds(reply, tick.marks)
 
 
-def _legacy_level_view(screen: Mapping[str, Any], tick: screens_v2_eval._Tick) -> _Reply | None:
-    reply, _ = tick.legacy()
-    group = screen["period"].get("groupId")
-    return (
-        _Reply(reply, group.replace(":", "/", 1) if group else None) if reply is not None else None
-    )
-
-
 class Evaluator:
     """Evaluates after the inputs change: after a market read, a publication or a new Signal
     story. `probe` is a cheap fingerprint of those three; `build` makes the reply and the News.
@@ -902,9 +910,9 @@ class Evaluator:
         self._skips: dict[str, str] = {}  # each screen's last logged skip reason
         self._v2 = None
         if (service := options.get("v2_service")) is not None:
-            self._v2 = screens_v2_eval.EvaluationPass(
-                service, options["account_lookup"], options.get("local_user_id")
-            )
+            if (lookup := options.get("account_lookup")) is None:
+                raise ValueError("v2_service requires account_lookup")
+            self._v2 = screens_v2_eval.EvaluationPass(service, lookup, options.get("local_user_id"))
 
     def _tick_v2(self, pass_: screens_v2_eval.EvaluationPass, fingerprint: str) -> int:
         if fingerprint != self._seen:
@@ -1107,8 +1115,12 @@ def probe(sources: Sources) -> str:
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
             stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
-    projection = sources.signal_projection_path
-    projection_bytes = http_base.read_regular(projection) if projection is not None else None
+    projection: str | tuple[int, int, int] = "missing"
+    if (path := sources.signal_projection_path) is not None:
+        with suppress(FileNotFoundError):
+            info = path.lstat()
+            if not stat.S_ISLNK(info.st_mode):
+                projection = info.st_mtime_ns, info.st_size, info.st_ino
     return fingerprint(
         digest,
         published,
@@ -1117,7 +1129,7 @@ def probe(sources: Sources) -> str:
         stories,
         sources.watchlists.revision() if sources.watchlists is not None else None,
         sources.portfolios() if sources.portfolios is not None else None,
-        hashlib.sha256(projection_bytes).hexdigest() if projection_bytes is not None else None,
+        projection,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
     )

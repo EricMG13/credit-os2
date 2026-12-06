@@ -591,15 +591,16 @@ class Store:
             if not native_v2 and screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
-            raw = self._read[record["id"]] = row["baseline"] if current else None
-            item = {
-                "screen": record,
-                "revision": row["revision"],
-                "baseline": json.loads(raw) if raw is not None else None,
-            }
+            self._read[record["id"]] = row["baseline"] if current else None
+            found.append(
+                {
+                    "screen": record,
+                    "revision": row["revision"],
+                    "baseline": json.loads(row["baseline"]) if current else None,
+                }
+            )
             if native_v2:
-                item.update(owner=row["owner"], raw_baseline=raw)
-            found.append(item)
+                found[-1].update(owner=row["owner"], raw_baseline=self._read[record["id"]])
         return found, marks
 
     def record_evaluation(

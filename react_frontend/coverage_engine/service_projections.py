@@ -261,7 +261,8 @@ def _currency(row: Row, field: str, record: Any, unit: str) -> str:
 
 
 def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
-    unit = (qe.field_unit(row, field, period) or "").strip()
+    source = dict(row, units={}) if field in qe._RV_SIZE_FIELDS else row
+    unit = (qe.field_unit(source, field, period) or "").strip()
     if not unit:
         return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
     stated = _currency(row, field, qe._field_record(row, field, period), unit)
