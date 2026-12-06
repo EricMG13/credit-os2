@@ -18,7 +18,19 @@ _SCORE = "docs/reuse/selected-methods/CANON_SHARED.md § CP_CONFIDENCE_SCORE.md"
 # each, sent last in the module's method block for the fifteen scoped modules.
 REGISTER_SCOPE = "docs/reuse/selected-methods/CPOS_REGISTER_SCOPE.md"
 REGISTER_SCOPE_MODULES = (
-    *("CP-0", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G", "CP-3", "CP-5", "CP-6"),
+    *(
+        "CP-0",
+        "CP-1A",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-2",
+        "CP-2A",
+        "CP-2E",
+        "CP-2G",
+        "CP-3",
+        "CP-5",
+        "CP-6",
+    ),
     *("CP-2H", "CP-3C", "CP-3D", "CP-4", "CP-4C"),
 )
 # The method each module runs, per METHODOLOGY-REVIEW.md and what the 2026-11-05 live campaigns
@@ -160,7 +172,9 @@ _SELECTED: dict[str, tuple[str, ...]] = {
         _SKILLS + "cp-dr-deep-research/references/REF_CP-DR_STEPS.md",
         _SKILLS + "cp-os-credit-os/references/CP_DR_RESEARCH_BRIEF_V1.md",
     ),
+    "CP-NEWS": (_SKILLS + "cp-news-issuer-news/SKILL.md",),
 }
+_UNSCORED_SKILLS = frozenset({"CP-NEWS"})
 _CANON = "docs/reuse/selected-methods/CANON_SHARED.md"
 # The reader-facing layer every prose module is sent (not the data modules).
 _APPENDIX = f"{_CANON} § Analytical appendix"
@@ -178,7 +192,11 @@ def _method_of(module: str, paths: tuple[str, ...], *, scoped: bool) -> tuple[st
     any of them is a selected skill's), the reader layer unless it is a data module, and its
     register-scope section when ``scoped``."""
     return (
-        *((*paths, _SCORE) if any(p.startswith(_SKILLS) for p in paths) else paths),
+        *(
+            (*paths, _SCORE)
+            if any(p.startswith(_SKILLS) for p in paths) and module not in _UNSCORED_SKILLS
+            else paths
+        ),
         *(() if module in DATA_MODULES else READER_LAYER),
         *((f"{REGISTER_SCOPE} § {module}",) if scoped else ()),
     )
