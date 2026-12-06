@@ -80,7 +80,8 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
     "/start?issuer=New%20borrower",
   );
   const table = within(screen.getByRole("table", { name: "Monitor Summary Table" }));
-  expect(screen.queryByRole("button", { name: /^(Expand|Open full Screener)/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Expand/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open full Screener →" })).toBeVisible();
   for (const t of ["350bps", "(2.5 pts)"]) expect(table.getByText(t)).toBeVisible();
   expect(table.getByLabelText("warm: 5.5x to 7.0x band")).toBeVisible();
   const check = table.getByRole("checkbox", { name: "Select Acme" });

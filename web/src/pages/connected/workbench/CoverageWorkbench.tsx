@@ -23,7 +23,9 @@ import {
   toggleKey,
   written,
 } from "./MonitorLens";
-import { DEFAULT_SELECTION, ScopeBar } from "./ScopeBar";
+import { DEFAULT_SELECTION, ScopeBar, type WorkbenchLens } from "./ScopeBar";
+import { ScreenerPreview } from "./ScreenerPreview";
+import type { ScreenerMode } from "./screenerPacks";
 import {
   CoverageHttpError,
   fetchCoverageMeta,
@@ -199,12 +201,15 @@ function Monitor({
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
   const [trace, setTrace] = useState<string | null>(null);
+  const [lens, setLens] = useState<WorkbenchLens>("monitor");
+  const [screenerMode, setScreenerMode] = useState<ScreenerMode>("issuers");
   const [selection, setSelection] = useState<typeof DEFAULT_SELECTION>(() => ({
     ...DEFAULT_SELECTION,
     filters: linkedIssuer
       ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
       : DEFAULT_SELECTION.filters,
   }));
+  const queryMode: ScreenerMode = lens === "screener" ? screenerMode : "issuers";
   const { heatmap } = selection.filters;
   const cohortKey = JSON.stringify([
     selection.scope,
@@ -228,6 +233,7 @@ function Monitor({
         scope: selection.scope.selector,
         recommendationReference: selection.reference.selector,
         periodKey,
+        ...(queryMode === "instruments" ? { mode: "instruments" as const } : {}),
         cohortMetric: periodKey ? "net_debt_to_ebitda" : undefined,
         filter: filterAst({ ...selection.filters, heatmap: undefined }),
       };
@@ -243,9 +249,9 @@ function Monitor({
       revision.current = reply.snapshotRevision;
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, cohortKey, selection, refreshed };
+      return { ...reply, cohortKey, queryMode, selection, refreshed };
     },
-    [selection, heatmap, cohortKey, periodKey, refreshRevision],
+    [selection, heatmap, cohortKey, periodKey, queryMode, refreshRevision],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const preview = meta.data.runStates.includes("Test preview");
@@ -254,7 +260,9 @@ function Monitor({
     !error && !(value instanceof CoverageHttpError) && value?.cohortKey === cohortKey
       ? value
       : undefined;
-  const updating = Boolean(result && result.selection !== selection);
+  const updating = Boolean(
+    result && (result.selection !== selection || result.queryMode !== queryMode),
+  );
   const workspaceEmpty = meta.data.totalCount === 0;
   const clearAll = () => {
     setSelection(DEFAULT_SELECTION);
@@ -335,6 +343,8 @@ function Monitor({
       <ScopeBar
         meta={meta.data}
         selection={selection}
+        lens={lens}
+        onLensChange={setLens}
         onChange={(next) => {
           setSelection(
             JSON.stringify(next.reference.selector) === JSON.stringify(selection.reference.selector)
@@ -363,6 +373,18 @@ function Monitor({
           action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: clearAll }}
           icon={BarChartSquare02}
         />
+      ) : lens === "screener" ? (
+        <ScreenerPreview
+          rows={data.rows}
+          totalCount={data.totalCount}
+          periodKey={periodKey}
+          mode={screenerMode}
+          onModeChange={setScreenerMode}
+          selectedIssuer={linked}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
+        />
       ) : (
         <MonitorLens
           data={data}
@@ -388,6 +410,7 @@ function Monitor({
               onTrace={(id) => {
                 setTrace(id);
               }}
+              onOpenScreener={setLens.bind(null, "screener")}
             />
           )}
         </MonitorLens>

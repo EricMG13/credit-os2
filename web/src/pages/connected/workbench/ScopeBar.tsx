@@ -1,3 +1,4 @@
+import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { RemovableChip } from "@/components/kit/Chip";
@@ -5,6 +6,7 @@ import { serviceText } from "../api";
 import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
+export type WorkbenchLens = "monitor" | "screener";
 type Choice<T> = { label: string; selector: T };
 type Selection = {
   scope: Choice<ScopeSelector>;
@@ -63,10 +65,14 @@ function periodChoice(key: string): Choice<PeriodSelector> {
 export function ScopeBar({
   meta,
   selection,
+  lens = "monitor",
+  onLensChange,
   onChange,
 }: {
   meta: MetaPayload;
   selection: Selection;
+  lens?: WorkbenchLens;
+  onLensChange?: (lens: WorkbenchLens) => void;
   onChange: (selection: Selection) => void;
 }) {
   const choose = <K extends "scope" | "reference" | "period">(
@@ -103,7 +109,22 @@ export function ScopeBar({
   return (
     <div className="cs-cov-card grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
-        <h2 className="text-base font-semibold text-text-link">Monitor</h2>
+        <Tabs
+          selectedKey={lens}
+          onSelectionChange={(key) => {
+            if (key === "monitor" || key === "screener") onLensChange?.(key);
+          }}
+          className="w-auto"
+        >
+          <TabList aria-label="Coverage lenses" className="gap-4">
+            <Tab id="monitor" className="min-h-8 px-1 pb-2">
+              Monitor
+            </Tab>
+            <Tab id="screener" className="min-h-8 px-1 pb-2">
+              Screener
+            </Tab>
+          </TabList>
+        </Tabs>
         <div className="flex items-center gap-3">
           <span role="status" className="text-small text-text-secondary">
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}
