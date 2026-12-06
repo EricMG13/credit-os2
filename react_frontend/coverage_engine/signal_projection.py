@@ -239,13 +239,14 @@ class SignalProjectionReader:
             if proj is not None:
                 last = self._last_good
                 # A read that started before the accepted one may have opened an older file.
-                # A lower generation of the same epoch wins only from a fresher file (a restore).
+                # One epoch: the fresher file wins; a tie or no stamp falls back to generation.
                 if last is not None and (
                     ticket < self._accepted_ticket
                     or (
-                        proj.generation < last.generation
-                        and proj.epoch == last.epoch
-                        and not market.fresher_file(proj.file_stamp, last.file_stamp)
+                        proj.epoch == last.epoch
+                        and market.stale_same_epoch(
+                            proj.generation, proj.file_stamp, last.generation, last.file_stamp
+                        )
                     )
                 ):
                     proj = last

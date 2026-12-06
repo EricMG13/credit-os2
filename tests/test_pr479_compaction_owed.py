@@ -427,7 +427,9 @@ def test_an_older_version_write_between_the_vacuum_and_the_clear_stays_owed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
-    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)) as db:
+    with closing(
+        sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)
+    ) as db:
         db.execute("PRAGMA secure_delete = OFF")
         db.execute("CREATE TABLE zz_old (a)")  # an older version's write: the store is owed
     assert desk._compaction_owed() is True
@@ -462,7 +464,9 @@ def test_a_busy_bookkeeping_transaction_is_owed_not_failed(
 ) -> None:
     desk = _earlier_day_marker_desk(tmp_path, monkeypatch, MARK)
     monkeypatch.setattr(market, "_COMPACT_BUSY_MS", 100)
-    with closing(sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)) as w:
+    with closing(
+        sqlite3.connect(tmp_path / "_engine" / "market.sqlite", isolation_level=None)
+    ) as w:
         w.execute("BEGIN IMMEDIATE")  # another desk's write holds the lock past T0's wait
         outcome = desk._compact()
         w.execute("ROLLBACK")

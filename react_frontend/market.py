@@ -356,14 +356,38 @@ type FileStamp = tuple[int, int]  # (ctime_ns, inode) of an open projection file
 _StoredPins = tuple[int, str, FileStamp, dict[tuple[str, str, str], str], list[sqlite3.Row]]
 
 
-def fresher_file(new: FileStamp, stored: FileStamp) -> bool:
-    """Whether a file stamped `new` was written after the one stamped `stored`. A same-epoch
-    projection of a lower generation is then a restore, not a stale late result. A published or
-    restored file is a new inode (not older than the last) or, on the same inode, has a later
-    change time; a late result carries the stamp of an older file. No stamp is never fresher."""
-    if new == (0, 0):
+def fresher_file(new: FileStamp | None, stored: FileStamp) -> bool:
+    """Whether a file stamped `new` was written strictly after the one stamped `stored`, by
+    change time. A stamp of (0, 0) (none) is unknown, never fresher. Equal change times are a tie
+    on different files (a restore in the same clock tick as the file it replaced looks exactly
+    like a stale late result), so they are not fresher either: the caller falls back to the
+    generation (higher wins). The trade-off: a same-tick restore of a lower generation is then
+    taken for a stale result and does not replace the pins until the next newer file."""
+    return new is not None and new != (0, 0) and stored != (0, 0) and new[0] > stored[0]
+
+
+def older_file(new: FileStamp | None, stored: FileStamp) -> bool:
+    """Whether a file stamped `new` is strictly older than the one stamped `stored` (both
+    stamped): a late result from a file the stored pins have already moved past."""
+    return new is not None and new != (0, 0) and stored != (0, 0) and new[0] < stored[0]
+
+
+def stale_same_epoch(
+    generation: int, stamp: FileStamp | None, stored_generation: int, stored: FileStamp
+) -> bool:
+    """Within one epoch: whether a projection is a stale late result and must not replace the
+    stored pins. When both sides are stamped the fresher file wins whatever the generations (a
+    restore replaces a higher generation; a higher generation from an older file does not replace
+    a restore). With a stamp missing or a tie the higher generation wins."""
+    if fresher_file(stamp, stored):
         return False
-    return new[0] >= stored[0] if new[1] != stored[1] else new[0] > stored[0]
+    return older_file(stamp, stored) or generation < stored_generation
+
+
+def _newer_stamp(new: FileStamp | None, stored: FileStamp) -> bool:
+    """Whether an unchanged read carries a stamp worth recording: a stamp over none, or a
+    fresher file. An equal stamp (or a tie) records nothing, so a re-read costs no write."""
+    return new is not None and new != (0, 0) and (stored == (0, 0) or fresher_file(new, stored))
 
 
 class _PinWriteTimeout(Exception):
@@ -1961,9 +1985,11 @@ class Desk:
         epoch differ from what is stored, found first without the write lock. A projection of a
         different epoch (its file was lost, republished or restored) replaces the pins whatever
         its generation, so the pins can never stay fixed to an epoch; a stale call that lands
-        late is put right by the next fresh read. An empty epoch is not given. Within one epoch a
-        lower generation is refused unless `file_stamp` shows its file is fresher than the one the
-        stored pins came from (`fresher_file`): then it is a restore and replaces them.
+        late is put right by the next fresh read. An empty epoch is not given. Within one epoch
+        (`stale_same_epoch`) the file stamps decide when both are stamped: the fresher file wins
+        whatever the generations (a restore replaces a higher generation; a late result from an
+        older file never replaces it); a missing stamp or a tie falls back to the higher
+        generation. A same-generation read of a fresher file records its stamp.
         With `deadline_s`, the
         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
@@ -2033,13 +2059,13 @@ class Desk:
         gen, stored_epoch, stored_stamp, rows, raw = stored
         if epoch is not None and epoch != stored_epoch:
             return None  # a different epoch (the projection file was replaced) resets the pins
-        if generation is not None and generation < gen:
-            if file_stamp is not None and fresher_file(file_stamp, stored_stamp):
-                return None  # a restored older file replaces the pins
+        if generation is not None and stale_same_epoch(generation, file_stamp, gen, stored_stamp):
             return _pinned_issuers(raw)  # a stale projection leaves the stored pins as they are
         wanted = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = generation is None or generation == gen
-        return tuple(pins[key] for key in sorted(pins)) if same and wanted == rows else None
+        if same and wanted == rows and not _newer_stamp(file_stamp, stored_stamp):
+            return tuple(pins[key] for key in sorted(pins))
+        return None
 
     def _write_pins(
         self,
@@ -2093,13 +2119,17 @@ class Desk:
         stored, stored_epoch, *stored_stamp = row
         reset = epoch is not None and epoch != stored_epoch
         gen = stored if generation is None else generation
-        restored = file_stamp is not None and fresher_file(
-            file_stamp, (stored_stamp[0], stored_stamp[1])
-        )
-        if gen < stored and not reset and not restored:
+        known = (stored_stamp[0], stored_stamp[1])
+        if not reset and stale_same_epoch(gen, file_stamp, stored, known):
             return _pinned_issuers(db.execute(_PINS_SQL).fetchall())
         rows = {key: json.dumps(issuer.aliases) for key, issuer in pins.items()}
         same = rows == {r[:3]: r[3] for r in db.execute(_PINS_SQL)}
+        if file_stamp and same and gen == stored and not reset and _newer_stamp(file_stamp, known):
+            # nothing else changed: record the fresher file, so a later stale result meets a stamp
+            db.execute(
+                "UPDATE pinned_signal_state SET file_ctime_ns = ?, file_ino = ? WHERE id = 1",
+                file_stamp,
+            )
         if gen != stored or reset or not same:
             # The generation survives a projection with no explicit links.
             up = (
