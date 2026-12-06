@@ -928,24 +928,37 @@ def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(
     from concurrent.futures import Future
 
     attempts = 0
+    callback_handed = threading.Event()
+    invoke_callback = threading.Event()
+    fail_submit = threading.Event()
+    worker_finished = threading.Event()
+    operation_started = threading.Event()
+    submit_error = RuntimeError("submission rejected")
 
     class _FailFirstPool:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
+        def __init__(self, max_workers: int) -> None:
+            assert max_workers == 1
 
         def submit(self, fn: Any) -> Any:
             nonlocal attempts
             attempts += 1
-            if attempts == 1:
-                assert gate.active == 1
-                raise RuntimeError("submission rejected")
             future: Future[Any] = Future()
 
             def execute() -> None:
+                callback_handed.set()
+                invoke_callback.wait()
                 if future.set_running_or_notify_cancel():
-                    future.set_result(fn())
+                    try:
+                        future.set_result(fn())
+                    except http_base.AdmissionBusy as error:
+                        future.set_exception(error)
+                worker_finished.set()
 
             threading.Thread(target=execute, daemon=True).start()
+            if attempts == 1:
+                assert callback_handed.wait(timeout=1)
+                assert fail_submit.wait(timeout=1)
+                raise submit_error
             return future
 
         def shutdown(self, **_kwargs: Any) -> None:
@@ -955,8 +968,28 @@ def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(
     started: list[str] = []
     gate = http_base.AdmissionGate(1, 0, 1.0)
     with contextlib.closing(gate):
-        with pytest.raises(RuntimeError, match="submission rejected"):
-            gate.run(lambda: started.append("failed"))
+        error: list[BaseException] = []
+        run_done = threading.Event()
+
+        def failed_run() -> None:
+            try:
+                gate.run(lambda: (operation_started.set(), started.append("failed")))
+            except (RuntimeError, http_base.AdmissionBusy) as caught:
+                error.append(caught)
+            finally:
+                run_done.set()
+
+        threading.Thread(target=failed_run, daemon=True).start()
+        assert callback_handed.wait(timeout=1)
+        invoke_callback.set()
+        began_before_submit_failed = operation_started.wait(timeout=0.05)
+        fail_submit.set()
+        assert not began_before_submit_failed
+        assert not started
+        assert run_done.wait(timeout=1) and worker_finished.wait(timeout=1)
+        assert error == [submit_error] and error[0] is submit_error
         assert started == [] and gate.active == 0
+        pool = gate._pool
         assert gate.run(lambda: started.append("success")) is None
         assert started == ["success"] and gate.active == 0
+        assert pool is not None and attempts == 2

@@ -87,6 +87,7 @@ def test_query_stops_projecting_after_503(monkeypatch: pytest.MonkeyPatch) -> No
 def test_instrument_deadline_does_not_cache_partial_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from deploy_workflow import http_base
     from react_frontend.coverage_engine import service_projections
 
     issuer = {
@@ -104,15 +105,50 @@ def test_instrument_deadline_does_not_cache_partial_projection(
         key_builder=lambda _p: key,
         universe_builder=lambda _p: {"universe": [issuer]},
     )
-    checks = 0
+    actual_clock = http_base.monotonic
+    deadline = actual_clock() + 5
+    expired = False
+    expired_worker: int | None = None
+    projected: list[str] = []
+    original_check = service_projections.check_deadline
+    original_recommended = service_projections.recommended
 
-    def expire_between_legs() -> None:
-        nonlocal checks
-        checks += 1
-        if checks == 2:
-            raise AdmissionBusy("simulated cooperative deadline")
+    def controlled_clock() -> float:
+        if expired and threading.get_ident() == expired_worker:
+            return deadline + 1
+        return actual_clock()
 
-    monkeypatch.setattr(service_projections, "check_deadline", expire_between_legs)
-    with pytest.raises(AdmissionBusy, match="simulated cooperative deadline"):
-        svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
+    def advance_after_first_leg_check() -> None:
+        nonlocal expired, expired_worker
+        original_check()
+        if not expired:
+            expired = True
+            expired_worker = threading.get_ident()
+
+    def observe_leg_projection(row: Any, ref: Any, instruments: bool = False) -> Any:
+        if row.get("key") in ("leg-1", "leg-2"):
+            projected.append(row["key"])
+        return original_recommended(row, ref, instruments)
+
+    monkeypatch.setattr(http_base, "monotonic", controlled_clock)
+    monkeypatch.setattr(service_projections, "check_deadline", advance_after_first_leg_check)
+    monkeypatch.setattr(service_projections, "recommended", observe_leg_projection)
+    with closing(AdmissionGate(1, 0, 1.0)) as gate:
+        with pytest.raises(AdmissionBusy):
+            gate.run(
+                lambda: svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
+            )
+        assert gate.active == 0
+    assert projected == ["leg-1"]
     assert not ring._responses
+
+    monkeypatch.setattr(http_base, "monotonic", actual_clock)
+    monkeypatch.setattr(service_projections, "check_deadline", original_check)
+    monkeypatch.setattr(service_projections, "recommended", original_recommended)
+    answer = svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
+    rows = answer["data"]["rows"]
+    assert [(row["key"], row["rv"]["mid_3y_dm"]) for row in rows] == [
+        ("leg-1", 450),
+        ("leg-2", 500),
+    ]
+    assert len(ring._responses) == 1
