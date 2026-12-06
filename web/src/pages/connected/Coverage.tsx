@@ -12,6 +12,7 @@ import { PageHeader } from "../../shell/PageHeader";
 import { serviceText } from "./api";
 import { getCoverage } from "./coverageData";
 import { useCanStart } from "./startAction";
+import { CoverageWorkbench } from "./workbench/CoverageWorkbench";
 import { useResource } from "./useResource";
 import { FilterChips } from "./coverage/FilterChips";
 import { GridView, type Sort } from "./coverage/GridView";
@@ -572,6 +573,15 @@ function sameAsTitle(sentence: string, title: string) {
 }
 
 export function Coverage({ readOnly = false }: { readOnly?: boolean }) {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("workbench") === "1" ? (
+    <CoverageWorkbench readOnly={readOnly} initialIssuerKey={params.get("issuer")} />
+  ) : (
+    <LegacyCoverage readOnly={readOnly} />
+  );
+}
+
+function LegacyCoverage({ readOnly }: { readOnly: boolean }) {
   const { value, error, retry } = useResource(getCoverage);
   const empty = value === null || value?.issuers.length === 0;
   // As on the Library: a run can be started from here unless the page is read-only or a preview.
