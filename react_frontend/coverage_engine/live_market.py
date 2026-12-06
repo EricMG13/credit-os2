@@ -1,17 +1,21 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict
+from hashlib import sha256
 from pathlib import Path
+from sqlite3 import Connection
 from typing import Any
 
 from deploy_vii.inputs.portfolio_export import Cell, read_date
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow import rv_book
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import coverage_market, coverage_portfolios, market
+from react_frontend import coverage_market, coverage_portfolios, market, market_history
 
 from . import profiles, query_engine
 from .signal_projection import ProjectionReadResult
@@ -190,3 +194,80 @@ def portfolio_data(
         "portfolioMembers": members,
         "portfolioSummaries": summaries,
     }
+
+
+_RV_MEASURES = {"Mid 3Y DM": "bps", "Mid YTM": "%", "OAS": "bps", "Z-Spread": "bps", "Bid": "pts"}
+_INDEX_MEASURES = {"3Y DM": "bps", "YTM": "%", "Avg Price": "pts"}
+
+
+type RvOwners = dict[str, tuple[str, str, str]]
+_RV_WARNING = "Ambiguous RV instrument history rows were withheld."
+
+
+def _stored_series(db: Connection, owners: RvOwners) -> dict[str, list[Row]]:
+    db.execute("BEGIN")
+    sql = "SELECT series_key, index_name FROM rv_history_indices ORDER BY workbook_as_of_date"
+    labels = dict(db.execute(sql))
+    counts: Counter[str] = Counter()
+    for key, (entity, name, _) in sorted(owners.items()):
+        counts[entity] += 1
+        labels[key] = f"{name} · Tranche {counts[entity]}"
+
+    def record(
+        key: str, measure: str, unit: str, points: tuple[market_history.IndexPoint, ...]
+    ) -> Row:
+        entity, _, instrument = owners.get(key, ("", "", ""))
+        label = f"{labels[key]} · {measure}"
+        identity = sha256(key.encode()).hexdigest()[:24]
+        dates = [
+            {"date": p.as_of.isoformat(), "value": p.value, "dateSource": p.date_source}
+            for p in points
+        ]
+        leg = {"entity": entity, "instrumentId": instrument}
+        return dict(leg, id=f"{measure}:{identity}", label=label, unit=unit, points=dates)
+
+    indices: list[Row] = []
+    for measure, unit in _INDEX_MEASURES.items():
+        index = market_history.index_series(db, measure=measure)
+        indices.extend(record(key, measure, unit, points) for key, points in index.series.items())
+        if index.conflicts:
+            indices.append({"entity": "", "warning": "Ambiguous index history rows were withheld."})
+    result = {"Index Statistics": indices}
+    for measure, unit in _RV_MEASURES.items():
+        conflicts: set[str] = set()
+        series = market_history.instrument_series(
+            db, measure=measure, tranche_keys=tuple(owners), conflicts=conflicts
+        )
+        result[measure] = [record(key, measure, unit, points) for key, points in series.items()]
+        result[measure].extend(
+            {"entity": owners[key][0], "instrumentId": owners[key][2], "warning": _RV_WARNING}
+            for key in conflicts
+        )
+    return result
+
+
+def retained_series(
+    desk: market.Desk | None, snap: market.Snapshot | None, rows: list[Row]
+) -> dict[str, list[Row]]:
+    if desk is None or snap is None or snap.book is None:
+        return {}
+    book = snap.book.rows()
+    prefixes = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
+    identities = {
+        (row.tab, row.line): identity
+        for row, identity in zip(book, rv_book.assign_tranche_identities(book), strict=True)
+    }
+    owners: RvOwners = {}
+    conflicts = []
+    legs = ((row, leg) for row in rows for leg in row["tranches"])
+    for row, leg in legs:
+        identity = identities[leg["tab"], leg["line"]]
+        owner = row["key"], row["name"], leg["key"]
+        if prefix := prefixes.get(identity.kind):
+            owners[f"{prefix}:{identity.key}"] = owner
+        elif identity.kind == rv_book.IDENTITY_ID_CONFLICT:
+            conflicts.append({"entity": owner[0], "instrumentId": owner[2], "warning": _RV_WARNING})
+    result = desk.query_history(lambda db: _stored_series(db, owners)) or {}
+    for measure in _RV_MEASURES:
+        result.setdefault(measure, []).extend(conflicts)
+    return result

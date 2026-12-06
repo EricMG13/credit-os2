@@ -289,7 +289,11 @@ def stored_delta(
 
 
 def instrument_series(
-    db: sqlite3.Connection, *, measure: str, tranche_keys: Sequence[str] | None = None
+    db: sqlite3.Connection,
+    *,
+    measure: str,
+    tranche_keys: Sequence[str] | None = None,
+    conflicts: set[str] | None = None,
 ) -> dict[str, tuple[IndexPoint, ...]]:
     keys = None if tranche_keys is None else set(tranche_keys)
     durable = {rv_book.IDENTITY_FIGI, rv_book.IDENTITY_BLOOMBERG_ID}
@@ -307,7 +311,10 @@ def instrument_series(
         value = _measure(metrics, measure) if quote and quote <= day else None
         if value is not None and value.is_finite():
             series[key].append(IndexPoint(date.fromisoformat(day), value, source, ccy))
-    return {k: tuple(v) for k, v in series.items() if len(sigs.get(k, ())) <= 1}
+    withheld = {key for key, signatures in sigs.items() if len(signatures) > 1}
+    if conflicts is not None:
+        conflicts.update(withheld)
+    return {k: tuple(v) for k, v in series.items() if k not in withheld}
 
 
 def index_series(db: sqlite3.Connection, *, measure: str) -> IndexHistoryResult:

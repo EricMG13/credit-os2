@@ -120,6 +120,8 @@ class PhysicalCell:
     currency: str | None
     scale: str | None
     note: str | None = None
+    source: str | None = None
+    basis: str | None = None
 
 
 @dataclass(frozen=True)
@@ -432,7 +434,8 @@ def extract_statements(
                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
                 timing = period[1:] if (period := periods.get(label)) else (None, None, None, None)
                 data = row["line"], raw, value, gap, unit_raw
-                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit, note)
+                locators = note, fields.get("source"), fields.get("basis")
+                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit, *locators)
                 yield PhysicalCell(*args), note, declaration
 
     observations = [

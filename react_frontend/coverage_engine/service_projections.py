@@ -1,6 +1,6 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import date
@@ -25,13 +25,14 @@ _HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
 _REVERSE_ALIASES: dict[str, str] = {
     **{alias: key for key, alias in qe._ALIASES.items()},
     "net_leverage": "net_lev",
+    "free_cash_flow": "fcf",
 }
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 _RV_UNITS = {"rv.mid_3y_dm": "bps", "rv.Δ1M": "pts"}
 
 type PortfolioKey = tuple[str, str, str]
-type Points = Mapping[tuple[str, str], Mapping[str, Decimal | None]]
+type SeriesCells = Mapping[tuple[str, str], Mapping[str, Row]]
 
 
 def json_safe(value: Any) -> Any:
@@ -293,44 +294,126 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
                 yield dict(row, **nested)
 
 
-def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
+def series_cells(row: Row, metric: str) -> dict[str, Row]:
     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
     key = metric.removeprefix("cp1.ratio.")
     keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
     points = next((series[name] for name in keys if name in series), ())
-    return {point["period"]: qe._number(point.get("value")) for point in points}
+    return {point["period"]: point for point in points}
+
+
+def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
+    return {p: qe._number(cell.get("value")) for p, cell in series_cells(row, metric).items()}
+
+
+def series_periods(
+    periods: Sequence[str],
+    payload: Row,
+    rows: Iterable[Row],
+    metrics: Sequence[str],
+    known: Sequence[str],
+) -> Sequence[str]:
+    if "periods" not in payload:
+        observed = {p: None for row in rows for m in metrics for p in series_cells(row, m)}
+        periods = list(dict.fromkeys([*(p for p in known if p in observed), *observed]))
+    if payload.get("includeForecast") is not True:
+        periods = [p for p in periods if not (p.startswith("FY:") and p.endswith("E"))]
+    if kind := payload.get("periodKind"):
+        return sorted(p for p in periods if p.startswith(f"{kind}:"))[-40:]
+    if len(periods) > 40:
+        raise ValueError("series: at most 40 periods")
+    return periods
+
+
+def series_history(
+    data: dict[str, Any],
+    snapshot: Row,
+    request: Row,
+    selected: Mapping[str, Row],
+    watchlist: Row | None,
+) -> list[str]:
+    if not isinstance(overlay := request.get("rvOverlay"), str):
+        return []
+    legs = None
+    if watchlist and watchlist["kind"] == "instruments":
+        members = set(watchlist["items"])
+        available = project_rows(selected.values(), {"kind": "none"}, True)
+        legs = {row["key"] for row in available if _listed(row, members)}
+    items = [
+        item
+        for item in snapshot.get("rvHistory", {}).get(overlay, ())
+        if not item["entity"]
+        or (item["entity"] in selected and (legs is None or item.get("instrumentId") in legs))
+    ]
+    data["rvHistory"] = [item for item in items if "warning" not in item]
+    return list(dict.fromkeys(item["warning"] for item in items if "warning" in item))
+
+
+def _clip_series(
+    plotted: analytics.Series, cells: SeriesCells, periods: Sequence[str]
+) -> analytics.Series:
+    buckets: dict[tuple[object, ...], list[tuple[str, int, Decimal]]] = defaultdict(list)
+    for i, ((entity, metric), line) in enumerate(cells.items()):
+        name = str(i)
+        for j, value in enumerate(plotted.get(name, ())):
+            if value is not None:
+                cell = line[periods[j]]
+                grain: Sequence[str | None] = cell.get("cohort_key") or ()
+                currency = cell.get("currency") or (grain[4] if len(grain) == 5 else None)
+                unit = statements._unit(cell.get("unit") or "", currency or "")
+                separate = entity if unit[0] in {"unknown", "incompatible"} else None
+                buckets[metric, unit, separate].append((name, j, value))
+    display = {name: list(line) for name, line in plotted.items()}
+    for points in buckets.values():
+        raw = {"bucket": [value for _, _, value in points]}
+        result = analytics.transform_series(raw, clip_p5_p95=True)
+        values = (result.clipped_series or raw)["bucket"]
+        for (name, j, _), value in zip(points, values, strict=True):
+            display[name][j] = value
+    return display
 
 
 def transform(
-    points: Points, periods: Sequence[str], payload: Row, trace: Callable[[Row], str]
+    cells: SeriesCells, periods: Sequence[str], payload: Row, trace: Callable[[Row], str]
 ) -> dict[str, Any]:
     requested = payload.get("transform", "raw")
     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
     anchor = payload.get("anchorPeriod")
     index = next((i for i, p in enumerate(periods) if p == anchor), -1)
-    raw = {str(i): [line.get(p) for p in periods] for i, line in enumerate(points.values())}
+    raw = {
+        str(i): [qe._number(line.get(p, {}).get("value")) for p in periods]
+        for i, line in enumerate(cells.values())
+    }
     result = analytics.transform_series(
-        raw,
-        mode=mode,
-        anchor_index=index if anchor is not None else None,
-        clip_p5_p95=payload.get("clip") is True,
+        raw, mode=mode, anchor_index=index if anchor is not None else None
     )
+    clipping = payload.get("clip") is True or payload.get("clipOutliers") is True
+    clipped = _clip_series(result.series, cells, periods) if clipping else result.series
     selected = result.anchor_index
     anchor = periods[selected] if selected is not None and 0 <= selected < len(periods) else None
     lines = []
-    for i, (entity, metric) in enumerate(points):
+    for i, ((entity, metric), records) in enumerate(cells.items()):
         name = str(i)
         plotted = result.series.get(name, [None] * len(periods))
-        display = (result.clipped_series or {}).get(name, plotted)
+        display = clipped.get(name, plotted)
         note = result.excluded.get(name)
         line: dict[str, Any] = {"entity": entity, "metric": metric, "rawValues": raw[name]}
         line.update(note=note, displayValues=display, excludedFromTransform=note is not None)
         line["transformedValues"] = plotted
+        for field in ("unit", "origin"):
+            line[field + "s"] = [records.get(p, {}).get(field) for p in periods]
+        operands = [dict(records[p], period=p, metric=metric) for p in periods if p in records]
+        formula = "Published financial series"
         if fractions := result.exact_fractions.get(name):
             line["transformedValues"] = [_rounded_fraction(f) if f else None for f in fractions]
-            operands = [dict(f, period=p) for p, f in zip(periods, fractions, strict=True) if f]
-            record = {"formula": mode, "entity": entity, "metric": metric, "operands": operands}
-            line.update(exactFractions=fractions, traceId=trace(record))
+            operands = [
+                dict(records[p], period=p, metric=metric, **f)
+                for p, f in zip(periods, fractions, strict=True)
+                if f
+            ]
+            line["exactFractions"], formula = fractions, mode
+        if operands:
+            line["traceId"] = trace({"formula": formula, "entity": entity, "operands": operands})
         lines.append(line)
     return {"periods": periods, "anchorPeriod": anchor, "series": lines}
 

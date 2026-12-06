@@ -17,11 +17,13 @@ from deploy_workflow.cp2_scorecard import ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, coverage, coverage_market, library_cards, market
+from react_frontend import admission, artifacts, coverage, coverage_market, library_cards, market
 
+from ..coverage_periods import NOT_GROUPED
 from . import live_market, profiles, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
 from .live_market import Row, _has_symlink
+from .query_engine import _number
 from .service import CoverageService
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
 from .snapshot_store import SnapshotKey, SnapshotRing
@@ -166,15 +168,36 @@ def _handoffs(workspace: Row, run: Row, key: str) -> tuple[dict[str, list[Row]],
 
 def _financials(data: statements.StatementExtraction) -> Row:
     ratios: dict[str, Row] = {}
-    series: dict[str, list[Row]] = {metric: [] for metric in statements._RATIOS}
+    series: dict[str, list[Row]] = {
+        metric: [] for metric in (*statements._RATIOS, "revenue", "fcf", "ebitda")
+    }
     for period in sorted(data.periods.values(), key=lambda item: item.period_end):
         key = f"{period.period_kind}:{period.calendar_quarter}"
         values = ratios.setdefault(key, {})
         for metric, points in series.items():
-            point = asdict(data.ratio(metric, period.label))
+            point = _financial_point(data, metric, period)
             values[metric] = point
             points.append(dict(point, period=key))
+        values["free_cash_flow"] = values["fcf"]
     return {"ratio": next(reversed(ratios.values()), {}), "ratios": ratios, "series": series}
+
+
+def _financial_point(
+    data: statements.StatementExtraction, metric: str, period: statements.ResolvedPeriod
+) -> Row:
+    if metric in statements._RATIOS:
+        return asdict(data.ratio(metric, period.label))
+    account = "ebitda_reported" if metric == "ebitda" else metric
+    value = data.canonical(account, period.label)
+    amount = statements._in_scale(value.value, value.scale, "millions")
+    if amount is None or value.unit_kind != "money" or not value.currency:
+        return {"value": None, "unit": None, "origin": "missing"}
+    cell = next(item for item in value.candidates if item.value_decimal is not None)
+    unit = f"{value.currency} millions"
+    kind, quarter = period.period_kind, period.calendar_quarter
+    cohort = kind, quarter, cell.consolidation_basis, unit, value.currency
+    point = dict(asdict(cell), value=amount, unit=unit, origin="stated")
+    return dict(point, cohort_key=None if kind in NOT_GROUPED else cohort)
 
 
 def _as_date(value: str | None) -> date | None:
@@ -299,6 +322,39 @@ def _issuer_row(
     }
 
 
+_FORECAST_RATIOS = {
+    "net_leverage": ("net_debt_to_ebitda", "x"),
+    "total_leverage": ("total_debt_to_ebitda", "x"),
+    "coverage": ("ebitda_to_cash_interest", "x"),
+    "fcf_to_debt": ("fcf_to_debt", "%"),
+}
+
+
+def _forecast_series(layout: Layout, run: Row, row: Row) -> None:
+    if not row["completeness"]["forecast"]:
+        return
+    for (_, name), file in artifacts.artifacts(run, layout.runs, run["folder"]).items():
+        if name != "forecast_exact.json" or (raw := http_base.read_regular(file)) is None:
+            continue
+        digest = sha256(raw).hexdigest()
+        if digest != artifacts.published_hash(file, name):
+            continue
+        model, series = json.loads(raw), row["cp1"]["series"]
+        for year in model.get("outputs", {}).get("REFERENCE", {}).get("years", ()):
+            if not (end := _as_date(year.get("planning_end"))):
+                continue
+            period = f"FY:{end.year}-Q{(end.month + 2) // 3}E"
+            for key, cell in year.items():
+                if not isinstance(cell, dict) or (value := _number(cell.get("amount"))) is None:
+                    continue
+                metric, unit = _FORECAST_RATIOS.get(key, (key, model.get("units")))
+                if key in statements._RATIOS:
+                    unit = statements._RATIOS[key][2]
+                point = {"period": period, "value": value, "origin": "computed", "unit": unit}
+                series.setdefault(metric, []).append(dict(point, source=digest))
+        break
+
+
 def build_live_universe(
     deps: LiveDeps,
     principal: Principal,
@@ -341,6 +397,7 @@ def build_live_universe(
         )
         trace_id = f"issuer-{sha256(key.encode()).hexdigest()[:16]}"
         row.update(traceId=trace_id, **market_rows.get(key, {"tranches": []}))
+        _forecast_series(deps.layout, item[1], row)
         traces[trace_id] = trace
         rows.append(row)
     return {
@@ -352,6 +409,7 @@ def build_live_universe(
         "signalGeneration": projection.generation if projection else 0,
         "periods": sorted({period for row in rows for period in row["ratios"]}),
         "traces": traces,
+        "rvHistory": live_market.retained_series(deps.market_desk, snap, rows),
         **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
     }
 
