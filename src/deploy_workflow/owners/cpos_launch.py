@@ -2823,13 +2823,17 @@ def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) ->
 
 
 def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
-    """CP-2A's T2DS.1, where the handoff writes one, designates exactly one stressed scenario
-    `Downside` (`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Asked only where
+    """CP-2A's T2DS.1, where the handoff writes one, designates exactly one
+    `Downside` row, never on a row whose shocks both read as 0
+    (`docs/rulings/2026-12-06-cp2a-downside-designation.md`). Asked only where
     the instructions carry `CP2A_DESIGNATION_CONTRACT`, so a run prepared without it keeps its
     verdicts. Silent for a handoff with no T2DS.1, a `Not supplied:` gap or no stressed row: the
     reader reports those gaps. An unreadable table is left to `_pinned_scenario_issues` when the
-    run pins scenarios, else one issue. Fails closed otherwise: live runs allow one attempt, so
-    the rules stay the ones the contract states."""
+    run pins scenarios, else one issue. A T2DS.1 with no stressed row is left to the reader, and
+    no row is stressed when no shock cell reads as a Share above 0, so a table whose shocks are
+    all written in a form Python does not read (for example `20%`) is not checked. Otherwise the
+    check fails closed: live runs allow one attempt, so the rules stay the ones the contract
+    states."""
     head = task.instructions.partition(METHOD_MARK.encode())[0]
     if task.module_id != "CP-2A" or f"\n\n{CP2A_DESIGNATION_CONTRACT}.".encode() not in head:
         return ()
@@ -2897,8 +2901,10 @@ def _designated_downside(cp2a: str) -> tuple[str, str] | None:
 def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
     """The block's `downside_shock` must be one of CP-2A's stated scenarios (owner ruling
     2026-11-13), and the Downside row where the instructions carry `CP2G_DOWNSIDE_COPY_CONTRACT`
-    and T2DS.1 designates exactly one (owner, 2026-12-06). Documented fail-open, logged at WARNING
-    with its reason (`_cp2a_scenarios`), and only where the designated Downside row is not used:
+    and T2DS.1 designates exactly one
+    (docs/rulings/2026-12-06-cp2a-downside-designation.md D3). Documented fail-open, logged at
+    WARNING with its reason (`_cp2a_scenarios`), and only where the designated Downside row is
+    not used:
     no marker, no `Designation` column, not exactly one Downside, an unreadable Downside row, or
     one that is not stressed. On that path, when CP-2A is not sent or Python did not read the
     whole of T2DS.1, nothing is checked and the block is not sent back."""

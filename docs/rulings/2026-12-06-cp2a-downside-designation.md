@@ -11,9 +11,11 @@ This record authorises no provider call and changes no cost cap. Stress design r
 
 ## D1. Coverage takes only a designated downside (M6)
 
-The owner's ruling M6 on #458 is recorded on that branch's `VERIFICATION.md` ("M6: downside by
-designation only"). As the owner restated it on 2026-12-06: the Coverage risk extractor
-(`react_frontend/coverage_engine/risk_extractors.py`) takes a downside/stress scenario only when
+The owner's ruling M6 on #458 is recorded on that PR's branch (`claude/tender-turing-rl3vf4`), in
+its `VERIFICATION.md` ("M6: downside by designation only"); neither that line nor the extractor
+file is on main until #458 lands. As the owner restated it on 2026-12-06: the Coverage risk
+extractor (`react_frontend/coverage_engine/risk_extractors.py` on #458) takes a downside/stress
+scenario only when
 the module designates it by name (Downside, Stress or Severe). Otherwise it reports an explicit
 gap. It never ranks scenarios by summing mixed-unit shocks.
 
@@ -40,8 +42,9 @@ downside, by a change to its prompt and not its method.
 Owner, 2026-12-06: "tell CP-2G to copy the Downside row".
 
 - **The rule.** CP-2G's `downside_shock` copies both values of the CP-2A T2DS.1 row designated
-  `Downside`. Only when CP-2A's T2DS.1 has no `Designation` column (an older handoff) may CP-2G
-  copy any scenario row, as before. Null stays allowed.
+  `Downside`. Where the launcher cannot use that row (no `Designation` column, as in an older
+  handoff; not exactly one `Downside`; or a `Downside` row whose shocks do not read or are not
+  stressed), CP-2G may copy any scenario row, as before. Null stays allowed.
 - **When it is checked.** The rule is checked only for runs whose CP-2G instructions carry the
   marker `CP-2G downside copy contract v1`.
 - **Answer key.** `proof/handoffs/CP-2G.md` sets `downside_shock` to 0.20 / 0.05, copying s02,
@@ -50,4 +53,5 @@ Owner, 2026-12-06: "tell CP-2G to copy the Downside row".
 ## Follow-up
 
 The #458 extractor is to read the `Designation` column first, keeping its name rule only for
-handoffs without the column. This is queued as a separate task. This record's PR merges first.
+handoffs without the column. This is queued as a separate task. The coordinator recommends
+merging this record's PR before #458 is updated; the merge order is the owner's decision.

@@ -1,5 +1,6 @@
-"""CP-2G copies CP-2A's designated Downside row (owner decision 2026-12-06: "tell CP-2G to copy
-the Downside row"). Expected values are written by hand."""
+"""CP-2G copies CP-2A's designated Downside row (source:
+`docs/rulings/2026-12-06-cp2a-downside-designation.md`:
+"tell CP-2G to copy the Downside row"). Expected values are written by hand."""
 
 import logging
 from pathlib import Path

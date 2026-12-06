@@ -445,6 +445,7 @@ ZERO_YEAR_RULE = (
     'A `dividends`/`debt_repayment` year with no declared or scheduled payment is `"0"` and '
     "`limitation` says so; repeat no one-off payment."
 )
+# Source: docs/rulings/2026-12-06-cp2a-downside-designation.md D3 (owner, 2026-12-06).
 CP2G_DOWNSIDE_COPY_CONTRACT = "CP-2G downside copy contract v1"
 DOWNSIDE_COPY_RULE = (
     f"\n\n{CP2G_DOWNSIDE_COPY_CONTRACT}. Copy both `downside_shock` values from the row of "

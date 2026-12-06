@@ -49,7 +49,7 @@ This changes the output contract. The analytical methods and their source select
 as recorded below.
 
 **R07 forecast lines.** CP-2G keeps the selected method revision `0337a01d8379` and its
-deterministic forecast checks. `Forecast lines contract R07 v1`, pinned in new CP-2G
+deterministic forecast checks. CP-OS's prompt adds the downside copy contract (`CP-2G downside copy contract v1`: `downside_shock` copies CP-2A's T2DS.1 `Downside` row, per docs/rulings/2026-12-06-cp2a-downside-designation.md D3); the selected method revision `0337a01d8379` stays unchanged. `Forecast lines contract R07 v1`, pinned in new CP-2G
 instructions, adds a written line per forecast case and fiscal year with its basis or gap
 reason. The exact calculation record carries those lines in the handoff's currency and scale.
 The calculation's FCF proxy still has its existing definition and is stored in the computed
