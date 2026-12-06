@@ -11,9 +11,8 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   non-zero), `coverage_engine/authz.py` `ScreenAccessPolicy`, wired into the app's screens `Store`. Owner
   2026-12-06: accepted `omittedV2Only` only when non-zero, the policy-less `Store`, hiding a disabled owner's
   shared screens (later ruled visible when non-private; see the #478 entry); amended
-  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478.
-- **Gates:** each new test in `test_screens_security_lows.py` failed first; targeted `env -i` pytest 580
-  passed; quality gate 0 findings; CI 16/16 green on `34eb13b49`.
+  `test_screens_v2_store_answer_key.py:177` (revision 2 → 3). Review fixes landed in #478 (see “PR manager: #460 lands as integration PR #478”).
+- **Gates:** each new test in `test_screens_security_lows.py` failed first; the first quality-gate run caught RUF022 (`__all__` ordering), fixed before the passing run. Targeted `env -i` pytest: 580 passed; quality gate: 0 findings; CI: 16/16 green on `34eb13b49`.
 - **Ledger:** #460: agent=coordinator-direct fix-rounds=0 gates-first-pass=n.
 - **Not verified:** no `mx-*` dispatch, `/advisor`, confidence-review, rewrite-tournament, `/sweep`,
   `mx-architect` pre-merge, `/code-review` or `/security-review`; v2 screen routes not on HTTP, so no browser
@@ -976,3 +975,18 @@ pass); prettier 0; gitleaks 0.
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
 - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
 - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
+
+## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
+
+`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
+`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
+response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
+and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
+`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
+gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
+150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
+`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
+
+- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
+- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
+- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
