@@ -90,24 +90,31 @@ class SnapshotRing:
             self._entries, key=lambda r: self._entries[r].created_monotonic, default=""
         )
 
-    def _lookup(self, revision: str, history: int | None = None) -> SnapshotEntry | None:
+    def _lookup(
+        self, revision: str, history: int | None = None, *, copy: bool = True
+    ) -> SnapshotEntry | None:
         current = self._prune()
         if history is not None and current != history:
             raise SnapshotExpired(self._latest(), revision)
         if (entry := self._entries.get(revision)) is not None:
             self._entries.move_to_end(revision)
-        return deepcopy(entry)
+        return deepcopy(entry) if copy else entry
 
     def get_or_build(
-        self, key: SnapshotKey, builder: Callable[[], Any], *, created_at: str | None = None
+        self,
+        key: SnapshotKey,
+        builder: Callable[[], Any],
+        *,
+        created_at: str | None = None,
+        copy: bool = True,
     ) -> SnapshotEntry:
         revision, history = key.revision_id(), key.market_history_revision
         with self._lock:
-            if (entry := self._lookup(revision, history)) is not None:
+            if (entry := self._lookup(revision, history, copy=copy)) is not None:
                 return entry
         payload = builder()
         with self._lock:
-            if (entry := self._lookup(revision, history)) is not None:
+            if (entry := self._lookup(revision, history, copy=copy)) is not None:
                 return entry
             stamp = created_at or datetime.now(UTC).isoformat()
             entry = SnapshotEntry(revision, key, self._clock(), stamp, history, deepcopy(payload))
@@ -115,13 +122,21 @@ class SnapshotRing:
             self._latest_built_revision = revision
             if len(self._entries) > self.max_entries:
                 self._evict({next(iter(self._entries))})
-            return deepcopy(entry)
+            return deepcopy(entry) if copy else entry
 
-    def get(self, revision: str, *, current_revision: str | None = None) -> SnapshotEntry:
+    def get(
+        self, revision: str, *, current_revision: str | None = None, copy: bool = True
+    ) -> SnapshotEntry:
         with self._lock:
-            if (entry := self._lookup(revision)) is None:
+            if (entry := self._lookup(revision, copy=copy)) is None:
                 raise SnapshotExpired(self._latest() or current_revision or "", revision)
             return entry
+
+    def is_live(self, revision: str, created_at: str) -> bool:
+        with self._lock:
+            self._prune()
+            entry = self._entries.get(revision)
+            return entry is not None and entry.created_at == created_at
 
     def on_market_history_purged(self, new_revision: int) -> int:
         with self._lock:
@@ -148,7 +163,8 @@ class SnapshotRing:
         with self._lock:
             self._prune()
             if revision in self._entries:
-                self._responses[key] = deepcopy(response)
+                stored = response if isinstance(response, bytes) else deepcopy(response)
+                self._responses[key] = stored
                 self._responses.move_to_end(key)
                 if len(self._responses) > self._max_responses:
                     self._responses.popitem(last=False)
@@ -161,5 +177,6 @@ class SnapshotRing:
             self._prune()
             if key in self._responses:
                 self._responses.move_to_end(key)
-                return deepcopy(self._responses[key])
+                cached = self._responses[key]
+                return cached if isinstance(cached, bytes) else deepcopy(cached)
             return None
