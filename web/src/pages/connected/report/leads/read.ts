@@ -45,22 +45,55 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const registerHeading = (id: string) => new RegExp(`^[*\`]*${escaped(id)}(?![\\w.])`, "i");
 
 /**
- * A register the method names by id: the one table under a heading that starts with the id ("T2F.4 —
- * Floating exposure", "T2F.4 - Floating-rate exposure", "#### t2f.4 — hedge register") whose header
- * row holds every named header, in any letter case. Its cells are model-written text.
+ * Case-insensitive exact match on a table's `tableId` or a dot-prefixed module-scoped token
+ * (`cpdr.TDR.7` matches `TDR.7`, while `T2.1` never matches `T2.10`, `T2.11` or `T2.1.2`).
+ */
+export function matchesTableId(tableId: string | undefined, id: string): boolean {
+  const actual = tableId?.trim().toLowerCase() ?? "";
+  const target = id.trim().toLowerCase();
+  if (!actual || !target) return false;
+  return actual === target || (/^[a-z]/i.test(target) && actual.endsWith(`.${target}`));
+}
+
+/**
+ * Non-hidden candidate tables matching `id` by `tableId` first (`source: "id"`), or by heading
+ * prefix (`source: "heading"`) when no `tableId`-tagged table satisfies `accept`.
+ */
+export function registerCandidates(
+  entry: OutputEntry,
+  id: string,
+  accept: (table: Table) => boolean = () => true,
+): { source: "id" | "heading"; tables: Table[] } {
+  const visible = classifySections(entry.sections)
+    .filter(({ role }) => role !== "hidden")
+    .map(({ section }) => section);
+  const byId = visible
+    .flatMap(({ blocks }) => blocks)
+    .filter((block): block is Table => block.type === "table")
+    .filter((table) => matchesTableId(table.tableId, id) && accept(table));
+  if (byId.length > 0) return { source: "id", tables: byId };
+
+  const heading = registerHeading(id);
+  return {
+    source: "heading",
+    tables: visible
+      .filter((section) => heading.test(section.heading.trim()))
+      .flatMap(({ blocks }) => blocks)
+      .filter((block): block is Table => block.type === "table")
+      .filter(accept),
+  };
+}
+
+/**
+ * A register the method names by id: the one table matching `tableId` first, else under a heading
+ * that starts with the id ("T2F.4 — Floating exposure", "#### t2f.4 — hedge register"), whose
+ * header row holds every named header uniquely, in any letter case. Its cells are model-written text.
  */
 export function registerTable(entry: OutputEntry, id: string, headers: readonly string[]) {
-  const heading = registerHeading(id);
-  const wanted = headers.map((name) => name.toLowerCase());
-  const matches = classifySections(entry.sections)
-    .filter(({ role, section }) => role !== "hidden" && heading.test(section.heading.trim()))
-    .flatMap(({ section }) => section.blocks)
-    .filter((block): block is Table => block.type === "table")
-    .filter((table) => {
-      const own = table.headers.map((name) => name.trim().toLowerCase());
-      return wanted.every((name) => own.includes(name));
-    });
-  return matches.length === 1 ? matches[0] : undefined;
+  const { tables } = registerCandidates(entry, id, (table) =>
+    headers.every((name) => uniqueColumnOf(table, name.trim()) >= 0),
+  );
+  return tables.length === 1 ? tables[0] : undefined;
 }
 
 /** A column's index by its header, in any letter case; -1 when the table has none or two. */

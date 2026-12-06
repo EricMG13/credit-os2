@@ -11,6 +11,7 @@ import {
   eventsOf,
   leadingMillions,
   mapOf,
+  matchesTableId,
   readerCell,
   registerTable,
   sectionParagraphs,
@@ -505,4 +506,133 @@ The module could not map this transmission.
 
 it("keeps the written minus sign and draws the money unit as a symbol", () => {
   expect(withStatedUnit("−25", "US$m")).toBe("−$25m");
+});
+
+it("matches tableId case-insensitively with exact dot-boundary matching and no prefix collisions", () => {
+  expect(matchesTableId("T2DS.1", "T2DS.1")).toBe(true);
+  expect(matchesTableId(" t2ds.1 ", "T2DS.1")).toBe(true);
+  expect(matchesTableId("cp2a.T2DS.1", "T2DS.1")).toBe(true);
+  expect(matchesTableId("cpdr.TDR.7", "TDR.7")).toBe(true);
+  expect(matchesTableId("T2.10", "T2.1")).toBe(false);
+  expect(matchesTableId("T2.11", "T2.1")).toBe(false);
+  expect(matchesTableId("T2.1.2", "T2.1")).toBe(false);
+  expect(matchesTableId("T2.1a", "T2.1")).toBe(false);
+  expect(matchesTableId("T12.1", "T2.1")).toBe(false);
+  expect(matchesTableId("cp2.T2.10", "T2.1")).toBe(false);
+  expect(matchesTableId("T2.1", "1")).toBe(false);
+  expect(matchesTableId(undefined, "T2.1")).toBe(false);
+});
+
+it("resolves registerTable by tableId first under a reworded heading and rejects prefix collisions", () => {
+  const reworded = entry(
+    "CP-2A",
+    [],
+    [
+      {
+        heading: "Scenarios",
+        level: 4,
+        line: 10,
+        blocks: [
+          {
+            ...table(11, ["Scenario ID", "Name"], [["s01", "Downside"]]),
+            tableId: "T2DS.1",
+          },
+        ],
+      },
+    ],
+  );
+  expect(registerTable(reworded, "T2DS.1", ["Scenario ID", "Name"])?.rows[0]?.cells).toEqual([
+    "s01",
+    "Downside",
+  ]);
+
+  const prefixCollision = entry(
+    "CP-2",
+    [],
+    [
+      {
+        heading: "Drivers",
+        level: 4,
+        line: 10,
+        blocks: [
+          {
+            ...table(11, ["Rank", "Driver"], [["1", "Rate shock"]]),
+            tableId: "T2.10",
+          },
+        ],
+      },
+    ],
+  );
+  expect(registerTable(prefixCollision, "T2.1", ["Rank", "Driver"])).toBeUndefined();
+  expect(registerTable(prefixCollision, "T2.10", ["Rank", "Driver"])?.rows[0]?.cells).toEqual([
+    "1",
+    "Rate shock",
+  ]);
+});
+
+it("ignores tableId inside hidden sections and does not fall back to heading when tableId is ambiguous", () => {
+  const withHidden = entry(
+    "CP-2A",
+    [],
+    [
+      {
+        heading: "Request",
+        level: 2,
+        line: 1,
+        blocks: [
+          {
+            ...table(2, ["Scenario ID", "Name"], [["s01", "Prompt decoy"]]),
+            tableId: "T2DS.1",
+          },
+        ],
+      },
+      {
+        heading: "Findings",
+        level: 2,
+        line: 10,
+        blocks: [],
+      },
+      {
+        heading: "Scenarios",
+        level: 3,
+        line: 12,
+        blocks: [
+          {
+            ...table(13, ["Scenario ID", "Name"], [["s01", "Real scenario"]]),
+            tableId: "T2DS.1",
+          },
+        ],
+      },
+    ],
+  );
+  expect(registerTable(withHidden, "T2DS.1", ["Scenario ID", "Name"])?.rows[0]?.cells).toEqual([
+    "s01",
+    "Real scenario",
+  ]);
+
+  const ambiguous = entry(
+    "CP-2A",
+    [],
+    [
+      {
+        heading: "Scenarios A",
+        level: 3,
+        line: 10,
+        blocks: [{ ...table(11, ["Scenario ID", "Name"], [["s01", "First"]]), tableId: "T2DS.1" }],
+      },
+      {
+        heading: "Scenarios B",
+        level: 3,
+        line: 20,
+        blocks: [{ ...table(21, ["Scenario ID", "Name"], [["s02", "Second"]]), tableId: "T2DS.1" }],
+      },
+      {
+        heading: "T2DS.1 Scenarios",
+        level: 3,
+        line: 30,
+        blocks: [table(31, ["Scenario ID", "Name"], [["s03", "Heading fallback"]])],
+      },
+    ],
+  );
+  expect(registerTable(ambiguous, "T2DS.1", ["Scenario ID", "Name"])).toBeUndefined();
 });

@@ -12,8 +12,7 @@ import {
   word,
   type SourceTable,
 } from "../../visuals/visualData";
-import { namedTable } from "../../reportView";
-import { downsideView, scenarioShareLabel } from "../Downside";
+import { downsideView, registerOrTitled, scenarioShareLabel } from "../Downside";
 import { isFractionMeasure } from "../downsideReferences";
 import { columnAt, readFigureCell, type Cell } from "./figureData";
 import { labelText, readableWords, readerCell } from "./notes";
@@ -197,18 +196,19 @@ function nameColumn(headers: readonly string[]) {
 /** The module's scenario register by id: each case's name (from `nameColumn`, its readable words
  * only) and its two shocks, as written. */
 function register(entry: OutputEntry) {
-  const table = namedTable(entry, SCENARIOS, ["Scenario ID"]);
+  const table = registerOrTitled(entry, "T2DS.1", SCENARIOS, ["Scenario ID"]);
   const headers = table?.headers ?? [];
   const id = headers.indexOf("Scenario ID");
   const name = nameColumn(headers);
-  const [decline, interest] = SHOCKS.map((header) => headers.indexOf(header));
+  const [decline = -1, interest = -1] = SHOCKS.map((header) => headers.indexOf(header));
+  const rows = name < 0 && decline < 0 && interest < 0 ? [] : (table?.rows ?? []);
   return new Map(
-    (table?.rows ?? []).map(({ cells }) => [
+    rows.map(({ cells }) => [
       cells[id] ?? "",
       {
         name: name < 0 ? null : readableWords(cells[name] ?? ""),
-        decline: cells[decline ?? -1] ?? "",
-        interest: cells[interest ?? -1] ?? "",
+        decline: cells[decline] ?? "",
+        interest: cells[interest] ?? "",
       },
     ]),
   );

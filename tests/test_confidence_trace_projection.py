@@ -110,9 +110,13 @@ def test_projection_keeps_the_exact_source_qualification_when_other_markdown_is_
         "| Malformed earlier row |\n"
         + handoff().replace("| Input | Value |", qualification + "\n| Input | Value |")
     )
-    sections, error = store.structured(text.encode(), False)
-    assert error == "Malformed table at line 5"
-    assert sections[0]["heading"] == "Unstructured handoff"
+    sections, error, fields = store.handoff_parts(text.encode(), False)
+    assert error is None
+    assert fields["tableWarnings"] == ["Malformed table at line 5"]
+    assert sections[1]["heading"] == "Earlier supporting table"
+    assert sections[1]["blocks"][0]["type"] == "tableError"
+    assert "Malformed table at line 5" in sections[1]["blocks"][0]["message"]
+    assert sections[3]["heading"] == "Confidence inputs"
     output = store.confidence_fields(text.encode())
     assert output["confidence"] == {"value": 89, "band": "High"}
     assert output["confidenceTrace"]["section"] == {
@@ -121,6 +125,21 @@ def test_projection_keeps_the_exact_source_qualification_when_other_markdown_is_
         "line": 7,
         "blocks": [{"type": "text", "line": 8, "end": 8, "text": qualification}],
     }
+
+
+def test_projection_keeps_exact_qualification_when_whole_document_fails_before_heading():
+    qualification = (
+        "Counts cover FY2025 audited standalone evidence only; overseas subsidiaries are excluded."
+    )
+    text = "Stray body before first heading.\n" + handoff().replace(
+        "| Input | Value |", qualification + "\n| Input | Value |"
+    )
+    sections, error = store.structured(text.encode(), False)
+    assert error == "Body before first heading"
+    assert sections[0]["heading"] == "Unstructured handoff"
+    output = store.confidence_fields(text.encode())
+    assert output["confidence"] == {"value": 89, "band": "High"}
+    assert output["confidenceTrace"]["section"]["heading"] == "Confidence inputs"
 
 
 def test_source_projection_uses_the_scorers_fence_and_heading_rules_for_windows_text():
@@ -154,8 +173,10 @@ def test_projection_keeps_only_the_authoritative_sections_prose_and_its_citation
         "Exact standalone qualification.\nBasis: Annual.pdf, page 7.\n\n| Input | Value |",
     )
     text += "\n\nLater input qualification.\n### Limitations\nUnrelated limitation.\n"
-    sections, error = store.structured(text.encode(), False)
-    assert error
+    sections, error, fields = store.handoff_parts(text.encode(), False)
+    assert error is None
+    assert fields["tableWarnings"] == ["Malformed table at line 5"]
+    assert sections[1]["blocks"][0]["type"] == "tableError"
     output = store.confidence_fields(text.encode())
     projected = output["confidenceTrace"]["section"]
     assert [block["text"] for block in projected["blocks"]] == [
@@ -179,7 +200,7 @@ def test_projection_keeps_only_the_authoritative_sections_prose_and_its_citation
                 "module": "CP-1",
                 "sha256": "a",
                 **output,
-                "parseError": error,
+                "tableWarnings": fields["tableWarnings"],
             },
         },
         "handoffs": {"a": sections, "b": inventory},
