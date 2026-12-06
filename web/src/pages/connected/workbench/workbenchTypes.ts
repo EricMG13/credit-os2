@@ -215,3 +215,32 @@ type WrittenOperand = Partial<
 > & { value?: string | number | null; physical_line?: number };
 export type TraceOperand = { module: string; output: string; sha256: string } | WrittenOperand;
 export type TracePage = { formula: string; totalOperands: number; operands: TraceOperand[] };
+
+type SeriesMode = "raw" | "indexed" | "indexed_100" | "pct_change";
+type SeriesContext = Pick<QuerySpec, "snapshotRevision" | "scope" | "recommendationReference">;
+type SeriesFlags = Partial<Record<"clip" | "clipOutliers" | "includeForecast", boolean>>;
+type SeriesOptions = { periods?: string[]; transform?: SeriesMode; anchorPeriod?: string | null };
+export type SeriesRequest = SeriesContext &
+  SeriesFlags &
+  SeriesOptions &
+  Record<"entities" | "metrics", string[]> &
+  Partial<Record<"periodKind" | "rvOverlay", string>>;
+type SeriesPoint = { date: string; value: string; dateSource: "workbook_cell" | "read_time" };
+type SeriesLine = Record<"entity" | "metric", string> &
+  Record<"rawValues" | "transformedValues" | "displayValues", (string | null)[]> & {
+    units: (string | null)[];
+    origins: (TypedCell["origin"] | null)[];
+    note: string | null;
+    excludedFromTransform: boolean;
+    exactFractions?: (Record<"exactNumerator" | "exactDenominator", string> | null)[];
+    traceId?: string;
+  };
+export type SeriesCohortBucket = Record<"q1" | "median" | "q3", string> & { count: number };
+export type SeriesPayload = {
+  periods: string[];
+  anchorPeriod: string | null;
+  series: SeriesLine[];
+  rvHistory?: (Record<"entity" | "id" | "label" | "unit" | "instrumentId", string> & {
+    points: SeriesPoint[];
+  })[];
+};

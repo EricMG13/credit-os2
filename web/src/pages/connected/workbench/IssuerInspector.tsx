@@ -103,7 +103,7 @@ function Drawer(p: DP) {
   );
 }
 type Op = Exclude<TraceOperand, { sha256: string }>;
-function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
+function Operand({ op, peers }: { op: Op; peers: readonly QueryRow[] }) {
   const { exactNumerator: n, exactDenominator: d, issuerKey: k, unit_kind: uk } = op;
   const frac = n != null && d != null;
   const origin = op.origin ?? (frac ? "computed" : op.statement_kind ? "stated" : undefined);
@@ -116,12 +116,14 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
   const disp = show ? `${val}${unit === "x" || unit === "%" ? "" : " "}${unit}` : val;
   const q = [op.period ?? op.period_label, disp, op.status, op.note ?? op.notes];
   const meta = [...new Set([...q, op.qualification, op.basis, op.gap_reason].filter(Boolean))];
-  const head = clean(op.metric || op.written_heading || (rawWho ? who(rawWho) : "–"));
+  const name = rawWho ? who(rawWho) : "–";
+  const head =
+    op.metric && rawWho ? name + " · " + op.metric : op.metric || op.written_heading || name;
   const tag = /^(stated|computed)$/.test(origin ?? "") && <Badge size="sm">{origin}</Badge>;
   return (
     <li className="grid gap-1 py-2 text-small wrap-anywhere">
       <p className="flex flex-wrap items-center gap-2 font-medium">
-        {head} {tag}
+        {clean(head)} {tag}
       </p>
       <p>{clean(meta.join(" · "))}</p>
       {frac && <p>Exact fraction {clean(`${n} / ${d}`)}</p>}
@@ -129,12 +131,21 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
     </li>
   );
 }
-type TP = { traceId: string; snapshotRevision: string; peers: QueryRow[]; onClose: () => void };
-export function TraceDrawer({ traceId, snapshotRevision, peers, onClose }: TP) {
+type TP = Record<"traceId" | "snapshotRevision", string> & {
+  peers: readonly QueryRow[];
+  onClose: () => void;
+  cohort?: TraceOperand[];
+};
+export function TraceDrawer({ traceId, snapshotRevision, peers, onClose, cohort }: TP) {
   const [offset, setOffset] = useState(0);
   const load = useCallback(
-    (sig: AbortSignal) => fetchCoverageTracePage(traceId, snapshotRevision, offset, sig),
-    [traceId, snapshotRevision, offset],
+    (sig: AbortSignal) => {
+      if (!cohort) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
+      const formula = "Cohort median and interquartile range · computed";
+      const operands = cohort.slice(offset, offset + 50);
+      return Promise.resolve({ data: { formula, operands, totalOperands: cohort.length } });
+    },
+    [traceId, snapshotRevision, offset, cohort],
   );
   const { value, error, retry } = useResource(load);
   const page = value?.data;

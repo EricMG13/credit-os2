@@ -5,7 +5,7 @@ import { serviceText } from "../api";
 import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDrawer";
 import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
-export type WorkbenchLens = "monitor" | "screener";
+export type WorkbenchLens = "monitor" | "screener" | "charts_compare";
 const LENS_BTN =
   "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
 const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
@@ -116,7 +116,7 @@ export function ScopeBar({
           aria-label="Coverage lenses"
           className="inline-flex items-center gap-1 rounded-ds-sm bg-surface-subtle p-0.5"
         >
-          {(["monitor", "screener"] as const).map((id) => (
+          {(["monitor", "screener", "charts_compare"] as const).map((id) => (
             <button
               key={id}
               type="button"
@@ -124,7 +124,7 @@ export function ScopeBar({
               onClick={() => onLensChange?.(id)}
               className={`${LENS_BTN} ${lens === id ? LENS_ON : LENS_OFF}`}
             >
-              {id === "monitor" ? "Monitor" : "Screener"}
+              {id === "monitor" ? "Monitor" : id === "screener" ? "Screener" : "Charts & Compare"}
             </button>
           ))}
         </nav>
