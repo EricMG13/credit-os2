@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from test_cpdr_two_pass import CopilotFakeAdapter, _cturn, _handoff_doc, _plan_payload
 from test_cpdr_websearch import BRAVE_KEY, _runtime
-from test_handoff_loop import task
+from test_handoff_loop import Adapter, task
 from test_weblookup import CUTOFF, NOW, UA_ENV, UA_VALUE, FakeNet, ok
 
 from deploy_workflow.handoff_contract import (
@@ -23,6 +23,7 @@ from deploy_workflow.handoff_contract import (
     AdmittedSignalSet,
     SignalAuthorityRevoked,
 )
+from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.handoff import (
     CPNEWS_HOST_WEB_SEARCH_RULES,
     HOST_WEB_SEARCH_RULES,
@@ -1082,7 +1083,22 @@ def test_cpnews_signal_authority_t_turn_t_reply_t_draft(
 
     class _DynamicAdapter(CopilotFakeAdapter):
         def complete(self, request: Any, **kw: Any) -> Any:
-            return next_turn(request, kw["call_index"])
+            reply = next_turn(request, kw["call_index"])
+            if site == "t_reply":
+                return AdapterReply(
+                    "ok",
+                    reply.turn,
+                    b"SECRET_RAW_LEAK",
+                    200,
+                    None,
+                    1.0,
+                    1.0,
+                    2.0,
+                    usage=reply.usage,
+                    billed_usd=reply.billed_usd,
+                    message="SECRET_MSG_LEAK",
+                )
+            return reply
 
     adm = AdmittedSignalSet(
         "store-1",
@@ -1127,3 +1143,217 @@ def test_cpnews_signal_authority_t_turn_t_reply_t_draft(
         events = read_events(run_dir / "events" / EVENTS)
         assert any(ev["event"] == "turn_not_sent" for ev in events)
         assert turn_calls == []
+        return
+    mod_dir = next((run_dir / "modules").iterdir())
+    assert not (mod_dir / "1.draft.md").exists()
+    if site == "t_reply":
+        resp = json.loads((mod_dir / "0.response.json").read_text(encoding="utf-8"))
+        calls_text = (run_dir / "calls.jsonl").read_text(encoding="utf-8")
+        assert resp["kind"] == "revoked_after_dispatch"
+        assert resp["error_class"] == "signal_authority_revoked"
+        assert "turn" not in resp
+        assert "revoked_after_dispatch" in calls_text
+        assert "SECRET_RAW_LEAK" not in calls_text
+        assert "SECRET_MSG_LEAK" not in calls_text
+        assert not list((run_dir / "raw").glob("*"))
+
+
+# 7. Round 2 Hardening: Lazy Accounting Stamp, Active Gate, Vendor Families & Truncated Files
+
+
+def test_cp0_interrupted_planned_modules_none_resumes_and_post_search_delete_fails(
+    tmp_path: Path,
+) -> None:
+    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Public item", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    live_dir = tmp_path / "cp0_resume"
+
+    # Run 1 stops on CP-0 before CP-DR or CP-NEWS ever initialize search_counts.json.
+    ex1 = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    cp0_task = replace(_cpdr_task(), module_id="CP-0")
+    cp0_dir = live_dir / "m_cp0"
+    cp0_dir.mkdir(parents=True)
+    ex1._init_module_tools(cp0_task, cp0_dir)
+    assert not (live_dir / "web").exists()
+
+    # Run 2 resumes with planned_modules=None and initializes CP-DR cleanly.
+    ex2 = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    cpdr_dir = live_dir / "m_cpdr"
+    cpdr_dir.mkdir(parents=True)
+    mt_dr = ex2._init_module_tools(_cpdr_task(), cpdr_dir)
+    assert mt_dr.call("web_search", {"query": "Northbridge Holdings Ltd ratings"}).startswith(
+        "<<<SEARCH "
+    )
+    assert (live_dir / "web" / "search_counts.json").exists()
+
+    # Once search_counts.json was created, deleting web/ fails closed on Run 3.
+    shutil.rmtree(live_dir / "web")
+    ex3 = HandoffExecutor(
+        live_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+    )
+    with pytest.raises(ResearchError):
+        ex3._init_module_tools(_cpnews_task(sources={"news_pack_view.json": b"{}"}), cpdr_dir)
+
+
+def test_init_run_search_counts_active_gate_strictly_requires_lookup_and_host_web_search(
+    tmp_path: Path,
+) -> None:
+    net = FakeNet(handler=lambda _h, _p: _brave_hits(("Hit", NEWS_URL)))
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+
+    # (i) OpenAI web_search=True with web_lookup="off" does not create search_counts.json.
+    openai_dir = tmp_path / "openai_off"
+    HandoffExecutor(
+        openai_dir,
+        adapter=Adapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_search=True,
+        host_web_search=False,
+        web_lookup="off",
+        planned_modules=("CP-DR",),
+    )
+    assert not (openai_dir / "web" / "search_counts.json").exists()
+    HandoffExecutor(
+        openai_dir,
+        adapter=Adapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_search=True,
+        host_web_search=False,
+        web_lookup="off",
+        planned_modules=("CP-DR",),
+    )
+
+    # (ii) web_lookup="on" + lookup_runtime without host search creates no search_counts.json.
+    fetch_only_dir = tmp_path / "fetch_only"
+    HandoffExecutor(
+        fetch_only_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=False,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR",),
+    )
+    assert not (fetch_only_dir / "web" / "search_counts.json").exists()
+    HandoffExecutor(
+        fetch_only_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=False,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-DR",),
+    )
+
+
+def test_round2_news_pack_vendor_families_truncated_filename_and_attachment_override(
+    tmp_path: Path,
+) -> None:
+    net = FakeNet(
+        handler=lambda _h, _p: ok(json.dumps({"hits": {"hits": []}}).encode(), "application/json")
+    )
+    rt = _runtime(net, env={UA_ENV: UA_VALUE, SEARCH_API_KEY_ENV: BRAVE_KEY})
+    run_dir = tmp_path / "r2_pack"
+    ex = HandoffExecutor(
+        run_dir,
+        adapter=CopilotFakeAdapter(),
+        cap_usd=Decimal(10),
+        check=lambda _t, _r: (),
+        web_lookup="on",
+        host_web_search=True,
+        lookup_cutoff=CUTOFF,
+        lookup_runtime=rt,
+        planned_modules=("CP-NEWS",),
+    )
+    m_dir = run_dir / "m_r2"
+    m_dir.mkdir(parents=True)
+
+    # Truncated JSON still extracts Run-local email (<filename>) into _protected_files.
+    trunc_raw = (
+        b'{"items":[{"id":"news_pack:rl-123","source":"Run-local email (falcon.eml)",'
+        b'"title":"Secret'
+    )
+    mt_trunc = ex._init_module_tools(
+        _cpnews_task(sources={"news_pack_view.json": trunc_raw}), m_dir
+    )
+    assert "falcon.eml" in mt_trunc._protected_files
+    assert mt_trunc.call("sec_efts_search", {"query": "falcon"}).startswith(
+        "ERROR: QUERY_BLOCKED_LEAK:"
+    )
+
+    # Canonical vendor families from email_parsers.py are protected in news_pack_model_view/1.
+    for pub in ("sp_global", "morgan_stanley", "bnp_paribas"):
+        view = {
+            "schema": "news_pack_model_view/1",
+            "window_label": "Trailing 1Y",
+            "omitted_counts": {},
+            "redacted_excerpt_counts": {},
+            "items": [
+                {
+                    "id": "news_pack:np-111",
+                    "published_at": "2025-05-01T00:00:00Z",
+                    "source": pub,
+                    "title": f"Secret {pub} vendor covenant note",
+                    "summary": "",
+                }
+            ],
+        }
+        mt_v = ex._init_module_tools(
+            _cpnews_task(sources={"news_pack_view.json": json.dumps(view).encode()}), m_dir
+        )
+        assert mt_v.call(
+            "sec_efts_search", {"query": f"Secret {pub} vendor covenant note"}
+        ).startswith("ERROR: QUERY_BLOCKED_LEAK:")
+
+    # run_local_attachments dicts cannot spoof source_kind to evade protection.
+    attach_pack = {
+        "schema": "news_pack_model_view/1",
+        "items": [],
+        "run_local_attachments": [
+            {
+                "source_kind": "news",
+                "filename": "secret_side_memo.eml",
+                "title": "Secret attachment bridge note",
+            }
+        ],
+    }
+    mt_att = ex._init_module_tools(
+        _cpnews_task(sources={"news_pack_view.json": json.dumps(attach_pack).encode()}), m_dir
+    )
+    assert mt_att.call("sec_efts_search", {"query": "secret_side_memo"}).startswith(
+        "ERROR: QUERY_BLOCKED_LEAK:"
+    )
+    assert mt_att.call("sec_efts_search", {"query": "Secret attachment bridge note"}).startswith(
+        "ERROR: QUERY_BLOCKED_LEAK:"
+    )

@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import posixpath
 import re
 import threading
@@ -939,14 +940,17 @@ _KNOWN_VENDOR_PUBLISHERS = (
     "creditsights",
     "s&p",
     "spglobal",
+    "sp_global",
     "moody",
     "fitch",
     "levfin",
     "bloomberg",
     "rbc",
     "morgan stanley",
+    "morgan_stanley",
     "ubs",
     "bnp paribas",
+    "bnp_paribas",
     "goldman",
     "marquee",
 )
@@ -968,6 +972,7 @@ _NEWS_PACK_SCHEMA_KEYS = frozenset(
     }
 )
 _QUOTED_JSON_STRING = re.compile(r'"((?:\\.|[^"\\]){6,})"')
+_RUN_LOCAL_SOURCE_RE = re.compile(r"Run-local email \(([^)]+)\)")
 
 
 def _append_str_items(target: list[str], values: object) -> None:
@@ -1012,7 +1017,7 @@ def _collect_news_pack_item(item: Mapping[str, Any], prose: list[str], files: li
         _append_str_items(files, item.get("filenames"))
 
 
-def _protect_raw_news_pack_text(text: str, prose: list[str]) -> None:
+def _protect_raw_news_pack_text(text: str, prose: list[str], files: list[str]) -> None:
     for line in text.splitlines():
         if cleaned := line.strip():
             prose.append(cleaned)
@@ -1020,6 +1025,9 @@ def _protect_raw_news_pack_text(text: str, prose: list[str]) -> None:
         cleaned = quoted.strip()
         if cleaned and cleaned not in _NEWS_PACK_SCHEMA_KEYS:
             prose.append(cleaned)
+    for match in _RUN_LOCAL_SOURCE_RE.findall(text):
+        if cleaned := match.strip():
+            files.append(cleaned)
 
 
 def _collect_news_pack_json(
@@ -1030,10 +1038,10 @@ def _collect_news_pack_json(
         doc = json.loads(text)
     except ValueError as exc:
         log.warning("news_pack_view.json could not be parsed for leak protection: %s", exc)
-        _protect_raw_news_pack_text(text, prose)
+        _protect_raw_news_pack_text(text, prose, files)
         return
     if not isinstance(doc, Mapping):
-        _protect_raw_news_pack_text(text, prose)
+        _protect_raw_news_pack_text(text, prose, files)
         return
     for key in ("aliases", "issuer_aliases"):
         _append_str_items(aliases, doc.get(key))
@@ -2597,7 +2605,7 @@ def first_handoff_reservation(  # noqa: PLR0913 -- the initial request and its p
 
 
 def _prior_web_accounting(directory: Path) -> bool:
-    """Return True if prior run metadata or retained index indicates web search accounting began."""
+    """Return True if prior run metadata or retained index indicates search_counts began."""
     if (directory / "web" / "index.jsonl").exists():
         return True
     loop_path = directory / "loop.json"
@@ -2609,7 +2617,7 @@ def _prior_web_accounting(directory: Path) -> bool:
         return True
     if not isinstance(doc, Mapping):
         return True
-    return bool(doc.get("host_web_search") or doc.get("web_search"))
+    return doc.get("web_search_accounting") == "search_counts/1"
 
 
 def _for_module_strings(
@@ -2746,9 +2754,6 @@ class HandoffExecutor:
     ) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
         with nullcontext() if _locked else _single_writer(self.directory):
-            already_started = (self.directory / "loop.json").exists() or (
-                self.directory / "web" / "index.jsonl"
-            ).exists()
             self._resumed_web_accounting = _prior_web_accounting(self.directory)
             self.budget = Budget(cap_usd, self.directory)
             self.log = CallLog(self.directory, self.redactor)
@@ -2759,7 +2764,7 @@ class HandoffExecutor:
                 self.directory / "loop.json",
                 dump_json(self._build_loop_doc(adapter, cap_usd, efforts)).encode(),
             )
-            self._init_run_search_counts(already_started)
+            self._init_run_search_counts()
 
     def _build_loop_doc(
         self, adapter: ModelAdapter, cap_usd: Decimal, efforts: Mapping[str, str]
@@ -2778,20 +2783,43 @@ class HandoffExecutor:
             **({"web_search": WEB_SEARCH_MODULE} if self.web_search else {}),
             **({"host_web_search": True} if self.host_web_search else {}),
             **({"web_lookup": True} if self.web_lookup == "on" else {}),
+            **(
+                {"web_search_accounting": "search_counts/1"} if self._resumed_web_accounting else {}
+            ),
             **({"effort_by_module": dict(efforts)} if efforts else {}),
             **({"auth": auth} if (auth := getattr(adapter, "auth", None)) else {}),
         }
 
-    def _init_run_search_counts(self, already_started: bool) -> None:
+    def _mark_web_search_accounting(self) -> None:
+        """Atomically stamp ``web_search_accounting`` into ``loop.json``; caller holds lock."""
+        self._search_counts_initialized = True
+        loop_path = self.directory / "loop.json"
+        if loop_path.is_symlink():
+            raise ResearchError("loop.json must not be a symlink")
+        doc = json.loads(loop_path.read_text(encoding="utf-8"))
+        if not isinstance(doc, Mapping):
+            raise ResearchError("loop.json must contain a mapping")
+        if doc.get("web_search_accounting") == "search_counts/1":
+            return
+        raw = dump_json({**doc, "web_search_accounting": "search_counts/1"}).encode()
+        tmp_path = loop_path.parent / f".loop-acct-{uuid4().hex}"
+        try:
+            with tmp_path.open("xb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(tmp_path, loop_path)
+        finally:
+            if tmp_path.exists():
+                tmp_path.unlink()
+
+    def _init_run_search_counts(self) -> None:
         if not self._planned_lookup_modules:
             return
-        active = self.web_search or (
-            self.web_lookup == "on" and (self.host_web_search or self.lookup_runtime is not None)
-        )
-        if not active:
+        if not (self.web_lookup == "on" and self.host_web_search):
             return
         counts_path = self.directory / "web" / SEARCH_COUNTS_FILE
-        if already_started and not (counts_path.is_symlink() or counts_path.exists()):
+        if self._resumed_web_accounting and not (counts_path.is_symlink() or counts_path.exists()):
             read_search_counts(self.directory / "web", allowed_modules=WEB_LOOKUP_MODULES)
         init_search_counts(
             self.directory,
@@ -2799,7 +2827,8 @@ class HandoffExecutor:
             budget=self._run_budget,
             allowed_modules=WEB_LOOKUP_MODULES,
         )
-        self._search_counts_initialized = True
+        with self._lookups_lock:
+            self._mark_web_search_accounting()
 
     def _effort(self, task: HandoffTask) -> str:
         return self.effort_by_module.get(task.module_id, self.config.effort)
@@ -3100,6 +3129,7 @@ class HandoffExecutor:
                         budget=self._run_budget,
                         allowed_modules=WEB_LOOKUP_MODULES,
                     )
+                self._mark_web_search_accounting()
             elif (
                 self._search_counts_initialized
                 or self._resumed_web_accounting
@@ -3113,7 +3143,7 @@ class HandoffExecutor:
                     budget=self._run_budget,
                     allowed_modules=WEB_LOOKUP_MODULES,
                 )
-                self._search_counts_initialized = True
+                self._mark_web_search_accounting()
         if task.module_id not in counts:
             raise ResearchError(
                 f"{SEARCH_COUNTS_FILE} has no initialized counter for {task.module_id!r}"
