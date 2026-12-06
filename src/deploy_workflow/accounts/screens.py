@@ -459,7 +459,9 @@ class Store:
             except V2SchemaRequired:
                 omitted += 1
             except ScreenError as error:
-                _LOG.warning("screen %s is stored invalid and left out of the listing: %s", row["id"], error)
+                _LOG.warning(
+                    "screen %s is stored invalid and left out of the listing: %s", row["id"], error
+                )
         return screens, omitted
 
     def _may_see(self, row: sqlite3.Row, account: int) -> bool:

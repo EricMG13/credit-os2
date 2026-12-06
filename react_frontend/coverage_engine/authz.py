@@ -257,7 +257,9 @@ class ScreenAccessPolicy:
                     account, scope=scope, rec_ref=reference, mode=self._mode(owner)
                 )
             except _LOOKUP_ERRORS as error:
-                _LOG.warning("screen alert check failed, alert paused for owner %s: %r", owner, error)
+                _LOG.warning(
+                    "screen alert check failed, alert paused for owner %s: %r", owner, error
+                )
                 return False
             return ok
 

@@ -38,7 +38,9 @@ def lists(tmp_path: Path) -> watchlists.WatchlistStore:
     return watchlists.WatchlistStore(folder)
 
 
-def _policy(lists: watchlists.WatchlistStore, accounts: Mapping[int, Account]) -> ScreenAccessPolicy:
+def _policy(
+    lists: watchlists.WatchlistStore, accounts: Mapping[int, Account]
+) -> ScreenAccessPolicy:
     return ScreenAccessPolicy(CoverageAuthorizer(lists, {"ann-run": 1}.get), accounts.get)
 
 
@@ -47,16 +49,18 @@ def test_a_disabled_owners_non_private_shared_screens_stay_visible(
 ) -> None:
     accounts = {1: OWNER, 2: OTHER}
     store = screens.Store(tmp_path, _policy(lists, accounts))
-    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
-    legacy = store.create(1, admin=False, record=screens.validate(LEGACY | {"shared": True}), now=NOW)
+    desk = lists.create(
+        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
+    )
+    legacy = store.create(
+        1, admin=False, record=screens.validate(LEGACY | {"shared": True}), now=NOW
+    )
     standing = store.create(
         1, admin=False, record=_v2(shared=True, scope=STANDING, notify={"membership": True}),
         now=NOW, schema=2,
     )  # fmt: skip
-    listed = store.create(
-        1, admin=False, record=_v2(shared=True, scope={"kind": "watchlist", "watchlistId": desk["id"]}),
-        now=NOW, schema=2,
-    )  # fmt: skip
+    scope = {"kind": "watchlist", "watchlistId": desk["id"]}
+    listed = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
     accounts[1] = dataclasses.replace(OWNER, disabled=True)
     seen = {s["id"] for s in store.listing_v2(2)}
     assert {legacy["id"], standing["id"]} <= seen
@@ -86,9 +90,14 @@ class _Failing(Exception):
     pass
 
 
-@pytest.mark.parametrize("error", [sqlite3.OperationalError("locked"), OSError("disk"), account_store.StoreError("bad")])
+@pytest.mark.parametrize(
+    "error", [sqlite3.OperationalError("locked"), OSError("disk"), account_store.StoreError("bad")]
+)
 def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
-    tmp_path: Path, lists: watchlists.WatchlistStore, error: Exception, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    lists: watchlists.WatchlistStore,
+    error: Exception,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     broken = False
 
@@ -98,7 +107,9 @@ def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
         return {1: OWNER, 2: OTHER}.get(owner)
 
     store = screens.Store(tmp_path, ScreenAccessPolicy(CoverageAuthorizer(lists, None), lookup))
-    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
+    desk = lists.create(
+        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
+    )
     scope = {"kind": "watchlist", "watchlistId": desk["id"]}
     record = _v2(shared=True, scope=scope, notify={"membership": True})
     made = store.create(1, admin=False, record=record, now=NOW, schema=2)
@@ -108,14 +119,19 @@ def test_a_failing_lookup_hides_the_screen_pauses_the_alert_and_logs(
         with pytest.raises(screens.Missing):
             store.get(2, made["id"], schema=2)
         assert store.evaluation_inputs()[0] == []
-    assert any(r.levelno == logging.WARNING and type(error).__name__ in r.getMessage() for r in caplog.records)
+    assert any(
+        r.levelno == logging.WARNING and type(error).__name__ in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
     tmp_path: Path, lists: watchlists.WatchlistStore
 ) -> None:
     store = screens.Store(tmp_path, _policy(lists, {1: OWNER, 2: OTHER}))
-    desk = lists.create(OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW)
+    desk = lists.create(
+        OWNER, {"name": "D", "kind": "issuers", "items": ["x"], "shared": True}, now=NOW
+    )
     scope = {"kind": "watchlist", "watchlistId": desk["id"]}
     made = store.create(1, admin=False, record=_v2(shared=True, scope=scope), now=NOW, schema=2)
     seen = store.get(9, made["id"], schema=2)
@@ -123,7 +139,13 @@ def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
         9, admin=True, screen_id=made["id"], record=seen | {"deskDefault": True},
         now=NOW, schema=2, expected_revision=1,
     )  # fmt: skip
-    lists.update(OWNER, desk["id"], {"name": "D", "kind": "issuers", "items": ["x"], "shared": False}, expected_revision=desk["revision"], now=NOW)
+    lists.update(
+        OWNER,
+        desk["id"],
+        {"name": "D", "kind": "issuers", "items": ["x"], "shared": False},
+        expected_revision=desk["revision"],
+        now=NOW,
+    )
     with pytest.raises(screens.Missing):
         store.get(9, made["id"], schema=2)
     with pytest.raises(screens.Missing):  # a non-admin learns nothing
@@ -160,7 +182,9 @@ class _Probe:
             self.during()
         return True
 
-    def alert_allowed(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+    def alert_allowed(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool:
         return True
 
 
