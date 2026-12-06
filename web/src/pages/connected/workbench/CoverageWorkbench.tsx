@@ -211,12 +211,13 @@ function Monitor({
   }));
   const queryMode: ScreenerMode = lens === "screener" ? screenerMode : "issuers";
   const { heatmap } = selection.filters;
-  const cohortKey = JSON.stringify([
+  const baseKey = JSON.stringify([
     selection.scope,
     selection.reference,
     selection.period,
     withoutField(selection.filters, "heatmap"),
   ]);
+  const cohortKey = `${baseKey}:${queryMode}`;
   const { selector: period } = selection.period;
   const issuer = selection.filters.leaves.find((leaf) => leaf.field === "issuer.key");
   const periodKey = period.kind === "group" ? period.key : null;
@@ -249,20 +250,21 @@ function Monitor({
       revision.current = reply.snapshotRevision;
       const refreshed = refreshedNotice.current || snapshotRevision !== reply.snapshotRevision;
       refreshedNotice.current = false;
-      return { ...reply, cohortKey, queryMode, selection, refreshed };
+      return { ...reply, baseKey, cohortKey, queryMode, selection, refreshed };
     },
-    [selection, heatmap, cohortKey, periodKey, queryMode, refreshRevision],
+    [selection, heatmap, baseKey, cohortKey, periodKey, queryMode, refreshRevision],
   );
   const { value, error, retry } = useResource(loadQuery, { keepPreviousValue: true });
   const preview = meta.data.runStates.includes("Test preview");
   const canStart = useCanStart(readOnly, preview);
+  const okValue = !error && !(value instanceof CoverageHttpError) ? value : undefined;
   const result =
-    !error && !(value instanceof CoverageHttpError) && value?.cohortKey === cohortKey
-      ? value
-      : undefined;
-  const updating = Boolean(
-    result && (result.selection !== selection || result.queryMode !== queryMode),
+    okValue?.cohortKey === cohortKey && okValue.queryMode === queryMode ? okValue : undefined;
+  const modePending = Boolean(
+    okValue && okValue.baseKey === baseKey && okValue.queryMode !== queryMode,
   );
+  const updating = (result ? result.selection !== selection : false) || modePending;
+  const showScreener = lens === "screener" && Boolean(result || modePending);
   const workspaceEmpty = meta.data.totalCount === 0;
   const clearAll = () => {
     setSelection(DEFAULT_SELECTION);
@@ -323,11 +325,16 @@ function Monitor({
       onClose={setTrace.bind(null, null)}
     />
   );
+  const peerList = Array.from(
+    new Map(
+      (data?.rows ?? []).map((r) => [r.issuerKey ?? r.key, { ...r, key: r.issuerKey ?? r.key }]),
+    ).values(),
+  ).slice(0, 15);
   const dw = {
     load: loadIssuer,
     periodKey,
     showRec,
-    peers: rows.slice(0, 15),
+    peers: peerList,
     onClose: () => {
       autoRecovered.current = null;
       setInspector(null);
@@ -353,13 +360,28 @@ function Monitor({
           );
         }}
       />
-      {updating && <Alert tone="info" title="Updating issuer filter…" />}
+      {updating && (
+        <Alert tone="info" title={modePending ? "Updating view…" : "Updating issuer filter…"} />
+      )}
       {preview && <Alert tone="info" title="Test preview" />}
       {result?.refreshed && <Alert tone="info" title="Coverage snapshot refreshed" />}
       {Array.from(new Set([...meta.warnings, ...warnings]), (warning) => (
         <Alert key={warning} tone="warning" title={serviceText(warning)} />
       ))}
-      {!data ? (
+      {showScreener ? (
+        <ScreenerPreview
+          rows={data?.rows ?? []}
+          totalCount={data?.totalCount ?? 0}
+          loading={modePending}
+          periodKey={periodKey}
+          mode={screenerMode}
+          onModeChange={setScreenerMode}
+          selectedIssuer={linked}
+          onIssuer={(key) => {
+            setInspector(key);
+          }}
+        />
+      ) : !data ? (
         <Pending value={failure} error={error} retry={retry} />
       ) : data.rows.length === 0 &&
         (!data.portfolioSummary || selection.filters.leaves.length > 0 || heatmap) ? (
@@ -372,18 +394,6 @@ function Monitor({
           }
           action={workspaceEmpty ? libraryAction : { label: "Clear all", onPress: clearAll }}
           icon={BarChartSquare02}
-        />
-      ) : lens === "screener" ? (
-        <ScreenerPreview
-          rows={data.rows}
-          totalCount={data.totalCount}
-          periodKey={periodKey}
-          mode={screenerMode}
-          onModeChange={setScreenerMode}
-          selectedIssuer={linked}
-          onIssuer={(key) => {
-            setInspector(key);
-          }}
         />
       ) : (
         <MonitorLens

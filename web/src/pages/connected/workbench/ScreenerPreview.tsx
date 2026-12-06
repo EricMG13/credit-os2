@@ -1,92 +1,71 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { scrollRegion } from "../report/overview/useFrameWidth";
-import { ScreenerControls } from "./ScreenerControls";
+import { FOCUS, ScreenerControls } from "./ScreenerControls";
 import * as P from "./screenerPacks";
 import type { ScreenerColumn, ScreenerMode, ScreenerPackId, SortDirection } from "./screenerPacks";
 import { useVirtualRows } from "./useVirtualRows";
 import type { QueryRow } from "./workbenchTypes";
 
-type Props = {
+const LNK = `inline-flex min-h-8 min-w-8 items-center rounded-ds-xs font-medium text-text-link hover:underline ${FOCUS}`;
+const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
+
+export function ScreenerPreview(p: {
   rows: readonly QueryRow[];
   totalCount: number;
+  loading?: boolean;
   periodKey: string | null;
   mode: ScreenerMode;
   onModeChange: (m: ScreenerMode) => void;
   selectedIssuer?: string | null;
   onIssuer: (k: string, e: { target: Element }) => void;
-};
-
-const LNK = "min-h-8 font-medium text-text-link hover:underline";
-
-export function ScreenerPreview(p: Props) {
+}) {
   const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
   const [customIds, setCustomIds] = useState<string[] | null>(null);
   const [sort, setSort] = useState<[string, SortDirection]>(["issuer.name", "asc"]);
-  const catalog = P.availableColumnsForMode(p.mode);
-  const cols = customIds
-    ? P.sanitizeColumnsForMode(customIds, p.mode).flatMap(
-        (id) => catalog.find((c) => c.id === id) ?? [],
-      )
-    : P.packColumns(packId, p.mode);
+  const cols = P.resolveColumns(customIds, packId, p.mode);
   const activeIds = cols.map((c) => c.id);
-  const sortCol = cols.find((c) => c.id === sort[0]) ?? cols[0];
-  const sorted = useMemo(() => {
-    if (!sortCol) return [...p.rows];
-    const fn =
-      sortCol.id === "rv.Maturity"
-        ? P.compareIsoMaturity
-        : sortCol.align === "right"
-          ? P.compareNumericBottomNull
-          : P.compareTextBottomNull;
-    const rd = (x: QueryRow) => P.readScreenerField(x, sortCol.field, p.periodKey);
-    return [...p.rows].sort(
-      (a, b) =>
-        (sortCol.id === "rating.rank"
-          ? P.compareRatingRank(a.ratingRank ?? a.composite, b.ratingRank ?? b.composite, sort[1])
-          : fn(rd(a), rd(b), sort[1])) || a.key.localeCompare(b.key),
-    );
-  }, [p.rows, sortCol, sort, p.periodKey]);
-  const win = useVirtualRows({ count: sorted.length });
+  const [sId, sDir] = cols.some((c) => c.id === sort[0]) ? sort : (["issuer.name", "asc"] as const);
+  const sortCol = cols.find((c) => c.id === sId) ?? cols[0];
+  const sorted = P.sortScreenerRows(p.rows, sortCol, sDir, p.periodKey);
+  const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
+    useVirtualRows({ count: sorted.length, rowHeight: 46 });
+  const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
+    setPackId(pack);
+    setCustomIds(custom);
+    if (!ids.includes(sort[0])) setSort(["issuer.name", "asc"]);
+    scrollToIndex(0);
+  };
   const switchMode = (m: ScreenerMode) => {
     if (m === p.mode) return;
-    setCustomIds((prev) => (prev ? P.sanitizeColumnsForMode(prev, m) : null));
+    const ids = P.resolveColumns(customIds, packId, m).map((c) => c.id);
+    sync(customIds ? ids : null, ids);
     p.onModeChange(m);
-    win.scrollToIndex(0);
+  };
+  const onPack = (id: ScreenerPackId) => {
+    sync(
+      null,
+      P.packColumns(id, p.mode).map((c) => c.id),
+      id,
+    );
+  };
+  const toggleCol = (id: string) => {
+    const ids = P.toggleCustomColumn(activeIds, id, p.mode);
+    setCustomIds(ids);
+    if (!ids.includes(sort[0])) setSort(["issuer.name", "asc"]);
   };
   const sp = (h: number) =>
     h > 0 && (
-      <tr aria-hidden="true" className="border-0 bg-transparent hover:bg-transparent">
+      <tr
+        aria-hidden="true"
+        style={{ height: h }}
+        className="border-0 bg-transparent hover:bg-transparent"
+      >
         <td colSpan={cols.length} style={{ height: h, padding: 0, border: 0 }} />
       </tr>
     );
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
-  const th = (c: ScreenerColumn) => {
-    const on = sortCol?.id === c.id;
-    const dir = on ? (sort[1] === "asc" ? "ascending" : "descending") : "none";
-    const cls = `inline-flex min-h-8 w-full items-center gap-1 font-semibold ${c.align === "right" ? "justify-end" : "justify-start"}`;
-    const clk = () => {
-      setSort([c.id, on && sort[1] === "asc" ? "desc" : "asc"]);
-      win.scrollToIndex(0);
-    };
-    return (
-      <th key={c.id} scope="col" aria-sort={dir} className={al(c)}>
-        <button type="button" onClick={clk} className={cls}>
-          {c.label}
-          {on && <span aria-hidden="true">{sort[1] === "asc" ? "▲" : "▼"}</span>}
-        </button>
-      </th>
-    );
-  };
-  const onPack = (id: ScreenerPackId) => {
-    setPackId(id);
-    setCustomIds(null);
-    win.scrollToIndex(0);
-  };
-  const toggleCol = (id: string) => {
-    setCustomIds(P.toggleCustomColumn(activeIds, id, p.mode));
-  };
   const cell = (r: QueryRow, c: ScreenerColumn) => {
-    const t = P.screenerCellText(r, c, p.periodKey);
+    const { text, computed } = P.screenerCell(r, c, p.periodKey);
     const go = (e: { currentTarget: Element }) => {
       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
     };
@@ -94,10 +73,13 @@ export function ScreenerPreview(p: Props) {
       <td key={c.id} className={al(c)}>
         {c.id === "issuer.name" ? (
           <button type="button" className={LNK} onClick={go}>
-            {t}
+            {text}
           </button>
         ) : (
-          t
+          <>
+            {text}
+            {computed && <span className="cs-cov-computed ml-1.5">computed</span>}
+          </>
         )}
       </td>
     );
@@ -113,35 +95,62 @@ export function ScreenerPreview(p: Props) {
         onPack={onPack}
         onToggleCol={toggleCol}
       />
-      <div
-        ref={win.containerRef}
-        className="cs-cov-table-wrap overflow-y-auto"
-        {...scrollRegion(true, "Screener table")}
-      >
-        <table
-          className="cs-cov-table tabular-nums"
-          aria-label="Screener table"
-          aria-rowcount={sorted.length + 1}
+      {!p.loading && sorted.length === 0 ? (
+        <p role="status" className="py-6 text-center text-small text-text-secondary">
+          No {p.mode} match current filters
+        </p>
+      ) : (
+        <div
+          ref={containerRef}
+          className="cs-cov-table-wrap overflow-y-auto"
+          {...scrollRegion(true, "Screener table")}
         >
-          <thead>
-            <tr aria-rowindex={1}>{cols.map(th)}</tr>
-          </thead>
-          <tbody>
-            {sp(win.paddingTop)}
-            {sorted.slice(win.visibleStart, win.visibleEnd).map((r, i) => (
-              <tr
-                key={r.key}
-                aria-rowindex={win.visibleStart + i + 2}
-                aria-current={r.key === p.selectedIssuer || undefined}
-                className={r.key === p.selectedIssuer ? "h-9 bg-surface-selected" : "h-9"}
-              >
-                {cols.map((c) => cell(r, c))}
+          <table
+            className="cs-cov-table tabular-nums"
+            aria-label="Screener table"
+            aria-rowcount={sorted.length + 1}
+          >
+            <thead>
+              <tr aria-rowindex={1}>
+                {cols.map((c) => {
+                  const on = sortCol?.id === c.id;
+                  const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
+                  const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
+                  const flip = () => {
+                    setSort([c.id, on && sDir === "asc" ? "desc" : "asc"]);
+                    scrollToIndex(0);
+                  };
+                  return (
+                    <th key={c.id} scope="col" aria-sort={dir} className={al(c)}>
+                      <button type="button" onClick={flip} className={cls}>
+                        {c.label}
+                        {on && <span aria-hidden="true">{sDir === "asc" ? "▲" : "▼"}</span>}
+                      </button>
+                    </th>
+                  );
+                })}
               </tr>
-            ))}
-            {sp(win.paddingBottom)}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {sp(paddingTop)}
+              {sorted.slice(visibleStart, visibleEnd).map((r, i) => {
+                const sel = (r.issuerKey ?? r.key) === p.selectedIssuer;
+                return (
+                  <tr
+                    key={r.key}
+                    aria-rowindex={visibleStart + i + 2}
+                    aria-current={sel || undefined}
+                    className={sel ? "bg-surface-selected" : undefined}
+                  >
+                    {cols.map((c) => cell(r, c))}
+                  </tr>
+                );
+              })}
+              {sp(paddingBottom)}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

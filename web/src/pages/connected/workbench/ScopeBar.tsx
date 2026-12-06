@@ -1,4 +1,3 @@
-import { Tab, TabList, Tabs } from "@/components/application/tabs/tabs";
 import { Button } from "@/components/base/buttons/button";
 import { SelectMenu } from "@/components/base/select/select-menu";
 import { RemovableChip } from "@/components/kit/Chip";
@@ -7,6 +6,10 @@ import { AppliedChips, FilterDrawer, NO_FILTERS, withoutField } from "./FilterDr
 import type { FilterSet } from "./FilterDrawerTabs";
 import type { MetaPayload, PeriodSelector, RecRefSelector, ScopeSelector } from "./workbenchTypes";
 export type WorkbenchLens = "monitor" | "screener";
+const LENS_BTN =
+  "min-h-8 min-w-8 rounded-ds-xs px-3 text-small font-medium outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+const LENS_ON = "border border-border-hairline bg-surface-card text-text-primary";
+const LENS_OFF = "text-text-secondary hover:text-text-primary";
 type Choice<T> = { label: string; selector: T };
 type Selection = {
   scope: Choice<ScopeSelector>;
@@ -109,22 +112,22 @@ export function ScopeBar({
   return (
     <div className="cs-cov-card grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline pb-3">
-        <Tabs
-          selectedKey={lens}
-          onSelectionChange={(key) => {
-            if (key === "monitor" || key === "screener") onLensChange?.(key);
-          }}
-          className="w-auto"
+        <nav
+          aria-label="Coverage lenses"
+          className="inline-flex items-center gap-1 rounded-ds-sm bg-surface-subtle p-0.5"
         >
-          <TabList aria-label="Coverage lenses" className="gap-4">
-            <Tab id="monitor" className="min-h-8 px-1 pb-2">
-              Monitor
-            </Tab>
-            <Tab id="screener" className="min-h-8 px-1 pb-2">
-              Screener
-            </Tab>
-          </TabList>
-        </Tabs>
+          {(["monitor", "screener"] as const).map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-current={lens === id ? "page" : undefined}
+              onClick={() => onLensChange?.(id)}
+              className={`${LENS_BTN} ${lens === id ? LENS_ON : LENS_OFF}`}
+            >
+              {id === "monitor" ? "Monitor" : "Screener"}
+            </button>
+          ))}
+        </nav>
         <div className="flex items-center gap-3">
           <span role="status" className="text-small text-text-secondary">
             {meta.rvLoaded ? "RV Book loaded" : "RV Book not loaded"}

@@ -1,7 +1,12 @@
 import * as P from "./screenerPacks";
 import type { ScreenerMode, ScreenerPackId } from "./screenerPacks";
 
-type Props = {
+export const FOCUS = "outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+const pill = (on: boolean) =>
+  `min-h-8 min-w-8 rounded-ds-sm border px-2.5 text-small font-medium ${FOCUS} ${on ? "border-border-strong bg-surface-selected text-text-primary" : "border-border-hairline bg-surface-card text-text-secondary hover:bg-surface-subtle"}`;
+const SEL = `min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary ${FOCUS}`;
+
+export function ScreenerControls(p: {
   totalCount: number;
   mode: ScreenerMode;
   packId: ScreenerPackId;
@@ -9,15 +14,7 @@ type Props = {
   onMode: (m: ScreenerMode) => void;
   onPack: (id: ScreenerPackId) => void;
   onToggleCol: (id: string) => void;
-};
-
-const pill = (on: boolean) =>
-  `min-h-8 rounded-ds-sm border px-2.5 text-small font-medium ${on ? "border-action bg-action text-text-on-action" : "border-border-hairline bg-surface-card text-text-primary hover:bg-surface-subtle"}`;
-const SEL =
-  "min-h-8 rounded-ds-sm border border-border-control bg-surface-card px-2 text-small text-text-primary";
-
-export function ScreenerControls(p: Props) {
-  const catalog = P.availableColumnsForMode(p.mode);
+}) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div role="group" aria-label="Screener mode" className="flex flex-wrap items-center gap-2">
@@ -54,9 +51,11 @@ export function ScreenerControls(p: Props) {
           ))}
         </select>
         <details className="cs-cov-chooser">
-          <summary className="flex min-h-8 items-center">Columns ({p.activeIds.length})</summary>
-          <ul>
-            {catalog.map((c) => (
+          <summary className={`flex min-h-8 items-center ${FOCUS}`}>
+            Columns ({p.activeIds.length})
+          </summary>
+          <ul className="right-0">
+            {P.availableColumnsForMode(p.mode).map((c) => (
               <li key={c.id}>
                 <label>
                   <input
