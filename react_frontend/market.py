@@ -1458,6 +1458,7 @@ class Desk:
         self._pinned_snapshot: tuple[MarketIssuer, ...] = ()
         self._pinned_loaded: bool = False
         self._pin_epoch = 0
+        self.compaction_pending = False
         self._pin_inflight: threading.Event | None = None
         self._pin_thread: threading.Thread | None = None
         self._pin_lock = threading.Lock()
@@ -1567,31 +1568,42 @@ class Desk:
             market_history.require_meta(db.execute(sql, (enabled,)).fetchone())
 
     def purge_history(self) -> int:
+        """Delete the stored RV history. Once committed (and the hooks have run) the purge is a
+        success: a compaction that fails is logged and left `compaction_pending`, not an error."""
         with self._lock, closing(self._connect()) as db:
             db.execute("PRAGMA secure_delete = ON")  # freed pages are zeroed, not left readable
             with _transaction(db, "BEGIN IMMEDIATE"):
+                held = sum(
+                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                    for table in ("rv_history_instruments", "rv_history_indices", "rv_snapshots")
+                )
                 revision = market_history.purge_history_rows(db, self._clock())
                 hooks = tuple(self._purge_hooks)
         _LOGGER.warning("RV history purged (revision %s).", revision)
         for hook in hooks:  # eviction never waits for the compaction
             hook(revision)
-        self._compact()
+        if held or self.compaction_pending:  # a pending compaction is retried
+            self._compact()
         return revision
 
     def _compact(self) -> None:
         """VACUUM on its own connection with `_lock` released (it takes SQLite's own exclusive
         lock), so other desk calls are not held for the whole compaction. It also drops bytes
-        freed earlier (a same-day snapshot replaced)."""
+        freed earlier (a same-day snapshot replaced). The purge has committed by now, so a
+        failure is logged at WARNING and shown by `admin_status` as `compactionPending` until a
+        later compaction succeeds."""
         try:
             _refuse_links(self._store)
             with closing(sqlite3.connect(self._store, isolation_level=None, timeout=5.0)) as db:
                 db.execute("PRAGMA secure_delete = ON")
                 db.execute("VACUUM")
         except sqlite3.Error as error:
-            _LOGGER.warning("RV history compaction failed (%s).", type(error).__name__)
-            raise MarketFileError(
-                "RV history was purged, but the store file could not be compacted; purge again."
-            ) from error
+            _LOGGER.warning(
+                "RV history compaction failed and is pending (%s: %s).", type(error).__name__, error
+            )
+            self.compaction_pending = True
+        else:
+            self.compaction_pending = False
 
     def register_on_purge(self, cb: Callable[[int], None]) -> None:
         with self._lock:
@@ -1967,6 +1979,12 @@ class Desk:
             running = running or _check_active(matched.stored.state, self._clock())
         status.update(_computed_sections(matched, issuers, running, died))
         status["bindings"] = _bindings(matched, issuers)
+        if self.compaction_pending:
+            status["compactionPending"] = True
+            status["compactionNote"] = (
+                "RV history was purged, but the store file could not be compacted yet;"
+                " the freed bytes stay on disk until a later purge compacts it."
+            )
         return status
 
     def _begin_check(self, matched: _Matched) -> threading.Event:

@@ -180,8 +180,7 @@ def test_purge_leaves_no_history_bytes_in_the_store_file(
 def test_purge_compacts_outside_the_desk_lock_after_the_hooks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    desk = market.Desk(tmp_path)
-    desk.set_retain_history(True)
+    desk = _history_desk(tmp_path, monkeypatch)
     events: list[str] = []
     desk.register_on_purge(lambda _rev: events.append("hook"))
     real_connect = sqlite3.connect
@@ -277,5 +276,75 @@ def test_reader_keeps_the_newer_read_when_an_older_read_finishes_late() -> None:
         assert reader.read(Path("unused"), reader_fn=lambda _p: None).projection == new
     finally:
         reader.close()
+
+
+def _history_desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> market.Desk:
+    day = [date(2026, 9, 30)]
+
+    def read(_p: object, *, read_at: datetime | None = None) -> Any:
+        stamp = datetime(day[0].year, day[0].month, day[0].day, 12, tzinfo=UTC)
+        return _book(day[0], stamp, (_row(3, "Alpha", "320", figi="BBG000ALPHA1"),))
+
+    monkeypatch.setattr(rv_book, "read_rv_book", read)
+    tick = [datetime(2026, 9, 30, 12, tzinfo=UTC)]
+    xlsx = tmp_path / "rv.xlsx"
+    xlsx.write_bytes(b"placeholder")
+    desk = market.Desk(tmp_path, clock=lambda: tick[0])
+    desk.configure(market.Options(path=str(xlsx), interval_minutes=15, enabled=True))
+    desk.refresh_due()
+    desk.set_retain_history(True)
+    for when in (datetime(2026, 10, 1, 12, tzinfo=UTC), datetime(2026, 12, 5, 12, tzinfo=UTC)):
+        tick[0], day[0] = when, when.date()
+        desk.refresh_due()
+    return desk
+
+
+class _VacuumFails(sqlite3.Connection):
+    def execute(self, sql: str, *args: Any) -> Any:
+        if sql.strip().upper().startswith("VACUUM"):
+            raise sqlite3.OperationalError("disk I/O error")
+        return super().execute(sql, *args)
+
+
+def test_committed_purge_reports_success_when_compaction_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    desk = _history_desk(tmp_path, monkeypatch)
+    hooks: list[int] = []
+    desk.register_on_purge(hooks.append)
+    real = sqlite3.connect
+    monkeypatch.setattr(
+        market.sqlite3, "connect", lambda *a, **k: real(*a, **k, factory=_VacuumFails)
+    )
+    with caplog.at_level("WARNING"):
+        revision = desk.purge_history()
+    assert hooks == [revision]
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert any("compaction" in m and "disk I/O error" in m for m in warned)
+    status = desk.admin_status()
+    assert status["compactionPending"] is True
+    monkeypatch.setattr(market.sqlite3, "connect", real)
+    desk.set_retain_history(True)
+    assert "compactionPending" in desk.admin_status()
+    desk.purge_history()
+    assert "compactionPending" not in desk.admin_status()
+
+
+def test_purge_that_removed_no_rows_does_not_vacuum(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = market.Desk(tmp_path)
+    desk.set_retain_history(True)
+    statements: list[str] = []
+    real = sqlite3.connect
+
+    def traced(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        db = real(*args, **kwargs)
+        db.set_trace_callback(statements.append)
+        return db
+
+    monkeypatch.setattr(market.sqlite3, "connect", traced)
+    desk.purge_history()
+    assert not [s for s in statements if s.strip().upper().startswith("VACUUM")]
 
 
