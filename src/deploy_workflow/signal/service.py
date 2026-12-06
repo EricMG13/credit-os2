@@ -220,12 +220,29 @@ def _feed(req: _Req) -> _Reply:
         filters["query"] = req.params["q"]
     if "before" in req.params:
         filters["before"] = req.params["before"]
+    if "window" in req.params:
+        filters["window"] = req.params["window"]
+    if "from" in req.params:
+        filters["date_from"] = req.params["from"]
+    if "to" in req.params:
+        filters["date_to"] = req.params["to"]
+    if "market" in req.params:
+        filters["market"] = req.params["market"]
     try:
         page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
     except feedview.ViewError as error:
         raise _refuse(400, str(error)) from None
     cards = [_feed_card(card) for card in page.cards]
-    return _Reply(200, {"cards": cards, "next_before": page.next_before, "newest": page.newest})
+    body: dict[str, object] = {
+        "cards": cards,
+        "next_before": page.next_before,
+        "newest": page.newest,
+    }
+    if page.total_matching is not None:
+        body["total_matching"] = page.total_matching
+        body["truncated"] = page.truncated
+        body["lanes_status"] = page.lanes_status
+    return _Reply(200, body)
 
 
 MAX_AFTER_DIGITS = len(str(feedview.MAX_ID))

@@ -337,3 +337,27 @@ During setup, remind the analyst to replace the development replay with the main
 RV workbook. For each live run that uses the book, reset and refresh the Bloomberg formulas
 in an authenticated Excel session and retain the verified results for that run. Track the
 application integration and native proof in item 26 of `docs/TODO.md`.
+
+## Vendor Email Bridge Setup
+
+When configuring local vendor-email ingestion on the Work PC, follow the Admin-only bridge steps below under the launch OS account:
+
+1. **Bind the 11 allowlisted vendor domains (Admin only, default OFF):**
+   Register each approved sender domain via `signal sources add-vendor-email --domain <domain> --name <label> --by <owner>` (creates `vendor-email://<domain>` with `shared_excerpt_permitted=0` and `ai_permitted=0` by default). Allowlisted domains: `creditsightsmail.com`, `spglobal.com`, `moodys.com`, `fitchsolutions.com`, `fitchratings.com`, `bloomberg.net`, `rbccm.com`, `morganstanley.com`, `ubs.com`, `bnpparibas.com`, and `mail.marquee.gs.com`. Only after verifying firm/vendor entitlement for a source, enable policies explicitly:
+
+   ```powershell
+   uv run --locked python -m deploy_workflow.signal --root "<PILOT-ROOT>" sources add-vendor-email --domain "<domain>" --name "<label>" --by "<owner>"
+   uv run --locked python -m deploy_workflow.signal --root "<PILOT-ROOT>" sources set-policy <id> --shared-excerpt=0|1 --ai=0|1
+   ```
+
+2. **Outlook / PowerShell `import_envelope/1` export and per-domain drop directories:**
+   Configure the Windows PowerShell / Outlook COM script or Power Automate flow to emit UTF-8 `import_envelope/1` JSON wrappers (`schema: "import_envelope/1"`, `exporter_version`, `exported_at_utc`, allowlisted `mailbox_folder`, and base64-encoded RFC 5322 `raw_eml_b64`). Write each envelope to a temporary file first and move it via atomic rename into the matching bound subdirectory `<drop_dir>/incoming/<domain>/` (with `<drop_dir>/.claiming/` for exclusive watcher claims). Restrict `<drop_dir>` and all subdirectories to current-user-only Windows ACLs (`0700` on POSIX; symlinks and junctions are refused).
+3. **Hard size limits and quarantine exclusions (zero persistence):**
+   Envelopes are bounded to `2 MiB` (`2,097,152` bytes) encoded JSON and `1,500,000` bytes decoded RFC 5322 `.eml`. Emails from `SyndTrak`, payloads containing `MNPI`, `Debtdomain`, `Private investor`, `desk is private`, or case-sensitive `LOR`, non-allowlisted inline forwards or nested `message/rfc822`, unattested bare `.eml` files (run-local News Pack only), and binary OLE2 `.msg` files are hard-excluded and unlinked immediately with zero persistence on quarantine (0 content rows, no `quarantined/` copy).
+4. **12M+ historical backfill:**
+   Run the drop-folder watcher pass or single-envelope CLI import against the local Signal store:
+
+   ```powershell
+   uv run --locked python -m deploy_workflow.signal --root "<PILOT-ROOT>" ingest --email-drop-dir "<drop_dir>"
+   uv run --locked python -m deploy_workflow.signal --root "<PILOT-ROOT>" import-email --source <id> "<file>"
+   ```

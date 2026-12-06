@@ -1,0 +1,400 @@
+"""EX-2 tests for server-side feed filtering (`window`, `from`, `to`, `market`)."""
+
+from __future__ import annotations
+
+import sqlite3
+import urllib.parse
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from deploy_workflow.accounts.store import Account
+from deploy_workflow.http_base import Reply
+from deploy_workflow.signal import feedview, service
+from deploy_workflow.signal.routing import Incoming
+from deploy_workflow.signal.store import VENDOR_EMAIL, open_db, set_source_state
+
+READER = Account(
+    id=1,
+    tenant_id="00000000-0000-4000-8000-000000000001",
+    object_id="00000000-0000-4000-8000-000000000002",
+    display_name="Reader",
+    email="reader@example.org",
+    given_name=None,
+    family_name=None,
+    profile_type="reader",
+    created_at=datetime(2026, 11, 26),
+    disabled=False,
+)
+
+
+def _ask(root: Path, target: str) -> Reply:
+    path, _, query = target.partition("?")
+
+    def _no_body() -> dict[str, Any]:
+        raise AssertionError("GET request body should not be read")
+
+    request = Incoming("GET", path, query, READER, body=_no_body, optional_body=dict)
+    try:
+        return service.answer(root, None, request)
+    except Reply as refusal:
+        return refusal
+
+
+def _seed_source(
+    db: sqlite3.Connection,
+    name: str,
+    kind: str,
+    url: str,
+    *,
+    policy: tuple[int, int] = (1, 1),
+) -> int:
+    cur = db.execute(
+        "INSERT INTO sources(name, kind, url, state, proposed_by, created_at,"
+        " shared_excerpt_permitted, ai_permitted)"
+        " VALUES(?, ?, ?, 'approved', 'owner', '2026-01-01T00:00:00+00:00', ?, ?)",
+        (name, kind, url, policy[0], policy[1]),
+    )
+    assert cur.lastrowid is not None
+    return int(cur.lastrowid)
+
+
+def _insert_story(
+    db: sqlite3.Connection,
+    source_id: int,
+    title: str,
+    published_at: str,
+    **meta: Any,
+) -> int:
+    link = str(meta.get("link", ""))
+    summary = str(meta.get("summary", "Summary prose"))
+    display_only_url = meta.get("display_only_url")
+    markets = tuple(meta.get("markets", ()))
+    key = f"key-{source_id}-{title}-{published_at}"
+    cur = db.execute(
+        "INSERT INTO stories(source_id, title, link, link_key, title_key, published_at,"
+        " fetched_at, summary, display_only_url)"
+        " VALUES(?, ?, ?, ?, ?, ?, '2026-12-01T00:00:00+00:00', ?, ?)",
+        (source_id, title, link, key, title.lower(), published_at, summary, display_only_url),
+    )
+    assert cur.lastrowid is not None
+    story_id = int(cur.lastrowid)
+    for market in markets:
+        db.execute("INSERT INTO story_markets(story_id, market) VALUES(?, ?)", (story_id, market))
+    return story_id
+
+
+def test_unfiltered_feed_keeps_exact_legacy_keys_and_missing_view_is_400(tmp_path: Path) -> None:
+    db = open_db(tmp_path)
+    with db:
+        src = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        _insert_story(db, src, "Legacy item", "2026-11-01T12:00:00+00:00", link="https://w.org/1")
+    db.close()
+
+    missing_view = _ask(tmp_path, "/api/feed")
+    assert missing_view.status == 400
+
+    plain = _ask(tmp_path, "/api/feed?view=latest")
+    assert plain.status == 200
+    assert set(plain.body) == {"cards", "next_before", "newest"}
+
+    blank_filters = _ask(tmp_path, "/api/feed?view=latest&window=&from=&to=&market=")
+    assert blank_filters.status == 200
+    assert set(blank_filters.body) == {"cards", "next_before", "newest"}
+
+
+def test_window_1y_and_market_clos_surfaces_old_and_fractional_cutoff_behind_250_newer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    anchor = datetime(2026, 12, 1, 23, 59, 50, tzinfo=UTC)
+
+    class _FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return anchor if tz is not None else anchor.replace(tzinfo=None)
+
+    monkeypatch.setattr(feedview, "datetime", _FrozenDatetime)
+    today = anchor.date()
+    cutoff_z = "2026-12-01T23:59:59.750000Z"
+    post_cutoff_z = "2026-12-02T00:00:00Z"
+    old_clo_ts = "2026-03-01T12:00:00+00:00"
+
+    db = open_db(tmp_path)
+    with db:
+        wire_id = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        for idx in range(250):
+            ts = (
+                datetime.combine(today, datetime.min.time(), tzinfo=UTC) + timedelta(seconds=idx)
+            ).isoformat()
+            _insert_story(
+                db,
+                wire_id,
+                f"Newer HY {idx}",
+                ts,
+                link=f"https://wire.example/hy/{idx}",
+                markets=("High Yield Bonds",),
+            )
+        _insert_story(
+            db,
+            wire_id,
+            "Eligible 9M CLO",
+            old_clo_ts,
+            link="https://wire.example/clo-9m",
+            markets=("CLOs",),
+        )
+        _insert_story(
+            db,
+            wire_id,
+            "Eligible fractional cutoff CLO",
+            cutoff_z,
+            link="https://wire.example/clo-cutoff",
+            markets=("CLOs",),
+        )
+        _insert_story(
+            db,
+            wire_id,
+            "Post-cutoff CLO excluded",
+            post_cutoff_z,
+            link="https://wire.example/clo-post",
+            markets=("CLOs",),
+        )
+    db.close()
+
+    reply = _ask(tmp_path, "/api/feed?view=latest&window=1Y&market=CLOs")
+    assert reply.status == 200
+    assert set(reply.body) == {
+        "cards",
+        "next_before",
+        "newest",
+        "total_matching",
+        "truncated",
+        "lanes_status",
+    }
+    titles = [card["title"] for card in reply.body["cards"]]
+    assert titles == ["Eligible fractional cutoff CLO", "Eligible 9M CLO"]
+    assert reply.body["total_matching"] == 2
+    assert reply.body["truncated"] is False
+    assert reply.body["lanes_status"] == {"archive": "searched", "vendor_email": "empty"}
+
+
+def test_custom_window_cursor_pagination_preserves_total_matching(tmp_path: Path) -> None:
+    db = open_db(tmp_path)
+    with db:
+        wire_id = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        for idx in range(35):
+            ts = (datetime(2026, 11, 1, 10, 0, tzinfo=UTC) + timedelta(minutes=idx)).isoformat()
+            _insert_story(
+                db,
+                wire_id,
+                f"Nov CLO {idx:02d}",
+                ts,
+                link=f"https://wire.example/nov/{idx}",
+                markets=("CLOs",),
+            )
+        _insert_story(
+            db,
+            wire_id,
+            "Before window CLO",
+            "2026-10-31T23:59:59.999999+00:00",
+            link="https://wire.example/oct",
+            markets=("CLOs",),
+        )
+        _insert_story(
+            db,
+            wire_id,
+            "After window CLO",
+            "2026-11-02T00:00:00Z",
+            link="https://wire.example/after",
+            markets=("CLOs",),
+        )
+    db.close()
+
+    page1 = _ask(tmp_path, "/api/feed?view=latest&from=2026-11-01&to=2026-11-01&market=CLOs")
+    assert page1.status == 200
+    assert len(page1.body["cards"]) == 30
+    assert page1.body["total_matching"] == 35
+    assert page1.body["truncated"] is True
+    assert page1.body["next_before"] is not None
+
+    before = urllib.parse.quote(str(page1.body["next_before"]))
+    page2 = _ask(
+        tmp_path,
+        f"/api/feed?view=latest&from=2026-11-01&to=2026-11-01&market=CLOs&before={before}",
+    )
+    assert page2.status == 200
+    assert len(page2.body["cards"]) == 5
+    assert page2.body["total_matching"] == 35
+    assert page2.body["truncated"] is False
+    assert page2.body["next_before"] is None
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "view=latest&window=2Y",
+        "view=latest&window=custom",
+        "view=latest&window=bogus",
+        "view=latest&market=Equities",
+        "view=latest&from=2026-11-01",
+        "view=latest&to=2026-11-10",
+        "view=latest&from=2026-11-10&to=2026-11-01",
+        "view=latest&window=1M&from=2026-11-01&to=2026-11-10",
+        "view=latest&from=2026-1-1&to=2026-11-10",
+        "view=latest&from=2026-02-29&to=2026-11-10",
+        "view=latest&from=2026-01-01&to=2099-01-01",
+    ],
+)
+def test_invalid_filter_queries_return_400(tmp_path: Path, query: str) -> None:
+    open_db(tmp_path).close()
+    reply = _ask(tmp_path, f"/api/feed?{query}")
+    assert reply.status == 400
+
+
+def test_vendor_excerpt_off_and_lanes_status_under_filtered_feed(tmp_path: Path) -> None:
+    today = datetime.now(UTC).date()
+    portal_url = "https://www.spglobal.com/ratings/en/research/articles/261118"
+    db = open_db(tmp_path)
+    with db:
+        vendor_id = _seed_source(
+            db,
+            "S&P Alerts",
+            VENDOR_EMAIL,
+            "vendor-email://spglobal.com",
+            policy=(0, 0),
+        )
+        _insert_story(
+            db,
+            vendor_id,
+            "CLO Tranche Downgrade Alert",
+            f"{today.isoformat()}T08:00:00+00:00",
+            link="https://should-be-blanked.example/raw",
+            summary="Restricted vendor excerpt prose",
+            display_only_url=portal_url,
+            markets=("CLOs",),
+        )
+    db.close()
+
+    reply = _ask(tmp_path, "/api/feed?view=latest&window=1Y&market=CLOs")
+    assert reply.status == 200
+    assert reply.body["total_matching"] == 1
+    assert reply.body["lanes_status"] == {"archive": "searched", "vendor_email": "active"}
+    (card,) = reply.body["cards"]
+    assert card["title"] == "CLO Tranche Downgrade Alert"
+    assert card["summary"] == ""
+    assert card["link"] == ""
+    assert card["display_only_url"] == portal_url
+
+
+def test_feedview_deterministic_anchor_month_end_clamp_and_fractional_z(tmp_path: Path) -> None:
+    anchor = datetime(2026, 3, 31, 15, 0, tzinfo=UTC)
+    db = open_db(tmp_path)
+    with db:
+        src = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        _insert_story(db, src, "Before 1M", "2026-02-27T23:59:59.999999Z", markets=("CLOs",))
+        _insert_story(db, src, "On 1M start", "2026-02-28T00:00:00+00:00", markets=("CLOs",))
+        _insert_story(db, src, "On cutoff Z", "2026-03-31T23:59:59.750000Z", markets=("CLOs",))
+        _insert_story(db, src, "After cutoff", "2026-04-01T00:00:00Z", markets=("CLOs",))
+
+    page = feedview.feed(db, "ak", "latest", window="1M", market="CLOs", now=anchor)
+    db.close()
+    assert [c.title for c in page.cards] == ["On cutoff Z", "On 1M start"]
+    assert page.total_matching == 2
+    assert page.truncated is False
+
+    # Verify naive `now` is rejected as ViewError.
+    db2 = open_db(tmp_path)
+    try:
+        with pytest.raises(feedview.ViewError):
+            feedview.feed(db2, "ak", "latest", window="1M", now=datetime(2026, 3, 31, 15, 0))
+    finally:
+        db2.close()
+
+
+def test_unapproved_and_paused_sources_never_leak_into_feed_or_counts(tmp_path: Path) -> None:
+    anchor = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+    ts = "2026-12-01T09:00:00+00:00"
+    db = open_db(tmp_path)
+    with db:
+        approved_v = _seed_source(
+            db, "Approved Vendor", VENDOR_EMAIL, "vendor-email://spglobal.com", policy=(1, 1)
+        )
+        paused_v = _seed_source(
+            db, "Paused Vendor", VENDOR_EMAIL, "vendor-email://rbccm.com", policy=(1, 1)
+        )
+        cur = db.execute(
+            "INSERT INTO sources(name, kind, url, state, proposed_by, created_at,"
+            " shared_excerpt_permitted, ai_permitted)"
+            " VALUES('Proposed Vendor', ?, 'vendor-email://ubs.com', 'proposed', 'owner',"
+            " '2026-01-01T00:00:00+00:00', 1, 1)",
+            (VENDOR_EMAIL,),
+        )
+        assert cur.lastrowid is not None
+        proposed_v = int(cur.lastrowid)
+        cur2 = db.execute(
+            "INSERT INTO sources(name, kind, url, state, proposed_by, created_at,"
+            " shared_excerpt_permitted, ai_permitted)"
+            " VALUES('Proposed News', 'news', 'https://prop.example/rss', 'proposed', 'owner',"
+            " '2026-01-01T00:00:00+00:00', 1, 1)"
+        )
+        assert cur2.lastrowid is not None
+        proposed_n = int(cur2.lastrowid)
+
+        _insert_story(db, approved_v, "Active Vendor CLO", ts, markets=("CLOs",))
+        _insert_story(db, paused_v, "Paused Vendor CLO", ts, markets=("CLOs",))
+        _insert_story(db, proposed_v, "Proposed Vendor CLO", ts, markets=("CLOs",))
+        _insert_story(db, proposed_n, "Proposed News CLO", ts, markets=("CLOs",))
+    set_source_state(db, paused_v, "paused")
+
+    unfiltered = feedview.feed(db, "ak", "latest")
+    assert [c.title for c in unfiltered.cards] == ["Active Vendor CLO"]
+
+    filtered = feedview.feed(db, "ak", "latest", window="1Y", market="CLOs", now=anchor)
+    assert [c.title for c in filtered.cards] == ["Active Vendor CLO"]
+    assert filtered.total_matching == 1
+    assert filtered.lanes_status == {"archive": "searched", "vendor_email": "active"}
+
+    set_source_state(db, approved_v, "paused")
+    after_pause = feedview.feed(db, "ak", "latest", window="1Y", market="CLOs", now=anchor)
+    db.close()
+    assert after_pause.cards == ()
+    assert after_pause.total_matching == 0
+    assert after_pause.lanes_status == {"archive": "searched", "vendor_email": "empty"}
+
+
+def test_mixed_z_and_fractional_plus_ordering_and_cursor_pagination(tmp_path: Path) -> None:
+    anchor = datetime(2026, 11, 2, tzinfo=UTC)
+    db = open_db(tmp_path)
+    with db:
+        src = _seed_source(db, "Wire", "news", "https://wire.example/rss")
+        for idx in range(30):
+            _insert_story(db, src, f"OlderZ {idx:02d}", "2026-11-01T10:00:00Z", markets=("CLOs",))
+        _insert_story(
+            db, src, "NewerFracPlus", "2026-11-01T10:00:00.500000+00:00", markets=("CLOs",)
+        )
+
+    p1 = feedview.feed(
+        db, "ak", "latest", date_from="2026-11-01", date_to="2026-11-01", market="CLOs", now=anchor
+    )
+    p2 = feedview.feed(
+        db,
+        "ak",
+        "latest",
+        date_from="2026-11-01",
+        date_to="2026-11-01",
+        market="CLOs",
+        before=p1.next_before,
+        now=anchor,
+    )
+    db.close()
+    assert p1.cards[0].title == "NewerFracPlus"
+    assert len(p1.cards) == 30 and len(p2.cards) == 1
+    assert p1.total_matching == 31 and p2.total_matching == 31
+    assert [c.title for c in (*p1.cards, *p2.cards)][-1] == "OlderZ 00"
+
+
+def test_non_ascii_digits_in_dates_are_rejected(tmp_path: Path) -> None:
+    open_db(tmp_path).close()
+    reply = _ask(tmp_path, "/api/feed?view=latest&from=٢٠٢٦-١١-٠١&to=٢٠٢٦-١١-٠١")
+    assert reply.status == 400
