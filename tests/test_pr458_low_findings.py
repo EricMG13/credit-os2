@@ -211,3 +211,71 @@ def test_ring_recovers_when_the_store_goes_backwards() -> None:
     first = ring.get_or_build(key, lambda: built.append(1) or {"v": 1})
     again = ring.get_or_build(key, lambda: built.append(2) or {"v": 2})
     assert first.payload == again.payload == {"v": 1} and built == [1]
+
+
+def _epoch(n: int) -> str:
+    return f"{n:020d}-{'0' * 31}{n % 10}"
+
+
+def test_desk_refuses_a_stale_projection_of_an_older_epoch(tmp_path: Path) -> None:
+    desk = market.Desk(tmp_path)
+    old, new = (MarketIssuer("k-old", "Old"),), (MarketIssuer("k-new", "New"),)
+    desk.update_pinned_signal_identities(old, generation=50, epoch=_epoch(1))
+    desk.update_pinned_signal_identities(new, generation=1, epoch=_epoch(2))
+    assert _pin_state(tmp_path) == (1, _epoch(2))
+    desk.update_pinned_signal_identities(old, generation=50, epoch=_epoch(1))
+    assert _pin_state(tmp_path) == (1, _epoch(2))
+    assert desk.pinned_signal_identities() == new
+    assert _pins(tmp_path) == new
+
+
+def test_desk_still_resets_on_a_legacy_or_unordered_epoch(tmp_path: Path) -> None:
+    desk = market.Desk(tmp_path)
+    desk.update_pinned_signal_identities((MarketIssuer("k1", "One"),), generation=5, epoch=None)
+    desk.update_pinned_signal_identities((), generation=1, epoch=_epoch(3))
+    assert _pin_state(tmp_path) == (1, _epoch(3))
+
+
+def test_publisher_epochs_are_ordered_by_a_publish_stamp(tmp_path: Path) -> None:
+    pub = sp.SignalProjectionPublisher(tmp_path)
+    assert pub.publish_candidate(pub.next_generation(), {})
+    first = sp._load_projection(pub._path)
+    pub._path.unlink()
+    pub2 = sp.SignalProjectionPublisher(tmp_path)
+    assert pub2.publish_candidate(pub2.next_generation(), {})
+    second = sp._load_projection(pub2._path)
+    assert first is not None and second is not None
+    assert market.epoch_is_newer(second.epoch, first.epoch)
+    assert not market.epoch_is_newer(first.epoch, second.epoch)
+
+
+def test_reader_keeps_the_newer_read_when_an_older_read_finishes_late() -> None:
+    import threading
+
+    reader = sp.SignalProjectionReader()
+    try:
+        old, new = _proj(50, _epoch(1)), _proj(1, _epoch(2))
+        assert reader.read(Path("unused"), reader_fn=lambda _p: old).projection == old
+        new_done, started = threading.Event(), threading.Event()
+        out: dict[str, Any] = {}
+
+        def late_old(_p: Path) -> sp.SignalProjection:
+            started.set()
+            new_done.wait(2.0)
+            return old
+
+        def slow() -> None:
+            out["a"] = reader.read(Path("unused"), reader_fn=late_old, deadline_s=1.0)
+
+        t = threading.Thread(target=slow)
+        t.start()
+        assert started.wait(2.0)
+        assert reader.read(Path("unused"), reader_fn=lambda _p: new).projection == new
+        new_done.set()
+        t.join()
+        assert out["a"].projection == new
+        assert reader.read(Path("unused"), reader_fn=lambda _p: None).projection == new
+    finally:
+        reader.close()
+
+

@@ -4,7 +4,6 @@ import os
 import sqlite3
 import tempfile
 import threading
-import uuid
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import CancelledError as _Cancel
 from concurrent.futures import ThreadPoolExecutor
@@ -129,7 +128,7 @@ class SignalProjectionPublisher:
             # A lost or absent file starts a new epoch; consumers treat it as a reset.
             epoch = _read_json(self._path).get("epoch")
             data.update(generation=candidate_generation, publishedAt=stamp)
-            data["epoch"] = epoch if isinstance(epoch, str) and epoch else uuid.uuid4().hex
+            data["epoch"] = epoch if isinstance(epoch, str) and epoch else market.mint_epoch()
             self._path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=self._path.parent, prefix=".cov-sig-", suffix=".tmp")
             try:
@@ -174,6 +173,8 @@ class SignalProjectionReader:
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
         self._last_good: SignalProjection | None = None
+        self._tickets = 0  # one per read, taken when it starts
+        self._accepted_ticket = 0  # the ticket of the read `_last_good` came from
         self._closed = False
         self._waiting: set[threading.Event] = set()
         # Thread startup can block in submit. Pay that cost before serving requests.
@@ -200,6 +201,8 @@ class SignalProjectionReader:
         with self._lock:
             if self._closed:
                 return _result("disconnected", self._last_good, t0)
+            self._tickets += 1
+            ticket = self._tickets
             cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
             if cap <= 0 or not self._slots.acquire(blocking=False):
                 return _result("locked", self._last_good, t0)
@@ -225,12 +228,14 @@ class SignalProjectionReader:
         with self._lock:
             if proj is not None:
                 last = self._last_good
-                if (
-                    last is not None
-                    and proj.generation < last.generation
-                    and proj.epoch == last.epoch
+                # A read that started before the accepted one may have opened an older file.
+                if last is not None and (
+                    ticket < self._accepted_ticket
+                    or (proj.generation < last.generation and proj.epoch == last.epoch)
                 ):
                     proj = last
+                else:
+                    self._accepted_ticket = ticket
                 self._last_good = proj
                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
             return _result(state, self._last_good, t0)
