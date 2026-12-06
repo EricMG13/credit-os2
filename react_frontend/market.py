@@ -1684,7 +1684,8 @@ class Desk:
         epoch differ from what is stored, found first without the write lock. A projection of a
         different epoch (its file was lost, republished or restored) replaces the pins whatever
         its generation, so the pins can never stay fixed to an epoch; a stale call that lands
-        late is put right by the next fresh read. An empty epoch is not given. With `deadline_s`, the
+        late is put right by the next fresh read. An empty epoch is not given.
+        With `deadline_s`, the
         desk lock and SQLite's busy wait are bounded by what remains of it: on timeout the stored
         pins stay as they are, one warning is logged and the caller keeps its cached pins."""
         epoch = epoch or None
@@ -1720,7 +1721,8 @@ class Desk:
         """The stored pins without the write lock. A store that another connection holds locked
         past `wait` is a `_PinWriteTimeout`, as for the write (the caller logs one warning and
         keeps its pins). A store not yet migrated (no `state` table, or a `state` table before the
-        pin generation column) has nothing to compare, so the write path migrates it. Any other error is raised."""
+        pin generation column) has nothing to compare, so the write path migrates it.
+        Any other error is raised."""
         try:
             return self.query_history(self._stored_pins, timeout=wait)
         except sqlite3.OperationalError as error:
