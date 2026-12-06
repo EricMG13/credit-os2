@@ -9,6 +9,7 @@ this base, passes.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import socket
 import socketserver
@@ -905,3 +906,19 @@ def test_deadline_expire_after_cancel_does_not_shutdown_or_log(caplog, monkeypat
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_admission_gate_thread_start_failure(monkeypatch):
+    ran, orig, attempts = [], threading.Thread.start, [0]
+
+    def flaky_start(self: threading.Thread) -> None:
+        if not attempts[0]:
+            attempts[0] = 1
+            raise RuntimeError("can't start new thread")
+        orig(self)
+
+    monkeypatch.setattr(threading.Thread, "start", flaky_start)
+    with contextlib.closing(http_base.AdmissionGate(1, 0, 1.0)) as gate:
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            gate.run(lambda: ran.append("first"))
+        assert gate.run(lambda: "ok") == "ok" and ran == [] and gate.active == 0

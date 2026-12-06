@@ -1,7 +1,12 @@
 """Round-3 causal regression tests for CoverageService (H3, Low #2, Medium M2)."""
 
+import threading
+from contextlib import closing
 from typing import Any
 
+import pytest
+
+from deploy_workflow.http_base import AdmissionBusy, AdmissionGate
 from react_frontend.coverage_engine import authz, service, snapshot_store
 
 
@@ -44,3 +49,36 @@ def test_service_round3_trace_isolation_observed_and_compare() -> None:
     p2 = {"ids": ["A", "B"], "benchmarkId": "B", "recommendationReference": {"kind": "none"}}
     col0 = svc.compare(prin, p2)["data"]["columns"][0]
     assert "rec" not in col0 and col0["deltaVsBenchmark"] == {}
+
+
+def test_query_stops_projecting_after_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen, timed_out, done = 0, threading.Event(), threading.Event()
+    orig = service.project.recommended
+
+    def spy(row: Any, ref: Any, instruments: bool = False) -> Any:
+        nonlocal seen
+        if (seen := seen + 1) == 1:
+            timed_out.wait(timeout=2)
+        return orig(row, ref, instruments)
+
+    monkeypatch.setattr(service.project, "recommended", spy)
+    ring = snapshot_store.SnapshotRing(history_revision_fn=lambda: 1)
+    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
+    svc = service.CoverageService(
+        ring=ring,
+        authorizer=authz.CoverageAuthorizer(None),
+        key_builder=lambda _p: key,
+        universe_builder=lambda _p: {"universe": [{"key": f"K{i}"} for i in range(12)]},
+    )
+
+    def run() -> Any:
+        try:
+            return svc.query(authz.Principal(None, "local_user"), {})
+        finally:
+            done.set()
+
+    with closing(AdmissionGate(1, 0, 0.02)) as gate:
+        with pytest.raises(AdmissionBusy):
+            gate.run(run)
+        timed_out.set()
+        assert done.wait(timeout=2) and seen == 1 and not ring._responses
