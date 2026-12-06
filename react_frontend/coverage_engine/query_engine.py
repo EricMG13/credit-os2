@@ -81,15 +81,14 @@ _ALIASES = {
     "figi": "FIGI",
 }
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
+_LEV = ("net_debt_to_ebitda", "net_leverage", "net_lev")
 _ALERT_UNITS = {
     **dict.fromkeys(("rv.mid_3y_dm", "rv.oas", "rv.z_spread", "rv.zSpread"), "bps"),
     **dict.fromkeys(("rv.mid_ytm", "rv.ytw", "rv.Coupon", "rv.Margin"), "%"),
     **dict.fromkeys(("rv.bid", "rv.ask", "rv.Mid", "rv.Δ1D", "rv.Δ1W", "rv.Δ1M", "rv.ΔYTD"), "pts"),
-    "rv.Size": "$m",
-    "rv.size": "$m",
+    **dict.fromkeys(_RV_SIZE_FIELDS, "$m"),
     "rating.rank": "rank",
-    "rec.credit_score": "score",
-    "rec.valuation_score": "score",
+    **dict.fromkeys(("rec.credit_score", "rec.valuation_score"), "score"),
 }
 
 
@@ -149,7 +148,7 @@ def _check_leaf(node: Mapping[str, Any], op: str, *, legacy: bool = False) -> No
     equality = op in _EQUALITY_OPS
     flags = equality and field.startswith("completeness.")
     numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
-    for arg in _predicate_args(node, op, legacy=legacy):
+    for arg in _predicate_args(node, op, legacy=legacy and field.startswith("legacy:")):
         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
             _check_bound(arg, flags=flags, numeric=numeric)
 
@@ -225,6 +224,11 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     return dict(spec)
 
 
+def _field_keys(group: str, key: str) -> tuple[str, ...]:
+    keys = (key, _ALIASES.get(key, key))
+    return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
+
+
 def _field_record(row: Row, field: str, period: object) -> Any:
     if not _allowed(field):
         return row.get(field) if legacy_field(field) else None
@@ -249,8 +253,8 @@ def _field_record(row: Row, field: str, period: object) -> Any:
     if field in _RV_SIZE_FIELDS:
         key, alias = "Size", "size"
     nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
-    if group == "cp1.ratio" and nested is None and alias == "net_leverage":
-        nested = data.get("net_debt_to_ebitda") if isinstance(data, Mapping) else None
+    if group == "cp1.ratio" and nested is None and key in _LEV and isinstance(data, Mapping):
+        nested = next((data[k] for k in _field_keys(group, key) if data.get(k) is not None), None)
     if group == "cp1.ratio" and period not in (None, ""):
         return nested
     return row.get(_FIELDS.get(field, field), nested)
@@ -273,8 +277,9 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
     if record is None and field.startswith("cp1.ratio.") and period not in (None, ""):
         return None
     prefix, _, suffix = field.rpartition(".")
-    canonical = f"{prefix}.{_ALIASES.get(suffix, suffix)}" if prefix else field
-    fallback = units.get(field, units.get(canonical, row.get(f"{field}.unit", row.get("unit"))))
+    names = (f"{prefix}.{k}" for k in _field_keys(prefix, suffix)) if prefix else (field,)
+    fb = row.get(f"{field}.unit", row.get("unit"))
+    fallback = next((units[k] for k in names if units.get(k) is not None), fb)
     unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
     return unit if isinstance(unit, str) and unit else None
 

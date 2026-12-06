@@ -21,7 +21,6 @@ _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "refer
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
 _HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
 _REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
-_NET_LEVERAGE_ALIASES = ("net_lev", "net_leverage", "net_debt_to_ebitda")
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 
@@ -192,10 +191,8 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
     key = metric.removeprefix("cp1.ratio.")
-    canonical = qe._ALIASES.get(key, "net_debt_to_ebitda" if key == "net_leverage" else key)
-    aliases = (metric, key, canonical, _REVERSE_ALIASES.get(canonical, canonical))
-    fallback = _NET_LEVERAGE_ALIASES if key in _NET_LEVERAGE_ALIASES else ()
-    points = next((series[name] for name in (*aliases, *fallback) if name in series), ())
+    keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
+    points = next((series[name] for name in keys if name in series), ())
     return {point["period"]: qe._number(point.get("value")) for point in points}
 
 

@@ -5,14 +5,16 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
-from functools import partial
-from typing import TypedDict, cast
+from functools import cache, partial
+from typing import Any, TypedDict, cast
 
 from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
+from deploy_workflow.accounts.screens import Store
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import Missing
 
@@ -30,10 +32,12 @@ _DATA_ERRORS = (ValueError, TypeError, AttributeError, ArithmeticError, LookupEr
 _ERRORS = (*_DATA_ERRORS, OSError, sqlite3.Error, RuntimeError, SnapshotExpired)
 _MARKET = {"completeness.market", "maturity", "asset_class"}
 _SIGNAL = {"completeness.signal", "completeness.signal_7d"}
-type Cell = tuple[Decimal, str]
+type Pair = list[str]
 type Build = Callable[[], tuple[Row | None, Row | None]]
+type Streaks = dict[str, FailureStreak]
+type Told = dict[str, str]
 type Result = tuple[Row, list[dict[str, str]], store_mod.MarketMarks | None]
-type Values = dict[str, dict[str, list[str] | None]]
+type Values = dict[str, dict[str, Pair | None]]
 type Evaluation = tuple[Result | None, store_mod._EvaluationOptions]
 
 
@@ -45,14 +49,13 @@ class Options(TypedDict, total=False):
 
 @dataclass
 class _Tick:
-    legacy: Build
+    legacy: Callable[[], tuple[Row | None, Row | None]]
     marks: store_mod.MarketMarks
     now: datetime
     entries: dict[Principal, str | Exception] = field(default_factory=dict)
 
     def entry(self, service: CoverageService, principal: Principal) -> SnapshotEntry:
-        cached = self.entries.get(principal)
-        if isinstance(cached, Exception):
+        if isinstance(cached := self.entries.get(principal), Exception):
             raise cached
         if isinstance(cached, str) and (entry := service._live(cached)) is not None:
             return entry
@@ -98,12 +101,22 @@ def _outage(screen: Row, fields: set[str], meta: Row, watchlist: Row | None) -> 
     return None
 
 
-def _cell(row: Row, field: str, period: str | None, legacy: screens._Reply | None) -> Cell | None:
+def _crossed(op: str, line: Decimal, cur: object, old: object) -> Pair | None:
+    if not isinstance(cur, (list, tuple)) or not isinstance(old, (list, tuple)):
+        return None
+    if len(cur) < 2 or len(old) < 2 or cur[1] != old[1]:
+        return None
+    if screens._side(op, Decimal(cur[0]), line) and not screens._side(op, Decimal(old[0]), line):
+        return [str(cur[0]), str(cur[1])]
+    return None
+
+
+def _cell(row: Row, field: str, period: str | None, legacy: screens._Reply | None) -> Pair | None:
     if legacy and qe.legacy_field(field):
-        return legacy.alert_cell(field, _key(row))
+        return [str(c[0]), c[1]] if (c := legacy.alert_cell(field, _key(row))) else None
     value = qe._number(qe._field(row, field, period))
     unit = qe.alert_unit(row, field, period)
-    return (value, unit) if value is not None and unit is not None else None
+    return [str(value), unit] if value is not None and unit is not None else None
 
 
 def _stories(item: Row) -> list[Row]:
@@ -112,28 +125,31 @@ def _stories(item: Row) -> list[Row]:
 
 def _crossing(level: Row, key: str, state: Row, before: Row) -> str | None:
     field, op, line = level["field"], level["op"], Decimal(level["level"])
-    alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
-    values, units = before.get("values", {}), before.get("units", {})
-    value = state["values"][field].get(key)
-    prior = values.get(field, values.get(alias, {})).get(key)
-    if isinstance(prior, str):
-        prior = prior.replace(",", ""), units.get(field, units.get(alias, {})).get(key)
-    if not isinstance(prior, (list, tuple)) or len(prior) < 2:
-        return None
-    if value is None or prior[1] != value[1]:
-        return None
-    current = state.get("periods", {}).get(key)
-    group = before.get("group")
-    previous = before.get("periods", {}).get(key, group.replace("/", ":", 1) if group else current)
+    current, group = state.get("periods", {}).get(key), before.get("group")
+    default_prev = group.replace("/", ":", 1) if group else current
+    previous = before.get("periods", {}).get(key, default_prev)
     if field.startswith("cp1.ratio.") and current != previous:
         return None
     if qe.legacy_field(field) and state.get("group") != group:
         return None
-    crossed = screens._side(op, Decimal(value[0]), line)
-    if crossed and not screens._side(op, Decimal(prior[0]), line):
-        suffix = screens._unit_suffix(value[1])
-        return f"{field} {value[0]}{suffix}, crossed {op} {level['level']}{suffix}"
-    return None
+    if "legValues" in state and "legValues" in before:
+        cur = state["legValues"].get(field, {}).get(key, {})
+        old = before["legValues"].get(field, {}).get(key, {})
+        b_legs = before.get("matchedLegs", {}).get(key, ())
+        legs = sorted({*b_legs, *state["matchedLegs"].get(key, ())})
+        hits = [h for x in legs if (h := _crossed(op, line, cur.get(x), old.get(x))) is not None]
+        hit = (min if op == "below" else max)(hits, key=lambda x: Decimal(x[0])) if hits else None
+    else:
+        alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
+        values, units = before.get("values", {}), before.get("units", {})
+        prior = values.get(field, values.get(alias, {})).get(key)
+        if isinstance(prior, str):
+            prior = [prior.replace(",", ""), units.get(field, units.get(alias, {})).get(key)]
+        hit = _crossed(op, line, state["values"][field].get(key), prior)
+    if hit is None:
+        return None
+    suffix = screens._unit_suffix(hit[1])
+    return f"{field} {hit[0]}{suffix}, crossed {op} {level['level']}{suffix}"
 
 
 def _notes(screen: Row, state: Row, before: Row, news: Row) -> Iterator[dict[str, str]]:
@@ -172,38 +188,44 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
             legacy_fields.add(leaf["field"])
     matched_vals: Values = {level["field"]: {} for level in screen["notify"]["levels"]}
     fallback_vals: Values = {metric: {} for metric in matched_vals}
+    leg_vals: dict[str, Values] = {metric: {} for metric in matched_vals}
+    matched_legs: dict[str, set[str]] = {}
     names, periods = {}, {}
     instruments = screen.get("subView") == "instruments"
     for row in project_rows(rows, screen["recommendationReference"], instruments):
-        key = _key(row)
+        key, leg = _key(row), cast(str, row["key"])
         ratios = row.get("ratios") or (row.get("cp1") or {}).get("ratios") or {}
         latest = row.get("latestPeriod")
         period = group or latest or (next(reversed(ratios)) if ratios else None)
         lookup_period = period if ratios or (group and group != latest) else None
         cells = {
-            field: {"value": cell[0], "unit": cell[1]}
-            for field in legacy_fields
-            if legacy and (cell := legacy.alert_cell(field, key)) is not None
+            f: {"value": c[0], "unit": c[1]}
+            for f in legacy_fields
+            if legacy and (c := legacy.alert_cell(f, key))
         }
         signal_7d = bool(news.get(key, {}).get("count7d"))
         complete = dict(row.get("completeness", {}), signal_7d=signal_7d)
         matched = qe._matches(dict(row, completeness=complete, **cells), node, lookup_period)
         if matched:
             names[key] = row["name"]
+            matched_legs.setdefault(key, set()).add(leg)
         if matched or key not in names:
             periods[key] = period
-        for metric, found in (matched_vals if matched else fallback_vals).items():
-            if (cell := _cell(row, metric, lookup_period, legacy)) is not None:
-                current = [str(cell[0]), cell[1]]
-                found[key] = current if found.get(key, current) == current else None
+        for metric in matched_vals:
+            if (pair := _cell(row, metric, lookup_period, legacy)) is not None:
+                if instruments:
+                    leg_vals[metric].setdefault(key, {})[leg] = pair
+                found = (matched_vals if matched else fallback_vals)[metric]
+                found[key] = pair if found.get(key, pair) == pair else None
     for metric, fallback in fallback_vals.items():
-        matched_vals[metric].update(
-            (key, value) for key, value in fallback.items() if key not in names
-        )
+        matched_vals[metric].update((k, v) for k, v in fallback.items() if k not in names)
     stories = {key: sorted({s["id"] for s in _stories(news[key])}) for key in news.keys() & periods}
-    state = {"names": names, "values": matched_vals, "periods": periods}
-    group_id = legacy.group if legacy else None
-    return dict(state, members=sorted(names), group=group_id, stories=stories)
+    state: dict[str, Any] = {"names": names, "values": matched_vals, "periods": periods}
+    state.update(members=sorted(names), stories=stories, group=legacy.group if legacy else None)
+    if instruments and matched_vals:
+        state["matchedLegs"] = {k: sorted(v) for k, v in matched_legs.items()}
+        state["legValues"] = leg_vals
+    return state
 
 
 @dataclass
@@ -216,10 +238,10 @@ class EvaluationPass:
 
     def _evaluate(self, item: Row, tick: _Tick, told: dict[str, str]) -> Evaluation:
         screen = item["screen"]
+        opts: store_mod._EvaluationOptions = {"expected_baseline": item["raw_baseline"]}
         if screen.get("schemaVersion") != 2:
-            return screens._evaluate_legacy_item(item, tick, told), {}
-        owner = self.lookup(item["owner"])
-        if owner is None:
+            return screens._evaluate_legacy_item(item, tick, told), opts
+        if (owner := self.lookup(item["owner"])) is None:
             raise AuthzDenied(403, "Alert paused: owner is missing")
         local = owner.id == self.local_user_id
         principal = Principal(owner, "local_user" if local else "account", background=True)
@@ -231,7 +253,7 @@ class EvaluationPass:
         watchlist = lists.get(scope.get("watchlistId"))
         if reason := _outage(screen, fields, entry.payload, watchlist):
             _log_skip(screen["id"], reason, told)
-            return None, {}
+            return None, opts
         news = {}
         if screen["notify"]["news"] or fields & _SIGNAL:
             news = entry.payload.get("signalStories", entry.payload.get("news", {}))
@@ -242,48 +264,44 @@ class EvaluationPass:
             rows = self.service._rows(principal, entry, scope, watchlist)
             found = _native(item, tick, news, rows, legacy_filter)
 
-        def before_commit() -> bool:
-            self.service._check_live(entry)
-            return authorize() == lists
+        @contextmanager
+        def commit_guard() -> Iterator[bool]:
+            wl = self.service.authorizer._watchlists
+            with wl._write() if wl is not None else nullcontext():
+                self.service._check_live(entry)
+                yield authorize() == lists
 
-        return found, {"before_commit": before_commit}
+        return found, {**opts, "commit_guard": commit_guard}
 
-    def run(
-        self,
-        store: store_mod.Store,
-        tick: _Tick,
-        streaks: dict[str, FailureStreak],
-        told: dict[str, str],
-        listed: Iterable[Row],
-    ) -> int:
+    def run(self, store: Store, build: Build, now: datetime, streaks: Streaks, told: Told) -> int:
+        listed, cutover = store.evaluation_inputs(native_v2=True)
+        active = {item["screen"]["id"] for item in listed}
+        for tracked in (streaks, told, self._v2_checked, self.attempts):
+            for gone in tracked.keys() - active:
+                del tracked[gone]
+        tick = _Tick(cache(build), cutover, now)
         stored = 0
         for item in listed:
-            screen_id, revision = item["screen"]["id"], item["revision"]
-            prior_revision, count = self.attempts.get(screen_id, (revision, 0))
-            count = count if revision == prior_revision else 0
-            if self._v2_checked.get(screen_id) == revision or count >= 3:
+            sid, rev = item["screen"]["id"], item["revision"]
+            prev, count = self.attempts.get(sid, (rev, 0))
+            if self._v2_checked.get(sid) == rev or (rev == prev and count >= 3):
                 continue
-            streak = streaks.setdefault(screen_id, FailureStreak(_LOGGER))
+            streak = streaks.setdefault(sid, FailureStreak(_LOGGER))
             try:
-                found, options = self._evaluate(item, tick, told)
-                if found is None:
-                    continue
-                state, notes, marks = found
-                options["expected_baseline"] = item["raw_baseline"]
-                if not store.record_evaluation(
-                    screen_id, revision, state, notes, tick.now, marks, **options
+                found, opts = self._evaluate(item, tick, told)
+                if found is not None and store.record_evaluation(
+                    sid, rev, found[0], found[1], tick.now, found[2], **opts
                 ):
-                    continue
-                stored += len(notes)
-                self._v2_checked[screen_id] = revision
-                self.attempts.pop(screen_id, None)
-                streak.succeeded(f"Screen {screen_id} evaluated again")
-                told.pop(screen_id, None)
+                    stored += len(found[1])
+                    self._v2_checked[sid] = rev
+                    self.attempts.pop(sid, None)
+                    streak.succeeded(f"Screen {sid} evaluated again")
+                    told.pop(sid, None)
             except (AuthzDenied, Missing) as error:
-                _log_skip(screen_id, str(error), told)
+                _log_skip(sid, str(error), told)
             except _ERRORS as error:
-                self.attempts[screen_id] = revision, count + 1
-                streak.failed(error, f"Screen {screen_id} could not be evaluated")
+                self.attempts[sid] = rev, (count if rev == prev else 0) + 1
+                streak.failed(error, f"Screen {sid} could not be evaluated")
         return stored
 
 
@@ -292,11 +310,10 @@ def _native(item: Row, tick: _Tick, news: Row, rows: Iterable[Row], legacy: bool
     view = None
     if legacy or any(qe.legacy_field(level["field"]) for level in screen["notify"]["levels"]):
         rows = list(rows)
-        reply, _ = tick.legacy()
-        if reply is None:
+        if (reply := tick.legacy()[0]) is None:
             return None
         group = screen["period"].get("groupId", "").replace(":", "/", 1)
-        view = screens._Reply(reply, group or None, {_key(row) for row in rows})
+        view = screens._Reply(reply, group or None)
         if trend := screen.get("trend"):
             field, span = trend["field"].removeprefix("legacy:"), trend["span"]
             rows = [row for row in rows if view.trend_word(field, _key(row), span) == trend["word"]]

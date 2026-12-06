@@ -24,7 +24,6 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, Unpack
 from urllib.parse import SplitResult
@@ -138,23 +137,18 @@ def _number(text: object) -> Decimal | None:
 class _Reply:
     """The reply indexed for one screen: figures by (field, issuer) in one period group."""
 
-    def __init__(
-        self, reply: Mapping[str, Any], group: str | None, allowed: set[str] | None = None
-    ) -> None:
+    def __init__(self, reply: Mapping[str, Any], group: str | None) -> None:
+        self.reply = reply
         groups = (reply.get("periodGroups") or {}).get("groups") or []
         self.group = group if group is not None else (reply.get("periodGroups") or {}).get("opens")
         self.periods: dict[tuple[str, str], str] = {
-            (m["issuer"], g["id"]): str(m["period"])
-            for g in groups
-            for m in g.get("members", [])
-            if allowed is None or m["issuer"] in allowed
+            (m["issuer"], g["id"]): str(m["period"]) for g in groups for m in g.get("members", [])
         }
         self.labels = {f["id"]: f for f in reply.get("fields", [])}
         self.facts: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
         for fact in reply.get("facts", []):
             if (
                 fact.get("row") is None
-                and (allowed is None or fact["issuer"] in allowed)
                 and not fact.get("gap")
                 and _number(fact.get("text")) is not None  # a written 0 is a figure
             ):
@@ -162,8 +156,6 @@ class _Reply:
         market = reply.get("market") or {}
         self.market_issuers: Mapping[str, Any] = market.get("issuers") or {}
         self.instruments: list[Mapping[str, Any]] = market.get("instruments") or []
-        if allowed is not None:
-            self.instruments = [one for one in self.instruments if one.get("issuer") in allowed]
         # The classification is read only with a market read (rules 2 and 5 of C9s).
         self.sectors: Mapping[str, Any] = {} if _no_market(reply) else market.get("sectors") or {}
 
@@ -197,8 +189,7 @@ class _Reply:
         return cash[0] + undrawn[0], cash[1]
 
     def alert_cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
-        field = field.removeprefix("legacy:")
-        if field in MARKET_MEASURES:
+        if (field := field.removeprefix("legacy:")) in MARKET_MEASURES:
             measure = (self.three_year(issuer) or {}).get(field) or {}
             value = _market_number(measure)
             return (value, str(measure.get("unit") or "")) if value is not None else None
@@ -760,7 +751,11 @@ def _evaluate_pass(  # noqa: PLR0913 - one shared pass, its streaks and its two 
     if reply is None:
         return 0, False
     listed, marks = store.evaluation_inputs()
-    adds = _market_adds(reply, marks)
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    adds = store_mod.MarketMarks(
+        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
+        frozenset(_matched(reply, names)),
+    )
     told = {} if skipped is None else skipped  # each screen's last logged skip reason
     listed_ids = {item["screen"]["id"] for item in listed}
     for gone in set(streaks) - listed_ids:
@@ -812,14 +807,6 @@ def _log_cut_over(
             "membership is measured from its first known read, without a notification.",
             screen_id,
         )
-
-
-def _market_adds(reply: Mapping[str, Any], marks: store_mod.MarketMarks) -> store_mod.MarketMarks:
-    names = {str(i["key"]) for i in reply.get("issuers", [])}
-    return store_mod.MarketMarks(
-        frozenset(names) if marks.pending is None and not _no_market(reply) else None,
-        frozenset(_matched(reply, names)),
-    )
 
 
 def _log_skip(
@@ -876,15 +863,14 @@ def _evaluate_legacy_item(
     if reply is None:
         return None
     if projection is not None:
-        news = {
-            key: dict(story, recent=screens_v2_eval._stories(story))
-            for key, story in projection.items()
-        }
+        news = {k: dict(v, recent=screens_v2_eval._stories(v)) for k, v in projection.items()}
     found = evaluate(screen, reply, news, item["baseline"], tick.now, tick.marks)
     if found is None:
         _log_skip(screen["id"], screen, reply, news, told)
         return None
-    return *found, _market_adds(reply, tick.marks)
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    pending = frozenset(names) if tick.marks.pending is None and not _no_market(reply) else None
+    return *found, store_mod.MarketMarks(pending, frozenset(_matched(reply, names)))
 
 
 class Evaluator:
@@ -914,19 +900,6 @@ class Evaluator:
                 raise ValueError("v2_service requires account_lookup")
             self._v2 = screens_v2_eval.EvaluationPass(service, lookup, options.get("local_user_id"))
 
-    def _tick_v2(self, pass_: screens_v2_eval.EvaluationPass, fingerprint: str) -> int:
-        if fingerprint != self._seen:
-            pass_._v2_checked.clear()
-            pass_.attempts.clear()
-        self._seen = fingerprint
-        listed, marks = self._store.evaluation_inputs(native_v2=True)
-        active = {item["screen"]["id"] for item in listed}
-        for tracked in (self._screen_failures, self._skips, pass_._v2_checked, pass_.attempts):
-            for gone in tracked.keys() - active:
-                del tracked[gone]
-        tick = screens_v2_eval._Tick(cache(self._build), marks, self._clock())
-        return pass_.run(self._store, tick, self._screen_failures, self._skips, listed)
-
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last clean pass; the notifications
         stored. On an unchanged fingerprint, a screen with no baseline yet (new or edited) still
@@ -938,8 +911,13 @@ class Evaluator:
         (no notification changes)."""
         with self._lock:
             fingerprint = self._probe()
-            if self._v2 is not None:
-                return self._tick_v2(self._v2, fingerprint)
+            if (v2 := self._v2) is not None:
+                if fingerprint != self._seen:
+                    v2._v2_checked.clear()
+                    v2.attempts.clear()
+                self._seen = fingerprint
+                args = self._store, self._build, self._clock(), self._screen_failures, self._skips
+                return v2.run(*args)
             if fingerprint == self._seen:
                 if all(item["baseline"] is not None for item in self._store.to_evaluate()):
                     return 0
@@ -1121,8 +1099,10 @@ def probe(sources: Sources) -> str:
             info = path.lstat()
             if not stat.S_ISLNK(info.st_mode):
                 projection = info.st_mtime_ns, info.st_size, info.st_ino
-        except (FileNotFoundError, NotADirectoryError):
-            projection = "missing"
+        except OSError as error:
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                _LOGGER.debug("The Signal projection could not be stated: %r", error)
+                projection = "unreadable"
     return fingerprint(
         digest,
         published,
