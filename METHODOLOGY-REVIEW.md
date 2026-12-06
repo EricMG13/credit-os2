@@ -75,6 +75,8 @@ recorded below. Coverage identifies each T2DS.1 case at its static assessment pe
 the written net leverage, interest cover and signed FCF / debt. The handoff retains the written
 fraction or percent unit. This implements Redo §3.2 item 3 for these modules.
 
+CP-2A designation (prompt addition, CP-OS): T2DS.1 carries a `Designation` column (`Control`, one `Downside`, the rest `Sensitivity`), added to CP-OS's CP-2A prompt and checked by the launcher. Source: owner ruling 2026-12-06 (M6 comment on EricMG13/credit-os2#458). Stress design revision `5c6e61b` stays the selected method; its files are unchanged.
+
 **R07 Ratings & triggers.** CP-2H retains revisions `b57a344` and `115f664`, with the
 selected skill and reference hashes `19c0a304a1dc` and `375615b8f373`. Coverage carries the
 written rating, outlook and effective action date per current agency and rated scope. The

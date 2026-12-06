@@ -300,6 +300,10 @@ UPSTREAM_SCOPE_NOTE = (
 # the SKILL, gave no shock, and CP-2G had no stress case to compute. The stress design text is
 # the later correction (LEAD adaptation, ruling Q2), and the owner allowed labelled judgment for
 # CP-2G's drivers on 2026-11-10 ("Yes, allow judgment").
+# The checker (`_designation_issues`) asks for the Designation column only where the instructions
+# carry this marker. Source: owner ruling 2026-12-06 (M6 comment on EricMG13/credit-os2#458); the
+# stress design revision `5c6e61b` stays the selected method.
+CP2A_DESIGNATION_CONTRACT = "CP-2A downside designation contract v1"
 STRESS_BLOCK = (
     "Stress design: where the method sections below differ on stress magnitudes, "
     "`CP-2A_STRESS_DESIGN_CPOS.md` governs. You choose the base period, the scenarios, the "
@@ -310,6 +314,11 @@ STRESS_BLOCK = (
     "magnitude the other sections forbid; an unlabelled or unanchored one still is. State at least "
     "one scenario as a pair, an EBITDA decline and a cash-interest rate increase, each a fraction "
     "from 0 to 1 with at most four decimal places, so a forward model can apply it.\n\n"
+    f"{CP2A_DESIGNATION_CONTRACT}. Table T2DS.1 carries a `Designation` column directly after "
+    "`Name`. The unstressed control row is `Control`. Exactly one other scenario is `Downside`: "
+    "the one this handoff treats as its downside case, the case its bottom line and its "
+    "break-point reading rest on, chosen as a labelled analyst judgement. Every other scenario "
+    "is `Sensitivity`. The cell holds only that one word.\n\n"
 )
 # CP-2A only, after STRESS_BLOCK and only when the context pins scenarios (D-ORC-008). The checker
 # compares T2DS.1 with the pins only where the instructions carry this marker.
@@ -339,11 +348,13 @@ def cp2a_pinned_block(context: RunContext) -> str:
         "judgement or issuer evidence. Write table T2DS.1 once, under the heading "
         "`T2DS.1 Scenarios`, with `<!-- table-id: T2DS.1 -->` on its own line between that "
         "heading and the table, and exactly these columns, in this order: "
-        "`Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor | "
-        "What the assumption leaves out | Category | Confidence`. Write one row per pinned "
-        "scenario in the order above (the control row, both shocks 0, may come first), each "
-        "shock cell holding the fraction as listed. A handoff whose T2DS.1 shocks differ from "
-        "these is rejected.\n\n"
+        "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
+        "Anchor | What the assumption leaves out | Category | Confidence`. Write one row per "
+        "pinned scenario in the order above (the control row, both shocks 0, may come first), "
+        "each shock cell holding the fraction as listed. The analyst pinned the shocks, not the "
+        "designation: you designate exactly one pinned scenario `Downside`, as the designation "
+        "paragraph above says. A handoff whose T2DS.1 shocks differ from these is "
+        "rejected.\n\n"
     )
 
 

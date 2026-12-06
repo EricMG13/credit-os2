@@ -97,18 +97,23 @@ export function registerOrTitled(
   return tables.length === 1 ? tables[0] : namedTable(entry, title, headers);
 }
 
-function scenario({ line, cells }: Row): Scenario {
-  const [
-    id = "",
-    name = "",
-    decline = "",
-    interest = "",
-    anchor = "",
-    scope = "",
-    category = "",
-    confidence = "",
-  ] = cells;
-  return { line, id, name, decline, interest, anchor, scope, category, confidence };
+/**
+ * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
+ * since the CP-2A designation contract) leaves every case as it was.
+ */
+function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
+  const at = (name: string) => cells[headers.indexOf(name)] ?? "";
+  return {
+    line,
+    id: at("Scenario ID"),
+    name: at("Name"),
+    decline: at("EBITDA decline s"),
+    interest: at("Cash-interest increase k"),
+    anchor: at("Anchor"),
+    scope: at("What the assumption leaves out"),
+    category: at("Category"),
+    confidence: at("Confidence"),
+  };
 }
 
 function typedScenarioCases(entry: OutputEntry, register: Table): Scenario[] {
@@ -251,8 +256,8 @@ export function downsideView(entry: OutputEntry) {
     ? registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", TYPED_SCENARIOS)
     : undefined;
   const cases: Scenario[] =
-    register?.headers.join("|") === SCENARIOS.join("|")
-      ? register.rows.map(scenario)
+    register && SCENARIOS.every((name) => register.headers.includes(name))
+      ? register.rows.map((row) => scenario(register.headers, row))
       : written
         ? writtenCases(written)
         : typedRegister

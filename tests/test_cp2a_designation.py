@@ -1,0 +1,231 @@
+"""CP-2A designates its downside scenario in T2DS.1 (owner ruling 2026-12-06, M6 comment on
+EricMG13/credit-os2#458). Expected values here are written by hand."""
+
+from pathlib import Path
+
+import pytest
+
+from deploy_workflow.method_specs import METHOD_MARK
+from deploy_workflow.owners import cpos_launch_prompts as prompts
+from deploy_workflow.owners.cpos import HandoffTask
+from deploy_workflow.owners.cpos_launch import Prepared, _designation_issues
+from tests.quality_loop.test_d_orc_008_pins import PINS, _instructions, _prepared
+
+MARKER = "CP-2A downside designation contract v1"
+FIXTURES = Path(__file__).parent / "fixtures" / "tdg_sol_high_2026_11_13"
+HEADER = "Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | Anchor"
+ROWS = (
+    "s00 | Control | Control | 0 | 0 | a",
+    "s01 | Mild | Sensitivity | 0.10 | 0 | a",
+    "s02 | Severe | Downside | 0.20 | 0.05 | a",
+)
+
+
+def _table(*rows: str, header: str = HEADER) -> str:
+    divider = "|" + "---|" * header.count("|") + "---|"
+    body = "".join(f"| {row} |\n" for row in rows)
+    return f"## Findings\n\n<!-- table-id: T2DS.1 -->\n| {header} |\n{divider}\n{body}"
+
+
+def _issues(prepared: Prepared, text: str, instructions: str | None = None) -> tuple[str, ...]:
+    task = HandoffTask(
+        prepared.plan.run,
+        "CP-2A",
+        (_instructions(prepared, "CP-2A") if instructions is None else instructions).encode(),
+        {},
+        {},
+        1,
+        (),
+    )
+    return _designation_issues(task, text)
+
+
+@pytest.fixture
+def prepared(tmp_path: Path) -> Prepared:
+    return _prepared(tmp_path, None)[0]
+
+
+def test_the_stress_block_states_the_designation_contract() -> None:
+    block = prompts.STRESS_BLOCK
+    assert prompts.CP2A_DESIGNATION_CONTRACT == MARKER
+    assert f"\n\n{MARKER}." in "\n\n" + block
+    for word in ("Designation", "Control", "Downside", "Sensitivity", "Name"):
+        assert word in block.partition(MARKER)[2]
+
+
+def test_every_cp_2a_prompt_carries_the_marker_before_the_method(prepared: Prepared) -> None:
+    head = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0]
+    assert f"\n\n{MARKER}." in head
+    assert all(MARKER not in _instructions(prepared, m) for m in prepared.ordered if m != "CP-2A")
+
+
+def test_the_pinned_block_lists_designation_after_name(tmp_path: Path) -> None:
+    pinned, _ = _prepared(tmp_path, PINS)
+    head = _instructions(pinned, "CP-2A").partition(METHOD_MARK)[0]
+    assert (
+        "`Scenario ID | Name | Designation | EBITDA decline s | Cash-interest increase k | "
+        "Anchor | What the assumption leaves out | Category | Confidence`"
+    ) in head
+    assert "you designate exactly one pinned scenario `Downside`" in head
+
+
+def test_a_valid_table_passes(prepared: Prepared) -> None:
+    assert _issues(prepared, _table(*ROWS)) == ()
+
+
+def test_the_column_may_sit_anywhere_and_be_cased_any_way(prepared: Prepared) -> None:
+    rows = ("s00 | 0 | 0 | control", "s01 | 0.2 | 0.05 |  DOWNSIDE ")
+    text = _table(
+        *rows, header="Scenario ID | EBITDA decline s | Cash-interest increase k |  designation "
+    )
+    assert _issues(prepared, text) == ()
+
+
+@pytest.mark.parametrize(
+    ("rows", "header", "named"),
+    [
+        (
+            ("s00 | Control | 0 | 0 | a", "s01 | Mild | 0.1 | 0 | a"),
+            "Scenario ID | Name | EBITDA decline s | Cash-interest increase k | Anchor",
+            "no `Designation` column",
+        ),
+        (
+            (ROWS[0], ROWS[1], ROWS[2].replace("Downside", "Sensitivity")),
+            HEADER,
+            "exactly one scenario must be `Downside`; found 0",
+        ),
+        (
+            (*ROWS, "s03 | Tail | Downside | 0.4 | 0.1 | a"),
+            HEADER,
+            "exactly one scenario must be `Downside`; found 2",
+        ),
+        (
+            (
+                "s00 | Control | Downside | 0 | 0 | a",
+                ROWS[1],
+                ROWS[2].replace("Downside", "Sensitivity"),
+            ),
+            HEADER,
+            "`Downside` is on the unstressed control row",
+        ),
+        (
+            (ROWS[0], ROWS[1], ROWS[2].replace("Downside", "Worst")),
+            HEADER,
+            "`Worst` is not Control, Downside or Sensitivity",
+        ),
+        (
+            (ROWS[0], "s01 | Mild | Control | 0.10 | 0 | a", ROWS[2]),
+            HEADER,
+            "`Control` is on a row with a shock",
+        ),
+        (
+            (ROWS[0], "s0b | Again | Control | 0 | 0 | a", ROWS[1], ROWS[2]),
+            HEADER,
+            "more than one `Control` row",
+        ),
+    ],
+    ids=[
+        "no column",
+        "zero downside",
+        "two downside",
+        "downside on control",
+        "unknown value",
+        "control with a shock",
+        "two controls",
+    ],
+)
+def test_one_issue_names_the_broken_rule(
+    prepared: Prepared, rows: tuple[str, ...], header: str, named: str
+) -> None:
+    issues = _issues(prepared, _table(*rows, header=header))
+    assert len(issues) == 1
+    assert issues[0].startswith("Downside designation (CP-2A table T2DS.1): ")
+    assert named in issues[0]
+
+
+def test_a_table_without_a_stressed_row_is_left_to_the_reader(prepared: Prepared) -> None:
+    assert _issues(prepared, _table(ROWS[0])) == ()
+
+
+def test_a_not_supplied_gap_is_left_to_the_reader(prepared: Prepared) -> None:
+    text = _table("Not supplied: no source states a stress", header="Item")
+    assert _issues(prepared, text) == ()
+
+
+def test_no_t2ds_1_and_a_gate_block_without_one_ask_nothing(prepared: Prepared) -> None:
+    assert _issues(prepared, "## Findings\n\nnothing\n") == ()
+    blocked = "---\nmodule_status: Blocked\n---\n## Gate\n\nsources missing\n"
+    assert _issues(prepared, blocked) == ()
+
+
+def test_an_unreadable_table_is_one_issue_unless_the_pins_report_it(
+    tmp_path: Path, prepared: Prepared
+) -> None:
+    text = _table(ROWS[1], ROWS[2], header="Scenario ID | Name | Designation | Anchor | Note")
+    issues = _issues(prepared, text)
+    assert len(issues) == 1
+    assert issues[0].startswith("Downside designation (CP-2A table T2DS.1): ")
+    assert "cannot be read" in issues[0]
+    (tmp_path / "pinned").mkdir()
+    pinned, _ = _prepared(tmp_path / "pinned", PINS)
+    assert _issues(pinned, text) == ()
+
+
+def test_instructions_without_the_marker_keep_their_verdicts(prepared: Prepared) -> None:
+    old = f"# CP-2A\n\n{METHOD_MARK}method\n"
+    assert (
+        _issues(
+            prepared,
+            _table(
+                ROWS[1],
+                ROWS[2],
+                header="Scenario | EBITDA decline s | Cash-interest increase k | x",
+            ),
+            old,
+        )
+        == ()
+    )
+    assert _issues(prepared, "## Findings\n", old) == ()
+
+
+def _retained(name: str) -> str:
+    return "## Findings\n\n" + (FIXTURES / name).read_text(encoding="utf-8")
+
+
+def _with_designation(text: str) -> str:
+    """The table with a Designation cell after its first column: first row Control, last row
+    Downside, those between Sensitivity (written by hand here, not by the code under test)."""
+    lines = text.splitlines()
+    first = next(i for i, line in enumerate(lines) if line.startswith("| "))
+    data = [i for i in range(first + 2, len(lines)) if lines[i].startswith("|")]
+    out = list(lines)
+    for at in (first, first + 1, *data):
+        cells = lines[at].strip().strip("|").split("|")
+        if at == first:
+            value = " Designation "
+        elif at == first + 1:
+            value = "---"
+        else:
+            value = (
+                " Control "
+                if at == data[0]
+                else " Downside "
+                if at == data[-1]
+                else " Sensitivity "
+            )
+        cells.insert(1, value)
+        out[at] = "|" + "|".join(cells) + "|"
+    return "\n".join(out) + "\n"
+
+
+@pytest.mark.parametrize("name", ["CP-2A-T2DS.1.md", "CP-2A-T2DS.1-sol-001.md"])
+def test_retained_real_tables_lack_the_column_and_pass_with_it(
+    prepared: Prepared, name: str
+) -> None:
+    """Retained real output, TransDigm as of 2024-09-30, outdated alternative-issuer evidence;
+    table-scope only."""
+    text = _retained(name)
+    issues = _issues(prepared, text)
+    assert len(issues) == 1
+    assert "no `Designation` column" in issues[0]
+    assert _issues(prepared, _with_designation(text)) == ()

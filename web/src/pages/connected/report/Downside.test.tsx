@@ -632,3 +632,27 @@ it("shows no case legend when no measure of the results can be placed", () => {
   ).toBeVisible();
   expect(container.querySelector('[data-part="legend"]')).toBeNull();
 });
+
+it("reads the scenarios by header, so a Designation column after Name changes no case", () => {
+  const plain = entry("0.10 (10%)", "50.00");
+  const designated = structuredClone(plain);
+  const register = designated.sections[0]?.blocks[0] as Table;
+  register.headers.splice(2, 0, "Designation");
+  register.rows.forEach((row, i) => row.cells.splice(2, 0, i === 0 ? "Control" : "Downside"));
+  const view = downsideView(designated);
+  expect(
+    view?.cases.map(({ id, name, decline, interest, anchor, confidence }) => [
+      id,
+      name,
+      decline,
+      interest,
+      anchor,
+      confidence,
+    ]),
+  ).toEqual([
+    ["c", "Observed period", "0", "0", "LTM to 2025-03-31", ""],
+    ["a", "Lower margin", "0.10 (10%)", "0", "Stress assumption", "Medium"],
+  ]);
+  expect(view?.cases).toEqual(downsideView(plain)?.cases);
+  expect(view?.control?.id).toBe("c");
+});

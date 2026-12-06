@@ -194,6 +194,7 @@ from deploy_workflow.owners.cpos_launch_prompts import (
     CP0_BLOCK,
     CP1_CHECK_BLOCK,
     CP2_PROSE_SCOPE_BLOCK,
+    CP2A_DESIGNATION_CONTRACT,
     CP2A_SCENARIOS_PIN,
     CP3_DESK_VIEW_BLOCK,
     CP3_MODE_BLOCK,
@@ -2412,6 +2413,7 @@ def checker(layout: MarkdownLayout) -> Check:
         issues += scorecard_issues(task.module_id, text)
         issues += _method_issues(task, text)
         issues += _pinned_scenario_issues(task, text)
+        issues += _designation_issues(task, text)
         pin = f"\n\n{cpos_forecast.FORECAST_LINES_PIN}.".encode()
         require_lines = pin in task.instructions.partition(METHOD_MARK.encode())[0]
         forecast = _forecast_issues(
@@ -2733,6 +2735,80 @@ def _pinned_scenario_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
         f"Pinned scenarios (CP-2A table T2DS.1): {line}."
         for line in pins.pin_issues_from_context("CP-2A", context, {"scenarios": rows})
     )
+
+
+_DESIGNATIONS = ("control", "downside", "sensitivity")
+_DESIGNATION_PREFIX = "Downside designation (CP-2A table T2DS.1): "
+
+
+def _not_supplied(text: str) -> bool:
+    """The T2DS.1 register, up to the next table tag, is the method's `Not supplied:` gap."""
+    tail = text.partition("T2DS.1")[2].partition("<!-- table-id:")[0]
+    return re.search(r"(?im)^[|\s*`_-]*not supplied\b", tail) is not None
+
+
+def _designation_rules(designations: list[str], shocks: list[dict[str, str]]) -> list[str]:
+    """The rules the cells break; `shocks` holds each data row's shocks, aligned to the cells."""
+    broken = [
+        f"`{d}` is not Control, Downside or Sensitivity"
+        for d in designations
+        if d.casefold() not in _DESIGNATIONS
+    ]
+    flagged = [d.casefold() for d in designations]
+    zero = [_is_control(row) for row in shocks]
+    downside = flagged.count("downside")
+    if downside != 1:
+        broken.append(f"exactly one scenario must be `Downside`; found {downside}")
+    if any(f == "downside" and z for f, z in zip(flagged, zero, strict=True)):
+        broken.append("`Downside` is on the unstressed control row")
+    controls = [z for f, z in zip(flagged, zero, strict=True) if f == "control"]
+    if len(controls) > 1:
+        broken.append("more than one `Control` row")
+    if not all(controls):
+        broken.append("`Control` is on a row with a shock")
+    return broken
+
+
+def _designation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    """CP-2A's T2DS.1, where the handoff writes one, designates exactly one stressed scenario
+    `Downside` (owner ruling 2026-12-06, M6 comment on EricMG13/credit-os2#458). Asked only where
+    the instructions carry `CP2A_DESIGNATION_CONTRACT`, so a run prepared without it keeps its
+    verdicts. Silent for a handoff with no T2DS.1, a `Not supplied:` gap or no stressed row: the
+    reader reports those gaps. An unreadable table is left to `_pinned_scenario_issues` when the
+    run pins scenarios, else one issue. Fails closed otherwise: live runs allow one attempt, so
+    the rules stay the ones the contract states."""
+    head = task.instructions.partition(METHOD_MARK.encode())[0]
+    if task.module_id != "CP-2A" or f"\n\n{CP2A_DESIGNATION_CONTRACT}.".encode() not in head:
+        return ()
+    if not _has_register(text, "T2DS.1") or _not_supplied(text):
+        return ()
+    pinned = f"\n\n{CP2A_SCENARIOS_PIN}.".encode() in head  # the pinned check reports a bad read
+    problem = _designation_problem(text, pinned)
+    return (f"{_DESIGNATION_PREFIX}{problem}",) if problem else ()
+
+
+def _designation_problem(text: str, pinned: bool) -> str:
+    """What is wrong with the designations of the written T2DS.1, or an empty string."""
+    shocks = _written_shocks(text)
+    table = method_scripts.register_table(text, "T2DS.1")
+    if isinstance(shocks, str) or isinstance(table, str):
+        why = shocks if isinstance(shocks, str) else table
+        return "" if pinned else f"the table cannot be read ({why}). Write it as the method says."
+    header, rows = table
+    names = [cell.strip().casefold() for cell in header]
+    if all(_is_control(row) for row in shocks):
+        return ""  # no stressed row: the reader reports the gap
+    if "designation" not in names:
+        return (
+            "the table has no `Designation` column. Add one, with `Control` on the unstressed "
+            "row, `Downside` on exactly one stressed scenario and `Sensitivity` on every other."
+        )
+    at = names.index("designation")
+    cells = [row[at].strip() if at < len(row) else "" for row in rows]
+    broken = _designation_rules(cells, shocks)
+    if not broken:
+        return ""
+    return f"{'; '.join(broken)}. Use `Control`, `Downside` or `Sensitivity`."
 
 
 def _shock_issues(task: HandoffTask, inputs: cpos_forecast.ForecastInputs) -> tuple[str, ...]:
