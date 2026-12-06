@@ -165,3 +165,101 @@ def test_currency_rv_fallback_is_limited_to_rv_fields() -> None:
     assert sp._currency(row, "rv.Coupon", None, "percent") == "USD"
     assert sp._currency({**row, "currency": "eur"}, "cp1.revenue", None, "millions") == "EUR"
     assert sp._currency(row, "cp1.revenue", {"Currency": "gbp"}, "millions") == "GBP"
+
+
+def _cell(value: str) -> dict[str, object]:
+    return {"value": Decimal(value), "unit": "%"}
+
+
+def _issuer(key: str, periods: dict[str, str]) -> dict[str, object]:
+    ratios = {p: {"gross_margin": _cell(v)} for p, v in periods.items()}
+    return {"key": key, "ratios": ratios, "cp1": {"ratio": next(reversed(ratios.values()))}}
+
+
+def test_delta_without_period_compares_the_same_kind_and_end_quarter() -> None:
+    a = _issuer("a", {"FY:2024-Q4": "42.00", "LTM:2025-Q1": "41.74"})
+    b = _issuer("b", {"FY:2024-Q4": "55.00"})
+    assert sp.delta(a, b, None) == {"cp1.ratio.gross_margin": Decimal("-13.00")}
+    assert sp.delta_period(a, b, None) == ("FY:2024-Q4", None)
+    only_ltm = _issuer("c", {"LTM:2025-Q1": "41.74"})
+    assert sp.delta(only_ltm, b, None) == {}
+    period, gap = sp.delta_period(only_ltm, b, None)
+    assert period is None and gap and "common period" in gap
+
+
+def test_default_series_periods_mix_kinds_in_chronological_order() -> None:
+    observed = ["LTM:2025-Q1", "FY:2024-Q4", "FQ:2025-Q1", "FY:2023-Q4"]
+    assert sp.default_periods(observed) == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1", "FQ:2025-Q1"]
+    assert sp.default_periods(["FY24", "FY23"]) == ["FY24", "FY23"]
+    with pytest.raises(ValueError, match="cannot be ordered"):
+        sp.default_periods(["FY24", "FY:2023-Q4"])
+
+
+def test_series_defaults_anchor_at_the_earliest_period_across_kinds() -> None:
+    from react_frontend.coverage_engine import authz, service, snapshot_store
+
+    periods = ["FQ:2025-Q1", "FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1"]
+    values = ("5", "10", "20", "30")
+    points = [{"period": p, "value": Decimal(v)} for p, v in zip(periods, values, strict=True)]
+    row = {"key": "A", "cp1": {"series": {"gross_margin": points}}}
+    svc = service.CoverageService(
+        ring=snapshot_store.SnapshotRing(history_revision_fn=lambda: 1),
+        authorizer=authz.CoverageAuthorizer(None),
+        key_builder=lambda _p: snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w"),
+        universe_builder=lambda _p: {"universe": [row], "periods": sorted(periods)},
+    )
+    prin = authz.Principal(None, "local_user")
+    payload = {"entities": ["A"], "metrics": ["gross_margin"], "transform": "indexed_100"}
+    data = svc.series(prin, payload)["data"]
+    assert data["periods"] == ["FY:2023-Q4", "FY:2024-Q4", "LTM:2025-Q1", "FQ:2025-Q1"]
+    assert data["anchorPeriod"] == "FY:2023-Q4"
+    mixed = ["FY:2023-Q4", "FY:2024-Q4", "FQ:2025-Q1"]
+    assert svc.series(prin, payload | {"periods": mixed})["data"]["periods"] == mixed
+
+
+def test_delta_period_prefers_the_longer_duration_at_one_end_quarter() -> None:
+    def issuer(*kinds: str) -> dict[str, object]:
+        return {"ratios": {f"{kind}:2024-Q4": {"gross_margin": Decimal(1)} for kind in kinds}}
+
+    for kinds in (("FY", "H", "FQ"), ("FQ", "H", "FY"), ("H", "FQ", "FY")):
+        assert sp.delta_period(issuer(*kinds), issuer(*kinds), None) == ("FY:2024-Q4", None)
+    assert sp.delta_period(issuer("H", "FQ"), issuer("FQ", "H"), None) == ("H:2024-Q4", None)
+    assert sp.delta_period(issuer("FY", "FQ"), issuer("FQ:2025-Q1"), None)[0] is None
+
+
+_DELTA_PERIOD_SCRIPT = """
+from decimal import Decimal
+from react_frontend.coverage_engine import service_projections as sp
+kinds = ("FY", "LTM", "FQ")
+row = {"ratios": {f"{k}:2024-Q4": {"gross_margin": Decimal(1)} for k in kinds}}
+print(sp.delta_period(row, row, None))
+"""
+
+
+def test_delta_period_ties_prefer_ltm_over_fy_whatever_the_hash_seed() -> None:
+    import os
+    import subprocess
+    import sys
+
+    for seed in range(16):
+        env = {**os.environ, "PYTHONHASHSEED": str(seed)}
+        done = subprocess.run(
+            [sys.executable, "-c", _DELTA_PERIOD_SCRIPT],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert done.stdout.strip() == "('LTM:2024-Q4', None)", f"seed {seed}"
+
+
+def test_instrument_watchlist_lists_the_named_tranche_alone() -> None:
+    legs = [{"key": f"figi:F{i}", "rv": {"FIGI": f"F{i}"}} for i in (1, 2, 3)]
+    row = {"key": "iss", "rv": {"FIGI": "F1"}, "tranches": legs}
+    for listed in ("F1", "F2", "F3"):
+        got = list(sp.watchlist_rows([row], {"kind": "instruments", "items": [listed]}))
+        assert [[leg["key"] for leg in r["tranches"]] for r in got] == [[f"figi:{listed}"]]
+    by_key = {"kind": "instruments", "items": ["figi:F3"]}
+    got = next(sp.watchlist_rows([row], by_key))
+    assert [leg["key"] for leg in got["tranches"]] == ["figi:F3"]
+    assert list(sp.watchlist_rows([row], {"kind": "instruments", "items": ["F9"]})) == []

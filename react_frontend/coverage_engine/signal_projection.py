@@ -262,7 +262,10 @@ def issuer_identities_with_pin(
                 for i in proj.linked_identities
             )
             if desk is not None:
-                desk.update_pinned_signal_identities(pinned, generation=proj.generation)
+                left = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
+                desk.update_pinned_signal_identities(
+                    pinned, generation=proj.generation, deadline_s=left
+                )
     if desk is not None:
         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
         pinned = desk.pinned_signal_identities(deadline_s=remaining)

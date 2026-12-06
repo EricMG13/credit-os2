@@ -1,7 +1,7 @@
 ---
 name: mx-adversary
-description: Gemini 4 Neon @ xhigh (tier pro or inherit). Pre-merge security review, two-connection race verification, adversarial design/UX review. Read-only; reports findings, never edits.
-model: pro
+description: Gemini 4 Neon @ xhigh / Extra (tier inherit). Pre-merge security review, two-connection race verification, and trust-boundary audits (money, ordering/concurrency, security, auth, secrets, hooks/settings/agent definitions only; never UI, layout, copy, docs or test-only diffs). Read-only; reports findings, never edits.
+model: inherit
 subagent: true
 mainAgent: false
 tools:

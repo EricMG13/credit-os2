@@ -44,3 +44,21 @@ def test_service_round3_trace_isolation_observed_and_compare() -> None:
     p2 = {"ids": ["A", "B"], "benchmarkId": "B", "recommendationReference": {"kind": "none"}}
     col0 = svc.compare(prin, p2)["data"]["columns"][0]
     assert "rec" not in col0 and col0["deltaVsBenchmark"] == {}
+
+
+def test_compare_refuses_a_key_shared_by_two_instruments_rather_than_keep_the_last() -> None:
+    import pytest
+
+    twin = [{"key": "figi:X", "rv": {"Mid": i}} for i in (1, 2)]
+    a = {"key": "A", "currency": "USD", "tranches": [*twin, {"key": "figi:Y", "rv": {"Mid": 3}}]}
+    svc = service.CoverageService(
+        ring=snapshot_store.SnapshotRing(history_revision_fn=lambda: 1),
+        authorizer=authz.CoverageAuthorizer(None),
+        key_builder=lambda _p: snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w"),
+        universe_builder=lambda _p: {"universe": [a], "traces": {}},
+    )
+    prin = authz.Principal(None, "local_user")
+    with pytest.raises(ValueError, match="figi:X is not unique"):
+        svc.compare(prin, {"mode": "instruments", "ids": ["figi:X", "figi:Y"]})
+    (column,) = svc.compare(prin, {"mode": "instruments", "ids": ["figi:Y"]})["data"]["columns"]
+    assert column["key"] == "figi:Y"

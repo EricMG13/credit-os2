@@ -37,8 +37,8 @@ def test_structured_inputs() -> None:
     rec = extract_recovery(sections=sections("CP-4C"))
     assert rec.scenarios["Base"].fulcrum_class == "Senior unsecured notes"
     ds = extract_downside_stress(sections=sections("CP-2A"))
-    fcf = next(d for d in ds.dumbbells if d.metric == "Stressed FCF (USD millions)")
-    assert (fcf.base_value, fcf.downside_value, fcf.gap_reason) == (10, Decimal("-5.125"), None)
+    # owner ruling 2026-12-06 M6: CP-2A designates no downside scenario, so a gap, not a pick
+    assert ds.dumbbells == () and ds.gap_reason
 
 
 def test_covenant_eligibility_and_units() -> None:
@@ -157,3 +157,59 @@ Not supplied: no downside case{" | " * (2 + header.count("|"))}""")
     metrics = _table("T2DS.4\nMetric | Base | Downside | Other | Base\nCover | 3 | 1 | 9 | 7")
     (bar,) = extract_downside_stress(markdown=impostor + metrics).dumbbells
     assert (bar.base_value, bar.downside_scenario, bar.downside_value) == (3, "Downside", 1)
+
+
+_SHOCKS = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k\n"
+
+
+def _downside(names: tuple[str, str, str], s1: str, s2: str, header: str) -> object:
+    t1 = _table(
+        f"T2DS.1 Scenarios\n{_SHOCKS}s00 | {names[0]} | 0 | 0\n"
+        f"s01 | {names[1]} | {s1}\ns02 | {names[2]} | {s2}"
+    )
+    t4 = _table(f"T2DS.4\n{header}\nCover | 3 | 7.5 | 4.3")
+    return extract_downside_stress(markdown=t1 + t4)
+
+
+def test_downside_is_the_designated_scenario_not_the_summed_one() -> None:
+    # S01 -30% / 7.5x would lose a unit-mixing sum to S02 -5% + 100 bps / 4.3x.
+    prof = _downside(
+        ("Control", "Downside", "Rate shock"),
+        "-30% | 0%",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert (bar.downside_scenario, bar.downside_value) == ("s01", Decimal("7.5"))
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+
+
+def test_no_designated_downside_is_an_explicit_gap() -> None:
+    prof = _downside(
+        ("Control", "Cost shock", "Rate shock"),
+        "-30% | 0%",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert prof.dumbbells == () and prof.gap_reason  # type: ignore[attr-defined]
+    two = _downside(
+        ("Control", "Downside", "Severe"), "-5% | 0", "-30% | 0", "Metric | s00 | s01 | s02"
+    )
+    assert two.dumbbells == () and "Several" in str(two.gap_reason)  # type: ignore[attr-defined]
+
+
+def test_unreadable_shock_is_never_read_as_zero() -> None:
+    prof = _downside(
+        ("Control", "Cost shock", "Rate shock"),
+        "Not supplied | Not supplied",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert prof.dumbbells == () and prof.gap_reason  # type: ignore[attr-defined]
+    named = _downside(
+        ("Control", "Downside", "Rate shock"),
+        "Not supplied | Not supplied",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert [d.downside_scenario for d in named.dumbbells] == ["s01"]  # type: ignore[attr-defined]

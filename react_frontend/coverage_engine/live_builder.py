@@ -1,6 +1,7 @@
 """Build Coverage snapshots from admitted, locally published data."""
 
 import json
+import re
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass
@@ -18,15 +19,19 @@ from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
 from react_frontend import admission, coverage, library_cards, market
+from react_frontend.coverage_periods import NOT_GROUPED
 
 from . import live_market, profiles, risk_extractors, statements
 from .authz import CoverageAuthorizer, Principal
 from .live_market import Row, _has_symlink
 from .service import CoverageService
+from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
 from .snapshot_store import SnapshotKey, SnapshotRing
 
 type SignalRead = tuple[float, ProjectionReadResult]
+
+_PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -165,16 +170,31 @@ def _handoffs(workspace: Row, run: Row, key: str) -> tuple[dict[str, list[Row]],
 
 
 def _financials(data: statements.StatementExtraction) -> Row:
+    """Ratios by (kind, end quarter). A pro forma label is never grouped into the reported period
+    and labels that share one period key are a conflict: both are listed in `periodGaps`."""
     ratios: dict[str, Row] = {}
     series: dict[str, list[Row]] = {metric: [] for metric in statements._RATIOS}
+    gaps: list[Row] = []
+    labels: dict[str, list[str]] = {}
     for period in sorted(data.periods.values(), key=lambda item: item.period_end):
-        key = f"{period.period_kind}:{period.calendar_quarter}"
+        if period.period_kind in NOT_GROUPED or _PRO_FORMA.search(period.label):
+            kind = period.period_kind if period.period_kind in NOT_GROUPED else "Pro forma"
+            gaps.append({"period": period.label, "reason": f"{kind} periods are not grouped"})
+        else:
+            key = f"{period.period_kind}:{period.calendar_quarter}"
+            labels.setdefault(key, []).append(period.label)
+    for key, names in labels.items():
+        if len(names) > 1:
+            reason = f"Conflicting periods share one kind and end quarter: {', '.join(names)}"
+            gaps.append({"period": key, "labels": names, "reason": reason})
+            continue
         values = ratios.setdefault(key, {})
         for metric, points in series.items():
-            point = asdict(data.ratio(metric, period.label))
+            point = asdict(data.ratio(metric, names[0]))
             values[metric] = point
             points.append(dict(point, period=key))
-    return {"ratio": next(reversed(ratios.values()), {}), "ratios": ratios, "series": series}
+    latest = next(reversed(ratios.values()), {})
+    return {"ratio": latest, "ratios": ratios, "series": series, "periodGaps": gaps}
 
 
 def _as_date(value: str | None) -> date | None:
@@ -303,7 +323,7 @@ def build_live_universe(
         "signalState": signal.state,
         "signalStories": stories,
         "signalGeneration": projection.generation if projection else 0,
-        "periods": sorted({period for row in rows for period in row["ratios"]}),
+        "periods": sorted({period for row in rows for period in row["ratios"]}, key=chronological),
         "traces": traces,
         **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
     }

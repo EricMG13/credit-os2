@@ -1,7 +1,7 @@
 ---
 name: mx-autonomous
-description: Gemini 4 Neon @ high (tier pro). Long-horizon investigation — cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code.
-model: pro
+description: Gemini 4 Neon @ high (tier inherit). Long-horizon investigation — cross-cutting root-cause debugging, phased-plan review across callers, and 3rd-fix-round plans. Read-only; never writes code.
+model: inherit
 subagent: true
 mainAgent: false
 tools:
