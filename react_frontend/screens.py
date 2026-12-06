@@ -1155,7 +1155,10 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
     except store_mod.Missing as error:
         raise _spec_error(404, "not_found", str(error)) from None
     except store_mod.RevisionConflict as error:
-        raise _spec_error(409, "revision_conflict", str(error)) from None
+        reply = _spec_error(409, "revision_conflict", str(error))
+        if error.current is not None:
+            reply.body["currentRevision"] = error.current
+        raise reply from None
 
 
 def _check_v2_levels(body: Mapping[str, Any]) -> None:

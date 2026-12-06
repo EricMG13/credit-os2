@@ -66,7 +66,12 @@ class AccessUnavailable(RuntimeError):
 
 
 class RevisionConflict(ValueError):
-    """The supplied revision does not match the stored screen (409)."""
+    """The supplied revision does not match the stored screen (409). `current` is the screen's
+    stored revision, for the v2 reply to carry."""
+
+    def __init__(self, message: str, *, current: int | None = None) -> None:
+        super().__init__(message)
+        self.current = current
 
 
 class V2SchemaRequired(ValueError):
@@ -588,7 +593,7 @@ class Store:
         if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
             raise Forbidden("only the owner may change a shared screen")
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-            raise RevisionConflict("screen revision changed")
+            raise RevisionConflict("screen revision changed", current=row["revision"])
         stored = _public(row, schema=schema)
         clean = _validate(record, schema)
         if owns_screen:
@@ -615,7 +620,9 @@ class Store:
         """The screen is still the revision and owner whose access was judged."""
         current = Store._visible(db, account, judged["id"])
         if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
-            raise RevisionConflict("screen changed while it was being checked")
+            raise RevisionConflict(
+                "screen changed while it was being checked", current=current["revision"]
+            )
 
     def _clear_hidden_desk(
         self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
@@ -634,7 +641,7 @@ class Store:
             raise Missing("no such screen")
         _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-            raise RevisionConflict("screen revision changed")
+            raise RevisionConflict("screen revision changed", current=row["revision"])
         with self._write() as db:
             self._unchanged(db, account, row)
             self._set_desk(db, row["id"], 0)
