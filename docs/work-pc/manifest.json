@@ -51,7 +51,7 @@
   ".impeccable/critique/2026-11-16T08-39-46Z__web-src-pages-connected-startrun-tsx.md": "22cc3dcc2cec1ba970ff4ef93b5e2bc3af0ff092",
   ".impeccable/surfaces/web-src-pages-connected-report-forecast-tsx.md": "0f309c0effcf231e26e865bb04d5b8d71c110b67",
   ".impeccable/surfaces/web-src-pages-connected-startrun-tsx.md": "23257c17ab6ac10d5792d44992c19e5fcc78afc6",
-  ".importlinter": "d614ea01c82b6e51f62029f96c2d3a7206ba1548",
+  ".importlinter": "19faf1f8e1bf74e7668f9c83fe8f79fc570d0653",
   ".python-version": "4de75f8d77a3e872d8883636a5d65deefb47fbe6",
   "AGENTS.md": "ea265006d71b1050c64d8ce51d1fe0831df05591",
   "CLAUDE.md": "f1ebba06f5df9a2abc53227ac9c26a6acbc91a8b",
@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "9584ae68cb9ee23e2059ec7c0c6afcba4cb9d07c",
+  "VERIFICATION.md": "439aa3186023da2dc8d6d14900c29fcbc1eea6a7",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -2905,6 +2905,7 @@
   "src/deploy_workflow/context.py": "e22fcd22819c85b91976fa82a9b2b344adff6a3b",
   "src/deploy_workflow/context_cites.py": "9d08fe61c57f2e168afaf5baf090abf358e63a68",
   "src/deploy_workflow/context_periods.py": "251ee25bedd3b202d07268180c98f5afd2994cdf",
+  "src/deploy_workflow/coverage_vocabulary.py": "8147758652928fa63c03c3a3a49671300f6c0665",
   "src/deploy_workflow/cp2_scorecard.py": "b105ee9634b07158e38079cfc5ec939a04eab6e9",
   "src/deploy_workflow/credit_os/__init__.py": "7a8aeab7122b08bd97c750563ab03fe391ffb9a3",
   "src/deploy_workflow/credit_os/cashflow.py": "4005a61ffaa2f9804b4319c14508ba4c600414fd",
@@ -3468,6 +3469,8 @@
   "tests/test_coverage_statements.py": "17a78b8f1bc21e2ad42a4e7dedd5110eb96c1eae",
   "tests/test_coverage_statements_answer_key.py": "1cd4693265c1a97f6bce15e70e4e7518c5f9f86b",
   "tests/test_coverage_typed.py": "ac8d8e91ff3a8a01c69e6f8be43c8c0a94e0341e",
+  "tests/test_coverage_vocabulary.py": "92ea047b5bef578eb9994ff5561d0461fa799e1e",
+  "tests/test_coverage_vocabulary_answer_key.py": "2060455c950a5b147e43f2ea808facb1a1c141f3",
   "tests/test_cp1_bridge_readers.py": "e055aa67bb02522597cd2ab260f062bb61825bcf",
   "tests/test_cp1_instruction_pr.py": "05115b281ce4942b4b7ee98adbb4c129bc9afeee",
   "tests/test_cp1c_outlier.py": "0d190a53831802285e2a57b3bc92c290e3f0073d",
@@ -6013,7 +6016,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "0365b48b3106a8e4f4cbefa657d084100e953fef",
- "head_date": "2026-12-06T15:06:05Z",
- "last_pack": 179
+ "head": "2f3aab8c8c73736efc2d078a831973521c9ec96c",
+ "head_date": "2026-12-06T20:24:01Z",
+ "last_pack": 180
 }
