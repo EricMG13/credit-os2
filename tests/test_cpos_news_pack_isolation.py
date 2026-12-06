@@ -1,0 +1,358 @@
+"""Tests for S2.1b CP-OS News Pack isolation, news_pack_view.json wiring, and revocation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+import pytest
+from inbox_fixtures import CONTEXT
+from test_run_start_news_pack import AS_OF, ENT, P_IN, PORTAL, VE, _eml, _seed
+
+from deploy_vii import registry as _reg
+from deploy_workflow import markdown_delivery
+from deploy_workflow.intel import news_pack as np
+from deploy_workflow.owners import cpos, cpos_launch
+
+_MD = (
+    b"## Request\nNorthbridge Holdings Ltd.\n\n"
+    b"## Sources\n| N | D |\n|---|---|\n| A | 2026-12-01 |\n\n"
+    b"## Findings\nB.\n\n## Calculations\nNone.\n\n"
+    b"## Gaps\nNone.\n\n## Next module\nGo.\n"
+)
+
+
+def _ctx_json() -> str:
+    ctx = json.loads(json.dumps(CONTEXT))
+    ctx["run"]["pathway"] = "credit_snapshot"
+    ctx["run"]["case_kind"] = "public"
+    ctx["run"]["as_of"] = "2026-12-01"
+    ctx["run"]["cutoff"] = "2026-12-01"
+    ctx["identity"]["issuer_id"] = ENT.issuer_id
+    ctx["identity"]["issuer_name"] = ENT.canonical_name
+    return json.dumps(ctx)
+
+
+def _seed_matrix(root: Path) -> tuple[dict[str, int], str]:
+    rows = [
+        f"v1|{VE}|vendor-email://spglobal.com|approved|1|1|{P_IN}|NBH cut|Vendor 4.85x|{PORTAL}",
+        f"vd|{VE}|vendor-email://moodys.com|approved|1|1|{P_IN}|NBH drop|Drop body|{PORTAL}",
+        f"n1|news|https://ft.com/rss|approved|1|1|{P_IN}|NBH RSS|Open summary|",
+        f"f1|filing|https://sec.gov/1|approved|0|1|{P_IN}|NBH 8-K|Ignored|",
+    ]
+    return _seed(root, rows)
+
+
+def _make_sealed(sig_root: Path) -> tuple[dict[str, int], str, bytes, dict[str, str]]:
+    ids, sid = _seed_matrix(sig_root)
+    pv = np.preview_news_pack(sig_root, ENT, AS_OF)
+    by_title = {it.title: it.id for it in pv.items}
+    loc = np.parse_run_local_email(
+        _eml(body="Project Falcon bilateral amendment draft"), filename="f.eml"
+    )
+    sealed = np.build_sealed_news_pack(
+        pv, deselected_item_ids=[by_title["NBH drop"]], run_local_attachments=[loc]
+    )
+    return ids, sid, sealed, by_title
+
+
+def _prepare_with_pack(tmp_path: Path, sig_root: Path, sealed: bytes) -> cpos_launch.Prepared:
+    src = tmp_path / "src"
+    src.mkdir(exist_ok=True)
+    (src / "annual.txt").write_bytes(b"Annual report revenue 100.")
+    (src / "_news_pack.json").write_bytes(sealed)
+    ctx = tmp_path / "context.json"
+    ctx.write_text(_ctx_json(), encoding="utf-8")
+    return cpos_launch.prepare(
+        ctx, src, tmp_path / "run_out", config="sol-medium", cap="30", signal_root=sig_root
+    )
+
+
+def test_cpos_launch_pins_sealed_pack_and_blocks_reserved_or_empty(tmp_path: Path) -> None:
+    sig_root = tmp_path / "sig"
+    _, _, sealed, _ = _make_sealed(sig_root)
+    prepared = _prepare_with_pack(tmp_path, sig_root, sealed)
+    pinned_path = prepared.directory / "inputs" / "news_pack_sealed.json"
+    assert pinned_path.is_file() and pinned_path.read_bytes() == sealed
+    assert (
+        prepared.plan.sources["news_pack_sealed.json"].sha256 == hashlib.sha256(sealed).hexdigest()
+    )
+
+    reading = cpos_launch.read_documents(tmp_path / "src")
+    assert all("news_pack" not in d["source"] for d in reading.documents)
+    assert "_news_pack.json" not in reading.ignored
+
+    # Only _news_pack.json (no readable issuer document) is refused
+    only_pack = tmp_path / "only_pack"
+    only_pack.mkdir()
+    (only_pack / "_news_pack.json").write_bytes(sealed)
+    with pytest.raises(cpos_launch.LaunchRefused, match="no readable issuer file"):
+        cpos_launch.read_documents(only_pack)
+
+    # Reserved user-named files or symlinks are refused
+    for bad in ("news_pack_sealed.json", "news_pack_view.json", "sub/_news_pack.json"):
+        bad_dir = tmp_path / bad.replace("/", "_")
+        bad_dir.mkdir(parents=True)
+        (bad_dir / "annual.txt").write_bytes(b"Annual.")
+        target = bad_dir / bad
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"{}")
+        with pytest.raises(cpos_launch.LaunchRefused, match="reserved"):
+            cpos_launch.read_documents(bad_dir)
+
+
+def test_cp0_cpdr_never_receive_news_pack_on_fresh_or_resume(tmp_path: Path) -> None:
+    sig_root = tmp_path / "sig"
+    _, _, sealed, _ = _make_sealed(sig_root)
+    prepared = _prepare_with_pack(tmp_path, sig_root, sealed)
+    # Build a synthetic-mode manifest with the same pinned sources (incl. news_pack_sealed.json)
+    plan_obj = json.loads(prepared.manifest.read_text(encoding="utf-8"))
+    plan_obj["execution"] = "synthetic"
+    plan_obj["provider_cap_usd"] = "0"
+    plan_obj["max_attempts"] = 1
+    plan_obj["publish_forecast"] = False
+    plan_obj["layout"] = {
+        "blocks": ["key-findings"],
+        "routes": [
+            {
+                "module_id": "CP-0",
+                "heading": "Findings",
+                "kind": "prose",
+                "block_id": "key-findings",
+            }
+        ],
+        "scope": "Test scope.",
+    }
+    synth_manifest = prepared.directory / "synth.workflow.json"
+    synth_manifest.write_text(json.dumps(plan_obj), encoding="utf-8")
+
+    seen_sources: dict[str, set[str]] = {}
+
+    def fake_exec(task: cpos.HandoffTask) -> bytes:
+        seen_sources[task.module_id] = set(task.sources)
+        return _MD
+
+    out_dir = tmp_path / "exec_run"
+    cpos.run_handoffs(
+        synth_manifest,
+        out_dir,
+        execute=fake_exec,
+        check=lambda _t, _r: (),
+        signal_root=sig_root,
+    )
+    for mod, srcs in seen_sources.items():
+        assert mod != "CP-NEWS"
+        assert not (srcs & np.NEWS_PACK_RESERVED_NAMES)
+    assert (out_dir / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
+    assert not (out_dir / "inputs" / "news_pack_view.json").exists()
+
+
+def _cpnews_manifest(tmp_path: Path, sealed: bytes) -> Path:
+    base = tmp_path / "cpnews_in"
+    base.mkdir(exist_ok=True)
+    (base / "i.md").write_bytes(b"Do.\n<!-- METHOD_MARK -->\nRules.")
+    (base / "annual.txt").write_bytes(b"Annual.")
+    (base / "inputs").mkdir(exist_ok=True)
+    (base / "inputs" / "news_pack_sealed.json").write_bytes(sealed)
+    ih = hashlib.sha256((base / "i.md").read_bytes()).hexdigest()
+    ah = hashlib.sha256(b"Annual.").hexdigest()
+    sh = hashlib.sha256(sealed).hexdigest()
+    obj = {
+        "execution": "synthetic",
+        "run": {
+            "run_id": "r1",
+            "issuer_id": ENT.issuer_id,
+            "issuer_name": ENT.canonical_name,
+            "as_of": "2026-12-01",
+            "case_kind": "public",
+            "pathway": "credit_snapshot",
+            "requested_modules": ["CP-0", "CP-NEWS"],
+        },
+        "instructions": {
+            "CP-0": {"path": "i.md", "sha256": ih},
+            "CP-NEWS": {"path": "i.md", "sha256": ih},
+        },
+        "sources": {
+            "annual.txt": {"path": "annual.txt", "sha256": ah},
+            "news_pack_sealed.json": {"path": "inputs/news_pack_sealed.json", "sha256": sh},
+        },
+        "layout": {
+            "blocks": ["key-findings"],
+            "routes": [
+                {
+                    "module_id": "CP-0",
+                    "heading": "Findings",
+                    "kind": "prose",
+                    "block_id": "key-findings",
+                }
+            ],
+            "scope": "Test scope.",
+        },
+        "provider_cap_usd": "0",
+        "max_attempts": 1,
+    }
+    mf = base / "workflow.json"
+    mf.write_text(json.dumps(obj), encoding="utf-8")
+    return mf
+
+
+def _patch_cpnews_plan(monkeypatch: pytest.MonkeyPatch) -> None:
+    orig_plan = _reg.plan
+    orig_deps = _reg.dependencies
+    orig_mods = _reg.modules
+
+    def p_fn(mods: Any, **kw: Any) -> tuple[str, ...]:
+        if tuple(mods) == ("CP-0", "CP-NEWS"):
+            return ("CP-0", "CP-NEWS")
+        return orig_plan(mods, **kw)
+
+    def d_fn(mods: Any) -> dict[str, set[str]]:
+        if set(mods) == {"CP-0", "CP-NEWS"}:
+            return {"CP-0": set(), "CP-NEWS": set()}
+        return orig_deps(mods)
+
+    cpnews_desc = _reg.Responsibility(
+        module_id="CP-NEWS",
+        title="Issuer news",
+        aliases=("news",),
+        required=(),
+        optional=(),
+        purpose="Synthesize admitted news.",
+        table_ids=(),
+    )
+
+    def m_fn() -> tuple[_reg.Responsibility, ...]:
+        return (*orig_mods(), cpnews_desc)
+
+    monkeypatch.setattr(cpos, "plan", p_fn)
+    monkeypatch.setattr(cpos, "dependencies", d_fn)
+    monkeypatch.setattr(markdown_delivery, "modules", m_fn)
+
+
+def test_cpnews_view_wiring_store_matrix_and_resume_rebuilds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_cpnews_plan(monkeypatch)
+    sig_a = tmp_path / "storeA"
+    ids, sid_a, sealed, by_title = _make_sealed(sig_a)
+    mf = _cpnews_manifest(tmp_path, sealed)
+
+    # 1. Fresh dispatch builds news_pack_view.json, isolates CP-0, seeds 1.signal_authority.json
+    seen: dict[str, dict[str, bytes]] = {}
+    calls: list[str] = []
+
+    def exec_fn(task: cpos.HandoffTask) -> bytes:
+        calls.append(task.module_id)
+        seen[task.module_id] = dict(task.sources)
+        return _MD
+
+    out_dir = tmp_path / "run_a"
+    receipt_p = cpos.run_handoffs(
+        mf, out_dir, execute=exec_fn, check=lambda _t, _r: (), signal_root=sig_a
+    )
+    assert set(seen["CP-0"]) == {"annual.txt"}
+    assert set(seen["CP-NEWS"]) == {"annual.txt", "news_pack_view.json"}
+    assert (out_dir / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
+    view_b = (out_dir / "inputs" / "news_pack_view.json").read_bytes()
+    assert seen["CP-NEWS"]["news_pack_view.json"] == view_b
+    assert PORTAL.encode() not in view_b and by_title["NBH drop"].encode() not in view_b
+    view_obj = json.loads(view_b.decode("utf-8"))
+    assert {it["title"] for it in view_obj["items"]} == {
+        "NBH cut",
+        "NBH RSS",
+        "NBH 8-K",
+        "NBH Update",
+    }
+
+    (fp_news,) = (out_dir / "requests" / "CP-NEWS").iterdir()
+    sig_auth = json.loads((fp_news / "1.signal_authority.json").read_text(encoding="utf-8"))
+    assert sig_auth["signal_store_id"] == sid_a and len(sig_auth["items"]) == 3
+    deliv = json.loads(receipt_p.read_text(encoding="utf-8"))
+    assert deliv["signal_authority"]["signal_store_id"] == sid_a
+
+    # 2. Excerpt revocation -> resume rebuilds news_pack_view.json (summary==""), keeps CP-0 reused
+    with closing(sqlite3.connect(sig_a / "signal" / "signal.db")) as db, db:
+        db.execute(
+            "UPDATE sources SET shared_excerpt_permitted=0, excerpt_epoch=2 WHERE id=?",
+            (ids["v1"],),
+        )
+    calls.clear()
+    shutil.rmtree(out_dir / "deliveries")
+    for f in out_dir.glob("completed-*.json"):
+        f.unlink()
+    cpos.run_handoffs(mf, out_dir, execute=exec_fn, check=lambda _t, _r: (), signal_root=sig_a)
+    assert calls == ["CP-NEWS"]
+    v_ex = json.loads((out_dir / "inputs" / "news_pack_view.json").read_text(encoding="utf-8"))
+    assert v_ex["redacted_excerpt_counts"] == {"vendor_excerpt_disabled": 1}
+    assert next(i for i in v_ex["items"] if i["title"] == "NBH cut")["summary"] == ""
+    assert (out_dir / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
+
+    # 3. AI disabled on vendor -> fresh dispatch strips vendor item
+    with closing(sqlite3.connect(sig_a / "signal" / "signal.db")) as db, db:
+        db.execute("UPDATE sources SET ai_permitted=0, ai_epoch=2 WHERE id=?", (ids["v1"],))
+    out_ai = tmp_path / "run_ai0"
+    cpos.run_handoffs(mf, out_ai, execute=exec_fn, check=lambda _t, _r: (), signal_root=sig_a)
+    v_ai = json.loads((out_ai / "inputs" / "news_pack_view.json").read_text(encoding="utf-8"))
+    assert v_ai["omitted_counts"] == {"vendor_ai_disabled": 1}
+    assert "NBH cut" not in {i["title"] for i in v_ai["items"]}
+
+    # 4. Replacement storeB (colliding id=1) & missing signal.db retain ONLY run_local_email
+    _seed(
+        tmp_path / "storeB",
+        [f"v1|{VE}|vendor-email://spglobal.com|approved|1|1|{P_IN}|NBH cut|V|{PORTAL}"],
+    )
+    for sub, exp_omitted in (
+        ("storeB", {"vendor_store_mismatch": 1, "signal_store_mismatch": 2}),
+        ("missing_db", {"vendor_db_unavailable": 1, "signal_db_unavailable": 2}),
+    ):
+        out_sub = tmp_path / f"run_{sub}"
+        cpos.run_handoffs(
+            mf, out_sub, execute=exec_fn, check=lambda _t, _r: (), signal_root=tmp_path / sub
+        )
+        v_sub = json.loads((out_sub / "inputs" / "news_pack_view.json").read_text(encoding="utf-8"))
+        assert v_sub["omitted_counts"] == exp_omitted
+        assert [i["title"] for i in v_sub["items"]] == ["NBH Update"]
+
+
+def test_cpnews_mid_run_proceed_revocation_and_comparison_sanitization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_cpnews_plan(monkeypatch)
+    sig_root = tmp_path / "sig"
+    ids, _, sealed, _ = _make_sealed(sig_root)
+    mf = _cpnews_manifest(tmp_path, sealed)
+
+    def revoke_on_proceed(task: cpos.HandoffTask) -> bytes:
+        if task.module_id == "CP-NEWS":
+            with closing(sqlite3.connect(sig_root / "signal" / "signal.db")) as db, db:
+                db.execute("UPDATE sources SET ai_permitted=0, ai_epoch=2 WHERE id=?", (ids["v1"],))
+            task.proceed()
+        return _MD
+
+    out_rev = tmp_path / "run_rev"
+    with pytest.raises(cpos.SignalAuthorityRevoked):
+        cpos.run_handoffs(
+            mf, out_rev, execute=revoke_on_proceed, check=lambda _t, _r: (), signal_root=sig_root
+        )
+    assert list(out_rev.glob("requests/CP-0/*/1.response.md"))
+    assert not list(out_rev.glob("requests/CP-NEWS/*/1.response.md"))
+    assert (out_rev / "inputs" / "news_pack_sealed.json").read_bytes() == sealed
+
+    # Comparison sanitization excludes all news pack files, raw .eml, and display_only_url
+    dirty = {
+        "CP-0.md": b"# Clean",
+        "_news_pack.json": sealed,
+        "news_pack_sealed.json": sealed,
+        "inputs/news_pack_view.json": b'{"schema":"news_pack_model_view/1","items":[]}',
+        "private.eml": b"From: a@b.com\r\n\r\nSecret",
+        "local.json": b'{"item_kind":"run_local_email","subject":"Private"}',
+        "meta.json": json.dumps({"ok": 1, "display_only_url": PORTAL}).encode(),
+    }
+    cleaned = cpos._sanitize_comparison_files(dirty)
+    assert set(cleaned) == {"CP-0.md", "meta.json"}
+    assert PORTAL.encode() not in cleaned["meta.json"]
