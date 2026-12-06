@@ -136,6 +136,7 @@ export function MonitorLens({
   const noFactors = sectorMeans(eligibleScope).every(({ count }) => count === 0);
   const noPairs = showRec && !eligibleScope.some(hasScorePair);
   const rvLoaded = Boolean(monitor?.rvLoaded);
+  const shared = { rows: data.rows, periodKey, rvLoaded };
   const missing = [
     noFactors && "Fundamental credit",
     noPairs && "Credit Score × Valuation",
@@ -171,17 +172,14 @@ export function MonitorLens({
       )}
       <WorkbenchBentoRow>
         <MonitorSectorChartCard
-          rows={data.rows}
-          periodKey={periodKey}
-          rvLoaded={rvLoaded}
+          {...shared}
           expanded={expanded === "sector"}
           onToggleExpand={toggle.bind(null, "sector")}
         />
         <MonitorRatingTabbedCard
-          rows={data.rows}
+          {...shared}
           monitor={monitor}
-          periodKey={periodKey}
-          rvLoaded={rvLoaded}
+          portfolioActive={Boolean(fund)}
           expanded={expanded === "rating"}
           onToggleExpand={toggle.bind(null, "rating")}
         />
@@ -238,7 +236,7 @@ export function MonitorLens({
           onIssuer={onIssuer}
         />
         <ScopedSignalStrip
-          className="col-span-12 min-[1280px]:col-span-6"
+          className="col-span-12 @[1004px]:col-span-6"
           signalState={signalState}
           signalStories={signalStories}
         />

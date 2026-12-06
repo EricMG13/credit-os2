@@ -82,6 +82,9 @@ export type QuerySpec = {
 };
 export type HeatmapCell = { credit: number; valuation: number };
 type Ratios = Record<string, TypedCell>;
+type S = string | null;
+type N = number | null;
+type SN = string | number | null;
 export type QueryRow = {
   key: string;
   name?: string | null;
@@ -89,27 +92,21 @@ export type QueryRow = {
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios> };
   ratios?: Record<string, Ratios>;
   runState?: string;
-  runSector?: string | null;
-  taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;
-  composite?: string | null;
-  ratingRank?: number | null;
-  ratingBucket?: string | null;
+  runSector?: S;
+  currency?: S;
+  taxonomy?: { l1?: S } | null;
+  composite?: S;
+  ratingRank?: N;
+  ratingBucket?: S;
   rv?: Partial<
-    Record<"mid_3y_dm" | "mid_ytm" | "oas" | "Δ1W" | "Δ1M" | "ΔYTD", string | number | null>
+    Record<"mid_3y_dm" | "mid_ytm" | "Δ1W" | "Δ1M" | "ΔYTD" | "currency" | "Currency", SN>
   >;
-  runChanges?: {
-    bottomLine?: string | null;
-    keyFindings?: readonly string[];
-    limitations?: readonly string[];
-  } | null;
+  runChanges?: { bottomLine?: S; keyFindings?: readonly string[] } | null;
   storedDeltas?:
     | (Partial<
-        Record<
-          "dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf",
-          string | number | null
-        >
+        Record<"dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf", SN>
       > & {
-        gapReason?: string | null;
+        gapReason?: S;
       })
     | null;
   status?: "proposed" | "blank" | "na";
@@ -143,17 +140,18 @@ type PortfolioSummary = {
     weight: string | null;
   }[];
 };
-type RatingTransitions = Record<
-  "upgrades" | "downgrades" | "unchanged" | "matched" | "total",
-  number
-> &
-  Record<"priorMedianRank" | "latestMedianRank", number | null> &
-  Partial<Record<"priorMedianLabel" | "latestMedianLabel" | "gapReason", string | null>> & {
+type TrN = "upgrades" | "downgrades" | "unchanged" | "matched" | "total";
+type TrW = "portfolioWeightedPrior" | "portfolioWeightedLatest";
+type TrS = "priorMedianLabel" | "latestMedianLabel" | "gapReason" | "window" | `${TrW}Label`;
+type RatingTransitions = Record<TrN, number> &
+  Record<"priorMedianRank" | "latestMedianRank", N> &
+  Partial<Record<TrS, S> & Record<`${TrW}Rank`, N>> & {
     historyRetained?: boolean;
+    trendPoints?: readonly { date: string; medianRank?: N; weightedRank?: N }[];
   };
 export type IndexStatRow = { indexName: string } & Partial<
-  Record<"indexId" | "currency", string | null> &
-    Record<"avgPrice" | "ytm" | "dm3y" | "oas" | "zSpread" | "delta1m", string | number | null>
+  Record<"indexId" | "currency", S> &
+    Record<"avgPrice" | "ytm" | "dm3y" | "oas" | "zSpread" | "delta1m", SN>
 >;
 type MonitorSummary = {
   medianRank: number | null;

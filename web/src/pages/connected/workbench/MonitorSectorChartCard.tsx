@@ -11,129 +11,165 @@ import { isEligibleRun } from "./workbenchApi";
 import type { QueryRow } from "./workbenchTypes";
 
 type ModeId = "net_lev" | "ebitda_margin" | "market_1m";
+type Item = { v: string | null; u: string; c: string; k: string | null };
 const MODES = [
-  { id: "net_lev", label: "Median Net Leverage (×)", unit: "x" },
-  { id: "ebitda_margin", label: "Median EBITDA Margin (%)", unit: "%" },
-  { id: "market_1m", label: "Market Δ1M Price (pts)", unit: "pts" },
+  ["net_lev", "Median Net Leverage (×)", "x"],
+  ["ebitda_margin", "Median EBITDA Margin (%)", "%"],
+  ["market_1m", "Market Δ1M Price (pts)", "pts"],
 ] as const;
-export const ratioCell = (r: QueryRow, p: string | null, keys: readonly string[]) =>
-  keys.map((k) => (p ? (r.ratios?.[p] ?? r.cp1?.ratios[p]) : r.cp1?.ratio)?.[k]).find(Boolean);
-export function cohortMedian(values: readonly string[], unit: string) {
-  const m = values.length < 3 ? null : median(values);
-  return { count: values.length, median: m, display: m ? displayNumber(m, unit, "grid") : "–" };
+const M = "text-text-secondary";
+const LI =
+  "grid grid-cols-[minmax(7rem,1.2fr)_minmax(6rem,1.4fr)_auto_auto] items-center gap-3 py-1.5";
+export const fmtGrid = (v: string | number | null | undefined, u: string) =>
+  serviceText(displayNumber(v == null ? null : String(v), u, "grid"));
+export const rowCcy = (r: QueryRow) =>
+  String(r.rv?.currency ?? r.rv?.Currency ?? r.currency ?? "")
+    .trim()
+    .toUpperCase();
+const shift2 = (d: string) => {
+  const [s, b] = d.startsWith("-") ? ["-", d.slice(1)] : ["", d];
+  const [w = "0", f = ""] = b.split(".");
+  return dec(`${s}${w}${f.padEnd(2, "0").slice(0, 2)}${f.slice(2) ? `.${f.slice(2)}` : ""}`);
+};
+export function readRatio(r: QueryRow, p: string | null, ks: readonly string[], exp: "x" | "%") {
+  const src = p ? (r.ratios?.[p] ?? r.cp1?.ratios[p]) : r.cp1?.ratio;
+  const c = ks.map((k) => src?.[k]).find((x) => x?.value);
+  if (!c?.value) return null;
+  const [raw, u] = [c.value.trim(), c.unit.trim().toLowerCase()];
+  const f = exp === "%" && fractionUnit(u);
+  const d = dec(f || u === "%" ? raw.replace(/%$/, "") : raw);
+  const v = d === null ? null : f ? shift2(d) : !u || u === exp ? d : null;
+  const k = c.cohort_key ? Object.entries(c.cohort_key).sort().join("|") || null : null;
+  return { v, u: f ? "%" : u || exp, c: rowCcy(r), k };
+}
+export function cohortMedian(xs: readonly Item[], u: string, pk: string | null) {
+  const uq = (fn: (x: Item) => string | null) => new Set(xs.map(fn).filter(Boolean)).size > 1;
+  const ks = xs.flatMap((x) => (x.k ? [x.k] : []));
+  const mixK = new Set(ks).size > 1 || (pk == null && ks.length > 0 && ks.length < xs.length);
+  const bad = xs.length < 3 || uq((x) => x.u) || uq((x) => x.c) || mixK || xs.some((x) => !x.v);
+  const m = bad ? null : median(xs.flatMap((x) => (x.v ? [x.v] : [])));
+  return { count: xs.length, median: m, display: m ? displayNumber(m, u, "grid") : "–" };
 }
 export function WorkbenchTable(p: {
   label: string;
   headers: readonly string[];
-  children: ReactNode;
+  rows?: readonly (readonly string[])[];
+  children?: ReactNode;
 }) {
-  const ths = p.headers.map((h) => (
-    <th key={h} scope="col">
-      {h}
-    </th>
-  ));
   return (
     <div className="cs-cov-table-wrap" {...scrollRegion(true, p.label)}>
       <table className="cs-cov-table tabular-nums" aria-label={p.label}>
         <thead>
-          <tr>{ths}</tr>
+          <tr>
+            {p.headers.map((h) => (
+              <th key={h} scope="col">
+                {h}
+              </th>
+            ))}
+          </tr>
         </thead>
-        <tbody>{p.children}</tbody>
+        <tbody>
+          {p.rows?.map(([h, ...cs], i) => (
+            <tr key={`${h ?? ""}-${String(i)}`}>
+              <th scope="row">{h}</th>
+              {cs.map((v, j) => (
+                <td key={j}>{v}</td>
+              ))}
+            </tr>
+          )) ?? p.children}
+        </tbody>
       </table>
     </div>
   );
 }
-function readVal(r: QueryRow, p: string | null, mode: ModeId): string | null {
-  if (mode === "market_1m") return r.rv?.["Δ1M"] == null ? null : dec(String(r.rv["Δ1M"]).trim());
-  const c = ratioCell(
-    r,
-    p,
-    mode === "net_lev" ? ["net_debt_to_ebitda", "net_leverage"] : ["ebitda_margin"],
-  );
-  if (!c?.value) return null;
-  const raw = c.value.trim();
-  if (mode === "net_lev") return !c.unit || c.unit.toLowerCase() === "x" ? dec(raw) : null;
-  if (fractionUnit(c.unit)) {
-    const n = Number(dec(raw));
-    return Number.isFinite(n) ? dec(String(n * 100)) : null;
-  }
-  return !c.unit || c.unit === "%" ? dec(raw.replace(/%$/, "")) : null;
-}
-const bCls = (neg: boolean) =>
-  `absolute top-0 h-full rounded-full ${neg ? "bg-error-mark" : "bg-text-link"}`;
-function barProps(mid: string | null, max: number, neg: boolean) {
-  if (mid === null) return null;
-  const n = Number(mid);
-  const pct = Math.min(100, Math.max(4, Math.round((Math.abs(n) / max) * (neg ? 50 : 100))));
-  const style = { left: `${String(!neg ? 0 : n < 0 ? 50 - pct : 50)}%`, width: `${String(pct)}%` };
-  return <span className={bCls(n < 0)} style={style} />;
-}
-const LI =
-  "grid grid-cols-[minmax(7rem,1.2fr)_minmax(6rem,1.4fr)_auto_auto] items-center gap-3 py-1.5";
-
-export function MonitorSectorChartCard(p: {
-  rows: readonly QueryRow[];
-  periodKey: string | null;
-  rvLoaded: boolean;
-  expanded: boolean;
-  onToggleExpand: () => void;
+export function Chips<T extends string>(p: {
+  label: string;
+  items: readonly (readonly [T, string, ...unknown[]])[];
+  v: T;
+  set: (v: T) => void;
 }) {
+  return (
+    <div role="group" aria-label={p.label} className="flex flex-wrap gap-2">
+      {p.items.map(([id, t]) => (
+        <Chip key={id} pressed={p.v === id} onPress={p.set.bind(null, id)}>
+          {t}
+        </Chip>
+      ))}
+    </div>
+  );
+}
+function readItem(r: QueryRow, p: string | null, mode: ModeId): Item | null {
+  if (mode !== "market_1m") {
+    const [ks, u] =
+      mode === "net_lev" ? [["net_debt_to_ebitda", "net_leverage"], "x"] : [["ebitda_margin"], "%"];
+    return readRatio(r, p, ks, u as "x" | "%");
+  }
+  const v = r.rv?.["Δ1M"] == null ? null : dec(String(r.rv["Δ1M"]).trim());
+  return v === null ? null : { v, u: "pts", c: rowCcy(r), k: null };
+}
+function barEl(mid: string | null, max: number, neg: boolean) {
+  const n = mid === null ? NaN : Number(mid);
+  if (!Number.isFinite(n)) return null;
+  if (n === 0) return <span className="w-0" style={{ width: "0%" }} />;
+  const pct = Math.min(100, Math.max(4, Math.round((Math.abs(n) / max) * (neg ? 50 : 100))));
+  const st = { left: `${String(!neg ? 0 : n < 0 ? 50 - pct : 50)}%`, width: `${String(pct)}%` };
+  return (
+    <span
+      className={`absolute top-0 h-full rounded-full ${n < 0 ? "bg-chart-4" : "bg-text-link"}`}
+      style={st}
+    />
+  );
+}
+export function MonitorSectorChartCard(
+  p: Record<"rvLoaded" | "expanded", boolean> & {
+    rows: readonly QueryRow[];
+    periodKey: string | null;
+    onToggleExpand: () => void;
+  },
+) {
   const [mode, setMode] = useState<ModeId>("net_lev");
   const [plotRef, plotWidth] = useWidth<HTMLDivElement>(460);
+  const modes = p.rvLoaded ? MODES : MODES.slice(0, 2);
   const active: ModeId = !p.rvLoaded && mode === "market_1m" ? "net_lev" : mode;
-  const { label, unit } = MODES.find((m) => m.id === active) ?? MODES[0];
+  const [, label, unit] = MODES.find((m) => m[0] === active) ?? MODES[0];
   const eligible = p.rows.filter(isEligibleRun);
-  const grouped = new Map<string, string[]>();
-  for (const row of eligible) {
-    const l1 = row.taxonomy?.l1?.trim();
-    const sec =
-      (p.rvLoaded && l1 && l1 !== "Unclassified" ? l1 : null) ||
-      row.runSector?.trim() ||
-      "Unclassified";
-    const val = readVal(row, p.periodKey, active);
-    grouped.set(sec, [...(grouped.get(sec) ?? []), ...(val === null ? [] : [val])]);
+  const g = new Map<string, Item[]>();
+  for (const r of eligible) {
+    const l1 = r.taxonomy?.l1?.trim();
+    const k =
+      (p.rvLoaded && l1 && l1 !== "Unclassified" ? l1 : r.runSector?.trim()) || "Unclassified";
+    const it = readItem(r, p.periodKey, active);
+    g.set(k, [...(g.get(k) ?? []), ...(it ? [it] : [])]);
   }
-  const items = [...grouped.entries()]
+  const items = [...g.entries()]
     .sort(([a], [b]) => (a === "Unclassified" ? 1 : b === "Unclassified" ? -1 : a.localeCompare(b)))
-    .map(([sector, values]) => ({ sector, ...cohortMedian(values, unit) }));
-  if (
-    !p.rows.some((r) => r.taxonomy?.l1?.trim() || r.runSector?.trim()) &&
-    items.every((i) => i.median === null)
-  )
-    return null;
-  const nums = items.flatMap((i) =>
-    i.median && Number.isFinite(Number(i.median)) ? [Number(i.median)] : [],
-  );
-  const [hasNeg, maxMag, excl] = [
-    nums.some((v) => v < 0),
-    Math.max(1, ...nums.map(Math.abs)),
-    p.rows.length - eligible.length,
-  ];
-  const note = [
-    !p.rvLoaded && "RV Book not loaded — grouped by run sector",
-    excl > 0 && `${String(excl)} unverified or preview excluded`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const rowsEl = items.map(({ sector, count, median: mid, display }) => (
+    .map(([sector, values]) => ({ sector, ...cohortMedian(values, unit, p.periodKey) }));
+  const noSec = !p.rows.some((r) => r.taxonomy?.l1?.trim() || r.runSector?.trim());
+  const hasId = (id: ModeId) => eligible.some((r) => readItem(r, p.periodKey, id)?.v != null);
+  if ((noSec && items.every((i) => !i.median)) || !modes.some(([id]) => hasId(id))) return null;
+
+  const nums = items.flatMap((i) => (i.median ? [Number(i.median)] : [])).filter(Number.isFinite);
+  const neg = nums.some((v) => v < 0);
+  const maxMag = Math.max(1, ...nums.map(Math.abs));
+  const excl = p.rows.length - eligible.length;
+  const n1 = !p.rvLoaded && "RV Book not loaded — grouped by run sector";
+  const n2 = excl > 0 && `${String(excl)} unverified or preview excluded`;
+  const note = [n1, n2].filter(Boolean).join(" · ");
+  const lis = items.map(({ sector, count, median: mid, display }) => (
     <li key={sector} className={LI}>
       <span className="font-medium text-text-primary">{serviceText(sector)}</span>
       <span aria-hidden="true" className="relative h-2 rounded-full bg-surface-subtle">
-        {barProps(mid, maxMag, hasNeg)}
+        {barEl(mid, maxMag, neg)}
       </span>
-      <span className="flex items-center justify-end gap-1.5 text-right">
-        {mid !== null ? (
-          <>
-            {serviceText(display)} <Badge size="sm">computed</Badge>
-          </>
-        ) : (
-          <span className="text-text-secondary">–</span>
-        )}
+      <span className={`flex items-center justify-end gap-1.5 text-right ${mid ? "" : M}`}>
+        {mid ? serviceText(display) : "–"}
+        {mid && <Badge size="sm">computed</Badge>}
       </span>
-      <span className="min-w-14 text-right text-caption text-text-secondary">{`n = ${String(count)}${count < 3 ? " (< 3)" : ""}`}</span>
+      <span className={`min-w-14 text-right text-caption ${M}`}>
+        {`n = ${String(count)}${count < 3 ? " (< 3)" : ""}`}
+      </span>
     </li>
   ));
-
   return (
     <WorkbenchBentoCard
       title="Sector fundamentals"
@@ -143,16 +179,10 @@ export function MonitorSectorChartCard(p: {
       onToggleExpand={p.onToggleExpand}
     >
       <div className="grid gap-3">
-        <div role="group" aria-label="Sector metric" className="flex flex-wrap gap-2">
-          {(p.rvLoaded ? MODES : MODES.slice(0, 2)).map((m) => (
-            <Chip key={m.id} pressed={active === m.id} onPress={setMode.bind(null, m.id)}>
-              {m.label}
-            </Chip>
-          ))}
-        </div>
-        {note && <p className="text-caption text-text-secondary">{note}</p>}
+        <Chips label="Sector metric" items={modes} v={active} set={setMode} />
+        {note && <p className={`text-caption ${M}`}>{note}</p>}
         <div ref={plotRef} data-plot-width={plotWidth}>
-          <ul className="divide-y divide-border-hairline text-small tabular-nums">{rowsEl}</ul>
+          <ul className="divide-y divide-border-hairline text-small tabular-nums">{lis}</ul>
         </div>
       </div>
     </WorkbenchBentoCard>

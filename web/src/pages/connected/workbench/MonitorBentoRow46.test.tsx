@@ -1,191 +1,164 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { CoverageWorkbench } from "./CoverageWorkbench";
-import { MonitorMoversCard } from "./MonitorMoversCard";
-import { MonitorRatingTabbedCard } from "./MonitorRatingTabbedCard";
-import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
-import type { QueryPayload, QueryRow } from "./workbenchTypes";
+import { MonitorLens } from "./MonitorLens";
+import type { QueryPayload } from "./workbenchTypes";
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
+afterEach(cleanup);
+const cv = (v: string, unit: string, ck?: string[]) => ({ value: v, unit, cohort_key: ck });
+const cp = (l: string, m: string, u0 = "%", k?: string[], lu = "x") => ({
+  ratio: { net_debt_to_ebitda: cv(l, lu), ebitda_margin: cv(m, u0, k) },
 });
-
-const c = (value: string, unit: string) => ({
-  metric: unit,
-  period_label: "FY24",
-  unit,
-  value,
-  origin: "computed" as const,
-  cohort_key: null,
-  note: null,
-  gap_reason: null,
-});
-const rvs: Record<string, QueryRow["rv"]> = {
-  t1: { mid_3y_dm: "310", mid_ytm: "7.5", Δ1M: "1.5" },
-  t2: { mid_3y_dm: "340", mid_ytm: "8.0", Δ1W: "0.5", Δ1M: "-2.5", ΔYTD: "-3.0" },
-  t3: { mid_3y_dm: "400", mid_ytm: "9.0", Δ1M: "0.2" },
+const rv1 = { mid_3y_dm: "310", mid_ytm: "7.5", Δ1M: "1.5" };
+const rv2 = { mid_3y_dm: "340", mid_ytm: "8.0", Δ1W: "0.5", Δ1M: "-2.5", ΔYTD: "-3.0" };
+const [T1, E, D, u] = ["Technology", "Energy", "Delivered", undefined];
+const fc = cp("0", "0.1405", "fraction");
+const u1 = { composite: "BB", rv: rv1, currency: "USD", cp1: cp("3", "20") };
+const u2 = { composite: "BB", rv: rv1, currency: "EUR", cp1: cp("3", "20", "%", u, "%") };
+const rc = { bottomLine: "U." };
+const sd1 = { dm1W: "5", dm1M: "-25", oas1M: "12", dmSinceAsOf: "18" };
+const sd2 = { dm1W: "10", oas1M: "-40", gapReason: "No RV" };
+const bp = { name: "BP", runAsOf: "2026-11-15", runChanges: rc, storedDeltas: sd1 };
+const sf = { name: "SmallFirst", runAsOf: "2026-11-10", runChanges: rc, storedDeltas: sd2 };
+const mr = (s: string, rv?: object, x?: object) => {
+  const [key = "", s1, rs, composite, rk, l] = s.split("|");
+  const l1 = s1 === "T" ? T1 : E;
+  const b = { key, name: `I ${key}`, runState: rs || D, composite };
+  const e = { runSector: s1 === "T" ? "TechRun" : l1, taxonomy: { l1 } };
+  const cp1 = l ? cp(l, rv ? "24" : "20") : u;
+  return { ...b, ...e, ratingRank: rk ? Number(rk) : u, rv, cp1, ...x };
 };
-const [T, E, D] = ["Technology", "Energy", "Delivered"] as const;
-const specs: readonly [string, string, string, string, number?, string?][] = [
-  ["t1", D, T, "B+", 14, "3.0"],
-  ["t2", D, T, "B", 15, "4.0"],
-  ["t3", "Partial", T, "C", 21, "5.0"],
-  ["e1", D, E, "SD", 22, "6.0"],
-  ["e2", D, E, "D", 23, "7.0"],
-  ["e3", "Unverified", E, "B", 15, "9.9"],
-  ["e4", "Test preview", E, "B", 15, "9.9"],
-  ["n1", D, E, "NR"],
+const m3 = (p: string, fn: (i: number) => object) =>
+  [1, 2, 3].map((i) => ({ key: p + String(i), ...fn(i) }));
+const rows = [
+  mr("t1|T||B+|14|3", rv1, { runChanges: { bottomLine: "CP-8: Leverage fell." } }),
+  mr("t2|T||B *+||4", rv2, { name: "Tech Two" }),
+  mr("t3|T|Partial|C|21|5", { mid_3y_dm: "400", mid_ytm: "9.0", Δ1M: "0.2" }),
+  mr("e1|E||SD|22|6", u, bp),
+  mr("e2|E||D|23|7", u, sf),
+  mr("e3|E|Unverified|B|15|9.9", u, { name: "Bad", storedDeltas: { dm1M: "-999" } }),
+  mr("e4|E|Test preview|B|15|9.9"),
+  mr("n1|E||NR", u, { name: "YtdOnly", storedDeltas: { dmYtd: "500" } }),
+  ...m3("f", () => ({ taxonomy: { l1: "Frac" }, rv: { Δ1M: "-2" }, cp1: fc })),
+  ...m3("m", (i) => ({ taxonomy: { l1: "Mixed" }, cp1: cp("0", "12", "%", [String(i)]) })),
+  ...m3("u", (i) => (i - 3 ? u1 : u2)),
 ];
-const rows: QueryRow[] = specs.map(([k, st, l1, comp, rk, lev = ""]) => ({
-  key: k,
-  name: k === "t2" ? "Tech Two" : `Issuer ${k}`,
-  runState: st,
-  runSector: l1 === T ? "TechRun" : l1,
-  taxonomy: { l1 },
-  composite: comp,
-  ratingRank: rk,
-  rv: rvs[k],
-  ...(k === "t1" ? { runChanges: { bottomLine: "CP-8: Leverage fell." } } : {}),
-  cp1: lev
-    ? {
-        ratio: { net_debt_to_ebitda: c(lev, "x"), ebitda_margin: c(rvs[k] ? "24.0" : "20.0", "%") },
-        ratios: {},
-      }
-    : undefined,
-}));
-const mon = {
-  ...Object.fromEntries("hasCovenants hasDownside rvLoaded".split(" ").map((k) => [k, false])),
-  ...Object.fromEntries("outlooks runStates recommendations".split(" ").map((k) => [k, {}])),
-  rated: 7,
-  medianRank: 21,
-  cappedCount: 0,
-  medianDm: null,
-  medianChange: null,
-} as NonNullable<QueryPayload["monitor"]>;
-const noop = () => {};
-const props = { rows, periodKey: null, expanded: false, onToggleExpand: noop };
+type SR = string | RegExp;
 const reg = (n: string) => within(screen.getByRole("region", { name: n }));
-const clk = (
-  r: { getByRole: typeof screen.getByRole },
-  role: "button" | "tab",
-  n: string | RegExp,
-) => fireEvent.click(r.getByRole(role, { name: n }));
-
-it("computes n >= 3 sector medians, excludes Unverified/Test preview, and handles rvLoaded=false", () => {
-  const { rerender } = render(<MonitorSectorChartCard {...props} rvLoaded />);
-  const card = reg("Sector fundamentals");
-  expect(card.getByRole("button", { name: "Expand Sector fundamentals" })).toBeVisible();
-  expect(card.getByText("Technology").closest("li")).toHaveTextContent(/4\.00x.*computed.*n = 3/);
-  expect(card.getByText("Energy").closest("li")).toHaveTextContent(/–.*n = 2 \(< 3\)/);
-  clk(card, "button", "Median EBITDA Margin (%)");
-  expect(card.getByText("24.0%")).toBeVisible();
-  clk(card, "button", "Market Δ1M Price (pts)");
-  expect(card.getByText("0.2 pts")).toBeVisible();
-  rerender(<MonitorSectorChartCard {...props} rvLoaded={false} />);
-  expect(card.queryByRole("button", { name: "Market Δ1M Price (pts)" })).toBeNull();
-  expect(card.getByText(/RV Book not loaded — grouped by run sector/)).toBeVisible();
-  expect(card.getByText("TechRun").closest("li")).toHaveTextContent("4.00x");
-});
-
-it("gates Expand on chart vs table tabs (D253), draws 1..23 histogram, and shows honest transitions gap", () => {
-  const { rerender } = render(
-    <MonitorRatingTabbedCard {...props} monitor={mon} rvLoaded={false} />,
-  );
-  const card = reg("Ratings & index");
-  expect(card.getByRole("button", { name: "Expand Ratings & index" })).toBeVisible();
-  for (const l of ["C", "SD/RD", "D", "NR"]) expect(card.getByText(l)).toBeVisible();
-  clk(card, "tab", "Transitions");
-  expect(card.getByRole("button", { name: "Expand Ratings & index" })).toBeVisible();
-  expect(card.getByText("Retain RV history is off — no stored rating history")).toBeVisible();
-  clk(card, "tab", "Rating Averages");
-  expect(card.queryByRole("button", { name: /Expand/ })).toBeNull();
-  const avg = within(card.getByRole("table", { name: "Dynamic rating averages" }));
-  expect(avg.getByRole("row", { name: /CCC and below/ })).toHaveTextContent("6.00x");
-  expect(avg.getByRole("row", { name: /^B\b/ })).not.toHaveTextContent("9.90x");
-  expect(avg.getByRole("row", { name: /^B\b/ })).toHaveTextContent("–");
-  clk(card, "tab", "Index Stats");
-  expect(card.queryByRole("button", { name: /Expand/ })).toBeNull();
-  expect(card.getByText("RV Book not loaded")).toBeVisible();
-  const ratingTransitions = {
-    upgrades: 0,
-    downgrades: 3,
-    unchanged: 0,
-    matched: 3,
-    total: 3,
-    priorMedianRank: 15,
-    latestMedianRank: 16,
-  };
-  const indexStatistics = [
-    { indexName: "US HY", currency: "USD", avgPrice: "98.5", ytm: "7.2", dm3y: "350" },
-  ];
-  rerender(
-    <MonitorRatingTabbedCard
-      {...props}
-      rvLoaded
-      monitor={{ ...mon, rvLoaded: true, ratingTransitions, indexStatistics }}
-    />,
-  );
-  expect(card.getByRole("table", { name: "Index statistics" })).toHaveTextContent("US HY");
-  clk(card, "tab", "Transitions");
-  expect(card.getByText(/0 upgrades · 3 downgrades · 0 unchanged/)).toBeVisible();
-  expect(card.getByText(/Median composite rating:/).closest("p")).toHaveTextContent("B → B-");
-});
-
-it("renders MonitorMoversCard in Row 6 beside ScopedSignalStrip, switches modes, and opens IssuerInspector", async () => {
-  const e: string[] = [];
-  const z = Object.fromEntries(
-    "runStates runSectors ratingBuckets pathways currencies periods portfolios recReferences watchlists l2 l3 subGroup deskGroup"
-      .split(" ")
-      .map((k) => [k, e]),
-  );
-  const res = (data: unknown) =>
-    Promise.resolve(
-      Response.json({ schemaVersion: 2, snapshotRevision: "rev", warnings: e, data }),
+type R = ReturnType<typeof reg>;
+const vis = (r: R, ...ts: SR[]) => {
+  for (const t of ts) expect(r.getByText(t)).toBeVisible();
+};
+const non = (r: R, ...ts: SR[]) => {
+  for (const t of ts) expect(r.queryByText(t)).toBeNull();
+};
+const tc = (e: Element | null, s: SR) => expect(e).toHaveTextContent(s);
+const qb = (r: R, n: SR) => {
+  expect(r.queryByRole("button", { name: n })).toBeNull();
+};
+const exp = (r: R, n: string) =>
+  expect(r.getByRole("button", { name: `Expand ${n}` })).toBeVisible();
+const go = (r: R, role: "button" | "tab", n: SR, ...ts: SR[]) => {
+  fireEvent.click(r.getByRole(role, { name: n }));
+  vis(r, ...ts);
+};
+const z = <V,>(s: string, v: V) => Object.fromEntries(s.split(" ").map((k) => [k, v]));
+const tr0 = { ...z("upgrades unchanged matched", 0), downgrades: 3, total: 3 };
+const g0 = "No RV snapshot";
+const tr1 = { priorMedianRank: 15, latestMedianRank: 16, gapReason: g0 };
+const tr = (o?: object) => ({ ...tr0, ...tr1, ...o });
+const mA = { rated: 7, medianRank: 21, cappedCount: 0, medianDm: null, medianChange: null };
+const mB = z("hasCovenants hasDownside rvLoaded", false);
+const m0 = { ...mA, ...mB, ...z("outlooks runStates recommendations", {}) };
+const x0 = { unverified: 1, preview: 1, missing: 0 };
+const d0 = { signalState: "ok", signalStories: {}, excludedCounts: x0 };
+const bA = { showRec: false, canStart: false, activeCell: null, onSelectCell: () => {} };
+const mkLens =
+  (onI: () => void) =>
+  (r: unknown[], mon?: object, portfolioSummary: unknown = null) => {
+    const q = { ...d0, rows: r, totalCount: r.length, portfolioSummary };
+    return (
+      <MonitorLens
+        {...bA}
+        onIssuer={onI}
+        heatmapRows={r as QueryPayload["rows"]}
+        data={{ ...q, monitor: { ...m0, ...mon } } as unknown as QueryPayload}
+        children={<span />}
+      />
     );
-  const meta = {
-    ...z,
-    totalCount: rows.length,
-    rvLoaded: true,
-    signalState: "ok",
-    taxonomy: { l1: ["Technology", "Energy"], ...z },
   };
-  const query = {
-    rows,
-    totalCount: rows.length,
-    portfolioSummary: null,
-    signalState: "ok",
-    signalStories: {},
-    excludedCounts: { unverified: 1, preview: 1, missing: 0 },
-    monitor: { ...mon, rvLoaded: true, medianDm: "340", medianChange: "0.2" },
+it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics and guards", () => {
+  const onIssuer = vi.fn();
+  const lens = mkLens(onIssuer);
+  const d = (i: number) => `2026-1${String(i)}-01`;
+  const w = [21.6, 22, 23];
+  const pts = [15, 15, 16].map((medianRank, i) => ({ date: d(i), medianRank, weightedRank: w[i] }));
+  const wA = { matched: 3, priorMedianRank: null, gapReason: "No prior", window: "3M" };
+  const wB = { portfolioWeightedPriorRank: 21.6, portfolioWeightedLatestRank: 23 };
+  const wTr = tr({ ...wA, ...wB, trendPoints: pts });
+  const cc = { compliant: 1, ...z("watch breached unknown", 0) };
+  const fA = { matchedPositions: 1, weightLabel: "%", complianceCounts: cc };
+  const fund = { ...fA, ...z("limits uncoveredHoldings", []) };
+  const idx = [{ indexName: "US HY", currency: "USD", avgPrice: "98.5", ytm: "7.2", dm3y: "350" }];
+  const m1A = { rvLoaded: true, medianDm: "340", medianChange: "0.2" };
+  const m1 = { ...m1A, indexStatistics: idx, ratingTransitions: wTr };
+  const { rerender, container } = render(lens(rows, m1, fund));
+  const [sec, rat] = [reg("Sector fundamentals"), reg("Ratings & index")];
+  const li = (t: string) => sec.getByText(t).closest("li");
+  const goTab = (n: string, ...ts: SR[]) => {
+    go(rat, "tab", n, ...ts);
+    qb(rat, /Expand/);
   };
-  vi.stubGlobal("fetch", (u: string) =>
-    res(u.endsWith("/meta") ? meta : u.includes("/issuer/") ? rows[1] : query),
-  );
-  render(<CoverageWorkbench />);
-  const moversEl = await screen.findByRole("region", { name: "Biggest movers" });
-  const movers = within(moversEl);
-  expect(movers.queryByRole("button", { name: /Expand/ })).toBeNull();
-  expect(movers.getByText(/Largest Price Gains \/ Declines/)).toBeVisible();
-  expect(movers.getByText("(2.5 pts)")).toBeVisible();
-  const signal = screen.getByRole("region", { name: "Scoped Signal" });
-  expect(signal).toHaveClass("min-[1280px]:col-span-6");
-  expect(signal.parentElement).toBe(moversEl.parentElement);
-  clk(movers, "button", "Stored Spread Movers");
-  expect(movers.getByText(/No stored RV history/)).toBeVisible();
-  clk(movers, "button", "Published Run Changes");
-  expect(movers.getByText("Changes since the last run: Leverage fell.")).toBeVisible();
-  expect(movers.queryByText(/\bCP-8\b/)).toBeNull();
-  clk(movers, "button", "Workbook Price Movers");
-  clk(movers, "button", "Tech Two");
-  expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
-});
-
-const rowsEl = (sRow: QueryRow) => <MonitorMoversCard rows={[sRow]} rvLoaded fullWidth={false} />;
-it("displays stored spread movers when history deltas exist", () => {
-  render(rowsEl({ key: "s1", name: "Spread Co", storedDeltas: { dm1M: "-25", oas1M: "12" } }));
-  const card = reg("Biggest movers");
-  clk(card, "button", "Stored Spread Movers");
-  for (const t of ["computed from stored RV history", "(25bps)", "12bps"])
-    expect(card.getByText(t)).toBeVisible();
+  const rr = (n: RegExp, t: string) => tc(rat.getByRole("row", { name: n }), t);
+  exp(sec, "Sector fundamentals");
+  tc(li(T1), /4\.00x.*computed.*n = 3/);
+  tc(li(E), /–.*n = 2 \(< 3\)/);
+  expect(li("Frac")?.querySelector(".w-0")).not.toBeNull();
+  go(sec, "button", /EBITDA/, "24.0%", "14.1%");
+  tc(li("Mixed"), "–");
+  go(sec, "button", /Market Δ1M/, "0.2 pts");
+  expect(container.querySelector(".bg-chart-4")).not.toBeNull();
+  expect(container.querySelector(".bg-error-mark")).toBeNull();
+  exp(rat, "Ratings & index");
+  vis(rat, "C", "SD/RD", "D", "NR");
+  tc(rat.getByText("B").parentElement, "B1");
+  go(rat, "tab", "Transitions", /Portfolio-weighted rating: SD\/RD → D \(computed\)/, "No prior");
+  exp(rat, "Ratings & index");
+  expect(rat.getByRole("img", { name: "Composite rating trend" })).toBeVisible();
+  go(rat, "button", "1M");
+  expect(rat.queryByRole("img", { name: "Composite rating trend" })).toBeNull();
+  qb(rat, /Expand/);
+  goTab("Rating Averages");
+  rr(/CCC and below/, "6.00x");
+  rr(/^B\b/, "B2–––––");
+  rr(/^BB\b/, "BB3–––––");
+  goTab("Index Statistics");
+  tc(rat.getByRole("table", { name: "Index statistics" }), "US HY");
+  const mEl = screen.getByRole("region", { name: "Biggest movers" });
+  const [mov, sig] = [within(mEl), screen.getByRole("region", { name: "Scoped Signal" })];
+  qb(mov, /Expand/);
+  vis(mov, "(2.5 pts)");
+  expect(sig).toHaveClass("@[1004px]:col-span-6");
+  expect(sig.parentElement).toBe(mEl.parentElement);
+  go(mov, "button", /Stored Spread/);
+  non(mov, "YtdOnly", "Bad");
+  tc(mov.getAllByRole("row")[1] ?? null, "SmallFirst");
+  expect(mov.getByRole("button", { name: "BP" })).toHaveClass("min-w-8");
+  go(mov, "button", /Published Run/, "Changes since the last run: Leverage fell.");
+  vis(mov, "computed from stored RV history", "18bps (2026-11-15)", "No RV (2026-11-10)");
+  non(mov, /\bCP-8\b/);
+  go(mov, "button", /Workbook Price/);
+  const t2 = mov.getByRole("button", { name: "Tech Two" });
+  expect(t2).toHaveClass("min-w-8", "whitespace-normal!");
+  fireEvent.click(t2);
+  expect(onIssuer).toHaveBeenCalledWith("t2", expect.anything());
+  rerender(lens(rows.slice(0, 3), { ratingTransitions: tr() }));
+  qb(sec, /Market Δ1M/);
+  vis(sec, /RV Book not loaded — grouped by run sector/);
+  tc(li("TechRun"), "4.00x");
+  goTab("Transitions", "No RV snapshot");
+  go(rat, "tab", "Index Statistics", "RV Book not loaded");
+  go(mov, "button", /Stored Spread/, /No stored RV history/);
+  rerender(lens([{ key: "empty", taxonomy: { l1: "Tech" }, composite: "B" }], { rvLoaded: true }));
+  expect(screen.queryByRole("region", { name: "Sector fundamentals" })).toBeNull();
+  go(rat, "tab", "Transitions", "Retain RV history is off — no stored rating history");
 });

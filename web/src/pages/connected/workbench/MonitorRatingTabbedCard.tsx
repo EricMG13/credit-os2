@@ -1,23 +1,26 @@
 import { useState } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/base/badges/badges";
-import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { dec } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
-import { cohortMedian, ratioCell, WorkbenchTable } from "./MonitorSectorChartCard";
+import * as SC from "./MonitorSectorChartCard";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
 import { isEligibleRun } from "./workbenchApi";
 import type { IndexStatRow, QueryPayload, QueryRow } from "./workbenchTypes";
 
 type TabId = "histogram" | "transitions" | "averages" | "index";
+type WinId = "1M" | "3M" | "6M" | "1Y";
+type Tr = NonNullable<NonNullable<QueryPayload["monitor"]>["ratingTransitions"]>;
+const WIN_DAYS: Record<WinId, number> = { "1M": 31, "3M": 92, "6M": 184, "1Y": 366 };
+const WIN_C = (["1M", "3M", "6M", "1Y"] as const).map((w) => [w, w] as const);
 const RATINGS =
   "AAA AA+ AA AA- A+ A A- BBB+ BBB BBB- BB+ BB BB- B+ B B- CCC+ CCC CCC- CC C SD/RD D".split(" ");
 const MOODYS =
   "AAA AA1 AA2 AA3 A1 A2 A3 BAA1 BAA2 BAA3 BA1 BA2 BA3 B1 B2 B3 CAA1 CAA2 CAA3 CA".split(" ");
 const BUCKETS = "BBB and above,BB,B,CCC and below,NR".split(",");
 const TABS =
-  "histogram:Histogram,transitions:Transitions,averages:Rating Averages,index:Index Stats"
+  "histogram:Histogram,transitions:Transitions,averages:Rating Averages,index:Index Statistics"
     .split(",")
     .map((s) => s.split(":") as [TabId, string]);
 const AVG_HDR = "Bucket,n,Net Lev,Gross Lev,Int Cov,Mid 3Y DM,Mid YTM".split(",");
@@ -25,137 +28,151 @@ const IDX_HDR = "Index,Ccy,Avg Price,YTM,3Y DM,OAS,Z-Spread,Δ1M".split(",");
 const IDX_COLS = "avgPrice:,ytm:%,dm3y:bps,oas:bps,zSpread:bps,delta1m:pts"
   .split(",")
   .map((s) => s.split(":") as [keyof IndexStatRow, string]);
-const AVG_SPECS = [
-  ["x", ["net_debt_to_ebitda", "net_leverage"]],
-  ["x", ["total_debt_to_ebitda", "gross_leverage"]],
-  ["x", ["ebitda_to_cash_interest"]],
-  ["bps", "dm"],
-  ["%", "ytm"],
-] as const;
+const AVG_S =
+  "net_debt_to_ebitda net_leverage|total_debt_to_ebitda gross_leverage|ebitda_to_cash_interest|dm|ytm".split(
+    "|",
+  );
+const M = "text-small text-text-secondary";
+const NO_IDX = ["RV Book not loaded", "No Index Statistics supplied in the loaded RV Book"];
+const P_GRID = "grid grid-cols-1 gap-x-4 gap-y-1 text-caption tabular-nums min-[420px]:grid-cols-2";
+const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
 
 function rankOf(r: QueryRow): number | null {
   const rk = r.ratingRank;
   if (rk != null && Number.isInteger(rk) && rk >= 1 && rk <= 23) return rk;
-  const clean = (r.composite ?? "")
-    .trim()
-    .toUpperCase()
-    .replace(/\*[+-]?$/, "");
-  if (!clean || clean === "NR") return null;
-  if (clean === "SD" || clean === "RD" || clean === "SD/RD") return 22;
-  const i = RATINGS.indexOf(clean);
-  return i >= 0 ? i + 1 : ((m) => (m >= 0 ? m + 1 : null))(MOODYS.indexOf(clean));
+  const raw = (r.composite ?? "").trim().toUpperCase();
+  const c = raw.replace(/\s*\*[+-]?$/, "");
+  if (!c || c === "NR") return null;
+  if (c === "SD" || c === "RD" || c === "SD/RD") return 22;
+  const i = RATINGS.indexOf(c);
+  return i >= 0 ? i + 1 : ((m) => (m >= 0 ? m + 1 : null))(MOODYS.indexOf(c));
 }
-function bucketOf(r: QueryRow) {
-  if (r.ratingBucket?.trim()) return r.ratingBucket.trim();
-  const rk = rankOf(r);
-  return rk === null
-    ? "NR"
-    : rk <= 10
-      ? "BBB and above"
-      : rk <= 13
-        ? "BB"
-        : rk <= 16
-          ? "B"
-          : "CCC and below";
-}
-const fmt = (v: string | number | null | undefined, u: string) =>
-  serviceText(displayNumber(v == null ? null : String(v), u, "grid"));
-const rl = (l: string | null | undefined, r: number | null) =>
-  serviceText(l ?? (r ? (RATINGS[r - 1] ?? "–") : "–"));
-const avgCell = (
-  g: readonly QueryRow[],
-  p: string | null,
-  u: string,
-  s: readonly string[] | "dm" | "ytm",
-) => {
-  const vals = g.flatMap((r) => {
-    const raw =
-      s === "dm" ? r.rv?.mid_3y_dm : s === "ytm" ? r.rv?.mid_ytm : ratioCell(r, p, s)?.value;
-    const d = raw == null ? null : dec(String(raw).trim().replace(/%$/, ""));
-    return d === null ? [] : [d];
+const bucketOf = (r: QueryRow) =>
+  r.ratingBucket?.trim() ||
+  BUCKETS[((rk) => (rk === null ? 4 : rk <= 10 ? 0 : rk <= 13 ? 1 : rk <= 16 ? 2 : 3))(rankOf(r))];
+const rl = (l?: string | null, r?: number | null) =>
+  serviceText(
+    l?.trim() || (ok(r) && r >= 0.5 && r < 23.5 ? (RATINGS[Math.floor(r + 0.5) - 1] ?? "–") : "–"),
+  );
+const trPair = (t: Tr, w?: boolean) =>
+  w
+    ? `${rl(t.portfolioWeightedPriorLabel, t.portfolioWeightedPriorRank)} → ${rl(t.portfolioWeightedLatestLabel, t.portfolioWeightedLatestRank)}`
+    : `${rl(t.priorMedianLabel, t.priorMedianRank)} → ${rl(t.latestMedianLabel, t.latestMedianRank)}`;
+function avgCell(g: readonly QueryRow[], p: string | null, s: string) {
+  const u = s === "dm" ? "bps" : s === "ytm" ? "%" : "x";
+  const items = g.flatMap((r) => {
+    if (s !== "dm" && s !== "ytm")
+      return ((it) => (it ? [it] : []))(SC.readRatio(r, p, s.split(" "), "x"));
+    const raw = s === "dm" ? r.rv?.mid_3y_dm : r.rv?.mid_ytm;
+    const v = raw == null ? null : dec(String(raw).trim().replace(/%$/, ""));
+    return v === null ? [] : [{ v, u, c: SC.rowCcy(r), k: null }];
   });
-  return cohortMedian(vals, u).display;
-};
-const HGRID = "grid grid-cols-1 gap-x-4 gap-y-1 text-caption tabular-nums min-[420px]:grid-cols-2";
-const HROW = "grid grid-cols-[3.25rem_1fr_2rem] items-center gap-2 py-0.5";
-const MUTED = "text-small text-text-secondary";
-
-export function MonitorRatingTabbedCard(p: {
-  rows: readonly QueryRow[];
-  monitor?: QueryPayload["monitor"];
-  periodKey: string | null;
-  rvLoaded: boolean;
-  expanded: boolean;
-  onToggleExpand: () => void;
-}) {
+  return SC.cohortMedian(items, u, p).display;
+}
+function trendSvg(pts: NonNullable<Tr["trendPoints"]>, showW: boolean) {
+  const vs = pts.flatMap((p) => [p.medianRank, showW ? p.weightedRank : null]).filter(ok);
+  const lo = Math.max(1, Math.floor(Math.min(...vs)));
+  const hi = Math.min(23, Math.ceil(Math.max(...vs)));
+  const dOf = (k: "medianRank" | "weightedRank") =>
+    pts
+      .map((p, i) => {
+        const v = p[k];
+        if (!ok(v)) return "";
+        const x = (42 + (i / Math.max(1, pts.length - 1)) * 276).toFixed(1);
+        const y = (14 + ((v - lo) / Math.max(1, hi - lo)) * 78).toFixed(1);
+        return `${i && ok(pts[i - 1]?.[k]) ? "L" : "M"}${x},${y}${!ok(pts[i - 1]?.[k]) && !ok(pts[i + 1]?.[k]) ? "h0.5" : ""}`;
+      })
+      .join(" ");
+  const [mD, wD] = [dOf("medianRank"), showW ? dOf("weightedRank") : ""];
+  const dt = (i: number) => serviceText(pts.at(i)?.date ?? "");
+  const tx = (x: number, y: number, s: string) => (
+    <text x={x} y={y}>
+      {s}
+    </text>
+  );
+  return (
+    <svg
+      role="img"
+      aria-label="Composite rating trend"
+      viewBox="0 0 360 112"
+      className="h-28 w-full fill-current"
+      fontSize={12}
+    >
+      <g fill="none" strokeWidth={2}>
+        {mD && <path d={mD} stroke="var(--color-chart-1)" />}
+        {wD && <path d={wD} stroke="var(--color-chart-2)" strokeDasharray="4 3" />}
+      </g>
+      {tx(2, 18, rl(null, lo))}
+      {tx(2, 96, rl(null, hi))}
+      {tx(42, 110, dt(0))}
+      {tx(245, 110, dt(-1))}
+    </svg>
+  );
+}
+export function MonitorRatingTabbedCard(
+  p: Record<"rvLoaded" | "expanded", boolean> & {
+    rows: readonly QueryRow[];
+    monitor?: QueryPayload["monitor"];
+    periodKey: string | null;
+    portfolioActive?: boolean;
+    onToggleExpand: () => void;
+  },
+) {
   const [tab, setTab] = useState<TabId>("histogram");
+  const [selWin, setSelWin] = useState<WinId | null>(null);
   const [plotRef, plotWidth] = useWidth<HTMLDivElement>(460);
   const tr = p.monitor?.ratingTransitions ?? null;
-  const indexRows: readonly IndexStatRow[] = p.monitor?.indexStatistics ?? [];
-  if (!p.rows.some((r) => rankOf(r) !== null) && !tr && !(p.rvLoaded && indexRows.length > 0))
+  const idxRows: readonly IndexStatRow[] = p.monitor?.indexStatistics ?? [];
+  const eligible = p.rows.filter(isEligibleRun);
+  if (!eligible.some((r) => rankOf(r) !== null) && !tr && !(p.rvLoaded && idxRows.length > 0))
     return null;
 
-  const counts = new Map<string, number>([...RATINGS, "NR"].map((l) => [l, 0]));
-  for (const r of p.rows) {
-    const rk = rankOf(r);
-    const l = rk ? (RATINGS[rk - 1] ?? "NR") : "NR";
+  const counts = new Map<string, number>();
+  eligible.forEach((r) => {
+    const l = RATINGS[(rankOf(r) ?? 0) - 1] ?? "NR";
     counts.set(l, (counts.get(l) ?? 0) + 1);
-  }
+  });
   const maxC = Math.max(1, ...counts.values());
-  const eligible = p.rows.filter(isEligibleRun);
-  const bucketRows = BUCKETS.map((b) => {
+  const avgRows = BUCKETS.flatMap((b) => {
     const g = eligible.filter((r) => bucketOf(r) === b);
-    return {
-      bucket: b,
-      n: g.length,
-      cells: AVG_SPECS.map(([u, s]) => avgCell(g, p.periodKey, u, s)),
-    };
-  }).filter((i) => i.n > 0);
-  const hasTr =
-    Boolean(tr) && tr?.historyRetained !== false && !(tr?.matched === 0 && tr.gapReason);
-  const trGap =
-    tr?.historyRetained && tr.gapReason
-      ? serviceText(tr.gapReason)
-      : "Retain RV history is off — no stored rating history";
-  const idxGap = !p.rvLoaded
-    ? "RV Book not loaded"
-    : "No Index Statistics supplied in the loaded RV Book";
-  const view = tab === "histogram" || tab === "transitions" ? "chart" : "table";
-  const onTab = (k: unknown) => {
-    setTab(k as TabId);
-  };
-  const histRows = [...RATINGS, "NR"].map((label) => {
-    const c = counts.get(label) ?? 0;
-    const style = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
+    return g.length
+      ? [[b, String(g.length), ...AVG_S.map((s) => serviceText(avgCell(g, p.periodKey, s)))]]
+      : [];
+  });
+  const iRows = idxRows.map((i) => [
+    serviceText(i.indexName || "–"),
+    serviceText(i.currency || "–"),
+    ...IDX_COLS.map(([k, u]) => SC.fmtGrid(i[k], u)),
+  ]);
+  const win = selWin ?? (WIN_C.some(([w]) => w === tr?.window) ? (tr?.window as WinId) : "3M");
+  const hasTr = Boolean(tr && tr.historyRetained !== false && (tr.matched > 0 || !tr.gapReason));
+  const gap =
+    !tr || tr.historyRetained === false
+      ? "Retain RV history is off — no stored rating history"
+      : serviceText(tr.gapReason || "No stored rating history");
+  const wp = hasTr && tr && p.portfolioActive ? trPair(tr, true) : "";
+  const sorted = [...(tr?.trendPoints ?? [])].sort((a, b) => a.date.localeCompare(b.date));
+  const last = Date.parse(sorted.at(-1)?.date ?? "");
+  const day = WIN_DAYS[win] * 86_4e5;
+  const cut = selWin && selWin !== tr?.window && !Number.isNaN(last) ? last - day : -Infinity;
+  const pts = sorted.filter((pt) => !(Date.parse(pt.date) < cut));
+  const hasChart =
+    hasTr &&
+    pts.filter((x) => ok(x.medianRank) || (p.portfolioActive && ok(x.weightedRank))).length >= 3;
+  const view = tab === "histogram" || (tab === "transitions" && hasChart) ? "chart" : "table";
+  const hEls = [...RATINGS, "NR"].map((l) => {
+    const c = counts.get(l) ?? 0;
+    const st = { width: `${String(Math.max(4, Math.round((c / maxC) * 100)))}%` };
     return (
-      <div key={label} className={HROW}>
-        <span className="font-medium text-text-primary">{label}</span>
+      <div key={l} className="grid grid-cols-[3.25rem_1fr_2rem] items-center gap-2 py-0.5">
+        <span className="font-medium text-text-primary">{l}</span>
         <span aria-hidden="true" className="h-2 rounded-full bg-surface-subtle">
-          {c > 0 && <span className="block h-full rounded-full bg-text-link" style={style} />}
+          {c > 0 && <span className="block h-full rounded-full bg-text-link" style={st} />}
         </span>
         <span className="text-right text-text-secondary">{c}</span>
       </div>
     );
   });
-  const avgEl = bucketRows.map((r) => (
-    <tr key={r.bucket}>
-      <th scope="row">{r.bucket}</th>
-      <td>{r.n}</td>
-      {r.cells.map((v, i) => (
-        <td key={i}>{serviceText(v)}</td>
-      ))}
-    </tr>
-  ));
-  const idxEl = indexRows.map((i, idx) => (
-    <tr key={i.indexId ?? `${i.indexName}-${String(idx)}`}>
-      <th scope="row">{serviceText(i.indexName || "–")}</th>
-      <td>{serviceText(i.currency || "–")}</td>
-      {IDX_COLS.map(([k, u]) => (
-        <td key={k}>{fmt(i[k], u)}</td>
-      ))}
-    </tr>
-  ));
-
   return (
     <WorkbenchBentoCard
       title="Ratings & index"
@@ -165,30 +182,42 @@ export function MonitorRatingTabbedCard(p: {
       expanded={p.expanded}
       onToggleExpand={p.onToggleExpand}
     >
-      <Tabs selectedKey={tab} onSelectionChange={onTab} className="grid gap-3">
+      <Tabs
+        selectedKey={tab}
+        onSelectionChange={(k) => {
+          setTab(k as TabId);
+        }}
+        className="grid gap-3"
+      >
         <TabList aria-label="Rating and index views" className="border-b border-border-hairline">
-          {TABS.map(([id, label]) => (
+          {TABS.map(([id, l]) => (
             <Tab id={id} key={id} className="min-h-8 pt-1 pb-2">
-              {label}
+              {l}
             </Tab>
           ))}
         </TabList>
         <TabPanel id="histogram">
-          <div ref={plotRef} data-plot-width={plotWidth} className={HGRID}>
-            {histRows}
+          <div ref={plotRef} data-plot-width={plotWidth} className={P_GRID}>
+            {hEls}
           </div>
         </TabPanel>
         <TabPanel id="transitions" className="grid gap-2 text-small tabular-nums">
           {hasTr && tr ? (
             <>
               <div className="flex flex-wrap items-center gap-2">
+                <SC.Chips label="Rating trend window" items={WIN_C} v={win} set={setSelWin} />
                 <Badge size="sm">computed</Badge>
-                <span>{`${String(tr.upgrades)} upgrades · ${String(tr.downgrades)} downgrades · ${String(tr.unchanged)} unchanged (${String(tr.matched)} / ${String(tr.total)})`}</span>
               </div>
-              <p className="text-text-secondary">{`Median composite rating: ${rl(tr.priorMedianLabel, tr.priorMedianRank)} → ${rl(tr.latestMedianLabel, tr.latestMedianRank)}`}</p>
+              <span>{`${String(tr.upgrades)} upgrades · ${String(tr.downgrades)} downgrades · ${String(tr.unchanged)} unchanged (${String(tr.matched)} / ${String(tr.total)})`}</span>
+              <p className={M}>{`Median composite rating: ${trPair(tr)}`}</p>
+              {wp && wp !== "– → –" && (
+                <p className={M}>{`Portfolio-weighted rating: ${wp} (computed)`}</p>
+              )}
+              {tr.gapReason && <p className={M}>{serviceText(tr.gapReason)}</p>}
+              {hasChart && trendSvg(pts, Boolean(p.portfolioActive))}
             </>
           ) : (
-            <p className={MUTED}>{trGap}</p>
+            <p className={M}>{gap}</p>
           )}
         </TabPanel>
         <TabPanel id="averages" className="grid gap-2">
@@ -196,17 +225,13 @@ export function MonitorRatingTabbedCard(p: {
             <Badge size="sm">computed</Badge>
             <span>n ≥ 3 per metric · Unverified &amp; preview excluded</span>
           </div>
-          <WorkbenchTable label="Dynamic rating averages" headers={AVG_HDR}>
-            {avgEl}
-          </WorkbenchTable>
+          <SC.WorkbenchTable label="Dynamic rating averages" headers={AVG_HDR} rows={avgRows} />
         </TabPanel>
         <TabPanel id="index" className="grid gap-2">
-          {p.rvLoaded && indexRows.length > 0 ? (
-            <WorkbenchTable label="Index statistics" headers={IDX_HDR}>
-              {idxEl}
-            </WorkbenchTable>
+          {p.rvLoaded && iRows.length > 0 ? (
+            <SC.WorkbenchTable label="Index statistics" headers={IDX_HDR} rows={iRows} />
           ) : (
-            <p className={MUTED}>{idxGap}</p>
+            <p className={M}>{NO_IDX[p.rvLoaded ? 1 : 0]}</p>
           )}
         </TabPanel>
       </Tabs>
