@@ -58,6 +58,7 @@ const isPaletteShortcut = (event: globalThis.KeyboardEvent) => {
 type Props = ComponentProps<typeof Shell> & {
   quickItems?: readonly PaletteDestination[];
   headerExtra?: ReactNode;
+  onPaletteOpenChange?: (open: boolean) => void;
 };
 
 /** Connected workspace chrome; the page still scrolls in the window. */
@@ -108,6 +109,11 @@ export function CleanShell(props: Props) {
     };
   }, []);
 
+  const { onPaletteOpenChange } = props;
+  useEffect(() => {
+    onPaletteOpenChange?.(paletteOpen);
+  }, [onPaletteOpenChange, paletteOpen]);
+
   const closePalette = useCallback(() => {
     setPaletteOpen(false);
   }, []);
@@ -150,15 +156,16 @@ export function CleanShell(props: Props) {
             onClick={() => {
               setPaletteOpen(true);
             }}
-            title="Search or jump to a page"
+            title="Search issuers, watchlists, or metrics"
             aria-keyshortcuts="Meta+K Control+K"
             aria-haspopup="dialog"
             aria-expanded={paletteOpen}
-            className="cs-util-btn cs-search"
+            className="cs-util-btn cs-search min-h-8 min-w-8 outline-focus focus-visible:outline-2"
           >
-            <SearchLg aria-hidden className="size-4 text-[var(--cs-ink-muted)]" />
-            <span>
-              Search<span className="sr-only">, open command palette</span>
+            <SearchLg aria-hidden className="size-4 shrink-0 text-[var(--cs-ink-muted)]" />
+            <span className="truncate">
+              Search issuers, watchlists, or metrics…
+              <span className="sr-only">, open command palette</span>
             </span>
             <KeyCaps keys={[MOD_KEY_LABEL, "K"]} />
           </button>

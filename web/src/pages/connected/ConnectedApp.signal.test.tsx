@@ -134,7 +134,11 @@ describe("Admin navigation", () => {
         );
       } else {
         expect(rail().queryByRole("link", { name: "Admin" })).toBeNull();
-        fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: "Search issuers, watchlists, or metrics…, open command palette",
+          }),
+        );
         fireEvent.change(screen.getByRole("combobox"), { target: { value: "admin" } });
         expect(screen.queryByRole("option", { name: "Admin" })).toBeNull();
       }

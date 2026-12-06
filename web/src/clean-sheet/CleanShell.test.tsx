@@ -208,7 +208,9 @@ describe("CleanShell", () => {
     fireEvent.keyDown(combobox, { key: "k", ctrlKey: true });
     expect(dialog).not.toHaveAttribute("open");
     expect(filterInput).toHaveFocus();
-    const searchButton = screen.getByRole("button", { name: "Search, open command palette" });
+    const searchButton = screen.getByRole("button", {
+      name: "Search issuers, watchlists, or metrics…, open command palette",
+    });
     searchButton.focus();
     fireEvent.click(searchButton);
     expect(dialog).toHaveAttribute("open");
@@ -346,7 +348,11 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
     const combobox = within(dialog).getByRole("combobox");
     expect(combobox).toHaveAttribute("placeholder", "Jump to Coverage, Library, or issuer...");
@@ -435,7 +441,11 @@ describe("CleanShell", () => {
       </CleanShell>,
     );
     await screen.findByRole("rowheader", { name: /Atlas Components/ }); // G-19: a table row
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("combobox"), {
       target: { value: "31 March 2026" },
     });
@@ -472,7 +482,11 @@ describe("CleanShell", () => {
         <Child active />
       </CleanShell>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     expect(screen.getByRole("option", { name: /RV Book/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Portfolio/ })).toBeInTheDocument();
     rerender(
@@ -521,7 +535,11 @@ describe("CleanShell", () => {
     );
     expect(screen.getByRole("link", { name: "Library" })).toHaveAttribute("href", "#");
     expect(screen.getByRole("link", { name: "Start run" })).toHaveAttribute("href", "#");
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     expect(screen.getByRole("option", { name: /Bad link/ })).toHaveAttribute("href", "#");
   });
 
@@ -587,7 +605,9 @@ describe("CleanShell", () => {
         <p>Body</p>
       </CleanShell>,
     );
-    const button = screen.getByRole("button", { name: "Search, open command palette" });
+    const button = screen.getByRole("button", {
+      name: "Search issuers, watchlists, or metrics…, open command palette",
+    });
     expect(button).toHaveAttribute("aria-keyshortcuts", "Meta+K Control+K");
     const caps = Array.from(button.querySelectorAll("kbd")).map((node) => node.textContent);
     expect(caps).toEqual([expect.stringMatching(/^(⌘|Ctrl)$/), "K"]);

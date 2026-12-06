@@ -212,7 +212,7 @@
   flex-direction: column;
 }
 .cs-topbar .cs-search {
-  @apply min-w-32 justify-start;
+  @apply max-w-[28rem] min-w-32 justify-start sm:min-w-[20rem];
   margin-inline: auto;
 }
 .cs-search .cs-keycaps {

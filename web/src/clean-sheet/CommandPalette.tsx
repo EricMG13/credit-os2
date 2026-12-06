@@ -2,15 +2,38 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } fr
 import type { KeyboardEvent, RefObject } from "react";
 import { SearchLg, XClose } from "@untitledui/icons";
 
+type PaletteGroup =
+  | "Destinations"
+  | "Actions"
+  | "Issuers"
+  | "Watchlists"
+  | "Saved Views"
+  | "Coverage"
+  | "Channels"
+  | "Signal"
+  | "Evidence";
+
 export type PaletteDestination = {
   id: string;
   label: string;
   href: string;
-  group: "Destinations" | "Actions" | "Issuers" | "Channels";
+  group: PaletteGroup;
   detail?: string;
   keywords?: string;
   onSelect?: () => void;
 };
+
+const PALETTE_GROUPS: readonly PaletteGroup[] = [
+  "Destinations",
+  "Actions",
+  "Issuers",
+  "Watchlists",
+  "Saved Views",
+  "Coverage",
+  "Channels",
+  "Signal",
+  "Evidence",
+];
 
 /** Platform modifier key label, detected once: `⌘` on Apple platforms, `Ctrl` elsewhere. */
 const detectModKey = (): string => {
@@ -93,11 +116,21 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
   }
 
   const filtered = useMemo(() => {
-    const groups = ["Destinations", "Actions", "Issuers", "Channels"] as const;
     const found = items.filter((item) => matches(item, query));
-    return groups.flatMap((group) => found.filter((item) => item.group === group));
+    return PALETTE_GROUPS.flatMap((group) => found.filter((item) => item.group === group));
   }, [items, query]);
   const hasIssuers = useMemo(() => items.some((item) => item.group === "Issuers"), [items]);
+  const hasExtended = useMemo(
+    () =>
+      items.some(
+        (item) =>
+          item.group === "Watchlists" ||
+          item.group === "Coverage" ||
+          item.group === "Signal" ||
+          item.group === "Evidence",
+      ),
+    [items],
+  );
   const destinationLabels = useMemo(
     () =>
       items
@@ -196,7 +229,13 @@ export function CommandPalette({ open, onClose, items, onSelect, triggerRef }: P
             aria-expanded={hasResults}
             aria-controls={hasResults ? listId : undefined}
             aria-activedescendant={clampedIndex >= 0 ? optionId(clampedIndex) : undefined}
-            aria-label={hasIssuers ? "Search destinations and issuers" : "Search destinations"}
+            aria-label={
+              hasExtended
+                ? "Search issuers, watchlists, metrics, or destinations"
+                : hasIssuers
+                  ? "Search destinations and issuers"
+                  : "Search destinations"
+            }
             placeholder={placeholder}
             value={query}
             onChange={(event) => {
