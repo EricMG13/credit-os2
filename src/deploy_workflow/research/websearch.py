@@ -11,8 +11,8 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
-from typing import Any
+from datetime import date, datetime
+from typing import Any, TypeGuard
 from urllib.parse import quote_plus
 
 from deploy_workflow.research import webfetch, weblookup
@@ -125,6 +125,35 @@ def _parse_hit(item: object, provider: str, cutoff: date) -> SearchHit | None:
     )
 
 
+def _is_plain_date(value: object) -> TypeGuard[date]:
+    return isinstance(value, date) and not isinstance(value, datetime)
+
+
+def _resolve_date_window(
+    date_from: date | None, date_to: date | None, cutoff: date
+) -> tuple[date, date] | None | Refused:
+    if date_from is None and date_to is None:
+        return None
+    if date_from is None or date_to is None:
+        return Refused("date_from and date_to must both be provided together")
+    if not _is_plain_date(date_from) or not _is_plain_date(date_to):
+        return Refused("date_from and date_to must be plain calendar dates")
+    if date_from > date_to:
+        return Refused("date_from must not be after date_to")
+    if date_from > cutoff:
+        return Refused("search window starts after research cutoff")
+    return date_from, min(date_to, cutoff)
+
+
+@dataclass(frozen=True)
+class _SearchRequest:
+    provider: str
+    key: str
+    query: str
+    count: int
+    date_window: tuple[date, date] | None = None
+
+
 class WebSearchClient:
     """Budgeted, host-controlled web search client over ``brave`` or ``tavily``."""
 
@@ -144,14 +173,7 @@ class WebSearchClient:
     def searches_used(self) -> int:
         return self._count
 
-    def _prepare_search(self, query: str, count: int) -> tuple[str, str, str, int] | Refused:
-        cleaned = query.strip() if isinstance(query, str) else ""
-        if not cleaned or len(cleaned) > MAX_QUERY_CHARS:
-            return Refused(f"search query must be 1 to {MAX_QUERY_CHARS} characters")
-        if isinstance(count, bool) or not isinstance(count, int):
-            return Refused("count must be an integer")
-        if self._count >= self._max_searches:
-            return Refused(f"the run's search budget of {self._max_searches} web searches is spent")
+    def _credentials(self) -> tuple[str, str] | Refused:
         provider = configured_provider(self._runtime.env)
         if isinstance(provider, Refused):
             return provider
@@ -161,28 +183,61 @@ class WebSearchClient:
                 "search_api_unconfigured: CREDIT_OS_SEARCH_API_KEY is not set; "
                 "use sec_efts_search, sec_company_search, or signal_search"
             )
-        return provider, key, cleaned, max(1, min(count, MAX_RESULTS))
+        return provider, key
 
-    def search(self, query: str, *, count: int = 8) -> SearchOutcome | Refused:
-        """Run one budgeted web search; refuses invalid queries, spent budget, or missing key."""
-        prepared = self._prepare_search(query, count)
+    def _prepare_search(
+        self,
+        query: str,
+        count: int,
+        date_from: date | None = None,
+        date_to: date | None = None,
+    ) -> _SearchRequest | Refused:
+        cleaned = query.strip() if isinstance(query, str) else ""
+        if not cleaned or len(cleaned) > MAX_QUERY_CHARS:
+            return Refused(f"search query must be 1 to {MAX_QUERY_CHARS} characters")
+        if isinstance(count, bool) or not isinstance(count, int):
+            return Refused("count must be an integer")
+        date_window = _resolve_date_window(date_from, date_to, self._cutoff)
+        if isinstance(date_window, Refused):
+            return date_window
+        if self._count >= self._max_searches:
+            return Refused(f"the run's search budget of {self._max_searches} web searches is spent")
+        creds = self._credentials()
+        if isinstance(creds, Refused):
+            return creds
+        provider, key = creds
+        return _SearchRequest(provider, key, cleaned, max(1, min(count, MAX_RESULTS)), date_window)
+
+    def search(
+        self,
+        query: str,
+        *,
+        count: int = 8,
+        date_from: date | None = None,
+        date_to: date | None = None,
+    ) -> SearchOutcome | Refused:
+        """Run one budgeted web search; refuses invalid queries, bounds, budget, or missing key."""
+        prepared = self._prepare_search(query, count, date_from, date_to)
         if isinstance(prepared, Refused):
             return prepared
-        provider, key, cleaned, bounded = prepared
         self._count += 1
-        record, body = self._dispatch(provider, key, cleaned, bounded)
+        record, body = self._dispatch(prepared)
         if record.reason is not None or body is None:
-            reason = (record.reason or f"{provider} search returned no body").replace(
-                key, "[redacted]"
+            reason = (record.reason or f"{prepared.provider} search returned no body").replace(
+                prepared.key, "[redacted]"
             )
             return Refused(reason)
-        return self._parse_response(provider, cleaned, body, bounded)
+        return self._parse_response(prepared, body)
 
-    def _dispatch(
-        self, provider: str, key: str, query: str, count: int
-    ) -> tuple[webfetch.FetchRecord, bytes | None]:
-        if provider == "brave":
-            url = f"https://{BRAVE_HOST}/res/v1/web/search?q={quote_plus(query)}&count={count}"
+    def _dispatch(self, req: _SearchRequest) -> tuple[webfetch.FetchRecord, bytes | None]:
+        if req.provider == "brave":
+            url = (
+                f"https://{BRAVE_HOST}/res/v1/web/search"
+                f"?q={quote_plus(req.query)}&count={req.count}"
+            )
+            if req.date_window is not None:
+                start, end = req.date_window
+                url += f"&freshness={start.isoformat()}to{end.isoformat()}"
             record, body, _media = webfetch.fetch(
                 url,
                 manifest_hosts=frozenset({BRAVE_HOST}),
@@ -194,20 +249,22 @@ class WebSearchClient:
                 headers={
                     "User-Agent": weblookup.DEFAULT_USER_AGENT,
                     "Accept": "application/json",
-                    "X-Subscription-Token": key,
+                    "X-Subscription-Token": req.key,
                 },
             )
             return record, body
-        payload = json.dumps(
-            {
-                "query": query,
-                "max_results": count,
-                "search_depth": "basic",
-                "include_answer": False,
-                "include_raw_content": False,
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        body_obj: dict[str, Any] = {
+            "query": req.query,
+            "max_results": req.count,
+            "search_depth": "basic",
+            "include_answer": False,
+            "include_raw_content": False,
+        }
+        if req.date_window is not None:
+            start, end = req.date_window
+            body_obj["start_date"] = start.isoformat()
+            body_obj["end_date"] = end.isoformat()
+        payload = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
         record, body, _media = webfetch.post_json(
             f"https://{TAVILY_HOST}/search",
             payload,
@@ -219,29 +276,32 @@ class WebSearchClient:
             headers={
                 "User-Agent": weblookup.DEFAULT_USER_AGENT,
                 "Accept": "application/json",
-                "Authorization": f"Bearer {key}",
+                "Authorization": f"Bearer {req.key}",
             },
         )
         return record, body
 
-    def _parse_response(
-        self, provider: str, query: str, body: bytes, limit: int
-    ) -> SearchOutcome | Refused:
+    def _parse_response(self, req: _SearchRequest, body: bytes) -> SearchOutcome | Refused:
         try:
             doc = json.loads(body.decode("utf-8", errors="replace"))
         except (ValueError, RecursionError):
-            return Refused(f"{provider} search returned unreadable JSON")
-        raw_results = _extract_raw_results(doc, provider)
+            return Refused(f"{req.provider} search returned unreadable JSON")
+        raw_results = _extract_raw_results(doc, req.provider)
         if raw_results is None:
-            return Refused(f"{provider} search returned unexpected JSON shape")
+            return Refused(f"{req.provider} search returned unexpected JSON shape")
         hits: list[SearchHit] = []
         for item in raw_results:
-            if len(hits) >= limit:
+            if len(hits) >= req.count:
                 break
-            parsed = _parse_hit(item, provider, self._cutoff)
-            if parsed is not None:
-                hits.append(parsed)
-        return SearchOutcome(provider=provider, query=query, hits=tuple(hits))
+            parsed = _parse_hit(item, req.provider, self._cutoff)
+            if parsed is None:
+                continue
+            if req.date_window is not None and parsed.published_date is not None:
+                pub = date.fromisoformat(parsed.published_date)
+                if pub < req.date_window[0] or pub > req.date_window[1]:
+                    continue
+            hits.append(parsed)
+        return SearchOutcome(provider=req.provider, query=req.query, hits=tuple(hits))
 
 
 def format_search_frame(outcome: SearchOutcome) -> str:

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from deploy_workflow.model.adapter import LIVE_RULINGS_ROOT
 from deploy_workflow.signal import ai_call, ai_digest, ai_gate, ai_ledger, ai_pass, digests
+from deploy_workflow.signal.store import _utc_text, _write_transaction
 
 
 def live_model(config_id: str, ruling: Path) -> ai_call.Model:
@@ -91,15 +92,73 @@ def session(db: sqlite3.Connection, now: datetime, setup: Setup) -> Iterator[Job
             ai_call.remove_homes(job.guard)
 
 
+def _usage_settled(usage: sqlite3.Row | None) -> bool:
+    if usage is None:
+        return False
+    status = str(usage["status"])
+    outcome = str(usage["outcome"])
+    return status == "settled" and not outcome.startswith(("not_sent:", "sent_known:"))
+
+
+def _briefing_failure(usage: sqlite3.Row | None) -> tuple[str, str] | None:
+    if usage is not None and str(usage["status"]) == "open":
+        return None
+    if _usage_settled(usage):
+        return "failed_unrecorded", "INTERRUPTED_AFTER_SETTLEMENT"
+    return "failed_interrupted", "INTERRUPTED_BEFORE_SETTLEMENT"
+
+
+def recover_briefing_claims(db: sqlite3.Connection, cutoff: datetime, now: datetime) -> int:
+    """Record stale claimed ``briefing_runs`` older than ``cutoff`` as unrecorded or interrupted."""
+    cutoff_text = _utc_text(cutoff)
+    finished_text = _utc_text(now)
+    updated = 0
+    with _write_transaction(db):
+        has_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_runs'"
+        ).fetchone()
+        if has_table is None:
+            return 0
+        rows = db.execute(
+            "SELECT id, ai_usage_id FROM briefing_runs"
+            " WHERE status = 'claimed' AND claimed_at IS NOT NULL AND claimed_at < ?",
+            (cutoff_text,),
+        ).fetchall()
+        for row in rows:
+            usage_id = row["ai_usage_id"]
+            usage = (
+                db.execute(
+                    "SELECT status, outcome FROM ai_usage WHERE id = ?", (usage_id,)
+                ).fetchone()
+                if usage_id is not None
+                else None
+            )
+            failure = _briefing_failure(usage)
+            if failure is None:
+                continue
+            new_status, error_code = failure
+            db.execute(
+                "UPDATE briefing_runs SET status = ?, error_code = ?, finished_at = ? WHERE id = ?",
+                (new_status, error_code, finished_text, int(row["id"])),
+            )
+            updated += 1
+    return updated
+
+
 def recover(db: sqlite3.Connection, setup: Setup) -> tuple[int, int]:
     """What a process does as it starts (the application hosting Signal, ``signal ai pass``): every
     open reservation older than the adapter's own bound on a call (``ai_ledger.CALL_BOUND``) is
-    settled as unknown at its full hold, which switches the pass off; every digest run claimed
-    before then with no result is recorded as failed (``digests.recover_claims``). Younger ones are
-    left: another process may own them. (reservations settled, runs recorded)."""
+    settled as unknown at its full hold, which switches the pass off; every digest or briefing run
+    claimed before then with no result is recorded as failed. Younger ones are left: another
+    process may own them. (reservations settled, runs recorded)."""
     now = setup.clock()
-    held = ai_ledger.expire(db, now, ai_ledger.CALL_BOUND)
-    return held, digests.recover_claims(db, now - ai_ledger.CALL_BOUND, now)
+    cutoff = now - ai_ledger.CALL_BOUND
+    with _write_transaction(db):
+        held = ai_ledger.expire(db, now, ai_ledger.CALL_BOUND)
+        recovered = digests.recover_claims(db, cutoff, now) + recover_briefing_claims(
+            db, cutoff, now
+        )
+    return held, recovered
 
 
 def story_pass(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_pass.Report | None:
