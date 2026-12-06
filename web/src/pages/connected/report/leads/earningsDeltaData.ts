@@ -158,8 +158,36 @@ const signOfAbs = (abs: string, negative: boolean): -1 | 0 | 1 =>
   Number(abs) === 0 ? 0 : negative ? -1 : 1;
 
 const AMOUNT = /^([+−-]?)\s*(\d[\d,]*(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z ,]*))?$/;
-const BASIS_POINTS = /^(?:bps?|basis points)$/i;
+const BASIS_POINTS =
+  /^([+−-]?)\s*(\d[\d,]*(?:\.\d+)?)(\s*)((?:bps?|basis\s+(?:points?|pts?))\b)(.*)$/i;
 const POINTS = /^([+−-]?)(\d+(?:\.\d+)?)\s*(?:percentage points?|pp)\b(.*)$/i;
+
+function parsedNumber(mark: string, digits: string) {
+  if (readCell(digits).kind !== "number") return null;
+  const plain = digits.replaceAll(",", "");
+  return {
+    plain,
+    sign: signOfAbs(plain, mark === "-" || mark === MINUS),
+    magnitude: Number(plain),
+  };
+}
+
+function statedBasisPoints(written: string): Change | null {
+  const bps = BASIS_POINTS.exec(written);
+  if (!bps) return null;
+  const [, mark = "", digits = "", space = "", unitWord = "", rest = ""] = bps;
+  const parsed = parsedNumber(mark, digits);
+  if (!parsed) return null;
+  const tail = namesSource(rest) ? "" : readerText(rest);
+  // A change stated in basis points keeps its written wording: the row's own unit would call it points.
+  const body = `${group(parsed.plain)}${space ? " " : ""}${unitWord}${tail}`;
+  return {
+    text: signed(parsed.sign, body),
+    basis: "stated",
+    sign: parsed.sign,
+    magnitude: parsed.magnitude,
+  };
+}
 
 /**
  * The change cell the module wrote, as written: a number grouped and signed in the unit's words
@@ -188,23 +216,21 @@ function statedChange(cell: string, unit: string): Change {
       sign: signOfAbs(magnitudeOf(reading.text), reading.value < 0),
       magnitude: Math.abs(reading.value),
     };
+  const bps = statedBasisPoints(written);
+  if (bps) return bps;
   const found = AMOUNT.exec(written);
-  const digits = found?.[2] ?? "";
-  if (found && readCell(digits).kind === "number") {
-    const sign = signOfAbs(digits.replaceAll(",", ""), found[1] === "-" || found[1] === MINUS);
-    const words = found[3] ?? "";
-    const tail = words && !namesSource(words) ? ` ${readerText(words.trim())}` : "";
-    // A change stated in basis points is drawn as written: the row's own unit would call it points.
-    const stated = BASIS_POINTS.test(words.trim());
-    const body = stated
-      ? signed(sign, `${group(digits.replaceAll(",", ""))}${tail}`)
-      : `${changeText(sign, digits.replaceAll(",", ""), unit)}${tail}`;
-    return {
-      text: body,
-      basis: "stated",
-      sign,
-      magnitude: Number(digits.replaceAll(",", "")),
-    };
+  if (found) {
+    const [, mark = "", digits = "", words = ""] = found;
+    const amount = parsedNumber(mark, digits);
+    if (amount) {
+      const tail = words && !namesSource(words) ? ` ${readerText(words.trim())}` : "";
+      return {
+        text: `${changeText(amount.sign, amount.plain, unit)}${tail}`,
+        basis: "stated",
+        sign: amount.sign,
+        magnitude: amount.magnitude,
+      };
+    }
   }
   const text = reading.kind === "gap" ? side(written).text : readable(written);
   return { text, basis: "stated", sign: null, magnitude: 0 };
