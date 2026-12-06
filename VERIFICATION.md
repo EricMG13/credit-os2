@@ -4,6 +4,50 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
+
+- **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
+  `X-Coverage-Schema: 2`, which the owner approved on 2026-12-06 ("yes, add a v2 PUT route"). PUT only; no v2
+  GET or POST. The owner also chose, on 2026-12-06, that the v2 409 carries `currentRevision` (an int).
+  The Lows:
+  - a failed share check answers 503, a disabled or invalid owner 403, and a private selector 400;
+  - the hidden desk-default clear takes only `{"deskDefault": false}`;
+  - `update` judges the view once;
+  - a non-owner deleting a hidden screen gets 404;
+  - the alert pass remembers a failed owner lookup.
+- **Answer keys:** `tests/test_screens_review478_answer_key.py`, `tests/test_screens_v2_put_answer_key.py`,
+  `..._round1_...` and `..._round2_...`. Each key was committed before its fix. The coordinator amended its own
+  keys three times:
+  - `3e5bbd56`: the header case renames the screen, because an unchanged PUT is a store no-op. This is pinned
+    elsewhere; the pre-merge review judged it sound.
+  - `9cd1dd7a`: the handler double now uses a real `HTTPMessage`.
+  - `388fbf16`: the stale-409 test expects `currentRevision`.
+
+  `tests/test_screens_v2_store_answer_key.py` is untouched.
+- **Reviews:**
+  - `/advisor` on the plan.
+  - `mx-precise`: pass, Lows only.
+  - `mx-adversary`: 2 Medium, fixed in round 1. The rounds 1–2 re-review found no High or Medium.
+  - `mx-architect` pre-merge: 2 Medium, fixed in rounds 1 and 2.
+  - `/security-review`: no findings.
+  - `/code-review`: nits only.
+- **Checks:** targeted screens, watchlists and repo-rule tests: 501 passed. `tools/quality_gate.py`: 0 findings.
+- **Ledger:**
+  - #478 Lows 1–5: agent=mx-feature fix-rounds=0 gates-first-pass=y. model=sonnet effort=medium cost=subscription.
+  - v2 PUT route: agent=mx-feature fix-rounds=2 gates-first-pass=y (round 1 Medium: v2 skipped the v1 level rule,
+    and errors lacked the spec envelope; round 2: `currentRevision`, from the owner's ruling on that Medium).
+    model=sonnet effort=medium cost=subscription.
+- **Not verified:**
+  - No browser check: there is no UI change, and no shipped client calls PUT. Full and slow suites not run.
+  - Absent skills, skipped: `confidence-review`, `rewrite-tournament`, `/sweep`, `adversarial-reviewer`.
+  - Accepted Lows:
+    - An Admin can tell a hidden desk default exists from a 409.
+    - In a race, an Admin can read the revision of a screen that has just become hidden.
+    - Refusals made before the store (malformed id, unparseable body, bad selector) keep the v1 body.
+    - A missing revision answers 409, not 400.
+    - The header is ignored on GET and POST.
+    - A v2 alert on a v2-only screen is skipped until the v2 evaluator ships (precondition for Workbench PR 5C-1).
+
 ## 2026-12-06 — PR manager: the copilot outer-timeout test outlasts a full garbage collection
 
 - **Cause:** `tests/model/test_copilot_adapter.py::test_outer_timeout_keeps_usage` had a 0.3 s overall bound. One generation-2 collection of the suite's heap takes 0.38–0.73 s. Collection timing is set by allocation counts, so a collection that lands in the window lands there on every re-run of the same SHA. This is why #475 at `3448059ff` and `ql/fix-medium-calc-inputs` (2026-12-05) failed in shard 4. Found by `mx-autonomous`.
@@ -934,39 +978,3 @@ pass); prettier 0; gitleaks 0.
 - T20b: agent=mx-scaffold fix-rounds=0 gates-first-pass=y (its forbidden `git checkout` was refused by the permission check; HEAD never moved).
 - CI: `checks.yml` run 46890565730 on `5b2bee6ab`: success.
 - Not verified: the bundled-Chromium and `CHROMIUM_PATH` fallbacks (this Mac used Chrome).
-
-## 2026-12-02 — Design grill T20 and D-7: check-render fixture status; plan amended for the L-S4b1 split (`956031c8d`)
-
-`design/base` `3a27adc57` → T20 (`5497fe031` test, `9eb0e1d1c` fix; coordinator landing fix, S6-Q39) and D-7 (docs,
-`mx-architect`, Fable). T20: a `--fixture` function may carry `status(url, status)`, which sets each fulfilled `/connected/*`
-response's status, so a render-check fixture can answer a designed 404 (`/connected/screens` on the proof server) with 200
-and an empty list; no console allowance. Test first: with `status` returning 200 the console-error failure is gone (failed at
-`3a27adc57`); without it the failure still shows (regression guard). Gates: `test:scripts` 0 (104 pass); prettier 0;
-gitleaks 0. D-7: `03-plan.md` §4 splits L-S4b1 into L-S4b1a (landed) and L-S4b1b (T6, T5b), marks L-S4b1-T8 landed at
-150,000 cells, adds L-S5c (S5-T5d), replaces the void L-S6c with L-S6c1 and L-S6c2, adds T15's row; §5 gives the two
-`screens.py` files to S6 (PC-Q3) and `StaleMark.tsx` to S6 (PC-Q5); §11 records the owner's T8 rounds. Repo rules 0.
-
-- T20: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. D-7: agent=mx-architect (Fable) docs.
-- CI: `checks.yml` run 46885343140 on `4addd67c1`: failure in `test:scripts` test 8: the spawned check-render called bare `chromium.launch()`, which needs Playwright's headless shell that CI does not install; test 9 passed vacuously. Fixed by T20b.
-- Not verified: `status` combined with `--stress` or `--theme`; a proof-server run on `/connected/screens` (S6's render check covers it).
-
-## 2026-12-02 — Design grill L-S4b1-T8: one workbook budget and a 150,000-cell cap on the upload path (`407c2d31b`)
-
-`design/base` `33d04e6cb` → `407c2d31b`. S4 T8 rounds 1–4 (8 commits, from `1e418e7c` to `76acf94c`), then the coordinator's
-owner-approved rounds on `design/t8-round5`: T14 root cause; round 5 (keys `64ced25ba` restore the round-4 key line
-`__cause__ is None` and add the 150,000 cap, malformed-XML `ParseError`, exact-cap books and the two-tab count; fix
-`1bf6977ca`; stale B314 baseline line dropped `cdbd661e0`); round 6 (keys `f3ea6eddb`; fix `00bc01175`: duplicate worksheet
-targets refused before any part is decompressed, sharedStrings no longer moves the cell refusal); the set follow-up
-`5e3cfe8af`. Every touched file equals `design/t8-round5`. Upload `xlsx_content`: one decoded-byte budget (768 MiB) for the
-whole upload, `MAX_CELLS` 150,000 counted exactly across all sheets before the parse, refusals naming the count and limit;
-invalid UTF-8 → a path-free `ValueError` with no chained cause; tracked workbooks extract byte-identically (13 books).
-Gates: 33 test files 1,467 passed, 2 skipped (`pypdfium2` absent; T19's APFS skip), `-m "not slow"`; quality gate `--base
-33d04e6cb` 0; `--checks security` 0; `lint-imports` 0; gitleaks 0; probes `m2_distinct_cpu`, `m3_dup_cpu`, `m3_precedence`,
-`m1_scaled` (15,000 of 150,000) and `m3_multitab` 0. Reviews: `mx-adversary` on round 5 (two Medium, to the owner), on
-round 6 (M2 and L1 fixed; a new quadratic duplicate check, to the owner); the set fix verified by its probe without a
-round (owner).
-
-- S4-T8: agent=mx-feature+mx-autonomous fix-rounds=7 gates-first-pass=n (rounds 1–3 S4; 4 owner-approved; T14 root cause; 5, 6 and the set fix owner-approved one at a time; above 3, so reported to the owner, who approved each round past 3). model=sonnet effort=medium cost=subscription.
-- Known limits (final PR): M1, a book of inline strings with any non-ASCII character is charged 14x (refused at about 96% of the cap) and an Excel-maximum styles part stays charged (about 198 MiB), so those shapes reach the budget before 150,000 cells; L2, `x:`-prefixed cells are pre-counted 0 (message only).
-- CI: `checks.yml` run 46882253433 on `3a27adc57`: first attempt failed on a `ConnectedApp.test.tsx` findBy timeout (load-sensitive, end batch); attempt 2 success.
-- Not verified: a real 150,000-cell book (largest tested 30,000, scaled /10 probes); process RSS against the charges; the parked H1, H3, M4 and L1.
