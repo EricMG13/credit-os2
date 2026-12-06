@@ -381,6 +381,8 @@ class Handler(http_base.Handler):
             # A repeated submit (a lost reply) finds its run already taken and the issued file
             # released: it must show that run's cap, and `submit` then returns the record.
             taken = self._service.scheduler.record_of_submission(sid)
+            if taken is None:
+                self._authorize_draft(sid)
             cap_text = (
                 taken.cap
                 if taken is not None
@@ -416,10 +418,12 @@ class Handler(http_base.Handler):
             raise Reply(200, self._public_get(public[1], url.query))
         found = _SUBMISSION.fullmatch(path)
         if found and found[2] == "reading":
+            self._authorize_draft(found[1])
             raise Reply(200, self._guarded(lambda: submissions.reading(self._layout, found[1])))
         reference = _REFERENCE.fullmatch(path)
         if reference and not reference[2]:
             sid = reference[1]
+            self._authorize_draft(sid)
             raise Reply(200, self._guarded(lambda: reference_portfolio.reading(self._layout, sid)))
         inputs = _RUN_INPUTS.fullmatch(path)
         if inputs:
@@ -435,7 +439,9 @@ class Handler(http_base.Handler):
 
     def _post(self, url: urllib.parse.SplitResult) -> None:
         if url.path == "/api/submissions":
-            raise Reply(200, {"id": self._guarded(lambda: submissions.new(self._layout))})
+            raise Reply(
+                200, {"id": self._guarded(lambda: submissions.new(self._layout, self.run_actor()))}
+            )
         if reference := _REFERENCE.fullmatch(url.path):
             self._post_reference(reference[1], url.query if reference[2] else None)
         if (standing := _STANDING.fullmatch(url.path)) and standing[1]:
@@ -448,6 +454,8 @@ class Handler(http_base.Handler):
         if not found:
             return
         sid, action = found[1], found[2]
+        if action in ("files", "summary", "carry", "public-filings"):
+            self._authorize_draft(sid, bind=True)
         if action == "files":
             self._upload(sid, self._name(url.query))
         if action == "summary":
@@ -463,13 +471,19 @@ class Handler(http_base.Handler):
         if action == "public-filings":
             self._public_fetch(sid, self._json_body())
 
+    def _authorize_draft(self, sid: str, *, bind: bool = False) -> None:
+        self._guarded(
+            lambda: submissions.authorize_draft(self._layout, sid, self.run_actor(), bind=bind)
+        )
+
     def _post_news_pack(self, sid: str, action: str, query: str) -> None:
+        actor = self.run_actor()
         if action == "preview":
             body = self._json_body()
             raise Reply(
                 200,
                 self._guarded(
-                    lambda: submissions.preview_submission_news_pack(self._layout, sid, body)
+                    lambda: submissions.preview_submission_news_pack(self._layout, sid, body, actor)
                 ),
             )
         if action == "selection":
@@ -477,10 +491,11 @@ class Handler(http_base.Handler):
             raise Reply(
                 200,
                 self._guarded(
-                    lambda: submissions.save_submission_news_pack(self._layout, sid, body)
+                    lambda: submissions.save_submission_news_pack(self._layout, sid, body, actor)
                 ),
             )
         if action == "run-local":
+            self._authorize_draft(sid)
             name = self._name(query)
             self._guarded(lambda: submissions.files_folder(self._layout, sid))
             if name.lower().endswith(".msg"):
@@ -491,12 +506,15 @@ class Handler(http_base.Handler):
             raise Reply(
                 200,
                 self._guarded(
-                    lambda: submissions.add_submission_news_pack_email(self._layout, sid, name, raw)
+                    lambda: submissions.add_submission_news_pack_email(
+                        self._layout, sid, name, raw, actor
+                    )
                 ),
             )
 
     def _post_reference(self, sid: str, query: str | None) -> None:
         """A comparison portfolio file (``query`` holds its name), or its name and what it holds."""
+        self._authorize_draft(sid, bind=True)
         if query is not None:
             name, length = self._name(query), self.content_length()
             body = cast(BinaryIO, Body(self.rfile))
@@ -538,6 +556,7 @@ class Handler(http_base.Handler):
         raise Reply(200, read)
 
     def _delete_reference(self, sid: str, query: str | None) -> None:
+        self._authorize_draft(sid, bind=True)
         if query is None:
             self._guarded(lambda: reference_portfolio.remove(self._layout, sid))
             raise Reply(200, {"removed": True})
@@ -555,6 +574,7 @@ class Handler(http_base.Handler):
             raise Reply(200, {"cleared": True})
         found = _SUBMISSION.fullmatch(url.path)
         if found and found[2] == "files":
+            self._authorize_draft(found[1], bind=True)
             name = self._name(url.query)
             self._guarded(lambda: submissions.remove_file(self._layout, found[1], name))
             raise Reply(200, {"name": name})
@@ -564,7 +584,7 @@ class Handler(http_base.Handler):
                 200,
                 self._guarded(
                     lambda: submissions.delete_submission_news_pack_email(
-                        self._layout, news_pack[1], item_id
+                        self._layout, news_pack[1], item_id, self.run_actor()
                     )
                 ),
             )
@@ -576,6 +596,8 @@ class Handler(http_base.Handler):
             return action()
         except standing_portfolios.Busy as busy:
             raise refuse(409, str(busy)) from None
+        except submissions.DraftForbidden as refusal:
+            raise refuse(403, str(refusal)) from None
         except submissions.Refused as refusal:
             missing = isinstance(refusal, submissions.NotFound) or str(refusal) in (
                 _UNKNOWN,
