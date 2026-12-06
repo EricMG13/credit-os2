@@ -133,3 +133,59 @@ def test_an_admin_clears_a_desk_default_the_screen_no_longer_shows(
     assert store.get(1, made["id"], schema=2)["deskDefault"] is False
     with pytest.raises(screens.Missing):  # no longer a desk default: nothing left to reach
         store.update(9, admin=True, screen_id=made["id"], record={"deskDefault": False}, now=NOW)
+
+
+class _Probe:
+    """Records whether the screens file was write-locked while the policy ran."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = folder / screens.FILE
+        self.locked: list[bool] = []
+        self.during: Any = None
+
+    def _held(self) -> bool:
+        db = sqlite3.connect(self.path, timeout=0, isolation_level=None)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("ROLLBACK")
+            return False
+        except sqlite3.OperationalError:
+            return True
+        finally:
+            db.close()
+
+    def shareable(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        self.locked.append(self._held())
+        if self.during is not None:
+            self.during()
+        return True
+
+    def alert_allowed(self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]) -> bool:
+        return True
+
+
+def test_update_judges_access_outside_the_write_lock(tmp_path: Path) -> None:
+    probe = _Probe(tmp_path)
+    store = screens.Store(tmp_path, probe)
+    made = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
+    probe.locked.clear()
+    store.update(
+        1, admin=False, screen_id=made["id"], record=made | {"shared": True},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    assert probe.locked and not any(probe.locked)
+
+
+def test_a_screen_changed_while_access_was_judged_is_a_conflict(tmp_path: Path) -> None:
+    probe = _Probe(tmp_path)
+    store = screens.Store(tmp_path, probe)
+    made = store.create(1, admin=False, record=_v2(), now=NOW, schema=2)
+    probe.during = lambda: store.update(
+        1, admin=False, screen_id=made["id"], record=made | {"name": "Other"},
+        now=NOW, schema=2, expected_revision=1,
+    )  # fmt: skip
+    with pytest.raises(screens.RevisionConflict):
+        store.update(
+            1, admin=False, screen_id=made["id"], record=made | {"shared": True},
+            now=NOW, schema=2, expected_revision=1,
+        )  # fmt: skip

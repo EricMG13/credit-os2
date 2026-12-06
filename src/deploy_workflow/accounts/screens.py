@@ -532,33 +532,38 @@ class Store:
         now: datetime,
         **options: Unpack[_UpdateOptions],
     ) -> dict[str, Any]:
+        """Read the stored screen, judge access and the change outside the write transaction (the
+        policy reads other stores), then write under the lock only if the screen is the revision
+        and owner that was judged; `RevisionConflict` otherwise."""
         if unknown := options.keys() - {"schema", "expected_revision"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
         _check_schema(schema)
-        with self._write() as db:
+        with self._db() as db:
             row = self._visible(db, account, screen_id)
-            if not self._may_see(row, account):
-                if admin and row["desk_default"]:
-                    return self._clear_hidden_desk(db, row, record, schema, expected)
+        if not self._may_see(row, account):
+            if not (admin and row["desk_default"]):
                 raise Missing("no such screen")
-            owns_screen = row["owner"] == account
-            if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
-                raise Forbidden("only the owner may change a shared screen")
-            if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-                raise RevisionConflict("screen revision changed")
-            stored = _public(row, schema=schema)
-            clean = _validate(record, schema)
-            if owns_screen:
-                self._check_share(account, clean)
-                if clean["shared"]:
-                    _desk(clean, admin=admin, stored=bool(row["desk_default"]))
-                else:
-                    clean["deskDefault"] = False  # the owner may always unshare; it is no default
+            return self._clear_hidden_desk(account, row, record, schema, expected)
+        owns_screen = row["owner"] == account
+        if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+            raise Forbidden("only the owner may change a shared screen")
+        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+            raise RevisionConflict("screen revision changed")
+        stored = _public(row, schema=schema)
+        clean = _validate(record, schema)
+        if owns_screen:
+            self._check_share(account, clean)
+            if clean["shared"]:
+                _desk(clean, admin=admin, stored=bool(row["desk_default"]))
             else:
-                stored = _with_levels(stored)
-                self._desk_only(stored, clean, admin=admin)
-            desk = int(clean["deskDefault"] and clean["shared"])
+                clean["deskDefault"] = False  # the owner may always unshare; it is no default
+        else:
+            stored = _with_levels(stored)
+            self._desk_only(stored, clean, admin=admin)
+        desk = int(clean["deskDefault"] and clean["shared"])
+        with self._write() as db:
+            self._unchanged(db, account, row)
             if not owns_screen or _content(clean) == _content(stored):
                 if desk != row["desk_default"]:
                     self._set_desk(db, screen_id, desk)
@@ -566,13 +571,15 @@ class Store:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
 
+    @staticmethod
+    def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
+        """The screen is still the revision and owner whose access was judged."""
+        current = Store._visible(db, account, judged["id"])
+        if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
+            raise RevisionConflict("screen changed while it was being checked")
+
     def _clear_hidden_desk(
-        self,
-        db: sqlite3.Connection,
-        row: sqlite3.Row,
-        record: object,
-        schema: int,
-        expected: int | None,
+        self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
     ) -> dict[str, Any]:
         """An Admin may un-default a desk default that is no longer shareable (its watchlist was
         unshared, say), though the screen is hidden from them. Only ``deskDefault: false`` is
@@ -582,7 +589,9 @@ class Store:
             raise Forbidden("only the owner may change a shared screen")
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
             raise RevisionConflict("screen revision changed")
-        self._set_desk(db, row["id"], 0)
+        with self._write() as db:
+            self._unchanged(db, account, row)
+            self._set_desk(db, row["id"], 0)
         return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
 
     @staticmethod
