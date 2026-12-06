@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
+
+- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
+  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
+  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
+  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
+  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
+  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
+  the owner's word naming PR, candidate and base.
+- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
+  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
+  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
+- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
+  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
+- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
+- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
+  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
+  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
+
 ## 2026-12-06 — PR manager: Coverage Workbench stack #438–#456 lands as integration PR #458
 
 - **Scope:** 18 stacked PRs (#438–#456), green on their own heads, merged into `main` `b023b4623` as one
@@ -951,38 +970,3 @@ Fallow 0; gitleaks 0; `lint-imports` 0; `test_repo_rules.py` and `test_react_per
 - S2-evidencegaps: agent=mx-feature fix-rounds=1 gates-first-pass=y; S2-routed: agent=mx-feature fix-rounds=0 gates-first-pass=y; L-S2a's missing lines: S2-knip: agent=mx-scaffold fix-rounds=0 gates-first-pass=n; S2-S6Q26: agent=mx-feature fix-rounds=2 gates-first-pass=n.
 - Landing fixes: T11 agent=mx-feature fix-rounds=0 gates-first-pass=y; T12 agent=mx-feature fix-rounds=0 gates-first-pass=y. All lines model=sonnet (opus for mx-autonomous) effort as routed/unverified cost=subscription.
 - Not verified: S2's render check on this tree (last run on `3ef477ef`; 1 per theme, the CP-3 axis title, S3's); the Impeccable critique (end of run); screen-reader announcement of `help` and the badge sentences. CI: run 46859385763 on `e0c425a9d` failed one web test, C3-012's document title (a race between two title effects that predates L-S2b; end batch); the rerun (attempt 2) succeeded.
-
-## 2026-12-02 — Design grill L-S5b part 2: S5-T5c, Secured lev carries its source line (`740015fc1`)
-
-`design/base` `0f44c5ef7` → `740015fc1`. S5 (3): `d60550d33` (K5c amendment 2 and the source key, before code),
-`4ebb04b54` (`run_secured_leverage` adds `line` and `source: {output, sha256}` inside `securedLeverage`; no new index
-field), `c42bf6ca8` (key docstring re-wrap only); tree-equal to `design/s5-library` for their 4 files. Gates: Python
-128 passed (performance, library cards, the three keys, repo rules); quality gate `--base 0f44c5ef7` 0;
-`--checks security` 0; `lint-imports` 0; gitleaks 0; build 0; `proof:connected` 0 (Chrome and Edge, this Mac).
-
-- S5-T5c: agent=mx-feature fix-rounds=0 gates-first-pass=y model=sonnet effort=medium/unverified cost=subscription (S5's report; mx-precise pass, no findings).
-- CI: run 46849047595 on `756cb75b7` success.
-
-## 2026-12-02 — Design grill L-S2a: the display kit (`ae55cf8ce`)
-
-`design/base` `097a982c3` → `ae55cf8ce`. S2 (30, keys before code): `0ee48d82`..`10a13667` as listed in S2's report;
-the result tree `7e508252a` equals the tree S2 built (`s2/lsa`). No conflicts. Keys: no code commit edits a key
-file except `ed7b016a` (the owner's `Bento` → `BentoGrid` rename, §1.9.7, no `expect` changed); key fixes
-`e3e605ee`, `5bbc73ab` change fixture shape and typing only. Outside S2's files: `gapReader.ts` (the `GapRow`
-unexport, assigned) and `Kit7d.test.tsx` (the existing table's rows follow G-11's 40/32 px). Delivers the kit
-(DeltaBadge, MetricTile, chips, status chip, BentoGrid, TraceButton look, DataTable and SelectMenu with
-`rowCount`/`rowIndex`, unfilled-slot rows) and S6-Q26 (a focused cell is never under the pinned column);
-heading contrast measured by S2 at 13.55/12.77/7.74:1 (S6 L2). Gates: `npm --prefix web run gates` 1 on one
-load-sensitive test (`ConnectedApp.test.tsx`, 232/232 alone), the remaining steps 0 (audit, unused,
-duplication, build, `test:scripts`, `test:file:gates`); 779 files, 11,755 tests passed in the full run;
-`proof:connected` 0 (Chrome and Edge, this Mac); quality gate 0 (no Python); `--checks security` 0; gitleaks 0;
-Fallow 0; `test_repo_rules.py` 32 passed.
-
-- S2-T1: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T2: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T3: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T4: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T5: agent=mx-feature fix-rounds=0 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T12: agent=mx-feature fix-rounds=1 gates-first-pass=n model=sonnet effort=medium/unverified cost=subscription.
-- S2-T12b: agent=mx-scaffold fix-rounds=1 gates-first-pass=n model=sonnet effort=low/unverified cost=subscription.
-- Not verified: S2's own full gates on the candidate (running when landed; the coordinator's gates above are on the identical tree); the S6-Q26 handler's 300 ms window undoes a wheel gesture inside it (S2's Low, end batch); S2's ledger lines for the S6-Q26 and knip commits are in the L-S2b entry. CI: run 46848664085 on `0f44c5ef7` success.
