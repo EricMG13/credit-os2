@@ -571,7 +571,7 @@ function AssumptionRegister({
       {register.warning && (
         <div
           role="note"
-          aria-label="Assumption register is incomplete"
+          aria-label="Assumption register may be incomplete"
           className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
         >
           <p className="font-medium text-warning-text">{register.warning}</p>

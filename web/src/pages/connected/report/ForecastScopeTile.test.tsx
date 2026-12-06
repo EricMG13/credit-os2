@@ -135,13 +135,19 @@ it("draws a reason several lines share once, as written, each line keeping its o
   expect(source).toHaveBeenCalledTimes(5);
 });
 
-it("states that the assumption register is incomplete when the parser flagged it", () => {
+it("states that the assumption register may be incomplete, in reader words, when flagged", () => {
   const model = { id: MODEL, cashflow: { notes: [], limits: [] } } as never;
   const warning = "An HTML comment opened at line 9 is never closed by -->";
   const { rerender } = render(<ScopeTile model={model} register />);
-  expect(screen.queryByRole("note", { name: "Assumption register is incomplete" })).toBeNull();
+  expect(screen.queryByRole("note", { name: "Assumption register may be incomplete" })).toBeNull();
   rerender(<ScopeTile model={model} register registerWarning={warning} />);
-  expect(screen.getByRole("note", { name: "Assumption register is incomplete" })).toHaveTextContent(
-    `The assumption register is incomplete: ${warning}`,
+  const note = screen.getByRole("note", { name: "Assumption register may be incomplete" });
+  expect(note).toHaveTextContent(
+    "The assumption register may be incomplete: part of the model's handoff could not be read.",
+  );
+  expect(note).not.toHaveTextContent(/line 9|HTML comment/);
+  expect(screen.getByRole("link", { name: "View model records in Evidence" })).toHaveAttribute(
+    "href",
+    "#evidence/record/notes",
   );
 });

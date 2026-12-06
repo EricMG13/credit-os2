@@ -1083,25 +1083,32 @@ def curated_builds(catalogue: dict[str, Any], manifests: Manifests) -> set[str]:
     return builds
 
 
-def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+def register_section(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The section whose heading names an assumption register, or CP-2G's register id T2H.3
-    (the method fixes the id, not the wording): heading, intro, table rows."""
+    (the method fixes the id, not the wording)."""
     for section in sections:
         heading = section["heading"].casefold()
-        if "assumption register" not in heading and not heading.startswith("t2h.3"):
-            continue
-        text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
-        if text is not None:
-            written = list(enumerate(text.split("\n"), 1))
-            text = "\n".join(line for _, line in without_lead_lines(written))
-        table = next((b for b in section["blocks"] if b["type"] == "table"), None)
-        return {
-            "heading": section["heading"],
-            "intro": text,
-            "headers": table["headers"] if table else [],
-            "rows": [row["cells"] for row in table["rows"]] if table else [],
-        }
+        if "assumption register" in heading or heading.startswith("t2h.3"):
+            return section
     return None
+
+
+def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The assumption register of the section register_section finds: heading, intro, table rows."""
+    section = register_section(sections)
+    if section is None:
+        return None
+    text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
+    if text is not None:
+        written = list(enumerate(text.split("\n"), 1))
+        text = "\n".join(line for _, line in without_lead_lines(written))
+    table = next((b for b in section["blocks"] if b["type"] == "table"), None)
+    return {
+        "heading": section["heading"],
+        "intro": text,
+        "headers": table["headers"] if table else [],
+        "rows": [row["cells"] for row in table["rows"]] if table else [],
+    }
 
 
 def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, Any] | None:
@@ -1110,6 +1117,7 @@ def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, An
     when the fault block sits in the register's own section, the one place it can be truncated."""
     sections = sections_of(text)
     register = register_of(sections)
+    own = register_section(sections)
     for section in sections:
         fault = next((b for b in section["blocks"] if is_unclosed_comment_fault(b)), None)
         if fault is None:
@@ -1118,7 +1126,7 @@ def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, An
             f"{folder}: forecast.md has an HTML comment never closed, opened at line "
             f"{fault['line']}; the assumption register may be incomplete"
         )
-        if register is not None and section["heading"] == register["heading"]:
+        if register is not None and section is own:
             register["warning"] = fault["message"]
         break
     return register
@@ -1339,7 +1347,7 @@ def read_model(
             if handoff is None:
                 issues.append(f"{folder}: forecast.md does not match its delivery record")
             else:
-                handoff_text = handoff.decode("utf-8")
+                handoff_text = handoff.decode("utf-8-sig")
                 register = forecast_register(folder, handoff_text, issues)
         inputs = {
             name: listed_bytes(root / folder, delivery, name) if name in files else None

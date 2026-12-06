@@ -33,7 +33,7 @@ def test_an_edge_pipe_row_keeps_its_empty_cell_like_the_library():
 
 
 def test_the_parity_check_accepts_a_byte_order_mark():
-    assert parser_parity_issues("﻿# CP-1\n\n## Findings\n\nText.\n", [], []) == []
+    assert parser_parity_issues("\ufeff# CP-1\n\n## Findings\n\nText.\n", [], []) == []
 
 
 BAD_HEADING = (
@@ -43,8 +43,7 @@ BAD_HEADING = (
 
 
 def _bad_heading_sections() -> list[dict]:
-    text = BAD_HEADING
-    return parse_source(text)
+    return parse_source(BAD_HEADING)
 
 
 def test_a_heading_with_a_semicolon_is_one_problem():

@@ -183,6 +183,14 @@ export function ScopeTile({
       ) : (
         <GapNote>No qualifications are available in this summary.</GapNote>
       )}
+      {registerWarning && (
+        <div role="note" aria-label="Assumption register may be incomplete">
+          <GapNote>
+            The assumption register may be incomplete: part of the model&apos;s handoff could not be
+            read.
+          </GapNote>
+        </div>
+      )}
       {lineLevel > 0 && (
         <Button
           href="#evidence/record/notes"
@@ -245,17 +253,6 @@ export function ScopeTile({
         >
           Full model notes and limitations
         </Button>
-        {registerWarning && (
-          <div
-            role="note"
-            aria-label="Assumption register is incomplete"
-            className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
-          >
-            <p className="font-medium text-warning-text">
-              The assumption register is incomplete: {registerWarning}
-            </p>
-          </div>
-        )}
         {register && (
           <Button href="#evidence/record/notes" color="link-gray" size="sm" className={TARGET}>
             View model records in Evidence

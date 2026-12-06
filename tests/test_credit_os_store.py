@@ -3462,3 +3462,35 @@ def test_unclosed_html_comment_in_a_later_section_keeps_earlier_sections_parsed(
     _, problem, out = store.handoff_parts(LATER_UNCLOSED.encode(), False)
     assert problem is None
     assert any("never closed" in w for w in out["tableWarnings"])
+
+
+def test_a_forecast_with_a_byte_order_mark_still_yields_its_register(tmp_path):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = b"\xef\xbb\xbf" + REGISTER.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    issues: list[str] = []
+    model = store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        issues,
+    )
+    assert model is not None and not any("could not be read" in i for i in issues)
+    assert model["register"]["rows"] == [["1", "2"]]
+
+
+def test_two_register_sections_warn_only_the_one_holding_the_fault():
+    text = (
+        "## Assumption register\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n"
+        "## Assumption register\n\nx\n<!-- open\n\nTail.\n"
+    )
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert len(issues) == 1
+    assert register is not None and register["rows"] == [["1", "2"]]
+    assert "warning" not in register
