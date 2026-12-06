@@ -15,12 +15,14 @@ from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.accounts import sessions, store
 from deploy_workflow.accounts.store import Account
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
@@ -32,15 +34,13 @@ NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
 COV = "/connected/coverage"
 PRIV_PF = {"kind": "portfolio", "portfolioScope": "run", "key": "custom", "runFolder": "run-a-priv"}
 PRIV_REF = {"kind": "run", "key": "custom", "runFolder": "run-a-priv"}
-UNOWNED_PF = {
-    "kind": "portfolio",
-    "portfolioScope": "run",
-    "key": "custom",
-    "runFolder": "run-unowned",
-}
-SER_OPTS = {"entities": ["id:alpha"], "metrics": ["net_leverage"]}
+UNOWNED_PF = {**PRIV_PF, "runFolder": "run-unowned"}
+CLO_PF = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
+CLO_REF = {"kind": "standing", "key": "clo"}
+SER_OPTS = {"entities": ["id:alpha"], "metrics": ["net_debt_to_ebitda"]}
 CMP_OPTS = {"ids": ["id:alpha"]}
 EXP_OPTS = {"columns": ["issuer.name"]}
+POST_EPS = (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS), ("export", EXP_OPTS))
 
 
 @contextmanager
@@ -98,10 +98,11 @@ class _Client:
 
     def send(
         self, method: str, path: str, body: Any = None, **headers: str
-    ) -> tuple[int, dict[str, Any], dict[str, str]]:
+    ) -> tuple[int, dict[str, Any], str]:
         raw_in = None if body is None else json.dumps(body).encode("utf-8")
-        st, data, hdrs = self.raw(method, path, raw_in, **headers)
-        return st, (json.loads(data.decode("utf-8")) if data else {}), hdrs
+        st, data, _ = self.raw(method, path, raw_in, **headers)
+        text = data.decode("utf-8")
+        return st, (json.loads(text) if text else {}), text
 
     def post(self, endpoint: str, body: Any = None, **headers: str) -> tuple[int, dict[str, Any]]:
         st, parsed, _ = self.send("POST", f"{COV}/{endpoint}", body, **headers)
@@ -145,35 +146,50 @@ def _mint_accounts(accounts_dir: Path) -> dict[str, tuple[Account, str]]:
         db.close()
 
 
-def _seed_workspace(root: Path, *, analyst_a_id: int | None) -> None:
-    layout = Layout(root)
-    (layout.engine / "library").mkdir(parents=True, exist_ok=True)
-    layout.state.mkdir(parents=True, exist_ok=True)
-    cp2_md = "## Findings\n### Bottom line\nStable credit.\n\n### Key findings\nAdequate cash.\n"
-    rows = "\n".join(f"| Metric {i:02d} | FY25 | {100 + i} | US$m |" for i in range(51))
-    cp1_md = (
+def _cp1_doc(rows: str) -> str:
+    return (
         "### Period table\n| Period | Start | End |\n| --- | --- | --- |\n"
         "| FY25 | 2025-01-01 | 2025-12-31 |\n\n"
         "### Coverage data\n| Field | Period | Value | Unit |\n| --- | --- | --- | --- |\n"
         f"{rows}\n"
     )
-    cp2_sha, cp1_sha = (hashlib.sha256(m.encode()).hexdigest() for m in (cp2_md, cp1_md))
-    handoffs = {cp2_sha: sections_of(cp2_md), cp1_sha: sections_of(cp1_md)}
+
+
+def _seed_workspace(root: Path, *, analyst_a_id: int | None) -> tuple[str, str]:
+    layout = Layout(root)
+    (layout.engine / "library").mkdir(parents=True, exist_ok=True)
+    layout.state.mkdir(parents=True, exist_ok=True)
+    cp2_md = "## Findings\n### Bottom line\nStable credit.\n\n### Key findings\nAdequate cash.\n"
+    cp1_ob_md = _cp1_doc(
+        "\n".join(f"| Metric {i:02d} | FY25 | {100 + i} | US$m |" for i in range(51))
+    )
+    cp1_priv_md = _cp1_doc("| net debt / ebitda | FY25 | 2.5 | x |")
+    cp2_sha, cp1_ob_sha, cp1_priv_sha = (
+        hashlib.sha256(m.encode()).hexdigest() for m in (cp2_md, cp1_ob_md, cp1_priv_md)
+    )
+    handoffs = {
+        cp2_sha: sections_of(cp2_md),
+        cp1_ob_sha: sections_of(cp1_ob_md),
+        cp1_priv_sha: sections_of(cp1_priv_md),
+    }
     specs = (
-        ("run-a-priv", "id:alpha", "Alpha Corp", "Communications", analyst_a_id, False),
-        ("run-unowned", "id:beta", "Beta Corp", "Healthcare", None, False),
-        ("run-obrien", "name:O'Brien", "O'Brien", "Communications", analyst_a_id, True),
-        ("run-cmd-1", "id:cmd1", "=CMD()", "  =CMD()", None, False),
-        ("run-cmd-2", "id:cmd2", "+1+1", "\t=SUM(A1)", None, False),
-        ("run-cmd-3", "id:cmd3", "-2+3", "\r+1", None, False),
-        ("run-cmd-4", "id:cmd4", "@SUM(A1)", "  -2+3", None, False),
+        ("run-a-priv", "id:alpha", "Alpha Corp", "Communications", analyst_a_id, cp1_priv_sha),
+        ("run-beta", "id:beta", "Beta Corp", "Healthcare", None, None),
+        ("run-unowned", "id:gamma", "Gamma Corp", "Healthcare", None, None),
+        ("run-obrien", "name:O'Brien", "O'Brien", "Communications", analyst_a_id, cp1_ob_sha),
+        ("run-cmd-1", "id:cmd1", "=CMD()", "  =CMD()", None, None),
+        ("run-cmd-2", "id:cmd2", "+1+1", "\t=SUM(A1)", None, None),
+        ("run-cmd-3", "id:cmd3", "-2+3", "\r+1", None, None),
+        ("run-cmd-4", "id:cmd4", "@SUM(A1)", "  -2+3", None, None),
+        ("run-cmd-5", "id:cmd5", "Cmd5", "\tfoo", None, None),
+        ("run-cmd-6", "id:cmd6", "Cmd6", "\rfoo", None, None),
     )
     real, run_map, outputs = [], {}, {}
-    for folder, key, name, sector, owner_id, has_cp1 in specs:
+    for folder, key, name, sector, owner_id, cp1_sha in specs:
         out2 = f"out-{folder}-2"
         outputs[out2] = {"id": out2, "module": "CP-2", "run": folder, "sha256": cp2_sha}
         mods = {"CP-2": {"default": out2, "outputs": [out2]}}
-        if has_cp1:
+        if cp1_sha is not None:
             out1 = f"out-{folder}-1"
             outputs[out1] = {"id": out1, "module": "CP-1", "run": folder, "sha256": cp1_sha}
             mods["CP-1"] = {"default": out1, "outputs": [out1]}
@@ -209,33 +225,94 @@ def _seed_workspace(root: Path, *, analyst_a_id: int | None) -> None:
     )
     for folder, label, borrower in (
         ("run-a-priv", "Analyst A Fund", "Alpha Corp"),
-        ("run-unowned", "Legacy Fund", "Beta Corp"),
+        ("run-unowned", "Legacy Fund", "Gamma Corp"),
     ):
         pos = (portfolios.Position(2, borrower=borrower),)
         pf = portfolios.Portfolio("custom", label, "custom", NOW.date(), NOW, (), pos)
         reference_portfolio.run_store(layout, folder).save(pf)
-    clo_pos = (portfolios.Position(2, borrower="Alpha Corp"),)
+    clo_pos = (portfolios.Position(2, borrower="Beta Corp"),)
     clo = portfolios.Portfolio("clo", "CLO", "clo", NOW.date(), NOW, (), clo_pos)
     portfolios.Store(reference_portfolio.standing_root(layout)).save(clo)
+    return cp2_sha, cp1_ob_sha
 
 
-def _assert_watchlist_404(cli: _Client, wl_id: str) -> None:
+def _assert_404_parity(
+    cli: _Client, method: str, endpoint: str, absent_env: dict[str, Any], body: Any = None
+) -> None:
+    st, parsed, text = cli.send(method, f"{COV}/{endpoint}", body)
+    assert st == 404 and parsed == absent_env and parsed["error"] == "not_found"
+    for secret in ("totalCount", "id:alpha", "Alpha"):
+        assert secret not in text
+
+
+def _assert_meta_privacy(cli: _Client, *, shared_wl_id: str, priv_wl_id: str) -> None:
+    st, body = cli.get("meta")
+    assert st == 200
+    data = body["data"]
+    assert {w["id"] for w in data["watchlists"]} == {shared_wl_id}
+    assert priv_wl_id not in json.dumps(data) and "A Priv" not in json.dumps(data)
+    assert all(
+        p.get("portfolioScope") == "standing" and p.get("runFolder") is None
+        for p in data["portfolios"]
+    )
+    assert all(
+        r.get("kind") == "standing" and r.get("runFolder") is None for r in data["recReferences"]
+    )
+    assert "clo" in {p["key"] for p in data["portfolios"]} and "clo" in {
+        r["key"] for r in data["recReferences"]
+    }
+    assert "run-a-priv" not in json.dumps(data)
+
+
+def _assert_watchlist_denied(
+    cli: _Client, wl_id: str, shared_id: str, absent_env: dict[str, Any]
+) -> None:
     wl = {"kind": "watchlist", "watchlistId": wl_id}
-    for key in ("scope", "recommendationReference"):
-        for ep, extra in (
-            ("query", {}),
-            ("series", SER_OPTS),
-            ("compare", CMP_OPTS),
-            ("export", EXP_OPTS),
-        ):
-            st, body = cli.post(ep, {key: wl, **extra})
-            assert st == 404 and "totalCount" not in body and "Alpha" not in json.dumps(body)
+    shared = {"kind": "watchlist", "watchlistId": shared_id}
+    combos = (
+        {"scope": wl},
+        {"recommendationReference": wl},
+        {"scope": {"kind": "all"}, "recommendationReference": wl},
+        {"scope": wl, "recommendationReference": CLO_REF},
+        {"scope": shared, "recommendationReference": wl},
+    )
+    for combo in combos:
+        for ep, extra in POST_EPS:
+            _assert_404_parity(cli, "POST", ep, absent_env, {**combo, **extra})
     for q in (
         f"scopeKind=watchlist&watchlistId={wl_id}",
         f"recRefKind=watchlist&recRefWatchlistId={wl_id}",
+        f"scopeKind=watchlist&watchlistId={shared_id}&recRefKind=watchlist&recRefWatchlistId={wl_id}",
+        f"scopeKind=watchlist&watchlistId={wl_id}&recRefKind=standing&recRefKey=clo",
     ):
-        st, body = cli.get(f"issuer/id%3Aalpha?{q}")
-        assert st == 404 and "Alpha" not in json.dumps(body)
+        _assert_404_parity(cli, "GET", f"issuer/id%3Aalpha?{q}", absent_env)
+
+
+def _assert_run_pf_denied(
+    cli: _Client, shared_id: str, absent_pf: dict[str, Any], absent_ref: dict[str, Any]
+) -> None:
+    shared = {"kind": "watchlist", "watchlistId": shared_id}
+    cases = (
+        ({"scope": PRIV_PF}, absent_pf),
+        ({"recommendationReference": PRIV_REF}, absent_ref),
+        ({"scope": {"kind": "all"}, "recommendationReference": PRIV_REF}, absent_ref),
+        ({"scope": PRIV_PF, "recommendationReference": CLO_REF}, absent_pf),
+        ({"scope": shared, "recommendationReference": PRIV_REF}, absent_ref),
+    )
+    for combo, env_ref in cases:
+        for ep, extra in POST_EPS:
+            _assert_404_parity(cli, "POST", ep, env_ref, {**combo, **extra})
+    priv_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-a-priv"
+    ref_qs = "recRefKind=run&recRefKey=custom&recRefRunFolder=run-a-priv"
+    get_cases = (
+        (priv_qs, absent_pf),
+        (ref_qs, absent_ref),
+        (f"scopeKind=all&{ref_qs}", absent_ref),
+        (f"{priv_qs}&recRefKind=standing&recRefKey=clo", absent_pf),
+        (f"scopeKind=watchlist&watchlistId={shared_id}&{ref_qs}", absent_ref),
+    )
+    for q, env_ref in get_cases:
+        _assert_404_parity(cli, "GET", f"issuer/id%3Aalpha?{q}", env_ref)
 
 
 def test_watchlist_idor_two_account_and_sharing(env: tuple[Path, Path, Path]) -> None:
@@ -252,18 +329,31 @@ def test_watchlist_idor_two_account_and_sharing(env: tuple[Path, Path, Path]) ->
             "items": ["id:alpha", "name:O'Brien"],
             "shared": False,
         }
-        st, created, _ = a_cli.send("POST", "/connected/watchlists", wl_body)
-        assert st == 201
-        wl_id = created["id"]
-        for intruder in (b_cli, adm_cli):
-            _assert_watchlist_404(intruder, wl_id)
+        sh_body = {"name": "A Shared", "kind": "issuers", "items": ["id:alpha"], "shared": True}
+        st1, priv_created, _ = a_cli.send("POST", "/connected/watchlists", wl_body)
+        st2, shared_created, _ = a_cli.send("POST", "/connected/watchlists", sh_body)
+        assert st1 == 201 and st2 == 201
+        wl_id, shared_id = priv_created["id"], shared_created["id"]
+
+        st_m_a, m_a = a_cli.get("meta")
+        assert st_m_a == 200 and {w["id"] for w in m_a["data"]["watchlists"]} == {wl_id, shared_id}
+        assert "run-a-priv" in {p.get("runFolder") for p in m_a["data"]["portfolios"]}
+        for peer in (b_cli, r_cli, adm_cli):
+            _assert_meta_privacy(peer, shared_wl_id=shared_id, priv_wl_id=wl_id)
+
+        st_ab, abs_env, _ = b_cli.send(
+            "POST", f"{COV}/query", {"scope": {"kind": "watchlist", "watchlistId": "wl-absent"}}
+        )
+        assert st_ab == 404 and abs_env["error"] == "not_found"
+        for intruder in (b_cli, r_cli, adm_cli):
+            _assert_watchlist_denied(intruder, wl_id, shared_id, abs_env)
 
         wl = {"kind": "watchlist", "watchlistId": wl_id}
-        st_q, q_a = a_cli.post("query", {"scope": wl})
-        assert st_q == 200 and q_a["data"]["totalCount"] == 2
-        for ep, extra in (("series", SER_OPTS), ("compare", CMP_OPTS)):
-            assert a_cli.post(ep, {"scope": wl, **extra})[0] == 200
-        assert a_cli.export({"scope": wl, **EXP_OPTS})[0] == 200
+        assert a_cli.post("query", {"scope": wl})[1]["data"]["totalCount"] == 2
+        for ref_scope in ({"scope": wl}, {"scope": {"kind": "all"}, "recommendationReference": wl}):
+            for ep, extra in (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS)):
+                assert a_cli.post(ep, {**ref_scope, **extra})[0] == 200
+            assert a_cli.export({**ref_scope, **EXP_OPTS})[0] == 200
         for q in (
             f"scopeKind=watchlist&watchlistId={wl_id}",
             f"recRefKind=watchlist&recRefWatchlistId={wl_id}",
@@ -273,6 +363,10 @@ def test_watchlist_idor_two_account_and_sharing(env: tuple[Path, Path, Path]) ->
         put_body = {**wl_body, "shared": True, "revision": 1}
         assert a_cli.send("PUT", f"/connected/watchlists/{wl_id}", put_body)[0] == 200
         for peer in (b_cli, r_cli, adm_cli):
+            assert {w["id"] for w in peer.get("meta")[1]["data"]["watchlists"]} == {
+                wl_id,
+                shared_id,
+            }
             st_p, q_p = peer.post("query", {"scope": wl})
             assert st_p == 200 and q_p["data"]["totalCount"] == 2
             assert peer.get(f"issuer/id%3Aalpha?scopeKind=watchlist&watchlistId={wl_id}")[0] == 200
@@ -288,70 +382,170 @@ def test_run_portfolio_idor_standing_and_local_user_vs_unauth(env: tuple[Path, P
     with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
         users = _mint_accounts(accounts)
         _seed_workspace(root, analyst_a_id=users["a"][0].id)
-        a_cli, b_cli, adm_cli = (_Client(server, users[k][1]) for k in ("a", "b", "admin"))
-        for intruder in (b_cli, adm_cli):
-            for body in ({"scope": PRIV_PF}, {"recommendationReference": PRIV_REF}):
-                assert intruder.post("query", body)[0] == 404
-                assert intruder.post("export", {**body, **EXP_OPTS})[0] == 404
-            for q in (priv_qs, ref_qs):
-                assert intruder.get(f"issuer/id%3Aalpha?{q}")[0] == 404
+        a_cli, b_cli, r_cli, adm_cli = (
+            _Client(server, users[k][1]) for k in ("a", "b", "reader", "admin")
+        )
+        sh_body = {"name": "Shared", "kind": "issuers", "items": ["id:alpha"], "shared": True}
+        shared_id = a_cli.send("POST", "/connected/watchlists", sh_body)[1]["id"]
+        abs_pf = b_cli.post(
+            "query",
+            {"scope": {"kind": "portfolio", "portfolioScope": "run", "key": "c", "runFolder": "x"}},
+        )[1]
+        abs_ref = b_cli.post(
+            "query", {"recommendationReference": {"kind": "run", "key": "c", "runFolder": "x"}}
+        )[1]
+        assert abs_pf["error"] == "not_found" and abs_ref["error"] == "not_found"
+        for intruder in (b_cli, r_cli, adm_cli):
+            _assert_run_pf_denied(intruder, shared_id, abs_pf, abs_ref)
 
         assert a_cli.post("query", {"scope": UNOWNED_PF})[0] == 404
         st_a, q_a = a_cli.post("query", {"scope": PRIV_PF, "recommendationReference": PRIV_REF})
-        assert st_a == 200 and q_a["data"]["totalCount"] == 1
-        assert a_cli.export({"scope": PRIV_PF, **EXP_OPTS})[0] == 200
+        assert st_a == 200 and [r["key"] for r in q_a["data"]["rows"]] == ["id:alpha"]
+        for ep, extra in POST_EPS[1:3]:
+            assert (
+                a_cli.post(ep, {"scope": PRIV_PF, "recommendationReference": PRIV_REF, **extra})[0]
+                == 200
+            )
+        assert (
+            a_cli.export({"scope": PRIV_PF, "recommendationReference": PRIV_REF, **EXP_OPTS})[0]
+            == 200
+        )
         assert a_cli.get(f"issuer/id%3Aalpha?{priv_qs}&{ref_qs}")[0] == 200
 
-        clo_scope = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
-        clo_ref = {"kind": "standing", "key": "clo"}
-        st_s, q_s = adm_cli.post("query", {"scope": clo_scope, "recommendationReference": clo_ref})
-        assert st_s == 200 and q_s["data"]["totalCount"] == 1
-        assert adm_cli.get(f"issuer/id%3Aalpha?{clo_qs}")[0] == 200
+        for peer in (adm_cli, b_cli):
+            st_s, q_s = peer.post("query", {"scope": CLO_PF, "recommendationReference": CLO_REF})
+            assert st_s == 200 and [r["key"] for r in q_s["data"]["rows"]] == ["id:beta"]
+            assert peer.get(f"issuer/id%3Abeta?{clo_qs}")[0] == 200
+            assert peer.get(f"issuer/id%3Aalpha?{clo_qs}")[0] == 404
 
     with _serving(root, web, accounts_dir=accounts, local_user="local-admin") as local_srv:
         _seed_workspace(root, analyst_a_id=users["a"][0].id)
         l_cli = _Client(local_srv)
         st_lu, q_lu = l_cli.post("query", {"scope": UNOWNED_PF})
-        assert st_lu == 200 and q_lu["data"]["rows"][0]["key"] == "id:beta"
+        assert st_lu == 200 and [r["key"] for r in q_lu["data"]["rows"]] == ["id:gamma"]
         unowned_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-unowned"
-        assert l_cli.get(f"issuer/id%3Abeta?{unowned_qs}")[0] == 200
+        assert l_cli.get(f"issuer/id%3Agamma?{unowned_qs}")[0] == 200
         assert l_cli.post("query", {"scope": PRIV_PF})[0] == 404
+        assert l_cli.post("query", {"recommendationReference": PRIV_REF})[0] == 404
+        assert l_cli.get(f"issuer/id%3Aalpha?{ref_qs}")[0] == 404
 
     with _serving(root, web, sign_in=False, local_user=None, read_only=False) as no_auth_srv:
         na_cli = _Client(no_auth_srv)
         assert na_cli.get("meta")[0] == 401 and na_cli.post("query", {})[0] == 401
 
 
-def test_preview_csrf_csv_safety_encoded_keys_and_trace(
+def test_cross_principal_trace_and_obrien_pagination(env: tuple[Path, Path, Path]) -> None:
+    root, web, accounts = env
+    with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
+        users = _mint_accounts(accounts)
+        cp2_sha, cp1_ob_sha = _seed_workspace(root, analyst_a_id=users["a"][0].id)
+        a_cli, b_cli, adm_cli = (_Client(server, users[k][1]) for k in ("a", "b", "admin"))
+        rev_a = a_cli.get("meta")[1]["snapshotRevision"]
+        rev_b = b_cli.get("meta")[1]["snapshotRevision"]
+        rev_adm = adm_cli.get("meta")[1]["snapshotRevision"]
+
+        st_ob, ob_body = a_cli.get("issuer/name%3AO'Brien")
+        assert st_ob == 200 and ob_body["data"]["key"] == "name:O'Brien"
+        ob_tid = ob_body["data"]["traceId"]
+        for bad in ("..", "%2F", "%5C", "%00", "%C2%85", "id%2Falpha", "id%C2%85alpha"):
+            assert a_cli.get(f"issuer/{bad}")[0] == 400
+
+        trace_path = f"trace/{quote(ob_tid, safe='')}?snapshotRevision={rev_a}"
+        st_p1, p1 = a_cli.get(f"{trace_path}&offset=0&limit=50")
+        st_p2, p2 = a_cli.get(f"{trace_path}&offset=50&limit=50")
+        assert st_p1 == 200 and st_p2 == 200
+        assert p1["data"]["totalOperands"] == 53 and p1["data"]["offset"] == 0
+        assert p2["data"]["offset"] == 50
+        ops1, ops2 = p1["data"]["operands"], p2["data"]["operands"]
+        assert len(ops1) == 50 and len(ops2) == 3
+        joined = ops1 + ops2
+        srcs = [(o["module"], o["output"], o["sha256"]) for o in joined if "module" in o]
+        cells = [
+            (o["written_heading"], o["value_decimal"]) for o in joined if "written_heading" in o
+        ]
+        assert len(srcs) == 2 and set(srcs) == {
+            ("CP-2", "out-run-obrien-2", cp2_sha),
+            ("CP-1", "out-run-obrien-1", cp1_ob_sha),
+        }
+        assert len(cells) == 51 and set(cells) == {
+            (f"Metric {i:02d}", str(100 + i)) for i in range(51)
+        }
+
+        priv_ser = a_cli.post("series", {"scope": PRIV_PF, **SER_OPTS, "transform": "indexed_100"})
+        assert priv_ser[0] == 200
+        priv_tid = priv_ser[1]["data"]["series"][0]["traceId"]
+        assert a_cli.get(f"trace/{quote(priv_tid, safe='')}?snapshotRevision={rev_a}")[0] == 200
+        for intruder, rev_own in ((b_cli, rev_b), (adm_cli, rev_adm)):
+            for tid in (ob_tid, priv_tid):
+                st_x, body_x, raw_x = intruder.send(
+                    "GET", f"{COV}/trace/{quote(tid, safe='')}?snapshotRevision={rev_a}"
+                )
+                assert st_x == 410 and body_x["error"] == "snapshot_expired"
+                assert "operands" not in raw_x and "Metric" not in raw_x and "Alpha" not in raw_x
+            st_p, body_p, raw_p = intruder.send(
+                "GET", f"{COV}/trace/{quote(priv_tid, safe='')}?snapshotRevision={rev_own}"
+            )
+            assert st_p == 404 and body_p["error"] == "not_found"
+            assert "operands" not in raw_p and "Alpha" not in raw_p and "id:alpha" not in raw_p
+
+
+def test_preview_csrf_and_csv_safety(
     env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, web, accounts = env
+    users = _mint_accounts(accounts)
+    _seed_workspace(root, analyst_a_id=users["a"][0].id)
+    prev_wl = WatchlistStore(accounts).create(
+        users["a"][0], {"name": "Prev WL", "kind": "issuers", "items": ["id:alpha"]}, now=NOW
+    )
+    prev_wl_id = prev_wl["id"]
     with _serving(root, web, read_only=True) as prev_srv:
-        _seed_workspace(root, analyst_a_id=1)
+        _seed_workspace(root, analyst_a_id=users["a"][0].id)
         p_cli = _Client(prev_srv)
-        for bad_scope in ({"kind": "watchlist", "watchlistId": "w1"}, PRIV_PF):
-            assert p_cli.post("query", {"scope": bad_scope})[0] == 404
+        meta_p = p_cli.get("meta")[1]["data"]
+        assert meta_p["watchlists"] == [] and meta_p["portfolios"] == []
+        assert meta_p["recReferences"] == []
+        for bad in (
+            {"scope": {"kind": "watchlist", "watchlistId": prev_wl_id}},
+            {"scope": PRIV_PF},
+            {"scope": CLO_PF},
+            {"recommendationReference": {"kind": "watchlist", "watchlistId": prev_wl_id}},
+            {"recommendationReference": PRIV_REF},
+            {"recommendationReference": CLO_REF},
+        ):
+            assert p_cli.post("query", bad)[0] == 404
+        for q in (
+            f"scopeKind=watchlist&watchlistId={prev_wl_id}",
+            "scopeKind=portfolio&portfolioScope=standing&scopeKey=clo",
+            "recRefKind=standing&recRefKey=clo",
+        ):
+            assert p_cli.get(f"issuer/id%3Aalpha?{q}")[0] == 404
         for ep, extra in (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS)):
             assert p_cli.post(ep, {"scope": {"kind": "all"}, **extra})[0] == 200
         st_csv, _, hdr_csv = p_cli.export({"scope": {"kind": "all"}, **EXP_OPTS})
         assert st_csv == 200 and "text/csv" in hdr_csv.get("content-type", "")
 
     with _serving(root, web, sign_in=True, accounts_dir=accounts) as live_srv:
-        users = _mint_accounts(accounts)
         _seed_workspace(root, analyst_a_id=users["a"][0].id)
         a_cli = _Client(live_srv, users["a"][1])
-        assert a_cli.post("query", {}, sec_fetch_site="cross-site")[0] == 403
-        assert a_cli.post("export", EXP_OPTS, sec_fetch_site="cross-site")[0] == 403
+        for ep, body in POST_EPS:
+            assert a_cli.post(ep, body, sec_fetch_site="cross-site")[0] == 403
 
+        assert csv_export.MAX_EXPORT_BYTES == 8 * 1024 * 1024
+        assert csv_export.MAX_EXPORT_ROWS == 10_000
+        assert csv_export.neutralize_csv_cell("\tfoo") == "'\tfoo"
+        assert csv_export.neutralize_csv_cell("\rfoo") == "'\rfoo"
         exp_body = {"columns": ["issuer.name", "run.sector"]}
-        st_csv, raw_csv, _ = a_cli.export(exp_body)
-        assert st_csv == 200
+        st_csv, raw_csv, hdr_200 = a_cli.export(exp_body)
+        assert st_csv == 200 and "content-disposition" in hdr_200
         rows = list(csv.reader(io.StringIO(raw_csv.decode("utf-8"), newline="")))
         expected_pairs = (
             ["'=CMD()", "'  =CMD()"],
             ["'+1+1", "'\t=SUM(A1)"],
             ["'-2+3", "'\r+1"],
             ["'@SUM(A1)", "'  -2+3"],
+            ["Cmd5", "'\tfoo"],
+            ["Cmd6", "'\rfoo"],
         )
         for pair in expected_pairs:
             assert pair in rows
@@ -360,17 +554,3 @@ def test_preview_csrf_csv_safety_encoded_keys_and_trace(
         st_413, raw_413, hdr_413 = a_cli.export(exp_body)
         assert st_413 == 413 and json.loads(raw_413)["error"] == "export_too_large"
         assert "content-disposition" not in hdr_413
-
-        st_ob, ob_body = a_cli.get("issuer/name%3AO'Brien")
-        assert st_ob == 200 and ob_body["data"]["key"] == "name:O'Brien"
-        for bad in ("..", "%2F", "%5C", "%00", "%C2%85", "id%2Falpha", "id%C2%85alpha"):
-            assert a_cli.get(f"issuer/{bad}")[0] == 400
-
-        rev = a_cli.get("meta")[1]["snapshotRevision"]
-        trace_path = f"trace/issuer-name%3AO'Brien?snapshotRevision={rev}"
-        st_p1, p1 = a_cli.get(f"{trace_path}&offset=0&limit=50")
-        st_p2, p2 = a_cli.get(f"{trace_path}&offset=50&limit=50")
-        assert st_p1 == 200 and st_p2 == 200
-        total = p1["data"]["totalOperands"]
-        assert total >= 51 and len(p1["data"]["operands"]) == 50
-        assert len(p2["data"]["operands"]) == total - 50
