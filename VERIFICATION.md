@@ -63,6 +63,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** `renderer-handoffs-H4b`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
 - **Not verified:** Full web suite; live LLM runs.
 
+## 2026-12-06 — Renderer Handoffs H2: Shared Stdlib Schema Registry & Launcher Parity (`feat/handoffs-h2-schemas`)
+
+- **Scope & base:** Stacked on `feat/handoffs-h1-parser` (7 files, +395/-137). Added stdlib-only `src/deploy_workflow/handoff_schemas.py` (Layer 5 in `.importlinter`) unifying `handoff_fields.py` and `cpos_launch`/`cpos_launch_tables` parser parity.
+- **Gates & reviews:** `quality_gate.py --base feat/handoffs-h1-parser` (0), `--checks security` (0), `lint-imports` (5 kept), `ruff`/`format`/`mypy` (0), pytest (`1,628`+`422`+`73`+`58` passed), `gitleaks_pr_history.sh` (0); `mx-precise` PASS, `mx-adversary` PASS (0H/0M), `mx-architect` whole-branch PASS (0H/0M/0L/1I).
+- **Ledger:** `renderer-handoffs-H2`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
+- **Not verified:** Pure backend contract slice (no visible UI changes, no browser proof needed); full weekly pytest suite.
+
 ## 2026-12-06 — Renderer Handoffs H1: Parser Hardening & Per-Table Fault Isolation (`feat/handoffs-h1-parser`)
 
 - **Scope & base:** Base `origin/main` `99519612c` (10 files, +637/-119). Escaped pipe (`\|`) & comment-aware Markdown table parsing in `source.py`, per-table `tableError` fault isolation, `tableId` propagation, `READER_STATED_GAP` vs strict `STATED_GAP`, and `tableWarnings` emission.
