@@ -25,6 +25,7 @@ import re
 import sys
 import tempfile
 import textwrap
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -135,7 +136,7 @@ from deploy_workflow.model.pricing import (
     request_reservation_usd,
     web_search_usd,
 )
-from deploy_workflow.model.run_lock import _single_writer
+from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
@@ -1809,21 +1810,12 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     rv_cache: list[srv.SectorRvCheck] = []
     resolved = _target_directory(context, sources, out, config)
     directory = resolved[-1]
-    approved = None
-    if approved_history is not None:
-        history_workspace = workspace or workspace_of(directory)
-        if prior is not None or history_workspace is None:
-            raise LaunchRefused("A reviewed comparison needs its workspace and one history choice.")
-        approved = cpos_history.load_approved(
-            history_workspace,
-            approved_history,
-            _sha(resolved[2]),
-            signal_authority_verifier=(
-                None if signal_root is None else make_signal_authority_verifier(signal_root)
-            ),
-        )
 
-    def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
+    def attempt(
+        left_out: str | None,
+        approved: cpos_history.EarlierInputs | None,
+        write_stack: contextlib.ExitStack | None,
+    ) -> Prepared:
         return _prepare(
             resolved,
             config=config,
@@ -1851,10 +1843,25 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         if directory.is_dir():
             stack.enter_context(_single_writer(directory))
             write_stack = None
+        approved = None
+        if approved_history is not None:
+            history_workspace = workspace or workspace_of(directory)
+            if prior is not None or history_workspace is None:
+                raise LaunchRefused(
+                    "A reviewed comparison needs its workspace and one history choice."
+                )
+            approved = cpos_history.load_approved(
+                history_workspace,
+                approved_history,
+                _sha(resolved[2]),
+                signal_authority_verifier=(
+                    None if signal_root is None else make_signal_authority_verifier(signal_root)
+                ),
+            )
         try:
-            return attempt(None, write_stack)
+            return attempt(None, approved, write_stack)
         except _Cp8DoesNotFit as unfit:
-            return attempt(unfit.note, write_stack)
+            return attempt(unfit.note, approved, write_stack)
 
 
 def _add_reading_notes(
@@ -1908,6 +1915,16 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     _put(manifest, raw)
 
 
+def _out_has_symlink(raw_out: Path) -> bool:
+    abs_out = Path(os.path.abspath(raw_out))
+    if abs_out.is_symlink():
+        return True
+    parent = abs_out.parent
+    if len(parent.parts) > 2 and parent.is_symlink():
+        return True
+    return parent.name == "runs" and len(parent.parent.parts) > 2 and parent.parent.is_symlink()
+
+
 def _target_directory(
     context: Path, sources: Path, out: Path | None, config: str
 ) -> tuple[Path, Path, bytes, RunContext, Path]:
@@ -1916,7 +1933,10 @@ def _target_directory(
     raw_context = context_path.read_bytes()
     settings = load_context(raw_context)
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
-    directory = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser().resolve()
+    raw_out = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser()
+    if _out_has_symlink(raw_out):
+        raise LaunchRefused(f"--out {raw_out}: must not be or go through a symlink")
+    directory = raw_out.resolve()
     if directory.is_relative_to(folder):
         raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
     if config == HOST:
@@ -1964,18 +1984,11 @@ def _verified_historical_signal(
     if held is not None and held.historical_signal_authority is not None:
         hist_sig = hist_sig.union(AdmittedSignalSet.from_dict(held.historical_signal_authority))
     if hist_base is not None:
-        runs_dir = (
-            hist_base / "runs"
-            if hist_base.name != "runs" and (hist_base / "runs").is_dir()
-            else hist_base
+        hist_sig = hist_sig.union(
+            cpos_history.historical_signal_authority(hist_base, history.prior, history.runs)
         )
-        if (
-            not (runs_dir / history.prior.folder).is_symlink()
-            and (runs_dir / history.prior.folder).is_dir()
-        ):
-            hist_sig = hist_sig.union(
-                cpos_history.historical_signal_authority(hist_base, history.prior, history.runs)
-            )
+    elif signal_root is not None:
+        raise SignalAuthorityRevoked("signal_authority_prior_unverifiable")
     if signal_root is not None and hist_sig.items:
         verify_admitted_signal(hist_sig, make_signal_authority_verifier(signal_root))
     if held is not None:
@@ -3477,7 +3490,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             modules=args.modules,
             prior=args.prior,
         )
-    except (ValueError, OSError, LivePauseInForce) as error:
+    except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
         print(error, file=sys.stderr)
         return 2
     print(_readiness(prepared, HOST), flush=True)
@@ -3489,23 +3502,38 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
     )
 
 
+def _record_prepare_stopped(
+    args: argparse.Namespace, context: RunContext, error: SignalAuthorityRevoked
+) -> int | None:
+    run_id = f"{context.identity.issuer_id}-{context.run.as_of}-{context.run.pathway}-{args.config}"
+    raw_dir = (ROOT / "runs" / run_id if args.out is None else Path(args.out)).expanduser()
+    if _out_has_symlink(raw_dir):
+        return None
+    run_dir = raw_dir.resolve()
+    if os.path.lexists(run_dir) and (run_dir.is_symlink() or not run_dir.is_dir()):
+        return None
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        with _single_writer(run_dir):
+            append_event(run_dir, "stopped", **stop_fields(error))
+    except RunDirBusy as busy:
+        print(busy, file=sys.stderr)
+        return 2
+    except OSError as exc:
+        warnings.warn(f"run event not recorded: stopped: {exc}", RuntimeWarning, stacklevel=2)
+    return None
+
+
 def _handle_launch_prepare_error(
     args: argparse.Namespace, context: RunContext | None, error: BaseException
 ) -> int:
     if isinstance(error, SignalAuthorityRevoked):
-        if args.live and context is not None:
-            run_id = (
-                f"{context.identity.issuer_id}-{context.run.as_of}"
-                f"-{context.run.pathway}-{args.config}"
-            )
-            run_dir = (
-                (ROOT / "runs" / run_id if args.out is None else Path(args.out))
-                .expanduser()
-                .resolve()
-            )
-            if not run_dir.is_symlink():
-                run_dir.mkdir(parents=True, exist_ok=True)
-                append_event(run_dir, "stopped", **stop_fields(error))
+        if (
+            args.live
+            and context is not None
+            and (busy_rc := _record_prepare_stopped(args, context, error)) is not None
+        ):
+            return busy_rc
         print(f"Stopped: {with_notes(error)}", file=sys.stderr)
         return 1
     print(error, file=sys.stderr)

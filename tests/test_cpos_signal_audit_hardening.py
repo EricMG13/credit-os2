@@ -925,3 +925,317 @@ def test_round2_empty_calls_jsonl_purges_invocation_text_and_cmp_staging(
     assert not any((cmp_out_st / "pending-deliveries").glob("*"))
     assert not any((cmp_out_st / "requests").rglob("*.response.md"))
     assert not any((cmp_out_st / "inputs").glob("*"))
+
+
+def _round3_ws(tmp_path: Path):
+    from library_fixtures import make_run
+
+    app = tmp_path / "app"
+    ws = app / "_engine"
+    lay = make_lay(app)
+    db, ids, sid = _seed(lay.root)
+    make_run(ws, "r1", as_of="2024-12-31")
+    r1_dir = ws / "runs" / "r1"
+    item = hc.AdmittedSignalItem(
+        ids["v_ok"], "vendor_email", "vendor-email://csmail.com", True, 1, 1
+    )
+    admitted = hc.AdmittedSignalSet(sid, (item,))
+    _seal_made_run(r1_dir, admitted, sid)
+    return ws, lay, db, ids, r1_dir, admitted
+
+
+def _write_tampered_req(root: Path, admitted: hc.AdmittedSignalSet, fp: str) -> None:
+    fp_dir = root / "requests" / "CP-DR" / fp
+    fp_dir.mkdir(parents=True)
+    (fp_dir / "1.signal_authority.json").write_bytes(b"TAMPERED")
+    (fp_dir / "1.review.json").write_bytes(
+        json.dumps({"signal_authority_sha256": _sha(admitted.to_bytes())}).encode()
+    )
+
+
+def test_round3_refused_wrapped_across_incomplete_requests_and_comparison(tmp_path: Path) -> None:
+    sig_root = tmp_path / "sig"
+    _db, ids, sid = _seed(sig_root)
+    item = hc.AdmittedSignalItem(
+        ids["v_ok"], "vendor_email", "vendor-email://csmail.com", True, 1, 1
+    )
+    admitted = hc.AdmittedSignalSet(sid, (item,))
+    kw = {"signal_authority_schema": "signal_authority/1", "signal_authority": admitted.to_dict()}
+    run_p = Run(
+        run_id="p",
+        issuer_id="NBH",
+        issuer_name="Northbridge",
+        as_of=date(2025, 4, 1),
+        case_kind="public",
+        pathway="credit_snapshot",
+        requested_modules=("CP-8",),
+    )
+    run_c = run_p.model_copy(update={"run_id": "c", "as_of": date(2025, 5, 10)})
+
+    # 1) read_pinned path: incomplete run with tampered 1.signal_authority.json
+    inc_run = tmp_path / "inc_run"
+    _write_tampered_req(inc_run, admitted, "a" * 64)
+    (deliv_inc := inc_run / "deliveries" / "d1").mkdir(parents=True)
+    fs_p = comparison_files(run_p, cp8_answer(ALL_DIMENSIONS), {}, **kw)
+    for k, v in fs_p.items():
+        (deliv_inc / k).write_bytes(v)
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_manifest_invalid"):
+        cpos_history.requests_signal_authority(inc_run)
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_manifest_invalid"):
+        cpos._parent_run_signal_authority(inc_run)
+
+    leg_run = tmp_path / "leg_inc"
+    _write_tampered_req(leg_run, admitted, "b" * 64)
+    (leg_deliv := leg_run / "deliveries" / "d1").mkdir(parents=True)
+    resp_b = _md("Legacy")
+    sh_b = _sha(resp_b)
+    leg_vw = View(
+        run=run_c.model_copy(update={"run_id": "leg_inc", "requested_modules": ("CP-DR",)}),
+        mode="accepted",
+        modules=(
+            ModuleView(
+                module_id="CP-DR",
+                title="Direct",
+                aliases=(),
+                status="accepted",
+                artifact_sha256=sh_b,
+            ),
+        ),
+    )
+    vw_b = leg_vw.__pydantic_serializer__.to_json(leg_vw, indent=2)
+    dj_b = json.dumps(
+        {
+            "kind": "literal_handoff_delivery",
+            "files": {"CP-DR.md": sh_b, "view.json": _sha(vw_b), "report-view.json": _sha(b"{}")},
+        }
+    ).encode()
+    for fname, content in (
+        ("CP-DR.md", resp_b),
+        ("view.json", vw_b),
+        ("report-view.json", b"{}"),
+        ("delivery.json", dj_b),
+    ):
+        (leg_deliv / fname).write_bytes(content)
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_manifest_invalid"):
+        cpos._verify_legacy_origin_delivery(
+            leg_run,
+            HandoffInput(path="deliveries/d1/delivery.json", sha256=_sha(dj_b)),
+            "CP-DR",
+            sh_b,
+        )
+
+    (d_curr := tmp_path / "curr_ok").mkdir()
+    fs_c = comparison_files(run_c, cp8_answer(ALL_DIMENSIONS), {}, **kw)
+    for k, v in fs_c.items():
+        (d_curr / k).write_bytes(v)
+    (tmp_path / "cp8.md").write_bytes(b"Compare.\n")
+    (cmp_m := tmp_path / "cmp.json").write_text(
+        cpos.ComparisonPlan(
+            run=run_c.model_copy(update={"run_id": "cmp1"}),
+            prior=HandoffInput(
+                path="inc_run/deliveries/d1/delivery.json", sha256=_sha(fs_p["delivery.json"])
+            ),
+            current=HandoffInput(path="curr_ok/delivery.json", sha256=_sha(fs_c["delivery.json"])),
+            instructions=HandoffInput(path="cp8.md", sha256=_sha(b"Compare.\n")),
+            execution="synthetic",
+        ).model_dump_json()
+    )
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_manifest_invalid"):
+        cpos.run_comparison(
+            cmp_m,
+            tmp_path / "cmp_out",
+            execute=lambda _t: cp8_answer(ALL_DIMENSIONS),
+            check=lambda _t, _r: (),
+            signal_authority_verifier=cpos.make_signal_authority_verifier(sig_root),
+        )
+
+    # 2) read_inside path: dot-prefixed attempt dir without 1.review.json
+    inc_inside = tmp_path / "inc_inside"
+    (fp_dot := inc_inside / "requests" / "CP-DR" / ".hidden_fp").mkdir(parents=True)
+    (fp_dot / "1.signal_authority.json").write_bytes(admitted.to_bytes())
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_manifest_invalid"):
+        cpos_history.requests_signal_authority(inc_inside)
+
+
+def test_round3_historical_symlink_and_held_outside_runs_fail_closed(tmp_path: Path) -> None:
+    ws, lay, db, ids, r1_dir, _ = _round3_ws(tmp_path)
+    ctx, src_dir = context_file(tmp_path, "credit_snapshot"), issuer_folder(tmp_path)
+
+    # 1) Held run outside runs/ with historical_signal_authority stripped, workspace=None
+    out_held = tmp_path / "outside_held"
+    prep1 = cpos_launch.prepare(
+        ctx, src_dir, out_held, config="sol-medium", cap="30", workspace=ws, signal_root=lay.root
+    )
+    assert prep1.plan.prior is not None
+    (out_held / "workflow.json").write_text(
+        prep1.plan.model_copy(update={"historical_signal_authority": None}).model_dump_json(
+            indent=2
+        )
+    )
+    _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_prior_unverifiable"):
+        cpos_launch.prepare(
+            ctx, src_dir, out_held, config="sol-medium", cap="30", signal_root=lay.root
+        )
+
+    # 2) Held run inside ws/runs with prior r1 replaced by symlink, then deleted
+    _upd(db, "UPDATE sources SET ai_permitted=1 WHERE id=?", ids["v_ok"])
+    out_in = ws / "runs" / "cur_in"
+    prep_in = cpos_launch.prepare(
+        ctx, src_dir, out_in, config="sol-medium", cap="30", workspace=ws, signal_root=lay.root
+    )
+    (out_in / "workflow.json").write_text(
+        prep_in.plan.model_copy(update={"historical_signal_authority": None}).model_dump_json(
+            indent=2
+        )
+    )
+    real_r1 = ws / "real_r1_moved"
+    r1_dir.rename(real_r1)
+    os.symlink(real_r1, r1_dir)
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos_launch.prepare(
+            ctx, src_dir, out_in, config="sol-medium", cap="30", signal_root=lay.root
+        )
+    r1_dir.unlink()
+    with pytest.raises(hc.SignalAuthorityRevoked):
+        cpos_launch.prepare(
+            ctx, src_dir, out_in, config="sol-medium", cap="30", signal_root=lay.root
+        )
+    real_r1.rename(r1_dir)
+
+    # 3) Symlinked sym_ws/runs/ -> ws/runs across history, approved, prepare, _historical_admitted
+    (r1_dir / "workflow.json").write_bytes((out_in / "workflow.json").read_bytes())
+    approval_ref = cpos_history.store_approved(ws, out_in, prep_in.plan, _sha(ctx.read_bytes()))
+    (sym_ws := tmp_path / "sym_ws").mkdir()
+    os.symlink(ws / "runs", sym_ws / "runs")
+    os.symlink(ws / "comparison-approvals", sym_ws / "comparison-approvals")
+
+    for target_base in (sym_ws, sym_ws / "runs"):
+        with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_symlink"):
+            cpos_history.historical_signal_authority(
+                target_base, prep1.plan.prior, prep1.plan.prior_runs
+            )
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_symlink"):
+        cpos_history.load_approved(sym_ws, approval_ref, _sha(ctx.read_bytes()))
+    with pytest.raises(cpos_launch.LaunchRefused, match="symlink"):
+        cpos_launch.prepare(
+            ctx,
+            src_dir,
+            sym_ws / "runs" / "cur_fresh_sym",
+            config="sol-medium",
+            cap="30",
+            workspace=sym_ws,
+            signal_root=lay.root,
+        )
+    (mf_clean := out_held / "syn_cp8.json").write_text(
+        prep1.plan.model_copy(
+            update={"execution": "synthetic", "provider_cap_usd": Decimal(0)}
+        ).model_dump_json()
+    )
+    with pytest.raises(hc.SignalAuthorityRevoked, match="signal_authority_prior_unverifiable"):
+        cpos.run_handoffs(
+            mf_clean,
+            sym_ws / "runs" / "r2_sym_parent",
+            execute=lambda _t: _md("Clean"),
+            check=lambda _t, _r: (),
+            signal_authority_verifier=cpos.make_signal_authority_verifier(lay.root),
+        )
+
+
+def test_round3_launch_prepare_error_locking_and_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from deploy_workflow.context import load_context
+    from deploy_workflow.model.run_lock import _single_writer
+
+    ws, lay, db, ids, _, _ = _round3_ws(tmp_path)
+    ctx, src_dir = context_file(tmp_path, "credit_snapshot"), issuer_folder(tmp_path)
+    _upd(db, "UPDATE sources SET ai_permitted=0 WHERE id=?", ids["v_ok"])
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "dummy")
+    (cli := tmp_path / "fake_cli").write_text("#!/bin/sh\n")
+    cli.chmod(0o755)
+    monkeypatch.setenv("COPILOT_CLI_PATH", str(cli))
+    ruling = ROOT / "docs/rulings/2026-11-16-tdg-subset-copilot-sol.md"
+
+    def _run_cli(out_path: Path) -> int:
+        return cpos_launch.main(
+            [
+                *("--context", str(ctx), "--sources", str(src_dir), "--out", str(out_path)),
+                *("--config", "copilot-sol-medium", "--cap", "30", "--ruling", str(ruling)),
+                *("--live", "--signal-root", str(lay.root)),
+            ]
+        )
+
+    (sym_target := tmp_path / "sym_target").mkdir()
+    os.symlink(sym_target, sym_out := ws / "runs" / "sym_cli_out")
+    assert _run_cli(sym_out) == 2 and list(sym_target.iterdir()) == []
+
+    dangling_target = ws / "runs" / "dangling_target"
+    os.symlink(dangling_target, dangling_out := tmp_path / "dangling_out")
+    assert _run_cli(dangling_out) == 2 and not dangling_target.exists()
+
+    args = cpos_launch._parser().parse_args(
+        [
+            *("--context", str(ctx), "--sources", str(src_dir), "--out", str(dangling_out)),
+            *("--config", "copilot-sol-medium", "--live"),
+        ]
+    )
+    assert (
+        cpos_launch._handle_launch_prepare_error(
+            args, load_context(ctx.read_bytes()), hc.SignalAuthorityRevoked("signal_ai_revoked")
+        )
+        == 1
+        and not dangling_target.exists()
+    )
+
+    (locked_out := ws / "runs" / "cur_locked").mkdir(parents=True)
+    (locked_out / "events.jsonl").write_text('{"event":"started"}\n')
+    before_events = read_events(locked_out / "events.jsonl")
+    with _single_writer(locked_out):
+        assert _run_cli(locked_out) == 2
+    assert read_events(locked_out / "events.jsonl") == before_events
+
+    assert _run_cli(fresh_out := ws / "runs" / "cur_fresh") == 1
+    assert any(
+        ev.get("event") == "stopped" and ev.get("reason") == "signal_authority_revoked"
+        for ev in read_events(fresh_out / "events.jsonl")
+    )
+
+
+def test_round3_main_host_catches_signal_authority_revoked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws, lay, _, _, r1_dir, _ = _round3_ws(tmp_path)
+    ctx, src_dir = context_file(tmp_path, "credit_snapshot"), issuer_folder(tmp_path)
+    held_out = ws / "runs" / "held_host"
+    prep = cpos_launch.prepare(
+        ctx,
+        src_dir,
+        held_out,
+        config="sol-medium",
+        cap="30",
+        modules=cpos_launch.HOST_MODULES,
+        workspace=ws,
+        signal_root=lay.root,
+    )
+    assert prep.plan.prior is not None
+    (held_out / "workflow.json").write_text(
+        prep.plan.model_copy(update={"prior_runs": ()}).model_dump_json(indent=2)
+    )
+    comp = json.loads(next(r1_dir.glob("completed-*.json")).read_text())
+    man_p = r1_dir / f"delivery-{comp['delivery_manifest_sha256']}.json"
+    saved_man = man_p.read_bytes()
+    man_p.write_bytes(b"corrupt")
+    host_argv = [
+        *("--context", str(ctx), "--sources", str(src_dir), "--out", str(held_out)),
+        *("--config", "host", "--modules", *cpos_launch.HOST_MODULES, "--prior", "none"),
+    ]
+    assert cpos_launch.main(host_argv) == 2 and "signal_authority" in capsys.readouterr().err
+    man_p.write_bytes(saved_man)
+
+    real_r1 = ws / "real_r1_moved"
+    r1_dir.rename(real_r1)
+    os.symlink(real_r1, r1_dir)
+    assert cpos_launch.main(host_argv) == 2 and "signal_authority" in capsys.readouterr().err
+    r1_dir.unlink()
+    real_r1.rename(r1_dir)

@@ -439,11 +439,16 @@ def _verify_legacy_origin_delivery(
         if deliv_path.parent.parent.is_symlink():
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
         run_dir = deliv_path.parent.parent.parent
-        if (
-            run_dir.is_symlink()
-            or cpos_history.requests_signal_authority(run_dir)[1]
-            or _parent_run_signal_authority(run_dir)[1]
-        ):
+        if run_dir.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        try:
+            has_sig = (
+                cpos_history.requests_signal_authority(run_dir)[1]
+                or _parent_run_signal_authority(run_dir)[1]
+            )
+        except Refused as exc:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
+        if has_sig:
             raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
     deliv_raw = _read_verified_pin(base, spec, f"{module_id} legacy_origin_delivery")
     try:
@@ -1048,7 +1053,7 @@ class _ModuleLoop:
         if prior is not None:
             found = False
             for base in (self.directory.parent, self.manifest_dir):
-                if base is not None and _is_plain_dir(base / prior.folder):
+                if base is not None and _is_plain_dir(base) and _is_plain_dir(base / prior.folder):
                     try:
                         acc = acc.union(
                             cpos_history.historical_signal_authority(
@@ -2761,9 +2766,9 @@ def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, b
             for sha in snap_shas:
                 acc = acc.union(cpos_history.run_signal_authority(run_parent, manifest_sha=sha))
             return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
+        return cpos_history.requests_signal_authority(run_parent)
     except Refused as exc:
         raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
-    return cpos_history.requests_signal_authority(run_parent)
 
 
 def _bundle_signal_authority(

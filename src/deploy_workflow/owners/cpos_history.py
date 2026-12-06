@@ -109,6 +109,17 @@ def _receipt_signal_authority(receipt: Mapping[str, Any], label: str) -> Admitte
     return AdmittedSignalSet.from_dict(raw)
 
 
+def _read_attempt_signal_bytes(folder: Path, rel_path: str, digest: str | None = None) -> bytes:
+    try:
+        return (
+            read_inside(folder, rel_path)
+            if digest is None
+            else read_pinned(folder, rel_path, digest)
+        )
+    except Refused as exc:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
 def _read_request_attempt_signal(
     folder: Path, mod_id: str, fp_dir: Path
 ) -> tuple[AdmittedSignalSet, bool]:
@@ -131,20 +142,22 @@ def _read_request_attempt_signal(
             if not isinstance(sig_sha, str) or not auth_path.is_file():
                 raise SignalAuthorityRevoked("signal_authority_missing")
             return AdmittedSignalSet.from_bytes(
-                read_pinned(folder, f"{rel_dir}/{auth_path.name}", sig_sha)
+                _read_attempt_signal_bytes(folder, f"{rel_dir}/{auth_path.name}", sig_sha)
             ), True
         if auth_path.exists() or extra_sa:
             raise SignalAuthorityRevoked("signal_authority_spurious")
         return AdmittedSignalSet(), False
     if auth_path.is_file():
         return AdmittedSignalSet.from_bytes(
-            read_inside(folder, f"{rel_dir}/{auth_path.name}")
+            _read_attempt_signal_bytes(folder, f"{rel_dir}/{auth_path.name}")
         ), True
     return AdmittedSignalSet(), extra_sa
 
 
 def requests_signal_authority(folder: Path) -> tuple[AdmittedSignalSet, bool]:
     """Scan ``requests/*/*/`` sidecars for Signal sealing and extract admitted sets."""
+    if folder.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
     req_root = folder / "requests"
     if req_root.is_symlink():
         raise SignalAuthorityRevoked("signal_authority_symlink")
@@ -302,7 +315,16 @@ def historical_signal_authority(
     base: Path, prior: PriorRun | None, runs: Sequence[HistoryPin]
 ) -> AdmittedSignalSet:
     """Read-only union of Signal authority across historical runs in a workspace or runs dir."""
-    runs_dir = base / "runs" if base.name != "runs" and (base / "runs").is_dir() else base
+    if base.is_symlink() or not base.is_dir():
+        raise SignalAuthorityRevoked(
+            "signal_authority_symlink"
+            if base.is_symlink()
+            else "signal_authority_missing: historical folder"
+        )
+    sub = base / "runs"
+    if base.name != "runs" and sub.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    runs_dir = sub if base.name != "runs" and sub.is_dir() else base
     seen: set[str] = set()
     acc = AdmittedSignalSet()
     for pin in (*runs, *(() if prior is None else (prior,))):
@@ -411,6 +433,8 @@ def _approved_handoffs(
         return {}
     raw: dict[str, bytes] = {}
     admitted = AdmittedSignalSet()
+    if workspace.is_symlink() or (workspace / "runs").is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
     for pin in inputs.runs or (inputs.prior,):
         folder = workspace / "runs" / pin.folder
         if (
