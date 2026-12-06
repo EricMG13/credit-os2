@@ -85,7 +85,7 @@ def test_the_cap_is_usd_10_in_the_table_and_in_the_ruled_figures():
 
 
 def test_the_pathway_runs_cp0_cp1_cpdr_then_cpl10():
-    assert PATHWAY_MODULES["credit_screening"] == ("CP-0", "CP-1", "CP-DR", "CP-L10")
+    assert PATHWAY_MODULES["credit_screening"] == ("CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10")
 
 
 def test_credit_screening_is_active_and_the_short_snapshot_stays_deactivated():
@@ -136,7 +136,7 @@ def test_the_report_preset_is_the_five_screens_each_dense_and_owned_by_cp_l10():
     preset = found[0]
     assert preset.title == "Credit screening"
     assert preset.question == QUESTION
-    assert preset.requested_modules == ("CP-0", "CP-1", "CP-DR", "CP-L10")
+    assert preset.requested_modules == ("CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10")
     assert list(preset.blocks) == [block_id for block_id, _ in SCREEN_BLOCKS]
     for block_id, title in SCREEN_BLOCKS:
         spec = report_view._spec_of(block_id)
@@ -155,11 +155,11 @@ HEADER = ["Topic", "Finding", "Materiality", "Evidence", "Next step"]
 # block matches the immediate R07 base byte for byte. The preceding pins were
 # from before the R06 metadata and Coverage contracts.
 LITE_INSTRUCTIONS_AT_BASE = {
-    "CP-0": (74875, "016171d3f097d20eb1bc196c3a665c1c636f59a39b32d53b5d82315ab9ccf7f1"),
+    "CP-0": (74888, "91666959c1252e65b06acfb10c1a639bed121e8c69ea0b57a413df0385c09f61"),
     "CP-1": (
-        65613,
-        "b24ad3fd226638a873d18a6ed23310cb104d5b3a1142a9b713abddf9447ae9c8",
-    ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12)
+        65626,
+        "078868a8de9d32817ce5c36fa6205de3882f8ab1d863cf5784f3dcea3be12885",
+    ),  # G-29, O-9; 2026-12-04 instruction tightening (items 4, 6, 12); +CP-NEWS in MODULE_NAMES
 }
 
 
@@ -188,7 +188,7 @@ def _tables(text: str) -> dict[str, tuple[list[str], list[list[str]]]]:
 
 def test_the_plan_orders_cp_dr_before_cp_l10_and_sends_cp_l10_the_handoff_of_cp_dr(tmp_path):
     prepared, _ = all_instructions(tmp_path, PATHWAY)
-    assert list(prepared.plan.instructions) == ["CP-0", "CP-1", "CP-DR", "CP-L10"]
+    assert list(prepared.plan.instructions) == ["CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10"]
     producers = registry.dependencies(tuple(prepared.plan.instructions))
     assert producers["CP-L10"] == {"CP-0", "CP-1", "CP-DR"}
     assert registry.edge_rule("CP-L10", "CP-DR") == "restricted"  # optional: degrades, never blocks
@@ -449,7 +449,7 @@ def test_the_library_admits_the_run_and_does_not_mark_cp_l10_as_changed(screenin
     assert run["pathway"] == PATHWAY
     assert run["publicationVerified"] is True
     assert run["methodChanges"] == []
-    assert list(run["modules"]) == ["CP-0", "CP-1", "CP-DR", "CP-L10"]
+    assert list(run["modules"]) == ["CP-0", "CP-1", "CP-DR", "CP-L10", "CP-NEWS"]
     assert next(m["title"] for m in data["catalogue"]["real"]) == "Credit screening"
 
 

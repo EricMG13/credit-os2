@@ -542,8 +542,8 @@ def test_a_lite_run_with_an_earlier_lite_run_plans_cp8_last(tmp_path):
 # CP-DR joined Lite (owner, 2026-11-25; docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways
 # .md). Written by hand from the presets as they stood; CP-MODEL delivers no handoff.
 ADDED_SINCE = {
-    "lite_credit_assessment": ["CP-1B", "CP-1C", "CP-1D", "CP-DR"],
-    "credit_snapshot": ["CP-1B", "CP-1C", "CP-1D"],
+    "lite_credit_assessment": ["CP-1B", "CP-1C", "CP-1D", "CP-DR", "CP-NEWS"],
+    "credit_snapshot": ["CP-1B", "CP-1C", "CP-1D", "CP-NEWS"],
 }
 EARLIER_PRESET_RUNS = {
     "lite_credit_assessment": ("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A"),

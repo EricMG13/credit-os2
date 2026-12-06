@@ -40,9 +40,31 @@ LAYER_1 = ("CP-1", "CP-1A", "CP-1B", "CP-1C", "CP-1D")
 # Lite and Full as the owner left them on 2026-11-13 and 2026-11-15, with CP-1B, CP-1C and CP-1D
 # added. Owner, 2026-11-25: "lite runs cp-dr too, user only provides comps if they want to at
 # launcher", so Lite gains CP-DR as well. Lite still has no CP-2E or CP-MODEL.
-LITE = ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A")
+LITE = (
+    "CP-0",
+    "CP-1",
+    "CP-1A",
+    "CP-1B",
+    "CP-DR",
+    "CP-NEWS",
+    "CP-1C",
+    "CP-1D",
+    "CP-2",
+    "CP-2A",
+)
 FULL = (
-    *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+    *(
+        "CP-0",
+        "CP-1",
+        "CP-MODEL",
+        "CP-1A",
+        "CP-1B",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-1C",
+        "CP-1D",
+        "CP-2",
+    ),
     *("CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
 )
 # Owner, 2026-11-15: "Deep = all": Full plus every specialist module Full does not run.
@@ -54,7 +76,19 @@ SPECIALISTS = {"CP-2H", "CP-3D", "CP-4C"}
 # and CP-3D; CP-4C after CP-4, CP-2G, CP-2A, CP-3C and CP-1C; CP-3 after everything it may read;
 # CP-5 after every analyst; CP-6 after CP-5. Ties keep methodology.json's order.
 DEEP_ORDER = (
-    *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
+    *(
+        "CP-0",
+        "CP-1",
+        "CP-1A",
+        "CP-1B",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-1C",
+        "CP-1D",
+        "CP-2",
+        "CP-4",
+        "CP-2A",
+    ),
     *("CP-2E", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-3C", "CP-4C", "CP-3", "CP-5", "CP-6"),
 )
 PURPOSE = (
@@ -87,9 +121,32 @@ _NOW = datetime(2026, 11, 15, 12, 0, tzinfo=UTC)
 
 # Lite's and Full's order, worked out from the same dependency text: Full's is Deep's with the three
 # modules only Deep runs left out. Lite's is Full's as far as CP-2, then CP-2A.
-LITE_ORDER = ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A")
+LITE_ORDER = (
+    "CP-0",
+    "CP-1",
+    "CP-1A",
+    "CP-1B",
+    "CP-DR",
+    "CP-NEWS",
+    "CP-1C",
+    "CP-1D",
+    "CP-2",
+    "CP-2A",
+)
 FULL_ORDER = (
-    *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
+    *(
+        "CP-0",
+        "CP-1",
+        "CP-1A",
+        "CP-1B",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-1C",
+        "CP-1D",
+        "CP-2",
+        "CP-4",
+        "CP-2A",
+    ),
     *("CP-2E", "CP-2D", "CP-2G", "CP-3C", "CP-3", "CP-5", "CP-6"),
 )
 
@@ -97,7 +154,7 @@ FULL_ORDER = (
 def test_lite_and_full_are_their_modules_with_every_layer_1_module() -> None:
     assert PATHWAY_MODULES["lite_credit_assessment"] == LITE
     assert PATHWAY_MODULES["credit_snapshot"] == FULL
-    assert len(FULL) == len(set(FULL)) == 18
+    assert len(FULL) == len(set(FULL)) == 19
 
 
 @pytest.mark.parametrize("pathway", ["lite_credit_assessment", "credit_snapshot", DEEP])
@@ -109,7 +166,7 @@ def test_every_credit_assessment_lists_the_five_layer_1_modules_in_one_order(pat
 
 def test_lite_runs_research_before_the_peer_benchmark_and_gains_no_macro_or_model_module() -> None:
     lite = PATHWAY_MODULES["lite_credit_assessment"]
-    assert len(lite) == len(set(lite)) == 9
+    assert len(lite) == len(set(lite)) == 10
     assert lite.index("CP-DR") < lite.index("CP-1C")
     assert not {"CP-2E", "CP-MODEL"} & set(lite)
 
@@ -123,7 +180,7 @@ def test_lite_and_full_run_in_the_registrys_planned_order() -> None:
 
 def test_deep_is_full_plus_every_specialist_full_does_not_run() -> None:
     deep = PATHWAY_MODULES[DEEP]
-    assert len(deep) == len(set(deep)) == 21
+    assert len(deep) == len(set(deep)) == 22
     assert set(deep) == set(FULL) | SPECIALISTS
 
 

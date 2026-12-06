@@ -218,24 +218,24 @@ KEY = [
         False,
         "fast",
         (
-            "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35  "
+            "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35  "
             "CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51  "
-            "CP-2G 0.41 CP-3C 0.51 CP-3 0.80 CP-5 3.39 CP-6 0.73"
+            "CP-2G 0.41 CP-3C 0.51 CP-3 0.80 CP-5 3.62 CP-6 0.73"
         ),
-        "11.38",
+        "12.12",
         "7.17",
-        19,
+        20,
     ),
     Key(
         "full",
         False,
         "balanced",
         (
-            "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35  "
+            "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35  "
             "CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51  "
-            "CP-2G 0.41 CP-3C 0.67 CP-3 0.97 CP-5 3.39 CP-6 0.99"
+            "CP-2G 0.41 CP-3C 0.67 CP-3 0.97 CP-5 3.62 CP-6 0.99"
         ),
-        "12.84",
+        "13.58",
         "7.17",
         21,
     ),
@@ -244,37 +244,37 @@ KEY = [
         False,
         "high",
         (
-            "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-1C 0.46  "
+            "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-NEWS 0.67 CP-1C 0.46  "
             "CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67  "
-            "CP-2G 0.77 CP-3C 0.67 CP-3 0.97 CP-5 4.20 CP-6 0.99"
+            "CP-2G 0.77 CP-3C 0.67 CP-3 0.97 CP-5 4.48 CP-6 0.99"
         ),
-        "15.10",
+        "16.05",
         "7.17",
-        23,
+        24,
     ),
     Key(
         "full",
         True,
         "fast",
         (
-            "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35  "
+            "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35  "
             "CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51  "
-            "CP-2G 0.41 CP-3C 0.51 CP-3 0.80 CP-5 3.39 CP-6 0.73 CP-8 1.12"
+            "CP-2G 0.41 CP-3C 0.51 CP-3 0.80 CP-5 3.62 CP-6 0.73 CP-8 1.19"
         ),
-        "12.50",
+        "13.31",
         "7.17",
-        20,
+        21,
     ),
     Key(
         "full",
         True,
         "balanced",
         (
-            "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35  "
+            "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35  "
             "CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51  "
-            "CP-2G 0.41 CP-3C 0.67 CP-3 0.97 CP-5 3.39 CP-6 0.99 CP-8 1.12"
+            "CP-2G 0.41 CP-3C 0.67 CP-3 0.97 CP-5 3.62 CP-6 0.99 CP-8 1.19"
         ),
-        "13.96",
+        "14.77",
         "7.17",
         22,
     ),
@@ -283,13 +283,13 @@ KEY = [
         True,
         "high",
         (
-            "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-1C 0.46  "
+            "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-NEWS 0.67 CP-1C 0.46  "
             "CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67  "
-            "CP-2G 0.77 CP-3C 0.67 CP-3 0.97 CP-5 4.20 CP-6 0.99 CP-8 1.53"
+            "CP-2G 0.77 CP-3C 0.67 CP-3 0.97 CP-5 4.48 CP-6 0.99 CP-8 1.62"
         ),
-        "16.63",
+        "17.67",
         "7.17",
-        24,
+        25,
     ),
     Key(
         "cpdr",
@@ -472,11 +472,11 @@ def test_a_custom_folder_resumed_with_other_effort_flags_is_told_the_flags_not_a
     assert "resume it with --balanced" in str(balanced.value)
     assert "--cap" not in str(balanced.value)
     out3 = tmp_path / "o3"
-    whole = {"config": MEDIUM, "modules": CHOSEN["full"]}  # every module at high: USD 23
+    whole = {"config": MEDIUM, "modules": CHOSEN["full"]}  # every module at high: USD 24
     prepare(context, sources, out3, cap=None, high_modules=tuple(CHOSEN["full"]), **whole)
     with pytest.raises(LaunchRefused) as named:
         prepare(context, sources, out3, cap=None, **whole)
-    assert "started at a cap of USD 23" in str(named.value)
+    assert "started at a cap of USD 24" in str(named.value)
     assert "resume it with the --high-modules it was started with" in str(named.value)
     assert "--cap" not in str(named.value)
 
@@ -597,7 +597,13 @@ def test_a_module_that_owns_no_block_of_the_composition_is_flagged_never_refused
         for m in registry.modules()
         if m.module_id not in ("CP-8", "CP-L10", "CP-MEMO", "CP-OS", "CP-MODEL")
     ]
-    assert {m for m in offered if m not in _owned()} == {"CP-0", "CP-DR", "CP-2E", "CP-5"}
+    assert {m for m in offered if m not in _owned()} == {
+        "CP-0",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-2E",
+        "CP-5",
+    }
     prepared = _prepared(tmp_path, ["CP-DR", "CP-2E", "CP-4"])
     assert prepared.estimate is not None
     flagged = {r.module for r in prepared.estimate.rows if r.modules_page_only}

@@ -66,7 +66,19 @@ AS_OF = "2025-03-31"
 
 # Written by hand from the registry's dependency rules and the block titles on the Front Page.
 COVENANT_MODULES = (
-    *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-4", "CP-2", "CP-2A", "CP-2E", "CP-2D", "CP-2G"),
+    *(
+        "CP-0",
+        "CP-1",
+        "CP-1A",
+        "CP-DR",
+        "CP-NEWS",
+        "CP-4",
+        "CP-2",
+        "CP-2A",
+        "CP-2E",
+        "CP-2D",
+        "CP-2G",
+    ),
     *("CP-3C", "CP-5"),
 )
 COVENANT_ROUTES = {
@@ -94,37 +106,87 @@ PATHWAY_MODULES = {
     # CP-1C after CP-DR; CP-1D after CP-1B; CP-2 and CP-4 after CP-1D (CP-2 before CP-4 in the
     # file's order); CP-2A, CP-2E and CP-2D after CP-2; CP-2G and CP-3C after CP-2A and CP-2D.
     "credit_snapshot": (
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-1A",
+            "CP-1B",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-1D",
+            "CP-2",
+            "CP-4",
+            "CP-2A",
+        ),
         *("CP-2E", "CP-2D", "CP-2G", "CP-3C", "CP-3", "CP-5", "CP-6"),
     ),
-    "earnings_update": ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-2E", "CP-1D", "CP-5"),
+    "earnings_update": (
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-2E", "CP-1D", "CP-5"),
+    ),
     "relative_value": (
-        *("CP-0", "CP-1", "CP-1A", "CP-3D", "CP-DR", "CP-1C", "CP-2", "CP-2E", "CP-2D", "CP-3C"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-1A",
+            "CP-3D",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-2",
+            "CP-2E",
+            "CP-2D",
+            "CP-3C",
+        ),
         *("CP-3", "CP-5"),
     ),
     "covenant_refinancing": COVENANT_MODULES,
     "distressed_restructuring": (
-        *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-4", "CP-1C", "CP-2", "CP-2A", "CP-2E", "CP-2G"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-1A",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-4",
+            "CP-1C",
+            "CP-2",
+            "CP-2A",
+            "CP-2E",
+            "CP-2G",
+        ),
         *("CP-2H", "CP-4C", "CP-5"),
     ),
     "portfolio_decision": (
-        *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"),
+        *("CP-0", "CP-1", "CP-1A", "CP-DR", "CP-NEWS", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"),
     ),
     # Owner, 2026-11-25: every layer 1 module, and "lite runs cp-dr too". CP-1B and CP-DR after
     # CP-1; CP-1C after CP-DR; CP-1D after CP-1B; CP-2 after all of them; CP-2A after CP-2.
     "lite_credit_assessment": (
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
     ),
     # Owner, 2026-11-15: "Deep = all". Worked out by hand from methodology.json's inputs: CP-1C
     # after CP-DR, CP-1D after CP-1B, CP-2 after the CP-1 family, CP-2H after CP-2G, CP-3D after
     # CP-2H, CP-3C after CP-2D, CP-4C after CP-4 and CP-3C, CP-3 after every specialist it reads.
     "deep_credit_assessment": (
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-4", "CP-2A"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-1A",
+            "CP-1B",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-1D",
+            "CP-2",
+            "CP-4",
+            "CP-2A",
+        ),
         *("CP-2E", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-3C", "CP-4C", "CP-3", "CP-5", "CP-6"),
     ),
     # Owner, 2026-11-25 (ruling R12): the credit screening is CP-0, CP-1, CP-DR and the one
     # CP-L10 screen, in that order (CP-DR after CP-1, CP-L10 last).
-    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-L10"),
+    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10"),
 }
 # The owner's preset answer key (2026-11-11), hand-written as sets: what each pathway requests.
 PRESET_ANSWER_KEY = {
@@ -132,20 +194,22 @@ PRESET_ANSWER_KEY = {
     # Owner, 2026-11-25 ("all credit assessment pathways (lite, full and deep) should include all
     # layer 1 modules"): CP-1B, CP-1C and CP-1D join the full and lite assessments.
     "credit_snapshot": (
-        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 CP-5 CP-6 "
-        "CP-1B CP-1C CP-1D"
+        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-NEWS CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 "
+        "CP-5 CP-6 CP-1B CP-1C CP-1D"
     ),
     # Owner, 2026-11-16 ("Add it to Earnings Update"): CP-1A joins
     # (docs/rulings/2026-11-16-earnings-update-cp1a.md).
-    "earnings_update": "CP-0 CP-1 CP-MODEL CP-1A CP-1B CP-1D CP-DR CP-2E CP-5",
-    "relative_value": "CP-0 CP-1 CP-MODEL CP-1C CP-DR CP-2 CP-2D CP-2E CP-3 CP-3C CP-3D CP-5",
+    "earnings_update": "CP-0 CP-1 CP-MODEL CP-1A CP-1B CP-1D CP-DR CP-NEWS CP-2E CP-5",
+    "relative_value": (
+        "CP-0 CP-1 CP-MODEL CP-1C CP-DR CP-NEWS CP-2 CP-2D CP-2E CP-3 CP-3C CP-3D CP-5"
+    ),
     "covenant_refinancing": (
-        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-5"
+        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-NEWS CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-5"
     ),
     "distressed_restructuring": (
-        "CP-0 CP-1 CP-1A CP-1C CP-DR CP-2 CP-2A CP-2E CP-2G CP-2H CP-4 CP-4C CP-5"
+        "CP-0 CP-1 CP-1A CP-1C CP-DR CP-NEWS CP-2 CP-2A CP-2E CP-2G CP-2H CP-4 CP-4C CP-5"
     ),
-    "portfolio_decision": "CP-0 CP-1 CP-MODEL CP-DR CP-2 CP-2E CP-3 CP-5 CP-6",
+    "portfolio_decision": "CP-0 CP-1 CP-MODEL CP-DR CP-NEWS CP-2 CP-2E CP-3 CP-5 CP-6",
     # Owner, 2026-11-11 ("3. approved"): its own pathway of CP-0, CP-1 and one CP-L10 page; it gets
     # no CP-DR, CP-2E, CP-MODEL or CP-2G.
     "short_snapshot": "CP-0 CP-1 CP-L10",
@@ -153,15 +217,15 @@ PRESET_ANSWER_KEY = {
     # CP-2A's two downside blocks. No CP-MODEL (ruling 2026-11-13): the chart strip and credit
     # metrics are routed to CP-1 and no forecast is published. 2026-11-25: plus CP-1B, CP-1C, CP-1D
     # and CP-DR ("lite runs cp-dr too, user only provides comps if they want to at launcher").
-    "lite_credit_assessment": "CP-0 CP-1 CP-1A CP-2 CP-2A CP-1B CP-1C CP-1D CP-DR",
+    "lite_credit_assessment": "CP-0 CP-1 CP-1A CP-2 CP-2A CP-1B CP-1C CP-1D CP-DR CP-NEWS",
     # The deep credit assessment (owner, 2026-11-15, "Deep = all"): the full one plus CP-2H, CP-3D
     # and CP-4C (and, until Full gained them on 2026-11-25, CP-1B, CP-1C and CP-1D).
     "deep_credit_assessment": (
-        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 CP-5 CP-6 "
-        "CP-1B CP-1C CP-1D CP-2H CP-3D CP-4C"
+        "CP-0 CP-1 CP-MODEL CP-1A CP-DR CP-NEWS CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 CP-3C CP-3 "
+        "CP-5 CP-6 CP-1B CP-1C CP-1D CP-2H CP-3D CP-4C"
     ),
     # Owner, 2026-11-25 (ruling R12): CP-0, CP-1, CP-DR and the five-screen CP-L10.
-    "credit_screening": "CP-0 CP-1 CP-DR CP-L10",
+    "credit_screening": "CP-0 CP-1 CP-DR CP-NEWS CP-L10",
     # Owner, 2026-11-26 (coordinator's ruling, brief-7a): "PATHWAY_MODULES["custom"] is CP-0 and
     # CP-1 (the contract requires at least one module)"; a custom run's modules are the analyst's.
     "custom": "CP-0 CP-1",
@@ -172,7 +236,18 @@ SHORT_SNAPSHOT = ("CP-0", "CP-1", "CP-L10")
 # Owner, 2026-11-25: CP-1B, CP-1C and CP-1D join, each with its lead section where Deep shows it
 # (after the credit metrics): headline results, earnings quality, peer positioning. CP-DR joins
 # too and keeps no section, as in Full.
-LITE_MODULES = ("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A")
+LITE_MODULES = (
+    "CP-0",
+    "CP-1",
+    "CP-1A",
+    "CP-1B",
+    "CP-DR",
+    "CP-NEWS",
+    "CP-1C",
+    "CP-1D",
+    "CP-2",
+    "CP-2A",
+)
 LITE_BLOCKS = (
     "key-findings",
     "company-operating-model",
@@ -524,6 +599,7 @@ EVENT_LANES = {  # module -> (lane name, a phrase of its catalogue guard the ins
     "CP-1A": ("Issuer history", "never fold a later payment"),
     "CP-1B": ("Earnings and guidance", "No guessed next earnings date"),
     "CP-DR": ("Research catalysts", "date-free themes"),
+    "CP-NEWS": ("Issuer news catalysts", "date-free themes"),
     "CP-2D": ("Financing", "Maturity is not a refinancing commitment"),
     "CP-2E": ("Hedges", "not effectiveness or fair value"),
     "CP-2H": ("Ratings", "modelled trigger"),
@@ -597,7 +673,7 @@ SCORED = (
     "CP-3C",
 )
 SCORED += ("CP-3D", "CP-4", "CP-4C", "CP-5", "CP-6", "CP-DR")
-UNSCORED = ("CP-L10", "CP-8")
+UNSCORED = ("CP-L10", "CP-8", "CP-NEWS")
 CONFIDENCE_ROWS = (
     "| Directly Sourced | 8 |\n| Calculated | 2 |\n| Assumption-Based | 2 |\n"
     "| Analyst Inference | 0 |\n| Weak Lineage | 0 |\n| Untraced | 0 |\n| Conflicting | 0 |\n"
@@ -1744,7 +1820,18 @@ def test_the_credit_snapshot_is_the_full_credit_assessment_with_its_modules_and_
     # Owner, 2026-11-15: CP-3C and its required CP-2D added. Owner, 2026-11-25: CP-1B, CP-1C and
     # CP-1D added, each with its lead section.
     assert tuple(PRESETS["credit_snapshot"]) == (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-MODEL",
+            "CP-1A",
+            "CP-1B",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-1D",
+            "CP-2",
+        ),
         *("CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
     )
 
@@ -1889,19 +1976,19 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # after the S7-T1 review reworded the period sentence twice), so only relative_value rises, to
 # 1,077,609; the other ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
-    "credit_screening": 346_500,
+    "credit_screening": 361_117,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 697_223,
-    "credit_snapshot": 1_667_319,
-    "covenant_refinancing": 1_157_279,
-    "distressed_restructuring": 1_188_321,
-    "earnings_update": 661_559,
-    "portfolio_decision": 956_947,
-    "relative_value": 1_078_799,  # G-29, O-9 (+1,190: the capital structure paragraph)
-    "short_snapshot": 166_043,  # O-9 (+271 over the old ceiling; its slack took the rest)
+    "lite_credit_assessment": 723_070,
+    "credit_snapshot": 1_673_903,
+    "covenant_refinancing": 1_172_813,
+    "distressed_restructuring": 1_207_397,
+    "earnings_update": 686_284,
+    "portfolio_decision": 965_849,
+    "relative_value": 1_106_245,
+    "short_snapshot": 166_067,
 }
 
 
@@ -2032,16 +2119,29 @@ COVENANT_PRODUCERS = {
     "CP-1": ["CP-0"],
     "CP-1A": ["CP-0"],
     "CP-DR": ["CP-0", "CP-1"],
-    "CP-2": ["CP-0", "CP-1", "CP-1A", "CP-DR"],
+    "CP-NEWS": ["CP-0", "CP-1"],
+    "CP-2": ["CP-0", "CP-1", "CP-1A", "CP-DR", "CP-NEWS"],
     "CP-4": ["CP-0", "CP-1", "CP-1A"],
     "CP-2A": ["CP-0", "CP-1", "CP-2"],
     "CP-2E": ["CP-0", "CP-1", "CP-1A", "CP-2"],
     "CP-2D": ["CP-0", "CP-1", "CP-2"],
     "CP-2G": ["CP-0", "CP-1", "CP-2A", "CP-2D"],
-    "CP-3C": ["CP-0", "CP-1", "CP-1A", "CP-2A", "CP-2D", "CP-4"],
+    "CP-3C": ["CP-0", "CP-1", "CP-1A", "CP-2A", "CP-2D", "CP-4", "CP-NEWS"],
     "CP-5": [
-        *("CP-0", "CP-1", "CP-1A", "CP-2", "CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-3C", "CP-4"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-1A",
+            "CP-2",
+            "CP-2A",
+            "CP-2D",
+            "CP-2E",
+            "CP-2G",
+            "CP-3C",
+            "CP-4",
+        ),
         "CP-DR",  # CP-5 takes every analyst before it.
+        "CP-NEWS",
     ],
 }
 
@@ -2635,9 +2735,11 @@ def test_a_cp4_written_without_an_agreement_is_still_refused(tmp_path, provider,
 # CPOS_REGISTER_SCOPE.md, so the value was recomputed (04e1de16...).
 # Redo R06 adds the reader metadata contract before METHOD_MARK. The same executed input
 # measures d4d9969b... with that contract. R07 adds the covenant Coverage and basket rules
-# and shortens the shared transport wording before METHOD_MARK. The constant keeps its name.
+# R07 adds the covenant Coverage and basket rules
+# and shortens the shared transport wording before METHOD_MARK. S2.3a adds Issuer news
+# (CP-NEWS) to READER_METADATA_PIN before METHOD_MARK. The constant keeps its name.
 CP4_DEEP_EXECUTED_SHA256_AT_39F1803 = (
-    "b644183ef007a02b007dc904d8cabc5e6d12ba812c316f88798aaf655e78d813"
+    "31f0cd8398654b2319b4c2e9d05247df21c0df110cdcee0a3d1b83264b445671"
 )
 
 
@@ -4090,6 +4192,7 @@ METHOD_TEXT_SHA256_AT_1B41E65 = {
     "CP-6": "e683ca6fb758c713c38c439c75d7178537352a8e5d13922484b55496eebe6770",
     "CP-8": "46f8c05ff744c2c2bb9eee94f1aceefd57588d265f7289389c189a12fc2ff41d",
     "CP-DR": "18ef3632a4be9a341ca6ae5657bcbc38b9f928ae6ccca5470b3564df606053ca",
+    "CP-NEWS": "d65f0c37b4349db86bca476aa64428f41f65b08608fc2e79576002d06ea7f0a1",
     "CP-L10": "5b0e904dd62e1d1b341ec3d7d1717500d68ce1aee734b347e0dbbdfbe696b006",
 }
 
@@ -9737,7 +9840,7 @@ def test_the_three_money_tables_say_the_money_unit_and_no_other_non_cp1_selector
     # the CP-2H chart wording too") CP-2H's rating-trigger rule names the same four words: it had
     # the same gap, though no run had shown it. The digest between the two changes was
     # a1a72e49a5c219376701ecec6380aeb64fe84c7166110932964714110932ac41.
-    digest = "5c11cd61d3a4126c151daa3bdbb6a6c24cdac126b7c9caa44a5ee1e30410c123"
+    digest = "3433458d02b7ec9c06249a59d304d1a82b19f8fdc12b00deae3863ebee9117c8"
     assert hashlib.sha256(text.encode()).hexdigest() == digest
     assert "the money unit" not in text
     for module, headings in MONEY_TABLES.items():

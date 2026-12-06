@@ -133,7 +133,7 @@ def test_a_lite_credit_assessment_summary_is_accepted(root):
     assert got["error"] == "", got["error"]
     # Owner, 2026-11-25: every layer 1 module (CP-1B, CP-1C, CP-1D added) and CP-DR.
     assert got["modules"] == [
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
     ]
 
 
