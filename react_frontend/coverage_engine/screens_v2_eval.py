@@ -6,7 +6,7 @@ import logging
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import cache, partial
@@ -306,6 +306,9 @@ class EvaluationPass:
     local_user_id: int | None
     _v2_checked: dict[str, int] = field(default_factory=dict, init=False)
     attempts: dict[str, tuple[int, int]] = field(default_factory=dict, init=False)
+
+    def __post_init__(self) -> None:
+        self.service = replace(self.service, ring=self.service.ring.empty_peer())
 
     def _evaluate(self, item: Row, tick: _Tick, told: dict[str, str]) -> Evaluation:
         screen = item["screen"]

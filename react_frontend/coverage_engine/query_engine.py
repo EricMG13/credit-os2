@@ -151,8 +151,6 @@ def _check_leaf(node: Mapping[str, Any], op: str, *, legacy: bool = False) -> No
         raise QueryError("invalid_field")
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator")
-    if op == "between" and "unit" in node and not isinstance(node["unit"], str):
-        raise QueryError("invalid_predicate")
     equality = op in _EQUALITY_OPS
     flags = equality and field.startswith("completeness.")
     numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
@@ -168,7 +166,8 @@ def _predicate_args(node: Row, op: str, *, legacy: bool) -> Sequence[object]:
         return values
     if op == "between":
         lo, hi = node.get("min"), node.get("max")
-        if lo is hi is None and not (legacy and node.get("unit", "").strip()):
+        unit = node.get("unit", "")
+        if not isinstance(unit, str) or (lo is hi is None and not (legacy and unit.strip())):
             raise QueryError("invalid_predicate")
         return lo, hi
     if op == "is_missing":

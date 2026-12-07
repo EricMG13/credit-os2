@@ -478,8 +478,8 @@ class Store:
         self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> None:
         """Authorize a requested screen's selectors through the configured access policy."""
-        if self._access is not None:
-            self._access.authorize_query(viewer, scope, reference)
+        if (authorize := getattr(self._access, "authorize_query", None)) is not None:
+            authorize(viewer, scope, reference)
 
     def listing(self, account: int) -> list[dict[str, Any]]:
         """The account's own screens, then every other account's shared screens (desk defaults
@@ -579,9 +579,8 @@ class Store:
     ) -> dict[str, Any]:
         _check_schema(schema)
         clean = _validate(record, schema)
-        authorize_query = getattr(self._access, "authorize_query", None)
-        if schema == 2 and not clean["shared"] and authorize_query is not None:
-            authorize_query(account, *_selectors(clean))
+        if schema == 2 and not clean["shared"]:
+            self.authorize_query(account, *_selectors(clean))
         _desk(clean, admin=admin, stored=False)
         self._check_share(account, clean)
         with self._write() as db:

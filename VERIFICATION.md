@@ -26,6 +26,31 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
 - Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
 
+## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
+
+- **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
+- **Reviews:** Codex adversary review 2 Medium (CP-1 crossing suppressed on tranche replacement; false crossing on RV row swap), fixed and re-reviewed pass; pre-merge `mx-architect` (Fable 5.2) pass, 0 High/Medium. Lows L1 (owner's screen hidden under schema 2 after its watchlist is unshared), L2, L3 parked for the end batch.
+- **Checks:** scoped Coverage/screens/HTTP suite with sockets 1,507 passed on `0904a4a70`; frozen evaluator key sha256 `9f1ff3da…` unchanged; lint-imports 5 kept; quality gate 0 findings.
+- **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
+- **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
+
+## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
+
+- **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
+- **Reviews:** Codex adversary 2 Medium, fixed and re-reviewed pass; pre-merge `mx-architect` (Fable 5.2) pass, 0 High/Medium; `/code-review` 0 important; `/security-review` 0 findings. Parked: overlapping compactions leave the store owed up to 15 min; inode stamp element unused; same-generation older stamp can regress the stored stamp; delete race returns no projection for one read; alert stays until Refresh status after self-recovery (D297); raw exception text in the admin alert; alert lacks the Error token's fill and edge.
+- **Checks:** store/builder/market/admin/screens suites with sockets 1,011 passed; vitest `MarketFileSettings` 74 passed; real-browser check of pending, alert-after-3-failures and cleared states against the real store (screenshots kept outside the repo); quality gate 0 findings; lint-imports 5 kept.
+- **Ledger:** #493 agent=mx-feature fix-rounds=4 gates-first-pass=y (owner accepted, D295).
+- **Not verified:** Windows work-PC path; real disk-full behaviour (failure induced with a read-only folder); the worker's 15-minute automatic retry; `tsc` in the candidate (shared node_modules lacks `fast-check`; CI runs it); formal Impeccable skill run.
+
+## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
+
+- **Scope:** #461 adds the Coverage v2 HTTP routes, admission gate and cooperative deadline; #505 (merged into it) adds reservation cleanup and per-instrument deadline checks. Candidate `b6e0ea8ad` on main `8e9d40212`; D-W2-06 separates Coverage validation (400) from accidental failures (fixed 500 and a service log); D287 publishes a cold build that finishes past the deadline before refusing the late caller.
+- **Reviews:** Codex adversary pass; pre-merge `mx-architect` (Claude Opus 5.5 xhigh while Fable was limited) 1 Medium (D287), fixed and re-reviewed pass; `/code-review` 0 findings; `/security-review` 0 findings. Lows L1–L3 and I1 parked for the end batch.
+- **Checks:** scoped suite with sockets 1,402 passed; lint-imports 5 kept; quality gate 0 findings; CI on `b6e0ea8ad`.
+- **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
+
+
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
 - **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
@@ -938,57 +963,3 @@ light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, thr
 - S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
 - S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
 - Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.
-
-## 2026-12-02 — Design grill L-S6b: Coverage as one bento page (Phase B); T22 K4-B correction (`1b103cd1e`)
-
-`design/base` `4cb73ceed` → `376522656` (S6, 79 commits, `a487718c4..b8f082bed` without merges or reports, no conflict) →
-`1b103cd1e` (T22). The landed tree equals S6's `b8f082bed` plus L-S1f and the records, minus S6's report. Keys K1-H, K1–K5,
-K1-B, K4-B and their corrections are in their own commits; `b8f082bed` is the C-S2-Q5 amendment ("sortable column <help>",
-exact); the format commit `7cb82435a` only reflows (and anchors `.prettierignore`, S6-Q35). Delivers the Phase B Coverage
-page: one bento grid (no View group), the grid with header help, Scatter against DM and Trend with depth, Quartiles and peers,
-B7's three-theme layout fixes (C-S6-B7); the proof's Coverage check follows it. T22 (coordinator key correction,
-`mx-scaffold`): K4-B item 8/8p (c) failed 6x on this Mac (also on S6's own `b8f082bed`) because the compact Trend table
-inside a closed `<details>` reports a 0x0 rect; the scroll-box test now requires a drawn box, as the text test beside it
-does. Gates on `376522656`: `npm --prefix web run gates` 0 (896 files, 12,525 tests, 10 todo); `audit`, `unused`,
-`duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base 4cb73ceed` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; check-render `/coverage` with
-`coverage-fixture.cjs`, 1440/1280/1024 `--stress`: light 0, dark 0, dim 0; K1-B 0; K4-B 0 after T22.
-
-- S6-B0 agent=mx-scaffold+mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-B1a agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S6-B1a-2 agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B2a agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B2b agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S6-B3 agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B4a agent=mx-scaffold fix-rounds=0 gates-first-pass=y
-- S6-B1b agent=mx-feature fix-rounds=2 gates-first-pass=n/a
-- S6-B1h agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-Bkit agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-B4b agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B5 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B6a agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B6a-2 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-Bfmt agent=mx-scaffold fix-rounds=0 gates-first-pass=y
-- S6-B7 agent=mx-feature fix-rounds=2 gates-first-pass=y
-- T22: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: Impeccable (end of run; the Issuers card's empty space at 1440 is for it); Northbridge acceptance (L-S6c1, L-S6c2); a drawn scroll box outside its card under T22 (no probe; the guard only skips zero-size boxes). CI 46915548132 success on attempt 2 (attempt 1: `ReportLibrary.place.test.tsx` under load, passes alone; end batch).
-
-## 2026-12-02 — Design grill L-S1f: the hover-expanded rail overlays the page; only the pinned rail pushes it (`df1dffc38`)
-
-`design/base` `ef7a4c53a` → `df1dffc38`. S1 (C-S6-B7-M1): keys `e2f63856e` (`NavigationRail.overlay.answerKey.test.tsx`,
-`railOverlay.test.cjs`) in their own commit, fix `5a5b44f0e` (`.cs-rail-content` overlays at 240 px above the page and top
-bar while the 56 px slot stays; the stored "Pin navigation" state alone widens the slot; `nav.cs-rail` gains
-`data-pinned`), key amendment `d7e5c77f5` (review Medium: the acceptance probe measures `.cs-rail-content` and checks main
-does not move; no assertion removed). S1's `3196a56da` (check-render through `launchBrowser()`) was already on base as
-T20b: only a comment conflicted, base kept, the pick skipped. Landed files equal S1's `21d411f45` except that comment. S1's
-live proof: main moved on hover in 30/30 loads before, 0/30 after; the click hit its link 30/30. Gates: `npm --prefix web
-run gates` 0 (867 files, 12,242 tests, 10 todo; `test:scripts` includes `railOverlay` at 1440/1280/1024); `audit`,
-`unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base ef7a4c53a` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; render check (`/library`, Overview, CP-1,
-Forecast, Evidence; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; `s1-acceptance.cjs --landing all` 1: 17 pass, item 6
-fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G-6 draws it as a 6/12 chart card (524 of
-1,064 px); L-S1f does not touch it; it joins O-19 (card sizes, owner).
-
-- S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- CI: `checks.yml` run 46911050469 on `4cb73ceed`: success.
-- Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run).

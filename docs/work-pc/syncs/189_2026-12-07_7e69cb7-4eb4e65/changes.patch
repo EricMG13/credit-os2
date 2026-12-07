@@ -1,0 +1,1586 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 6d212a805..9e6e109a2 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
++
++- **Scope:** #461 adds the Coverage v2 HTTP routes, admission gate and cooperative deadline; #505 (merged into it) adds reservation cleanup and per-instrument deadline checks. Candidate `b6e0ea8ad` on main `8e9d40212`; D-W2-06 separates Coverage validation (400) from accidental failures (fixed 500 and a service log); D287 publishes a cold build that finishes past the deadline before refusing the late caller.
++- **Reviews:** Codex adversary pass; pre-merge `mx-architect` (Claude Opus 5.5 xhigh while Fable was limited) 1 Medium (D287), fixed and re-reviewed pass; `/code-review` 0 findings; `/security-review` 0 findings. Lows L1–L3 and I1 parked for the end batch.
++- **Checks:** scoped suite with sockets 1,402 passed; lint-imports 5 kept; quality gate 0 findings; CI on `b6e0ea8ad`.
++- **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
++- **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
++
+ ## 2026-12-06 — #477 coverage vocabulary registry (T1)
+ 
+ - **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
+diff --git a/docs/audit/2026-12-04-quality-loop/tools/anchor-sources.json b/docs/audit/2026-12-04-quality-loop/tools/anchor-sources.json
+index 0d522beb9..b60269a1c 100644
+--- a/docs/audit/2026-12-04-quality-loop/tools/anchor-sources.json
++++ b/docs/audit/2026-12-04-quality-loop/tools/anchor-sources.json
+@@ -3,6 +3,7 @@
+  {"kind": "http", "file": "react_frontend/auth_routes.py"},
+  {"kind": "http", "file": "react_frontend/auth_gate.py"},
+  {"kind": "http", "file": "react_frontend/coverage_engine/watchlist_routes.py"},
++ {"kind": "http", "file": "react_frontend/coverage_engine/http_routes.py"},
+  {"kind": "http", "file": "react_frontend/signal_host.py"},
+  {"kind": "http", "file": "react_frontend/artifacts.py"},
+  {"kind": "http", "file": "react_frontend/deliverables.py"},
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index d827d0d95..9f2053312 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -13,7 +13,7 @@ from collections.abc import Iterator, Mapping
+ from contextlib import closing, contextmanager
+ from datetime import UTC, datetime
+ from pathlib import Path
+-from typing import Any, NamedTuple
++from typing import Any, Literal, NamedTuple
+ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
+ 
+ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+@@ -56,9 +56,10 @@ from . import (
+     signal_host,
+     sources,
+ )
+-from .coverage_engine import watchlist_routes
+-from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++from .coverage_engine import http_routes, live_builder, watchlist_routes
++from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
+ from .coverage_engine.live_builder import run_owner_lookup
++from .coverage_engine.service import CoverageService
+ from .library_cards import (
+     calendar_payload,
+     lead_summary,
+@@ -587,6 +588,9 @@ class _AppRoutes(NamedTuple):
+     market_desk: market.Desk | None
+     screens: screen_store.Store | None = None
+     watchlists: WatchlistStore | None = None
++    coverage_v2: CoverageService | None = None
++    preview: bool = False
++    coverage_gate: http_base.AdmissionGate | None = None
+ 
+ 
+ def _library_issuers(layout: Layout) -> list[Any]:
+@@ -643,6 +647,22 @@ def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppR
+         raise reply
+ 
+ 
++def _coverage_v2_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
++    if not http_routes.is_coverage_v2_path(url.path):
++        return
++    if not routes.preview and handler.account is None:
++        body = {"error": "unauthorized", "message": "Sign in or configure --local-user."}
++        raise http_base.Reply(401, body, {"Cache-Control": "no-store"})
++    mode: Literal["preview", "local_user", "account"] = "preview"
++    if not routes.preview:
++        mode = "local_user" if handler.local_user_id is not None else "account"
++    reply = http_routes.reply(
++        handler, url, routes.coverage_v2, Principal(handler.account, mode), routes.coverage_gate
++    )
++    if reply is not None:
++        raise reply
++
++
+ _PAGE_HEADERS = {
+     "Content-Type": "text/html; charset=utf-8",
+     "Content-Security-Policy": "frame-ancestors 'none'",
+@@ -669,6 +689,8 @@ def _other_method(
+     path = urlsplit(handler.path).path
+     if watchlist_routes.is_watchlist_path(path):
+         handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
++    elif http_routes.is_coverage_v2_path(path):
++        handler.serve_request(lambda url: _coverage_v2_request(handler, url, routes))
+     elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
+         handler.serve_request(lambda url: _market_request(handler, url, routes))
+     else:
+@@ -689,6 +711,7 @@ def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> N
+     path = url.path
+     handler._auth_get(url)
+     _watchlists_request(handler, url, routes)
++    _coverage_v2_request(handler, url, routes)
+     _market_request(handler, url, routes)
+     _screens_request(handler, url, routes)
+     if path == "/connected/sector-rv/status":
+@@ -729,6 +752,7 @@ def _handler(
+     *,
+     read_only: bool = False,
+ ) -> type[_SignalReplies]:
++    routes = routes._replace(preview=True) if read_only else routes
+     signal = routes.signal
+ 
+     class Handler(_SignalReplies):
+@@ -765,6 +789,7 @@ def _handler(
+         def _post(self, url: SplitResult) -> None:
+             self._auth_post(url)
+             _watchlists_request(self, url, routes)
++            _coverage_v2_request(self, url, routes)
+             _market_request(self, url, routes)
+             _screens_request(self, url, routes)
+             _only_get(self.accounts, url.path)
+@@ -775,6 +800,7 @@ def _handler(
+ 
+         def _delete(self, url: SplitResult) -> None:
+             _watchlists_request(self, url, routes)
++            _coverage_v2_request(self, url, routes)
+             _market_request(self, url, routes)
+             _screens_request(self, url, routes)
+             _only_get(self.accounts, url.path)
+@@ -806,6 +832,7 @@ class Server(service._Server):
+ 
+     signal: signal_host.SignalHost | None = None
+     market_desk: market.Desk | None = None
++    coverage_v2: CoverageService | None = None
+     auth_config: EntraRuntimeConfig | None = None
+     unnamed_local_user: str | None = None  # the local user's name when it yields no analyst name
+ 
+@@ -1012,6 +1039,22 @@ def _screen_notifications(
+         yield
+ 
+ 
++@contextmanager
++def _coverage_resources(
++    layout: Layout,
++    desk: market.Desk | None,
++    signal_root: Path | None,
++    accounts: Path | None,
++    *,
++    preview: bool,
++) -> Iterator[tuple[WatchlistStore | None, CoverageService, http_base.AdmissionGate]]:
++    watchlists = WatchlistStore(accounts) if accounts is not None else None
++    deps = live_builder.LiveDeps(layout, desk, signal_root, watchlists, preview)
++    cov, reader = live_builder.make_coverage_service(deps)
++    with closing(reader), closing(http_base.AdmissionGate()) as gate:
++        yield watchlists, cov, gate
++
++
+ @contextmanager
+ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     root: Path,
+@@ -1092,25 +1135,37 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     context = _form_template(synthetic=synthetic)
+     scheduler = _connected_scheduler(root, launcher, copilot_models)
+     context["copilot_models"] = scheduler.model_choices
+-    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+     screen_db = (
+         _screen_store(accounts, scheduler.layout, local_account, preview=preview)
+         if accounts is not None
+         else None
+     )
+-    with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
++    with (
++        closing(scheduler),
++        market.running_desk(root, live=not preview) as market_desk,
++        _coverage_resources(
++            scheduler.layout,
++            market_desk,
++            hosted.loop.root if hosted is not None else None,
++            accounts,
++            preview=preview,
++        ) as (watchlist_store, cov_service, gate),
++    ):
+         handler = _handler(
+             _AppRoutes(
+                 dist,
+                 page,
+                 context,
+-                caps,
++                {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
+                 hosted,
+                 rv_configured,
+                 market_desk,
+                 screen_db,
+-                WatchlistStore(accounts) if accounts is not None else None,
++                watchlist_store,
++                cov_service,
++                preview,
++                gate,
+             ),
+             read_only=read_only,
+         )
+@@ -1128,6 +1183,7 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+             )
+             # SEC filings are fetched with Signal's contact and pacing: only where it is hosted.
+             server.public = None if hosted is None else public_sources.Desk(root)
++            server.coverage_v2 = cov_service
+             server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
+             with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
+                 yield server
+diff --git a/react_frontend/coverage_engine/analytics.py b/react_frontend/coverage_engine/analytics.py
+index 083c3027c..f5d2b3705 100644
+--- a/react_frontend/coverage_engine/analytics.py
++++ b/react_frontend/coverage_engine/analytics.py
+@@ -166,6 +166,10 @@ class SeriesTransformResult:
+     exact_fractions: dict[str, list[FractionTrace | None]] = field(default_factory=dict)
+ 
+ 
++class SeriesModeError(ValueError):
++    """The requested series transform is unsupported."""
++
++
+ def transform_series(
+     series_map: Mapping[str, Sequence[Decimal | None]],
+     *,
+@@ -174,7 +178,7 @@ def transform_series(
+     clip_p5_p95: bool = False,
+ ) -> SeriesTransformResult:
+     if mode not in ("raw", "indexed", "pct_change"):
+-        raise ValueError(f"unsupported mode: {mode!r}")
++        raise SeriesModeError(f"unsupported mode: {mode!r}")
+     if anchor_index is True or anchor_index is False:
+         raise ValueError("anchor_index cannot be a boolean")
+     series: Series = {}
+diff --git a/react_frontend/coverage_engine/http_routes.py b/react_frontend/coverage_engine/http_routes.py
+new file mode 100644
+index 000000000..5d8e6ee33
+--- /dev/null
++++ b/react_frontend/coverage_engine/http_routes.py
+@@ -0,0 +1,260 @@
++"""HTTP adapter for Coverage v2 reads and complete-before-send CSV exports."""
++
++import json
++import re
++from collections.abc import Callable, Iterator
++from contextlib import suppress
++from decimal import Decimal, InvalidOperation
++from itertools import chain
++from typing import Any
++from urllib.parse import SplitResult, parse_qsl, unquote
++
++from deploy_workflow import http_base
++from deploy_workflow.http_base import AdmissionGate, check_deadline
++
++from .analytics import SeriesModeError
++from .authz import AuthzDenied, Principal
++from .csv_export import ExportTooLarge
++from .query_engine import MAX_SAFE_INT, MAX_TRACE_LIMIT, QueryError
++from .service import CoverageService, Envelope
++from .snapshot_store import SnapshotExpired
++
++QUERY_PATH = "/connected/coverage/query"
++SERIES_PATH = "/connected/coverage/series"
++COMPARE_PATH = "/connected/coverage/compare"
++EXPORT_PATH = "/connected/coverage/export"
++ISSUER_RE = re.compile(r"/connected/coverage/issuer/([0-9A-Za-z._~!*()':%-]{1,3072})")
++TRACE_RE = re.compile(r"/connected/coverage/trace/([0-9A-Za-z._~!*()':%-]{1,3072})")
++MAX_BODY = 64 * 1024
++
++_K = ("watchlistId", "portfolioScope", "runFolder")
++_SCOPE = {"scopeKind": "kind", "scopeKey": "key"} | {k: k for k in _K}
++_REF = {f"recRef{k[0].upper()}{k[1:]}": k for k in ("kind", "key", "runFolder", "watchlistId")}
++_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
++_NO_STORE = {"Cache-Control": "no-store"}
++_S = {"sector": ("key",), "standing": ("key",), "watchlist": ("watchlistId",)}
++_SELECTOR_FIELDS = _S | {"portfolio": ("key", *_K[1:]), "run": ("key", _K[2])}
++_FALLBACK_GATE = _DEFAULT_GATE = AdmissionGate()
++
++
++def is_coverage_v2_path(path: str) -> bool:
++    return path.startswith("/connected/coverage/")
++
++
++def _error(
++    status: int, code: str, message: str, *, headers: dict[str, str] | None = None
++) -> http_base.Reply:
++    return http_base.Reply(status, {"error": code, "message": message}, _NO_STORE | (headers or {}))
++
++
++def _decode_segment(raw: str) -> str:
++    try:
++        key = "" if _BAD_ESCAPE.search(raw) else unquote(raw, errors="strict")
++    except UnicodeDecodeError:
++        key = ""
++    if not 0 < len(key) <= 256 or key in {".", ".."} or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key):
++        raise QueryError("Invalid path identifier.")
++    return key
++
++
++def _route(path: str) -> tuple[str, str, str]:
++    if path in {QUERY_PATH, SERIES_PATH, COMPARE_PATH, EXPORT_PATH}:
++        return "POST", path, ""
++    if path == "/connected/coverage/meta":
++        return "GET", "meta", ""
++    for endpoint, pattern in (("issuer", ISSUER_RE), ("trace", TRACE_RE)):
++        if match := pattern.fullmatch(path):
++            return "GET", endpoint, _decode_segment(match[1])
++    raise _error(404, "not_found", "Unknown Coverage route.")
++
++
++def _read_json(handler: http_base.Handler) -> dict[str, Any]:
++    try:
++        raw = handler.sized_body(MAX_BODY)
++    except http_base.Reply as reply:
++        codes = {400: "invalid_request", 411: "length_required", 413: "body_too_large"}
++        raise _error(reply.status, codes[reply.status], reply.body["error"]) from None
++    try:
++        body = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=int)
++    except (ValueError, RecursionError, InvalidOperation):
++        raise QueryError("The request body is not valid JSON.") from None
++    if not isinstance(body, dict):
++        raise _error(400, "invalid_request", "The request body must be a JSON object.")
++    return body
++
++
++def _params(query: str, allowed: set[str]) -> dict[str, str]:
++    if _BAD_ESCAPE.search(query):
++        raise QueryError("Malformed query parameter encoding.")
++    try:
++        pairs = parse_qsl(query, True, True, errors="strict", max_num_fields=len(allowed))
++    except ValueError:
++        raise QueryError("Malformed query parameters.") from None
++    params = dict(pairs)
++    if len(params) != len(pairs) or params.keys() - allowed:
++        raise QueryError("Unknown or repeated query parameter.")
++    if any(not value.strip() or not value.isprintable() for value in params.values()):
++        raise QueryError("Invalid query parameter value.")
++    return params
++
++
++def _page_integer(raw: str, minimum: int, maximum: int) -> int:
++    digits = raw.lstrip("0") or "0"
++    ok = raw.isascii() and raw.isdecimal() and len(digits) <= len(str(maximum))
++    value = int(digits) if ok else -1
++    if not minimum <= value <= maximum:
++        raise QueryError("Invalid trace page.")
++    return value
++
++
++def _selector(params: dict[str, str], fields: dict[str, str]) -> dict[str, str] | None:
++    selected = {key: params[name] for name, key in fields.items() if name in params}
++    if selected and "kind" not in selected:
++        raise QueryError("A selector requires its kind.")
++    allowed = {"kind", *_SELECTOR_FIELDS.get(selected.get("kind", ""), ())}
++    if selected.keys() - allowed or (
++        selected.get("portfolioScope") == "standing" and "runFolder" in selected
++    ):
++        raise QueryError("Unexpected selector parameter.")
++    return selected or None
++
++
++def _get_request(query: str, endpoint: str) -> dict[str, Any]:
++    extra = {"issuer": _SCOPE.keys() | _REF.keys(), "trace": {"offset", "limit"}}
++    params = _params(query, {"snapshotRevision"} | extra.get(endpoint, set()))
++    result: dict[str, Any] = {"requested_revision": params.get("snapshotRevision")}
++    if endpoint == "trace":
++        if "snapshotRevision" not in params:
++            raise QueryError("snapshotRevision is required for trace requests.")
++        result.update(
++            offset=_page_integer(params.get("offset", "0"), 0, MAX_SAFE_INT),
++            limit=_page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
++        )
++    if endpoint == "issuer":
++        scope = _selector(params, _SCOPE)
++        if scope and scope["kind"] == "sector" and "key" in scope:
++            scope["value"] = scope.pop("key")
++        result.update(scope=scope, rec_ref=_selector(params, _REF))
++    return result
++
++
++def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
++    """Size a JSON response in UTF-8 without encoding a large string in one allocation."""
++    remaining, end, enc = 4 * 1024 * 1024, object(), encoder.encode
++    stack: list[Iterator[Any]] = [iter((value,))]
++    while stack and remaining >= 0:
++        check_deadline()
++        if (item := next(stack[-1], end)) is end:
++            stack.pop()
++        elif isinstance(item, (dict, list, tuple)):
++            size = len(item)
++            remaining -= 2 + max(0, size - 1) * len(encoder.item_separator)
++            if isinstance(item, dict):
++                remaining -= size * len(encoder.key_separator)
++                pairs = ((k if isinstance(k, str) else enc(k), v) for k, v in item.items())
++                stack.append(chain.from_iterable(pairs))
++            else:
++                stack.append(iter(item))
++        elif isinstance(item, str):
++            remaining -= 2
++            if len(item) > remaining:
++                return False
++            for start in range(0, len(item), 65536):
++                check_deadline()
++                part = enc(item[start : start + 65536]).encode("utf-8")
++                if (remaining := remaining - (len(part) - 2)) < 0:
++                    return False
++        else:
++            remaining -= len(enc(item).encode("utf-8"))
++    return remaining >= 0
++
++
++def _json_reply(payload: Envelope | None) -> http_base.Reply:
++    if payload is None:
++        return _error(404, "not_found", "Coverage item not found.")
++    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
++    if not _json_fits(payload, encoder):
++        return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
++    encoded = bytearray()
++    for chunk in encoder.iterencode(payload):
++        check_deadline()
++        encoded.extend(chunk.encode("utf-8"))
++    return http_base.Reply(200, bytes(encoded), {"Content-Type": http_base.JSON, **_NO_STORE})
++
++
++def _dispatch(
++    service: CoverageService, principal: Principal, endpoint: str, key: str, data: dict[str, Any]
++) -> http_base.Reply:
++    if endpoint == "meta":
++        return _json_reply(service.meta(principal, **data))
++    if endpoint in {"issuer", "trace"}:
++        getter = service.issuer if endpoint == "issuer" else service.trace
++        return _json_reply(getter(principal, key, **data))
++    if endpoint == EXPORT_PATH:
++        content, filename = service.export_csv(principal, data)
++        cd = f'attachment; filename="{filename}"'
++        hdrs = _NO_STORE | {"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": cd}
++        return http_base.Reply(200, content, hdrs)
++    method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
++    return _json_reply(method[endpoint](principal, data))
++
++
++def _prepare_request(
++    handler: http_base.Handler, url: SplitResult, service: CoverageService, principal: Principal
++) -> Callable[[], http_base.Reply]:
++    allowed, endpoint, key = _route(url.path)
++    if handler.command != allowed:
++        raise _error(405, "method_not_allowed", "Method not allowed.", headers={"Allow": allowed})
++    is_post = allowed == "POST"
++    if url.fragment or (is_post and url.query):
++        raise QueryError("Unexpected query or fragment.")
++    if not is_post and "Content-Length" in handler.headers and handler.content_length() > MAX_BODY:
++        raise _error(413, "body_too_large", "A request body is at most 64 KiB.")
++    data = _read_json(handler) if is_post else _get_request(url.query, endpoint)
++
++    def respond() -> http_base.Reply:
++        try:
++            return _dispatch(service, principal, endpoint, key, data)
++        except SnapshotExpired as error:
++            current = error.current_revision
++            for _ in range(2):
++                check_deadline()
++                if current:
++                    break
++                with suppress(SnapshotExpired):
++                    current = service.meta(principal)["snapshotRevision"]
++            msg = "Coverage snapshot expired. Refresh to continue."
++            response = _error(410, "snapshot_expired", msg)
++            response.body["currentRevision"] = current
++            return response
++
++    return respond
++
++
++def reply(
++    handler: http_base.Handler,
++    url: SplitResult,
++    service: CoverageService | None,
++    principal: Principal,
++    gate: AdmissionGate | None = None,
++) -> http_base.Reply | None:
++    if not is_coverage_v2_path(url.path):
++        return None
++    if service is None:
++        return _error(404, "not_found", "Coverage service is unavailable.")
++    try:
++        selected = gate if gate is not None and _DEFAULT_GATE is _FALLBACK_GATE else _DEFAULT_GATE
++        result = selected.run(_prepare_request(handler, url, service, principal))
++    except http_base.Reply as response:
++        result = response
++    except http_base.AdmissionBusy:
++        msg = "Coverage service is busy. Retry shortly."
++        result = _error(503, "service_busy", msg, headers={"Retry-After": "1"})
++    except AuthzDenied as error:
++        code = "forbidden" if error.status == 403 else "not_found"
++        result = _error(error.status, code, error.message)
++    except ExportTooLarge as error:
++        result = _error(413, "export_too_large", str(error))
++    except (QueryError, SeriesModeError) as error:
++        result = _error(400, "invalid_request", str(error))
++    return result
+diff --git a/react_frontend/coverage_engine/service.py b/react_frontend/coverage_engine/service.py
+index c36f447bf..5d50353b8 100644
+--- a/react_frontend/coverage_engine/service.py
++++ b/react_frontend/coverage_engine/service.py
+@@ -13,6 +13,7 @@ from threading import Lock
+ from typing import Any, cast
+ 
+ from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
++from deploy_workflow.http_base import check_deadline
+ 
+ from . import csv_export
+ from . import query_engine as qe
+@@ -26,6 +27,14 @@ type Context = tuple[Row, Row]
+ type Trace = tuple[str, Row, Row, Row]
+ 
+ 
++def _checked[T](items: Iterable[T]) -> Iterable[T]:
++    check_deadline()
++    for item in items:
++        check_deadline()
++        yield item
++        check_deadline()
++
++
+ def _principal_key(principal: Principal) -> str:
+     mode, account = principal.mode, principal.account
+     return f"{mode}:{account.id}:{account.profile_type}" if account is not None else f"{mode}:anon"
+@@ -86,7 +95,7 @@ class CoverageService:
+         owner = _principal_key(principal)
+         if revision is not None:
+             if not isinstance(revision, str) or not revision:
+-                raise ValueError("invalid snapshotRevision")
++                raise qe.QueryError("invalid snapshotRevision")
+             if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
+                 return entry
+             raise self._expired(owner, revision)
+@@ -95,6 +104,7 @@ class CoverageService:
+         resident: dict[str, Trace] = {}
+ 
+         def build() -> Row:
++            check_deadline()
+             payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
+             traces = payload.pop("traces", None) or {}
+             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
+@@ -113,14 +123,18 @@ class CoverageService:
+                 self._latest_by_principal[owner] = entry.revision
+         except SnapshotExpired as error:
+             raise self._expired(owner, error.requested_revision) from None
++        # Publish the completed snapshot with its traces before refusing a late caller.
++        check_deadline()
+         return entry
+ 
+     def _check_live(self, entry: SnapshotEntry) -> None:
++        check_deadline()
+         live = self._live(entry.revision)
+         if live is None or live.created_at != entry.created_at:
+             raise self._expired(entry.payload["_coveragePrincipal"], entry.revision)
+ 
+     def _envelope(self, entry: SnapshotEntry, data: Any) -> Envelope:
++        check_deadline()
+         header = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
+         result = dict(header, generatedAt=self.clock().isoformat(), data=project.json_safe(data))
+         self._check_live(entry)
+@@ -133,7 +147,7 @@ class CoverageService:
+             ref = {"kind": "none"} if ref is None else ref
+             self.authorizer.authorize_query_request(principal, scope, ref)
+             return dict(scope), dict(ref)
+-        raise ValueError("invalid request payload")
++        raise qe.QueryError("invalid request payload")
+ 
+     def _watchlist(self, principal: Principal, scope: Row) -> Row:
+         if self.watchlist_store is not None and principal.account is not None:
+@@ -144,7 +158,7 @@ class CoverageService:
+     def _rows(
+         self, p: Principal, entry: SnapshotEntry, scope: Row, watchlist: Row | None = None
+     ) -> Iterable[Row]:
+-        rows: Iterable[Row] = entry.payload.get("universe", ())
++        rows: Iterable[Row] = _checked(entry.payload.get("universe", ()))
+         kind = scope["kind"]
+         if kind == "sector":
+             project.sector_matches({}, scope)
+@@ -154,6 +168,7 @@ class CoverageService:
+         return project.portfolio_rows(rows, entry, scope) if kind == "portfolio" else rows
+ 
+     def _register(self, entry: SnapshotEntry, context: Context, record: Row) -> str:
++        check_deadline()
+         auth = json.dumps(context, sort_keys=True, default=str)
+         generation = entry.revision, entry.created_at
+         owner = entry.payload["_coveragePrincipal"]
+@@ -189,7 +204,9 @@ class CoverageService:
+         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
+             return self._envelope(entry, cached)
+         rows = self._rows(principal, entry, scope, watchlist=watchlist)
+-        result = qe.evaluate_query(tuple(project.project_rows(rows, ref, instruments)), normalized)
++        projected = _checked(project.project_rows(rows, ref, instruments))
++        result = qe.evaluate_query(cast(Sequence[Row], projected), normalized)
++        check_deadline()
+         tid = result.cohort_trace_id
+         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
+         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
+@@ -250,7 +267,7 @@ class CoverageService:
+             project.strings(payload.get(k, ()), k) for k in ("entities", "metrics", "periods")
+         )
+         if len(entities) > 20 or len(metrics) > 6:
+-            raise ValueError("series: at most 20 entities and 6 metrics")
++            raise qe.QueryError("series: at most 20 entities and 6 metrics")
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
+         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
+@@ -260,7 +277,7 @@ class CoverageService:
+             known = [period for period in entry.payload.get("periods", ()) if period in observed]
+             periods = project.default_periods([*known, *observed])
+         if len(periods) > 40:
+-            raise ValueError("series: at most 40 periods")
++            raise qe.QueryError("series: at most 40 periods")
+         data = project.transform(points, periods, payload, partial(self._register, entry, context))
+         return self._envelope(entry, data)
+ 
+@@ -269,10 +286,10 @@ class CoverageService:
+         instruments = project.instrument_mode(payload)
+         ids = project.strings(payload.get("ids", ()), "ids")
+         if not 1 <= len(ids) <= 6:
+-            raise ValueError("compare: expected 1 to 6 columns")
++            raise qe.QueryError("compare: expected 1 to 6 columns")
+         period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
+         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
+-            raise ValueError("invalid benchmarkId or periodKey")
++            raise qe.QueryError("invalid benchmarkId or periodKey")
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         projected = list(
+             project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+@@ -280,7 +297,7 @@ class CoverageService:
+         wanted = {*ids, benchmark_id}
+         counts = Counter(row["key"] for row in projected if row["key"] in wanted)
+         if repeated := sorted(key for key, count in counts.items() if count > 1):
+-            raise ValueError(f"compare: key {repeated[0]} is not unique in this snapshot")
++            raise qe.QueryError(f"compare: key {repeated[0]} is not unique in this snapshot")
+         rows = {row["key"]: row for row in projected}
+         benchmark = rows.get(benchmark_id)
+         columns = []
+@@ -298,7 +315,7 @@ class CoverageService:
+         fields = project.strings(payload.get("columns", ("issuer.name",)), "columns")
+         columns = [f for f in fields if qe._allowed(f) and (instruments or project.issuer_field(f))]
+         if not columns:
+-            raise ValueError("export: at least one permitted column is required")
++            raise qe.QueryError("export: at least one permitted column is required")
+         spec = qe.validate_query_spec(dict(payload, page={}))
+         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
+         rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+diff --git a/react_frontend/coverage_engine/service_projections.py b/react_frontend/coverage_engine/service_projections.py
+index fc24e6e73..667db835d 100644
+--- a/react_frontend/coverage_engine/service_projections.py
++++ b/react_frontend/coverage_engine/service_projections.py
+@@ -9,6 +9,8 @@ from fractions import Fraction
+ from math import isfinite
+ from typing import Any
+ 
++from deploy_workflow.http_base import check_deadline
++
+ from . import analytics, statements
+ from . import query_engine as qe
+ from .authz import AuthzDenied, CoverageAuthorizer, Principal
+@@ -47,7 +49,7 @@ def strings(value: object, key: str) -> Sequence[str]:
+     scalar = isinstance(value, (str, bytes, bytearray, Mapping))
+     if not scalar and isinstance(value, Sequence) and all(isinstance(v, str) for v in value):
+         return value
+-    raise ValueError(f"invalid {key}")
++    raise qe.QueryError(f"invalid {key}")
+ 
+ 
+ def _identity(spec: Row, kind: str) -> PortfolioKey:
+@@ -128,10 +130,13 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
+                 break
+     for key in _LEGS:
+         if isinstance(legs := projected.get(key), (list, tuple)):
+-            projected[key] = [
+-                recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
+-                for leg in legs
+-            ]
++            projected[key] = []
++            for leg in legs:
++                if instruments:
++                    check_deadline()
++                projected[key].append(
++                    recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
++                )
+     if not instruments and isinstance(rv := projected.get("rv"), Mapping):
+         projected["rv"] = {k: v for k, v in rv.items() if issuer_field(k)}
+     return projected if instruments else {k: v for k, v in projected.items() if issuer_field(k)}
+@@ -140,7 +145,7 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
+ def instrument_mode(payload: Row) -> bool:
+     mode: object = payload.get("mode", "issuers")
+     if mode not in ("issuers", "instruments"):
+-        raise ValueError("invalid mode")
++        raise qe.QueryError("invalid mode")
+     return mode == "instruments"
+ 
+ 
+@@ -220,7 +225,7 @@ def default_periods(observed: Iterable[str]) -> list[str]:
+     unique = list(dict.fromkeys(observed))
+     unparsed = [p for p in unique if _PERIOD_KEY.fullmatch(p) is None]
+     if unparsed and len(unparsed) < len(unique):
+-        raise ValueError("series: period keys without a kind and end quarter cannot be ordered")
++        raise qe.QueryError("series: period keys without a kind and end quarter cannot be ordered")
+     return unique if unparsed else sorted(unique, key=chronological)
+ 
+ 
+diff --git a/react_frontend/coverage_engine/signal_projection.py b/react_frontend/coverage_engine/signal_projection.py
+index 0471e0fec..0a27789f7 100644
+--- a/react_frontend/coverage_engine/signal_projection.py
++++ b/react_frontend/coverage_engine/signal_projection.py
+@@ -169,7 +169,7 @@ class SignalProjectionPublisher:
+ 
+ class SignalProjectionReader:
+     def __init__(self) -> None:
+-        self._executor = ThreadPoolExecutor(2, thread_name_prefix="coverage-signal-read")
++        self._executor = ThreadPoolExecutor(2, thread_name_prefix="coverage-projection")
+         self._lock = threading.Lock()
+         self._slots = threading.BoundedSemaphore(2)
+         self._last_good: SignalProjection | None = None
+diff --git a/src/deploy_workflow/http_base.py b/src/deploy_workflow/http_base.py
+index 74db812aa..b68a94a43 100644
+--- a/src/deploy_workflow/http_base.py
++++ b/src/deploy_workflow/http_base.py
+@@ -38,9 +38,12 @@ import os
+ import socket
+ import threading
+ import urllib.parse
++from collections import deque
+ from collections.abc import Callable, Mapping
++from concurrent.futures import ThreadPoolExecutor, wait
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+ from pathlib import Path
++from time import monotonic
+ from typing import Any, cast
+ 
+ from deploy_workflow.platform_io import flags as flag_bits
+@@ -64,6 +67,7 @@ __all__ = [
+ ]
+ 
+ log = logging.getLogger(__name__)
++_WORK = threading.local()
+ 
+ JSON = "application/json; charset=utf-8"
+ FAILED = "the service failed; see its log"
+@@ -103,6 +107,100 @@ class Body:
+             raise ClientGone(str(error)) from error
+ 
+ 
++class AdmissionBusy(Exception):
++    pass
++
++
++def check_deadline() -> None:
++    budget: tuple[threading.Event, float] | None = getattr(_WORK, "budget", None)
++    if budget is not None and (budget[0].is_set() or monotonic() >= budget[1]):
++        raise AdmissionBusy
++
++
++class AdmissionGate:
++    def __init__(
++        self, max_active: int = 8, max_queued: int = 16, timeout_seconds: float = 5.0
++    ) -> None:
++        self.max_active, self.max_queued = max_active, max_queued
++        self.timeout_seconds, self.active, self._closed = timeout_seconds, 0, False
++        self._condition = threading.Condition()
++        self._queue: deque[object] = deque()
++        self._pool: ThreadPoolExecutor | None = None
++
++    def _admit(self, deadline: float) -> None:
++        if self._closed or self.max_active <= 0:
++            raise AdmissionBusy
++        if not self._queue and self.active < self.max_active:
++            return
++        if len(self._queue) >= self.max_queued:
++            raise AdmissionBusy
++        ticket = object()
++        self._queue.append(ticket)
++        try:
++            self._condition.wait_for(
++                lambda: self._closed or self._queue[0] is ticket and self.active < self.max_active,
++                deadline - monotonic(),
++            )
++            if self._closed or monotonic() >= deadline:
++                raise AdmissionBusy
++        finally:
++            self._queue.remove(ticket)
++            self._condition.notify_all()
++
++    def run[T](self, fn: Callable[[], T]) -> T:
++        deadline, cancel = monotonic() + self.timeout_seconds, threading.Event()
++        admitted = threading.Event()
++        released = True
++
++        def release() -> None:
++            nonlocal released
++            with self._condition:
++                if not released:
++                    released = True
++                    self.active -= 1
++                    self._condition.notify_all()
++
++        def work() -> T:
++            admitted.wait()
++            _WORK.budget = (cancel, deadline)
++            try:
++                check_deadline()
++                result = fn()
++                check_deadline()
++                return result
++            finally:
++                del _WORK.budget
++                release()
++
++        with self._condition:
++            self._admit(deadline)
++            if self._pool is None:
++                self._pool = ThreadPoolExecutor(max_workers=self.max_active)
++            self.active, released = self.active + 1, False
++            try:
++                future = self._pool.submit(work)
++            except BaseException:
++                cancel.set()
++                admitted.set()
++                release()
++                raise
++            future.add_done_callback(lambda job: release() if job.cancelled() else None)
++            admitted.set()
++        done, _ = wait({future}, timeout=max(0, deadline - monotonic()))
++        if not done or future.cancelled():
++            cancel.set()
++            future.cancel()
++            raise AdmissionBusy
++        return future.result()
++
++    def close(self) -> None:
++        with self._condition:
++            self._closed = True
++            self._condition.notify_all()
++        if self._pool is not None:
++            self._pool.shutdown(wait=False, cancel_futures=True)
++
++
+ class Reply(Exception):  # control flow: it carries the response, not a failure
+     def __init__(self, status: int, body: Any, headers: dict[str, str] | None = None) -> None:
+         super().__init__(status)
+diff --git a/tests/test_auth_deny_by_default.py b/tests/test_auth_deny_by_default.py
+index c433adbdd..c69bea377 100644
+--- a/tests/test_auth_deny_by_default.py
++++ b/tests/test_auth_deny_by_default.py
+@@ -136,6 +136,17 @@ FIXED_ODD = (
+     "/connected/watchlists/a-b",
+     "/connected/watchlists/a?x=1",
+     "/connected/watchlists/a#fragment",
++    "/connected/coverage/",
++    "/connected/coverage/unknown",
++    "/connected/coverage/issuer/id:acme",
++    "/connected/coverage/issuer/name%3AExample%20Name",
++    "/connected/coverage/trace/issuer-id%3Aacme",
++    "/connected/coverage/issuer/x/y",
++    "/connected/coverage/issuer/%C3%A9",
++    "/connected/coverage/issuer/x%GG",
++    "/connected/coverage/issuer/%2e%2E",
++    "/connected/coverage/issuer/%C2%85",
++    "/connected/coverage/trace/x%2Fy",
+     "/sign-in/",
+ )
+ 
+@@ -259,6 +270,7 @@ def build_paths() -> list[str]:
+         paths |= _drawn(pattern)
+     paths |= _generated() | set(FIXED_ODD)
+     paths |= OPEN_GETS | set(PAGES_303) | set(SIGNAL_PAGES) | set(DATA_401)
++    paths.update(COVERAGE_PREFIX + endpoint for endpoint in COVERAGE_METHODS)
+     return sorted(paths)
+ 
+ 
+@@ -268,6 +280,8 @@ def _shards(paths: list[str]) -> list[list[str]]:
+     return [paths[i::count] for i in range(count)]
+ 
+ 
++COVERAGE_PREFIX = "/connected/coverage/"
++COVERAGE_METHODS = {"meta": "GET"} | dict.fromkeys(("query", "series", "compare", "export"), "POST")
+ ALL_PATHS = build_paths()
+ SHARDS = _shards(ALL_PATHS)
+ CONFIGURED_PATHS = sorted(set(ALL_PATHS) | {path for _, path in CONFIGURED_OPEN_ANSWER})
+@@ -359,6 +373,15 @@ class Spies:
+ 
+         monkeypatch.setattr(react_frontend, "_watchlists_request", watchlists_spy)
+ 
++        original_coverage = react_frontend._coverage_v2_request
++
++        def coverage_spy(handler: Any, *args: Any, **kwargs: Any) -> Any:
++            if _coverage_own_answer(handler.path):
++                calls.append("coverage_v2")
++            return original_coverage(handler, *args, **kwargs)
++
++        monkeypatch.setattr(react_frontend, "_coverage_v2_request", coverage_spy)
++
+     def _wrap(self, name: str, original: Callable[..., Any]) -> Any:
+         calls = self.calls
+ 
+@@ -376,7 +399,9 @@ class Client:
+         self.token = token
+         self.sent = 0
+ 
+-    def send(self, path: str, method: str) -> tuple[int, bytes, dict[str, str]]:
++    def send(
++        self, path: str, method: str, *, payload: bytes = b""
++    ) -> tuple[int, bytes, dict[str, str]]:
+         self.sent += 1
+         assert self.sent <= CAP, "more than 1,000 connections in one test function"
+         connection = HTTPConnection("127.0.0.1", self.port, timeout=10)
+@@ -385,10 +410,10 @@ class Client:
+             connection.putheader("Host", self.host)
+             connection.putheader("Origin", f"http://{self.host}")
+             if method != "GET":
+-                connection.putheader("Content-Length", "0")
++                connection.putheader("Content-Length", str(len(payload)))
+             if self.token is not None:
+                 connection.putheader("Cookie", f"credit_os_session={self.token}")
+-            connection.endheaders()
++            connection.endheaders(payload or None)
+             reply = connection.getresponse()
+             return reply.status, reply.read(), dict(reply.getheaders())
+         finally:
+@@ -447,6 +472,33 @@ def _watchlist_closed_status(path: str, method: str) -> int:
+     return 400  # Client sends an empty body for PUT.
+ 
+ 
++def _coverage_own_answer(path: str) -> bool:
++    return _own_path(path).startswith(COVERAGE_PREFIX)
++
++
++def _assert_coverage_reader(
++    path: str, method: str, status: int, calls: list[str], headers: dict[str, str]
++) -> None:
++    suffix = _own_path(path).removeprefix(COVERAGE_PREFIX)
++    allowed: str | None = COVERAGE_METHODS.get(suffix)
++    if seg := re.fullmatch(r"(?:issuer|trace)/([0-9A-Za-z._~!*()':%-]{1,3072})", suffix):
++        raw, allowed = seg[1], "invalid"
++        try:
++            key = urllib.parse.unquote(raw, errors="strict")
++        except UnicodeDecodeError:
++            key = ""
++        bad = re.search(r"%(?![0-9a-fA-F]{2})", raw) or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key)
++        if 0 < len(key) <= 256 and key not in (".", "..") and not bad:
++            allowed = "GET"
++    on_verb = {"meta": 200, "issuer": 404}.get(suffix.split("/", 1)[0], 400)
++    expected = 404 if allowed is None else 405 if method != allowed else on_verb
++    expected = 400 if allowed == "invalid" else expected
++    entry = {"GET": "_get", "POST": "_post", "DELETE": "_delete"}.get(method)
++    assert calls == ([entry, "coverage_v2"] if entry else ["coverage_v2"])
++    assert status == expected, (method, path, status)
++    assert headers.get("Allow") == (allowed if expected == 405 else None)
++
++
+ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
+     """The routes run and status a session-holding reader gets on a PUT, PATCH, HEAD or OPTIONS
+     row outside Signal's table."""
+@@ -457,7 +509,7 @@ def _closed_row(path: str, method: str) -> tuple[list[str], int]:
+ 
+ def expected_without_session(path: str, method: str, *, hosted: bool) -> int | None:
+     """The status the key fixes for a named row, else None (the row is checked against the set)."""
+-    if _watchlist_own_answer(path, method):
++    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
+         return 401
+     if method == "GET":
+         if path in PAGES_303:
+@@ -708,7 +760,7 @@ def _assert_configured_closed_row(
+     assert calls == [], f"a configured route ran for a closed pair: {row} {calls}"
+     assert status not in (400, 403), f"request did not reach the auth gate: {row}"
+     assert status in {401, 303, 501}, row
+-    if _watchlist_own_answer(path, method):
++    if _coverage_own_answer(path) or _watchlist_own_answer(path, method):
+         assert status == 401, row
+     if status == 303:
+         assert method == "GET" and headers["Location"] == "/sign-in", row
+@@ -737,7 +789,9 @@ def _assert_configured_session_row(
+     row = f"{method} {path} -> {status} {calls}"
+     assert not (status == 303 and headers.get("Location") == "/sign-in"), row
+     assert not (status == 401 and body == GATE_BODY), row
+-    if method == "GET":
++    if _coverage_own_answer(path):
++        _assert_coverage_reader(path, method, status, calls, headers)
++    elif method == "GET":
+         assert calls[:1] == ["_get"], row
+     elif method == "POST":
+         assert calls[:1] == ["_post"], row
+@@ -847,7 +901,9 @@ def test_the_same_rows_reach_their_routes_with_a_session(
+         # 401 with the gate's own body is the gate; Signal's own 401 (a route that needs a name)
+         # has another body
+         assert not (status == 401 and body == GATE_BODY), row
+-        if method == "GET":
++        if _coverage_own_answer(path):
++            _assert_coverage_reader(path, method, status, calls, headers)
++        elif method == "GET":
+             assert calls[:1] == ["_get"], row
+         elif method == "POST":
+             assert calls[:1] == ["_post"], row
+@@ -863,6 +919,28 @@ def test_the_same_rows_reach_their_routes_with_a_session(
+     assert refused > 0
+ 
+ 
++def test_reader_can_use_coverage_v2(places: Places, monkeypatch: pytest.MonkeyPatch) -> None:
++    with application(places, hosted=True, monkeypatch=monkeypatch) as server:
++        reader = Client(server, _mint(places.accounts))
++        st, body, _ = reader.send(COVERAGE_PREFIX + "meta", "GET")
++        assert st == 200
++        rev = json.loads(body)["snapshotRevision"]
++        for ep, data in (("query", {}), ("series", {}), ("compare", {"ids": ["x"]})):
++            raw = json.dumps(dict(data, snapshotRevision=rev)).encode()
++            st, resp, _ = reader.send(COVERAGE_PREFIX + ep, "POST", payload=raw)
++            assert st == 200 and json.loads(resp)["snapshotRevision"] == rev
++        st, resp, hdr = reader.send(COVERAGE_PREFIX + "export", "POST", payload=b"{}")
++        assert (st, resp, hdr["Content-Type"]) == (200, b"issuer.name\n", "text/csv; charset=utf-8")
++        for path, msg in (
++            (f"issuer/x?snapshotRevision={rev}", "Coverage item not found."),
++            (f"trace/x?snapshotRevision={rev}", "Coverage item not found."),
++            ("issuer/x?scopeKind=watchlist&watchlistId=x", "Watchlist not found."),
++            ("issuer/x?recRefKind=watchlist&recRefWatchlistId=x", "Watchlist not found."),
++        ):
++            st, resp, _ = reader.send(COVERAGE_PREFIX + path, "GET")
++            assert st == 404 and json.loads(resp)["message"] == msg
++
++
+ def test_every_response_without_a_session_for_a_named_get_is_json_or_a_redirect(
+     places: Places, monkeypatch: pytest.MonkeyPatch
+ ) -> None:
+diff --git a/tests/test_coverage_http_answer_key.py b/tests/test_coverage_http_answer_key.py
+new file mode 100644
+index 000000000..688956690
+--- /dev/null
++++ b/tests/test_coverage_http_answer_key.py
+@@ -0,0 +1,206 @@
++"""Independent frozen answer key for PR 2E-1b-2: Coverage v2 HTTP routes & Purge 410 Gone."""
++
++from __future__ import annotations
++
++import json
++import os
++import threading
++from collections.abc import Iterator
++from contextlib import contextmanager
++from datetime import UTC, datetime
++from http.client import HTTPConnection
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from typing import Any
++
++import pytest
++
++from deploy_workflow.accounts import sessions, store
++from react_frontend import Server, make_server
++from react_frontend.coverage_engine import http_routes
++
++
++@contextmanager
++def _serving(
++    root: Path,
++    web: Path,
++    *,
++    sign_in: bool = False,
++    accounts_dir: Path | None = None,
++    read_only: bool = False,
++) -> Iterator[Server]:
++    with make_server(
++        root,
++        web=web,
++        environ={},
++        sign_in=sign_in,
++        accounts_dir=accounts_dir,
++        read_only=read_only,
++    ) as server:
++        thread = threading.Thread(target=server.serve_forever)
++        thread.start()
++        try:
++            yield server
++        finally:
++            server.shutdown()
++            thread.join()
++
++
++@pytest.fixture
++def env(tmp_path: Path) -> Iterator[tuple[Path, Path, Path]]:
++    web = tmp_path / "web"
++    (web / "assets").mkdir(parents=True)
++    (web / "index.html").write_text(
++        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
++        "</head><body></body></html>",
++        encoding="utf-8",
++    )
++    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root_name:
++        yield Path(root_name), web, tmp_path / "accounts"
++
++
++class _Client:
++    def __init__(self, server: Server, token: str | None = None) -> None:
++        self.port = server.server_address[1]
++        self.host = f"127.0.0.1:{self.port}"
++        self.token = token
++
++    def raw(
++        self, method: str, path: str, body: bytes | None = None, *, origin: str | None = None
++    ) -> tuple[int, bytes, dict[str, str]]:
++        conn = HTTPConnection("127.0.0.1", self.port, timeout=10)
++        try:
++            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
++            conn.putheader("Host", self.host)
++            conn.putheader("Origin", origin or f"http://{self.host}")
++            if body is not None or method not in ("GET", "HEAD"):
++                raw_bytes = body or b""
++                conn.putheader("Content-Type", "application/json")
++                conn.putheader("Content-Length", str(len(raw_bytes)))
++            else:
++                raw_bytes = b""
++            if self.token is not None:
++                conn.putheader("Cookie", f"credit_os_session={self.token}")
++            conn.endheaders(raw_bytes if raw_bytes else None)
++            reply = conn.getresponse()
++            return reply.status, reply.read(), {k.lower(): v for k, v in reply.getheaders()}
++        finally:
++            conn.close()
++
++    def send(
++        self, method: str, path: str, body: Any = None, *, origin: str | None = None
++    ) -> tuple[int, dict[str, Any], dict[str, str]]:
++        raw_in = None if body is None else json.dumps(body).encode("utf-8")
++        st, data, hdrs = self.raw(method, path, raw_in, origin=origin)
++        parsed = json.loads(data.decode("utf-8")) if data else {}
++        return st, parsed, hdrs
++
++
++def _mint_accounts(accounts_dir: Path) -> tuple[str, str]:
++    now = datetime.now(UTC)
++    db = store.open_db(accounts_dir)
++    try:
++        tokens: list[str] = []
++        for oid, name, role in (("o-an", "Analyst A", "analyst"), ("o-ad", "Desk Admin", "admin")):
++            acct = store.register_reader(
++                db,
++                tenant_id="t-1",
++                object_id=oid,
++                name=name,
++                email=f"{oid}@example.org",
++                given_name=name.split()[0],
++                family_name=name.split()[1],
++                now=now,
++            )
++            store.set_profile_type(db, acct.id, role)
++            tokens.append(sessions.mint_session(db, acct.id, now=now))
++        return tokens[0], tokens[1]
++    finally:
++        db.close()
++
++
++def test_http_purge_eviction_410_origin_methods_and_budgets(env: tuple[Path, Path, Path]) -> None:
++    root, web, accounts = env
++    with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
++        tok_an, tok_adm = _mint_accounts(accounts)
++        anon, analyst, admin = _Client(server), _Client(server, tok_an), _Client(server, tok_adm)
++
++        assert anon.send("GET", "/connected/coverage/meta")[0] == 401
++        assert anon.send("POST", "/connected/coverage/query", {})[0] == 401
++
++        st_m, meta, _ = analyst.send("GET", "/connected/coverage/meta")
++        assert st_m == 200 and meta["schemaVersion"] == 2
++        rev_1 = meta["snapshotRevision"]
++        assert isinstance(rev_1, str) and rev_1
++
++        st_q, q_body, _ = analyst.send(
++            "POST", "/connected/coverage/query", {"snapshotRevision": rev_1}
++        )
++        assert st_q == 200 and q_body["snapshotRevision"] == rev_1
++
++        # Cross-origin read POST rejected before service execution
++        st_bad_o, _, _ = analyst.send(
++            "POST", "/connected/coverage/query", {}, origin="https://evil.example"
++        )
++        assert st_bad_o == 403
++
++        # 405 Method Not Allowed with Allow header after auth
++        st_405a, err_405a, hdr_405a = analyst.send("DELETE", "/connected/coverage/meta")
++        assert st_405a == 405 and "GET" in hdr_405a.get("allow", "") and err_405a.get("error")
++        st_405b, _, hdr_405b = analyst.send("GET", "/connected/coverage/query")
++        assert st_405b == 405 and "POST" in hdr_405b.get("allow", "")
++
++        # End-to-end HTTP Purge -> 410 Gone on stale snapshotRevision (Spec §7 #5)
++        st_purge, _, _ = admin.send("POST", "/connected/admin/market", {"action": "purge_history"})
++        assert st_purge == 200
++
++        st_q_exp, q_exp, _ = analyst.send(
++            "POST", "/connected/coverage/query", {"snapshotRevision": rev_1}
++        )
++        assert st_q_exp == 410 and q_exp["error"] == "snapshot_expired"
++        assert "currentRevision" in q_exp
++
++        st_t_exp, t_exp, _ = analyst.send(
++            "GET", f"/connected/coverage/trace/trace-1?snapshotRevision={rev_1}&offset=0&limit=50"
++        )
++        assert st_t_exp == 410 and t_exp["error"] == "snapshot_expired"
++
++        # Fresh read succeeds on active generation with new revision
++        st_m2, meta2, _ = analyst.send("GET", "/connected/coverage/meta")
++        assert st_m2 == 200 and meta2["snapshotRevision"] != rev_1
++
++        # Request body > 64 KiB -> 413 JSON
++        st_big, big_err, _ = analyst.raw("POST", "/connected/coverage/query", b" " * 66_000)
++        assert st_big == 413 and json.loads(big_err)["error"]
++
++        # Over-budget AST depth > 4 -> 400 JSON
++        deep: dict[str, Any] = {"field": "run.state", "op": "eq", "value": "Delivered"}
++        for _ in range(5):
++            deep = {"op": "and", "children": [deep]}
++        st_ast, ast_err, _ = analyst.send("POST", "/connected/coverage/query", {"filter": deep})
++        assert st_ast == 400 and ast_err["error"]
++
++
++def test_http_preview_read_post_csv_413_and_admission_503(
++    env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
++) -> None:
++    root, web, _ = env
++    with _serving(root, web, read_only=True) as server:
++        cli = _Client(server)
++        # Preview read-only server allows Coverage read POSTs before _require_writable
++        st_q, body_q, _ = cli.send("POST", "/connected/coverage/query", {})
++        assert st_q == 200 and body_q["schemaVersion"] == 2
++
++        st_csv, raw_csv, hdr_csv = cli.raw(
++            "POST",
++            "/connected/coverage/export",
++            json.dumps({"columns": ["issuer.name"]}).encode("utf-8"),
++        )
++        assert st_csv == 200 and "text/csv" in hdr_csv.get("content-type", "")
++        assert raw_csv.startswith(b"issuer.name\n")
++
++        # Admission saturation returns 503 Retry-After: 1
++        gate = http_routes.AdmissionGate(max_active=0, max_queued=0)
++        monkeypatch.setattr(http_routes, "_DEFAULT_GATE", gate)
++        st_503, body_503, hdr_503 = cli.send("POST", "/connected/coverage/query", {})
++        assert st_503 == 503 and hdr_503.get("retry-after") == "1" and body_503["error"]
+diff --git a/tests/test_coverage_http_errors.py b/tests/test_coverage_http_errors.py
+new file mode 100644
+index 000000000..4124cc9ab
+--- /dev/null
++++ b/tests/test_coverage_http_errors.py
+@@ -0,0 +1,70 @@
++"""Exercise Coverage's validation and internal failure contracts over HTTP."""
++
++import json
++from collections.abc import Iterator
++from pathlib import Path
++from unittest.mock import Mock
++
++import pytest
++from signal_app import PAGE, short_folder
++from test_react_frontend_signal import call, react
++
++from react_frontend import Server
++from react_frontend.coverage_engine.service import CoverageService
++
++
++@pytest.fixture
++def preview(tmp_path: Path) -> Iterator[Server]:
++    (tmp_path / "assets").mkdir()
++    (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
++    with short_folder() as root, react(Path(root), tmp_path, read_only=True) as server:
++        yield server
++
++
++@pytest.mark.parametrize(
++    ("endpoint_and_method", "payload"),
++    (
++        (("query", "query"), {}),
++        (("export", "export_csv"), {"columns": ["issuer.name"]}),
++    ),
++)
++def test_coverage_internal_failure_uses_the_logged_server_error(
++    preview: Server,
++    monkeypatch: pytest.MonkeyPatch,
++    caplog: pytest.LogCaptureFixture,
++    endpoint_and_method: tuple[str, str],
++    payload: dict[str, object],
++) -> None:
++    endpoint, method = endpoint_and_method
++    path = f"/connected/coverage/{endpoint}"
++    body = json.dumps(payload)
++    assert call(preview, path, "POST", body=body)[0] == 200
++    detail = "Synthetic internal Coverage failure"
++    fail = Mock(side_effect=ValueError(detail))
++    monkeypatch.setattr(CoverageService, method, fail)
++
++    status, answer, _ = call(preview, path, "POST", body=body)
++
++    fail.assert_called_once()
++    assert (status, json.loads(answer)) == (500, {"error": "the service failed; see its log"})
++    assert detail in caplog.text
++
++
++@pytest.mark.parametrize(
++    ("verb", "endpoint", "payload", "message"),
++    (
++        ("POST", "query", {"page": {"limit": 0}}, "invalid_page"),
++        ("POST", "query", {"snapshotRevision": 1}, "invalid snapshotRevision"),
++        ("POST", "query", {"mode": "unsupported"}, "invalid mode"),
++        ("POST", "export", {"columns": []}, "export: at least one permitted column is required"),
++        ("POST", "series", {"transform": "unsupported"}, "unsupported mode: 'unsupported'"),
++        ("GET", "trace/example", None, "snapshotRevision is required for trace requests."),
++    ),
++)
++def test_coverage_client_validation_keeps_the_existing_error(
++    preview: Server, verb: str, endpoint: str, payload: object, message: str
++) -> None:
++    body = json.dumps(payload) if payload is not None else None
++    status, answer, _ = call(preview, f"/connected/coverage/{endpoint}", verb, body=body)
++
++    assert (status, json.loads(answer)) == (400, {"error": "invalid_request", "message": message})
+diff --git a/tests/test_coverage_service_round3.py b/tests/test_coverage_service_round3.py
+index d30a15035..ad00a8e4b 100644
+--- a/tests/test_coverage_service_round3.py
++++ b/tests/test_coverage_service_round3.py
+@@ -1,7 +1,12 @@
+ """Round-3 causal regression tests for CoverageService (H3, Low #2, Medium M2)."""
+ 
++import threading
++from contextlib import closing
+ from typing import Any
+ 
++import pytest
++
++from deploy_workflow.http_base import AdmissionBusy, AdmissionGate
+ from react_frontend.coverage_engine import authz, service, snapshot_store
+ 
+ 
+@@ -46,9 +51,145 @@ def test_service_round3_trace_isolation_observed_and_compare() -> None:
+     assert "rec" not in col0 and col0["deltaVsBenchmark"] == {}
+ 
+ 
+-def test_compare_refuses_a_key_shared_by_two_instruments_rather_than_keep_the_last() -> None:
+-    import pytest
++def test_query_reuses_snapshot_completed_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
++    from deploy_workflow import http_base
++
++    caller = threading.get_ident()
++    caller_time = worker_time = 0.0
++    build_count = 0
++
++    def controlled_clock() -> float:
++        return caller_time if threading.get_ident() == caller else worker_time
++
++    def build_universe(_principal: authz.Principal) -> dict[str, Any]:
++        nonlocal build_count, worker_time
++        build_count += 1
++        worker_time = 2.0
++        return {"universe": [{"key": "issuer"}]}
+ 
++    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
++    svc = service.CoverageService(
++        ring=snapshot_store.SnapshotRing(history_revision_fn=lambda: 1),
++        authorizer=authz.CoverageAuthorizer(None),
++        key_builder=lambda _p: key,
++        universe_builder=build_universe,
++    )
++    principal = authz.Principal(None, "local_user")
++    monkeypatch.setattr(http_base, "monotonic", controlled_clock)
++    with closing(AdmissionGate(1, 0, 1.0)) as gate:
++        with pytest.raises(AdmissionBusy):
++            gate.run(lambda: svc.query(principal, {}))
++        caller_time = worker_time
++        answer = gate.run(lambda: svc.query(principal, {}))
++
++    assert [row["key"] for row in answer["data"]["rows"]] == ["issuer"]
++    assert build_count == 1
++
++
++def test_query_stops_projecting_after_503(monkeypatch: pytest.MonkeyPatch) -> None:
++    seen, timed_out, done = 0, threading.Event(), threading.Event()
++    orig = service.project.recommended
++
++    def spy(row: Any, ref: Any, instruments: bool = False) -> Any:
++        nonlocal seen
++        if (seen := seen + 1) == 1:
++            timed_out.wait(timeout=2)
++        return orig(row, ref, instruments)
++
++    monkeypatch.setattr(service.project, "recommended", spy)
++    ring = snapshot_store.SnapshotRing(history_revision_fn=lambda: 1)
++    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
++    svc = service.CoverageService(
++        ring=ring,
++        authorizer=authz.CoverageAuthorizer(None),
++        key_builder=lambda _p: key,
++        universe_builder=lambda _p: {"universe": [{"key": f"K{i}"} for i in range(12)]},
++    )
++
++    def run() -> Any:
++        try:
++            return svc.query(authz.Principal(None, "local_user"), {})
++        finally:
++            done.set()
++
++    with closing(AdmissionGate(1, 0, 0.02)) as gate:
++        with pytest.raises(AdmissionBusy):
++            gate.run(run)
++        timed_out.set()
++        assert done.wait(timeout=2) and seen == 1 and not ring._responses
++
++
++def test_instrument_deadline_does_not_cache_partial_projection(
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    from deploy_workflow import http_base
++    from react_frontend.coverage_engine import service_projections
++
++    issuer = {
++        "key": "issuer",
++        "tranches": [
++            {"key": "leg-1", "rv": {"mid_3y_dm": 450}},
++            {"key": "leg-2", "rv": {"mid_3y_dm": 500}},
++        ],
++    }
++    ring = snapshot_store.SnapshotRing(history_revision_fn=lambda: 1)
++    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
++    svc = service.CoverageService(
++        ring=ring,
++        authorizer=authz.CoverageAuthorizer(None),
++        key_builder=lambda _p: key,
++        universe_builder=lambda _p: {"universe": [issuer]},
++    )
++    actual_clock = http_base.monotonic
++    deadline = actual_clock() + 5
++    expired = False
++    expired_worker: int | None = None
++    projected: list[str] = []
++    original_check = service_projections.check_deadline
++    original_recommended = service_projections.recommended
++
++    def controlled_clock() -> float:
++        if expired and threading.get_ident() == expired_worker:
++            return deadline + 1
++        return actual_clock()
++
++    def advance_after_first_leg_check() -> None:
++        nonlocal expired, expired_worker
++        original_check()
++        if not expired:
++            expired = True
++            expired_worker = threading.get_ident()
++
++    def observe_leg_projection(row: Any, ref: Any, instruments: bool = False) -> Any:
++        if row.get("key") in ("leg-1", "leg-2"):
++            projected.append(row["key"])
++        return original_recommended(row, ref, instruments)
++
++    monkeypatch.setattr(http_base, "monotonic", controlled_clock)
++    monkeypatch.setattr(service_projections, "check_deadline", advance_after_first_leg_check)
++    monkeypatch.setattr(service_projections, "recommended", observe_leg_projection)
++    with closing(AdmissionGate(1, 0, 1.0)) as gate:
++        with pytest.raises(AdmissionBusy):
++            gate.run(
++                lambda: svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
++            )
++        assert gate.active == 0
++    assert projected == ["leg-1"]
++    assert not ring._responses
++
++    monkeypatch.setattr(http_base, "monotonic", actual_clock)
++    monkeypatch.setattr(service_projections, "check_deadline", original_check)
++    monkeypatch.setattr(service_projections, "recommended", original_recommended)
++    answer = svc.query(authz.Principal(None, "local_user"), {"mode": "instruments"})
++    rows = answer["data"]["rows"]
++    assert [(row["key"], row["rv"]["mid_3y_dm"]) for row in rows] == [
++        ("leg-1", 450),
++        ("leg-2", 500),
++    ]
++    assert len(ring._responses) == 1
++
++
++def test_compare_refuses_a_key_shared_by_two_instruments_rather_than_keep_the_last() -> None:
+     twin = [{"key": "figi:X", "rv": {"Mid": i}} for i in (1, 2)]
+     a = {"key": "A", "currency": "USD", "tranches": [*twin, {"key": "figi:Y", "rv": {"Mid": 3}}]}
+     svc = service.CoverageService(
+diff --git a/tests/test_http_base.py b/tests/test_http_base.py
+index 1c1d4e06d..3640a2237 100644
+--- a/tests/test_http_base.py
++++ b/tests/test_http_base.py
+@@ -9,6 +9,7 @@ this base, passes.
+ from __future__ import annotations
+ 
+ import asyncio
++import contextlib
+ import logging
+ import socket
+ import socketserver
+@@ -905,3 +906,90 @@ def test_deadline_expire_after_cancel_does_not_shutdown_or_log(caplog, monkeypat
+     finally:
+         server.shutdown()
+         server.server_close()
++
++
++def test_admission_gate_thread_start_failure(monkeypatch):
++    ran, orig, attempts = [], threading.Thread.start, [0]
++
++    def flaky_start(self: threading.Thread) -> None:
++        if not attempts[0]:
++            attempts[0] = 1
++            raise RuntimeError("can't start new thread")
++        orig(self)
++
++    monkeypatch.setattr(threading.Thread, "start", flaky_start)
++    with contextlib.closing(http_base.AdmissionGate(1, 0, 1.0)) as gate:
++        with pytest.raises(RuntimeError, match="can't start new thread"):
++            gate.run(lambda: ran.append("first"))
++        assert gate.run(lambda: "ok") == "ok" and ran == [] and gate.active == 0
++
++
++def test_admission_gate_submit_failure_preserves_error_and_releases_reservation(monkeypatch):
++    from concurrent.futures import Future
++
++    attempts = 0
++    callback_handed = threading.Event()
++    invoke_callback = threading.Event()
++    fail_submit = threading.Event()
++    worker_finished = threading.Event()
++    operation_started = threading.Event()
++    submit_error = RuntimeError("submission rejected")
++
++    class _FailFirstPool:
++        def __init__(self, max_workers: int) -> None:
++            assert max_workers == 1
++
++        def submit(self, fn: Any) -> Any:
++            nonlocal attempts
++            attempts += 1
++            future: Future[Any] = Future()
++
++            def execute() -> None:
++                callback_handed.set()
++                invoke_callback.wait()
++                if future.set_running_or_notify_cancel():
++                    try:
++                        future.set_result(fn())
++                    except http_base.AdmissionBusy as error:
++                        future.set_exception(error)
++                worker_finished.set()
++
++            threading.Thread(target=execute, daemon=True).start()
++            if attempts == 1:
++                assert callback_handed.wait(timeout=1)
++                assert fail_submit.wait(timeout=1)
++                raise submit_error
++            return future
++
++        def shutdown(self, **_kwargs: Any) -> None:
++            pass
++
++    monkeypatch.setattr(http_base, "ThreadPoolExecutor", _FailFirstPool)
++    started: list[str] = []
++    gate = http_base.AdmissionGate(1, 0, 1.0)
++    with contextlib.closing(gate):
++        error: list[BaseException] = []
++        run_done = threading.Event()
++
++        def failed_run() -> None:
++            try:
++                gate.run(lambda: (operation_started.set(), started.append("failed")))
++            except (RuntimeError, http_base.AdmissionBusy) as caught:
++                error.append(caught)
++            finally:
++                run_done.set()
++
++        threading.Thread(target=failed_run, daemon=True).start()
++        assert callback_handed.wait(timeout=1)
++        invoke_callback.set()
++        began_before_submit_failed = operation_started.wait(timeout=0.05)
++        fail_submit.set()
++        assert not began_before_submit_failed
++        assert not started
++        assert run_done.wait(timeout=1) and worker_finished.wait(timeout=1)
++        assert error == [submit_error] and error[0] is submit_error
++        assert started == [] and gate.active == 0
++        pool = gate._pool
++        assert gate.run(lambda: started.append("success")) is None
++        assert started == ["success"] and gate.active == 0
++        assert pool is not None and attempts == 2

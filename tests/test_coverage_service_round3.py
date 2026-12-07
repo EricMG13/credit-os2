@@ -51,6 +51,41 @@ def test_service_round3_trace_isolation_observed_and_compare() -> None:
     assert "rec" not in col0 and col0["deltaVsBenchmark"] == {}
 
 
+def test_query_reuses_snapshot_completed_after_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deploy_workflow import http_base
+
+    caller = threading.get_ident()
+    caller_time = worker_time = 0.0
+    build_count = 0
+
+    def controlled_clock() -> float:
+        return caller_time if threading.get_ident() == caller else worker_time
+
+    def build_universe(_principal: authz.Principal) -> dict[str, Any]:
+        nonlocal build_count, worker_time
+        build_count += 1
+        worker_time = 2.0
+        return {"universe": [{"key": "issuer"}]}
+
+    key = snapshot_store.SnapshotKey("l", None, 1, 1, "s", (), "g", "d", "w")
+    svc = service.CoverageService(
+        ring=snapshot_store.SnapshotRing(history_revision_fn=lambda: 1),
+        authorizer=authz.CoverageAuthorizer(None),
+        key_builder=lambda _p: key,
+        universe_builder=build_universe,
+    )
+    principal = authz.Principal(None, "local_user")
+    monkeypatch.setattr(http_base, "monotonic", controlled_clock)
+    with closing(AdmissionGate(1, 0, 1.0)) as gate:
+        with pytest.raises(AdmissionBusy):
+            gate.run(lambda: svc.query(principal, {}))
+        caller_time = worker_time
+        answer = gate.run(lambda: svc.query(principal, {}))
+
+    assert [row["key"] for row in answer["data"]["rows"]] == ["issuer"]
+    assert build_count == 1
+
+
 def test_query_stops_projecting_after_503(monkeypatch: pytest.MonkeyPatch) -> None:
     seen, timed_out, done = 0, threading.Event(), threading.Event()
     orig = service.project.recommended

@@ -68,6 +68,21 @@ class SnapshotRing:
         self._entries: OrderedDict[str, SnapshotEntry] = OrderedDict()
         self._responses: OrderedDict[tuple[str, str, str, str], Any] = OrderedDict()
 
+    def empty_peer(self) -> "SnapshotRing":
+        """Create an independent cache that reads this ring's history revision."""
+
+        def history_revision() -> int:
+            with self._lock:
+                return self._current_history()
+
+        return SnapshotRing(
+            self.max_entries,
+            self._ttl,
+            clock=self._clock,
+            history_revision_fn=history_revision,
+            max_responses=self._max_responses,
+        )
+
     def _evict(self, revisions: set[str]) -> int:
         if self._latest_built_revision in revisions:
             self._latest_built_revision = ""
