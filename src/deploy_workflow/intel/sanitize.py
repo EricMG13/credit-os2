@@ -83,9 +83,12 @@ _DROP_LN_RE = re.compile(
     r"market abuse regulation|\bmar disclosure\b|please do not reply|unsubscribe|copyright|"
     r"desk\s+roster\b|(?:credit\s+sales|trading\s+desk)\s*:)"
 )
+_CONTACT_LABEL_PATTERN = r"(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
 _CONTACT_LABEL_RE = re.compile(
-    r"(?i)\b(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
+    rf"(?:^|(?<=[.!?;|,] )|(?<= - ))(?=[A-Z])(?i:{_CONTACT_LABEL_PATTERN})"
 )
+_ROSTER_CONTACT_LABEL_RE = re.compile(_CONTACT_LABEL_PATTERN, re.IGNORECASE)
+_ROSTER_ANNOTATION_RE = re.compile(r"\([^()]{0,40}\)")
 _FOOTER_START_RE = re.compile(r"(?i)^(?:market abuse regulation|mar disclosure)\b")
 _PHONE_RE = re.compile(
     r"(?i:(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*)"
@@ -98,17 +101,6 @@ _ROSTER_PHONE_RE = re.compile(
 _EMAIL_RE = re.compile(
     r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
     r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
-)
-# Unlabelled phones need a recognizable format because figures can follow a contact label.
-_CONTACT_EVIDENCE_RE = re.compile(
-    r"(?<![\w.+-])(?:"
-    r"\+[1-9][0-9]{7,14}|"
-    r"\+[1-9][0-9]{0,2}(?=(?:[ .()-]{0,2}[0-9]){7})"
-    r"(?:[ .-]?\([0-9]{1,5}\)[ .-]?|[ .-][0-9]{1,5}[ .-])"
-    r"[0-9]{2,10}(?:[ .-][0-9]{2,6}){0,4}|"
-    r"(?:\([0-9]{3}\)[ .-]?|[0-9]{3}[ .-])[0-9]{3}[ .-][0-9]{4}|"
-    r"0[0-9]{1,4}[ .-][0-9]{3,4}[ .-]?[0-9]{4}"
-    r")(?!\w|[.,][0-9])|" + _PHONE_RE.pattern + "|" + _EMAIL_RE.pattern
 )
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
@@ -310,11 +302,15 @@ def _extract_mime(msg: Message) -> tuple[str, str, list[str], int]:
     return plain, "\n".join(html_out), links, omitted
 
 
-def _strip_phone_tokens(line: str, in_roster: bool = False) -> str:
+def _strip_phone_tokens(
+    line: str, in_roster: bool = False, *, masked_line: str | None = None
+) -> str:
     matches = list(_PHONE_RE.finditer(line))
     if in_roster:
         matches.extend(_ROSTER_PHONE_RE.finditer(line))
     matches.sort(key=lambda match: (match.start(), -match.end()))
+    if masked_line is not None:
+        line = masked_line
     kept: list[str] = []
     cursor = 0
     for match in matches:
@@ -367,21 +363,22 @@ def _is_roster_name(line: str) -> bool:
 
 
 def _is_roster_entry(line: str) -> bool:
-    if _CONTACT_LABEL_RE.match(line) or _EMAIL_RE.search(line):
+    if _ROSTER_CONTACT_LABEL_RE.match(line) or _EMAIL_RE.search(line):
         return True
-    residual = _strip_phone_tokens(line, True).strip(" \t,;:<>.-—–|")
+    # Mask annotations at their original offsets. Roster lines contain no newlines.
+    masked_line = _ROSTER_ANNOTATION_RE.sub(lambda match: "\n" * len(match[0]), line)
+    residual = _strip_phone_tokens(line, True, masked_line=masked_line)
+    residual = residual.replace("\n", "").strip(" \t,;:<>.-—–|")
     return not residual or (len(residual) <= 65 and _is_roster_name(residual))
 
 
 def _strip_contact_tail(line: str) -> str:
     if (label := _CONTACT_LABEL_RE.search(line)) is None:
         return line
-    if label.start() == 0:
-        return ""
-    if _CONTACT_EVIDENCE_RE.search(line[label.end() :]):
-        prefix = line[: label.start()].rstrip(" \t,;:|/–—")
-        return prefix.removesuffix(" -").rstrip()
-    return line
+    end = label.start()
+    while end and (line[end - 1].isspace() or line.endswith((",", ";", "|", " -"), 0, end)):
+        end -= 1
+    return line[:end]
 
 
 def _clean_content_line(line: str, *, is_subject: bool) -> str:
