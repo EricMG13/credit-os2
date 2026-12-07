@@ -133,7 +133,8 @@ it("renders RiskScoreGauges for broadened T2.13/T2.14 headings with basisText, s
   const g = within(screen.getByRole("region", { name: "Risk score gauges" }));
   expect(g.getByRole("img", { name: "Earnings quality: 4 of 5" })).toBeVisible();
   expect(g.getByText("Reported basis.")).toBeVisible();
-  expect(g.getByText("Deteriorating · vs 30 Sep 2024")).toBeVisible();
+  expect(g.getByText("Deteriorating")).toBeVisible();
+  expect(g.queryByText(/vs 30 Sep 2024/)).toBeNull();
   expect(g.getByLabelText("warm: 4 · Weak (1–5 scale)")).toBeVisible();
   expect(g.getByLabelText("hot: 5 · Poor (1–5 scale)")).toBeVisible();
   expect(document.body.textContent).not.toMatch(

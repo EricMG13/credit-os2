@@ -135,7 +135,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
 it("falls back from a blank Loan Type to the projected asset class", async () => {
   mount(acme.key);
   const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
-  expect(within(grid).getByText("bond")).toBeVisible();
+  expect(await within(grid).findByText("bond")).toBeVisible();
 });
 
 it.each([
