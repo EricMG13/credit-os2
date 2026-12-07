@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from deploy_vii.period_order import ParsedPeriod, PeriodClass, order_periods, parse_period
+from deploy_workflow import handoff_schemas as _schemas
 from deploy_workflow.credit_os.source import (
     valid_date,
 )
@@ -17,57 +18,57 @@ READER_TABLES = [
     ["Bottom line", "Confidence", "Main limitation"],
     ["Finding", "Creditor impact", "Confidence"],
 ]
-CHART_PREFIX = "Chart data: "
-CHART_LAST_COLUMNS = ["Reporting unit", "Basis and limitation"]
+CHART_PREFIX = _schemas.CHART_PREFIX
+CHART_LAST_COLUMNS = list(_schemas.CHART_LAST_COLUMNS)
 CHART_FIRST_COLUMNS = ("Period", "Step")  # Periods are columns over time; steps are a bridge.
 STEP_HEADERS = ["Step", "Amount", *CHART_LAST_COLUMNS]
 # CP-1's EBITDA bridge also carries an Add-Back ID column after Amount; the old header is read too.
 # The id is a label, never a value: the amount stays column 1 alone.
-BRIDGE_HEADING = "Chart data: EBITDA bridge"
+BRIDGE_HEADING = _schemas.BRIDGE_HEADING
 BRIDGE_HEADERS = ["Step", "Amount", "Add-Back ID", *CHART_LAST_COLUMNS]
-DIRECTIONS = ("Passes below", "Passes at or below", "Passes above", "Passes at or above")
+DIRECTIONS = _schemas.DIRECTIONS
 # Row tables the launcher asks for (cpos_launch.py OWNER_TABLES with `columns`): the exact leading
 # header, the drawn kind with its column roles, the numeric columns and the columns of fixed words.
 BULLET = {"kind": "bullet", "direction": 4}  # Direction is the last column before the unit.
 ROW_CHARTS: tuple[tuple[tuple[str, ...], dict[str, Any], tuple[int, ...], dict[int, Any]], ...] = (
     (
-        ("Facility", "Ranking", "Secured", "Amount", "Cumulative leverage"),
+        _schemas.DEBT_STACK_COLUMNS,
         {"kind": "stack", "label": 0, "rank": 1, "secured": 2, "amount": 3, "leverage": 4},
         (3, 4),
-        {2: ("Yes", "No")},
+        {2: _schemas.SECURED_CHOICES},
     ),
     (
-        ("Test", "Threshold", "Current", "Headroom", "Direction"),
+        _schemas.COVENANT_COLUMNS,
         {**BULLET, "label": [0], "threshold": 1, "current": 2, "headroom": 3},
         (1, 2),
         {3: "gap", 4: DIRECTIONS},
     ),
     (
-        ("Agency", "Trigger", "Threshold", "Current", "Direction"),
+        _schemas.TRIGGER_COLUMNS,
         {**BULLET, "label": [0, 1], "threshold": 2, "current": 3, "headroom": None},
         (2, 3),
         {4: DIRECTIONS},
     ),
     (
-        ("Limit", "Current exposure", "Proposed exposure", "Limit value"),
+        _schemas.LIMIT_COLUMNS,
         {"kind": "limits", "label": 0, "current": 1, "proposed": 2, "limit": 3},
         (1, 2, 3),
         {},
     ),
     (
-        ("Measure", "Prior period", "Prior", "Current period", "Current"),
+        _schemas.PAIR_COLUMNS,
         {"kind": None, "label": 0, "sub": [1, 3], "periods": [1, 3], "prior": 2, "current": 4},
         (2, 4),
         {1: "gap", 3: "gap"},
     ),
     (
-        ("Metric", "Issuer", "Peer low", "Peer median", "Peer high", "Peer count"),
+        _schemas.PEER_COLUMNS,
         {"kind": "range", "label": 0, "issuer": 1, "low": 2, "median": 3, "high": 4, "count": 5},
         (1, 2, 3, 4),
         {5: "count"},
     ),
     (
-        ("Instrument", "Maturity date", "Yield", "Spread", "Quote date", "Source class"),
+        _schemas.YIELD_COLUMNS,
         {
             "kind": "scatter",
             "label": 0,
@@ -81,7 +82,7 @@ ROW_CHARTS: tuple[tuple[tuple[str, ...], dict[str, Any], tuple[int, ...], dict[i
         {1: "date", 3: "gap", 4: "date"},
     ),
     (
-        ("Class", "Scenario", "Claim", "Recovery", "Recovery %"),
+        _schemas.RECOVERY_COLUMNS,
         {
             "kind": "recovery",
             "label": 0,
@@ -97,8 +98,8 @@ ROW_CHARTS: tuple[tuple[tuple[str, ...], dict[str, Any], tuple[int, ...], dict[i
 # The two tables of the pair header differ only by heading: the results are grouped columns (one
 # unit, so one scale), the margin and KPI changes a dumbbell per row.
 PAIR_KINDS = {
-    f"{CHART_PREFIX}prior and current results": "grouped",
-    f"{CHART_PREFIX}margin and KPI changes": "dumbbell",
+    _schemas.PRIOR_RESULTS_HEADING: "grouped",
+    _schemas.MARGIN_KPI_HEADING: "dumbbell",
 }
 
 
@@ -128,21 +129,22 @@ def _reader_summary(section: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-# Thousands are grouped in threes or not at all, as the launcher's PLAIN_NUMBER (the store imports
-# the standard library only, so the grouping is written here).
-PLAIN_AMOUNT = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
-# CP-1's money tables state the issuer's own currency: `US$m`, or its code and `m` (`GBPm`).
-MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
+PLAIN_AMOUNT = _schemas.PLAIN_NUMBER
+MONEY_UNIT = _schemas.MONEY_UNIT
 # docs/rulings/2026-11-16-reporting-currency-from-sources.md: CP-1's money tables and the liquidity
 # bridge, refinancing need and value allocation state the issuer's one money unit.
 MONEY_HEADINGS = (
-    "Chart data: revenue and EBITDA",
-    "Chart data: EBITDA bridge",
-    "Chart data: liquidity bridge",
-    "Chart data: refinancing need",
+    _schemas.REVENUE_EBITDA_HEADING,
+    BRIDGE_HEADING,
+    _schemas.LIQUIDITY_BRIDGE_HEADING,
+    _schemas.REFINANCING_NEED_HEADING,
 )
-ALLOCATION_HEADING = "Chart data: value allocation"
+ALLOCATION_HEADING = _schemas.ALLOCATION_HEADING
+# Exact `Not supplied:`, as the launcher gates import it; text cells that must be stated use it.
 STATED_GAP = re.compile(r"Not supplied:\s*\S")
+READER_STATED_GAP = re.compile(
+    r"(?:Not supplied|Not calculable|Not applicable):\s*\S", re.IGNORECASE
+)
 
 
 def _bridge_amounts(table: dict[str, Any]) -> list[decimal.Decimal] | None:
@@ -173,7 +175,8 @@ def _value_columns(heading: str, headers: list[str]) -> range:
 
 
 def _gap_reasons(cells: list[str]) -> str:
-    """Each distinct reason of `Not supplied: <reason>` cells, once, in the order stated."""
+    """Each distinct reason of `READER_STATED_GAP` cells (`Not supplied:`, `Not calculable:`,
+    `Not applicable:`), once, in the order stated."""
     return "; ".join(dict.fromkeys(c.partition(":")[2].strip() for c in cells))
 
 
@@ -191,7 +194,7 @@ def _chart_gap(section: dict[str, Any]) -> dict[str, Any] | None:
     if any(len(row) != len(headers) or not all(row[-2:]) for row in rows):
         return None
     cells = [c for row in rows for c in (row[1:2] if step else row[:-2])]
-    if not all(STATED_GAP.match(c) for c in cells):
+    if not all(READER_STATED_GAP.match(c) for c in cells):
         return None
     return {**_chart_head(section, table), "gap": _gap_reasons(cells)}
 
@@ -217,11 +220,11 @@ def _row_cell_ok(cell: str, column: int, numeric: tuple[int, ...], words: dict[i
     """Mirrors the launcher's cell check for a row table: a plain number or a stated gap in a
     numeric column, one of the fixed words in a word column, anything stated elsewhere."""
     if column in numeric:
-        return bool(PLAIN_AMOUNT.fullmatch(cell) or STATED_GAP.match(cell))
+        return bool(PLAIN_AMOUNT.fullmatch(cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "date":
-        return bool(valid_date(cell) or STATED_GAP.match(cell))
+        return bool(valid_date(cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "count":  # A whole number of peers, zero included.
-        return bool(re.fullmatch(r"\d+", cell) or STATED_GAP.match(cell))
+        return bool(re.fullmatch(r"\d+", cell) or READER_STATED_GAP.match(cell))
     if words.get(column) == "gap":
         return bool(cell)
     if column in words:
@@ -254,7 +257,7 @@ def _row_chart(table: dict[str, Any]) -> dict[str, Any] | None:
             return None
         if not _row_relations_ok(rows, roles["kind"]):
             return None
-        amount_units = {r["cells"][-2] for r in rows if not STATED_GAP.match(r["cells"][3])}
+        amount_units = {r["cells"][-2] for r in rows if not READER_STATED_GAP.match(r["cells"][3])}
         if roles["kind"] == "stack" and (
             len(amount_units) > 1 or not all(map(MONEY_UNIT.fullmatch, amount_units))
         ):
@@ -273,38 +276,22 @@ def _chart_head(section: dict[str, Any], table: dict[str, Any]) -> dict[str, Any
 
 def _period_cells_ok(section: dict[str, Any], table: dict[str, Any]) -> bool:
     """Owner period and step tables state one money unit (the issuer's own: `US$m`, or its code and
-    `m`), except cells explicitly stating a gap; any other fixed table is `US$m`."""
+    `m`), except cells explicitly stating a gap."""
     fixed = table["headers"][0] == "Step" or section["heading"] in (
-        "Chart data: revenue and EBITDA",
-        "Chart data: refinancing need",
+        _schemas.REVENUE_EBITDA_HEADING,
+        _schemas.REFINANCING_NEED_HEADING,
     )
     heading = section["heading"]
-    if fixed and (heading in MONEY_HEADINGS or heading.startswith(ALLOCATION_HEADING)):
-        values = [
-            (r["cells"][-2], r["cells"][c])
-            for r in table["rows"]
-            for c in _value_columns(heading, table["headers"])
-        ]
-        stated = {unit for unit, c in values if not STATED_GAP.match(c)}
-        return (
-            len(stated) <= 1
-            and all(map(MONEY_UNIT.fullmatch, stated))
-            and all(STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
-        )
-    if not fixed:  # Any other Period table: plain amounts or gaps, in one unit across stated cells.
-        values = [
-            (r["cells"][-2], r["cells"][c])
-            for r in table["rows"]
-            for c in _value_columns(heading, table["headers"])
-        ]
-        return len({u for u, c in values if not STATED_GAP.match(c)}) <= 1 and all(
-            STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values
-        )
-    return all(
-        STATED_GAP.match(c) or (PLAIN_AMOUNT.fullmatch(c) and r["cells"][-2] == "US$m")
+    values = [
+        (r["cells"][-2], r["cells"][c])
         for r in table["rows"]
-        for c in (r["cells"][i] for i in _value_columns(heading, table["headers"]))
-    )
+        for c in _value_columns(heading, table["headers"])
+    ]
+    stated = {unit for unit, c in values if not READER_STATED_GAP.match(c)}
+    amounts_ok = all(READER_STATED_GAP.match(c) or PLAIN_AMOUNT.fullmatch(c) for _, c in values)
+    if fixed:
+        return len(stated) <= 1 and all(map(MONEY_UNIT.fullmatch, stated)) and amounts_ok
+    return len(stated) <= 1 and amounts_ok
 
 
 def _period_rows(table: dict[str, Any]) -> dict[str, list[int]]:
@@ -446,21 +433,10 @@ def _chart_table(section: dict[str, Any]) -> dict[str, Any] | None:
     return chart
 
 
-EVENT_PREFIX = "Events: "
-EVENT_HEADERS = [
-    *("Event date", "Date precision", "Published", "Event"),
-    *("Status", "Source", "Credit relevance"),
-]
-EVENT_SHAPES = {
-    "month": re.compile(r"\d{4}-(?:0[1-9]|1[0-2])", re.ASCII),
-    "quarter": re.compile(r"\d{4}-Q[1-4]", re.ASCII),
-    "year": re.compile(r"\d{4}", re.ASCII),
-}
-
-
-EVENT_STATUS = re.compile(
-    r"(?:Historical|Scheduled|Scenario) \u2014 \S|User reminder(?: \u2014 \S|$)"
-)
+EVENT_PREFIX = _schemas.EVENT_PREFIX
+EVENT_HEADERS = list(_schemas.EVENT_COLUMNS)
+EVENT_SHAPES = _schemas.EVENT_SHAPES
+EVENT_STATUS = _schemas.EVENT_STATUS
 
 
 def _event_row_ok(cells: list[str]) -> bool:
@@ -472,7 +448,7 @@ def _event_row_ok(cells: list[str]) -> bool:
     kind = EVENT_STATUS.match(cells[4])
     # Published is a date, a legacy dash, or a stated gap (the document cited states no date).
     published_ok = (
-        published == "\u2014" or valid_date(published) or bool(STATED_GAP.match(published))
+        published == "\u2014" or valid_date(published) or bool(READER_STATED_GAP.match(published))
     )
     return bool(dated and stated and kind and published_ok)
 
@@ -485,30 +461,15 @@ def _event_lane(section: dict[str, Any]) -> dict[str, Any] | None:
         return None
     rows = [row["cells"] for row in tables[0]["rows"]]
     lane = {"lane": section["heading"].removeprefix(EVENT_PREFIX), "table": tables[0]["line"]}
-    if all(STATED_GAP.match(c) for cells in rows for c in cells):
+    if all(READER_STATED_GAP.match(c) for cells in rows for c in cells):
         return {**lane, "gap": _gap_reasons([c for cells in rows for c in cells])}
     return {**lane, "gap": None} if all(_event_row_ok(cells) for cells in rows) else None
 
 
-MAP_PREFIX = "Map: "
-MAP_HEADERS = ["From", "Relationship", "Edge type", "To", "Evidence"]
-_FACTS = ("Documentary Fact", "Management Language", "Analyst Interpretation")
-# Mirrors the launcher's MAPS (cpos_launch.py): each map's own words for an edge type.
-MAP_EDGES = {
-    "ownership and control": ("Ownership", "Legal control", "Guarantee", "Other stated"),
-    "operating model to credit": (*_FACTS, "Insufficient Information"),
-    "credit-risk transmission": (*_FACTS, "Insufficient Information"),
-    "stress scenario": ("Assumption", "Test outcome", "Explanation"),
-    "legal entities": ("Ownership", "Guarantee", "Security", "Structural claim"),
-    "intercreditor": (
-        "Payment rank",
-        "Security rank",
-        "Enforcement control",
-        "Standstill",
-        "Release",
-    ),
-    "support and contradiction": ("Supports", "Contradicts", "Unresolved"),
-}
+MAP_PREFIX = _schemas.MAP_PREFIX
+MAP_HEADERS = list(_schemas.EDGE_COLUMNS)
+_FACTS = _schemas.FACTS
+MAP_EDGES = _schemas.MAP_EDGES
 
 
 def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
@@ -521,16 +482,19 @@ def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
         return None
     rows = [row["cells"] for row in tables[0]["rows"]]
     drawn = {"name": name, "table": tables[0]["line"]}
-    if rows and all(STATED_GAP.match(c) for cells in rows for c in cells):
+    if rows and all(READER_STATED_GAP.match(c) for cells in rows for c in cells):
         return {**drawn, "gap": _gap_reasons([c for cells in rows for c in cells])}
     stated = all(c and not STATED_GAP.match(c) for cells in rows for c in cells)
-    stated = stated and all(cells[4] not in ("\u2014", "-", "\u2013") for cells in rows)
+    stated = stated and all(cells[4] not in _schemas.DASHES for cells in rows)
     legal = stated and all(cells[2] in MAP_EDGES[name] for cells in rows)
     return {**drawn, "gap": None} if rows and legal else None
 
 
-def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
-    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
+def _reader_parts(
+    sections: list[dict[str, Any]],
+) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[Any], list[Any], list[str]]:
+    """The reader summary, charts, chart gaps, event lanes, edge maps and one message per
+    malformed table, in section order."""
     charts: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     summary, events, maps, problems = None, [], [], []
@@ -558,6 +522,18 @@ def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
                 (gaps if "gap" in chart else charts).append(chart)
             else:
                 problems.append(f"{heading} is not in its fixed table")
+    return summary, charts, gaps, events, maps, problems
+
+
+def reader_problems(sections: list[dict[str, Any]]) -> list[str]:
+    """One message per malformed reader section or chart table, so a heading holding `; `
+    stays whole."""
+    return _reader_parts(sections)[5]
+
+
+def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
+    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
+    summary, charts, gaps, events, maps, problems = _reader_parts(sections)
     return {
         "summary": summary,
         "charts": charts,
@@ -615,7 +591,7 @@ def placements(sections: list[dict[str, Any]]) -> list[str]:
             result.append("consumed")
         elif _is_evidence(sections, index):
             result.append("audit")
-        elif any(block["type"] == "table" for block in section["blocks"]):
+        elif any(block["type"] in ("table", "tableError") for block in section["blocks"]):
             result.append("reference")
         else:
             result.append("view")

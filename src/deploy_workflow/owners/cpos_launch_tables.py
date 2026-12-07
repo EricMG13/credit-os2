@@ -13,7 +13,10 @@ from typing import Any, cast
 
 from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
 from deploy_workflow import cp2_scorecard as scorecard
+from deploy_workflow import handoff_schemas as _schemas
 from deploy_workflow.changes import same_period
+from deploy_workflow.credit_os.handoff_fields import reader_problems
+from deploy_workflow.credit_os.source import parse_source, source_table_cells
 from deploy_workflow.credit_os_catalogue import (
     carries_date,
     chart_row,
@@ -49,7 +52,7 @@ CHART_TABLES: dict[str, tuple[str, tuple[str, ...], str]] = {
 }
 CHART_BLOCKS = frozenset(STRIP_FIGURES) - {"yield-against-maturity"}
 NOT_SUPPLIED = "Not supplied:"
-PLAIN_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+PLAIN_NUMBER = _schemas.PLAIN_NUMBER
 
 
 COVERAGE_PIN = "Coverage data contract R06 v1"
@@ -63,7 +66,7 @@ RATE_GRID_RULE = (
     "issuer-reported sensitivity distinct.\n\n"
 )
 MARKET_YIELD_PIN = "Market yield chart contract R07 v1"
-MARKET_YIELD_HEADING = "Chart data: yield against maturity"
+MARKET_YIELD_HEADING = _schemas.MARKET_YIELD_HEADING
 MARKET_YIELD_RULE = (
     f"{MARKET_YIELD_PIN}. For a numeric Yield use % and start Basis and limitation with "
     "`Yield basis: YTM.`, `Yield basis: YTW.`, or `Yield basis: YTC.`. Use one basis "
@@ -89,7 +92,7 @@ LEGAL_HEADROOM = "tightest test headroom"
 LEGAL_CAPACITY_FIELDS = ("restricted-payment basket capacity", "debt basket capacity")
 LEGAL_BLOCKER = re.compile(r"blocker \((\S(?:.*\S)?)\)")
 NO_ASSESSED_BLOCKER = "blocker (Not assessed)"
-RECOVERY_BY_CLASS = "Chart data: recovery by class"
+RECOVERY_BY_CLASS = _schemas.RECOVERY_BY_CLASS
 RECOVERY_FIELD = "recovery"
 FULCRUM_FIELD = "fulcrum class"
 RECOVERY_NO_SCOPE = "Not assessed"
@@ -99,7 +102,7 @@ DISTRESS_NOT_MET = re.compile(
 CASH_BRIDGE_PIN = "Cash conversion contract G29 v1"
 CAPITAL_STRUCTURE_PIN = "Capital structure contract O9 v1"
 CAPITAL_BASES = ("book value", "market value")
-DEBT_STACK_HEADING = "Chart data: debt stack"
+DEBT_STACK_HEADING = _schemas.DEBT_STACK_HEADING
 SHARE_OF_EV_PREFIX = "share of EV"
 SHARE_FIELD = re.compile(rf"{SHARE_OF_EV_PREFIX} \((.+)\)")
 CAPITAL_FIXED_FIELDS = {
@@ -794,7 +797,7 @@ def _owner_tables(
     return (*chart, NET_DEBT, DEBT_RECON, POST_BS, PRO_FORMA, *tables)
 
 
-DIRECTIONS = ("Passes below", "Passes at or below", "Passes above", "Passes at or above")
+DIRECTIONS = _schemas.DIRECTIONS
 
 
 # The catalogue's launcher-asked figures (docs/visualisations/catalogue.csv) that are not report
@@ -803,7 +806,7 @@ DIRECTIONS = ("Passes below", "Passes at or below", "Passes above", "Passes at o
 OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
     "CP-1": (
         OwnerTable(
-            "Chart data: revenue and EBITDA",
+            _schemas.REVENUE_EBITDA_HEADING,
             ("Revenue", "Adjusted EBITDA"),
             MONEY,
             rules=(
@@ -816,7 +819,7 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
             ),
         ),
         OwnerTable(
-            "Chart data: debt stack",
+            DEBT_STACK_HEADING,
             (),
             MONEY,
             rules=(
@@ -832,15 +835,15 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
                 "value is not a sourced fact merely because "
                 "it is a chart marker: add no enterprise value row unless a source states it."
             ),
-            columns=("Facility", "Ranking", "Secured", "Amount", "Cumulative leverage"),
+            columns=_schemas.DEBT_STACK_COLUMNS,
             numbers=("Amount", "Cumulative leverage"),
             in_unit=("Amount",),
-            choices=(("Secured", ("Yes", "No")),),
+            choices=(("Secured", _schemas.SECURED_CHOICES),),
             ranked="Ranking",
             noun="facility",
         ),
         OwnerTable(
-            "Chart data: EBITDA bridge",
+            _schemas.BRIDGE_HEADING,
             ("Amount",),
             MONEY,
             steps=True,
@@ -873,7 +876,7 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
                 "synthetic-source limitation in Basis and limitation; name the agency basis of "
                 "an agency-adjusted metric."
             ),
-            columns=("Agency", "Trigger", "Threshold", "Current", "Direction"),
+            columns=_schemas.TRIGGER_COLUMNS,
             numbers=("Threshold", "Current"),
             choices=(("Direction", DIRECTIONS),),
             noun="trigger",
@@ -893,7 +896,7 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
                 "Headroom is the stated headroom with its unit, as the method states it, never "
                 "worked out here. The chart is not a legal compliance opinion."
             ),
-            columns=("Test", "Threshold", "Current", "Headroom", "Direction"),
+            columns=_schemas.COVENANT_COLUMNS,
             numbers=("Threshold", "Current"),
             choices=(("Direction", DIRECTIONS),),
             may_gap=("Headroom",),
@@ -913,14 +916,14 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
                 "delivery only renders it. Do not state invented holdings or a new analytical "
                 "owner's result."
             ),
-            columns=("Limit", "Current exposure", "Proposed exposure", "Limit value"),
+            columns=_schemas.LIMIT_COLUMNS,
             numbers=("Current exposure", "Proposed exposure", "Limit value"),
             noun="limit",
         ),
     ),
     "CP-2D": (
         OwnerTable(
-            "Chart data: liquidity bridge",
+            _schemas.LIQUIDITY_BRIDGE_HEADING,
             ("Amount",),
             MONEY,
             steps=True,
@@ -935,7 +938,7 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
     ),
     "CP-3C": (
         OwnerTable(
-            "Chart data: refinancing need",
+            _schemas.REFINANCING_NEED_HEADING,
             ("Debt maturing", "Committed resources"),
             MONEY,
             rules=(
@@ -949,19 +952,12 @@ OWNER_TABLES: dict[str, tuple[OwnerTable, ...]] = {
 }
 
 
-PAIR_COLUMNS = ("Measure", "Prior period", "Prior", "Current period", "Current")
+PAIR_COLUMNS = _schemas.PAIR_COLUMNS
 PAIR_GAPS = ("Prior period", "Current period")
-PEER_COLUMNS = ("Metric", "Issuer", "Peer low", "Peer median", "Peer high", "Peer count")
+PEER_COLUMNS = _schemas.PEER_COLUMNS
 PEER_NUMBERS = PEER_COLUMNS[1:]
 PEER_BOUNDS = PEER_COLUMNS[2:5]
-YIELD_COLUMNS = (
-    "Instrument",
-    "Maturity date",
-    "Yield",
-    "Spread",
-    "Quote date",
-    "Source class",
-)
+YIELD_COLUMNS = _schemas.YIELD_COLUMNS
 
 
 def _peer_range(heading: str, rules: str) -> OwnerTable:
@@ -991,7 +987,7 @@ PEER_RULES = (
 OWNER_TABLES |= {
     "CP-1B": (
         OwnerTable(
-            "Chart data: prior and current results",
+            _schemas.PRIOR_RESULTS_HEADING,
             (),
             "",
             rules=(
@@ -1009,7 +1005,7 @@ OWNER_TABLES |= {
             noun="measure",
         ),
         OwnerTable(
-            "Chart data: margin and KPI changes",
+            _schemas.MARGIN_KPI_HEADING,
             (),
             "",
             rules=(
@@ -1083,7 +1079,7 @@ def _allocation(scenario: int) -> OwnerTable:
     ask = " Ask for this scenario only if the handoff supplies it." if scenario > 1 else ""
     rest = ALLOCATION_RULES if scenario == 1 else " The rules of scenario 1 apply."
     return OwnerTable(
-        f"Chart data: value allocation \u2014 scenario {scenario}",
+        f"{_schemas.ALLOCATION_HEADING} \u2014 scenario {scenario}",
         ("Amount",),
         MONEY,
         steps=True,
@@ -1107,7 +1103,7 @@ OWNER_TABLES["CP-4C"] = (
             "single enterprise value slice, not a complete multi-entity waterfall. At most 3 "
             "distinct scenarios, as the value allocation has three."
         ),
-        columns=("Class", "Scenario", "Claim", "Recovery", "Recovery %"),
+        columns=_schemas.RECOVERY_COLUMNS,
         numbers=("Claim", "Recovery", "Recovery %"),
         in_unit=("Claim", "Recovery"),
         one_unit=True,
@@ -1121,10 +1117,7 @@ OWNER_TABLES["CP-4C"] = (
 
 # Package 5: one dated-event table asked of each lane's owning module (the Calendar tab draws a lane
 # per module that supplies one). Lane name and catalogue guard; the header and checks are shared.
-EVENT_COLUMNS = (
-    *("Event date", "Date precision", "Published", "Event"),
-    *("Status", "Source", "Credit relevance"),
-)
+EVENT_COLUMNS = _schemas.EVENT_COLUMNS
 EVENT_RULES = (
     "One row per dated event the handoff states. Event date is written at the precision the "
     "source gives and Date precision names it: `day` YYYY-MM-DD, `month` YYYY-MM, `quarter` "
@@ -1226,7 +1219,7 @@ for _module, (_lane, _guard) in EVENT_LANES.items():
     OWNER_TABLES[_module] = (
         *OWNER_TABLES.get(_module, ()),
         OwnerTable(
-            f"Events: {_lane}",
+            f"{_schemas.EVENT_PREFIX}{_lane}",
             (),
             "",
             rules=EVENT_RULES + _guard,
@@ -1237,15 +1230,16 @@ for _module, (_lane, _guard) in EVENT_LANES.items():
     )
 
 
-DASHES = ("\u2014", "-", "\u2013")  # An Evidence cell that is only a dash states nothing.
-EDGE_COLUMNS = ("From", "Relationship", "Edge type", "To", "Evidence")
+DASHES = _schemas.DASHES
+EDGE_COLUMNS = _schemas.EDGE_COLUMNS
 EDGE_RULES = (
     "One row per edge the handoff states, From and To each one named node: the same name for the "
     "same node in every row. Edge type is exactly one of the words listed; Relationship and "
     "Evidence are stated in your own words from the source, never blank. No weights, "
     "probabilities, coordinates or likelihoods; no edge the handoff does not state. "
 )
-FACTS = ("Documentary Fact", "Management Language", "Analyst Interpretation")
+FACTS = _schemas.FACTS
+MAP_EDGES = _schemas.MAP_EDGES
 NARROW = (
     "The current narrow registers alone do not establish a complete graph: draw an edge only "
     "from the broader handoff, with the applicable document and jurisdiction in Evidence. "
@@ -1253,58 +1247,58 @@ NARROW = (
 # Heading, owner, edge types, the catalogue guard (docs/visualisations/catalogue.csv).
 MAPS: tuple[tuple[str, str, tuple[str, ...], str], ...] = (
     (
-        "Map: ownership and control",
+        f"{_schemas.MAP_PREFIX}ownership and control",
         "CP-1A",
-        ("Ownership", "Legal control", "Guarantee", "Other stated"),
+        MAP_EDGES["ownership and control"],
         (
             "Undisclosed percentages stay unknown. Ownership, legal control and guarantees use "
             "different labelled edges. No inferred sponsor willingness."
         ),
     ),
     (
-        "Map: operating model to credit",
+        f"{_schemas.MAP_PREFIX}operating model to credit",
         "CP-1A",
-        (*FACTS, "Insufficient Information"),
+        MAP_EDGES["operating model to credit"],
         (
             "Evidence to mechanism to credit implication; every edge stated in the handoff. No "
             "weighted cash-flow arrows without amounts."
         ),
     ),
     (
-        "Map: credit-risk transmission",
+        f"{_schemas.MAP_PREFIX}credit-risk transmission",
         "CP-2",
-        (*FACTS, "Insufficient Information"),
+        MAP_EDGES["credit-risk transmission"],
         (
             "Driver to mechanism to creditor outcome. Only stated causal links, in qualitative "
             "categories. Do not invent likelihood or impact coordinates."
         ),
     ),
     (
-        "Map: stress scenario",
+        f"{_schemas.MAP_PREFIX}stress scenario",
         "CP-2A",
-        ("Assumption", "Test outcome", "Explanation"),
+        MAP_EDGES["stress scenario"],
         (
             "Branches describe computed conditions, not probabilities. No forecast date from a "
             "static stress."
         ),
     ),
     (
-        "Map: legal entities",
+        f"{_schemas.MAP_PREFIX}legal entities",
         "CP-4",
-        ("Ownership", "Guarantee", "Security", "Structural claim"),
+        MAP_EDGES["legal entities"],
         NARROW + "Require explicit edges, applicable document and jurisdiction.",
     ),
     (
-        "Map: intercreditor",
+        f"{_schemas.MAP_PREFIX}intercreditor",
         "CP-4",
-        ("Payment rank", "Security rank", "Enforcement control", "Standstill", "Release"),
+        MAP_EDGES["intercreditor"],
         NARROW + "Economic ranking and enforcement control are different edges; no numerical "
         "recovery without CP-4C inputs.",
     ),
     (
-        "Map: support and contradiction",
+        f"{_schemas.MAP_PREFIX}support and contradiction",
         "CP-5",
-        ("Supports", "Contradicts", "Unresolved"),
+        MAP_EDGES["support and contradiction"],
         (
             "Labelled edges for support, contradiction and unresolved between claim, source and "
             "derived-fact identities. No automatic causal or confidence weight based on edge count."
@@ -1337,6 +1331,9 @@ def _owner_table(table: MarkdownRoute | OwnerTable) -> OwnerTable:
     return OwnerTable(table.heading, table.value_columns, str(unit))
 
 
+CHART_LAST_COLUMNS = _schemas.CHART_LAST_COLUMNS
+
+
 def _chart_header(table: MarkdownRoute | OwnerTable) -> list[str]:
     spec = _owner_table(table)
     first = "Step" if spec.steps else "Period"
@@ -1345,7 +1342,7 @@ def _chart_header(table: MarkdownRoute | OwnerTable) -> list[str]:
         leading.append(spec.id_column)
     if spec.bare:
         return leading
-    return [*leading, "Reporting unit", "Basis and limitation"]
+    return [*leading, *CHART_LAST_COLUMNS]
 
 
 def _stated_rows(text: str, heading: str) -> list[list[str]]:
@@ -1355,7 +1352,7 @@ def _stated_rows(text: str, heading: str) -> list[list[str]]:
         if line.startswith("#"):
             break
         if line.startswith("|"):
-            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+            rows.append(source_table_cells(line))
     return rows
 
 
@@ -1477,7 +1474,8 @@ def _bridge_adjusted(text: str) -> dict[str, list[tuple[str, str]]]:
 
 
 _BRIDGE_ROW_UNIT = re.compile(r"([A-Z]{3}) (millions|thousands)", re.ASCII)
-_BRIDGE_MONEY_UNIT = re.compile(r"US\$m|[A-Z]{3}m", re.ASCII)
+MONEY_UNIT = _schemas.MONEY_UNIT
+_BRIDGE_MONEY_UNIT = MONEY_UNIT
 
 
 def _bridge_scale(row_units: list[str], money_unit: str) -> int | None:
@@ -1695,7 +1693,7 @@ def _unit_advice(spec: OwnerTable, unit: str) -> str:
             f"the Reporting unit must be exactly `{spec.chart_unit}` (the Amount's unit only); "
             "move the rest to Basis and limitation."
         )
-    if spec.chart_unit == "x" and re.fullmatch(r"US\$m|[A-Z]{3}m", unit):
+    if spec.chart_unit == "x" and MONEY_UNIT.fullmatch(unit):
         return "write `x`, the unit of a ratio."
     if spec.money_table:
         return _money_advice(spec.chart_unit, unit)
@@ -1748,10 +1746,8 @@ def _dates_issue(spec: OwnerTable, header: list[str], row: list[str]) -> str | N
     return None
 
 
-EVENT_SHAPES = {"month": r"\d{4}-(?:0[1-9]|1[0-2])", "quarter": r"\d{4}-Q[1-4]", "year": r"\d{4}"}
-EVENT_STATUS = re.compile(
-    r"(?:Historical|Scheduled|Scenario) \u2014 \S|User reminder(?: \u2014 \S|$)"
-)
+EVENT_SHAPES = _schemas.EVENT_SHAPES
+EVENT_STATUS = _schemas.EVENT_STATUS
 EVENT_KINDS = "Historical, Scheduled or Scenario"
 PUBLISHED_FORMS = (
     "the YYYY-MM-DD date of the publication the row is taken from (cited in Source), or "
@@ -1769,10 +1765,11 @@ def _event_issues(spec: OwnerTable, header: list[str], row: list[str]) -> list[s
     precision, stated, published = cells["Date precision"], cells["Event date"], cells["Published"]
     issues = []
     if precision in EVENT_FORMS and not _stated_gap(stated):
+        shape = EVENT_SHAPES.get(precision)
         legal = (
             _iso_date(stated)
             if precision == "day"
-            else re.fullmatch(EVENT_SHAPES.get(precision, ""), stated)
+            else bool(shape is not None and shape.fullmatch(stated))
         )
         if not legal:
             issues.append(
@@ -2831,7 +2828,7 @@ def _market_point_issues(row: list[str], as_of: str, observed: str | None) -> li
 def market_yield_issues(text: str, as_of: str) -> tuple[str, ...]:
     """Check the usable points without rewriting the underlying market register."""
     where = f"CP-3D `### {MARKET_YIELD_HEADING}`"
-    columns = (*YIELD_COLUMNS, "Reporting unit", "Basis and limitation")
+    columns = (*YIELD_COLUMNS, *CHART_LAST_COLUMNS)
     checked = _typed_findings_table(text, MARKET_YIELD_HEADING, columns, where)
     if isinstance(checked, str):
         return (checked,)
@@ -3106,3 +3103,47 @@ def _coverage_rows(
         if missing := fields.keys() - seen.keys():
             issues.append(f"`{period}` needs {', '.join(sorted(missing))}")
     return by_period, issues
+
+
+def _table_error_issues(
+    sections: list[dict[str, Any]], fault_lines: set[int]
+) -> tuple[list[str], set[str]]:
+    extra: list[str] = []
+    error_sections: set[str] = set()
+    for sec in sections:
+        for block in sec["blocks"]:
+            if block["type"] != "tableError":
+                continue
+            error_sections.add(sec["heading"])
+            start = block["line"]
+            end = start + block["raw"].count("\n")
+            if any(start <= line <= end for line in fault_lines):
+                continue
+            msg = str(block["message"])
+            if msg not in extra:
+                extra.append(msg)
+    return extra, error_sections
+
+
+def parser_parity_issues(text: str, faults: Sequence[str], existing: Sequence[str]) -> list[str]:
+    """Run the issuer library's parser and reader checks so delivery faults surface in the loop."""
+    try:
+        sections = parse_source(text.removeprefix("\ufeff"))
+    except ValueError as error:
+        return [f"The library parser refused this handoff: {error}"]
+    fault_lines = {
+        int(m[1]) for fault in faults if (m := re.search(r"(?:at |: )line (\d+)", fault))
+    }
+    extra, error_sections = _table_error_issues(sections, fault_lines)
+    covered = (*existing, *extra)
+    for problem in reader_problems(sections):
+        heading = (
+            "Reader summary"
+            if problem == "Reader summary is not in its two tables"
+            else problem.removesuffix(" is not in its fixed table")
+        )
+        if heading not in error_sections and not any(
+            f"`### {heading}`" in item for item in covered
+        ):
+            extra.append(problem)
+    return extra

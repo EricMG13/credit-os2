@@ -82,7 +82,7 @@ def _unique(
         "bicsL2": bics_l2,
         "sourceField": first.source_field,
         "rvSnapshotAt": book.read_at.isoformat(),
-        "suggestedSector": f"{first.l1} / {first.l2}" if base and first.l2 else base,
+        "suggestedSector": first.l2 if base and first.l2 else base,
     }
     return _reply("stale" if stale else "unique", catalog, replace(found, reason=None), cls)
 

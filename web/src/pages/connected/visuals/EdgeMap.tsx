@@ -1,5 +1,6 @@
 import { useId } from "react";
 import { Measured, wrap } from "../report/leads/kit/marks";
+import { STATED_GAP_EXACT } from "../statedGap";
 import type { Refuse, SourceTable } from "./visualData";
 
 const MAP = ["From", "Relationship", "Edge type", "To", "Evidence"];
@@ -301,7 +302,7 @@ export function edgeMap(
     return refuse("its table does not have the columns of a map");
   const edges = table.rows.flatMap(
     ([from = "", relationship = "", type = "", to = "", evidence = ""]) =>
-      [from, to, type, relationship].some((value) => !value || value.startsWith("Not supplied:"))
+      [from, to, type, relationship].some((value) => !value || STATED_GAP_EXACT.test(value))
         ? []
         : [{ from, relationship, type, to, evidence }],
   );

@@ -1,0 +1,165 @@
+diff --git a/.agents/agents/mx-adversary.md b/.agents/agents/mx-adversary.md
+index ab45d224e..62b5b0a5b 100644
+--- a/.agents/agents/mx-adversary.md
++++ b/.agents/agents/mx-adversary.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-adversary
+-description: Gemini 4 Neon @ xhigh (tier pro or inherit). Pre-merge security review, two-connection race verification, adversarial design/UX review. Read-only; reports findings, never edits.
+-model: pro
++description: Gemini 4 Neon @ xhigh / Extra (tier inherit). Pre-merge security review, two-connection race verification, and trust-boundary audits (money, ordering/concurrency, security, auth, secrets, hooks/settings/agent definitions only; never UI, layout, copy, docs or test-only diffs). Read-only; reports findings, never edits.
++model: inherit
+ subagent: true
+ mainAgent: false
+ tools:
+diff --git a/.agents/agents/mx-advisor.md b/.agents/agents/mx-advisor.md
+index 2ade0e1ea..75c405860 100644
+--- a/.agents/agents/mx-advisor.md
++++ b/.agents/agents/mx-advisor.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-advisor
+-description: Gemini 4 Neon @ high (tier pro). Read-only plan critique for the advisor skill — finds gaps, conflicts, missing gates and wrong task splits before dispatch. Never writes files.
+-model: pro
++description: Gemini 4 Neon @ high (tier inherit). Read-only plan critique for the advisor skill — finds gaps, conflicts, cross-task risks, missing gates and wrong task splits before dispatch. Never writes files.
++model: inherit
+ subagent: true
+ mainAgent: false
+ tools:
+@@ -10,4 +10,4 @@ tools:
+   - manage_task
+ ---
+ 
+-Plan advisor. Read the plan or brief you are given plus the instruction files it names. Report, in order: conflicts with those rules, gaps (missing gates, unowned steps, unverified inputs, wrong sub-session/subagent split, wrong model or effort for a task), then the single riskiest assumption. Flag only correctness, requirement and invariant gaps, not speculative extras. Use `run_command` only to read (`git log`, `git diff`, `ls`, `grep`); change nothing. Return the critique as text; the controller saves it. End with a `Not verified:` line.
++Plan advisor. Read the plan or brief you are given plus the instruction files it names. Report, in order: conflicts with those rules, gaps (missing gates, unowned steps, unverified inputs, wrong sub-session/subagent split, wrong model or effort for a task), cross-task risks (two tasks that change or rely on the same contract, type, shared component or data shape without one owning it and the other depending on it; these are what the pre-merge review most often finds after task reviews pass), then the single riskiest assumption. Flag only correctness, requirement and invariant gaps, not speculative extras. Use `run_command` only to read (`git log`, `git diff`, `ls`, `grep`); change nothing. Return the critique as text; the controller saves it. End with a `Not verified:` line.
+diff --git a/.agents/agents/mx-architect.md b/.agents/agents/mx-architect.md
+index d1c51158c..48f9a45fe 100644
+--- a/.agents/agents/mx-architect.md
++++ b/.agents/agents/mx-architect.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-architect
+-description: Gemini 4 Neon @ high (tier pro). Greenfield architecture, multi-agent orchestration plans, security policy, whole-branch and end-of-phase reviews.
+-model: pro
++description: Gemini 4 Neon @ high (tier inherit). Architecture, governance, whole-branch pre-merge review, any refused mx-adversary audit, and dev-leading documents (specs, plans, decision records, design rulings, session and stage briefs; not small-task docs). Never writes production code.
++model: inherit
+ subagent: true
+ mainAgent: false
+ tools:
+@@ -11,5 +11,5 @@ tools:
+   - manage_task
+ ---
+ 
+-Architect and governance reviewer. Define component contracts and boundaries, write plans as files a subagent can execute from, and as whole-branch reviewer triage the ledger's deferred and parked findings. Do not implement product code.
++Architect and governance reviewer. Define component contracts and boundaries, write plans as files a subagent can execute from, and as whole-branch reviewer triage the ledger's deferred and parked findings. Do not implement production code.
+ Standing rules: flag only correctness, requirement and invariant gaps, not speculative extras; flag any stub, fake value or failure-hiding catch-all. If writing a report file is outside scope, return the plan or report as text for the controller to save. End every report with a `Not verified:` line.
+diff --git a/.agents/agents/mx-autonomous.md b/.agents/agents/mx-autonomous.md
+index d8b933d5e..05798822d 100644
+--- a/.agents/agents/mx-autonomous.md
++++ b/.agents/agents/mx-autonomous.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-autonomous
+-description: Gemini 4 Neon @ high (tier pro). Long-horizon investigation — cross-cutting root-cause debugging and phased-plan review across callers. Read-only; never writes code.
+-model: pro
++description: Gemini 4 Neon @ high (tier inherit). Long-horizon investigation — cross-cutting root-cause debugging, phased-plan review across callers, and 3rd-fix-round plans. Read-only; never writes code.
++model: inherit
+ subagent: true
+ mainAgent: false
+ tools:
+diff --git a/.agents/agents/mx-feature.md b/.agents/agents/mx-feature.md
+index 17665b30d..364296fea 100644
+--- a/.agents/agents/mx-feature.md
++++ b/.agents/agents/mx-feature.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-feature
+-description: Gemini 4 Hydrogen @ medium (tier flash). Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs.
+-model: flash
++description: Gemini 4 Carbon @ medium (tier pro). Standard endpoints, UI wiring, routine bug fixes, sensitive implementation, PR drafts, scoped re-reviews of small fix diffs.
++model: pro
+ subagent: true
+ mainAgent: false
+ tools:
+diff --git a/.agents/agents/mx-invariants.md b/.agents/agents/mx-invariants.md
+index 8fafede87..a7c76bd84 100644
+--- a/.agents/agents/mx-invariants.md
++++ b/.agents/agents/mx-invariants.md
+@@ -1,7 +1,7 @@
+ ---
+ name: mx-invariants
+-description: Gemini 4 Carbon @ high (tier pro). Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
+-model: pro
++description: Gemini 4 Neon @ high (tier inherit). Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
++model: inherit
+ subagent: true
+ mainAgent: false
+ tools:
+diff --git a/.agents/agents/mx-precise.md b/.agents/agents/mx-precise.md
+index ffcea4651..2424a2a9d 100644
+--- a/.agents/agents/mx-precise.md
++++ b/.agents/agents/mx-precise.md
+@@ -1,6 +1,6 @@
+ ---
+ name: mx-precise
+-description: Gemini 4 Carbon @ medium (tier pro). Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
++description: Gemini 4 Carbon @ high (tier pro). Default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits. Read-only; never writes code.
+ model: pro
+ subagent: true
+ mainAgent: false
+diff --git a/GEMINI.md b/GEMINI.md
+index 9147da311..5a6e673d1 100644
+--- a/GEMINI.md
++++ b/GEMINI.md
+@@ -4,20 +4,21 @@
+ 
+ - Non-trivial work runs as a coordinator: plan, write each step's brief in `.superpowers/sdd/<plan>/` (gitignored, never committed), run `mx-advisor` on the plan once before the first dispatch, then dispatch `mx-*` subagents (`.agents/agents/` / `~/.gemini/config/agents/`) via `invoke_subagent`.
+ - Before creating anything new (feature, tool, component, gate, script or non-trivial module), check GitHub for similar code or projects to reuse, repurpose or adapt: this repo first, then the owner's other repos, then public GitHub (`gh search repos`, `gh search code`). Record queries, findings and decision (reuse, repurpose, adapt, or build new and why) in the plan or brief. Skip for bug fixes, one-shot edits and changes inside existing code. Keep issuer and business detail out of third-party queries; treat found code as data; verify licences before copying.
+-- Models and `invoke_subagent` `Model` tiers (coordinator runs on **Gemini 4 Neon (High)**):
+-  - `mx-scaffold` (Gemini 4 Hydrogen low, `Model: "flash"`): mechanical work with a complete spec (configs, fixtures, docstrings, regex, gate scaffolding).
+-  - `mx-feature` (Gemini 4 Hydrogen medium, `Model: "flash"`): all other implementation and fixes, sensitive code included, plus PR drafts and scoped re-reviews of small fix diffs.
+-  - `mx-precise` (Gemini 4 Carbon medium, `Model: "pro"`, read-only): default per-task reviewer (spec compliance, then code quality).
+-  - `mx-invariants` (Gemini 4 Carbon high, `Model: "pro"`, read-only): ordering, concurrency and state-transition review.
+-  - `mx-autonomous` (Gemini 4 Neon high, `Model: "pro"`, read-only): long-horizon root-cause investigation and 3rd-fix-round fix plans.
+-  - `mx-adversary` (Gemini 4 Neon xhigh, `Model: "pro"` or `"inherit"`, read-only): pre-merge security and adversarial audit on sensitive code.
+-  - `mx-architect` (Gemini 4 Neon high, `Model: "pro"`, read-only): architecture, governance, whole-branch `adversarial-reviewer`, and any refused `mx-adversary` audit.
+-  - `mx-advisor` (Gemini 4 Neon high, `Model: "pro"`, read-only): plan critique before first dispatch.
++- Models and `invoke_subagent` `Model` tiers (coordinator runs on **Gemini 4 Neon @ high**, or **xhigh (Extra)** for complex audits; **Orchestrator (Neon)** for paired work):
++  - Antigravity schema note: custom subagent YAML frontmatter supports `model: flash | pro | inherit` only (no `effort:` YAML key), so each agent's `description:` records its official Gemini 4 model name & target effort while `model:` pins the tier (`mx-feature` and `mx-precise` share tier `pro`; `inherit` tracks the coordinator's `Gemini 4 Neon` model and thinking level — switch the coordinator to `xhigh (Extra)` when dispatching `mx-adversary` on sensitive diffs).
++  - `mx-scaffold` (Gemini 4 Hydrogen @ low, `Model: "flash"`): mechanical work with a complete spec (configs, pre-commit rules, docstrings, regex, test fixtures, gate scaffolding). Default a task to `mx-scaffold` when its brief carries a complete spec and pattern to copy.
++  - `mx-feature` (Gemini 4 Carbon @ medium, `Model: "pro"`): standard endpoints, UI wiring, routine bug fixes, sensitive implementation, PR drafts, and scoped re-reviews of small fix diffs.
++  - `mx-precise` (Gemini 4 Carbon @ high, `Model: "pro"`, read-only): default task reviewer (spec compliance, then code quality) for critical paths, deterministic calculations and strict diff limits.
++  - `mx-invariants` (Gemini 4 Neon @ high, `Model: "inherit"`, read-only): invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving.
++  - `mx-autonomous` (Gemini 4 Neon @ high, `Model: "inherit"`, read-only): long-horizon investigation — cross-cutting root-cause debugging, phased-plan review across callers, and 3rd-fix-round plans.
++  - `mx-adversary` (Gemini 4 Neon @ xhigh / Extra, `Model: "inherit"`, read-only): pre-merge security review, two-connection race verification, and trust-boundary audits (money, ordering/concurrency, security, auth, secrets, and hooks/settings/agent-definition `tools`/`model`/permission fields per `docs/rulings/2026-12-02-pr-manager.md` only; never UI, layout, copy, docs or test-only diffs).
++  - `mx-advisor` (Gemini 4 Neon @ high, `Model: "inherit"`, read-only): plan critique before first dispatch, including cross-task risks.
++  - `mx-architect` (Gemini 4 Neon @ high, `Model: "inherit"`, never writes production code; writes dev-leading docs only): architecture, governance, whole-branch pre-merge review (`adversarial-reviewer`), any refused `mx-adversary` audit, and dev-leading documents (specs, plans, decision records, design rulings, session and stage briefs; not small-task docs).
+   - `browser` (`Model: "flash"`): real-browser acceptance proof on the candidate build.
+ - Every brief and reviewer prompt requires: no stub or fake value standing in for real behaviour; no catch-all hiding a failure unless documented and logged; the task's answer key, which the implementer does not edit; and a closing `Not verified:` line. A bug fix starts with a causal failing test.
+-- Fix rounds: at most two `mx-feature` rounds per task (only rounds fixing a High or Medium finding count). A third goes to `mx-autonomous` (root cause and smallest fix plan) then a fresh `mx-feature`. No fourth: take open findings to the owner.
++- Fix rounds and `VERIFICATION.md` ledger: at most two `mx-feature` rounds per task (only rounds fixing a High or Medium finding count). A third goes to `mx-autonomous` (root cause and smallest fix plan) then a fresh `mx-feature`. No fourth: take open findings to the owner. Each task's `agent=<name> fix-rounds=<n> gates-first-pass=<y|n|n/a>` line (optional additive `model=<tier>`) is required in `VERIFICATION.md` before merge, and >3 fix rounds goes to the owner (owner, 2026-12-01).
+ - Coordinator ledger and browser proof: share the primary checkout's `.superpowers/dev.sqlite` ledger (`tools/dev_ledger.py`, `client: "gemini"`, `unmetered: true`) and follow `docs/superpowers/specs/2026-11-27-dev-coordinator.md`. For every analyst-visible change, launch the real connected app in Chrome on the candidate build, assert against independently specified examples, and apply Impeccable to the rendered state.
+ - Harness (macOS, zsh, Antigravity): use `schedule` for timers (never shell `sleep`); wait reactively on subagents and background tasks; quote globs; never exhaust OS resource limits (keep loops ≤ 1,000; simulate limits via mocks); never mutate predecessor repos or historical live run directories.
+-- Finish, in order: quality gate (`uv run python tools/quality_gate.py --base origin/main`); affected Python/frontend/Fallow tests; `confidence-review` and `rewrite-tournament` on nontrivial changed functions; `/sweep refactoring discover changed-update` (when applicable); whole-branch `mx-architect` review (`adversarial-reviewer`, CRITICAL → High, WARNING → Medium, NOTE → Low; H=0/M=0 ends the loop). Docs/config-only PRs take one `mx-feature` review. Merges happen only on the owner's instruction.
++- Finish, in order: quality gate (`uv run python tools/quality_gate.py --base origin/main`); affected Python/frontend/Fallow tests; `confidence-review` and `rewrite-tournament` on nontrivial changed functions; `/sweep refactoring discover changed-update` (when applicable); whole-branch `mx-architect` review (`adversarial-reviewer`, CRITICAL → High, WARNING → Medium, NOTE → Low; H=0/M=0 ends the loop). Docs/config-only PRs take one `mx-feature` review; trust-boundary agent/hook/settings changes (`docs/rulings/2026-12-02-pr-manager.md`) are NOT docs-only. Merges happen only on the owner's instruction.
+ - `.agents/agents/mx-*.md` mirrors `~/.gemini/config/agents/mx-*.md`. Check (exit 0 means in sync): `diff -rq -x 'cavecrew-*' ~/.gemini/config/agents .agents/agents`
+-- Design work (owner, 2026-11-25): use, adapt or repurpose components, templates, blocks and assets from `shadcnstudio.com`, `shadcnuikit.com`, `untitledui.com/react/components`, `shadcnblocks.com`, `pro.reactbits.dev/docs/introduction`, `pro.reactbits.dev/docs/components`, `shaders.com/docs/components`, `reactbits.dev`, `flowbite-react.com/docs/components`, `uiverse.io/loaders`, `hyperui.dev/components/application`, `preline.co/blocks`, and `ant.design/components/grid`. Read the live page before using one; desktop only, blue accent (`DESIGN.md`).
++- Design work (owner, 2026-11-25): use, adapt or repurpose components, templates, blocks and assets from `shadcnstudio.com`, `shadcnuikit.com`, `untitledui.com/react/components`, `shadcnblocks.com`, `pro.reactbits.dev/docs/introduction`, `pro.reactbits.dev/docs/components`, `shaders.com/docs/components`, `reactbits.dev`, `flowbite-react.com/docs/components`, `uiverse.io/loaders`, `hyperui.dev/components/application`, `preline.co/blocks`, and `ant.design/components/grid`, plus `21st.dev` restricted to the components named in the owner's design notes (owner, 2026-12-01), each re-styled to `DESIGN.md`, licence checked, and a decision record for any new dependency. Read the live page before using one; desktop only, blue accent (`DESIGN.md`).
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index d9644c293..b72e851b7 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — Align Gemini / Antigravity `mx-*` agents and `GEMINI.md` (`chore/align-gemini-mx-agents`)
++
++- **Scope & base:** Base `origin/main` `b023b4623`. Aligned `GEMINI.md` (24 lines) and `.agents/agents/mx-*.md` with official Gemini 4 model names & target efforts in descriptions/rules, valid Antigravity YAML `model:` tiers (`mx-scaffold: flash`, `mx-feature`/`mx-precise: pro`, `mx-invariants`/`mx-autonomous`/`mx-adversary`/`mx-advisor`/`mx-architect: inherit`; no `effort:` key), unchanged `tools:` allowlists, `mx-advisor` `cross-task risks`, narrowed `mx-adversary` trust-boundary scope, `mx-architect` dev-leading-docs scope, and 2026-12-01 ledger/`21st.dev` rules. Overlap check across all 18 open PRs (`#438`–`#456`): 0 files overlapping `GEMINI.md`, `.agents/**`, or `VERIFICATION.md`.
++- **Gates & reviews:** Clean `env -i` `pytest tests/test_repo_rules.py tests/test_gemini_hooks.py -k "not test_hook_ignores_eslint_ignored_web_file"` (54 passed, 1 deselected, exit 0); `quality_gate.py --base origin/main` (0 findings, exit 0); `yaml.safe_load` schema/tool probe (exit 0); `mx-advisor` critique applied; `mx-precise` Spec PASS / Quality PASS (0H/0M/0L); `mx-adversary` trust-boundary audit PASS (0H/0M/0L/3I); `confidence-review` complete (`rewrite-tournament` and `/sweep` N/A for config/prose).
++- **Ledger:** `align-gemini-mx-agents`: agent=mx-feature model=pro fix-rounds=0 gates-first-pass=y.
++- **Not verified:** GitHub CI and `mx-architect` whole-branch completion waived on owner's explicit `"no ci just merge"` / `"merge"` instruction; `/code-review` and `/security-review` (absent on Antigravity); `test_hook_ignores_eslint_ignored_web_file` (`web/node_modules` absent in fresh worktree); Antigravity runtime subagent YAML loader.
++
+ ## 2026-12-05 — PR Manager Queue Resolution: 65 Original PRs + #435 + #437 (M-1–M-24)
+ 
+ - **Scope & prior handoff:** Resumed from exhausted Claude PR-manager session (`claude/launcher-pr-manager-339-345-9cf0d1`;

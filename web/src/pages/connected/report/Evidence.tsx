@@ -123,10 +123,10 @@ function EvidenceLocation({
             ? moduleName(entry.output.module, pathway)
             : richParts(readerText(section.heading, pathway))}
         </h3>
-        {section.blocks.map((block) => {
+        {section.blocks.map((block, index) => {
           if (block.type === "equity")
             return block.text ? (
-              <pre key={block.line} className="whitespace-pre-wrap">
+              <pre key={`equity-${String(block.line)}`} className="whitespace-pre-wrap">
                 {block.text}
               </pre>
             ) : null;
@@ -177,8 +177,13 @@ function EvidenceLocation({
           return (
             <div
               className="grid gap-2"
-              key={block.line}
-              id={`evidence-${evidenceToken(entry, block.line)}`}
+              key={`${block.type}-${String(block.line)}`}
+              // Only the first block at a line is the anchor: a fault shares its paragraph's line.
+              id={
+                section.blocks.findIndex((item) => item.line === block.line) === index
+                  ? `evidence-${evidenceToken(entry, block.line)}`
+                  : undefined
+              }
             >
               {block.type === "table" ? (
                 <PublishedTable
@@ -187,6 +192,21 @@ function EvidenceLocation({
                   evidence
                   pathway={pathway}
                 />
+              ) : block.type === "tableError" ? (
+                <div
+                  role="note"
+                  aria-label={`Table parse diagnostic at line ${String(block.line)}`}
+                  className="grid min-w-0 gap-2 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+                >
+                  <p className="font-medium text-warning-text">
+                    Line {block.line}: {readerText(block.message, pathway)}
+                  </p>
+                  {block.raw && (
+                    <pre className="max-h-60 overflow-auto rounded-ds-xs bg-surface-subtle p-2 text-caption whitespace-pre-wrap wrap-anywhere text-text-secondary">
+                      {block.raw}
+                    </pre>
+                  )}
+                </div>
               ) : section.heading === FORECAST_INPUTS ? (
                 <pre className="max-h-100 overflow-auto rounded-ds-sm bg-surface-subtle p-3 text-caption whitespace-pre-wrap wrap-anywhere">
                   {withoutMarkdown(block.text).trim()}
@@ -218,7 +238,7 @@ function EvidenceLocation({
                   ))}
                 </ul>
               )}
-              {block.type !== "table" && chips.length > 0 && (
+              {block.type !== "table" && block.type !== "tableError" && chips.length > 0 && (
                 <ul className="grid gap-2">
                   {chips.map((chip, chipIndex) => (
                     <EvidenceCitation
@@ -537,7 +557,24 @@ function AssumptionRegister({
   pathway?: string | null;
 }) {
   const register = model.register;
-  if (!register) return null;
+  if (!register) {
+    if (!model.registerFault) return null;
+    return (
+      <section
+        aria-label={`Assumption register: ${model.id}`}
+        className="cs-mod-well grid min-w-0 grid-cols-1 gap-3 rounded-ds-md border border-border-hairline p-4"
+      >
+        <p className="wrap-anywhere">Model {model.id}</p>
+        <div
+          role="note"
+          aria-label="Assumption register may be missing"
+          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+        >
+          <p className="font-medium text-warning-text">{model.registerFault}</p>
+        </div>
+      </section>
+    );
+  }
   const handoff = forecastHandoff(model, entries, folder);
   const lines = assumptionSourceLines(handoff, register);
   return (
@@ -548,6 +585,15 @@ function AssumptionRegister({
       <h4 className="text-h4 font-medium text-text-primary">{register.heading}</h4>
       <p className="wrap-anywhere">Model {model.id}</p>
       {register.intro && <p>{register.intro}</p>}
+      {register.warning && (
+        <div
+          role="note"
+          aria-label="Assumption register may be incomplete"
+          className="min-w-0 rounded-ds-sm border border-warning-edge bg-warning-fill p-3 text-small"
+        >
+          <p className="font-medium text-warning-text">{register.warning}</p>
+        </div>
+      )}
       {/* A recorded register can be wider than the viewport. */}
       <div
         role="region"

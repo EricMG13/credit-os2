@@ -162,9 +162,12 @@ def test_confidence_sources_survive_the_bridge_refresh_after_generic_parse_failu
         ]
     )
     raw = text.encode()
-    sections, error = store.structured(raw, False)
-    assert error == "Malformed table at line 5"
-    assert sections[0]["heading"] == "Unstructured handoff"
+    sections, error, fields = store.handoff_parts(raw, False)
+    assert error is None
+    assert fields["tableWarnings"] == ["Malformed table at line 5"]
+    assert sections[1]["heading"] == "Earlier supporting table"
+    assert sections[1]["blocks"][0]["type"] == "tableError"
+    assert sections[2]["heading"] == "Confidence inputs"
     output = snapshot["workspace"]["outputs"][OUTPUT]
     output.update(store.confidence_fields(raw))
     snapshot["workspace"]["handoffs"][HANDOFF] = sections
@@ -179,6 +182,50 @@ def test_confidence_sources_survive_the_bridge_refresh_after_generic_parse_failu
         enriched["workspace"]["outputs"][OUTPUT]["confidenceTrace"]["section"]["blocks"][0]["text"]
         == qualification + f"\nBasis: {NAME}, page 2."
     )
+
+
+def test_confidence_sources_survive_bridge_refresh_after_body_before_heading_parse_error(
+    published: tuple[Layout, dict[str, Any]],
+) -> None:
+    layout, snapshot = published
+    qualification = (
+        "Counts cover FY2025 audited standalone evidence only; overseas subsidiaries are excluded."
+    )
+    text = "\n".join(
+        [
+            "Body before first heading.",
+            "### Confidence inputs",
+            qualification,
+            f"Basis: {NAME}, page 2.",
+            "| Input | Value |",
+            "| --- | --- |",
+            "| Directly Sourced | 8 |",
+            "| Calculated | 2 |",
+            "| Assumption-Based | 2 |",
+            "| Analyst Inference | 0 |",
+            "| Weak Lineage | 0 |",
+            "| Untraced | 0 |",
+            "| Conflicting | 0 |",
+            "| Insufficient Information | 0 |",
+            "| Fields present | 95 |",
+            "| Fields total | 100 |",
+            "| Source gate | pass |",
+            "| CRITICAL | 0 |",
+            "| MATERIAL | 0 |",
+            "| MINOR | 1 |",
+        ]
+    )
+    raw = text.encode()
+    sections, error = store.structured(raw, False)
+    assert error == "Body before first heading"
+    assert sections[0]["heading"] == "Unstructured handoff"
+    output = snapshot["workspace"]["outputs"][OUTPUT]
+    output.update(store.confidence_fields(raw))
+    snapshot["workspace"]["handoffs"][HANDOFF] = sections
+    enriched = sources.enrich(snapshot, layout.runs)
+    [chip] = enriched["chips"][f"{OUTPUT}:3"]
+    assert chip["file"] == NAME and chip["sha256"] == SHA
+    assert chip["pageHref"] == _link() + "?page=2"
 
 
 def test_pdf_form_text_reaches_source_page_without_changing_original(

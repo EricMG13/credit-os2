@@ -158,7 +158,7 @@ def test_match_suggestion_precedence_ambiguity_and_peer_exclusion() -> None:
         "Media",
         "US Telecoms",
     )
-    assert cls["suggestedSector"] == "Communications / Telecommunications"
+    assert cls["suggestedSector"] == "Telecommunications"
 
     # 2. Unique match via Borrower Name, Company, and Alias
     by_borrower = match_issuer_suggestion(book, name="Acme Telecom Holdings")

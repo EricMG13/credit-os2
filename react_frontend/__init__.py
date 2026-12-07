@@ -10,7 +10,7 @@ import re
 import sys
 import threading
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -57,7 +57,8 @@ from . import (
     sources,
 )
 from .coverage_engine import http_routes, live_builder, watchlist_routes
-from .coverage_engine.authz import Principal
+from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
+from .coverage_engine.live_builder import run_owner_lookup
 from .coverage_engine.service import CoverageService
 from .library_cards import (
     calendar_payload,
@@ -960,6 +961,24 @@ def _unnamed(account: account_store.Account | None) -> str | None:
     return account.display_name
 
 
+def _screen_store(
+    accounts: Path, layout: Layout, local: account_store.Account | None, *, preview: bool
+) -> screen_store.Store:
+    """The saved-screen store, judging sharing and background alerts with the Coverage access
+    matrix under each screen owner's principal (spec 4.2). Preview reads no watchlist or run."""
+
+    def account(account_id: int) -> account_store.Account | None:
+        with closing(account_store.open_db(accounts, create=False)) as db:
+            return account_store.account_by_id(db, account_id)
+
+    authorizer = CoverageAuthorizer(
+        None if preview else WatchlistStore(accounts),
+        None if preview else run_owner_lookup(layout),
+    )
+    local_id = local.id if local is not None else None
+    return screen_store.Store(accounts, ScreenAccessPolicy(authorizer, account, local_id))
+
+
 def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
     db = account_store.open_db(accounts)
     try:
@@ -1020,20 +1039,20 @@ def _screen_notifications(
         yield
 
 
+@contextmanager
 def _coverage_resources(
-    resources: ExitStack,
     layout: Layout,
-    hosted: signal_host.SignalHost | None,
+    desk: market.Desk | None,
+    signal_root: Path | None,
     accounts: Path | None,
+    *,
     preview: bool,
-) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
-    desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
+) -> Iterator[tuple[WatchlistStore | None, CoverageService, http_base.AdmissionGate]]:
     watchlists = WatchlistStore(accounts) if accounts is not None else None
-    root = hosted.loop.root if hosted else None
-    deps = live_builder.LiveDeps(layout, desk, root, watchlists, preview)
+    deps = live_builder.LiveDeps(layout, desk, signal_root, watchlists, preview)
     cov, reader = live_builder.make_coverage_service(deps)
-    resources.callback(reader.close)
-    return desk, watchlists, cov, resources.enter_context(closing(http_base.AdmissionGate()))
+    with closing(reader), closing(http_base.AdmissionGate()) as gate:
+        yield watchlists, cov, gate
 
 
 @contextmanager
@@ -1115,20 +1134,32 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     )
     context = _form_template(synthetic=synthetic)
     scheduler = _connected_scheduler(root, launcher, copilot_models)
-    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
-    screen_db = screen_store.Store(accounts) if accounts is not None else None
-    with closing(scheduler), ExitStack() as resources:
-        market_desk, watchlist_store, cov_service, gate = _coverage_resources(
-            resources, scheduler.layout, hosted, accounts, preview
-        )
+    context["copilot_models"] = scheduler.model_choices
+    rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
+    screen_db = (
+        _screen_store(accounts, scheduler.layout, local_account, preview=preview)
+        if accounts is not None
+        else None
+    )
+    with (
+        closing(scheduler),
+        market.running_desk(root, live=not preview) as market_desk,
+        _coverage_resources(
+            scheduler.layout,
+            market_desk,
+            hosted.loop.root if hosted is not None else None,
+            accounts,
+            preview=preview,
+        ) as (watchlist_store, cov_service, gate),
+    ):
         handler = _handler(
             _AppRoutes(
                 dist,
                 page,
-                dict(context, copilot_models=scheduler.model_choices),
-                caps,
+                context,
+                {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
                 hosted,
-                None if preview else sector_rv_refresh.is_refresh_configured(environment),
+                rv_configured,
                 market_desk,
                 screen_db,
                 watchlist_store,

@@ -21,7 +21,7 @@ BRIDGE_HEAD = """### Chart data: EBITDA bridge
 | Synergies | 10 | AB-1 | USD millions | Signed adjustment. |
 """
 CLOSING = "| Adjusted EBITDA | {} | Not applicable | USD millions | Closing EBITDA. |\n"
-BRIDGE_ROWS = ("Structuring EBITDA", "Less unrealised add-backs", "House EBITDA")
+BRIDGE_ROWS = ("Structuring EBITDA", "Less unrealised add-backs", "Adj. EBITDA")
 
 
 def cell(row, column, text):

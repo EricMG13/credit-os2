@@ -145,13 +145,15 @@ export function moduleRecords(
         notes: sectionNotes(section),
       });
     }
-    if (
+    // A malformed table is never drawn on the page, even where a paragraph of its section is:
+    // its diagnostic is held in Evidence, so the records tile names it there.
+    const malformed = section.blocks.some((block) => block.type === "tableError");
+    const unused =
       usedSections &&
       section.blocks.length > 0 &&
       tables.length === firstRecord &&
-      !usedSections.has(section.line) &&
-      !evidence.some(({ line }) => line === section.line)
-    ) {
+      !usedSections.has(section.line);
+    if ((malformed || unused) && !evidence.some(({ line }) => line === section.line)) {
       evidence.push({ title, line: section.line });
     }
     // Rows a slot read but did not draw, unless the whole table is already a record here.

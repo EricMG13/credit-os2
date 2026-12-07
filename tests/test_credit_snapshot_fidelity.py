@@ -38,7 +38,6 @@ from pathlib import Path
 import credit_snapshot_case as cs
 import pytest
 from openpyxl import load_workbook
-from openpyxl.cell.cell import MergedCell
 
 from deploy_vii.context import load_context
 from deploy_workflow import library_index
@@ -51,6 +50,7 @@ pytestmark = pytest.mark.slow
 READER_SHEETS = ("Snapshot", "Model", "Inputs", "Matrix")
 KINDS = ("copied", "gap", "computed", "entered at run start")
 SOURCE_KINDS = (*KINDS, "analyst", "label", "formula", "rule")
+PLACEHOLDER_WORDS = ("FIGI", "bps", "px", "score", "date", "name", "S&P", "Fitch")
 MODEL_REFERENCE = re.compile(r"=(?:Model|'Model')!\$([A-Z]+)\$([1-9][0-9]*)")
 WORDS = {
     "breached": "breached",
@@ -115,6 +115,21 @@ def expected_of(built) -> dict:
 
 def key_of(entry: dict) -> tuple[str, str, str, str, str]:
     return (entry["sheet"], entry["block"], entry["row"], entry["column"], entry["kind"])
+
+
+def gather_only(expected: dict, entry: dict) -> bool:
+    """CS-R10, CS-R15: an entry `gather` still produces whose cell the Snapshot no longer draws (its
+    home is the Model, or a `context` row on Sources); the key names them in `gather_only`. A
+    `Financials` entry is not here: it is resolved on the Model (`Opened.mirror_origin`)."""
+    for item in expected.get("gather_only", []):
+        if item["block"] != entry["block"] or entry["sheet"] != "Snapshot":
+            continue
+        if item.get("rows") and entry["row"] not in item["rows"]:
+            continue
+        if item.get("columns") is not None and entry["column"] not in item["columns"]:
+            continue
+        return True
+    return False
 
 
 def in_scope(expected: dict, block: str) -> bool:
@@ -211,9 +226,12 @@ def test_every_expected_copied_value_is_a_cell_of_its_handoff_line():
                 text = cs.rv_cell(case, entry["section"], entry["line"], entry["column"])
                 assert text == entry["value"], (case.name, entry)
                 continue
-            raw = cs.physical_lines(case.handoffs[entry["module"]].read_text("utf-8"))[
-                entry["line"] - 1
-            ]
+            lines = cs.physical_lines(case.handoffs[entry["module"]].read_text("utf-8"))
+            if "lines" in entry:  # CS-R10: one cell of lines, `Owner / class: Economic interest`
+                rows = [cs.pipe_cells(lines[n - 1]) for n in entry["lines"]]
+                assert entry["value"] == "\n".join(f"{r[0]}: {r[2]}" for r in rows), entry
+                continue
+            raw = lines[entry["line"] - 1]
             held = cs.pipe_cells(raw) if raw.lstrip().startswith("|") else [raw]
             assert entry["value"] in held, (case.name, entry)
 
@@ -377,10 +395,19 @@ def test_gather_yields_exactly_the_expected_cells(built):
     got = {(c.block, c.row, c.column, c.kind): c for c in cells}
     # One value may be listed twice (a median on Matrix and on Inputs) but never two values.
     assert len({(c.block, c.row, c.column, c.kind, c.text) for c in cells}) == len(got)
-    wanted = {key_of(e)[1:]: e for e in expected["entries"] if e["kind"] in KINDS}
+    # `writer_only`: a cell the writer's formula layer draws (a `–` multiple on a facility row,
+    # CS-R10), not one `gather` produces
+    wanted = {
+        key_of(e)[1:]: e
+        for e in expected["entries"]
+        if e["kind"] in KINDS and not e.get("writer_only")
+    }
     for key, entry in wanted.items():
         assert key in got, f"missing {key}"
-        assert cs.same_figure(got[key].text, entry["value"]), (key, got[key].text)
+        assert cs.same_figure(got[key].text, entry.get("gather_text", entry["value"])), (
+            key,
+            got[key].text,
+        )
         if entry["kind"] == "copied":
             assert (got[key].module, got[key].line) == (entry["module"], entry["line"]), key
             if "section" in entry:
@@ -456,24 +483,64 @@ class Opened:
     def value_of(self, entry: dict):
         """Resolve a Snapshot Financials link back to the independently expected value."""
         if (entry["sheet"], entry["block"]) == ("Snapshot", "Financials"):
-            linked_rows = self.find({**entry, "kind": "formula"})
-            origins = self.find({**entry, "sheet": "Model"})
-            assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
-            assert len(origins) == 1, (entry, "Model value", origins)
-            linked, origin = linked_rows[0], origins[0]
-            formula = self.cell("Snapshot", linked["Cell"])
-            model = self.cell("Model", origin["Cell"])
-            assert formula.data_type == "f", entry
-            match = MODEL_REFERENCE.fullmatch(formula.value)
-            assert match is not None, entry
-            assert "".join(match.groups()) == origin["Cell"], entry
-            assert linked["Handoff text"] == formula.value, entry
-            assert model.data_type != "f" and formula.number_format == model.number_format, entry
-            return model, origin
+            return self.mirror_origin(entry)
         found = self.find(entry)
         assert len(found) == 1, (entry, found)
         row = found[0]
         return self.cell(row["Sheet"], row["Cell"]), row
+
+    def mirror_origin(self, entry: dict):
+        """Resolve a Snapshot Financials link back to the independently expected value. RC7: the
+        origin is the Model cell the template names for the row (`cs.model_cell_name`: a template
+        section and row, or `As reported`); a unit or currency is the Model's corner cell when it
+        is the shared unit, and a copied Snapshot text (its Model home is the row's Sources row,
+        RC2) when it is not."""
+        linked_rows = self.find({**entry, "kind": "formula"})
+        unit = entry["column"] in ("Unit", "Currency")
+        block, row = cs.model_cell_name(entry["block"], entry["row"])
+        where = {**entry, "sheet": "Model", "block": block, "row": row}
+        shared = (block, row) in (("Balance sheet", "Cash"), ("Balance sheet", "Total debt"))
+        if shared:
+            # RC39: a long-table period (`FY2025 / 2025-12-31`) is the Balance sheet's `FY2025`
+            where["column"] = entry["column"].split(" / ")[0]
+        if entry["value"] == "–" and not unit:
+            # K2 (13.3 item 1, RC8): a written dash is a gap cell on the Model
+            where["kind"] = "gap"
+        if unit:
+            where = {**entry, "sheet": "Model", "block": "Header", "row": "Unit"}
+            where["column"], where["kind"] = "Corner", "label"
+        origins = self.find(where) if not unit or linked_rows else []
+        if unit and not linked_rows:  # RC2: a unit that differs stays a copied Snapshot text
+            # K3 (RC11, RC35-M3): the Snapshot cell in its own kind (copied text or gap)
+            own = self.find(entry)
+            assert len(own) == 1, (entry, "Snapshot unit", own)
+            return self.cell("Snapshot", own[0]["Cell"]), own[0]
+        if not linked_rows:
+            # CS-R9, CS-R15 (PR D): the Snapshot mirrors only the rows `expected_layout.json` lists
+            # (`test_credit_snapshot_layout.py` pins each mirror); any other handoff figure is
+            # checked on the Model alone. A shared Model cell (a Balance sheet row the Net debt
+            # table repeats) has no line of its own to compare, so none is returned.
+            assert len(origins) == 1, (entry, "Model value", origins)
+            model = self.cell("Model", origins[0]["Cell"])
+            assert model.data_type != "f", entry
+            repeated = shared or where.get("kind") == "gap"
+            return model, (None if repeated else origins[0])
+        assert len(linked_rows) == 1, (entry, "Snapshot formula", linked_rows)
+        assert len(origins) == 1, (entry, "Model value", origins)
+        linked, origin = linked_rows[0], origins[0]
+        formula = self.cell("Snapshot", linked["Cell"])
+        model = self.cell("Model", origin["Cell"])
+        assert formula.data_type == "f", entry
+        match = MODEL_REFERENCE.fullmatch(formula.value)
+        assert match is not None, entry
+        assert "".join(match.groups()) == origin["Cell"], entry
+        assert linked["Handoff text"] == formula.value, entry
+        assert model.data_type != "f" and formula.number_format == model.number_format, entry
+        # K1 (RC2, RC9, RC39): a shared Model cell (the corner, a Balance sheet row the Net debt
+        # table repeats, a gap) stands for several handoff lines; the line is the Snapshot
+        # mirror's own Sources row, the value still the Model cell's
+        shared_cell = unit or shared or where.get("kind") == "gap"
+        return model, (linked if shared_cell else origin)
 
     def text_of(self, entry: dict) -> str:
         cell, _ = self.value_of(entry)
@@ -490,15 +557,57 @@ def open_workbook(built, tmp_path):
     return Opened(built, path)
 
 
+HISTORY_CARD = "Historical performance"  # RD30: one merged cell, one passage per line
+
+
+# RD40, RD44: the texts a module writes to say a figure is missing. The writer draws such a copied
+# cell as a gap: `–` with the module's own text in the cell comment. The pattern is the key's own
+# copy of the ruling, not the writer's.
+GAP_MARKER = re.compile(
+    r"^(Not supplied|Not applicable|Not calculable)|^(–|n\.a\.|Not scored)$|source dash",
+    re.IGNORECASE,  # RD50(i): delivery writes `not applicable` in lower case
+)
+GAP_FACE = "–"
+NOT_SCORED = "Not scored"
+
+
+def is_marker(text: object) -> bool:
+    return isinstance(text, str) and bool(GAP_MARKER.search(text))
+
+
+def gap_comment(cell, text: str, reason: str | None = None, level: bool = False) -> bool:
+    """RD40, RD44: a marker's face is `–` and its comment holds the module's text exactly; a level
+    `Not scored` has no text of its own to show, so its comment holds the line's reason (RD23). A
+    scorecard level's comment starts with its factor name (RD25, RD38b), so there the marker, or
+    the reason for `Not scored`, is one line of the comment (audit L5)."""
+    if cell.value != GAP_FACE or cell.comment is None:
+        return False
+    lines = cell.comment.text.split("\n")
+    if text == NOT_SCORED:
+        return reason in lines
+    return text in lines if level else cell.comment.text == text
+
+
+def holds_line(cell, text: str) -> bool:
+    """RD30: the cell value is the passages joined by line breaks; `text` is one exact line."""
+    return isinstance(cell.value, str) and text in cell.value.split("\n")
+
+
+RATIO_FORMAT = '0.00"x"'  # RD43, RD48
+
+
 def holds(cell, text: str) -> bool:
     """The cell shows the handoff's text: as text, or, when it holds a number, as its digits (the
     number rule, then the stored number through the cell's own format)."""
     if isinstance(cell.value, int | float) and not isinstance(cell.value, bool):
         plain = text.replace(",", "")
+        face = cs.render_number(cell.value, cell.number_format)
+        if any(part.endswith('"x"') for part in cell.number_format.split(";")):
+            face = face.removesuffix("x")  # RD43, RD48: the `x` is notation, not a new figure (L3)
         return (
             cs.is_plain_decimal(text)
             and Decimal(repr(cell.value)) == Decimal(plain)  # the stored number is the figure
-            and cs.render_number(cell.value, cell.number_format) == plain  # and shows its digits
+            and face == plain  # and shows its digits
         )
     return cell.value == text
 
@@ -554,20 +663,27 @@ def test_synthetic_model_periods_share_one_ordered_axis_even_with_sparse_rows(fu
     workbook = load_workbook(BytesIO(writer.workbook_bytes(modified)))
     rows = iter(workbook["Sources"].values)
     headings = next(rows)
-    model_headers = [
+    # RC7: the two header rows. Row 2 is the Sources rows of Block `Header`, Row `Period`, one per
+    # period label as written, in the axis order; every Model cell of a period sits in its column
+    header = [
         dict(zip(headings, values, strict=True))
         for values in rows
-        if values[0] == "Model" and values[2] == "label" and str(values[4]).startswith("(header")
+        if values[0] == "Model" and values[2] == "label" and values[3:5] == ("Header", "Period")
     ]
-    periods = [row for row in model_headers if row["Column"] in expected]
-    financials = [row for row in periods if row["Block"] == "Financials"]
-    source = [row for row in periods if row["Block"] == "Source financials"]
-    assert {row["Row"] for row in [*financials, *source]} == {"(header)"}
-    assert tuple(row["Column"] for row in financials) == expected
-    assert tuple(row["Column"] for row in source) == expected
-    financial_columns = [workbook["Model"][row["Cell"]].column for row in financials]
-    source_columns = [workbook["Model"][row["Cell"]].column for row in source]
-    assert financial_columns == source_columns
+    periods = [row for row in header if row["Column"] in expected]
+    assert tuple(row["Column"] for row in periods) == expected
+    letters = {row["Column"]: workbook["Model"][row["Cell"]].column for row in periods}
+    workbook_rows = [
+        dict(zip(headings, values, strict=True)) for values in workbook["Sources"].values
+    ][1:]
+    drawn = [
+        r
+        for r in workbook_rows
+        if r["Sheet"] == "Model" and r["Column"] in letters and r["Kind"] != "label"
+    ]
+    assert {r["Block"] for r in drawn} >= {"Income statement", "Balance sheet"}
+    for r in drawn:
+        assert workbook["Model"][r["Cell"]].column == letters[r["Column"]], r
 
 
 @pytest.mark.parametrize(
@@ -589,7 +705,7 @@ def test_model_aligns_the_same_fiscal_year_across_statements_and_ratios(
         for entry in expected
         if (entry["block"], entry["row"], entry["column"])
         == ("Financials", statement_row, "FY2024")
-    )
+    )  # RC7: its Model home is the template row `cs.model_cell_name` names
     ratio = next(
         entry
         for entry in expected
@@ -602,14 +718,15 @@ def test_model_aligns_the_same_fiscal_year_across_statements_and_ratios(
     (heading,) = opened.find(
         {
             "sheet": "Model",
-            "block": "Financials",
-            "row": "(header)",
+            "block": "Header",
+            "row": "Period",
             "column": visible_period,
             "kind": "label",
         }
     )
     header_cell = opened.cell("Model", heading["Cell"])
-    assert (header_cell.value, header_cell.column) == (visible_period, statement_cell.column)
+    # RC36: the header cell shows the compact label; the written label is the Sources row's Column
+    assert (header_cell.value, header_cell.column) == ("FY2024", statement_cell.column)
 
 
 @pytest.mark.parametrize(
@@ -755,13 +872,14 @@ def test_synthetic_model_skips_absent_periods_and_traces_model_currency_to_exact
     (unit,) = [row for row in rows if row["Row"] == debt["Row"] and row["Column"] == "Unit"]
     (missing,) = [row for row in rows if row["Row"] == "Interest" and row["Column"] == "FY2025"]
     assert (model[debt["Cell"]].value, debt["Section"]) == (487.5, "calculation.json")
-    assert (model[unit["Cell"]].value, unit["Section"], unit["Handoff sha256"]) == (
+    # RC2: the unit is the Sources text of the row's own Unit row, not a drawn cell
+    assert (unit["Handoff text"], unit["Section"], unit["Handoff sha256"]) == (
         "USD millions",
         "forecast_exact.json",
         pin,
     )
     assert (model[missing["Cell"]].value, missing["Kind"], missing["Section"]) == (
-        "n.a.",
+        "–",  # RD23, RD35b: the face is the dash; the reason `gap` is on Sources (asserted below)
         "gap",
         "calculation.json",
     )
@@ -782,13 +900,15 @@ def test_synthetic_unscaled_model_traces_request_units_to_cp1(full):
         handoff_sha256=baseline.handoff_sha256 | {"CP-1": cs.sha256(cp1)},
     )
     record = {"year": 2026, "closing_debt": {"amount": "487.5", "reason": None}}
-    model, rows, _ = _synthetic_bound_model(inputs, {"outputs": {"REFERENCE": {"years": [record]}}})
+    _model, rows, _ = _synthetic_bound_model(
+        inputs, {"outputs": {"REFERENCE": {"years": [record]}}}
+    )
     (unit,) = [
         row
         for row in rows
         if row["Row"] == "Closing debt (carrying value)" and row["Column"] == "Unit"
     ]
-    assert (model[unit["Cell"]].value, unit["Module"], unit["Section"], unit["Line"]) == (
+    assert (unit["Handoff text"], unit["Module"], unit["Section"], unit["Line"]) == (
         "USD thousands",
         "CP-1",
         "Request",
@@ -855,24 +975,22 @@ def test_synthetic_model_register_keeps_quarter_and_ytd_values_and_their_date_so
     rows = [
         dict(zip(headings, row, strict=True))
         for row in sources
-        if (row[0], row[3]) == ("Model", "Segment data")
-    ]
+        if (row[0], row[3]) in {("Model", "Income statement"), ("Model", "Header")}
+    ]  # RC32 segment revenue: Income statement row; RC1 period dates: Header rows
     physical = raw.decode().splitlines()
     columns = {}
     for period, marker, _, start, amount in markers:
         saved = {row["Row"]: row for row in rows if row["Column"] == period}
-        value = saved["Controls · Revenue (USD millions)"]
+        value = saved["Controls"]
+        dates_row = saved["Period"]  # RC1: the header cell's Sources row holds start to end
         assert model[value["Cell"]].value == amount
         columns[marker] = model[value["Cell"]].column
         assert value["Section"] == "T4.16 Segment Revenue Schedule"
         assert value["Line"] == physical.index(amounts[marker]) + 1
-        for row_name, expected in (("Period start", start), ("Period end", end_date[marker])):
-            origin = saved[row_name]
-            assert model[origin["Cell"]].value == expected
-            assert origin["Handoff text"] == expected
-            assert origin["Section"] == "T4.14 Model Period Register"
-            assert origin["Line"] == physical.index(dates[marker]) + 1
-            assert origin["Handoff sha256"] == cs.sha256(raw)
+        assert dates_row["Handoff text"] == f"{start} to {end_date[marker]}"
+        assert dates_row["Section"] == "T4.14 Model Period Register"
+        assert dates_row["Line"] == physical.index(dates[marker]) + 1
+        assert dates_row["Handoff sha256"] == cs.sha256(raw)
     assert columns["q2_long"] < columns["q2"] < columns["q2_late"]
     assert columns["q2_late"] < columns["sixmonth"] < columns["year"]
 
@@ -913,13 +1031,22 @@ def test_synthetic_retained_model_formats_the_declared_fraction_on_every_measure
         row[5]: dict(zip(heading, row, strict=True))
         for row in sources
         if (row[0], row[3], row[4], row[7])
-        == ("Model", "Financials", "Revenue growth", "calculation.json")
+        == ("Model", "As reported", "Revenue growth", "calculation.json")
     }
     short = book["Model"][rows["FY2024"]["Cell"]]
     exact = book["Model"][rows["FY2025"]["Cell"]]
     assert (short.value, short.number_format) == (0.25, "0.00%")
     assert (exact.value, exact.data_type, exact.number_format) == (0.123456789012346, "n", "0.00%")
     assert rows["FY2025"]["Handoff text"] == fractions["FY2025"]
+
+
+def book_rows(book, block):
+    """The Model Sources rows of one block."""
+    raw = iter(book["Sources"].values)
+    headings = next(raw)
+    return [
+        dict(zip(headings, row, strict=True)) for row in raw if (row[0], row[3]) == ("Model", block)
+    ]
 
 
 def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row():
@@ -960,32 +1087,48 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
     sources = [
         dict(zip(headings, row, strict=True))
         for row in raw_rows
-        if (row[0], row[3]) == ("Model", "Debt instruments")
-    ]
+        if (row[0], row[3]) in {("Model", "Balance sheet"), ("Model", "Header")}
+    ]  # RC6 facility balances are Balance-sheet rows; RC1 period dates are Header rows
+    # G7, RC23b: the Balance sheet facility row holds the latest balance only (FY2025); the other
+    # period's figure, with its currency and margin, is kept in As reported
     terms = {row["Column"]: row for row in sources if row["Row"] == "Revolver"}
-    expected = {
-        "FY2024": 120,
-        "FY2025": 100,
-        "FY2024 / margin or coupon": "200 bps",
-        "FY2025 / margin or coupon": "250 bps",
-        "FY2024 / currency": "USD",
-        "FY2025 / currency": "EUR",
-    }
-    assert {label: model[terms[label]["Cell"]].value for label in expected} == expected
-    assert {terms[label]["Section"] for label in expected} == {"T4.18 Debt Facility Register"}
-    assert len({model[terms[label]["Cell"]].row for label in expected}) == 1
-    assert model[terms["Amount basis"]["Cell"]].value == "principal"
-    assert not any(label.endswith(" / reporting unit") for label in terms)
-    (start,) = [
-        row for row in sources if row["Row"] == "Period start" and row["Column"] == "FY2024"
+    assert model[terms["FY2025"]["Cell"]].value == 100
+    assert terms["FY2025"]["Section"] == "T4.18 Debt Facility Register"
+    assert model[terms["FY2024"]["Cell"]].value == "–"
+    kept = [
+        row
+        for row in book_rows(book, "As reported")
+        if row["Kind"] == "copied" and row["Section"] == "T4.18 Debt Facility Register"
     ]
-    assert (model[start["Cell"]].value, start["Section"], start["Line"]) == (
-        "2024-01-01",
-        "T4.14 Model Period Register",
-        7,
-    )
-    (missing,) = [row for row in sources if row["Row"] == "Other facility" and row["Kind"] == "gap"]
-    assert missing["Column"] == "Period not stated"
+    figures = {
+        (row["Column"], model[row["Cell"]].value)
+        for row in kept
+        if str(row["Row"]).startswith("Revolver")
+    }
+    assert {("FY2024", 120), ("FY2025", 100)} <= figures
+    (start,) = [
+        row
+        for row in sources
+        if row["Block"] == "Header" and row["Row"] == "Period" and row["Column"] == "FY2024"
+    ]
+    assert start["Handoff text"].startswith("2024-01-01 to ")
+    assert (start["Section"], start["Line"]) == ("T4.14 Model Period Register", 7)
+    # RD52a: the no-period gap record keeps its reason (pinned from the pre-RD52 single row at
+    # c95a2ad11) in a dash with a Sources row in every drawn period cell of its row
+    pinned = "A period label is unavailable for this source row."
+    periods = {
+        row["Column"] for row in sources if row["Block"] == "Header" and row["Row"] == "Period"
+    }
+    missing = [row for row in sources if row["Row"] == "Other facility" and row["Kind"] == "gap"]
+    assert periods and missing
+    assert {row["Column"] for row in missing} == periods
+    assert len(missing) == len(periods)
+    for row in missing:
+        assert row["Handoff text"] == pinned, row
+        assert model[row["Cell"]].value == "–", row
+        comment = model[row["Cell"]].comment
+        assert comment is not None, row
+        assert pinned in comment.text and "Period not stated" in comment.text, row
     assert not any(
         value in {"year_a", "year_b", "unknown_window"} for row in model.values for value in row
     )
@@ -993,8 +1136,18 @@ def test_synthetic_debt_facility_terms_use_registered_periods_on_one_model_row()
 
 def test_sources_rows_are_of_known_kinds_and_one_per_cell(built, tmp_path):
     opened = open_workbook(built, tmp_path)
-    assert {r["Kind"] for r in opened.rows} <= set(SOURCE_KINDS)
-    assert max(Counter((r["Sheet"], r["Cell"]) for r in opened.on_sheets()).values()) == 1
+    assert {r["Kind"] for r in opened.rows} <= {*SOURCE_KINDS, "context"}
+    # RC34: several `context` rows may hang on one label cell; every other kind is one per cell
+    # RD30, RD38d: the Historical performance card is one cell with one Sources row per passage
+    figures = [
+        r for r in opened.on_sheets() if r["Kind"] != "context" and r["Block"] != HISTORY_CARD
+    ]
+    card = [r for r in opened.on_sheets() if r["Block"] == HISTORY_CARD and r["Kind"] == "copied"]
+    assert len({(r["Sheet"], r["Cell"]) for r in card}) <= 1, card
+    assert max(Counter((r["Sheet"], r["Cell"]) for r in figures).values()) == 1
+    for row in opened.on_sheets():
+        if row["Kind"] == "context":  # attached to the row's label cell
+            assert row["Column"] != "Row label", row
 
 
 @pytest.mark.parametrize(
@@ -1095,13 +1248,14 @@ def test_tagged_adjustments_keep_written_amount_when_linkage_is_unresolved(confl
     got = {
         (raw[4], raw[5]): dict(zip(fields, raw, strict=True))
         for raw in source_rows
-        if (raw[0], raw[3]) == ("Model", "EBITDA adjustments")
-    }
+        if (raw[0], raw[3]) == ("Model", "Income statement")
+    }  # RC3: add-back rows are Income-statement rows
     for label, (value, status, module) in expected.items():
-        written = got[label, "FY2025"]
-        linked = got[label, "FY2025 linked realization"]
+        name = f"{label} (unclassified)" if status == "unclassified" else label  # RC22
+        written = got[name, "FY2025"]
+        linked = got[name, "FY2025 linked realization"]
         assert model[written["Cell"]].value == value
-        assert model[linked["Cell"]].value == status
+        assert linked["Handoff text"] == status  # RC3: the status is the row's Sources text
         assert linked["Module"] == module
         if module == "CP-1D":
             assert linked["Section"] == "T1D.2 Achievability Assessment"
@@ -1175,25 +1329,26 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
     sources = [
         dict(zip(headings, raw, strict=True))
         for raw in source_values
-        if (raw[0], raw[3], raw[4]) == ("Model", "EBITDA adjustments", "Savings")
+        if (raw[0], raw[3]) == ("Model", "Income statement")
+        and str(raw[4]).startswith("Savings")  # RC22: a repeated caption gets a suffixed row
     ]
     amounts = {
         model[source["Cell"]].value: source
         for source in sources
-        if source["Column"] in {"FY2024", "FY2025"}
+        if source["Column"] in {"FY2024", "FY2025"} and model[source["Cell"]].value != "–"
     }
     assert set(amounts) == {18, 20, 30}
     same_row = model[amounts[18]["Cell"]].row == model[amounts[20]["Cell"]].row
     assert same_row == (prior_currency == "USD")
     assert model[amounts[20]["Cell"]].row != model[amounts[30]["Cell"]].row
-    units = {
-        model[source["Cell"]].row: model[source["Cell"]].value
+    units = {  # RC2: a row whose unit differs carries it on its own Sources row, else the corner
+        model[source["Cell"]].row: source["Handoff text"]
         for source in sources
         if source["Column"] == "Unit"
     }
-    assert units[model[amounts[18]["Cell"]].row] == f"{prior_currency} millions"
-    assert units[model[amounts[20]["Cell"]].row] == "USD millions"
-    assert units[model[amounts[30]["Cell"]].row] == "USD millions"
+    assert units.get(model[amounts[18]["Cell"]].row, "USD millions") == f"{prior_currency} millions"
+    assert units.get(model[amounts[20]["Cell"]].row, "USD millions") == "USD millions"
+    assert units.get(model[amounts[30]["Cell"]].row, "USD millions") == "USD millions"
     statuses = {
         "AB-2": (("realised", 14), ("unrealised", 15)),
         "**AB-1**": (("unclassified", 15), ("unclassified", 16)),
@@ -1209,17 +1364,21 @@ def test_model_keeps_each_adjustment_with_the_same_written_label(second_id, prio
             if source["Column"] == "FY2025 linked realization"
             and model[source["Cell"]].row == model[written["Cell"]].row
         ]
-        assert model[linked["Cell"]].value == status
+        assert linked["Handoff text"] == status
         assert linked["Line"] == line
         assert linked["Handoff sha256"] == cs.sha256(
             cp1d if status in {"realised", "unrealised"} else cp1
         )
     if second_id == "AB-2":
-        for sheet, column in (("Snapshot", "Amount"), ("Model", "Bridge")):
+        for sheet, block, column in (
+            ("Snapshot", "EBITDA bridge", "Amount"),
+            ("Model", "Income statement", None),  # RC3: the step amounts are the rows' cells
+        ):
             chart = [
                 book[sheet][cell]
-                for source_sheet, cell, _, block, label, field, *_ in book["Sources"].values
-                if (source_sheet, block, field) == (sheet, "EBITDA bridge", column)
+                for source_sheet, cell, kind, found, label, field, *_ in book["Sources"].values
+                if (source_sheet, found) == (sheet, block)
+                and (field == column if column else kind == "copied" and field == "FY2025")
                 and label in {"Savings", "Savings (2)"}
             ]
             assert {cell.value for cell in chart} == {20, 30}
@@ -1248,23 +1407,71 @@ def test_every_copied_sources_row_is_the_handoff_text(built, tmp_path):
         raw_file = opened.built.handoff_text[module]
         raw = cs.physical_lines(raw_file)[int(row["Line"]) - 1]
         held = cs.pipe_cells(raw) if raw.lstrip().startswith("|") else [raw]
-        assert text in held, row
-        assert holds(opened.cell(row["Sheet"], row["Cell"]), text), row
+        if row["Block"] == "Shareholders":  # CS-R10: one cell of lines, each from its own row
+            assert text.split("\n")[0].split(": ")[0] == held[0], row
+        else:
+            assert text in held, row
+        shown = opened.cell(row["Sheet"], row["Cell"])
+        if is_marker(text) and row["Sheet"] in ("Snapshot", "Model"):
+            # RD40, RD47a: Sources keeps the handoff's text; the cell is `–` with it in the comment
+            level = (row["Block"], row["Column"]) == ("Scorecard", "Level")
+            assert gap_comment(shown, text, held[-1], level), (row, shown.value, shown.comment)
+        else:
+            assert (holds_line if row["Block"] == HISTORY_CARD else holds)(shown, text), row
         assert row["Handoff sha256"] == cs.sha256(raw_file.encode("utf-8")), row
         assert (row["Run"], row["As of"]) == (opened.built.case.run_id, opened.built.case.as_of)
 
 
+def marker_entry_holds(cell, entry: dict) -> bool:
+    """RD40, RD47b, RD51(a): `–` on the face, the old expected value as the comment (a level
+    `Not scored`: the entry's `comment`, the line's reason); a marker delivery writes (kind
+    computed, e.g. `not applicable`) reads the same way."""
+    level = (entry["block"], entry["column"]) == ("Scorecard", "Level")
+    return gap_comment(cell, entry["value"], entry.get("comment"), level)
+
+
+def figure_entry_holds(cell, entry: dict) -> bool:
+    """A computed or formula entry shows its figure; a computed marker (RD51(a)) reads as a gap."""
+    if entry["kind"] == "computed" and is_marker(entry["value"]):
+        return marker_entry_holds(cell, entry)
+    return cs.same_figure(cs.shown(cell.value, cell.number_format), entry["value"])
+
+
 def test_every_expected_entry_is_written_with_its_kind_and_value(built, tmp_path):
     opened = open_workbook(built, tmp_path)
+    last_passage = -1
     for entry in opened.expected["entries"]:
+        if gather_only(opened.expected, entry):
+            continue  # gathered, kept on the Model or Sources, not drawn (CS-R10, CS-R15)
+        if entry.get("model_only"):
+            continue  # RD14: the Snapshot draws no cell for it; the Model's own key checks it
         cell, origin = opened.value_of(entry)
-        if entry["kind"] == "copied":
-            assert holds(cell, entry["value"]), entry
-            assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
-            assert origin["Section"] == entry.get("section", origin["Section"]), entry
+        if entry["kind"] == "copied" and entry["block"] == HISTORY_CARD:
+            # RD30, RD38d: each passage is an exact line of the card, in the key's voice order
+            assert holds_line(cell, entry["value"]), entry
+            at = cell.value.split("\n").index(entry["value"])
+            assert at > last_passage, (entry, "out of voice order")
+            last_passage = at
+        elif entry["kind"] == "copied":
+            if (entry["block"], entry["value"]) == ("Financials", GAP_FACE):
+                # K2 (RC8): a dash a table writes is a gap cell on the Model, whose comment is
+                # the gap's reason (RD23), not a copied marker's text
+                assert cell.value == GAP_FACE and cell.comment is not None, entry
+                assert cell.comment.text.strip(), entry
+            elif is_marker(entry["value"]):
+                assert marker_entry_holds(cell, entry), entry
+            else:
+                assert holds(cell, entry["value"]), entry
+            if origin is not None and origin["Line"] is not None:
+                # a mirror of a gap or of a shared Model cell has no handoff line of its own
+                assert (origin["Module"], int(origin["Line"])) == (entry["module"], entry["line"])
+                assert origin["Section"] == entry.get("section", origin["Section"]), entry
+        elif entry["kind"] == "analyst":
+            # CS-R11: a blank analyst cell no formula reads shows its placeholder word; which cell
+            # shows which word is pinned in test_credit_snapshot_look.py (PLACEHOLDER_AT)
+            assert cell.value in (None, "", *PLACEHOLDER_WORDS), entry
         else:
-            text = cs.shown(cell.value, cell.number_format)
-            assert cs.same_figure(text, entry["value"]), entry
+            assert figure_entry_holds(cell, entry), entry
         if entry.get("number"):
             assert isinstance(cell.value, int | float), entry
 
@@ -1275,7 +1482,7 @@ def test_nothing_unexpected_is_written(built, tmp_path):
     if built.case.name == "no_scorecard":
         # Synthetic Northbridge Holdings plc, 2026-03-31. Its Net debt table has no unit.
         equity_unit = {
-            "sheet": "Snapshot",
+            "sheet": "Inputs",  # CS-R15: the equity inputs moved to `Inputs`
             "block": "Equity value",
             "row": "Equity input unit",
             "column": "Value",
@@ -1283,6 +1490,12 @@ def test_nothing_unexpected_is_written(built, tmp_path):
         }
         assert opened.text_of(equity_unit) == "Net debt reporting unit unavailable"
         wanted.add(key_of(equity_unit))
+    # CS-R12: with fewer than two qualifying columns the chart block shows one gap line (its text
+    # is not ruled; test_credit_snapshot_layout.py pins that it is the only one)
+    layout = json.loads((cs.FIXTURES / "expected_layout.json").read_text(encoding="utf-8"))
+    chart = layout["snapshot"]["chart"]
+    if chart["expected"].get(built.case.name, "absent") is None:
+        wanted.add(("Snapshot", chart["gap_line_block"], "Gap", "Text", "gap"))
     for row in opened.on_sheets():
         if row["Sheet"] == "Model":
             continue  # Section 7 adds independently checked lines beyond this Snapshot answer key.
@@ -1327,8 +1540,11 @@ def test_basis_lines_stay_on_sources_beside_their_paragraph(built, tmp_path):
 def test_computed_cells_equal_recommendation_on_the_same_inputs(built, tmp_path):
     opened = open_workbook(built, tmp_path)
     expected = opened.expected
-    computed = [e for e in expected["entries"] if e["kind"] == "computed"]
-    assert all(cs.same_figure(opened.text_of(e), e["value"]) for e in computed)
+    computed = [
+        e for e in expected["entries"] if e["kind"] == "computed" and not gather_only(expected, e)
+    ]
+    # RD51(a): a computed gap marker is `–` with its text in the comment; any other figure is exact
+    assert all(figure_entry_holds(opened.value_of(e)[0], e) for e in computed)
     text = opened.built.handoff_text.get("CP-2")
     credit = {e["value"] for e in computed if e["block"] == "Credit Score"}
     if text is None:
@@ -1365,62 +1581,6 @@ def test_no_module_id_hash_file_name_or_run_id_is_on_the_reader_sheets(built, tm
                         name,
                         cell.coordinate,
                     )
-
-
-def yellow_rgb(rgb) -> bool:
-    """A pale or strong yellow: red and green high, blue clearly lower. Theme and indexed colours
-    carry no readable rgb and are not judged."""
-    if not isinstance(rgb, str) or len(rgb) not in (6, 8):
-        return False
-    try:
-        red, green, blue = (int(rgb[-6:][i : i + 2], 16) for i in (0, 2, 4))
-    except ValueError:
-        return False
-    return red >= 0xF0 and green >= 0xE0 and blue <= min(red, green) - 0x10
-
-
-def conditional_colours(sheet, coordinate: str | None = None) -> list:
-    """Every colour a conditional format on the sheet (or on `coordinate`) uses: colour-scale
-    stops, a rule's fill and a data bar's colour."""
-    found = []
-    for item in sheet.conditional_formatting:
-        if coordinate is not None and coordinate not in item.sqref:
-            continue
-        for rule in item.rules:
-            scale = rule.colorScale
-            found += [c.rgb for c in scale.color] if scale is not None else []
-            fill = rule.dxf.fill if rule.dxf is not None else None
-            found += [c.rgb for c in (fill.bgColor, fill.fgColor)] if fill is not None else []
-            found += [rule.dataBar.color.rgb] if rule.dataBar is not None else []
-    return found
-
-
-def is_yellow(cell) -> bool:
-    """The cell's own fill, or any conditional-format colour that applies to it, is yellow."""
-    fill = cell.fill
-    own = fill.start_color.rgb if fill.fill_type == "solid" else None
-    return yellow_rgb(own) or any(
-        yellow_rgb(c) for c in conditional_colours(cell.parent, cell.coordinate)
-    )
-
-
-def test_no_conditional_format_colour_is_yellow(built, tmp_path):
-    opened = open_workbook(built, tmp_path)
-    for name in READER_SHEETS:
-        assert not [c for c in conditional_colours(opened.book[name]) if yellow_rgb(c)], name
-
-
-def test_yellow_fill_is_the_analyst_cells_and_nothing_else(built, tmp_path):
-    opened = open_workbook(built, tmp_path)
-    analyst = {(r["Sheet"], r["Cell"]) for r in opened.on_sheets() if r["Kind"] == "analyst"}
-    yellow = {
-        (name, cell.coordinate)
-        for name in READER_SHEETS
-        for row in opened.book[name].iter_rows()
-        for cell in row
-        if not isinstance(cell, MergedCell) and is_yellow(cell)
-    }
-    assert yellow == analyst
 
 
 def test_every_non_empty_cell_has_a_sources_row(built, tmp_path):

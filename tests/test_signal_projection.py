@@ -165,3 +165,122 @@ def test_pin_read_does_not_migrate_older_v2(tmp_path: Path) -> None:
         db.execute("PRAGMA user_version = 2")
         assert market.Desk(tmp_path).pinned_signal_identities() == ()
         assert not db.execute("SELECT name FROM sqlite_master").fetchall()
+
+
+@pytest.mark.parametrize("blocked", ["exists", "refuse_links"])
+def test_pin_lock_is_free_while_the_store_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    desk = market.Desk(tmp_path)
+    desk.update_pinned_signal_identities((MarketIssuer("k1", "Linked"),), generation=1)
+    entered, release = Event(), Event()
+    exists, refuse = Path.exists, market._refuse_links
+
+    def hold() -> None:
+        entered.set()
+        assert release.wait(5)
+
+    def slow_exists(path: Path, **kwargs):
+        if path == desk._store:
+            hold()
+        return exists(path, **kwargs)
+
+    def slow_refuse(path: Path) -> None:
+        hold()
+        refuse(path)
+
+    monkeypatch.setattr(Path, "exists", slow_exists) if blocked == "exists" else None
+    monkeypatch.setattr(market, "_refuse_links", slow_refuse) if blocked == "refuse_links" else None
+    with ThreadPoolExecutor(1) as worker:
+        try:
+            reading = worker.submit(desk.pinned_signal_identities)
+            assert entered.wait(1)
+            free = desk._pin_lock.acquire(timeout=0.5)
+            if free:
+                desk._pin_lock.release()
+            assert free, "the pin lock is held across store I/O"
+        finally:
+            release.set()
+        assert reading.result(timeout=2) == (MarketIssuer("k1", "Linked"),)
+    desk.close()
+
+
+def test_pin_wait_counts_the_time_spent_acquiring_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk, release, held, freed = market.Desk(tmp_path), Event(), Event(), Event()
+    monkeypatch.setattr(desk, "query_history", lambda *_, **__: release.wait(5))
+
+    def hold_lock() -> None:
+        with desk._pin_lock:
+            held.set()
+            freed.wait(0.15)
+
+    with ThreadPoolExecutor(1) as worker:
+        holder = worker.submit(hold_lock)
+        assert held.wait(1)
+        start = monotonic()
+        desk.pinned_signal_identities(deadline_s=0.2)
+        elapsed = monotonic() - start
+        release.set()
+        holder.result(timeout=1)
+    desk.close()
+    assert elapsed <= 0.25, f"waited {elapsed:.3f}s on a 0.2s deadline"
+
+
+def test_reader_wait_counts_the_time_spent_submitting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader, release = sp.SignalProjectionReader(), Event()
+    submit = reader._executor.submit
+
+    def slow_submit(*args, **kwargs):
+        sleep(0.1)
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(reader._executor, "submit", slow_submit)
+    try:
+        start = monotonic()
+        result = reader.read(tmp_path, deadline_s=0.25, reader_fn=lambda _: release.wait(2))
+        elapsed = monotonic() - start
+    finally:
+        release.set()
+        reader.close()
+    assert result.state == "locked"
+    assert elapsed <= 0.25, f"read took {elapsed:.3f}s on a 0.25s deadline"
+
+
+def test_reader_close_releases_a_waiting_read_and_refuses_new_work(tmp_path: Path) -> None:
+    reader, entered, release = sp.SignalProjectionReader(), Event(), Event()
+    loads = Mock(side_effect=lambda _: (entered.set(), release.wait(2))[1])
+    try:
+        with ThreadPoolExecutor(1) as worker:
+            waiting = worker.submit(reader.read, tmp_path, deadline_s=1.0, reader_fn=loads)
+            assert entered.wait(1)
+            reader.close()
+            start = monotonic()
+            result = waiting.result(timeout=2)
+            assert monotonic() - start < 0.1, "close left the read blocked"
+        assert result.state == "disconnected"
+        assert reader.read(tmp_path, reader_fn=loads).state == "disconnected"
+        assert loads.call_count == 1
+    finally:
+        release.set()
+
+
+def test_desk_close_releases_a_waiting_pin_read_and_refuses_new_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk, entered, release = market.Desk(tmp_path), Event(), Event()
+    monkeypatch.setattr(desk, "query_history", lambda *_, **__: (entered.set(), release.wait(5))[1])
+    try:
+        with ThreadPoolExecutor(1) as worker:
+            waiting = worker.submit(desk.pinned_signal_identities, deadline_s=2.0)
+            assert entered.wait(1)
+            desk.close()
+            start = monotonic()
+            assert waiting.result(timeout=3) == ()
+            assert monotonic() - start < 0.5, "close left the pin read blocked"
+        assert desk.pinned_signal_identities(deadline_s=2.0) == ()
+    finally:
+        release.set()

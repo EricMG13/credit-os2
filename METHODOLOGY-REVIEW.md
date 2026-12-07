@@ -49,7 +49,7 @@ This changes the output contract. The analytical methods and their source select
 as recorded below.
 
 **R07 forecast lines.** CP-2G keeps the selected method revision `0337a01d8379` and its
-deterministic forecast checks. `Forecast lines contract R07 v1`, pinned in new CP-2G
+deterministic forecast checks. CP-OS's prompt adds the downside copy contract (`CP-2G downside copy contract v1`: `downside_shock` copies CP-2A's T2DS.1 `Downside` row, per docs/rulings/2026-12-06-cp2a-downside-designation.md D3); the selected method revision `0337a01d8379` stays unchanged. `Forecast lines contract R07 v1`, pinned in new CP-2G
 instructions, adds a written line per forecast case and fiscal year with its basis or gap
 reason. The exact calculation record carries those lines in the handoff's currency and scale.
 The calculation's FCF proxy still has its existing definition and is stored in the computed
@@ -74,6 +74,8 @@ CP-2A keeps the stress design revision `5c6e61b` (`d2e4d1c1e40e`) and its select
 recorded below. Coverage identifies each T2DS.1 case at its static assessment period and carries
 the written net leverage, interest cover and signed FCF / debt. The handoff retains the written
 fraction or percent unit. This implements Redo §3.2 item 3 for these modules.
+
+CP-2A designation (prompt addition, CP-OS): T2DS.1 carries a `Designation` column (`Control`, one `Downside`, the rest `Sensitivity`), added to CP-OS's CP-2A prompt and checked by the launcher. Source: `docs/rulings/2026-12-06-cp2a-downside-designation.md`. Stress design revision `5c6e61b` stays the selected method; its files are unchanged.
 
 **R07 Ratings & triggers.** CP-2H retains revisions `b57a344` and `115f664`, with the
 selected skill and reference hashes `19c0a304a1dc` and `375615b8f373`. Coverage carries the

@@ -1,0 +1,859 @@
+diff --git a/react_frontend/coverage.py b/react_frontend/coverage.py
+index 901ea979b..4efef8e10 100644
+--- a/react_frontend/coverage.py
++++ b/react_frontend/coverage.py
+@@ -14,7 +14,7 @@ from functools import cache
+ from pathlib import Path
+ from typing import Any
+ 
+-from deploy_workflow.credit_os.handoff_fields import STATED_GAP
++from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP, STATED_GAP
+ from deploy_workflow.credit_os_catalogue import CONTEXT_NOT_USED
+ from deploy_workflow.library_index import module_titles as pathway_module_titles
+ from deploy_workflow.owners.cpos_cp1_check import ADJUSTED_TWIN
+@@ -117,8 +117,9 @@ def _stated_gaps(
+     sections: list[dict[str, Any]],
+     tables: dict[object, dict[str, Any]] | None = None,
+ ) -> int:
+-    """What the handoff itself states as missing: chart tables written as `Not supplied:`, single
+-    `Not supplied:` chart cells, and the entries of its `## Gaps` section."""
++    """What the handoff itself states as missing: chart tables written as a stated gap, single
++    stated-gap chart cells (`Not supplied:`, `Not calculable:`, `Not applicable:`), and the
++    entries of its `## Gaps` section."""
+     count = len(output.get("chartGaps") or [])
+     charts = output.get("charts") or []
+     table_map = (_table_index(sections) if tables is None else tables) if charts else {}
+@@ -126,7 +127,9 @@ def _stated_gaps(
+         table = table_map.get(chart.get("table"))
+         rows = table["rows"] if table is not None else []
+         count += sum(
+-            bool(STATED_GAP.match(row["cells"][at])) for row in rows for at in chart["columns"]
++            bool(READER_STATED_GAP.match(row["cells"][at]))
++            for row in rows
++            for at in chart["columns"]
+         )
+     inside = False
+     for section in sections:
+diff --git a/src/deploy_vii/markdown_comments.py b/src/deploy_vii/markdown_comments.py
+index 620113d43..0e042b45a 100644
+--- a/src/deploy_vii/markdown_comments.py
++++ b/src/deploy_vii/markdown_comments.py
+@@ -5,14 +5,16 @@ import re
+ _CODE_SPAN = re.compile(r"(`+).+?\1")
+ 
+ 
+-def inline_comments(line: str) -> tuple[str, bool]:
+-    """Return text outside complete comments and whether a comment remains open."""
++def open_comment_scan(line: str) -> tuple[str, int | None]:
++    """Return text outside complete comments and the column in `line` of the `<!--` left open,
++    else None. The one scan behind `inline_comments`."""
+     kept = ""
++    offset = 0
+     while True:
+         masked = _CODE_SPAN.sub(lambda match: "x" * len(match[0]), line)
+         opener = masked.find("<!--")
+         if opener < 0:
+-            return kept + line, False
++            return kept + line, None
+         if masked.startswith(">", opener + 4):
+             end = opener + 5
+         elif masked.startswith("->", opener + 4):
+@@ -20,5 +22,11 @@ def inline_comments(line: str) -> tuple[str, bool]:
+         elif (closer := masked.find("-->", opener + 4)) >= 0:
+             end = closer + 3
+         else:
+-            return kept + line[:opener], True
+-        kept, line = kept + line[:opener], line[end:]
++            return kept + line[:opener], offset + opener
++        kept, line, offset = kept + line[:opener], line[end:], offset + end
++
++
++def inline_comments(line: str) -> tuple[str, bool]:
++    """Return text outside complete comments and whether a comment remains open."""
++    kept, column = open_comment_scan(line)
++    return kept, column is not None
+diff --git a/src/deploy_workflow/credit_os/handoff_fields.py b/src/deploy_workflow/credit_os/handoff_fields.py
+index dacc845ab..4dfa65215 100644
+--- a/src/deploy_workflow/credit_os/handoff_fields.py
++++ b/src/deploy_workflow/credit_os/handoff_fields.py
+@@ -490,8 +490,11 @@ def _edge_map(section: dict[str, Any]) -> dict[str, Any] | None:
+     return {**drawn, "gap": None} if rows and legal else None
+ 
+ 
+-def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
+-    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
++def _reader_parts(
++    sections: list[dict[str, Any]],
++) -> tuple[Any, list[dict[str, Any]], list[dict[str, Any]], list[Any], list[Any], list[str]]:
++    """The reader summary, charts, chart gaps, event lanes, edge maps and one message per
++    malformed table, in section order."""
+     charts: list[dict[str, Any]] = []
+     gaps: list[dict[str, Any]] = []
+     summary, events, maps, problems = None, [], [], []
+@@ -519,6 +522,18 @@ def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
+                 (gaps if "gap" in chart else charts).append(chart)
+             else:
+                 problems.append(f"{heading} is not in its fixed table")
++    return summary, charts, gaps, events, maps, problems
++
++
++def reader_problems(sections: list[dict[str, Any]]) -> list[str]:
++    """One message per malformed reader section or chart table, so a heading holding `; `
++    stays whole."""
++    return _reader_parts(sections)[5]
++
++
++def reader_fields(sections: list[dict[str, Any]]) -> dict[str, Any]:
++    """A handoff's reader section and chart tables; a malformed one is named, the handoff reads."""
++    summary, charts, gaps, events, maps, problems = _reader_parts(sections)
+     return {
+         "summary": summary,
+         "charts": charts,
+diff --git a/src/deploy_workflow/credit_os/source.py b/src/deploy_workflow/credit_os/source.py
+index 1941cb26a..319c9cf27 100644
+--- a/src/deploy_workflow/credit_os/source.py
++++ b/src/deploy_workflow/credit_os/source.py
+@@ -16,7 +16,7 @@ from collections.abc import Iterator
+ from pathlib import Path
+ from typing import Any, Never
+ 
+-from deploy_vii.markdown_comments import inline_comments
++from deploy_vii.markdown_comments import open_comment_scan
+ 
+ HANDOFF_NAME = re.compile(r"CP-[A-Z0-9]+")
+ MONTHS = (
+@@ -109,10 +109,12 @@ def equity_block(lines: list[str], i: int) -> tuple[dict[str, Any], int]:
+ # pulls in the engine's contracts and pydantic.
+ TABLE_ROW = re.compile(r" {0,3}(\|.*?)\s*")
+ SEPARATOR_ROW = re.compile(r"\|[\s:|\-]+\|")
+-SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
++# Only equivalent to `\|[\s:|-]*-[\s:|-]*` under `fullmatch`; the lookahead keeps it linear.
++SEPARATOR_LIKE = re.compile(r"\|(?=[^-]*-)[\s:|-]*")
+ SEPARATOR_CELL = re.compile(r":?-+:?")
+ TABLE_ID_TAG = re.compile(r"^\s*<!--\s*table-id\s*:\s*([\w.:-]+?)\s*-->\s*$", re.IGNORECASE)
+-_PIPE_ESCAPE = re.compile(r"(\\+)\||\|")
++# A match always ends on `|`; group 1 is the (possibly empty) backslash run before it.
++_PIPE_ESCAPE = re.compile(r"(?<!\\)(\\*)\|")
+ _UNESCAPED_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|\Z")
+ 
+ 
+@@ -133,7 +135,7 @@ def source_table_cells(value: str) -> list[str]:
+     # the pinned Python (pyproject: >=3.13,<3.14); on 3.12 they would be immortal.
+     for match in _PIPE_ESCAPE.finditer(inner):
+         parts.append(inner[pos : match.start()])
+-        slashes = len(match[1] or "")
++        slashes = len(match[1])
+         parts.append("\\" * (slashes // 2))
+         pos = match.end()
+         if slashes % 2:
+@@ -236,20 +238,24 @@ def _clean_after_comments(line: str, text: str, *, keep_blank: bool = False) ->
+ 
+ def _strip_comments_and_table_ids(
+     lines: list[str], start: int
+-) -> tuple[list[str], dict[int, str], int | None]:
++) -> tuple[list[str], dict[int, str], tuple[int, int] | None]:
+     """Strip HTML comments outside fenced code blocks and capture `table-id` tags by line.
+ 
+-    The third value is the 1-based line of a comment never closed by `-->`, else None: every line
+-    after it is blank in the result, and the caller keeps the tail as a flagged block."""
++    The third value is the 1-based line and 0-based column of the `<!--` of a comment never closed
++    by `-->`, else None: every line after it is blank in the result, and the caller keeps the tail
++    as a flagged block."""
+     cleaned = list(lines)
+     table_ids: dict[int, str] = {}
+-    i, opened, opener = start, False, 0
++    i, opened, opener = start, False, (0, 0)
+     while i < len(lines):
+         line = lines[i]
+         if opened:
+             end = line.find("-->")
+-            text, opened = ("", True) if end < 0 else inline_comments(line[end + 3 :])
+-            opener = opener if end < 0 else i + 1
++            text = ""
++            if end >= 0:
++                text, found = open_comment_scan(line[end + 3 :])
++                opened = found is not None
++                opener = (i + 1, end + 3 + (found or 0))
+             cleaned[i] = _clean_after_comments(line, text)
+             i += 1
+             continue
+@@ -261,22 +267,35 @@ def _strip_comments_and_table_ids(
+             cleaned[i] = ""
+             i += 1
+             continue
+-        text, opened = inline_comments(line)
+-        opener = i + 1
++        text, found = open_comment_scan(line)
++        opened, opener = found is not None, (i + 1, found or 0)
+         cleaned[i] = _clean_after_comments(line, text, keep_blank=True)
+         i += 1
+     return cleaned, table_ids, opener if opened else None
+ 
+ 
+-def _unclosed_comment_block(raw_lines: list[str], opener: int) -> dict[str, Any]:
++def unclosed_comment_message(line: int) -> str:
++    """The one place the unclosed-comment fault message is written."""
++    return f"An HTML comment opened at line {line} is never closed by -->"
++
++
++def is_unclosed_comment_fault(block: dict[str, Any]) -> bool:
++    """Whether a parsed block is the fault block `_unclosed_comment_block` builds."""
++    return block.get("type") == "tableError" and block.get("message") == unclosed_comment_message(
++        block.get("line", 0)
++    )
++
++
++def _unclosed_comment_block(raw_lines: list[str], opener: tuple[int, int]) -> dict[str, Any]:
+     """The text from an unclosed `<!--` to the end of the file as a `tableError` block, the
+     reported-fault block the Evidence page and trace drawer already draw."""
+-    tail = raw_lines[opener - 1 :]
+-    tail[0] = tail[0][tail[0].rfind("<!--") :]
++    line, column = opener
++    tail = raw_lines[line - 1 :]
++    tail[0] = tail[0][column:]
+     return {
+         "type": "tableError",
+-        "line": opener,
+-        "message": f"An HTML comment opened at line {opener} is never closed by -->",
++        "line": line,
++        "message": unclosed_comment_message(line),
+         "raw": "\n".join(tail),
+     }
+ 
+diff --git a/src/deploy_workflow/credit_os/store.py b/src/deploy_workflow/credit_os/store.py
+index ffd6f5257..d8297e7e5 100644
+--- a/src/deploy_workflow/credit_os/store.py
++++ b/src/deploy_workflow/credit_os/store.py
+@@ -243,6 +243,7 @@ from deploy_workflow.credit_os.source import (
+     describe,
+     display_date,
+     equity_block,
++    is_unclosed_comment_fault,
+     parse_source,
+     physical_lines,
+     regular_chunks,
+@@ -254,6 +255,7 @@ from deploy_workflow.credit_os.source import (
+     table_block,
+     text_block,
+     text_or_none,
++    unclosed_comment_message,
+     valid_date,
+ )
+ from deploy_workflow.derived import derived
+@@ -487,6 +489,7 @@ __all__ = [
+     "total_kind",
+     "twelve_months",
+     "unavailable_cell",
++    "unclosed_comment_message",
+     "units_caption",
+     "valid_date",
+ ]
+@@ -1080,27 +1083,74 @@ def curated_builds(catalogue: dict[str, Any], manifests: Manifests) -> set[str]:
+     return builds
+ 
+ 
+-def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
++def register_section(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+     """The section whose heading names an assumption register, or CP-2G's register id T2H.3
+-    (the method fixes the id, not the wording): heading, intro, table rows."""
++    (the method fixes the id, not the wording)."""
+     for section in sections:
+         heading = section["heading"].casefold()
+-        if "assumption register" not in heading and not heading.startswith("t2h.3"):
+-            continue
+-        text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
+-        if text is not None:
+-            written = list(enumerate(text.split("\n"), 1))
+-            text = "\n".join(line for _, line in without_lead_lines(written))
+-        table = next((b for b in section["blocks"] if b["type"] == "table"), None)
+-        return {
+-            "heading": section["heading"],
+-            "intro": text,
+-            "headers": table["headers"] if table else [],
+-            "rows": [row["cells"] for row in table["rows"]] if table else [],
+-        }
++        if "assumption register" in heading or heading.startswith("t2h.3"):
++            return section
+     return None
+ 
+ 
++def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
++    """The assumption register of the section register_section finds: heading, intro, table rows."""
++    section = register_section(sections)
++    if section is None:
++        return None
++    text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
++    if text is not None:
++        written = list(enumerate(text.split("\n"), 1))
++        text = "\n".join(line for _, line in without_lead_lines(written))
++    table = next((b for b in section["blocks"] if b["type"] == "table"), None)
++    return {
++        "heading": section["heading"],
++        "intro": text,
++        "headers": table["headers"] if table else [],
++        "rows": [row["cells"] for row in table["rows"]] if table else [],
++    }
++
++
++def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, Any] | None:
++    """The assumption register of forecast.md (see forecast_register_read)."""
++    return forecast_register_read(folder, text, issues)[0]
++
++
++def forecast_register_read(
++    folder: str, text: str, issues: list[str]
++) -> tuple[dict[str, Any] | None, str | None]:
++    """The assumption register of forecast.md and the register fault. An unclosed `<!--` blanks
++    every later line, so the fault is named in `issues`; the register carries `warning` (the
++    parser's fault message) only when the fault block sits in the register's own section, the one
++    place it can be truncated. When the fault comes before any register section was found, the
++    register is None and the fault is the parser's message (the page cannot tell whether a
++    register existed under the blanked text); otherwise the fault is None."""
++    sections = sections_of(text)
++    register = register_of(sections)
++    own = register_section(sections)
++    for section in sections:
++        fault = next((b for b in section["blocks"] if is_unclosed_comment_fault(b)), None)
++        if fault is None:
++            continue
++        # Before the register section it blanks the section (absent); inside it truncates it;
++        # after it the register is whole.
++        consequence = (
++            "; the assumption register could not be read"
++            if own is None
++            else "; the assumption register may be incomplete"
++            if section is own
++            else ""
++        )
++        issues.append(
++            f"{folder}: forecast.md has an HTML comment never closed, opened at line "
++            f"{fault['line']}{consequence}"
++        )
++        if register is not None and section is own:
++            register["warning"] = fault["message"]
++        return register, fault["message"] if own is None else None
++    return register, None
++
++
+ def source_location(root: Path, path: Any) -> Path | None:
+     """The file a model source names, only if it is runs/<folder>/<file> inside root."""
+     if not isinstance(path, str) or "\\" in path or ":" in path:
+@@ -1309,15 +1359,15 @@ def read_model(
+         issuer_key = report_issuer_key(keys, identity.get("issuer_id"))
+         sources, source_issues = sources_of(folder, delivery)
+         issues.extend(source_issues)
+-        register = handoff_text = None
++        register = handoff_text = register_fault = None
+         files = delivery["files"]
+         if "forecast.md" in files:
+             handoff = listed_bytes(root / folder, delivery, "forecast.md")
+             if handoff is None:
+                 issues.append(f"{folder}: forecast.md does not match its delivery record")
+             else:
+-                handoff_text = handoff.decode("utf-8")
+-                register = register_of(sections_of(handoff_text))
++                handoff_text = handoff.decode("utf-8-sig")
++                register, register_fault = forecast_register_read(folder, handoff_text, issues)
+         inputs = {
+             name: listed_bytes(root / folder, delivery, name) if name in files else None
+             for name in CASHFLOW_FILES
+@@ -1347,6 +1397,8 @@ def read_model(
+         ],
+         "sources": sources,
+         "register": register,
++        # Only when the register was lost before its own heading: the page names the gap.
++        **({"registerFault": register_fault} if register_fault else {}),
+         "cashflow": cashflow,
+     }
+ 
+diff --git a/src/deploy_workflow/handoff_delivery.py b/src/deploy_workflow/handoff_delivery.py
+index 508fd91f9..1409da558 100644
+--- a/src/deploy_workflow/handoff_delivery.py
++++ b/src/deploy_workflow/handoff_delivery.py
+@@ -471,7 +471,9 @@ def table_faults(text: str) -> tuple[str, ...]:
+     return tuple(faults)
+ 
+ 
+-_SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
++# Kept matched with `credit_os.source.SEPARATOR_LIKE`; only equivalent to the plain pattern
++# under `fullmatch`.
++_SEPARATOR_LIKE = re.compile(r"\|(?=[^-]*-)[\s:|-]*")
+ BLANK_SPLITS = (
+     " (a blank line splits a table: remove it, or give these rows their own header and separator)"
+ )
+diff --git a/src/deploy_workflow/owners/cpos_launch_tables.py b/src/deploy_workflow/owners/cpos_launch_tables.py
+index a55e0a260..66e055b46 100644
+--- a/src/deploy_workflow/owners/cpos_launch_tables.py
++++ b/src/deploy_workflow/owners/cpos_launch_tables.py
+@@ -15,8 +15,8 @@ from deploy_workflow import confidence, method_scripts, method_scripts_cp2e
+ from deploy_workflow import cp2_scorecard as scorecard
+ from deploy_workflow import handoff_schemas as _schemas
+ from deploy_workflow.changes import same_period
+-from deploy_workflow.credit_os.handoff_fields import reader_fields
+-from deploy_workflow.credit_os.source import parse_source
++from deploy_workflow.credit_os.handoff_fields import reader_problems
++from deploy_workflow.credit_os.source import parse_source, source_table_cells
+ from deploy_workflow.credit_os_catalogue import (
+     carries_date,
+     chart_row,
+@@ -1352,7 +1352,7 @@ def _stated_rows(text: str, heading: str) -> list[list[str]]:
+         if line.startswith("#"):
+             break
+         if line.startswith("|"):
+-            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
++            rows.append(source_table_cells(line))
+     return rows
+ 
+ 
+@@ -3128,24 +3128,22 @@ def _table_error_issues(
+ def parser_parity_issues(text: str, faults: Sequence[str], existing: Sequence[str]) -> list[str]:
+     """Run the issuer library's parser and reader checks so delivery faults surface in the loop."""
+     try:
+-        sections = parse_source(text)
++        sections = parse_source(text.removeprefix("\ufeff"))
+     except ValueError as error:
+         return [f"The library parser refused this handoff: {error}"]
+     fault_lines = {
+         int(m[1]) for fault in faults if (m := re.search(r"(?:at |: )line (\d+)", fault))
+     }
+     extra, error_sections = _table_error_issues(sections, fault_lines)
+-    rf_issue = reader_fields(sections).get("issue")
+-    if isinstance(rf_issue, str):
+-        covered = (*existing, *extra)
+-        for problem in rf_issue.split("; "):
+-            heading = (
+-                "Reader summary"
+-                if problem == "Reader summary is not in its two tables"
+-                else problem.removesuffix(" is not in its fixed table")
+-            )
+-            if heading not in error_sections and not any(
+-                f"`### {heading}`" in item for item in covered
+-            ):
+-                extra.append(problem)
++    covered = (*existing, *extra)
++    for problem in reader_problems(sections):
++        heading = (
++            "Reader summary"
++            if problem == "Reader summary is not in its two tables"
++            else problem.removesuffix(" is not in its fixed table")
++        )
++        if heading not in error_sections and not any(
++            f"`### {heading}`" in item for item in covered
++        ):
++            extra.append(problem)
+     return extra
+diff --git a/tests/fixtures/stated-gap/cases.json b/tests/fixtures/stated-gap/cases.json
+new file mode 100644
+index 000000000..ae57df72c
+--- /dev/null
++++ b/tests/fixtures/stated-gap/cases.json
+@@ -0,0 +1,20 @@
++{
++  "note": "Shared by tests/test_stated_gap_fixture.py (READER_STATED_GAP: gap, and reason read as _gap_reasons does, partition(':')[2].strip()) and web/src/pages/connected/statedGap.test.ts (STATED_GAP_CELL). A cell is a stated gap when it starts with Not supplied, Not calculable or Not applicable (any case), a colon, optional spaces and at least one more character.",
++  "cases": [
++    {"text": "Not supplied: cash not stated", "gap": true, "reason": "cash not stated"},
++    {"text": "Not calculable: negative EBITDA", "gap": true, "reason": "negative EBITDA"},
++    {"text": "Not applicable: no rated debt", "gap": true, "reason": "no rated debt"},
++    {"text": "not supplied: lower case", "gap": true, "reason": "lower case"},
++    {"text": "NOT CALCULABLE: upper case", "gap": true, "reason": "upper case"},
++    {"text": "Not applicable:   spaced", "gap": true, "reason": "spaced"},
++    {"text": "Not supplied:\ttabbed", "gap": true, "reason": "tabbed"},
++    {"text": "Not calculable:\nafter newline", "gap": true, "reason": "after newline"},
++    {"text": "Not supplied:", "gap": false, "reason": null},
++    {"text": "Not calculable:   ", "gap": false, "reason": null},
++    {"text": "Not supplied", "gap": false, "reason": null},
++    {"text": "Not available: other words", "gap": false, "reason": null},
++    {"text": " Not supplied: leading space", "gap": false, "reason": null},
++    {"text": "4.80", "gap": false, "reason": null},
++    {"text": "", "gap": false, "reason": null}
++  ]
++}
+diff --git a/tests/test_credit_os_source_regex.py b/tests/test_credit_os_source_regex.py
+new file mode 100644
+index 000000000..ec91818a2
+--- /dev/null
++++ b/tests/test_credit_os_source_regex.py
+@@ -0,0 +1,68 @@
++"""The pipe-escape and separator-like patterns stay linear and keep their old meaning."""
++
++import itertools
++import random
++import re
++import time
++
++from deploy_workflow import handoff_delivery
++from deploy_workflow.credit_os import source
++
++# The patterns as first written (quadratic on long backslash / dash runs), kept here only.
++OLD_PIPE_ESCAPE = re.compile(r"(\\+)\||\|")
++OLD_SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
++ALPHABET = "\\|-: x"
++
++
++def _strings():
++    rng = random.Random(20261206)
++    for length in range(6):
++        for combo in itertools.product(ALPHABET, repeat=length):
++            if length <= 4 or rng.random() < 0.15:
++                yield "".join(combo)
++    for _ in range(3000):
++        yield "".join(rng.choice(ALPHABET) for _ in range(rng.randint(6, 40)))
++
++
++def test_pipe_escape_matches_the_old_pattern_spans_and_groups():
++    for text in _strings():
++        old = [(m.start(), m.end(), m[1] or "") for m in OLD_PIPE_ESCAPE.finditer(text)]
++        new = [(m.start(), m.end(), m[1] or "") for m in source._PIPE_ESCAPE.finditer(text)]
++        assert new == old, text
++
++
++def test_separator_like_fullmatch_matches_the_old_pattern():
++    for text in _strings():
++        old = OLD_SEPARATOR_LIKE.fullmatch(text) is not None
++        assert (source.SEPARATOR_LIKE.fullmatch(text) is not None) == old, text
++        assert (handoff_delivery._SEPARATOR_LIKE.fullmatch(text) is not None) == old, text
++
++
++def _seconds(text: str) -> float:
++    start = time.perf_counter()
++    source.parse_source(text)
++    return time.perf_counter() - start
++
++
++def _best(make, size: int) -> float:
++    return min(_seconds(make(size)) for _ in range(3))
++
++
++def _slashes(n: int) -> str:
++    return "## A\n\n| h | k |\n| --- | --- |\n| a | " + "\\" * n + "x |\n"
++
++
++def _dashes(n: int) -> str:
++    return "## A\n\n| h |\n|" + "-" * n + "x\n"
++
++
++def test_long_backslash_run_parses_in_linear_time():
++    ratio = _best(_slashes, 40000) / max(_best(_slashes, 4000), 1e-4)
++    assert ratio < 30
++    assert _best(_slashes, 40000) < 1.0
++
++
++def test_long_dash_run_parses_in_linear_time():
++    ratio = _best(_dashes, 40000) / max(_best(_dashes, 4000), 1e-4)
++    assert ratio < 30
++    assert _best(_dashes, 40000) < 1.0
+diff --git a/tests/test_credit_os_store.py b/tests/test_credit_os_store.py
+index 30c27bf93..822b71fda 100644
+--- a/tests/test_credit_os_store.py
++++ b/tests/test_credit_os_store.py
+@@ -3400,6 +3400,64 @@ def test_unclosed_html_comment_is_a_flagged_tail_block_not_a_silent_drop():
+     assert problem is None and parsed == sections
+ 
+ 
++@pytest.mark.parametrize(
++    ("body", "line", "first"),
++    [
++        ("<!-- one <!-- two\n\nTail.\n", 3, "<!-- one <!-- two"),
++        ("a <!-- x --> b <!-- y\n\nTail.\n", 3, "<!-- y"),
++        ("a <!-- x `<!--`\n\nTail.\n", 3, "<!-- x `<!--`"),
++        ("<!-- x\n--> c <!-- z\nTail.\n", 4, "<!-- z"),
++    ],
++)
++def test_unclosed_comment_raw_starts_at_the_comment_the_scan_left_open(body, line, first):
++    fault = store.parse_source("## A\n\n" + body)[0]["blocks"][-1]
++    assert fault["type"] == "tableError" and fault["line"] == line
++    assert fault["raw"].split("\n")[0] == first
++
++
++REGISTER = "## T2H.3 — Assumption register\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
++
++
++@pytest.mark.parametrize(
++    ("text", "present", "warned", "consequence"),
++    [
++        (
++            REGISTER + "<!-- open\n\nTail.\n",
++            True,
++            True,
++            "; the assumption register may be incomplete",
++        ),
++        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False, ""),
++        (
++            "## A\n\n<!-- open\n\n" + REGISTER,
++            False,
++            False,
++            "; the assumption register could not be read",
++        ),
++        (REGISTER + "## Other\n\nText.\n", True, False, None),
++    ],
++    ids=["inside", "after", "before", "no-fault"],
++)
++def test_forecast_register_reports_an_unclosed_comment(text, present, warned, consequence):
++    issues: list[str] = []
++    register = store.forecast_register("runs/r/deliveries/d", text, issues)
++    assert (register is not None) is present
++    assert ("warning" in (register or {})) is warned
++    if "<!-- open" not in text:
++        assert issues == []
++        return
++    (issue,) = issues
++    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
++    assert issue == (
++        "runs/r/deliveries/d: forecast.md has an HTML comment never closed, opened at line "
++        f"{line}{consequence}"
++    )
++    if warned:
++        assert register["warning"] == store.unclosed_comment_message(
++            next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
++        )
++
++
+ LATER_UNCLOSED = (
+     "## A\n\nBefore.\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+     "## Sources\n\nReal text.\n<!-- never closed\n\nTail text.\n"
+@@ -3417,3 +3475,85 @@ def test_unclosed_html_comment_in_a_later_section_keeps_earlier_sections_parsed(
+     _, problem, out = store.handoff_parts(LATER_UNCLOSED.encode(), False)
+     assert problem is None
+     assert any("never closed" in w for w in out["tableWarnings"])
++
++
++def test_a_forecast_with_a_byte_order_mark_still_yields_its_register(tmp_path):
++    import hashlib
++
++    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
++    folder.mkdir(parents=True)
++    data = b"\xef\xbb\xbf" + REGISTER.encode()
++    (folder / "forecast.md").write_bytes(data)
++    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
++    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
++    issues: list[str] = []
++    model = store.read_model(
++        reads,
++        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
++        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
++        issues,
++    )
++    assert model is not None and not any("could not be read" in i for i in issues)
++    assert model["register"]["rows"] == [["1", "2"]]
++
++
++def _model_of_forecast(tmp_path, text):
++    import hashlib
++
++    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
++    folder.mkdir(parents=True)
++    data = text.encode()
++    (folder / "forecast.md").write_bytes(data)
++    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
++    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
++    return store.read_model(
++        reads,
++        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
++        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
++        [],
++    )
++
++
++def test_read_model_passes_the_register_fault_through_for_a_comment_lost_before_it(tmp_path):
++    text = "## A\n\n<!-- open\n\n" + REGISTER
++    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
++    model = _model_of_forecast(tmp_path, text)
++    assert model is not None
++    assert model["register"] is None
++    assert model["registerFault"] == store.unclosed_comment_message(line)
++
++
++def test_read_model_omits_the_register_fault_for_a_sound_forecast(tmp_path):
++    model = _model_of_forecast(tmp_path, REGISTER)
++    assert model is not None and "registerFault" not in model
++
++
++def test_two_register_sections_warn_only_the_one_holding_the_fault():
++    text = (
++        "## Assumption register\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n"
++        "## Assumption register\n\nx\n<!-- open\n\nTail.\n"
++    )
++    issues: list[str] = []
++    register = store.forecast_register("runs/r/deliveries/d", text, issues)
++    assert len(issues) == 1
++    assert register is not None and register["rows"] == [["1", "2"]]
++    assert "warning" not in register
++
++
++@pytest.mark.parametrize(
++    ("text", "flagged"),
++    [
++        ("## A\n\n<!-- open\n\n" + REGISTER, True),
++        (REGISTER + "<!-- open\n\nTail.\n", False),
++        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", False),
++        (REGISTER + "## Other\n\nText.\n", False),
++    ],
++    ids=["before", "inside", "after", "no-fault"],
++)
++def test_a_register_lost_before_its_heading_carries_a_page_visible_fault(text, flagged):
++    register, fault = store.forecast_register_read("runs/r/deliveries/d", text, [])
++    if flagged:
++        line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
++        assert register is None and fault == store.unclosed_comment_message(line)
++    else:
++        assert fault is None
+diff --git a/tests/test_launch_table_reader_parity.py b/tests/test_launch_table_reader_parity.py
+new file mode 100644
+index 000000000..395c5cbb5
+--- /dev/null
++++ b/tests/test_launch_table_reader_parity.py
+@@ -0,0 +1,75 @@
++"""C1/C4: the launcher's chart-table reader and parser parity agree with the issuer library."""
++
++from deploy_workflow.credit_os.handoff_fields import reader_fields, reader_problems
++from deploy_workflow.credit_os.source import parse_source
++from deploy_workflow.owners import cpos_launch
++from deploy_workflow.owners.cpos_launch_tables import _stated_rows, parser_parity_issues
++
++HEAD = "### Chart data: revenue and EBITDA"
++HEADER = "| Period | Revenue | Adjusted EBITDA | Reporting unit | Basis and limitation |"
++
++
++def _chart(*rows: str) -> str:
++    return "\n".join([HEAD, "", HEADER, "| --- | --- | --- | --- | --- |", *rows])
++
++
++def _revenue_issues(text: str) -> tuple[str, ...]:
++    table = cpos_launch.OWNER_TABLES["CP-1"][0]
++    assert table.heading == HEAD.removeprefix("### ")
++    return cpos_launch.chart_issues(text, table, money="US$m")
++
++
++def test_an_escaped_pipe_stays_inside_its_cell():
++    row = "| FY2025 | 1,200 | 300 | US$m | Adjusted \\| reported basis |"
++    assert _stated_rows(_chart(row), HEAD)[-1][4] == "Adjusted | reported basis"
++    assert _revenue_issues(_chart(row)) == ()
++
++
++def test_an_edge_pipe_row_keeps_its_empty_cell_like_the_library():
++    leading = _stated_rows(_chart("|| a |"), HEAD)[-1]
++    trailing = _stated_rows(_chart("| a ||"), HEAD)[-1]
++    assert leading == ["", "a"]
++    assert trailing == ["a", ""]
++
++
++def test_the_parity_check_accepts_a_byte_order_mark():
++    assert parser_parity_issues("\ufeff# CP-1\n\n## Findings\n\nText.\n", [], []) == []
++
++
++BAD_HEADING = (
++    "# CP-1\n\n## Findings\n\n### Chart data: leverage; covenant headroom\n\n"
++    "| A | B |\n| - | - |\n| 1 | 2 |\n"
++)
++
++
++def _bad_heading_sections() -> list[dict]:
++    return parse_source(BAD_HEADING)
++
++
++def test_a_heading_with_a_semicolon_is_one_problem():
++    assert reader_problems(_bad_heading_sections()) == [
++        "Chart data: leverage; covenant headroom is not in its fixed table"
++    ]
++
++
++def test_parity_is_quiet_when_the_launcher_already_covers_that_heading():
++    text = BAD_HEADING
++    covered = ["`### Chart data: leverage; covenant headroom` is wrong"]
++    assert parser_parity_issues(text, [], covered) == []
++    assert parser_parity_issues(text, [], []) == [
++        "Chart data: leverage; covenant headroom is not in its fixed table"
++    ]
++
++
++def test_reader_fields_issue_string_joins_every_problem():
++    sections = [
++        {"heading": "Reader summary", "level": 3, "blocks": []},
++        {"heading": "Chart data: a", "level": 3, "blocks": []},
++    ]
++    assert reader_fields(sections)["issue"] == (
++        "Reader summary is not in its two tables; Chart data: a is not in its fixed table"
++    )
++    assert reader_problems(sections) == [
++        "Reader summary is not in its two tables",
++        "Chart data: a is not in its fixed table",
++    ]
+diff --git a/tests/test_markdown_comments.py b/tests/test_markdown_comments.py
+new file mode 100644
+index 000000000..aacbb4ca7
+--- /dev/null
++++ b/tests/test_markdown_comments.py
+@@ -0,0 +1,21 @@
++"""The shared comment scan gives the column of the comment it leaves open."""
++
++import pytest
++
++from deploy_vii.markdown_comments import inline_comments, open_comment_scan
++
++
++@pytest.mark.parametrize(
++    ("line", "kept", "column"),
++    [
++        ("<!-- one <!-- two", "", 0),
++        ("a <!-- x --> b <!-- y", "a  b ", 15),
++        ("a <!-- x `<!--`", "a ", 2),
++        ("a <!-- x --> b", "a  b", None),
++        ("no comment", "no comment", None),
++        ("a <!--> b <!---> c <!-- z", "a  b  c ", 19),
++    ],
++)
++def test_open_comment_scan_gives_the_column_of_the_comment_left_open(line, kept, column):
++    assert open_comment_scan(line) == (kept, column)
++    assert inline_comments(line) == (kept, column is not None)
+diff --git a/tests/test_react_coverage.py b/tests/test_react_coverage.py
+index db71c6a81..80e52dad5 100644
+--- a/tests/test_react_coverage.py
++++ b/tests/test_react_coverage.py
+@@ -886,3 +886,18 @@ def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
+     key = "cp-2/reader-summary/bottomline"
+     texts = [f["text"] for f in page["facts"] if f["field"] == key]
+     assert texts == ["Net leverage fell to 4.8x."]
++
++
++@pytest.mark.parametrize(
++    "cell", ["Not calculable: negative EBITDA", "not supplied: cash not stated"]
++)
++def test_stated_gaps_counts_every_reader_stated_gap_wording(cell: str) -> None:
++    """A leverage cell the reader accepts as a stated gap counts on Coverage in any wording."""
++    snapshot = _snapshot()
++    cp1 = snapshot["workspace"]["outputs"]["a1/CP-1.md"]
++    table = snapshot["workspace"]["handoffs"][cp1["sha256"]][0]["blocks"][0]
++    table["rows"][1]["cells"][2] = cell
++    page = coverage.coverage(snapshot)
++    assert page is not None
++    # One chart gap entry plus the one stated cell.
++    assert page["issuers"][0]["runs"][0]["cells"]["CP-1"] == {"state": "assessed", "gaps": 2}
+diff --git a/tests/test_stated_gap_fixture.py b/tests/test_stated_gap_fixture.py
+new file mode 100644
+index 000000000..0d8ef2e6d
+--- /dev/null
++++ b/tests/test_stated_gap_fixture.py
+@@ -0,0 +1,23 @@
++"""READER_STATED_GAP against the case list the web's STATED_GAP_CELL also reads."""
++
++import json
++from pathlib import Path
++
++import pytest
++
++from deploy_workflow.credit_os.handoff_fields import READER_STATED_GAP
++
++_CASES = json.loads(
++    (Path(__file__).parent / "fixtures" / "stated-gap" / "cases.json").read_text("utf-8")
++)["cases"]
++
++
++@pytest.mark.parametrize("case", _CASES, ids=[c["text"] or "empty" for c in _CASES])
++def test_reader_stated_gap_matches_the_shared_cases(case: dict[str, object]) -> None:
++    assert bool(READER_STATED_GAP.match(str(case["text"]))) is case["gap"]
++
++
++@pytest.mark.parametrize("case", [c for c in _CASES if c["gap"]], ids=lambda c: c["text"])
++def test_gap_reason_reads_as_the_shared_cases_state(case: dict[str, object]) -> None:
++    # The reading `_gap_reasons` gives a gap cell.
++    assert str(case["text"]).partition(":")[2].strip() == case["reason"]

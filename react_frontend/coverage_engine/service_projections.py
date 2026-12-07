@@ -1,5 +1,6 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from datetime import date
@@ -183,14 +184,49 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
         yield from (row for row in rows if row["key"] in items)
         return
     for row in rows:
-        if _listed(row, items):
+        legs = [k for k in _LEGS if k in row]
+        if not legs:
+            if _listed(row, items):
+                yield row
+        elif row.get("key") in items:
             yield row
         else:
-            nested = {
-                k: [leg for leg in row[k] or () if _listed(leg, items)] for k in _LEGS if k in row
-            }
+            # The parent's own identifiers are its representative tranche's, copied up: only a
+            # tranche's own identifiers list it, so a listed FIGI gives that tranche alone.
+            nested = {k: [leg for leg in row[k] or () if _listed(leg, items)] for k in legs}
             if any(nested.values()):
                 yield dict(row, **nested)
+
+
+_PERIOD_KEY = re.compile(r"([A-Z0-9]+):(\d{4})-Q([1-4])")
+# Months a period of each kind spans, so the longer period of one end quarter can be preferred.
+_DURATION = {"FQ": 3, "Q": 3, "H": 6, "9M": 9, "LTM": 12, "FY": 12}
+
+
+def _months(period: str) -> int:
+    found = _PERIOD_KEY.fullmatch(period)
+    return _DURATION.get(found[1], 0) if found else 0
+
+
+def chronological(period: str) -> tuple[int, int, str]:
+    """Oldest end quarter first; within one end quarter, the longer duration first."""
+    found = _PERIOD_KEY.fullmatch(period)
+    if not found:
+        return 0, 0, period
+    return int(found[2]) * 4 + int(found[3]), -_months(period), found[1]
+
+
+def default_periods(observed: Iterable[str]) -> list[str]:
+    """Every observed period in chronological order, ratio series mixing FY and FQ (spec 2.1).
+
+    Each key keeps its kind, and cohort statistics stay within a kind and end quarter. Keys that
+    state no kind and end quarter keep their given order and cannot share an axis with keys that
+    do."""
+    unique = list(dict.fromkeys(observed))
+    unparsed = [p for p in unique if _PERIOD_KEY.fullmatch(p) is None]
+    if unparsed and len(unparsed) < len(unique):
+        raise ValueError("series: period keys without a kind and end quarter cannot be ordered")
+    return unique if unparsed else sorted(unique, key=chronological)
 
 
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
@@ -259,7 +295,7 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
 def _currency(row: Row, field: str, record: Any, unit: str) -> str:
     if field in qe._RV_SIZE_FIELDS:
         return unit.upper()
-    rv = _mapping(row.get("rv"))
+    rv = _mapping(row.get("rv")) if field.startswith("rv.") else {}
     rec_ccy = _mapping(record).get("Currency") or _mapping(record).get("currency")
     raw = rec_ccy or rv.get("Currency") or rv.get("currency") or row.get("currency")
     return raw.strip().upper() if isinstance(raw, str) else ""
@@ -288,13 +324,49 @@ def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] |
     return (kind, code, scale or "") if code is not None else None
 
 
+# Tie-break between kinds of equal duration at one end quarter: LTM over FY, then the shorter kinds.
+_KIND_PREFERENCE = {"LTM": 3, "FY": 2, "9M": 1, "H": 1, "Q": 0, "FQ": 0}
+
+
+def _delta_rank(period: str) -> tuple[int, int, int]:
+    found = _PERIOD_KEY.fullmatch(period)
+    kind = _KIND_PREFERENCE.get(found[1], 0) if found else 0
+    return chronological(period)[0], _months(period), kind
+
+
+def delta_period(row: Row, benchmark: Row, period: str | None) -> tuple[str | None, str | None]:
+    """The period a delta compares and, when none is common, the reason there is no delta.
+
+    A named period is used as given. Otherwise the latest period key (kind and end quarter) both
+    issuers carry, never each issuer's own latest period of whatever kind. One end quarter shared
+    by several kinds takes the longer duration, and at equal duration the kind order is fixed:
+    LTM over FY over H over FQ (never the set's iteration order)."""
+    if period:
+        return period, None
+    own, other = (
+        {k for k, v in _mapping(r.get("ratios")).items() if isinstance(v, Mapping)}
+        for r in (row, benchmark)
+    )
+    if not own or not other:
+        return None, None
+    if common := own & other:
+        return max(common, key=_delta_rank), None
+    return None, "No common period of the same kind and end quarter."
+
+
 def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
     deltas = {}
     row, benchmark = (
         dict(r, ratios=_mapping(r.get("ratios")), rv=_mapping(r.get("rv")))
         for r in (row, benchmark)
     )
+    period, gap = delta_period(row, benchmark, period)
     fields, bench_fields = _metric_fields(row, period), _metric_fields(benchmark, period)
+    if gap:
+        fields, bench_fields = (
+            {k: v for k, v in f.items() if not k.startswith("cp1.ratio.")}
+            for f in (fields, bench_fields)
+        )
     for field in fields.keys() & bench_fields.keys():
         own, other = fields[field], bench_fields[field]
         value = qe._number(qe._field(row, own, period))

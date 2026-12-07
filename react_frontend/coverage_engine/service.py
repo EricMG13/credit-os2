@@ -1,6 +1,7 @@
 """Authorize and serve Coverage reads from retained caller snapshots."""
 
 import json
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -272,7 +273,7 @@ class CoverageService:
         if "periods" not in payload:
             observed = dict.fromkeys(period for line in points.values() for period in line)
             known = [period for period in entry.payload.get("periods", ()) if period in observed]
-            periods = list(dict.fromkeys([*known, *observed]))
+            periods = project.default_periods([*known, *observed])
         if len(periods) > 40:
             raise ValueError("series: at most 40 periods")
         data = project.transform(points, periods, payload, partial(self._register, entry, context))
@@ -288,13 +289,21 @@ class CoverageService:
         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
             raise ValueError("invalid benchmarkId or periodKey")
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        projected = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+        projected = list(
+            project.project_rows(self._rows(principal, entry, scope), ref, instruments)
+        )
+        wanted = {*ids, benchmark_id}
+        counts = Counter(row["key"] for row in projected if row["key"] in wanted)
+        if repeated := sorted(key for key, count in counts.items() if count > 1):
+            raise ValueError(f"compare: key {repeated[0]} is not unique in this snapshot")
         rows = {row["key"]: row for row in projected}
         benchmark = rows.get(benchmark_id)
         columns = []
         for row in (rows[key] for key in ids if key in rows):
             deltas = project.delta(row, benchmark, period) if benchmark is not None else {}
-            columns.append(dict(row, isBenchmark=row is benchmark, deltaVsBenchmark=deltas))
+            used, gap = project.delta_period(row, benchmark or {}, period)
+            column = dict(row, isBenchmark=row is benchmark, deltaVsBenchmark=deltas)
+            columns.append(column | {"deltaPeriod": used, "deltaGap": gap})
         data = {"columns": columns, "benchmarkId": benchmark and benchmark["key"]}
         return self._envelope(entry, data)
 

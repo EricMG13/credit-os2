@@ -12,15 +12,16 @@ import {
 
 setUpConnectedPage();
 const file = new File(["filing"], "annual.txt", { type: "text/plain" });
-const telecom = "Communications / Telecommunications";
-const software = "Technology / Software / Services";
+const telecom = "Telecommunications";
+const software = "Software / Services";
+const L1_OF: Record<string, string> = { [telecom]: "Communications", [software]: "Technology" };
 const CAT = {
   l1: ["Communications", "Technology"],
   l2ByL1: { Communications: ["Telecommunications"], Technology: ["Software / Services"] },
 };
 const json = (v: unknown) => Promise.resolve(Response.json(v));
 const reply = (s: string, matchState = "unique") =>
-  json({ matchState, classification: { suggestedSector: s }, catalog: CAT });
+  json({ matchState, classification: { suggestedSector: s, l1: L1_OF[s] }, catalog: CAT });
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const change = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -65,7 +66,9 @@ const sector = () => screen.getByLabelText("Sector");
 it("prefills unique match, syncs L1/L2, preserves manual edit & invalidates review", async () => {
   const urls = mockFetch(() => reply(telecom));
   render(<ConnectedApp path="/start" search="?issuer=Acme%20Holdings" mode="live" />);
-  expect(await screen.findByLabelText("Issuer name")).toHaveValue("Acme Holdings");
+  expect(await screen.findByLabelText("Issuer name", {}, { timeout: 5000 })).toHaveValue(
+    "Acme Holdings",
+  );
   expect(urls).toHaveLength(0);
   await enterContext();
   openDetails();

@@ -134,7 +134,9 @@ def test_numeric_equality_rejects_invalid_operands(op: str, bound: object) -> No
     [
         ({"op": "eq", "value": 2}, "a"),
         ({"op": "eq", "value": "2.0"}, "a"),
-        ({"op": "eq", "value": 2, "includeMissing": True}, "a"),
+        ({"op": "eq", "value": 2, "includeMissing": True}, "adefghi"),
+        ({"op": "in", "values": [2, 9], "includeMissing": True}, "abdefghi"),
+        ({"op": "in", "values": [2, 9], "includeMissing": "true"}, "ab"),
         ({"op": "eq", "value": None}, "defghi"),
         ({"op": "in", "values": ["2.0", 9]}, "ab"),
         ({"op": "in", "values": ["NR", 9]}, "bdefghi"),
@@ -244,3 +246,28 @@ def test_rv_size_currency_uses_currency_hints(
     row = RvRow("T", 2, {"Currency": RvValue(fallback)})
     tab = TabRead("T", "rows", (row,), {"Size": f"Size ({hint})"}, False, now, (), ())
     assert qe.rv_book_instruments(RvBookRead(now, (tab,)))[0]["size_currency"] == expected
+
+
+def test_instruments_mode_cohort_counts_issuers_not_tranches() -> None:
+    from react_frontend.coverage_engine import service_projections as sp
+
+    rows = [_ratio_row("a", 10, USD), _ratio_row("b", 50, USD), _ratio_row("c", 60, USD)]
+    rows[2]["tranches"] = [{"key": f"figi:T{i}"} for i in range(5)]
+    for instruments in (False, True):
+        projected = list(sp.project_rows(rows, {"kind": "none"}, instruments))
+        assert len(projected) == (7 if instruments else 3)
+        stats = qe.evaluate_query(projected, SPEC).cohort_stats
+        assert stats and stats.count == 3 and stats.median == Decimal(50)
+    projected = list(sp.project_rows([rows[0], rows[2]], {"kind": "none"}, True))
+    result = qe.evaluate_query(projected, SPEC)
+    assert result.cohort_stats is None and result.cohort_qualifying_count == 2
+
+
+def test_numeric_equality_honours_include_missing_like_the_text_path() -> None:
+    rows = [{"key": "a", "ratingRank": 10}, {"key": "b", "ratingRank": 12}, {"key": "c"}]
+    rows += [{"key": "d", "ratingRank": None}]
+    node = {"field": "rating.rank", "op": "in", "values": [10, 11], "includeMissing": True}
+    result = qe.evaluate_query(rows, {"filter": node})
+    assert [row["key"] for row in result.rows] == ["a", "c", "d"]
+    node = node | {"includeMissing": False}
+    assert [r["key"] for r in qe.evaluate_query(rows, {"filter": node}).rows] == ["a"]

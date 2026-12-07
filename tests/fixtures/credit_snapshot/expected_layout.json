@@ -1,0 +1,759 @@
+{
+ "note": "Hand-written from CS-1, CS-9 to CS-11, CS-R9 to CS-R12, CS-R14, CS-R15, RC36, RC40, RC41 and the approved Snapshot mock-up (structure only). Geometry is relative to the grid, never an absolute address. `block` is the Sources Block name; `head` is the text of the block's `(title)` Sources row where the block has one.",
+ "snapshot": {
+  "grid": {
+   "columns": 48,
+   "half": 24
+  },
+  "title_band_rows": 2,
+  "title_band_blocks": [
+   "Page"
+  ],
+  "title_band_header_rows": [
+   "Run date",
+   "Pathway",
+   "Run kind"
+  ],
+  "bands": [
+   {
+    "name": "profile beside recommendation",
+    "stack": [
+     {
+      "side": "left",
+      "blocks": [
+       {
+        "block": "Header",
+        "side": "left",
+        "head": "Company profile",
+        "optional": false,
+        "profile_rows": [
+         "Company",
+         "Sector",
+         "Country",
+         "Issuer FIGI"
+        ]
+       },
+       {
+        "block": "Shareholders",
+        "side": "left",
+        "head": null,
+        "optional": false
+       },
+       {
+        "block": "Corporate ratings",
+        "side": "left",
+        "head": null,
+        "optional": false
+       }
+      ]
+     },
+     {
+      "side": "right",
+      "blocks": [
+       {
+        "block": "Recommendation",
+        "side": "right",
+        "head": "Recommendation",
+        "optional": false
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "name": "kpi strip",
+    "blocks": [
+     {
+      "block": "Key figures",
+      "side": "full",
+      "head": null,
+      "optional": false
+     }
+    ]
+   },
+   {
+    "name": "transaction",
+    "blocks": [
+     {
+      "block": "Transaction summary",
+      "side": "full",
+      "head": "Transaction summary and new issues",
+      "optional": false
+     },
+     {
+      "block": "New issue",
+      "side": "full",
+      "head": null,
+      "optional": true
+     }
+    ]
+   },
+   {
+    "name": "capital structure",
+    "blocks": [
+     {
+      "block": "Capital structure",
+      "side": "full",
+      "head": "Capital structure",
+      "optional": false
+     }
+    ]
+   },
+   {
+    "name": "halves",
+    "left": [
+     {
+      "block": "Business description",
+      "side": "left",
+      "head": "Business description",
+      "optional": false
+     },
+     {
+      "block": "Investment thesis",
+      "side": "left",
+      "head": "Investment thesis",
+      "optional": false
+     },
+     {
+      "block": "Strengths and weaknesses",
+      "side": "left",
+      "head": "Credit summary",
+      "optional": false
+     },
+     {
+      "block": "Historical performance",
+      "side": "left",
+      "head": "Historical performance",
+      "optional": false
+     },
+     {
+      "block": "Near-term events",
+      "side": "left",
+      "head": "Catalysts and near-term events",
+      "optional": false
+     },
+     {
+      "block": "Monitoring triggers",
+      "side": "left",
+      "head": null,
+      "optional": true
+     },
+     {
+      "block": "EBITDA bridge",
+      "side": "left",
+      "head": "EBITDA adjustments",
+      "optional": false
+     }
+    ],
+    "right": [
+     {
+      "block": "Scorecard",
+      "side": "right",
+      "head": "Scorecard",
+      "optional": false
+     },
+     {
+      "block": "Financials",
+      "side": "right",
+      "head": "Financials",
+      "optional": false
+     },
+     {
+      "block": "Balance sheet and credit metrics",
+      "side": "right",
+      "head": "Balance sheet and credit metrics",
+      "optional": false
+     },
+     {
+      "block": "Net leverage and interest cover",
+      "side": "right",
+      "head": "Net leverage and interest cover",
+      "optional": false
+     }
+    ]
+   },
+   {
+    "name": "peers",
+    "blocks": [
+     {
+      "block": "Peers and relative value",
+      "side": "full",
+      "head": "Peers and relative value",
+      "optional": false
+     }
+    ]
+   }
+  ],
+  "profile_order": [
+   [
+    "Header",
+    "Company"
+   ],
+   [
+    "Header",
+    "Sector"
+   ],
+   [
+    "Header",
+    "Country"
+   ],
+   [
+    "Shareholders",
+    "Shareholders"
+   ],
+   [
+    "Corporate ratings",
+    "Moody's"
+   ],
+   [
+    "Header",
+    "Issuer FIGI"
+   ]
+  ],
+  "ratings_one_row": [
+   "Moody's",
+   "S&P",
+   "Fitch"
+  ],
+  "kpi_tiles": [
+   "Credit Score",
+   "Valuation",
+   "Net leverage",
+   "Interest cover",
+   "Liquidity",
+   "Enterprise value"
+  ],
+  "capital_structure_fixed_rows": [
+   "Finance leases",
+   "Total debt",
+   "Cash",
+   "Equity (implied)",
+   "Enterprise value"
+  ],
+  "capital_structure_headers": {
+   "Principal": "Outstanding",
+   "FIGI": "FIGI",
+   "Facility rating": "Facility ratings",
+   "Structuring multiple": "Structuring multiple",
+   "Multiple": "Multiple",
+   "Bid": "Bid",
+   "Ask": "Ask"
+  },
+  "new_issue": {
+   "header_texts": {
+    "Tranche size, m": "Tranche size, m"
+   },
+   "adjacent_pairs": [
+    [
+     "Talk spread low (bps)",
+     "Talk spread high (bps)"
+    ],
+    [
+     "Talk OID low",
+     "Talk OID high"
+    ]
+   ],
+   "analyst_columns": [
+    "Borrower",
+    "FIGI",
+    "Debt type",
+    "Expected ratings",
+    "Covenant score",
+    "Commit date"
+   ],
+   "placeholders": {
+    "FIGI": "FIGI",
+    "Covenant score": "score",
+    "Commit date": "date"
+   }
+  },
+  "peers_columns": [
+   "Name",
+   "FIGI",
+   "Ratings",
+   "Margin",
+   "Mid",
+   "1M change",
+   "YTD change",
+   "3Y DM",
+   "Net leverage",
+   "EBITDA margin",
+   "Position vs issuer"
+  ],
+  "peers_market_columns": [
+   "Mid",
+   "1M change",
+   "YTD change",
+   "3Y DM"
+  ],
+  "ebitda_adjustments_order": [
+   "Reported EBITDA",
+   "Restructuring costs",
+   "Run-rate synergies",
+   "Pro forma acquisition EBITDA",
+   "Other adjustments",
+   "Structuring EBITDA",
+   "Less unrealised add-backs",
+   "Adj. EBITDA"
+  ],
+  "financials_rows": [
+   {
+    "label": "Revenue",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Revenue"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "YoY",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Revenue YoY"
+    },
+    "style": "ratio"
+   },
+   {
+    "label": "Gross profit",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Gross profit"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "YoY",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Gross profit YoY"
+    },
+    "style": "ratio"
+   },
+   {
+    "label": "Margin",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Gross profit margin"
+    },
+    "style": "ratio"
+   },
+   {
+    "label": "Adj. EBITDA",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Adj. EBITDA"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "YoY",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Adj. EBITDA YoY"
+    },
+    "style": "ratio"
+   },
+   {
+    "label": "Margin",
+    "mirrors": {
+     "section": "Income statement",
+     "row": "Adj. EBITDA margin"
+    },
+    "style": "ratio"
+   },
+   {
+    "label": "Cash interest",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Cash interest"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Leases",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Leases"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Cash tax",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Cash taxes"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Other",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Other"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "FFO",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "FFO"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "Working capital",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Change in working capital"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "CFO",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "CFO"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "Capex",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Capex and intangibles"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "FCF",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "FCF"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "Net change in cash",
+    "mirrors": {
+     "section": "Cash flow",
+     "row": "Net cash flow"
+    },
+    "style": "subtotal"
+   }
+  ],
+  "balance_rows": [
+   {
+    "label": "Cash",
+    "mirrors": {
+     "section": "Balance sheet",
+     "row": "Cash"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Total debt",
+    "mirrors": {
+     "section": "Balance sheet",
+     "row": "Total debt"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "Net debt",
+    "mirrors": {
+     "section": "Balance sheet",
+     "row": "Net debt"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "LTM Adj. EBITDA",
+    "mirrors": {
+     "section": "Credit metrics",
+     "row": "LTM Adj. EBITDA"
+    },
+    "style": "memo"
+   },
+   {
+    "label": "Senior secured leverage",
+    "mirrors": {
+     "section": "Credit metrics",
+     "row": "Senior secured leverage"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Net leverage",
+    "mirrors": {
+     "section": "Credit metrics",
+     "row": "Net leverage"
+    },
+    "style": "subtotal"
+   },
+   {
+    "label": "Interest cover",
+    "mirrors": {
+     "section": "Credit metrics",
+     "row": "Interest cover"
+    },
+    "style": "plain"
+   },
+   {
+    "label": "Liquidity",
+    "mirrors": {
+     "section": "Balance sheet",
+     "row": "Liquidity"
+    },
+    "style": "memo"
+   }
+  ],
+  "periods": {
+   "full": [
+    "FY2024",
+    "FY2025"
+   ],
+   "no_scorecard": [
+    "FY2024",
+    "FY2025"
+   ],
+   "tdg_cp1": [
+    "FY2023",
+    "FY2024"
+   ],
+   "interim": [
+    "FY2023",
+    "FY2024",
+    "FY2025",
+    "9M 2024",
+    "9M 2025",
+    "LTM FY2025",
+    "PF LTM"
+   ],
+   "interim_adjusted": [
+    "FY2023",
+    "FY2024",
+    "FY2025",
+    "9M 2024",
+    "9M 2025",
+    "LTM FY2025",
+    "PF LTM"
+   ],
+   "interim_unclassified": [
+    "FY2023",
+    "FY2024",
+    "FY2025",
+    "9M 2024",
+    "9M 2025",
+    "LTM FY2025",
+    "PF LTM"
+   ]
+  },
+  "ltm_column": {
+   "interim": "LTM FY2025",
+   "interim_adjusted": "LTM FY2025",
+   "interim_unclassified": "LTM FY2025"
+  },
+  "chart": {
+   "candidates": "fiscal-year columns oldest first, then LTM, then PF, of the Snapshot's period columns",
+   "series": [
+    {
+     "row": [
+      "Credit metrics",
+      "Net leverage"
+     ],
+     "colour": "1D4ED8"
+    },
+    {
+     "row": [
+      "Credit metrics",
+      "Interest cover"
+     ],
+     "colour": "8E8E96"
+    }
+   ],
+   "expected": {
+    "interim": [
+     "FY2023",
+     "FY2024",
+     "FY2025",
+     "LTM FY2025"
+    ],
+    "interim_adjusted": null,
+    "interim_unclassified": null,
+    "full": null,
+    "no_scorecard": null,
+    "tdg_cp1": null
+   },
+   "gap_line_block": "Net leverage and interest cover"
+  },
+  "liquidity_tile": {
+   "interim": {
+    "mirrors_row": "Liquidity",
+    "column": "LTM FY2025"
+   },
+   "full": {
+    "mirrors_row": "Cash",
+    "second_line_contains": "cash only"
+   }
+  },
+  "total_debt_multiples": {
+   "Structuring multiple": [
+    "Credit metrics",
+    "Total-debt Structuring multiple"
+   ],
+   "Multiple": [
+    "Credit metrics",
+    "Total-debt Multiple"
+   ],
+   "column": "LTM"
+  },
+  "print": {
+   "paper_size": 8,
+   "orientation": "landscape",
+   "margins_in": 0.25,
+   "centred": true,
+   "fit_width": 1,
+   "title_rows": "$1:$2",
+   "freeze": "A3",
+   "gridlines": false,
+   "scale_floor": 0.6,
+   "printable_points": [
+    1154.6,
+    805.9
+   ]
+  },
+  "growth_rows": [
+   "Revenue YoY",
+   "Gross profit YoY",
+   "Adj. EBITDA YoY"
+  ],
+  "growth_red": "DC2626",
+  "outstanding_column": {
+   "full": "FY2025",
+   "no_scorecard": "FY2025",
+   "tdg_cp1": "FY2024"
+  },
+  "short_labels": [
+   "Scale",
+   "Position",
+   "Regul.",
+   "Tech",
+   "Barriers",
+   "Lever.",
+   "FCF",
+   "Liquid.",
+   "Rating trend",
+   "Geogr.",
+   "Mix",
+   "Share",
+   "Cust.",
+   "Access",
+   "Matur.",
+   "Cover",
+   "Policy"
+  ],
+  "scorecard_factors": [
+   "Scale",
+   "Market position",
+   "Regulatory exposure",
+   "Technology",
+   "Barriers to entry",
+   "Leverage",
+   "Free cash flow",
+   "Liquidity",
+   "Rating trend",
+   "Geographic diversification",
+   "Product diversification",
+   "Market share",
+   "Customer concentration",
+   "Market access",
+   "Maturity profile",
+   "Interest cover",
+   "Financial policy"
+  ],
+  "ebitda_adjustments_not_drawn": [
+   "Adjusted EBITDA"
+  ],
+  "peer_names_full": [
+   "Alder Valves plc",
+   "Birch Pumps Inc.",
+   "Cedar Controls AG",
+   "Dune Hydraulics Ltd",
+   "Elm Fluid Systems"
+  ],
+  "credit_score_second_line": {
+   "full": "17 factors · stable",
+   "note": "CS-R15 (RD2): the Credit Score tile's second line; factor count (CP-2's 17 Levels) and direction (Credit Direction Stable, lower-cased) from the handoff. Cases without CP-2 have no pinned second line."
+  },
+  "model_source_columns": {
+   "note": "RC1, RC37(2): a Model Sources row names the column as the source table wrote it. The Balance sheet `Net debt` row is read from the handoff's Net debt data table, whose period labels carry a date (CP-1.md lines 78 and 79; the retained TransDigm lines 377 and 378). Every other mirrored row's source writes the plain period label, which is the Model's header label (RC36).",
+   "Balance sheet|Net debt": {
+    "full": {
+     "FY2024": "FY2024 / 2024-12-31",
+     "FY2025": "FY2025 / 2025-12-31"
+    },
+    "no_scorecard": {
+     "FY2024": "FY2024 / 2024-12-31",
+     "FY2025": "FY2025 / 2025-12-31"
+    },
+    "tdg_cp1": {
+     "FY2023": "FY2023 / 2023-09-30",
+     "FY2024": "FY2024 / 2024-09-30"
+    }
+   }
+  }
+ },
+ "inputs": {
+  "order": [
+   [
+    "Credit Score",
+    "Credit Score from factors",
+    "Confirmation",
+    "Reference unit"
+   ],
+   [
+    "Instruments"
+   ],
+   [
+    "Market identifiers"
+   ],
+   [
+    "Quotes as entered"
+   ],
+   [
+    "Reference medians"
+   ],
+   [
+    "Equity value"
+   ],
+   [
+    "Assessments"
+   ],
+   [
+    "Operating model"
+   ]
+  ],
+  "equity_inputs_analyst": [
+   [
+    "Equity value",
+    "Equity value",
+    "Value"
+   ],
+   [
+    "Equity value",
+    "EV multiple",
+    "Value"
+   ]
+  ],
+  "assessment_rows": [
+   "Management",
+   "Sector Outlook",
+   "Sponsor Quality"
+  ],
+  "operating_model_rows": [
+   "Order backlog",
+   "Aftermarket share of sales"
+  ]
+ }
+}

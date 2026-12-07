@@ -325,6 +325,8 @@ def _eval_leaf(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
 def _eval_equality(node: Row, op: str, value: Any, *, numeric: bool) -> bool:
     bounds = node["values"] if op == "in" else (node["value"],)
     if numeric:
+        if value is None and node.get("includeMissing") is True:
+            return True
         # Validation ensures only explicit missing sentinels normalize to None.
         return any(value == _number(bound) for bound in bounds)
     if value in _MISSING:
@@ -386,7 +388,8 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
         value, grain = values.get(metric), values.get("cohort_key")
         if isinstance(value, Mapping):
             grain, value = value.get("cohort_key", grain), value.get("value")
-        observations.append((row["key"], value, _period_grain(grain, parts)))
+        # One observation per issuer: an instrument row carries its issuer's key as `issuerKey`.
+        observations.append((row.get("issuerKey", row["key"]), value, _period_grain(grain, parts)))
     if (requested := spec.get("cohortKey")) is None:
         grains = {key for _, _, key in observations if key}
         keys = {key for _, value, key in observations if key and an.finite(value)} or grains

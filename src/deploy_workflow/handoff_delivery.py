@@ -471,7 +471,9 @@ def table_faults(text: str) -> tuple[str, ...]:
     return tuple(faults)
 
 
-_SEPARATOR_LIKE = re.compile(r"\|[\s:|-]*-[\s:|-]*")
+# Kept matched with `credit_os.source.SEPARATOR_LIKE`; only equivalent to the plain pattern
+# under `fullmatch`.
+_SEPARATOR_LIKE = re.compile(r"\|(?=[^-]*-)[\s:|-]*")
 BLANK_SPLITS = (
     " (a blank line splits a table: remove it, or give these rows their own header and separator)"
 )

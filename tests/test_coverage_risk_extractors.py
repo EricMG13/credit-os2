@@ -37,8 +37,12 @@ def test_structured_inputs() -> None:
     rec = extract_recovery(sections=sections("CP-4C"))
     assert rec.scenarios["Base"].fulcrum_class == "Senior unsecured notes"
     ds = extract_downside_stress(sections=sections("CP-2A"))
-    fcf = next(d for d in ds.dumbbells if d.metric == "Stressed FCF (USD millions)")
-    assert (fcf.base_value, fcf.downside_value, fcf.gap_reason) == (10, Decimal("-5.125"), None)
+    # ruling 2026-12-06 D2: the proof CP-2A designates s02 Downside, so s00 -> s02, gaps kept
+    assert ds.gap_reason is None and [d.downside_scenario for d in ds.dumbbells] == [
+        "s02",
+        "s02",
+        "s02",
+    ]
 
 
 def test_covenant_eligibility_and_units() -> None:
@@ -157,3 +161,238 @@ Not supplied: no downside case{" | " * (2 + header.count("|"))}""")
     metrics = _table("T2DS.4\nMetric | Base | Downside | Other | Base\nCover | 3 | 1 | 9 | 7")
     (bar,) = extract_downside_stress(markdown=impostor + metrics).dumbbells
     assert (bar.base_value, bar.downside_scenario, bar.downside_value) == (3, "Downside", 1)
+
+
+_SHOCKS = "Scenario ID | Name | EBITDA decline s | Cash-interest increase k\n"
+
+
+def _downside(names: tuple[str, str, str], s1: str, s2: str, header: str) -> object:
+    t1 = _table(
+        f"T2DS.1 Scenarios\n{_SHOCKS}s00 | {names[0]} | 0 | 0\n"
+        f"s01 | {names[1]} | {s1}\ns02 | {names[2]} | {s2}"
+    )
+    t4 = _table(f"T2DS.4\n{header}\nCover | 3 | 7.5 | 4.3")
+    return extract_downside_stress(markdown=t1 + t4)
+
+
+def test_downside_is_the_designated_scenario_not_the_summed_one() -> None:
+    # S01 -30% / 7.5x would lose a unit-mixing sum to S02 -5% + 100 bps / 4.3x.
+    prof = _downside(
+        ("Control", "Downside", "Rate shock"),
+        "-30% | 0%",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert (bar.downside_scenario, bar.downside_value) == ("s01", Decimal("7.5"))
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+
+
+def test_no_designated_downside_is_an_explicit_gap() -> None:
+    prof = _downside(
+        ("Control", "Cost shock", "Rate shock"),
+        "-30% | 0%",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert prof.dumbbells == () and prof.gap_reason  # type: ignore[attr-defined]
+    two = _downside(
+        ("Control", "Downside", "Severe"), "-5% | 0", "-30% | 0", "Metric | s00 | s01 | s02"
+    )
+    assert two.dumbbells == () and "Several" in str(two.gap_reason)  # type: ignore[attr-defined]
+
+
+def test_unreadable_shock_is_never_read_as_zero() -> None:
+    prof = _downside(
+        ("Control", "Cost shock", "Rate shock"),
+        "Not supplied | Not supplied",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert prof.dumbbells == () and prof.gap_reason  # type: ignore[attr-defined]
+    named = _downside(
+        ("Control", "Downside", "Rate shock"),
+        "Not supplied | Not supplied",
+        "-5% | 100 bps",
+        "Metric | s00 | s01 | s02",
+    )
+    assert [d.downside_scenario for d in named.dumbbells] == ["s01"]  # type: ignore[attr-defined]
+
+
+_DHEAD = (
+    "Scenario ID | Name | {des} | EBITDA decline s | Cash-interest increase k"
+    " | Anchor | Category | Source | Notes"
+)
+
+
+def _designated(
+    rows: tuple[tuple[str, str, str, str, str], ...], t4: str, des: str = "Designation"
+) -> object:
+    body = "".join(f"\n{sid} | {n} | {d} | {e} | {k} | a | c | s | n" for sid, n, d, e, k in rows)
+    t1 = _table("T2DS.1 Scenarios\n" + _DHEAD.format(des=des) + body)
+    return extract_downside_stress(markdown=t1 + _table(f"T2DS.4\n{t4}"))
+
+
+_T4 = "Metric | s00 | s01 | s02 | s03\nCover | 3 | 2.5 | 1.4 | 2.0"
+_STRESS_ROWS = (
+    ("s00", "Unchanged control", "Control", "0", "0"),
+    ("s01", "Moderate joint stress", "Sensitivity", "20%", "30%"),
+    ("s02", "Adverse joint stress", "Downside", "40%", "30%"),
+    ("s03", "Severe rate stress", "Sensitivity", "0%", "60%"),
+)
+_SHOCK_ROWS = (
+    ("s00", "Unchanged", "Control", "0", "0"),
+    ("s01", "Cost shock", "Sensitivity", "20%", "0%"),
+    ("s02", "Rate shock", "Downside", "0%", "60%"),
+    ("s03", "Joint shock", "Sensitivity", "10%", "10%"),
+)
+
+
+def _with(rows: tuple[tuple[str, ...], ...], **designation: str) -> tuple[tuple[str, ...], ...]:
+    return tuple((r[0], r[1], designation.get(r[0], r[2]), *r[3:]) for r in rows)
+
+
+def test_designation_column_picks_downside_over_stress_names() -> None:
+    prof = _designated(_STRESS_ROWS, _T4, des="DESIGNATION")  # type: ignore[arg-type]
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert (bar.base_scenario, bar.downside_scenario) == ("s00", "s02")
+    assert (bar.base_value, bar.downside_value) == (Decimal(3), Decimal("1.4"))
+    assert prof.scenarios[2].designation == "Downside"  # type: ignore[attr-defined]
+
+
+def test_designation_zero_or_several_downside_is_an_explicit_gap() -> None:
+    zero = _designated(_with(_SHOCK_ROWS, s02="Sensitivity"), _T4)  # type: ignore[arg-type]
+    assert zero.dumbbells == ()  # type: ignore[attr-defined]
+    assert "No scenario is designated Downside in T2DS.1" in str(zero.gap_reason)  # type: ignore[attr-defined]
+    two = _designated(_with(_SHOCK_ROWS, s01="Downside"), _T4)  # type: ignore[arg-type]
+    assert two.dumbbells == ()  # type: ignore[attr-defined]
+    assert "Several scenarios are designated Downside in T2DS.1: s01, s02" in str(two.gap_reason)  # type: ignore[attr-defined]
+
+
+def test_designation_without_control_is_an_explicit_gap() -> None:
+    prof = _designated(_with(_SHOCK_ROWS, s00="Sensitivity"), _T4)  # type: ignore[arg-type]
+    assert prof.dumbbells == ()  # type: ignore[attr-defined]
+    assert "No scenario is designated Control in T2DS.1" in str(prof.gap_reason)  # type: ignore[attr-defined]
+
+
+def test_designation_with_two_control_rows_is_an_explicit_gap() -> None:
+    prof = _designated(_with(_SHOCK_ROWS, s01="Control"), _T4)  # type: ignore[arg-type]
+    assert prof.dumbbells == ()  # type: ignore[attr-defined]
+    assert "Several scenarios are designated Control in T2DS.1: s00, s01" in str(prof.gap_reason)  # type: ignore[attr-defined]
+
+
+def test_designated_downside_without_a_t2ds4_column_is_an_explicit_gap() -> None:
+    for t4 in ("Metric | s00 | s01 | s03\nCover | 3 | 2 | 1", "Metric | s00\nCover | 3"):
+        prof = _designated(_SHOCK_ROWS, t4)  # type: ignore[arg-type]
+        assert prof.dumbbells == ()  # type: ignore[attr-defined]
+        reason = str(prof.gap_reason)  # type: ignore[attr-defined]
+        assert "s02" in reason and "has no column in T2DS.4" in reason
+
+
+def test_designation_overrides_a_downside_name_on_another_row() -> None:
+    rows = (
+        ("s00", "Unchanged", "Control", "0", "0"),
+        ("s01", "Downside case", "Sensitivity", "20%", "0%"),
+        ("s02", "Joint shock", "Downside", "40%", "30%"),
+    )
+    prof = _designated(rows, "Metric | s00 | s01 | s02\nCover | 3 | 2 | 1")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert (bar.downside_scenario, bar.downside_value) == ("s02", Decimal(1))
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+
+
+def test_designated_control_need_not_be_s00() -> None:
+    rows = (
+        ("s00", "Unchanged", "Sensitivity", "0", "0"),
+        ("s01", "Joint shock", "Downside", "40%", "30%"),
+        ("s05", "Flat", "Control", "0", "0"),
+    )
+    prof = _designated(rows, "Metric | s00 | s01 | s05\nCover | 9 | 1 | 3")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert (bar.base_scenario, bar.base_value) == ("s05", Decimal(3))
+    assert bar.downside_scenario == "s01"
+
+
+def test_legacy_table_without_designation_keeps_the_name_regex_path() -> None:
+    fixture = Path(__file__).parent / "fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md"
+    t1 = "### T2DS.1\n" + fixture.read_text(encoding="utf-8")
+    prof = extract_downside_stress(
+        markdown=t1 + _table("T2DS.4\nMetric | s00 | s01 | s02\nCover | 3 | 2 | 1")
+    )
+    assert prof.dumbbells == ()
+    assert str(prof.gap_reason).startswith("Several scenarios are designated downside")
+    assert prof.scenarios and all(getattr(s, "designation", None) is None for s in prof.scenarios)
+
+
+def test_designated_row_matches_its_id_column_before_another_rows_name() -> None:
+    rows = (
+        ("s00", "Unchanged", "Control", "0", "0"),
+        ("s05", "s03", "Downside", "40%", "0"),
+        ("s03", "Joint shock", "Sensitivity", "20%", "0"),
+    )
+    prof = _designated(rows, "Metric | s00 | s03 | s05\nCover | 3 | 2 | 1")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+    assert (bar.base_scenario, bar.downside_scenario) == ("s00", "s05")
+    assert bar.downside_value == Decimal(1)
+
+
+def test_designated_row_with_id_column_is_not_a_false_gap_when_a_name_collides() -> None:
+    rows = (
+        ("s00", "Unchanged", "Control", "0", "0"),
+        ("s01", "s02", "Sensitivity", "20%", "0"),
+        ("s02", "Joint shock", "Downside", "40%", "0"),
+    )
+    prof = _designated(rows, "Metric | s00 | s01 | s02\nCover | 3 | 2 | 1")
+    (bar,) = prof.dumbbells  # type: ignore[attr-defined]
+    assert prof.gap_reason is None  # type: ignore[attr-defined]
+    assert bar.downside_scenario == "s02"
+    assert bar.downside_value == Decimal(1)
+
+
+def test_control_and_downside_sharing_a_scenario_id_is_an_explicit_gap() -> None:
+    for control_id, downside_id in (("s01", "s01"), ("s01", "S01")):
+        rows = (
+            ("s00", "Other", "Sensitivity", "0", "0"),
+            (control_id, "Flat", "Control", "0", "0"),
+            (downside_id, "Shock", "Downside", "40%", "0"),
+        )
+        prof = _designated(rows, "Metric | s00 | s01\nCover | 3 | 1")
+        assert prof.dumbbells == ()  # type: ignore[attr-defined]
+        reason = str(prof.gap_reason)  # type: ignore[attr-defined]
+        assert "Control and Downside share" in reason and "T2DS.4" in reason
+
+
+def test_designated_control_without_a_t2ds4_column_is_an_explicit_gap() -> None:
+    rows = (
+        ("s00", "Flat", "Control", "0", "0"),
+        ("s01", "Shock", "Downside", "40%", "0"),
+        ("s02", "Other", "Sensitivity", "0", "0"),
+        ("s03", "Another", "Sensitivity", "0", "0"),
+    )
+    prof = _designated(rows, "Metric | s01\nCover | 1")
+    assert prof.dumbbells == ()  # type: ignore[attr-defined]
+    reason = str(prof.gap_reason)  # type: ignore[attr-defined]
+    assert "s00" in reason and "has no column in T2DS.4" in reason
+
+
+def test_absent_t2ds4_is_an_explicit_gap_for_designated_scenarios() -> None:
+    body = "".join(
+        f"\n{sid} | {n} | {d} | {e} | {k} | a | c | s | n"
+        for sid, n, d, e, k in (
+            ("s00", "Flat", "Control", "0", "0"),
+            ("s01", "Shock", "Downside", "40%", "0"),
+        )
+    )
+    t1 = _table("T2DS.1 Scenarios\n" + _DHEAD.format(des="Designation") + body)
+    prof = extract_downside_stress(markdown=t1)
+    assert prof.dumbbells == ()
+    assert "Scenario s00 (Control) has no column in T2DS.4" in str(prof.gap_reason)
+
+
+def test_empty_designation_cells_leave_no_designated_control() -> None:
+    rows = tuple((r[0], r[1], "", r[3], r[4]) for r in _SHOCK_ROWS)
+    prof = _designated(rows, _T4)
+    assert all(s.designation is None for s in prof.scenarios)  # type: ignore[attr-defined]
+    assert "No scenario is designated Control in T2DS.1" in str(prof.gap_reason)  # type: ignore[attr-defined]

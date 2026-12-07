@@ -25,7 +25,7 @@ _GAP_PREFIX = re.compile(
 _DECIMAL = r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)"
 _PLAIN_DEC = re.compile(_DECIMAL, re.ASCII)
 _LEAD_DEC = re.compile(_DECIMAL + r"(?:\s*\(.*\)|\s*[x%])?", re.ASCII)
-_SHOCK_DEC = re.compile(_DECIMAL + r"\s*(%)?(?=$|[\s;(x])", re.ASCII)
+_DESIGNATED = re.compile(r"\b(?:downside|stress|stressed|severe|adverse|worst)\b", re.IGNORECASE)
 _ANNUAL = re.compile(r"(?:[FC]Y\s*)?((?:19|20)\d{2})(?:\s*/\s*\1-12-31)?", re.IGNORECASE | re.ASCII)
 _MONEY_SCALE = r"m|millions?|k|thousands?|bn|b|billions?"
 _MONEY_CODE = r"US\$|[A-Z]{3}|[$€£]"
@@ -125,6 +125,7 @@ class DownsideScenario:
     name: str
     ebitda_decline: str
     interest_increase: str
+    designation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ class DownsideDumbbell:
 class DownsideProfile:
     scenarios: tuple[DownsideScenario, ...]
     dumbbells: tuple[DownsideDumbbell, ...]
+    gap_reason: str | None = None
 
 
 def _sec(md: str | None, sections: SectionsArg) -> Sequence[Mapping[str, Any]]:
@@ -432,19 +434,19 @@ def extract_recovery(
     return RecoveryProfile(scens)
 
 
-def _shock(raw: str) -> Decimal:
-    match = _SHOCK_DEC.match(raw.replace("−", "-", 1))
-    if match is None:
-        return Decimal(0)
-    amount = Decimal(match[1].replace(",", ""))
-    return amount * Decimal("0.01") if match[2] else amount
-
-
 def _scenario_key(value: str) -> str:
     return _SCENARIO_SEP.sub(" — ", value.casefold(), count=1)
 
 
-def _pick_stress(scens: Sequence[str], indexed: Mapping[str, DownsideScenario]) -> tuple[str, str]:
+def _pick_stress(
+    scens: Sequence[str], indexed: Mapping[str, DownsideScenario]
+) -> tuple[str, str | None, str | None]:
+    """Base column and the module-designated downside column, else a gap reason.
+
+    Legacy path for handoffs without a Designation column. Known weakness: it reads names, so
+    TransDigm's s01 and s02 (both "...stress") report "Several scenarios".
+    """
+
     def is_control(column: str) -> bool:
         key = _scenario_key(column)
         info = indexed.get(key)
@@ -453,14 +455,66 @@ def _pick_stress(scens: Sequence[str], indexed: Mapping[str, DownsideScenario]) 
             and (info.scenario_id.casefold() == "s00" or "control" in info.name.casefold())
         )
 
-    def severity(column: str) -> tuple[Decimal, Decimal, str]:
+    def designated(column: str) -> bool:
         info = indexed.get(_scenario_key(column))
-        decline = _shock(info.ebitda_decline) if info else Decimal(0)
-        increase = _shock(info.interest_increase) if info else Decimal(0)
-        return decline + increase, decline, column.casefold()
+        return any(_DESIGNATED.search(t) for t in (column, info.name if info else ""))
 
     base = next((c for c in scens if is_control(c)), scens[0])
-    return base, max((c for c in scens if c != base), key=severity)
+    named = [c for c in scens if c != base and designated(c)]
+    if len(named) == 1:
+        return base, named[0], None
+    if not named:
+        words = "downside, stress, stressed, severe, adverse or worst"
+        return base, None, f"No scenario is designated {words} in the handoff"
+    return base, None, f"Several scenarios are designated downside: {', '.join(named)}"
+
+
+def _designated_column(
+    row: DownsideScenario,
+    scenarios: Sequence[DownsideScenario],
+    indexed: Mapping[str, DownsideScenario],
+    columns: Sequence[str],
+) -> str | None:
+    """T2DS.4 column of a designated row: its id first, else its name or label.
+
+    A name or label match is rejected when it equals another row's scenario id, so one row's
+    name cannot pull in the column that belongs to a different scenario.
+    """
+    own = _scenario_key(row.scenario_id)
+    if (by_id := next((c for c in columns if _scenario_key(c) == own), None)) is not None:
+        return by_id
+    other_ids = {_scenario_key(s.scenario_id) for s in scenarios if s is not row}
+    return next(
+        (
+            c
+            for c in columns
+            if indexed.get(_scenario_key(c)) is row and _scenario_key(c) not in other_ids
+        ),
+        None,
+    )
+
+
+def _pick_designated(
+    scenarios: Sequence[DownsideScenario],
+    indexed: Mapping[str, DownsideScenario],
+    columns: Sequence[str],
+) -> tuple[str, str | None, str | None]:
+    """Control and Downside columns from CP-2A's Designation column; no name guessing."""
+    picks: list[str] = []
+    for label in ("Control", "Downside"):
+        found = [s for s in scenarios if (s.designation or "").casefold() == label.casefold()]
+        if not found:
+            return "", None, f"No scenario is designated {label} in T2DS.1"
+        if len(found) > 1:
+            ids = ", ".join(s.scenario_id for s in found)
+            return "", None, f"Several scenarios are designated {label} in T2DS.1: {ids}"
+        column = _designated_column(found[0], scenarios, indexed, columns)
+        if column is None:
+            return "", None, f"Scenario {found[0].scenario_id} ({label}) has no column in T2DS.4"
+        picks.append(column)
+    if picks[0] == picks[1]:
+        return "", None, f"Control and Downside share T2DS.4 column {picks[0]}"
+    return picks[0], picks[1], None
 
 
 def extract_downside_stress(
@@ -469,8 +523,10 @@ def extract_downside_stress(
     sec = _sec(markdown, sections)
     scenarios: list[DownsideScenario] = []
     indexed: dict[str, DownsideScenario] = {}
+    has_designation = False
     if (t1 := _tbl(sec, "T2DS.1", code=True)) is not None:
         hdrs, idx, rows = t1
+        has_designation = "designation" in idx
         eb = next((h for h in hdrs if "ebitda decline" in h.casefold()), "")
         inc = next(
             (h for h in hdrs if "interest increase" in h.casefold().replace(" rate ", " ")), ""
@@ -482,7 +538,8 @@ def extract_downside_stress(
             full = sid
             if "name" not in idx:
                 sid, _, sn = _SCENARIO_SEP.sub(" — ", full, count=1).partition(" — ")
-            scenario = DownsideScenario(sid, sn, _c(r, idx, eb), _c(r, idx, inc))
+            des = _c(r, idx, "designation") or None
+            scenario = DownsideScenario(sid, sn, _c(r, idx, eb), _c(r, idx, inc), des)
             scenarios.append(scenario)
             for key in (full, sid, sn):
                 indexed.setdefault(_scenario_key(key), scenario)
@@ -491,12 +548,17 @@ def extract_downside_stress(
     allowed = indexed if t1 is not None else keys
     sc = [headers[pos] for key, pos in idx.items() if key and _scenario_key(key) in allowed]
     dumbbells: list[DownsideDumbbell] = []
-    if len(sc) >= 2:
-        bc, dc = _pick_stress(sc, indexed)
+    gap_reason: str | None = None
+    bc, dc = "", None  # type: str, str | None
+    if has_designation:
+        bc, dc, gap_reason = _pick_designated(scenarios, indexed, sc)
+    elif len(sc) >= 2:
+        bc, dc, gap_reason = _pick_stress(sc, indexed)
+    if dc is not None:
         for r in rows:
             br, dr = _c(r, idx, bc), _c(r, idx, dc)
             bv, dv = _dec(br, _LEAD_DEC), _dec(dr, _LEAD_DEC)
             gaps = "; ".join(_gap(raw) or raw for raw, v in ((br, bv), (dr, dv)) if v is None)
             met = _c(r, idx, "metric") or r[0]
             dumbbells.append(DownsideDumbbell(met, bc, dc, bv, dv, gaps or None))
-    return DownsideProfile(tuple(scenarios), tuple(dumbbells))
+    return DownsideProfile(tuple(scenarios), tuple(dumbbells), gap_reason)

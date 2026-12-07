@@ -11,19 +11,21 @@ application. Decimal figures are text and are compared as ``Decimal``, never as 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
 import unicodedata
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, TypedDict, Unpack, cast
+from typing import Any, Literal, Protocol, TypedDict, Unpack, cast
 
+_LOG = logging.getLogger(__name__)
 FILE = "screens.db"
 MAX_NAME = 80
 MAX_SCREENS = 50
@@ -42,6 +44,9 @@ OPS = ("above", "below")
 _DECIMAL = re.compile(r"-?[0-9]{1,30}(?:\.[0-9]{1,30})?", re.ASCII)
 _BUSY_SECONDS = 30
 _UNREAD: Any = object()  # no `to_evaluate` read of the screen to check against
+SHARE_POLICY_MESSAGE = "Switch scope and recommendation reference to shared/public before sharing."
+_ALL = {"kind": "all"}
+_NONE = {"kind": "none"}
 
 
 class ScreenError(ValueError):
@@ -56,12 +61,61 @@ class Forbidden(PermissionError):
     """The account may see the screen but not do this to it (403)."""
 
 
+class AccessUnavailable(RuntimeError):
+    """The access check could not be completed (503)."""
+
+
 class RevisionConflict(ValueError):
-    """The supplied revision does not match the stored screen (409)."""
+    """The supplied revision does not match the stored screen (409). `current` is the screen's
+    stored revision, for the v2 reply to carry."""
+
+    def __init__(self, message: str, *, current: int | None = None) -> None:
+        super().__init__(message)
+        self.current = current
 
 
 class V2SchemaRequired(ValueError):
     """The legacy contract cannot express the stored screen (409)."""
+
+
+ViewState = Literal["shareable", "denied", "unknown"]
+ShareVerdict = Literal["shareable", "policy", "account", "unknown"]
+
+
+class ScreenAccess(Protocol):
+    """Who may see a screen's scope and recommendation reference (spec 4.2), judged for the
+    screen's owner: `view_state` is "denied" when either is private or no longer the owner's and
+    "unknown" when the check itself failed (a lookup error: fail closed, yet not a verdict);
+    `alert_allowed` is False when the owner can no longer read either. `may_share` is the full
+    check on the acting owner, run when a screen is marked shared: "shareable"; "policy" when a
+    selector is private, a scope or reference is malformed, or a watchlist or run is missing or
+    unreadable; "account" when the owner is missing,
+    disabled or has an invalid role; "unknown" when the check itself failed."""
+
+    def view_state(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> ViewState: ...
+
+    def may_share(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> ShareVerdict: ...
+
+    def alert_allowed(
+        self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> bool: ...
+
+    def alert_pass(self) -> AlertCheck:
+        """`alert_allowed` for one evaluator pass, reading each owner's account once."""
+        ...
+
+
+AlertCheck = Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]
+
+
+def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    """A stored screen's scope and recommendation reference; a v1 screen has neither, which
+    reads as all coverage and no reference (its v2 migration)."""
+    return record.get("scope", _ALL), record.get("recommendationReference", _NONE)
 
 
 class _UpdateOptions(TypedDict, total=False):
@@ -364,8 +418,11 @@ def _check_schema(schema: int) -> None:
 class Store:
     """The screens file in `folder`. Every call opens its own short connection."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, access: ScreenAccess | None = None) -> None:
         self._path = folder / FILE
+        # Spec 4.2's share and background-alert rule, judged for the screen's owner. Without one
+        # (a store opened by a tool or a test) no scope or reference is judged.
+        self._access = access
         # The baseline text each screen had at this Store's last `to_evaluate` (None: no current
         # baseline). One evaluator thread per Store; `record_evaluation` checks against it.
         self._read: dict[str, str | None] = {}
@@ -415,18 +472,58 @@ class Store:
                 " ORDER BY (owner = ?) DESC, desk_default DESC, created_at, id",
                 (account, account),
             ).fetchall()
+        rows = [row for row in rows if self._may_see(row, account)]
         screens = []
+        omitted = 0
         for row in rows:
             try:
                 screens.append(_public(row, account, schema=schema))
-            except (ScreenError, V2SchemaRequired):
-                continue
-        return screens, len(rows) - len(screens)
+            except V2SchemaRequired:
+                omitted += 1
+            except ScreenError as error:
+                _LOG.warning(
+                    "screen %s is stored invalid and left out of the listing: %s", row["id"], error
+                )
+        return screens, omitted
+
+    def _may_see(self, row: sqlite3.Row, account: int) -> bool:
+        """The owner sees their screen; another account sees a shared one only while its scope
+        and reference are still shareable (a watchlist unshared since, say)."""
+        return self._seen_state(row, account) == "shareable"
+
+    def _seen_state(self, row: sqlite3.Row, account: int) -> ViewState:
+        """One judgement of whether `account` may see the row: always "shareable" for the owner
+        or with no policy."""
+        if row["owner"] == account or self._access is None:
+            return "shareable"
+        return self._access.view_state(row["owner"], *_selectors(json.loads(row["record"])))
+
+    @staticmethod
+    def _paused(allowed: AlertCheck | None, owner: int, record: Mapping[str, Any]) -> bool:
+        """A background alert whose owner can no longer read its scope or reference (4.2)."""
+        return allowed is not None and not allowed(owner, *_selectors(record))
+
+    def _check_share(self, owner: int, clean: Mapping[str, Any]) -> None:
+        if self._access is None or not clean["shared"]:
+            return
+        verdict = self._access.may_share(owner, *_selectors(clean))
+        if verdict == "shareable":
+            return
+        if verdict == "policy":
+            raise ScreenError(SHARE_POLICY_MESSAGE)
+        if verdict == "account":
+            raise Forbidden("This account cannot share screens.")
+        if verdict != "unknown":
+            _LOG.error("screen access policy returned an unknown share verdict: %r", verdict)
+        raise AccessUnavailable("The access check could not be completed (503).")
 
     def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
         _check_schema(schema)
         with self._db() as db:
-            return _public(self._visible(db, account, screen_id), account, schema=schema)
+            row = self._visible(db, account, screen_id)
+        if not self._may_see(row, account):
+            raise Missing("no such screen")
+        return _public(row, account, schema=schema)
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -444,6 +541,7 @@ class Store:
         _check_schema(schema)
         clean = _validate(record, schema)
         _desk(clean, admin=admin, stored=False)
+        self._check_share(account, clean)
         with self._write() as db:
             count = db.execute("SELECT COUNT(*) FROM screens WHERE owner = ?", (account,))
             if count.fetchone()[0] >= MAX_SCREENS:
@@ -476,33 +574,87 @@ class Store:
         now: datetime,
         **options: Unpack[_UpdateOptions],
     ) -> dict[str, Any]:
+        """Read the stored screen, judge access and the change outside the write transaction (the
+        policy reads other stores), then write under the lock only if the screen is the revision
+        and owner that was judged; `RevisionConflict` otherwise."""
         if unknown := options.keys() - {"schema", "expected_revision"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
         _check_schema(schema)
-        with self._write() as db:
+        with self._db() as db:
             row = self._visible(db, account, screen_id)
-            owns_screen = row["owner"] == account
-            if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
-                raise Forbidden("only the owner may change a shared screen")
-            if schema == 2 and (type(expected) is not int or expected != row["revision"]):
-                raise RevisionConflict("screen revision changed")
-            stored = _public(row, schema=schema)
-            clean = _validate(record, schema)
-            if owns_screen:
-                if clean["shared"]:
-                    _desk(clean, admin=admin, stored=bool(row["desk_default"]))
-                else:
-                    clean["deskDefault"] = False  # the owner may always unshare; it is no default
+        state = self._seen_state(row, account)
+        if state != "shareable":
+            # Only a definite denial opens the hidden path; a failed check is not a verdict.
+            if not (admin and row["desk_default"]) or state != "denied":
+                raise Missing("no such screen")
+            return self._clear_hidden_desk(account, row, record, schema, expected)
+        owns_screen = row["owner"] == account
+        if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+            raise Forbidden("only the owner may change a shared screen")
+        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+            raise RevisionConflict("screen revision changed", current=row["revision"])
+        stored = _public(row, schema=schema)
+        clean = _validate(record, schema)
+        if owns_screen:
+            self._check_share(account, clean)
+            if clean["shared"]:
+                _desk(clean, admin=admin, stored=bool(row["desk_default"]))
             else:
-                stored = _with_levels(stored)
-                self._desk_only(stored, clean, admin=admin)
-            desk = int(clean["deskDefault"] and clean["shared"])
+                clean["deskDefault"] = False  # the owner may always unshare; it is no default
+        else:
+            stored = _with_levels(stored)
+            self._desk_only(stored, clean, admin=admin)
+        desk = int(clean["deskDefault"] and clean["shared"])
+        with self._write() as db:
+            self._unchanged(db, account, row)
             if not owns_screen or _content(clean) == _content(stored):
-                db.execute("UPDATE screens SET desk_default=? WHERE id=?", (desk, screen_id))
+                if desk != row["desk_default"]:
+                    self._set_desk(db, screen_id, desk)
             else:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
+
+    @staticmethod
+    def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
+        """The screen is still the revision and owner whose access was judged."""
+        current = Store._visible(db, account, judged["id"])
+        if current["revision"] != judged["revision"] or current["owner"] != judged["owner"]:
+            raise RevisionConflict(
+                "screen changed while it was being checked", current=current["revision"]
+            )
+
+    def _clear_hidden_desk(
+        self, account: int, row: sqlite3.Row, record: object, schema: int, expected: int | None
+    ) -> dict[str, Any]:
+        """An Admin may un-default a desk default that is no longer shareable (its watchlist was
+        unshared, say), though the screen is hidden from them. Only a body that is exactly
+        ``{"deskDefault": false}`` is taken (no other key) and only the id, the flag and the
+        revision come back: nothing of the screen's selectors or content. Anything else is
+        answered as an absent screen (404), so the reply does not tell this Admin the id exists.
+        A schema-1 request is refused (409) when v1 cannot express the screen, as on the visible
+        path; that check comes after the body check, so it too is shown only for the one request
+        this path serves."""
+        if not isinstance(record, dict) or list(record) != ["deskDefault"]:
+            raise Missing("no such screen")
+        if record["deskDefault"] is not False:
+            raise Missing("no such screen")
+        _public(row, schema=schema)  # raises V2SchemaRequired for schema 1 on a v2-only screen
+        if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+            raise RevisionConflict("screen revision changed", current=row["revision"])
+        with self._write() as db:
+            self._unchanged(db, account, row)
+            self._set_desk(db, row["id"], 0)
+        return {"id": row["id"], "deskDefault": False, "revision": row["revision"] + 1}
+
+    @staticmethod
+    def _set_desk(db: sqlite3.Connection, screen_id: str, desk: int) -> None:
+        """A desk-default change is a new revision, so a v2 write from an earlier read is refused
+        (409) instead of overwriting it. The content is unchanged, so the baseline moves with it."""
+        db.execute(
+            "UPDATE screens SET desk_default=?, revision=revision+1 WHERE id=?", (desk, screen_id)
+        )
+        db.execute("UPDATE baselines SET revision=revision+1 WHERE screen_id=?", (screen_id,))
 
     @staticmethod
     def _replace(
@@ -523,11 +675,21 @@ class Store:
             raise Forbidden("only the owner may change a shared screen")
 
     def delete(self, account: int, screen_id: str) -> None:
-        with self._write() as db:
+        """The owner deletes. Another account is told 403 only when the screen is visible to it;
+        otherwise 404, so the id's existence stays hidden. The policy is consulted outside the
+        write transaction."""
+        with self._db() as db:
             row = self._visible(db, account, screen_id)
-            if row["owner"] != account:
-                raise Forbidden("only the owner may delete a screen")
-            db.execute("DELETE FROM screens WHERE id = ?", (screen_id,))
+        if row["owner"] != account:
+            if self._seen_state(row, account) != "shareable":
+                raise Missing("no such screen")
+            raise Forbidden("only the owner may delete a screen")
+        with self._write() as db:
+            deleted = db.execute(
+                "DELETE FROM screens WHERE id = ? AND owner = ?", (screen_id, account)
+            )
+            if deleted.rowcount == 0:
+                raise Missing("no such screen")
 
     # -- evaluation
 
@@ -554,10 +716,13 @@ class Store:
         )
         found = []
         self._read = {}
+        allowed = self._access.alert_pass() if self._access is not None else None
         for row in rows:
             record = _public(row)
             notify = record["notify"]
             if not (notify["membership"] or notify["levels"] or notify["news"]):
+                continue
+            if self._paused(allowed, row["owner"], record):
                 continue
             if screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
@@ -718,13 +883,18 @@ def _desk(clean: dict[str, Any], *, admin: bool, stored: bool) -> None:
 
 
 __all__ = [
+    "SHARE_POLICY_MESSAGE",
+    "AccessUnavailable",
     "Forbidden",
     "MarketMarks",
     "Missing",
     "RevisionConflict",
+    "ScreenAccess",
     "ScreenError",
+    "ShareVerdict",
     "Store",
     "V2SchemaRequired",
+    "ViewState",
     "decimal_text",
     "validate",
 ]

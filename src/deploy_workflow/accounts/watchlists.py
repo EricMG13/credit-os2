@@ -20,6 +20,10 @@ MAX_NAME = 80
 MAX_ITEMS = 2000
 MAX_ITEM_LEN = 120
 MAX_WATCHLISTS = 100
+# Write-time budgets keep the list response under its 4 MiB limit whoever writes. Bytes are
+# measured as the list response encodes each row (JSON, UTF-8) plus its ", " separator.
+SHARED_BUDGET_BYTES = 2 * 1024 * 1024
+OWNER_BUDGET_BYTES = 1792 * 1024
 RESPONSE_LIMIT_MESSAGE = "Watchlist collection exceeds the 4 MiB response limit."
 _SNAPSHOT_OVERHEAD = len(b'{"watchlists": [], "revision": ""}') + hashlib.sha256().digest_size * 2
 KINDS = ("issuers", "instruments")
@@ -61,6 +65,14 @@ class RevisionConflict(ValueError):
 
 class ResponseTooLarge(ValueError):
     """The visible watchlist collection exceeds the requested response budget."""
+
+
+class BudgetExceeded(ValueError):
+    """A write would push shared or one owner's private watchlists over their byte budget."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class _Values(NamedTuple):
@@ -123,6 +135,33 @@ def _public(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def _wire_bytes(row: sqlite3.Row | dict[str, Any]) -> int:
+    item = row if isinstance(row, dict) else _public(row)
+    return len(json.dumps(item, ensure_ascii=False).encode("utf-8")) + len(b", ")
+
+
+def _check_budget(
+    db: sqlite3.Connection, written: dict[str, Any], previous: sqlite3.Row | None
+) -> None:
+    """Refuse a write that grows the bucket it lands in past its budget (call inside the write)."""
+    if written["shared"]:
+        code, limit, label = "shared_budget_exceeded", SHARED_BUDGET_BYTES, "Shared watchlists"
+        rows = db.execute("SELECT * FROM watchlists WHERE shared = 1")
+    else:
+        code, limit, label = "owner_budget_exceeded", OWNER_BUDGET_BYTES, "Your private watchlists"
+        rows = db.execute(
+            "SELECT * FROM watchlists WHERE shared = 0 AND owner = ?", (written["ownerId"],)
+        )
+    total = sum(_wire_bytes(row) for row in rows)  # includes the written row
+    grown = (
+        previous is None
+        or bool(previous["shared"]) != bool(written["shared"])
+        or _wire_bytes(written) > _wire_bytes(previous)
+    )
+    if total > limit and grown:
+        raise BudgetExceeded(code, f"{label} would exceed their {limit // 1024} KiB budget.")
+
+
 def _visible(db: sqlite3.Connection, account: Account, watchlist_id: str) -> sqlite3.Row:
     row: sqlite3.Row | None = db.execute(
         "SELECT * FROM watchlists WHERE id = ? AND (owner = ? OR shared = 1)",
@@ -136,7 +175,7 @@ def _visible(db: sqlite3.Connection, account: Account, watchlist_id: str) -> sql
 def _update_values(account: Account, payload: Mapping[str, Any], row: sqlite3.Row) -> _Values:
     admin = account.profile_type == "admin"
     previous = bool(row["desk_default"]), bool(row["preset"])
-    values = _validate(payload, (False, False) if admin else previous)
+    values = _validate(payload, previous)
     content = values.name, values.kind, values.items_json, values.shared
     if row["owner"] != account.id and content != (
         row["name"],
@@ -278,7 +317,9 @@ class WatchlistStore:
                 " preset, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (watchlist_id, account.id, *values, stamp, stamp),
             )
-            return _public(_visible(db, account, watchlist_id))
+            created = _public(_visible(db, account, watchlist_id))
+            _check_budget(db, created, None)
+            return created
 
     def update(
         self,
@@ -307,7 +348,9 @@ class WatchlistStore:
             )
             if result.rowcount == 0:
                 raise RevisionConflict("Watchlist revision has changed.")
-            return _public(_visible(db, account, watchlist_id))
+            updated = _public(_visible(db, account, watchlist_id))
+            _check_budget(db, updated, row)
+            return updated
 
     def delete(self, account: Account, watchlist_id: str) -> None:
         _check_active(account)
