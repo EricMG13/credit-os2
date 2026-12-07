@@ -364,13 +364,24 @@ def _mark_failed(
         )
 
 
-def _release_claim(db: sqlite3.Connection, run_id: int) -> None:
+def _defer_claim(
+    db: sqlite3.Connection, ctx: BriefingContext, error: ai_ledger.Refused | ai_call.BusyBeforeSend
+) -> tuple[RunResult, bool]:
+    claim = ctx.claim
     with _write_transaction(db):
-        db.execute(
+        released = db.execute(
             "UPDATE briefing_runs SET status = 'queued', claimed_by = NULL, claimed_at = NULL"
-            " WHERE id = ? AND status = 'claimed' AND ai_usage_id IS NULL",
-            (run_id,),
+            " WHERE id = ? AND status = 'claimed' AND ai_usage_id IS NULL"
+            " AND triggered_by = ? AND claimed_at = ?",
+            (claim.run_id, claim.triggered_by, claim.claimed_at),
         )
+    bid = int(ctx.briefing["id"])
+    if released.rowcount != 1:
+        return RunResult(claim.run_id, bid, "claim_lost", error_code="CLAIM_LOST"), False
+    name_full = isinstance(error, ai_ledger.NameFull)
+    return RunResult(
+        claim.run_id, bid, "deferred", error_code="NAME_FULL" if name_full else "REFUSED"
+    ), not name_full
 
 
 def _write_vendor_refs(
@@ -590,12 +601,8 @@ def _call_model(
         res = RunResult(run_id, bid, "failed_error", error_code="SCOPE_UNAVAILABLE")
     except ai_ledger.ClaimLost:
         res = RunResult(run_id, bid, "claim_lost", error_code="CLAIM_LOST")
-    except ai_ledger.NameFull:
-        _release_claim(db, run_id)
-        res = RunResult(run_id, bid, "deferred", error_code="NAME_FULL")
-    except (ai_ledger.Refused, ai_call.BusyBeforeSend):
-        _release_claim(db, run_id)
-        return RunResult(run_id, bid, "deferred", error_code="REFUSED"), True
+    except (ai_ledger.Refused, ai_call.BusyBeforeSend) as error:
+        return _defer_claim(db, ctx, error)
     return res, False
 
 
@@ -607,13 +614,19 @@ def _execute_claim(
         return ctx, False
     bid = int(ctx.briefing["id"])
     ranked, fusion_outcome = rank_candidates(load_candidates(db, ctx))
-    admitted = admitted_sources(ranked)
     ws_client = (
         runner.web_search_factory(runner.now.astimezone(UTC).date())
         if runner.web_search_factory is not None
         else runner.web_search
     )
-    web_items, web_lane = run_web_search(db, ctx, runner.scope_provider, ws_client)
+    try:
+        web_items, web_lane = run_web_search(
+            db, ctx, runner.scope_provider, ws_client, runner.guard.clock()
+        )
+    except ai_ledger.ClaimLost:
+        return RunResult(claim.run_id, bid, "claim_lost", error_code="CLAIM_LOST"), False
+    except ai_ledger.Refused as error:
+        return _defer_claim(db, ctx, error)
     lanes_status = {"archive": "searched", "web_search": web_lane}
     empty_pulse = (
         str(ctx.briefing["mode"]) == "pulse" and fusion_outcome.nothing_solid and not web_items
@@ -628,6 +641,19 @@ def _execute_claim(
             "lanes_status": lanes_status,
         }
         return _persist_success(db, ctx, runner, (), (empty, None, False)), False
+    return _synthesize(db, ctx, runner, ranked, (web_items, lanes_status))
+
+
+def _synthesize(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    runner: _Runner,
+    ranked: Sequence[Candidate],
+    web: tuple[list[WebItem], dict[str, str]],
+) -> tuple[RunResult, bool]:
+    run_id, bid = ctx.claim.run_id, int(ctx.briefing["id"])
+    web_items, lanes_status = web
+    admitted = admitted_sources(ranked)
     prompt = _prompt(
         ctx,
         ranked,
@@ -640,19 +666,17 @@ def _execute_claim(
         return got, stop
     if got.text is None:
         code = "MODEL_NOT_SENT" if got.not_sent else "MODEL_CALL_FAILED"
-        _mark_failed(db, claim.run_id, code, runner.now)
-        return RunResult(
-            claim.run_id, bid, "failed_error", usage_id=got.call_id, error_code=code
-        ), False
+        _mark_failed(db, run_id, code, runner.now)
+        return RunResult(run_id, bid, "failed_error", usage_id=got.call_id, error_code=code), False
     sanitized = _sanitize_output(got.text, _citation_map(ranked, web_items), lanes_status)
     if sanitized is None:
         try:
             ai_ledger.relabel(db, got.call_id, "result failed its check")
         except sqlite3.Error:
             log.exception("Signal briefing call %s: could not record validation", got.call_id)
-        _mark_failed(db, claim.run_id, "INVALID_MODEL_OUTPUT", runner.now)
+        _mark_failed(db, run_id, "INVALID_MODEL_OUTPUT", runner.now)
         return RunResult(
-            claim.run_id,
+            run_id,
             bid,
             "failed_error",
             usage_id=got.call_id,

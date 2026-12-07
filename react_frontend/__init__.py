@@ -10,7 +10,7 @@ import re
 import sys
 import threading
 from collections.abc import Iterator, Mapping
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
@@ -1117,7 +1117,7 @@ def _hosted_signal(
     scheduler: Scheduler,
     local_account: account_store.Account | None,
     coverage_service: CoverageService,
-) -> Iterator[signal_host.SignalHost]:
+) -> Iterator[signal_host.SignalHost | None]:
     portfolio_store = reference_portfolios.Store(
         reference_portfolio.standing_root(scheduler.layout)
     )
@@ -1132,7 +1132,7 @@ def _hosted_signal(
         principal_lookup=_principal_lookup(accounts, local_account),
         local_user_id=local_account.id if local_account is not None else None,
     )
-    with closing(host):
+    with nullcontext() if host is None else closing(host):
         yield host
 
 
@@ -1198,14 +1198,6 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     )
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
-    # A proof run and the read-only preview open no feed store and run no background loop.
-    page = _read_page(
-        dist,
-        synthetic=synthetic,
-        signal=not preview,
-        read_only=read_only,
-        sign_in=accounts is not None,
-    )
     context = _form_template(synthetic=synthetic)
     scheduler = _connected_scheduler(root, launcher, copilot_models)
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
@@ -1218,12 +1210,20 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
         market_desk, watchlist_store, cov_service, gate = _coverage_resources(
             resources, scheduler.layout, accounts, preview
         )
+        # A proof run and the read-only preview open no feed store and run no background loop.
         hosted = (
             None
             if preview
             else resources.enter_context(
                 _hosted_signal(environment, accounts, scheduler, local_account, cov_service)
             )
+        )
+        page = _read_page(
+            dist,
+            synthetic=synthetic,
+            signal=hosted is not None,
+            read_only=read_only,
+            sign_in=accounts is not None,
         )
         handler = _handler(
             _AppRoutes(

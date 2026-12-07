@@ -17,7 +17,7 @@ from urllib.parse import quote_plus
 import pytest
 import signal_ai_fakes as fakes
 from test_cpdr_websearch import BRAVE_KEY
-from test_weblookup import FakeNet, FakeTime
+from test_weblookup import Answer, FakeNet, FakeTime
 from test_weblookup import ok as net_ok
 
 from deploy_workflow import reference_portfolios as rp
@@ -25,8 +25,10 @@ from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.http_base import Reply
 from deploy_workflow.intel import fusion, leak_guard
+from deploy_workflow.model.adapter import AdapterReply
+from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.owners import cpos
-from deploy_workflow.research.weblookup import Runtime
+from deploy_workflow.research.weblookup import Refused, Runtime
 from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
 from deploy_workflow.signal import (
     ai_briefing,
@@ -171,6 +173,190 @@ def _run_q(
         scope_provider=h.scope_provider,
         **kw,
     )
+
+
+@pytest.mark.parametrize("quota_race", [False, True], ids=["already-full", "fills-after-search"])
+def test_web_search_budget_survives_quota_deferral(tmp_path: Path, quota_race: bool) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    principal = _principal(alice)
+    with (
+        closing(host),
+        closing(store.open_db(root)) as db,
+        closing(store.open_db(root)) as worker,
+    ):
+        ai_ledger.set_cap(db, CAP, NOW)
+        ai_ledger.set_briefings_per_name(db, 2 if quota_race else 1, NOW)
+        bid, _ = _queue(
+            host,
+            alice,
+            {"name": "Pulse", "mode": "pulse", "scope_kind": "desk_all", "allow_web_search": True},
+        )
+        prior = ai_briefing.claim_next_run(worker, NOW, {principal.key: principal}.get)
+        assert isinstance(prior, ai_ledger.BriefingClaim)
+        usage = ai_ledger.reserve(
+            worker,
+            "briefing",
+            CFG,
+            Decimal("0.35"),
+            NOW,
+            ruled_cap=CAP,
+            owner=principal.key,
+            claim=prior,
+        )
+        ai_ledger.settle(worker, usage, Decimal("0.004"), "ok", NOW)
+        rid = int(briefings.queue_run(db, principal, bid, NOW, host.scope_provider)["id"])
+
+        def respond(_host: str, _path: str) -> Answer:
+            if len(net.requests) == 1 and quota_race:
+                ai_ledger.set_briefings_per_name(db, 1, NOW)
+            return net_ok(
+                b'{"web":{"results":[{"url":"https://public.example/news",'
+                b'"title":"Public credit update","description":"A public report."}]}}',
+                "application/json",
+            )
+
+        net = FakeNet(handler=respond)
+        runtime = Runtime(
+            env={SEARCH_API_KEY_ENV: BRAVE_KEY}, resolver=net.resolver, connect=net.connect
+        )
+        model = fakes.FakeModel([fakes.ok(_b_json("Public update", "Public report.", ["web:1"]))])
+        guard = _guard(tmp_path)
+        factory = partial(WebSearchClient, runtime, max_searches=8)
+        (first,) = _run_q(worker, model, guard, host, alice, web_search_factory=factory)
+        assert first.run_id == rid and first.error_code == "NAME_FULL"
+        assert not model.requests
+        expected = 8 if quota_race else 0
+        if quota_race:
+            ai_ledger.set_briefings_per_name(db, 2, NOW)
+        (second,) = _run_q(db, model, guard, host, alice, web_search_factory=factory)
+        assert second.run_id == rid
+        assert len(net.requests) == expected
+        assert second.status == ("completed" if quota_race else "deferred")
+
+
+def test_brave_redirect_cannot_spend_a_second_briefing_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = "/redirected-search"
+    json_body = b'{"web":{"results":[]}}'
+
+    def respond(_host: str, target: str) -> Answer:
+        if target == path:
+            return net_ok(json_body, "application/json")
+        return 302, {"Location": path}, b""
+
+    net = FakeNet(handler=respond)
+    env = {SEARCH_API_KEY_ENV: BRAVE_KEY}
+    runtime = Runtime(env=env, resolver=net.resolver, connect=net.connect)
+    monkeypatch.setattr(signal_host.weblookup, "Runtime", lambda *, env: runtime)
+    client = signal_host._default_web_search_factory(env)(NOW.date())
+    result = client.search("Public credit update")
+    assert len(net.requests) == 1
+    assert isinstance(result, Refused)
+
+
+def test_search_discards_vendor_urls_and_snippets_before_synthesis(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    public = "https://public.example/news"
+    historical = "https://old.example/subscriber/retained"
+    with closing(host), closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(db, CAP, NOW)
+        sid = _ven_src(db, "creditsightsmail.com", ai=0, ex=1)
+        story = _ven_story(db, sid, "Subscriber bulletin", "Private vendor notice")
+        with db:
+            db.execute("UPDATE stories SET display_only_url = ? WHERE id = ?", (historical, story))
+        hits = [
+            {"url": "https://app.creditsights.com/doc/2", "title": "Approved portal"},
+            {"url": historical, "title": "Historical portal"},
+            {
+                "url": "https://public.example/mirror",
+                "title": "Snippet with approved host",
+                "description": "See blinks.bloomberg.com for the reference.",
+            },
+            {
+                "url": "https://public.example/retained",
+                "title": "Snippet with historical URL",
+                "description": f"See {historical} for the reference.",
+            },
+            {"url": public, "title": "Public update", "description": "Public report"},
+        ]
+        body = json.dumps({"web": {"results": hits}}).encode()
+        net = FakeNet(handler=lambda _host, _path: net_ok(body, "application/json"))
+        runtime = Runtime(
+            env={SEARCH_API_KEY_ENV: BRAVE_KEY}, resolver=net.resolver, connect=net.connect
+        )
+        bid, rid = _queue(
+            host,
+            alice,
+            {
+                "name": "Focused",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "topic_query": "credit news",
+                "allow_web_search": True,
+            },
+        )
+
+        def respond(request: TurnRequest) -> AdapterReply:
+            items = [json.loads(line) for line in request.messages[1].text.splitlines()[2:-1]]
+            return fakes.ok(_b_json("Update", "Credit news.", [item["id"] for item in items]))
+
+        model = fakes.FakeModel(answer=respond)
+        (result,) = _run_q(
+            db,
+            model,
+            _guard(tmp_path),
+            host,
+            alice,
+            web_search=WebSearchClient(runtime, NOW.date()),
+        )
+        assert result.status == "completed"
+        items = [json.loads(line) for line in model.requests[0].messages[1].text.splitlines()[2:-1]]
+        assert [item["title"] for item in items] == ["Public update"]
+        stored = json.loads(
+            db.execute("SELECT result_json FROM briefing_runs WHERE id=?", (rid,)).fetchone()[0]
+        )
+        detail = _api(host, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
+        assert [citation["link"] for citation in stored["citations"]] == [public]
+        assert detail == stored
+
+
+def test_revoked_vendor_excerpt_is_omitted_from_focused_topic(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    excerpt = "Quietly waived reporting until March"
+    with closing(host), closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(db, CAP, NOW)
+        sid = _ven_src(db, "creditsightsmail.com", ai=1, ex=1)
+        _ven_story(db, sid, "Subscriber bulletin", excerpt)
+        store.set_source_policy(db, sid, ai_permitted=False)
+        _, public_id = _pub(
+            db,
+            "Public feed",
+            "https://public.example/rss",
+            "March reporting update",
+            "The loan reporting rule stayed in force until August. "
+            "The old rule was quietly waived.",
+        )
+        _queue(
+            host,
+            alice,
+            {
+                "name": "Focused",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "topic_query": excerpt,
+            },
+        )
+        reply = _b_json("Update", "Public report.", [f"story:{public_id}"])
+        model = fakes.FakeModel([fakes.ok(reply)])
+        (result,) = _run_q(db, model, _guard(tmp_path), host, alice)
+        assert result.status == "completed"
+        payload = model.requests[0].messages[1].text
+        assert "March reporting update" in payload
+        assert excerpt not in payload
 
 
 def _seed_four_boundary(db: sqlite3.Connection) -> int:

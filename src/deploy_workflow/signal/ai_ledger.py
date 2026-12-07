@@ -375,6 +375,11 @@ def briefing_calls_on(db: sqlite3.Connection, at: datetime, owner: str | None = 
     return digest_calls_on(db, at, owner, purpose="briefing")
 
 
+def briefing_quota_refusal(db: sqlite3.Connection, at: datetime, owner: str) -> Refused | None:
+    """Check the current quotas before web search; the reservation checks them again."""
+    return _daily_quota_refusal(db, "briefing", at, owner)
+
+
 def name_calls_on(db: sqlite3.Connection, owner: str, at: datetime) -> int:
     """The digest-writer calls reserved in `at`'s UTC day for `owner`'s digests."""
     return digest_calls_on(db, at, owner)
@@ -595,17 +600,28 @@ def _refusal(  # noqa: PLR0913 -- the call's purpose, hold, time, ruled cap and 
     if stored is None:
         return Refused("no monthly cap is set")
     limit = min(stored, ruled_cap)
-    if purpose in ("digest", "briefing"):
-        what = "digests" if purpose == "digest" else "briefings"
-        per_day = digests_per_day(db) if purpose == "digest" else briefings_per_day(db)
-        per_name = digests_per_name(db) if purpose == "digest" else briefings_per_name(db)
-        calls_on = digest_calls_on if purpose == "digest" else briefing_calls_on
-        if calls_on(db, now) >= per_day:
-            return Refused(day_full(per_day, what))
-        if owner is not None and calls_on(db, now, owner) >= per_name:
-            return NameFull(name_full(per_name, what))
+    if (
+        purpose in ("digest", "briefing")
+        and (quota := _daily_quota_refusal(db, purpose, now, owner)) is not None
+    ):
+        return quota
     if exact_sum((totals(db, month_of(now)).total, usd)) > limit:
         return Refused(f"the call would pass the monthly cap of {CURRENCY} {money_text(limit)}")
+    return None
+
+
+def _daily_quota_refusal(
+    db: sqlite3.Connection, purpose: Literal["digest", "briefing"], now: datetime, owner: str | None
+) -> Refused | None:
+    digest = purpose == "digest"
+    what = "digests" if digest else "briefings"
+    per_day = digests_per_day(db) if digest else briefings_per_day(db)
+    calls_on = digest_calls_on if digest else briefing_calls_on
+    if calls_on(db, now) >= per_day:
+        return Refused(day_full(per_day, what))
+    per_name = digests_per_name(db) if digest else briefings_per_name(db)
+    if owner is not None and calls_on(db, now, owner) >= per_name:
+        return NameFull(name_full(per_name, what))
     return None
 
 

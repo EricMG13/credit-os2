@@ -37,7 +37,7 @@ from deploy_workflow.signal import (
 )
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.routing import Incoming
-from react_frontend import make_server
+from react_frontend import Server, make_server, signal_host
 from react_frontend.signal_host import SignalHost
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
@@ -218,6 +218,25 @@ def test_high1_make_server_wires_real_stores_principal_and_loop(tmp_path: Path) 
             with closing(store.open_db(root)) as db:
                 row = db.execute("SELECT status FROM briefing_runs WHERE id=?", (rid,)).fetchone()
                 assert row is not None and row[0] == "completed"
+
+
+def test_make_server_can_close_when_signal_is_not_hosted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = tmp_path / "web"
+    web.mkdir()
+    (web / "index.html").write_text(PAGE, encoding="utf-8")
+    # Match the deny-by-default no-Signal fixture without binding or listening.
+    monkeypatch.setattr(signal_host, "SignalHost", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(Server, "server_bind", lambda _self: None)
+    monkeypatch.setattr(Server, "server_activate", lambda _self: None)
+    with (
+        short_folder() as root,
+        make_server(
+            Path(root), web=web, sign_in=True, accounts_dir=tmp_path / "accounts", environ={}
+        ) as server,
+    ):
+        assert server.signal is None
 
 
 def test_high2_t_auth_toctou_blocked_inside_reserve_with_zero_spend(tmp_path: Path) -> None:

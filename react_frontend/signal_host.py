@@ -552,6 +552,7 @@ def _default_web_search_factory(
             weblookup.Runtime(env=ai_env),
             today,
             max_searches=ai_briefing.MAX_BRIEFING_WEB_SEARCHES,
+            follow_redirects=False,  # one budget slot covers one provider request
         )
 
     return _build

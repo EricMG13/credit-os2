@@ -163,10 +163,12 @@ class WebSearchClient:
         cutoff: date,
         *,
         max_searches: int = MAX_SEARCHES,
+        follow_redirects: bool = True,
     ) -> None:
         self._runtime = runtime
         self._cutoff = cutoff
         self._max_searches = max_searches
+        self._follow_redirects = follow_redirects
         self._count = 0
 
     @property
@@ -245,7 +247,7 @@ class WebSearchClient:
                 connect=self._runtime.connect,
                 cap=MAX_SEARCH_BODY_BYTES,
                 clock=self._runtime.clock,
-                host_allowed=lambda h: h == BRAVE_HOST,
+                host_allowed=lambda h: self._follow_redirects and h == BRAVE_HOST,
                 headers={
                     "User-Agent": weblookup.DEFAULT_USER_AGENT,
                     "Accept": "application/json",
