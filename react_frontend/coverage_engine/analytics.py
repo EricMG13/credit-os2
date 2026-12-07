@@ -166,6 +166,10 @@ class SeriesTransformResult:
     exact_fractions: dict[str, list[FractionTrace | None]] = field(default_factory=dict)
 
 
+class SeriesModeError(ValueError):
+    """The requested series transform is unsupported."""
+
+
 def transform_series(
     series_map: Mapping[str, Sequence[Decimal | None]],
     *,
@@ -174,7 +178,7 @@ def transform_series(
     clip_p5_p95: bool = False,
 ) -> SeriesTransformResult:
     if mode not in ("raw", "indexed", "pct_change"):
-        raise ValueError(f"unsupported mode: {mode!r}")
+        raise SeriesModeError(f"unsupported mode: {mode!r}")
     if anchor_index is True or anchor_index is False:
         raise ValueError("anchor_index cannot be a boolean")
     series: Series = {}
