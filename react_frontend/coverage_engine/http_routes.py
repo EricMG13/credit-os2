@@ -57,11 +57,13 @@ def _decode_segment(raw: str) -> str:
     return key
 
 
-def _route(path: str) -> tuple[str, str, str]:
+def _route(path: str, query: str) -> tuple[str, str, str]:
     if path in {QUERY_PATH, SERIES_PATH, COMPARE_PATH, EXPORT_PATH}:
         return "POST", path, ""
     if path == "/connected/coverage/meta":
         return "GET", "meta", ""
+    if path == "/connected/coverage/issuer" and query:
+        return "GET", "issuer", ""
     for endpoint, pattern in (("issuer", ISSUER_RE), ("trace", TRACE_RE)):
         if match := pattern.fullmatch(path):
             return "GET", endpoint, _decode_segment(match[1])
@@ -119,8 +121,11 @@ def _selector(params: dict[str, str], fields: dict[str, str]) -> dict[str, str] 
     return selected or None
 
 
-def _get_request(query: str, endpoint: str) -> dict[str, Any]:
-    extra = {"issuer": _SCOPE.keys() | _REF.keys(), "trace": {"offset", "limit"}}
+def _get_request(query: str, endpoint: str, key: str) -> tuple[str, dict[str, Any]]:
+    extra = {
+        "issuer": _SCOPE.keys() | _REF.keys() | (set() if key else {"issuerKey"}),
+        "trace": {"offset", "limit"},
+    }
     params = _params(query, {"snapshotRevision"} | extra.get(endpoint, set()))
     result: dict[str, Any] = {"requested_revision": params.get("snapshotRevision")}
     if endpoint == "trace":
@@ -131,11 +136,15 @@ def _get_request(query: str, endpoint: str) -> dict[str, Any]:
             limit=_page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
         )
     if endpoint == "issuer":
+        if not key:
+            key = params.get("issuerKey", "")
+            if not 0 < len(key) <= 256 or key in {".", ".."} or "\\" in key:
+                raise QueryError("Invalid issuer key.")
         scope = _selector(params, _SCOPE)
         if scope and scope["kind"] == "sector" and "key" in scope:
             scope["value"] = scope.pop("key")
         result.update(scope=scope, rec_ref=_selector(params, _REF))
-    return result
+    return key, result
 
 
 def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
@@ -169,12 +178,27 @@ def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
     return remaining >= 0
 
 
-def _json_reply(payload: Envelope | None) -> http_base.Reply:
+def _fit_query_page(payload: Envelope, encoder: json.JSONEncoder) -> Envelope | None:
+    """Shorten the current page without changing its offset, revision or total."""
+    data = payload["data"]
+    rows = data["rows"]
+    while len(rows) > 1:
+        check_deadline()
+        rows = rows[: len(rows) // 2]
+        shortened = dict(payload, data=dict(data, rows=rows))
+        if _json_fits(shortened, encoder):
+            return shortened
+    return None
+
+
+def _json_reply(payload: Envelope | None, *, query_page: bool = False) -> http_base.Reply:
     if payload is None:
         return _error(404, "not_found", "Coverage item not found.")
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
     if not _json_fits(payload, encoder):
-        return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
+        payload = _fit_query_page(payload, encoder) if query_page else None
+        if payload is None:
+            return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
     encoded = bytearray()
     for chunk in encoder.iterencode(payload):
         check_deadline()
@@ -196,13 +220,13 @@ def _dispatch(
         hdrs = _NO_STORE | {"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": cd}
         return http_base.Reply(200, content, hdrs)
     method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
-    return _json_reply(method[endpoint](principal, data))
+    return _json_reply(method[endpoint](principal, data), query_page=endpoint == QUERY_PATH)
 
 
 def _prepare_request(
     handler: http_base.Handler, url: SplitResult, service: CoverageService, principal: Principal
 ) -> Callable[[], http_base.Reply]:
-    allowed, endpoint, key = _route(url.path)
+    allowed, endpoint, key = _route(url.path, url.query)
     if handler.command != allowed:
         raise _error(405, "method_not_allowed", "Method not allowed.", headers={"Allow": allowed})
     is_post = allowed == "POST"
@@ -210,7 +234,7 @@ def _prepare_request(
         raise QueryError("Unexpected query or fragment.")
     if not is_post and "Content-Length" in handler.headers and handler.content_length() > MAX_BODY:
         raise _error(413, "body_too_large", "A request body is at most 64 KiB.")
-    data = _read_json(handler) if is_post else _get_request(url.query, endpoint)
+    key, data = (key, _read_json(handler)) if is_post else _get_request(url.query, endpoint, key)
 
     def respond() -> http_base.Reply:
         try:

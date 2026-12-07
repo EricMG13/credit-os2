@@ -62,6 +62,7 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
 | SG&A % | FY2024 | USD | ratio | 0.12 | Stated | SG&A / revenue |
 | CapEx % | FY2024 | USD | US$m | 0.05 | Stated | No word here |
 | R&D % | FY2024 | USD | US$m | 0.50 | Stated | Not a decimal fraction; stated as percentage |
+| Revenue growth yoy | FY2024 | USD | % | 6 | Stated | |
 
 ### Coverage data
 | Field | Period | Value (%) | Unit | Basis |
@@ -80,6 +81,7 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
     assert gaps == [(None, "Not Calculable"), (None, "Not supplied: earnings")]
     assert result.cells[0].physical_line == 9
     expected = {"ebitda_margin": 48, "net_margin": 22, "sga_pct": 12, "fcf_conversion": 125}
+    assert result.ratio("revenue_growth", PERIOD).value == Decimal(6)
     for metric, value in expected.items():
         ratio = result.ratio(metric, PERIOD)
         assert (ratio.origin, ratio.value, ratio.unit) == ("stated", Decimal(value), "%")
@@ -94,6 +96,15 @@ def test_stated_ratios_preserve_values_currency_and_gaps() -> None:
     mismatch = DATES + register.replace("| FY2024 | | pct", "| FY2024 | EUR | pct")
     ratio = extract_statements(**RUN, markdown=mismatch).ratio("ebit_margin", PERIOD)
     assert ratio.gap_reason == "Conflicting stated ratios"
+    cols = "| Field | Period | Unit | Value | Limitations | Note | Basis | Basis and limitation |"
+    n_tbl = (
+        f"{DATES}\n### Coverage data\n{cols}\n|{' --- |' * 8}\n"
+        "| Net debt / EBITDA | FY2024 | x | 4.88 | None | R1 | B1 | B1 |\n"
+        "| EBITDA / cash interest | FY2024 | x | 3.29 | N/A | - | null | – |\n"
+    )
+    nr = extract_statements(**RUN, markdown=n_tbl)
+    assert nr.ratio("net_debt_to_ebitda", PERIOD).note == "R1; B1"
+    assert nr.ratio("ebitda_to_cash_interest", PERIOD).note is None
 
 
 def test_bad_headers_and_conflicting_dates_leave_gaps() -> None:

@@ -1,0 +1,215 @@
+import { requestAhead } from "../ahead";
+import type {
+  CoverageApiError,
+  CoverageEnvelope,
+  IssuerDetail,
+  MetaPayload,
+  QueryPayload,
+  QueryRow,
+  QuerySpec,
+  RecRefSelector,
+  ScopeSelector,
+  TracePage,
+} from "./workbenchTypes";
+export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
+export const isEligibleRun = (row: QueryRow) =>
+  !["Unverified", "Test preview"].includes(row.runState ?? "");
+
+export function monitorSector(row: QueryRow, rvLoaded: boolean) {
+  const sector = row.taxonomy?.l1?.trim();
+  return (
+    (rvLoaded && sector && sector !== "Unclassified" ? sector : row.runSector?.trim()) ||
+    "Unclassified"
+  );
+}
+export class CoverageHttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly currentRevision?: string,
+    readonly retryAfter?: string,
+  ) {
+    super(message);
+  }
+
+  get expired() {
+    return this.status === 410 && this.code === "snapshot_expired";
+  }
+  get busy() {
+    return this.status === 503 && this.code === "service_busy";
+  }
+}
+async function readError(response: Response): Promise<never> {
+  const body = (await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  })) as Partial<CoverageApiError> | null;
+  const msgs: Record<number, string> = {
+    410: "Coverage snapshot expired. Refresh to continue.",
+    503: "Coverage is busy. Retry shortly.",
+  };
+  throw new CoverageHttpError(
+    response.status,
+    body?.error ?? "",
+    msgs[response.status] ?? body?.message ?? "Coverage could not be loaded.",
+    body?.currentRevision ?? undefined,
+    response.headers.get("Retry-After") ?? undefined,
+  );
+}
+async function read<T>(response: Response, signal?: AbortSignal): Promise<CoverageEnvelope<T>> {
+  signal?.throwIfAborted();
+  if (response.ok) return (await response.json()) as CoverageEnvelope<T>;
+  return readError(response);
+}
+export async function fetchCoverageMeta(signal = new AbortController().signal) {
+  signal.throwIfAborted();
+  return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
+}
+function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortSignal) {
+  return fetch(`/connected/coverage/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(spec),
+    cache: "no-store",
+    signal,
+  });
+}
+async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
+  return read<QueryPayload>(await postCoverage("query", spec, signal), signal);
+}
+type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
+async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal) {
+  if (!(error instanceof CoverageHttpError && error.expired)) throw error;
+  const meta = error.currentRevision ? undefined : await fetchCoverageMeta(signal);
+  const revision = meta?.snapshotRevision ?? error.currentRevision;
+  signal?.throwIfAborted();
+  if (!revision) throw error;
+  return refresh(revision, meta) ? revision : null;
+}
+
+const MONITOR_PAGE_SIZE = 200;
+
+async function allMonitorRows(spec: QuerySpec, signal?: AbortSignal) {
+  const page = { limit: MONITOR_PAGE_SIZE };
+  const first = await runCoverageQuery({ ...spec, page }, signal);
+  const rows = [...first.data.rows];
+  while (rows.length < first.data.totalCount) {
+    const next = await runCoverageQuery(
+      { ...spec, snapshotRevision: first.snapshotRevision, page: { ...page, offset: rows.length } },
+      signal,
+    );
+    if (
+      !next.data.rows.length ||
+      next.data.totalCount !== first.data.totalCount ||
+      next.snapshotRevision !== first.snapshotRevision
+    )
+      throw new Error("Coverage changed while reading the cohort.");
+    rows.push(...next.data.rows);
+  }
+  return { ...first, data: { ...first.data, rows } };
+}
+
+export async function queryWithRevisionRecovery(
+  spec: QuerySpec,
+  cellFilter: QuerySpec["filter"],
+  onRevisionRefresh: Refresh,
+  signal?: AbortSignal,
+) {
+  const load = async (pinned: QuerySpec) => {
+    const base = await allMonitorRows(pinned, signal);
+    const result = cellFilter
+      ? await allMonitorRows(
+          { ...pinned, snapshotRevision: base.snapshotRevision, filter: cellFilter },
+          signal,
+        )
+      : base;
+    return { ...result, heatmapRows: base.data.rows };
+  };
+  try {
+    return await load(spec);
+  } catch (error) {
+    const snapshotRevision = await refreshRev(error, onRevisionRefresh, signal);
+    if (!snapshotRevision) throw error;
+    return load({ ...spec, snapshotRevision });
+  }
+}
+function putSel(p: URLSearchParams, pre: string, s: ScopeSelector | RecRefSelector) {
+  if (s.kind === "all" || s.kind === "none") return;
+  p.set(`${pre}Kind`, s.kind);
+  const k = s.kind === "sector" ? (s.values[0] ?? "") : "key" in s ? s.key : "";
+  const wk = pre === "scope" ? "watchlistId" : `${pre}WatchlistId`;
+  p.set(s.kind === "watchlist" ? wk : `${pre}Key`, s.kind === "watchlist" ? s.watchlistId : k);
+  if (s.kind === "portfolio") p.set("portfolioScope", s.portfolioScope);
+  if ("runFolder" in s) p.set(s.kind === "run" ? "recRefRunFolder" : "runFolder", s.runFolder);
+}
+type Opts = { snapshotRevision: string; scope: ScopeSelector; recRef: RecRefSelector };
+export function issuerWithRevisionRecovery(k: string, o: Opts, onRefresh: Refresh, s: AbortSignal) {
+  const p = new URLSearchParams({ snapshotRevision: o.snapshotRevision });
+  if (k.includes("/")) p.set("issuerKey", k);
+  putSel(p, "scope", o.scope);
+  putSel(p, "recRef", o.recRef);
+  const base = "/connected/coverage/issuer";
+  const addr = p.has("issuerKey") ? base : `${base}/${encodeURIComponent(k)}`;
+  return fetch(`${addr}?${p}`, { cache: "no-store", signal: s })
+    .then((r) => read<IssuerDetail>(r, s))
+    .catch(async (err: unknown) => {
+      if (await refreshRev(err, onRefresh, s)) return undefined;
+      throw err;
+    });
+}
+const MSG: Record<string, string> = {
+  export_too_large: "Export exceeds size or row limit — narrow filters and retry.",
+  snapshot_expired: "Coverage snapshot expired — refresh coverage and retry.",
+  selection_stale: "Snapshot refreshed — re-select instruments and export again.",
+  service_busy: "Coverage is busy — retry CSV export shortly.",
+};
+export type ExportSpec = Omit<QuerySpec, "limit" | "offset"> & { columns: readonly string[] };
+export async function exportCoverageCsv(
+  spec: ExportSpec,
+  signal?: AbortSignal,
+  onRefresh?: Refresh,
+  selectedOnly = false,
+) {
+  const send = async (b: ExportSpec) => {
+    signal?.throwIfAborted();
+    const res = await postCoverage("export", b, signal);
+    signal?.throwIfAborted();
+    if (!res.ok) return readError(res);
+    const header = res.headers.get("Content-Disposition") ?? "";
+    const m = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(header);
+    const f = (m?.[1] ?? m?.[2] ?? "").replace(/[/\\]/g, "").trim();
+    return { blob: await res.blob(), filename: f || `coverage-${b.mode ?? "issuers"}.csv` };
+  };
+  try {
+    return await send(spec);
+  } catch (e) {
+    if (!onRefresh) throw e;
+    const rev = await refreshRev(e, onRefresh, signal);
+    if (!rev) throw e;
+    if (spec.mode === "instruments" && selectedOnly)
+      throw new CoverageHttpError(410, "selection_stale", "selection_stale", rev);
+    return send({ ...spec, snapshotRevision: rev });
+  }
+}
+export function exportAlertInfo(e: unknown): { tone: "warning" | "error"; title: string } {
+  const c = e instanceof CoverageHttpError ? e : null;
+  const t = c ? (MSG[c.code] ?? (c.status === 413 ? MSG.export_too_large : "")) : "";
+  return { tone: t ? "warning" : "error", title: t || "CSV export failed — retry shortly." };
+}
+export function triggerCsvDownload({ blob, filename }: { blob: Blob; filename: string }) {
+  if (typeof URL.createObjectURL !== "function") return;
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+export function fetchCoverageTracePage(id: string, rev: string, offset: number, s: AbortSignal) {
+  const q = new URLSearchParams({ snapshotRevision: rev, offset: String(offset), limit: "50" });
+  return fetch(`/connected/coverage/trace/${encodeURIComponent(id)}?${q}`, {
+    cache: "no-store",
+    signal: s,
+  }).then((r) => (r.status === 410 ? null : read<TracePage>(r, s)));
+}

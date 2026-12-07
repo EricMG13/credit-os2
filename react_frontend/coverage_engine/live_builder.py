@@ -11,14 +11,14 @@ from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 
-from deploy_workflow import http_base
+from deploy_workflow import http_base, recommendation
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import admission, coverage, library_cards, market
+from react_frontend import admission, coverage, coverage_market, library_cards, market
 from react_frontend.coverage_periods import NOT_GROUPED
 
 from . import live_market, profiles, risk_extractors, statements
@@ -27,7 +27,7 @@ from .live_market import ListedPortfolio, Row, _has_symlink
 from .service import CoverageService, SnapshotBuild
 from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
-from .snapshot_store import SnapshotKey, SnapshotRing
+from .snapshot_store import SnapshotExpired, SnapshotKey, SnapshotRing
 
 type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
 
@@ -48,6 +48,13 @@ class LiveDeps:
 class _SignalInputs:
     read: ProjectionReadResult
     pins: tuple[MarketIssuer, ...]
+
+
+@dataclass(frozen=True)
+class _SnapshotInputs:
+    signal: _SignalInputs
+    market: live_market.MarketInputs
+    standing: StandingRead
 
 
 def run_owner_lookup(layout: Layout) -> Callable[[str], int | None]:
@@ -150,18 +157,20 @@ def build_snapshot_key(
     principal: Principal,
     reader: SignalProjectionReader,
     *,
-    signal_inputs: _SignalInputs | None = None,
-    standing_read: StandingRead | None = None,
+    prepared: _SnapshotInputs | None = None,
 ) -> SnapshotKey:
     """Build a key from resolved request inputs, or inspect the current key inputs independently."""
     layout, desk = deps.layout, deps.market_desk
-    if signal_inputs is None:
+    if prepared is None:
         signal = _signal(deps, reader)
         pins = desk.pinned_signal_identities(deadline_s=0.0) if desk and deps.signal_root else ()
         signal_inputs = _SignalInputs(signal, pins)
+    else:
+        signal_inputs = prepared.signal
     path = _library_file(layout)
     library = http_base.read_regular(path) if path is not None else None
-    snap = desk.snapshot() if desk is not None else None
+    inputs = prepared.market if prepared is not None else live_market.market_inputs(desk)
+    snap = inputs.snapshot
     signal_revision = _signal_revision(signal_inputs.read, signal_inputs.pins)
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
@@ -169,13 +178,15 @@ def build_snapshot_key(
     if store is not None and account is not None and not preview and not principal.background:
         watchlist = _digest(store.list_for(account))
     standing_revision, _ = (
-        standing_read if standing_read is not None else _standing_read(layout, preview)
+        prepared.standing if prepared is not None else _standing_read(layout, preview)
     )
     return SnapshotKey(
         library_revision="none" if library is None else sha256(library).hexdigest(),
         market_read_at=snap.read_at if snap else None,
         market_catalog_version=snap.catalog_version if snap else 0,
-        market_history_revision=desk.history_revision() if desk is not None else 0,
+        market_history_revision=inputs.history_revision,
+        market_history_state=inputs.history_state,
+        market_book_version=inputs.book_version,
         standing_store_revision=standing_revision,
         run_portfolio_revisions=_run_portfolio_revisions(layout, preview),
         signal_store_revision=signal_revision,
@@ -269,9 +280,43 @@ def _scorecard(sections: list[Row] | None) -> tuple[Row, Scorecard | None]:
     try:
         score = profiles.extract_scorecard(sections=sections)
     except ScorecardError:
-        fields = {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
-        return fields, None
-    return {"factors": score.factors, "assessments": score.assessments}, score.scorecard
+        return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}, None
+    credit = recommendation.credit_score(score.scorecard) if score.scorecard is not None else None
+    fields = {
+        "factors": score.factors,
+        "_factorBases": score.bases,
+        "assessments": score.assessments,
+        "creditScore": credit.score if credit else None,
+    }
+    return fields, score.scorecard
+
+
+def _run_ratings(entry: Row) -> Row:
+    entered = coverage._run_start(entry)
+    rated = coverage_market._issuer_rating([], entered)
+    return {
+        "composite": rated["composite"],
+        "ratings": live_market.agency_ratings(rated["agencies"]),
+        "ratingBucket": rated["bucket"],
+        "ratingRank": profiles.rating_rank("S&P", rated["composite"]),
+        "ratingOutlookWatch": tuple(
+            item["outlook"].strip().capitalize()
+            for item in entered
+            if item["scope"] == "issuer" and item["outlook"].strip()
+        ),
+    }
+
+
+def _cell_unit(cell: statements.PhysicalCell) -> str | None:
+    if cell.unit_kind in ("percent", "multiple"):
+        return "%" if cell.unit_kind == "percent" else "x"
+    if cell.statement_kind in statements._RATIO_COLUMNS:
+        metric = statements._ratio_metric(cell.written_heading)
+        if metric and cell.value_decimal is not None and statements._RATIOS[metric][2] == "x":
+            return "x"
+        if metric or (cell.statement_kind == "T4.9" and cell.unit_kind == "money"):
+            return ""
+    return cell.unit_raw or None
 
 
 def _issuer_row(
@@ -304,15 +349,21 @@ def _issuer_row(
         key=issuer,
         name=name,
         runFolder=run["folder"],
+        _monitorSources={source["module"]: source["output"] for source in sources},
         runAsOf=as_of,
         pathway=run.get("pathway"),
         runState=eligibility.state,
         runSector=None if run.get("sector") == "Unclassified" else run.get("sector"),
         currency=run.get("currency") or (next(iter(currencies)) if len(currencies) == 1 else None),
-        completeness={"report": bool(handoffs), "forecast": forecast.eligible},
+        completeness={
+            "report": bool(handoffs),
+            "forecast": forecast.eligible,
+            "creditAssessment": "CP-2" in handoffs,
+        },
         cp1=cp1,
         ratios=cp1["ratios"],
         **scorecard_fields,
+        **_run_ratings(entry),
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
@@ -323,9 +374,18 @@ def _issuer_row(
         "formula": "Published handoffs",
         "scope": {"kind": "all"},
         "recommendationReference": {"kind": "none"},
-        "operands": sources + [asdict(cell) for cell in data.cells],
+        "operands": sources + [{**asdict(cell), "unit": _cell_unit(cell)} for cell in data.cells],
     }
     return row, trace, scorecard
+
+
+def _live_market_payload(
+    deps: LiveDeps, inputs: live_market.MarketInputs, rows: list[Row], key: SnapshotKey | None
+) -> Row:
+    try:
+        return live_market.capture_history(deps.market_desk, inputs, rows)
+    except live_market.MarketGenerationChanged:
+        raise SnapshotExpired("", key.revision_id() if key else "") from None
 
 
 def build_live_universe(
@@ -333,43 +393,69 @@ def build_live_universe(
     principal: Principal,
     reader: SignalProjectionReader,
     *,
-    signal_inputs: _SignalInputs | None = None,
-    standing_read: StandingRead | None = None,
+    prepared: _SnapshotInputs | None = None,
+    snapshot_key: SnapshotKey | None = None,
 ) -> Row:
-    inputs = signal_inputs if signal_inputs is not None else _signal_inputs(deps, reader)
+    inputs = prepared.signal if prepared is not None else _signal_inputs(deps, reader)
     signal = inputs.read
     pub = _publication(deps.layout)
     workspace = pub["workspace"]
     projection = signal.projection
-    stories = dict(projection.news_by_library_key) if projection else {}
-    snap = deps.market_desk.snapshot() if deps.market_desk else None
+    news = projection.news_by_library_key if projection else {}
+    stories = {
+        key: {
+            "count7d": item.get("count7d", 0),
+            "stories": item.get("recent", item.get("stories", ()))[:3],
+        }
+        for key, item in news.items()
+    }
+    market_inputs = (
+        prepared.market if prepared is not None else live_market.market_inputs(deps.market_desk)
+    )
+    snap = market_inputs.snapshot
     market_rows = live_market.market_fields(pub, snap, inputs.pins)
     newest = _latest(pub)
     raw = {
-        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
+        k: next(
+            (
+                name
+                for name in (entry.get("name"), run.get("issuerName"), run.get("issuer"))
+                if profiles.has_display_name(name)
+            ),
+            None,
+        )
         for k, (_, run, entry) in newest.items()
     }
-    drawn = profiles.drawn_display_names(list(raw.values()))
+    drawn = profiles.drawn_display_names(
+        [name for name in raw.values() if name is not None],
+        reserved={key for key, name in raw.items() if name is None},
+    )
     rows, traces = [], {}
     scorecards = {}
     preview = deps.preview or principal.mode == "preview"
     for key, item in newest.items():
+        name = raw[key]
         row, trace, scorecard = _issuer_row(
-            workspace, item, (key, drawn[raw[key]]), preview=preview
+            workspace, item, (key, drawn[name] if name is not None else key), preview=preview
         )
         scorecards[key] = scorecard
         row["completeness"].update(
             market=key in market_rows,
-            signal=bool(stories.get(key)),
+            signal=bool(stories.get(key, {}).get("count7d")),
             covenants=bool(row.get("covenants", {}).get("tests")),
         )
-        row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
-        traces[row["traceId"]] = trace
+        trace_id = f"issuer-{sha256(key.encode()).hexdigest()[:16]}"
+        market_row = market_rows.get(key, {"tranches": []})
+        outlooks = row["ratingOutlookWatch"]
+        watches = market_row.get("ratingOutlookWatch", ())
+        row.update(traceId=trace_id, **market_row)
+        row["ratingOutlookWatch"] = tuple(dict.fromkeys((*outlooks, *watches)))
+        traces[trace_id] = trace
         rows.append(row)
     portfolio_data = {}
     if not preview:
         _, standing = (
-            standing_read if standing_read is not None else _standing_read(deps.layout, False)
+            prepared.standing if prepared is not None else _standing_read(deps.layout, False)
         )
         portfolio_data = live_market.portfolio_data(
             standing, live_market.run_stores(deps.layout, workspace), rows, newest, scorecards
@@ -378,6 +464,8 @@ def build_live_universe(
         "universe": rows,
         "publicationLoaded": pub["publicationLoaded"],
         "rvLoaded": bool(snap and snap.book),
+        "indexStatistics": live_market.index_statistics(snap),
+        "marketHistory": _live_market_payload(deps, market_inputs, rows, snapshot_key),
         "signalState": signal.state,
         "signalStories": stories,
         "signalGeneration": projection.generation if projection else 0,
@@ -393,18 +481,19 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
 
     def prepare(principal: Principal) -> SnapshotBuild:
         # This runs even when the snapshot ring already has the universe for these inputs.
-        signal_inputs = _signal_inputs(deps, reader)
-        standing_read = _standing_read(deps.layout, deps.preview or principal.mode == "preview")
-        key = build_snapshot_key(
-            deps, principal, reader, signal_inputs=signal_inputs, standing_read=standing_read
+        prepared = _SnapshotInputs(
+            _signal_inputs(deps, reader),
+            live_market.market_inputs(desk),
+            _standing_read(deps.layout, deps.preview or principal.mode == "preview"),
         )
+        key = build_snapshot_key(deps, principal, reader, prepared=prepared)
         return key, partial(
             build_live_universe,
             deps,
             principal,
             reader,
-            signal_inputs=signal_inputs,
-            standing_read=standing_read,
+            prepared=prepared,
+            snapshot_key=key,
         )
 
     watchlist = None if deps.preview else deps.watchlist_store

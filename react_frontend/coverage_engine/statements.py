@@ -37,6 +37,8 @@ _ACCOUNT_BY_NAME = {
 }
 _UNALIASED = ("gross_profit", "net_income", "net_debt", "total_equity", "total_assets")
 _ACCOUNT_BY_NAME.update({account.replace("_", " "): account for account in _UNALIASED})
+_NOTE_KEYS = ("limitations", "note", "basis", "basis and limitation")
+_BLANK_NOTES = frozenset({"", "-", "–", "n/a", "none", "null"})
 # Metric | numerator | denominator | output unit | explicitly equivalent register names.
 _RATIO_ROWS = """gross_margin|gross_profit|revenue|%|gross margin|gross profit / revenue
 ebit_margin|ebit|revenue|%|ebit margin|operating margin|ebit / revenue
@@ -47,6 +49,7 @@ rd_pct|rd|revenue|%|r&d %|r&d / revenue|r&d % of revenue
 capex_pct|capex|revenue|%|capex %|capex / revenue|capex % of revenue
 fcf_margin|fcf|revenue|%|fcf margin|fcf / revenue
 fcf_conversion|fcf|ebitda_reported|%|fcf conversion|fcf / ebitda|free cash flow conversion
+revenue_growth|||%|revenue growth|revenue yoy growth|revenue year-over-year growth
 debt_to_cap|total_debt|total_equity|%|debt / cap|debt to capital
 total_debt_to_ebitda|total_debt|ebitda_reported|x|total debt / ebitda
 net_debt_to_ebitda|net_debt|ebitda_reported|x|net debt / ebitda
@@ -61,6 +64,7 @@ RATIO_METRICS = tuple(_RATIOS)
 _STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_to_cash_interest"})
 _STATED_ONLY_GAP = "Not stated in the calculation register"
 _RATIO_BY_NAME = {name: metric for metric, (_, _, _, names) in _RATIOS.items() for name in names}
+_RATIO_BY_NAME["revenue growth yoy"] = "revenue_growth"
 _STATEMENTS = {
     "t4.4 income statement": "T4.4",
     "t4.5 cash flow statement": "T4.5",
@@ -119,6 +123,7 @@ class PhysicalCell:
     unit_kind: str
     currency: str | None
     scale: str | None
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -318,8 +323,10 @@ class StatementExtraction:
             cell, value, note = max(stated, key=lambda entry: entry[0].statement_kind == "T4.9")
             cohort = _cohort(period, self._basis, unit, cell.currency)
             return RatioValue(*key, value, unit, "stated", note, None, cohort)
-        if reason := self._ambiguous.get(key) or (
-            _STATED_ONLY_GAP if metric in _STATED_ONLY else ""
+        if reason := (
+            self._ambiguous.get(key)
+            or (_STATED_ONLY_GAP if metric in _STATED_ONLY else "")
+            or ("Revenue growth not supplied" if not numerator else "")
         ):
             return RatioValue(*key, None, unit, "missing", None, reason, None)
         left = self.canonical(numerator, period_label)
@@ -352,10 +359,14 @@ def _cohort(p: ResolvedPeriod | None, basis: str, unit: str, ccy: str | None) ->
     return None
 
 
+def _ratio_metric(heading: str) -> str | None:
+    alias = re.sub(r"\s+\(?fraction\b\)?", "", _name(heading))
+    return _RATIO_BY_NAME.get(alias) or _RATIO_BY_NAME.get(re.sub(r"\s+(?:%|\(%\))$", "", alias))
+
+
 def _stated(cell: PhysicalCell, wording: str, column_unit: str) -> tuple[str, Decimal | str] | None:
     name = _name(cell.written_heading)
-    alias = re.sub(r"\s+\(?fraction\b\)?", "", name)
-    metric = _RATIO_BY_NAME.get(alias) or _RATIO_BY_NAME.get(re.sub(r"\s+(?:%|\(%\))$", "", alias))
+    metric = _ratio_metric(cell.written_heading)
     value = cell.value_decimal
     if metric is None or value is None or cell.unit_kind == "incompatible":
         return None
@@ -425,7 +436,12 @@ def extract_statements(
             basis = fields.get("consolidation basis") or consolidation_basis
             status = fields.get("calculation status", "")
             rejected = kind == "T4.9" and _name(status) not in {"stated", "calculated", "proxy"}
-            note = fields.get("limitations") or fields.get("note") or fields.get("basis")
+            notes = [
+                v
+                for k in _NOTE_KEYS
+                if (v := fields.get(k, "").strip()) and v.casefold() not in _BLANK_NOTES
+            ]
+            note = "; ".join(dict.fromkeys(notes)) or None
             ratio_cell = kind in _RATIO_COLUMNS or unit[0] in {"percent", "multiple"}
             for heading, written_period, raw, declaration in _observations(kind, fields, written):
                 label = match_label(written_period, ends) or written_period
@@ -434,7 +450,7 @@ def extract_statements(
                 gap = None if value is not None else ((status if rejected else raw) or "Blank cell")
                 timing = period[1:] if (period := periods.get(label)) else (None, None, None, None)
                 data = row["line"], raw, value, gap, unit_raw
-                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit)
+                args = (*provenance, kind, heading, basis, label, *timing, *data, *unit, note)
                 yield PhysicalCell(*args), note, declaration
 
     observations = [

@@ -1,0 +1,171 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { CoverageWorkbench } from "./CoverageWorkbench";
+import { TraceDrawer } from "./IssuerInspector";
+
+const acme = { key: "acme:co", name: "Acme" };
+const peer = { key: "peer", name: "Peer" };
+const url = "/connected/coverage/issuer/acme%3Aco";
+const hash = "a".repeat(64);
+const m = "net_debt_to_ebitda";
+const operands = [
+  { module: "CP-1", output: "CP-1.md", sha256: hash },
+  { exactNumerator: "13", exactDenominator: "4", issuerKey: "name:Acme (ACME US)" },
+  { metric: m, period: "FY2024", value: "4.88", unit_kind: "multiple", unit_raw: "US$m" },
+  { written_heading: "Net sales", raw_text: "7940", unit_kind: "money", unit_raw: "USD millions" },
+  { raw_text: "0.59", written_heading: "Gross margin fraction", unit: "" },
+  { raw_text: "Not supplied: no margin", unit: "%", gap_reason: "Not supplied: no margin" },
+  { raw_text: "2.50", status: "Estimated", qualification: "CP-L10-derived", note: "net interest" },
+  { issuerKey: "id:tdg", issuerName: "id:tdg", value: "3.10" },
+  { issuerKey: "id:tdg / BL4793859", value: "2.10" },
+  { issuerKey: "a", issuerName: "CP-10-linked borrowing", value: "1.50" },
+  ...Array.from({ length: 44 }, (_, value) => ({ issuerKey: String(value), value })),
+];
+const z: string[] = [];
+const l = { runSectors: z, runStates: z, portfolios: z, watchlists: z, periods: z, totalCount: 2 };
+const meta = {
+  ...l,
+  taxonomy: { l1: z, l2: ["Industrials"], deskGroup: z },
+  recReferences: [{ kind: "standing", key: "clo", label: "CLO" }],
+};
+const cp1 = { ratio: { [m]: { value: "3.25", unit: "x", origin: "computed" } } };
+const ratings = [{ agency: "S&P", symbol: "B+", date: "2024-09-30", watch: "*-" }];
+const rec = { status: "proposed", finalRecommendation: "Modest OW", cp1, ratings };
+const iss = {
+  ...acme,
+  composite: "B+",
+  traceId: "issuer-acme",
+  ...rec,
+  tranches: [
+    {
+      key: "loan",
+      assetClass: "bond",
+      rv: { "Loan Type": "   " },
+      maturity: { text: "2027-11-07" },
+    },
+  ],
+};
+const ex = { preview: 0, unverified: 0, missing: 0 };
+const ok = (d: object, snapshotRevision = "rev") =>
+  Response.json({ data: d, schemaVersion: 2, snapshotRevision, warnings: [] });
+const gone = (c: string) =>
+  Response.json({ error: "snapshot_expired", currentRevision: c }, { status: 410 });
+function reply(address: string, rev?: string) {
+  const { pathname: p, searchParams: q } = new URL(address, location.origin);
+  if (p.endsWith("/meta")) return ok(meta);
+  if (p === url) return ok(iss);
+  if (p.endsWith("/issuer/peer")) return ok(peer);
+  if (p.endsWith("/query")) {
+    const rows = rev ? [{ ...peer, name: `Peer ${rev}` }] : [acme, peer];
+    const cohortTraceId = rev ? `T${rev.slice(1)}` : "T1";
+    return ok({ rows, totalCount: rows.length, excludedCounts: ex, cohortTraceId }, rev);
+  }
+  if (p.endsWith("/issuer")) {
+    const r = q.get("snapshotRevision");
+    return r === "R3" ? ok({ ...acme, name: "Alpha R3" }, r) : gone(r === "rev" ? "R2" : "R3");
+  }
+  const off = Number(q.get("offset"));
+  const res = { formula: "CP-DR-derived measure", totalOperands: 54, offset: off };
+  return ok({ ...res, operands: operands.slice(off, off + 50) });
+}
+function mount(key?: string) {
+  const rev = (b: unknown) => (typeof b === "string" ? b.match(/"(R[23])"/)?.[1] : undefined);
+  const uStr = (u: RequestInfo | URL) => (typeof u === "string" ? u : "url" in u ? u.url : u.href);
+  const f = vi.fn<typeof fetch>((u, i) => Promise.resolve(reply(uStr(u), rev(i?.body))));
+  vi.stubGlobal("fetch", f);
+  render(<CoverageWorkbench initialIssuerKey={key} />);
+  return f;
+}
+afterEach(cleanup);
+afterEach(vi.unstubAllGlobals);
+const t = "/connected/coverage/trace";
+const press = (b: HTMLElement) => (act(b.focus.bind(b)), fireEvent.click(b));
+const btn = (n: string | RegExp, r = within(document.body)) => r.getByRole("button", { name: n });
+const choose = async (l: string, o: string) => {
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`${l}\\*?$`) }));
+  fireEvent.click(await screen.findByRole("option", { name: o }));
+};
+const shown = (r: Pick<typeof screen, "getByText">, xs: (string | RegExp)[]) => {
+  for (const x of xs) expect(r.getByText(x)).toBeVisible();
+};
+it("renders inspector, switches peers, paginates trace, and restores focus", async () => {
+  const f = mount();
+  await choose("Scope", "Sector · Industrials");
+  await choose("Recommendation reference", "Standing · CLO");
+  const row = await screen.findByRole("button", { name: "Acme" });
+  press(row);
+  const inspector = await screen.findByRole("dialog", { name: "Issuer inspector" });
+  const d = within(inspector);
+  await d.findByRole("heading", { name: "Acme" });
+  const qs = "scopeKind=sector&scopeKey=Industrials&recRefKind=standing&recRefKey=clo";
+  expect(f.mock.lastCall?.[0]).toBe(`${url}?snapshotRevision=rev&${qs}`);
+  expect(d.getAllByText("B+")).toHaveLength(2);
+  expect(d.getByTitle("on watch *-")).toBeVisible();
+  shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
+  expect(d.getAllByText("–")).toHaveLength(9);
+  const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
+  expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
+  const trigger = btn("Trace", d);
+  const [tf, rf] = [vi.spyOn(trigger, "focus"), vi.spyOn(row, "focus")];
+  press(trigger);
+  const trace = await screen.findByRole("dialog", { name: "Trace" });
+  const td = within(trace);
+  expect(await td.findByText("1–50 of 54")).toBeVisible();
+  shown(td, ["Research questions-derived measure", "CP-10-linked borrowing", "Acme", /^0\.59$/]);
+  shown(td, [hash, "CP-1 · CP-1.md", "Exact fraction 13 / 4", /4\.88x/, /7940 USD millions/]);
+  expect(td.getAllByText("tdg")).toHaveLength(2);
+  expect(trace).not.toHaveTextContent(/US\$m|ACME US|id:tdg|BL4793859|CP-DR|CP-L10|0\.59%|margin%/);
+  expect(trace).toHaveTextContent(/2\.50.*Estimated.*net interest.*Short credit snapshot-derived/);
+  press(btn("Next", td));
+  expect(await td.findByText("51–54 of 54")).toBeVisible();
+  expect(f.mock.lastCall?.[0]).toBe(`${t}/issuer-acme?snapshotRevision=rev&offset=50&limit=50`);
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await expect.poll(() => tf.mock.calls).toContainEqual([{ preventScroll: true }]);
+  expect(trigger).toHaveFocus();
+  press(btn("Peer", d));
+  expect(await d.findByRole("heading", { name: "Peer" })).toBeVisible();
+  fireEvent.keyDown(btn("Close", d), { key: "Escape" });
+  await expect.poll(() => rf.mock.calls).toContainEqual([{ preventScroll: true }]);
+  expect(row).toHaveFocus();
+  await waitFor(() => expect(inspector).not.toBeInTheDocument());
+});
+
+it("falls back from a blank Loan Type to the projected asset class", async () => {
+  mount(acme.key);
+  const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
+  expect(within(grid).getByText("bond")).toBeVisible();
+});
+
+it.each([
+  [{ issuerKey: "acme", issuerName: "   " }, "Acme Inc"],
+  [{ issuerKey: "bolt", issuerName: "name:   " }, "bolt"],
+])("draws the next usable trace label for %o", async (operand, expected) => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(ok({ formula: "Published handoffs", totalOperands: 1, operands: [operand] })),
+  );
+  render(
+    <TraceDrawer
+      traceId="issuer-acme"
+      snapshotRevision="rev"
+      peers={[{ key: "acme", name: "Acme Inc" }]}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(expected)).toBeVisible();
+});
+
+it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {
+  const f = mount("name:Example A/S");
+  press(await screen.findByRole("button", { name: "Try again" }, { timeout: 5000 }));
+  expect(screen.getByText("Coverage snapshot refreshed")).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Alpha R3" })).toBeVisible();
+  const r2 = "/connected/coverage/issuer?snapshotRevision=R2&issuerKey=name%3AExample+A%2FS";
+  expect(f.mock.calls.filter(([u]) => u === r2)).toHaveLength(1);
+  expect(btn("Peer R3")).toBeVisible();
+  fireEvent.click(btn("Close"));
+  fireEvent.click(btn("Cohort trace"));
+  expect(f.mock.lastCall?.[0]).toBe(`${t}/T3?snapshotRevision=R3&offset=0&limit=50`);
+  fireEvent.click(btn("Close"));
+  await choose("Scope", "Sector · Industrials");
+  await expect.poll(() => screen.queryByText("Coverage snapshot refreshed")).toBeNull();
+});

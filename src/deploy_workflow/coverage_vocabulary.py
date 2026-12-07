@@ -108,6 +108,15 @@ def _build() -> tuple[FieldSpec, ...]:
             tranche_bound=True,
         )
     )
+    add(
+        _spec(
+            "rating.outlook_watch",
+            STRING,
+            source="run and rv_book",
+            row_keys=("ratingOutlookWatch",),
+            tranche_bound=True,
+        )
+    )
     for agency, key in (("moodys", "ratingMoodys"), ("sp", "ratingSp"), ("fitch", "ratingFitch")):
         add(
             _spec(
@@ -233,7 +242,7 @@ def _build() -> tuple[FieldSpec, ...]:
             )
         )
     _add_rv(add)
-    for name in ("report", "forecast", "covenants", "market", "signal"):
+    for name in ("report", "forecast", "covenants", "market", "signal", "creditAssessment"):
         add(
             _spec(
                 f"completeness.{name}",
@@ -255,6 +264,8 @@ def _build() -> tuple[FieldSpec, ...]:
         )
     )
     # Gated and computed fields.
+    for name, unit in (("headroom_x", "x"), ("headroom_pct", "%")):
+        add(_spec(f"covenant.{name}", NUMBER, unit, source="covenants"))
     add(
         _spec(
             "rec.credit_score",
@@ -343,6 +354,7 @@ _CP1_PERCENT_RATIOS = (
     "capex_pct",
     "fcf_margin",
     "fcf_conversion",
+    "revenue_growth",
     "debt_to_cap",
 )
 _CP2_FACTORS = (
@@ -451,6 +463,7 @@ def _add_rv(add: Callable[[FieldSpec], None]) -> None:
             modes=INSTRUMENTS,
         )
     rv("tenor_bucket", STRING, v1_filter="tenor", supply="gated:T4")
+    rv("maturity_year", INTEGER)
     rv("seniority_group", STRING, supply="gated:T4")
 
 
