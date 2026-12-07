@@ -238,10 +238,44 @@ def test_row_json_purge_eviction_and_cross_scope_leg_keys() -> None:
     er = [("A", "dup", "102"), ("A", "dup", "103"), ("A", "tr-1", "101")]
     assert g({"kind": "sector", "value": "Energy"}) == er and g() == [*er, ("B", "tr-1", "201")]
     assert g({"kind": "sector", "value": "Media"}) == [("B", "tr-1", "201")]
+    assert svc._row_bytes
     svc._row_json[("stale", "ts")] = {"k": b"v"}
     h[0], purge = 2, svc.on_market_history_purged
     purge(h[0])
-    assert svc._row_json == {} and svc._traces == {}
+    assert svc._row_json == {} and svc._row_bytes == {} and svc._traces == {}
     pe = lambda v, m: (h.__setitem__(0, h[0] + 1), purge(h[0]), e_fn(v, m))[2]
     pytest.raises(ss.SnapshotExpired, svc.query_json, p, {"mode": "instruments"}, pe)
-    assert svc._row_json == {} and svc._traces == {}
+    assert svc._row_json == {} and svc._row_bytes == {} and svc._traces == {}
+
+
+def test_full_row_json_cache_still_caches_a_new_scope() -> None:
+    svc = pf.service.CoverageService(
+        ring=pf.snapshot_store.SnapshotRing(),
+        authorizer=pf.authz.CoverageAuthorizer(None),
+        key_builder=lambda _: pf.snapshot_store.SnapshotKey(
+            "lib", None, 0, 0, "standing", (), "signal", "hour", "none"
+        ),
+        universe_builder=lambda _: {
+            "universe": [{"key": f"issuer-{i:02d}", "runSector": "Energy"} for i in range(32)]
+        },
+    )
+    principal = pf.authz.Principal(None, "local_user")
+    # Each encoder has its own row-byte keys. Distinct page limits bypass the response cache.
+    for limit in range(32, 160):
+        assert svc.query_json(
+            principal, {"page": {"limit": limit}}, partial(http_routes._encode_safe)
+        )
+    # A new encoder must still encode the same 32 rows on each page once the cache is full.
+    with patch.object(http_routes, "_encode_safe", wraps=http_routes._encode_safe) as encoder:
+        for limit in (160, 161):
+            assert svc.query_json(principal, {"page": {"limit": limit}}, encoder)
+        assert encoder.call_count == 2 * (1 + 32)
+
+    scope = {"kind": "sector", "value": "Energy"}
+    with patch.object(type(svc), "_project_scope", wraps=svc._project_scope) as project_scope:
+        for limit in (1, 2):
+            reply = svc.query_json(
+                principal, {"scope": scope, "page": {"limit": limit}}, http_routes._encode_safe
+            )
+            assert reply is not None and len(pf.json.loads(reply)["data"]["rows"]) == limit
+    project_scope.assert_called_once()

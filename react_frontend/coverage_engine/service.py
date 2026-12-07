@@ -82,7 +82,9 @@ class CoverageService:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
     _traces: dict[tuple[str, str], dict[str, Trace]] = field(default_factory=dict, init=False)
+    # Scope projections and the sector index share a cap independent of encoded rows.
     _row_json: dict[tuple[str, str], dict[Any, Any]] = field(default_factory=dict, init=False)
+    _row_bytes: dict[tuple[str, str], dict[Any, bytes]] = field(default_factory=dict, init=False)
     _last_stamp: datetime | None = field(default=None, init=False)
     _lock: Lock = field(default_factory=Lock, init=False)
 
@@ -93,13 +95,14 @@ class CoverageService:
             return None
 
     def _prune(self) -> None:
-        gens = set(self._traces) | set(self._row_json)
+        gens = set(self._traces) | set(self._row_json) | set(self._row_bytes)
         revs = {r for r, _ in gens}.union(self._latest_by_principal.values())
         live = {r: e.created_at for r in revs if (e := self._live(r)) is not None}
         for generation in gens:
             if live.get(generation[0]) != generation[1]:
                 self._traces.pop(generation, None)
                 self._row_json.pop(generation, None)
+                self._row_bytes.pop(generation, None)
         for owner, rev in list(self._latest_by_principal.items()):
             if rev not in live:
                 del self._latest_by_principal[owner]
@@ -361,8 +364,8 @@ class CoverageService:
         rf = jd(dict(payload.get("recommendationReference") or {"kind": "none"}))
         gen = (entry.revision, entry.created_at)
         with self._lock:
-            b = self._row_json.get(gen, {})
-            cache = b.copy() if (scoped := b.get(("p", sc, rf, inst))) is not None else None
+            scoped = self._row_json.get(gen, {}).get(("p", sc, rf, inst))
+            cache = self._row_bytes.get(gen, {}).copy() if scoped is not None else None
         if scoped is None or cache is None:
             return encode_fn(data, limit)
         shell = encode_fn({k: v for k, v in data.items() if k != "rows"}, limit)
@@ -385,7 +388,7 @@ class CoverageService:
         if pending:
             with self._lock:
                 if self.ring.is_live(*gen):
-                    c = self._row_json.setdefault(gen, {})
+                    c = self._row_bytes.setdefault(gen, {})
                     c.update(pending[: max(0, 4096 - len(c))])
         return shell[:-1] + b', "rows": [' + b", ".join(parts) + b"]}"
 
