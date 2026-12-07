@@ -1663,6 +1663,55 @@ def test_opus_refuses_long_tier_when_seat_price_exceeds_hold_rates(rig: Rig) -> 
     assert "context_tier" not in rig.session.options
 
 
+def test_truncated_tool_call_recovery_isolates_resumed_turn(rig: Rig) -> None:
+    """Bug #5: when Copilot CLI intercepts a tool call truncated at the output token limit
+    (without invoking the external handler) and runs a recovery turn in the same exchange, wait
+    for the resumed tool call, isolate it from the truncated attempt, and sum both charges."""
+    script: list[Step] = [
+        usage(
+            requestId="req-trunc",
+            finishReason="length",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 100_384_760_000},
+        ),
+        said(""),
+        Emit(
+            wire(
+                "tool.execution_start",
+                {"toolCallId": "c-trunc", "toolName": "read_pages", "arguments": {}},
+            )
+        ),
+        Emit(
+            wire(
+                "tool.execution_complete",
+                {
+                    "toolCallId": "c-trunc",
+                    "success": False,
+                    "error": {
+                        "message": "Tool call arguments truncated by the model output token limit",
+                        "code": "failure",
+                    },
+                    "toolTelemetry": {"properties": {"wasTruncatedByOutputLimit": "true"}},
+                },
+            )
+        ),
+        usage(
+            requestId="req-recovered",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 103_379_300_000},
+        ),
+        said(""),
+        Invoke("c-ok", "read_pages", {"file": "b.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [(c.call_id, c.name) for c in reply.turn.tool_calls] == [("c-ok", "read_pages")]
+    assert reply.billed_usd == Decimal("2.03764060000")
+
+
 # ---------------------------------------------------------------- release at the module's end
 
 

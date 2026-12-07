@@ -1580,15 +1580,62 @@ def _drop_compacted_calls(state: _State, dropped_ids: frozenset[str]) -> None:
             future.cancel()
 
 
+_TOOL_COMPLETE = "tool.execution_complete"
+
+
+def _is_truncated_tool_recovery(record: dict[str, Any]) -> bool:
+    """True when the Copilot CLI intercepted a tool call truncated at the output token limit
+    (without calling our external handler) so the session can run a recovery turn."""
+    if record.get("type") != _TOOL_COMPLETE:
+        return False
+    data = record.get("data")
+    if not isinstance(data, dict) or data.get("success") is not False:
+        return False
+    telemetry = data.get("toolTelemetry")
+    props = telemetry.get("properties") if isinstance(telemetry, dict) else None
+    if (
+        isinstance(props, dict)
+        and str(props.get("wasTruncatedByOutputLimit", "")).lower() == "true"
+    ):
+        return True
+    error = data.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    return (
+        isinstance(message, str) and "truncated by the model output token limit" in message.lower()
+    )
+
+
+def _has_internal_recovery(records: list[dict[str, Any]], *, before: int | None = None) -> bool:
+    """Whether ``records`` contains an explicit Copilot CLI internal recovery signal (foreground
+    compaction or an output-limit-truncated tool call before ``before``)."""
+    limit = len(records) if before is None else before
+    return any(
+        r["type"] == COMPACTION_START or (i < limit and _is_truncated_tool_recovery(r))
+        for i, r in enumerate(records)
+    )
+
+
+def _last_recovery_index(records: list[dict[str, Any]], before: int) -> int:
+    return max(
+        (
+            i
+            for i, r in enumerate(records)
+            if i < before and (r["type"] == COMPACTION_COMPLETE or _is_truncated_tool_recovery(r))
+        ),
+        default=-1,
+    )
+
+
 def _compaction_turn(
     records: list[dict[str, Any]], model: str
 ) -> tuple[list[dict[str, Any]], Usage, Decimal, frozenset[str]] | None:
-    """When foreground compaction emits an extra ``assistant.usage`` inside one call, isolate the
-    resumed turn's events while booking every readable charge (without double-counting a charge
-    already carried on ``session.compaction_complete``). Returns None to fail closed if any usage
-    has an unreadable charge, duplicate request id, or routing mismatch."""
+    """When Copilot CLI runs an internal recovery sub-turn (foreground compaction or an
+    output-limit-truncated tool call) that emits an extra ``assistant.usage`` inside one call,
+    isolate the resumed turn's events while booking every readable charge (without double-counting
+    a charge already carried on ``session.compaction_complete``). Returns None to fail closed if
+    any usage has an unreadable charge, duplicate request id, or routing mismatch."""
     usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
-    if len(usage_indices) < 2 or not any(r["type"] == COMPACTION_START for r in records):
+    if len(usage_indices) < 2 or not _has_internal_recovery(records, before=usage_indices[-1]):
         return None
     verified = _compaction_charges([records[i]["data"] for i in usage_indices], model)
     if verified is None:
@@ -1609,23 +1656,8 @@ def _compaction_turn(
         else:
             billed.append(charge)
     billed.append(charges[-1])
-    last_complete_idx = max(
-        (
-            i
-            for i, r in enumerate(records)
-            if i < last_usage_idx and r["type"] == COMPACTION_COMPLETE
-        ),
-        default=-1,
-    )
-    turn_records = [
-        r
-        for i, r in enumerate(records)
-        if r["type"] == SESSION_ERROR
-        or (
-            i > prev_usage_idx
-            and not (i < last_complete_idx and r["type"] in {MESSAGE, TOOL_START})
-        )
-    ]
+    cutoff = max(prev_usage_idx, _last_recovery_index(records, last_usage_idx))
+    turn_records = [r for i, r in enumerate(records) if r["type"] == SESSION_ERROR or i > cutoff]
     kept_tools = {
         cid
         for r in turn_records
@@ -1710,26 +1742,30 @@ async def _attempt(name: str, step: Awaitable[None] | None, bound: float) -> str
 
 def _boundary(records: list[dict[str, Any]], calls: Mapping[str, tuple[str, Any]]) -> bool:
     """The call is complete: a session error, a session.idle or a second usage event (outside
-    foreground compaction: a second model call is never part of this one); or usage and, for a
-    tool turn, every announced handler invoked and its tool.execution_start seen."""
+    internal recovery such as foreground compaction or an output-limit-truncated tool call); or
+    usage and, for a tool turn, every announced handler invoked and its tool.execution_start."""
     kinds = [r["type"] for r in records]
-    compacting = COMPACTION_START in kinds
+    recovering = _has_internal_recovery(records)
     if (
         SESSION_ERROR in kinds
         or "session.idle" in kinds
-        or (not compacting and kinds.count(USAGE) > 1)
+        or (not recovering and kinds.count(USAGE) > 1)
     ):
         return True
     usage_indices = [i for i, kind in enumerate(kinds) if kind == USAGE]
     data = (
-        records[usage_indices[-1]]["data"] if compacting and usage_indices else _usage_data(records)
+        records[usage_indices[-1]]["data"] if recovering and usage_indices else _usage_data(records)
     )
     if data is None:
         return False
     announced = data.get("numToolCalls")
     if isinstance(announced, int) and not isinstance(announced, bool) and announced > 0:
-        resumed = compacting and len(usage_indices) >= 2
-        start_after = usage_indices[-2] if resumed else -1
+        resumed = recovering and len(usage_indices) >= 2
+        start_after = (
+            max(usage_indices[-2], _last_recovery_index(records, usage_indices[-1]))
+            if resumed
+            else -1
+        )
         starts = {
             r["data"].get("toolCallId")
             for i, r in enumerate(records)
