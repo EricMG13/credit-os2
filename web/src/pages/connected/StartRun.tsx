@@ -20,6 +20,7 @@ import {
   submit,
   upload,
   type Answers,
+  type BicsList,
   type Context,
   type RunAccess,
   type PriorInputs,
@@ -29,6 +30,7 @@ import {
 import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
+import { dropKeys, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
@@ -491,6 +493,7 @@ function IntakeForm({
   template,
   copilotModels,
   caps,
+  bics = NO_BICS,
   initial,
   warning,
   navigate,
@@ -501,6 +504,7 @@ function IntakeForm({
 }: {
   template: Context;
   copilotModels?: Record<string, string[]>;
+  bics?: BicsList;
   caps: Record<string, string>;
   initial?: { run: string; prior: PriorInputs };
   warning?: string;
@@ -639,11 +643,17 @@ function IntakeForm({
     mode === "live" && step === "context" && review === undefined && busy === undefined,
     identity.issuer_name,
     manualSectorRef,
-    (suggested) => {
+    bics,
+    (match) => {
+      const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
+      if (!Object.keys(sector).length) return;
       invalidateReview();
       setContext((previous) => ({
         ...previous,
-        identity: { ...previous.identity, sector: suggested },
+        identity: {
+          ...previous.identity,
+          ...(match.matchState === "unique" || match.matchState === "stale" ? sector : {}),
+        },
       }));
     },
   );
@@ -722,33 +732,41 @@ function IntakeForm({
     key: K,
     value: Context["identity"][K],
   ) {
-    const issuerChanged =
-      key === "issuer_name" && String(value).trim() !== identity.issuer_name.trim();
+    const typed = typeof value === "string" ? value : "";
+    const issuerChanged = key === "issuer_name" && typed.trim() !== identity.issuer_name.trim();
     if (key === "issuer_name") clearProblem("issuer_name", "issuer_id");
     if (issuerChanged) {
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }
-    if (key === "sector") {
-      manualSectorRef.current = true;
-      markSectorOverridden();
-      invalidateReview();
-    }
     const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
-    setContext((previous) => ({
-      ...previous,
-      identity: { ...previous.identity, [key]: value, ...(clearSector ? { sector: "" } : {}) },
-    }));
+    setContext((previous) => {
+      // A chosen sector belongs to the name it was chosen for unless the analyst set it: it does
+      // not follow a changed name.
+      const kept = issuerChanged
+        ? dropKeys(previous.identity, clearSector ? ["sector_l1", "sector_l2"] : [])
+        : previous.identity;
+      return {
+        ...previous,
+        identity: {
+          ...kept,
+          [key]: value,
+          ...(clearSector ? { sector: "" } : {}),
+          // Names replace an earlier run's single sponsor: the legacy field stays empty.
+          ...(key === "sponsors" ? { sponsor: "" } : {}),
+          ...(key === "ticker" ? { listed_equity: typed.trim() !== "" } : {}),
+        },
+      };
+    });
   }
 
-  function changeListedEquity(checked: boolean) {
+  function changeSector(pair: SectorPair) {
+    manualSectorRef.current = true;
+    markSectorOverridden();
+    invalidateReview();
     setContext((previous) => ({
       ...previous,
-      identity: {
-        ...previous.identity,
-        listed_equity: checked,
-        ...(checked ? {} : { ticker: "" }),
-      },
+      identity: { ...previous.identity, ...sectorFields(pair) },
     }));
   }
 
@@ -1147,7 +1165,16 @@ function IntakeForm({
       ...context,
       ...details,
       run: { ...run, cutoff: run.cutoff || run.as_of },
-      identity: { ...identity, issuer_name: identity.issuer_name.trim(), issuer_id: id },
+      identity: {
+        ...identity,
+        issuer_name: identity.issuer_name.trim(),
+        issuer_id: id,
+        // `listed_equity` follows the equity ticker (D381), not what an earlier run or template
+        // carried; a context with neither that key nor a ticker keeps sending without it.
+        ...(identity.listed_equity !== undefined || (identity.ticker ?? "").trim() !== ""
+          ? { listed_equity: (identity.ticker ?? "").trim() !== "" }
+          : {}),
+      },
       ...(context.attachments
         ? {
             attachments: {
@@ -1696,7 +1723,8 @@ function IntakeForm({
     inspectDocuments,
     discardDocument: (name, file) => void discardDocument(name, file),
     changeIdentity,
-    changeListedEquity,
+    bics,
+    changeSector,
     changeRun: (key, value) => {
       if (key === "cutoff" || key === "as_of") clearProblem("cutoff");
       changeRun(key, value);

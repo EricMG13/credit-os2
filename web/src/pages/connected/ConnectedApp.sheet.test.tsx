@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
 import { pathwayModules } from "./api";
+import { BICS_FIXTURE } from "./start/connectedTesting";
 import { chooseControl } from "./start/testControls";
 import {
   context,
@@ -151,7 +152,11 @@ describe("connected run start: the review sheet shows every input Submit sends",
   async function sheetAfter(steps: Steps = {}) {
     const { template = fullTemplate, summary = plan } = steps;
     const fetchMock = testingFetch(summary, undefined, {
-      "/connected/context": { ...template, submission_caps_usd: submissionCaps },
+      "/connected/context": {
+        ...template,
+        bics: BICS_FIXTURE,
+        submission_caps_usd: submissionCaps,
+      },
     });
     render(<ConnectedApp path="/start" mode="synthetic" />);
     await fillInputs();
@@ -184,13 +189,13 @@ describe("connected run start: the review sheet shows every input Submit sends",
   const describeIssuer = () => {
     pick("Borrower (legal entity)", "Northbridge Holdings LLC");
     pick("Parent", "Northbridge Group plc");
-    pick("Sector", "Industrials");
+    pick("Sector level 1", "Industrials");
     pick("Country", "United States");
-    pick("Sponsor", "Harbour Peak Capital");
+    pick("Sponsors", "Harbour Peak Capital");
     pick("Other names in the filings", "Northbridge\nNBG Holdings");
     pick("Guarantors", "Northbridge Operations Ltd");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Listed equity" }));
-    pick("Ticker", "NBG");
+    pick("Equity ticker", "NBG");
+    pick("Bloomberg ticker", "NBRG US Equity");
   };
   const addFacility = (extra: Record<string, string> = {}) => {
     addRow("Facilities and deal terms", "Add facility", {
@@ -360,22 +365,25 @@ describe("connected run start: the review sheet shows every input Submit sends",
     const details = part(sheet, "Issuer details");
     expect(shown(details, "Borrower (legal entity)")).toEqual(["Northbridge Holdings LLC"]);
     expect(shown(details, "Parent")).toEqual(["Northbridge Group plc"]);
-    expect(shown(details, "Sector")).toEqual(["Industrials"]);
+    expect(shown(details, "Sector level 1")).toEqual(["Industrials"]);
+    expect(shown(details, "Sector level 2")).toEqual(["Not given"]);
     expect(shown(details, "Country")).toEqual(["United States"]);
-    expect(shown(details, "Sponsor")).toEqual(["Harbour Peak Capital"]);
+    expect(shown(details, "Sponsors")).toEqual(["Harbour Peak Capital"]);
     expect(shown(details, "Other names in the filings")).toEqual(["Northbridge, NBG Holdings"]);
     expect(shown(details, "Guarantors")).toEqual(["Northbridge Operations Ltd"]);
-    expect(shown(details, "Listed equity")).toEqual(["Yes"]);
-    expect(shown(details, "Ticker")).toEqual(["NBG"]);
+    expect(shown(details, "Equity ticker")).toEqual(["NBG"]);
+    expect(shown(details, "Bloomberg ticker")).toEqual(["NBRG US Equity"]);
+    expect(shown(details, "Listed equity")).toEqual([]);
   });
 
-  it("V11 reads blank Issuer details as not given, and an unlisted issuer as No with no ticker", async () => {
+  it("V11 reads blank Issuer details as not given, and draws no ticker that was not given", async () => {
     const { sheet } = await sheetAfter();
     const details = part(sheet, "Issuer details");
-    expect(shown(details, "Sector")).toEqual(["Not given"]);
-    expect(shown(details, "Guarantors")).toEqual(["Not given"]);
-    expect(shown(details, "Listed equity")).toEqual(["No"]);
-    expect(shown(details, "Ticker")).toEqual([]);
+    // With nothing given the sheet names every box once, under one "Not given".
+    expect(details).toHaveTextContent(
+      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors",
+    );
+    expect(details).not.toHaveTextContent(/ticker/);
   });
 
   it("V12 shows each facility box, a blank box as not given, and no new-issue box", async () => {

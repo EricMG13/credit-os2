@@ -23,8 +23,13 @@ export type Context = {
     listed_equity?: boolean;
     ticker?: string;
     sector?: string;
+    sector_l1?: string;
+    sector_l2?: string;
     country?: string;
+    /** Legacy: a run that names sponsors sends `""` here and the names in `sponsors`. */
     sponsor?: string;
+    sponsors?: string[];
+    bloomberg_ticker?: string;
   };
   attachments?: {
     legal_documents: string;

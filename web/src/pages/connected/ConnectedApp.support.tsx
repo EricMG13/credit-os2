@@ -6,7 +6,7 @@ import { ConnectedApp } from "./ConnectedApp";
 // StartRun import, so the first test does not wait on a cold import inside findBy*'s 1,000 ms.
 import "./StartRun";
 import { type Summary } from "./api";
-import { standingApart } from "./start/connectedTesting";
+import { BICS_FIXTURE, standingApart } from "./start/connectedTesting";
 
 export const scrollIntoView = vi.fn();
 Element.prototype.scrollIntoView = scrollIntoView;
@@ -57,7 +57,7 @@ export function testingFetch(
   overrides: Record<string, unknown> = {},
 ) {
   const entries: Record<string, unknown> = {
-    "/connected/context": { ...context, submission_caps_usd: submissionCaps },
+    "/connected/context": { ...context, bics: BICS_FIXTURE, submission_caps_usd: submissionCaps },
     "/api/submissions": { id: "sub-1" },
     "/api/submissions/sub-1/files?name=Credit%20%26%20facts.html": { name: file.name },
     "/api/submissions/sub-1/reading": { documents: plan.documents, ignored: [], error: "" },

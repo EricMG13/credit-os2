@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp, preloadPage } from "./ConnectedApp";
 import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import { moduleName, pathwayModules } from "./api";
+import { BICS_FIXTURE } from "./start/connectedTesting";
 import { chooseControl } from "./start/testControls";
 import {
   context,
@@ -52,6 +53,7 @@ describe("connected run start: Module options and Valuation as fields", () => {
   const deepContext = {
     ...context,
     run: { ...context.run, pathway: "deep_credit_assessment" },
+    bics: BICS_FIXTURE,
     submission_caps_usd: submissionCaps,
     valuation: loadedValuation,
     module_options: loadedOptions,
@@ -222,9 +224,9 @@ describe("connected run start: Module options and Valuation as fields", () => {
     const examples = {
       "Borrower (legal entity)": "e.g. Northbridge Holdings LLC",
       Parent: "e.g. Northbridge Group plc",
-      Sector: "e.g. Industrials",
       Country: "e.g. United States",
-      Sponsor: "e.g. Harbour Peak Capital",
+      "Equity ticker": "e.g. NBH",
+      "Bloomberg ticker": "e.g. NBRG US Equity",
     };
     for (const [name, example] of Object.entries(examples))
       expect(screen.getByLabelText(name)).toHaveAttribute("placeholder", example);

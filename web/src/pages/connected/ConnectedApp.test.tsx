@@ -263,16 +263,15 @@ describe("connected run start", () => {
     });
   });
 
-  it("clears a hidden ticker from the submitted issuer context when listed equity is unchecked", async () => {
+  it("writes listed equity from the equity ticker: a cleared ticker is sent as unlisted", async () => {
     const fetchMock = testingFetch();
     render(<ConnectedApp path="/start" mode="synthetic" />);
     await fillInputs();
     await advanceToPurpose();
     advanceToContext();
-    const listed = screen.getByRole("checkbox", { name: "Listed equity" });
-    fireEvent.click(listed);
-    fireEvent.change(screen.getByLabelText("Ticker"), { target: { value: "ABC" } });
-    fireEvent.click(listed);
+    const ticker = screen.getByLabelText("Equity ticker");
+    fireEvent.change(ticker, { target: { value: "ABC" } });
+    fireEvent.change(ticker, { target: { value: "" } });
 
     fireEvent.click(screen.getByRole("button", { name: "Review run" }));
     await screen.findByRole("button", { name: "Submit run" });

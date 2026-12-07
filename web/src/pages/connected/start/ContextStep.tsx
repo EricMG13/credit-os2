@@ -38,10 +38,11 @@ import {
   ISSUER_TEXT_BOXES,
   LEGAL_CHOICES,
   LEGAL_DOCUMENTS,
-  LISTED_EQUITY,
-  TICKER,
+  SECTOR_L1,
+  SECTOR_L2,
 } from "./plain";
 import type { IntakeView } from "./intake";
+import { shownSector, sponsorNames } from "./sector";
 import { problemAttrs, FieldMessage, SelectField } from "./fields";
 
 /** The row editors of the research section, and of the ratings, quotes and facilities section. */
@@ -276,75 +277,83 @@ function FileRoleFields({ view, roles }: { view: IntakeView; roles: readonly Fil
 }
 
 function IssuerDetailsFields({ view }: { view: IntakeView }) {
-  const rvMatch = view.rvMatch;
-  const catalog = rvMatch?.catalog;
-  const sector = (view.identity.sector ?? "").trim();
-  const [pickedL1, setPickedL1] = useState("");
-  // The run's sector carries Level 2 only (owner, 2026-12-06); Level 1 is its own field. With
-  // no Level 2 the sector is the Level 1 itself.
-  const holders = (catalog?.l1 ?? []).filter(
-    (l1) => l1 === sector || catalog?.l2ByL1[l1]?.includes(sector),
-  );
-  const selectedL1 =
-    [pickedL1, rvMatch?.suggestedL1].find((l1) => l1 && holders.includes(l1)) ?? holders[0] ?? "";
-  const l2Options = catalog?.l2ByL1[selectedL1] ?? [];
-  const selectedL2 = l2Options.find((l2) => l2 === sector) ?? "";
+  const { rvMatch, bics, identity } = view;
+  const shown = shownSector(bics, identity);
+  const l2Options = bics.l2ByL1[shown.l1] ?? [];
+  const earlier = (identity.sector ?? "").trim();
+  const unplaced = !shown.l1 && earlier !== "";
+  const outside =
+    rvMatch?.rvPair &&
+    !rvMatch.suggested &&
+    (rvMatch.matchState === "unique" || rvMatch.matchState === "stale");
   const suggested =
-    rvMatch?.matchState === "unique" && !rvMatch.overridden && rvMatch.suggestedSector;
+    rvMatch?.matchState === "unique" &&
+    !rvMatch.overridden &&
+    rvMatch.suggested?.l1 === shown.l1 &&
+    rvMatch.suggested.l2 === shown.l2;
+  const textBox = ([key, title, example]: (typeof ISSUER_TEXT_BOXES)[number]) => (
+    <label key={key} className={LABEL}>
+      {title}
+      <input
+        className={field}
+        placeholder={`e.g. ${example}`}
+        value={identity[key] ?? ""}
+        onChange={(event) => {
+          view.changeIdentity(key, event.target.value);
+        }}
+      />
+    </label>
+  );
   return (
     <>
-      {ISSUER_TEXT_BOXES.map(([key, title, example]) => (
-        <label key={key} className={LABEL}>
-          {title}
-          <input
-            className={field}
-            placeholder={`e.g. ${example}`}
-            value={view.identity[key] ?? ""}
-            onChange={(event) => {
-              view.changeIdentity(key, event.target.value);
-            }}
-          />
-        </label>
-      ))}
-      {catalog && catalog.l1.length > 0 && (
-        <>
-          <SelectField
-            title="Sector level 1"
-            value={selectedL1}
-            choices={{ "": "Choose level 1", ...Object.fromEntries(catalog.l1.map((x) => [x, x])) }}
-            onChange={(value) => {
-              setPickedL1(value);
-              view.changeIdentity("sector", value);
-            }}
-          />
-          <SelectField
-            title="Sector level 2"
-            disabled={!selectedL1 || l2Options.length === 0}
-            value={selectedL2}
-            choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
-            onChange={(nextL2) => {
-              view.changeIdentity("sector", nextL2 || selectedL1);
-            }}
-          />
-        </>
+      {ISSUER_TEXT_BOXES.slice(0, 2).map(textBox)}
+      <SelectField
+        title={SECTOR_L1}
+        value={shown.l1}
+        choices={{ "": "Choose level 1", ...Object.fromEntries(bics.l1.map((x) => [x, x])) }}
+        onChange={(l1) => {
+          view.changeSector({ l1, l2: "" });
+        }}
+      />
+      <SelectField
+        title={SECTOR_L2}
+        disabled={!shown.l1 || l2Options.length === 0}
+        value={shown.l2}
+        choices={{ "": "Choose level 2", ...Object.fromEntries(l2Options.map((x) => [x, x])) }}
+        onChange={(l2) => {
+          view.changeSector({ l1: shown.l1, l2 });
+        }}
+      />
+      {unplaced && (
+        <p className={cx(HINT, "col-span-full")}>Earlier run: {earlier}. Choose a sector.</p>
+      )}
+      {outside && rvMatch.rvPair && (
+        <p className={cx(HINT, "col-span-full")}>
+          RV Book sector {rvMatch.rvPair.l1}
+          {rvMatch.rvPair.l2 && ` / ${rvMatch.rvPair.l2}`} is not in the BICS list. Choose a sector.
+        </p>
       )}
       {rvMatch?.matchState === "stale" && (
         <p className={cx(HINT, "col-span-full")}>
           RV Book is stale — confirm or enter sector manually
         </p>
       )}
-      {suggested && suggested === sector && (
+      {suggested && (
         <Badge size="sm" color="brand" className="col-span-full justify-self-start">
           Suggested from RV Book — editable
         </Badge>
       )}
+      {ISSUER_TEXT_BOXES.slice(2).map(textBox)}
       {ISSUER_LIST_BOXES.map(([key, title], at) => (
         <label key={key} className={cx(LABEL, at === 0 && "lg:col-start-1")}>
           {title}
           <textarea
             className={field}
             placeholder="One per line"
-            defaultValue={(view.identity[key] ?? []).join("\n")}
+            defaultValue={(key === "sponsors"
+              ? sponsorNames(identity)
+              : (identity[key] ?? [])
+            ).join("\n")}
             key={view.copy?.run ?? "new"}
             onChange={(event) => {
               view.changeIdentity(
@@ -358,28 +367,6 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
           />
         </label>
       ))}
-      <label className={CHECK}>
-        <input
-          type="checkbox"
-          checked={view.identity.listed_equity ?? false}
-          onChange={(event) => {
-            view.changeListedEquity(event.target.checked);
-          }}
-        />{" "}
-        {LISTED_EQUITY}
-      </label>
-      {view.identity.listed_equity && (
-        <label className={LABEL}>
-          {TICKER}
-          <input
-            className={field}
-            value={view.identity.ticker ?? ""}
-            onChange={(event) => {
-              view.changeIdentity("ticker", event.target.value);
-            }}
-          />
-        </label>
-      )}
     </>
   );
 }
