@@ -38,7 +38,7 @@
   ".codex/hooks.json": "6687861f95f32c93d142b1c5fa7468a33cb7e78d",
   ".codex/hooks/lint-edited.sh": "41e53f7f4ef4cddf9c82b9429636d5e9aacdb98b",
   ".gitattributes": "93d6d12f3ec9295b2824bd0dcca2162be3a31247",
-  ".github/workflows/checks.yml": "3b6bde0d670ad5cba88e17be16c4afedde0cd743",
+  ".github/workflows/checks.yml": "b17d291fdaba49cce6bdc4ca1fb21ad6e3836c27",
   ".github/workflows/weekly-tests.yml": "ee3e0720594f5da29d0d4f48f1d5cea352d7fbcd",
   ".github/workflows/work-pc-pack.yml": "d138cd5cb5ba82b281860b034dcd19c9b1f09a93",
   ".gitignore": "3b8db43a5c4ce9e97bf9a330a56331575c8eae7b",
@@ -6044,7 +6044,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "7b9a248fcc4435032a5001f4615cfed0ab6d30a1",
- "head_date": "2026-12-07T04:50:53Z",
- "last_pack": 187
+ "head": "7e69cb7f3089c4c2cb4cb0ab054b363f26988686",
+ "head_date": "2026-12-07T06:28:00Z",
+ "last_pack": 188
 }
