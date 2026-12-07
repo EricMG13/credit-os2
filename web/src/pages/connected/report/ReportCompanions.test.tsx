@@ -48,7 +48,18 @@ it("renders CapitalStructureView on CP-1 with D216 names, traces, sectionLines, 
   const cov =
     "cash|FY2025|150|US$m|BS\nundrawn committed facilities|FY2025|200|US$m|Notes\ninterest cover|FY2025|3.4|x|Reported EBITDA";
   const cp1 = hex("CP-1", [
-    sec("T4.18 Debt instruments", 10, c, r),
+    {
+      ...sec("T4.18 Debt instruments", 10, c, r),
+      blocks: [
+        {
+          type: "text" as const,
+          line: 10,
+          end: 10,
+          text: "All money columns below are USD millions.",
+        },
+        table(11, sp(c), r.split("\n").map(sp)),
+      ],
+    },
     sec("Coverage data", 30, COV, cov),
   ]);
   const debt = foundationSlots.find((s) => s.id === "debt-stack");

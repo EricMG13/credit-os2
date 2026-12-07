@@ -54,7 +54,61 @@ const rawAt = (t: Table, r: Row, ns: readonly string[]) => {
 };
 const clean = (s: string, pw?: string | null) => safeText(withoutInstrumentCode(s), pw) || "–";
 
-const principalUnit = (unit: string) => (/^[A-Z]{3}$/.test(unit) ? `${unit} millions` : unit);
+// Mirrors credit_snapshot_formulas.py: `_DEBT_RECONCILIATION_NOTE` and `_DEBT_FIXED_RATE_NOTE`.
+const RECONCILIATION_NOTE =
+  "Individual term-tranche carrying values are not allocated; their combined carrying value " +
+  "is disclosed. The aggregate financing adjustment reconciles principal-equivalent instrument " +
+  "balances to total carrying-value debt without treating either net proceeds or commitments " +
+  "as debt.";
+const FIXED_RATE_NOTE =
+  "Fixed-rate notes have no scheduled principal payments before maturity; their annual " +
+  "amortisation is therefore zero. The term facility is shown at aggregate carrying value " +
+  "because tranche-level carrying values are not stated.";
+const MONEY_UNIT =
+  /^(?:[A-Z]{3}|US\$|[$€£])\s*(?:millions?|m|mn|mm|billions?|bn|thousands?|k|units?)$|^[A-Z]{3}m$/i;
+const STRICT_DECLARATION = /^All money columns below are (.+?)(?: at the annual end)?$/;
+const WIDE_DECLARATION = /^All monetary entries in this table are (.+)$/;
+const CITATION_BASIS =
+  /^Basis:\s*(?:[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+)(?:\s*;\s*(?:[\w.-]+\.\w+, pages? \d+(?:[–-]\d+)?|calculation C\d+))*$/;
+
+/** The unit T4.18's own declaration gives its money columns, read as the Credit Snapshot reads
+ * it; empty when the register states none. */
+function declaredUnit(entry: OutputEntry, register: Table): string {
+  const section = entry.sections.find(({ blocks }) => blocks.includes(register));
+  if (!section) return "";
+  const notes = section.blocks.flatMap((block) =>
+    block.type !== "text"
+      ? []
+      : block.text
+          .split("\n")
+          .map((text) => text.trim())
+          .filter((text) => text && !text.startsWith("Lead:") && !CITATION_BASIS.test(text))
+          .map((text) => ({ line: block.line, text })),
+  );
+  const [note] = notes;
+  if (notes.length !== 1 || !note || note.line >= register.line) return "";
+  const dot = note.text.indexOf(".");
+  const sentence = dot < 0 ? note.text : note.text.slice(0, dot);
+  const rest = dot < 0 ? "" : note.text.slice(dot + 1).trim();
+  const strict = STRICT_DECLARATION.exec(sentence)?.[1];
+  if (strict && MONEY_UNIT.test(strict) && ["", RECONCILIATION_NOTE].includes(rest)) return strict;
+  const wide = WIDE_DECLARATION.exec(sentence)?.[1];
+  const kept = ["", RECONCILIATION_NOTE, FIXED_RATE_NOTE].includes(rest);
+  return wide && kept && MONEY_UNIT.test(wide) ? wide : "";
+}
+
+/** Principal takes its scale only from a `Reporting unit` cell or T4.18's declaration; with
+ * neither it is drawn as written beside its currency code. */
+function principalText(
+  raw: string | undefined,
+  scale: string,
+  currency: string,
+  pw?: string | null,
+) {
+  const text = fmt(raw, scale || undefined, pw);
+  const parsed = readCell((raw ?? "").trim());
+  return !scale && currency && parsed.kind === "number" ? `${text} ${currency}` : text;
+}
 
 function fmt(raw: string | undefined, unit?: string, pw?: string | null): string {
   const text = (raw ?? "").trim();
@@ -121,7 +175,7 @@ type Observation = {
   basis?: string | null;
 };
 
-function trancheRow(t: Table, row: Row, pw?: string | null): Observation {
+function trancheRow(t: Table, row: Row, pw?: string | null, declared = ""): Observation {
   const name = clean(rawAt(t, row, NAME_COLS) || row.cells[0] || "", pw);
   const unit = rawAt(t, row, UNIT_COLS);
   const amountColumn = columnOf(t, "Amount");
@@ -134,7 +188,12 @@ function trancheRow(t: Table, row: Row, pw?: string | null): Observation {
     leverage: lev.observations,
     basis: basisText(rawAt(t, row, BASIS_COLS)),
     cells: [
-      fmt(row.cells[uniqueColumnOf(t, "Principal")], principalUnit(unit), pw),
+      principalText(
+        row.cells[uniqueColumnOf(t, "Principal")],
+        rawAt(t, row, ["Reporting unit"]) || declared,
+        rawAt(t, row, ["Currency"]),
+        pw,
+      ),
       spreadText(t, row, pw),
       fmt(rawAt(t, row, ["Maturity"]), undefined, pw),
       fmt(rawAt(t, row, ["Ranking"]), undefined, pw),
@@ -345,7 +404,7 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
                   t.rows.map((row) => (
                     <CapitalRows
                       key={row.line}
-                      row={trancheRow(t, row, lead.run.pathway)}
+                      row={trancheRow(t, row, lead.run.pathway, declaredUnit(lead.entry, t))}
                       prefix={prefix}
                       showAmount={showAmount}
                       source={rowSource}

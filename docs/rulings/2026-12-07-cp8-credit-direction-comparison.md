@@ -18,7 +18,7 @@ the repository; this record restates what it rules.
 ## D387. A structured comparison in the producer and the publication contract
 
 Before this ruling the gauge inferred a comparison from a date and from cells written for display.
-That is removed. Four parts replace it.
+That is removed. Five parts replace it.
 
 **1. Pack entry.** The comparison pack gains a top-level key `credit_direction`
 ([`changes.py`](../../src/deploy_workflow/changes.py)).
