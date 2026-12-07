@@ -34,12 +34,15 @@ from deploy_workflow.model.adapter import (
 )
 from deploy_workflow.model.budget import exact_sum
 from deploy_workflow.model.copilot import (
+    COMPACTION_COMPLETE,
+    COMPACTION_START,
     MESSAGE,
     SESSION_ERROR,
     TOKEN_LIMITS,
     TOOL_START,
     USAGE,
     _billed_usd,
+    _compaction_usd,
     _request_id,
     _usage,
     compactions,
@@ -1411,17 +1414,9 @@ class CopilotAdapter:
         raw = redactor.bytes_(body)
         finished = self._clock()
         loaded = cast(list[dict[str, Any]], load_json(body.decode("utf-8")))
-        summed = _summed_usages(loaded)
-        if summed is not None:  # more than one model request: settled at the sum of their charges
-            self._release(call.digest)
-            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
-                raw = _REFLECTED_RAW
-            return AdapterReply(
-                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
-                _summed_class(loaded, self._model.model), None, call.started, finished, *summed,
-                message="the call held more than one model request; their charges are summed",
-            )  # fmt: skip
-        outcome = parse("copilot", 200, body, {}, redactor)
+        outcome, raw = self._parse_or_sum(call, loaded, body, redactor)
+        if isinstance(outcome, AdapterReply):
+            return dataclasses.replace(outcome, finished_at=finished)
         if isinstance(outcome, ProviderError):
             if outcome.error_class == "KeyReflected":
                 raw = _REFLECTED_RAW
@@ -1454,6 +1449,36 @@ class CopilotAdapter:
             outcome.usage, outcome.billed_usd,
             message=message,
         )  # fmt: skip
+
+    def _parse_or_sum(
+        self,
+        call: _Call,
+        loaded: list[dict[str, Any]],
+        body: bytes,
+        redactor: Redactor,
+    ) -> tuple[Turn | ProviderError | AdapterReply, bytes]:
+        raw = redactor.bytes_(body)
+        compacted = _compaction_turn(loaded, self._model.model)
+        if compacted is not None:
+            turn_records, summed_usage, summed_billed = compacted
+            if _joined_message_changed(loaded, redactor):
+                raw = _REFLECTED_RAW
+            outcome = parse("copilot", 200, dump_json(turn_records).encode("utf-8"), {}, redactor)
+            if isinstance(outcome, Turn):
+                outcome = dataclasses.replace(outcome, usage=summed_usage, billed_usd=summed_billed)
+            return outcome, raw
+        summed = _summed_usages(loaded)
+        if summed is not None:  # more than one model request: settled at the sum of their charges
+            self._release(call.digest)
+            if _joined_message_changed(loaded, redactor):  # as parse_events checks the joined text
+                raw = _REFLECTED_RAW
+            reply = AdapterReply(
+                "sent_usage", None, _REFLECTED_RAW if raw != body else raw, 200,
+                _summed_class(loaded, self._model.model), None, call.started, call.started, *summed,
+                message="the call held more than one model request; their charges are summed",
+            )  # fmt: skip
+            return reply, raw
+        return parse("copilot", 200, body, {}, redactor), raw
 
     @staticmethod
     def _with_note(reply: AdapterReply, note: str | None) -> AdapterReply:
@@ -1508,6 +1533,85 @@ class CopilotAdapter:
             "sent_usage", None, raw, None, timeout, None, call.started, finished,
             counts, _billed_usd(data), message=text,
         )  # fmt: skip
+
+
+def _sum_usage_counts(events: list[dict[str, Any]]) -> Usage | None:
+    try:
+        counts = [dataclasses.asdict(_usage(data)) for data in events]
+    except _BadReply:
+        return None
+    fields = {
+        name: None if any(c[name] is None for c in counts) else sum(c[name] for c in counts)
+        for name in counts[0]
+    }
+    return Usage(**fields)
+
+
+def _compaction_charges(
+    events: list[dict[str, Any]], model: str
+) -> tuple[list[Decimal], Usage] | None:
+    if any(
+        d.get("model") != model
+        or d.get("isByok") is True
+        or d.get("isAuto") is True
+        or d.get("aiCreditsStatus", "complete") != "complete"
+        for d in events
+    ):
+        return None
+    ids = [rid for rid in map(_request_id, events) if rid is not None]
+    charges = [_billed_usd(data) for data in events]
+    if len(ids) != len(set(ids)) or any(charge is None for charge in charges):
+        return None
+    summed_usage = _sum_usage_counts(events)
+    if summed_usage is None:
+        return None
+    return [c for c in charges if c is not None], summed_usage
+
+
+def _compaction_turn(
+    records: list[dict[str, Any]], model: str
+) -> tuple[list[dict[str, Any]], Usage, Decimal] | None:
+    """When foreground compaction emits an extra ``assistant.usage`` inside one call, isolate the
+    resumed turn's events while booking every readable charge (without double-counting a charge
+    already carried on ``session.compaction_complete``). Returns None to fail closed if any usage
+    has an unreadable charge, duplicate request id, or routing mismatch."""
+    usage_indices = [i for i, r in enumerate(records) if r["type"] == USAGE]
+    if len(usage_indices) < 2 or not any(r["type"] == COMPACTION_START for r in records):
+        return None
+    verified = _compaction_charges([records[i]["data"] for i in usage_indices], model)
+    if verified is None:
+        return None
+    charges, summed_usage = verified
+    last_usage_idx = usage_indices[-1]
+    remaining = [
+        c
+        for i, r in enumerate(records)
+        if i < last_usage_idx
+        and r["type"] == COMPACTION_COMPLETE
+        and (c := _compaction_usd(r["data"])) is not None
+    ]
+    billed: list[Decimal] = []
+    for charge in charges[:-1]:
+        if charge in remaining:
+            remaining.remove(charge)  # already booked by handoff._charge via reply.compactions
+        else:
+            billed.append(charge)
+    billed.append(charges[-1])
+    last_complete_idx = max(
+        (
+            i
+            for i, r in enumerate(records)
+            if i < last_usage_idx and r["type"] == COMPACTION_COMPLETE
+        ),
+        default=-1,
+    )
+    earlier_usage_set = set(usage_indices[:-1])
+    turn_records = [
+        r
+        for i, r in enumerate(records)
+        if i not in earlier_usage_set and not (i < last_complete_idx and r["type"] == MESSAGE)
+    ]
+    return turn_records, summed_usage, exact_sum(billed)
 
 
 def _summed_usages(records: list[dict[str, Any]]) -> tuple[Usage, Decimal] | None:
@@ -1578,13 +1682,20 @@ async def _attempt(name: str, step: Awaitable[None] | None, bound: float) -> str
 
 
 def _boundary(records: list[dict[str, Any]], calls: Mapping[str, tuple[str, Any]]) -> bool:
-    """The call is complete: a session error, a session.idle or a second usage event (whatever
-    was announced: a second model call is never part of this one); or usage and, for a tool
-    turn, every announced handler invoked and its tool.execution_start seen."""
+    """The call is complete: a session error, a session.idle or a second usage event (outside
+    foreground compaction: a second model call is never part of this one); or usage and, for a
+    tool turn, every announced handler invoked and its tool.execution_start seen."""
     kinds = [r["type"] for r in records]
-    if SESSION_ERROR in kinds or "session.idle" in kinds or kinds.count(USAGE) > 1:
+    compacting = COMPACTION_START in kinds
+    if SESSION_ERROR in kinds or "session.idle" in kinds:
         return True
-    data = _usage_data(records)
+    if not compacting and kinds.count(USAGE) > 1:
+        return True
+    data = (
+        next((r["data"] for r in reversed(records) if r["type"] == USAGE), None)
+        if compacting
+        else _usage_data(records)
+    )
     if data is None:
         return False
     announced = data.get("numToolCalls")

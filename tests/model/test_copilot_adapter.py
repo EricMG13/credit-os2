@@ -1478,6 +1478,81 @@ def test_a_late_completion_through_the_executor_is_disclosed_not_lost(
     assert executor.budget.spent == Decimal("0.00000123456")  # the last call's marker is final
 
 
+def test_compaction_with_extra_usage_before_tool_turn_completes_ok_and_books_all_charges(
+    rig: Rig,
+) -> None:
+    """When foreground compaction emits its own assistant.usage before the resumed tool turn,
+    the adapter waits for the resumed turn's tool invocation, returns ok, and books every charge."""
+    from tests.model._compaction import COMPLETE_CP8, START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1000}),
+        Emit(wire("session.compaction_complete", {**COMPLETE_CP8, "compactionTokensUsed": None})),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2000},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
+    assert reply.billed_usd == Decimal("0.00000003")  # 1000 + 2000 nano-AIU
+
+
+def test_compaction_with_second_usage_and_uncompleted_start_waits_for_tool_turn(rig: Rig) -> None:
+    """Exact live CP-1 turn-28 sequence: compaction_start, a compaction usage, then the resumed
+    tool turn before compaction_complete arrives — waits for the tool handler and sums charges."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact", copilotUsage={"totalNanoAiu": 1500}),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2500},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "ok" and reply.turn is not None
+    assert [c.name for c in reply.turn.tool_calls] == ["read_pages"]
+    assert reply.billed_usd == Decimal("0.00000004")  # 1500 + 2500 nano-AIU
+
+
+def test_compaction_with_unreadable_extra_usage_fails_closed(rig: Rig) -> None:
+    """If an extra usage event during compaction has no readable charge, fail closed."""
+    from tests.model._compaction import START_CP8
+
+    script: list[Step] = [
+        Emit(wire("session.compaction_start", START_CP8)),
+        usage(requestId="req-compact"),
+        said(""),
+        usage(
+            requestId="req-turn",
+            finishReason="tool_calls",
+            numToolCalls=1,
+            copilotUsage={"totalNanoAiu": 2500},
+        ),
+        Invoke("c1", "read_pages", {"file": "a.txt"}),
+        Await(),
+    ]
+    adapter = rig.make(script, idle_s=5.0, overall_s=30.0)
+    reply = call(adapter, request(tools=(TOOL,)))
+    assert reply.kind == "sent_unknown" and reply.billed_usd is None
+
+
 # ---------------------------------------------------------------- release at the module's end
 
 
