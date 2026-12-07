@@ -1917,6 +1917,13 @@ def test_two_instruments_sharing_every_key_but_the_price_resolve_by_a_total_orde
         assert portfolio_reading(credit(3), listed, reference("clo")).instrument == cheaper
 
 
+def test_keyless_instruments_with_the_same_ranking_name_resolve_by_display_name() -> None:
+    earlier = Instrument("Facility A", "loan", "BB", Decimal(300), Decimal(99), ranking_name="   ")
+    later = Instrument("Facility B", "loan", "BB", Decimal(300), Decimal(99), ranking_name="   ")
+    for listed in ([earlier, later], [later, earlier]):
+        assert portfolio_reading(credit(3), listed, reference("clo")).instrument == earlier
+
+
 def test_a_missing_level_or_price_orders_among_same_named_instruments_without_error() -> None:
     bare = Instrument("TL", "loan", "BB", None, None)
     priced = Instrument("TL", "loan", "BB", Decimal(300), Decimal(99))

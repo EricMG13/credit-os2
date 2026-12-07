@@ -665,6 +665,7 @@ def _tie_key(item: Instrument) -> tuple[object, ...]:
         _number_key(item.level_bp),
         _number_key(item.price),
         item.key or "",
+        item.name,
     )
 
 
