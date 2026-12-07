@@ -14,21 +14,9 @@ export function pairInList(bics: BicsList, l1: string, l2: string): SectorPair |
   return under === undefined ? undefined : { l1: known, l2: under };
 }
 
-/**
- * The pair the selects show. The stored level 1 and 2 when set; otherwise an earlier run's
- * free-text sector tried against the list (a level 2 name, then a level 1 name), shown only: the
- * context keeps the text until the analyst chooses.
- */
-export function shownSector(bics: BicsList, identity: Context["identity"]): SectorPair {
-  if (identity.sector_l1) return { l1: identity.sector_l1, l2: identity.sector_l2 ?? "" };
-  const text = fold(identity.sector ?? "");
-  if (!text) return { l1: "", l2: "" };
-  for (const l1 of bics.l1) {
-    const l2 = bics.l2ByL1[l1]?.find((name) => fold(name) === text);
-    if (l2 !== undefined) return { l1, l2 };
-  }
-  const l1 = bics.l1.find((name) => fold(name) === text);
-  return { l1: l1 ?? "", l2: "" };
+/** The pair the selects show: stored level 1 and 2 only, so what is shown is what is sent. */
+export function shownSector(identity: Context["identity"]): SectorPair {
+  return { l1: identity.sector_l1 ?? "", l2: identity.sector_l2 ?? "" };
 }
 
 /** The identity keys a choice of level 1 and 2 writes; `sector` is level 2, else level 1. */

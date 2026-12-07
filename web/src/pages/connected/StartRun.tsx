@@ -639,7 +639,7 @@ function IntakeForm({
     run.as_of,
   );
   const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
-  const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector?.trim()));
+  const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector_l1));
   const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
     mode === "live" && step === "context" && review === undefined && busy === undefined,
     identity.issuer_name,
@@ -1059,7 +1059,7 @@ function IntakeForm({
     setCopy({ run: latestRun, prior });
     setPriorNote(prior.error || "");
     setContext(startingContext(prior.context ? template : context, prior));
-    if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector?.trim());
+    if (prior.context) manualSectorRef.current = Boolean(prior.context.identity.sector_l1);
     clearRvMatch();
     setPurposeTouched(Boolean(prior.context));
     setPurposeChosen(false);

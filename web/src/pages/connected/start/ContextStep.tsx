@@ -279,7 +279,7 @@ function FileRoleFields({ view, roles }: { view: IntakeView; roles: readonly Fil
 
 function IssuerDetailsFields({ view }: { view: IntakeView }) {
   const { rvMatch, bics, identity } = view;
-  const shown = shownSector(bics, identity);
+  const shown = shownSector(identity);
   const l2Options = bics.l2ByL1[shown.l1] ?? [];
   const earlier = (identity.sector ?? "").trim();
   const unplaced = !shown.l1 && earlier !== "";
