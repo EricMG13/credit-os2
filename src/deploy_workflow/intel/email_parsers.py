@@ -72,15 +72,38 @@ _DATE_LBL_RE = _rc(
     rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
 )
 _ISSUER_WORD = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
+_BBG_CURRENCY = r"(?:EUR|USD|GBP)"
 _BBG_DEAL = (
-    rf"(?P<issuer>{_ISSUER_WORD}(?:\s+{_ISSUER_WORD})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
+    rf"(?P<issuer>{_ISSUER_WORD}(?:\s+{_ISSUER_WORD})*)\s+{_BBG_CURRENCY}\s+\d+(?:\.\d+)?m\s+"
+)
+_BBG_LISTING_WORD = r"(?:[A-Z0-9]|[a-z](?=[A-Z]))[A-Za-z0-9]*(?:[&.'’/-][A-Za-z0-9]+)*\.?"
+_BBG_LISTING_ISSUER_LIMIT = 140
+_BBG_LISTING = (
+    rf"(?P<issuer>{_BBG_LISTING_WORD}(?:\s+(?:&\s+)?{_BBG_LISTING_WORD})*)"
+    rf"\s+{_BBG_CURRENCY}\s+"
+    r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[mM]\s+"
 )
 _BBG_DATE_VALUE = "|".join(pat.pattern for pat in (_ISO_RE, _DMY_RE, _MDY_RE))
 _BBG_DATE_FIELD = rf"(?:\s+\(\s*(?P<date>(?i:{_DATE_LABELS})\s*[:-]\s*(?:{_BBG_DATE_VALUE}))\s*\))?"
+_BBG_LISTING_DATE = rf"(?:\s+\(\s*(?i:{_DATE_LABELS})\s*[:-]\s*[^()]+\))?"
 _BBG_DOMAIN = "bloomberg.net"
+_BBG_LOAN = r"TLB"
+_BBG_NOTES = r"(?:senior\s+{})?notes"
 _BBG_SECTIONS = {
-    "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
-    "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
+    name: (
+        markets,
+        _rc(rf"{_BBG_DEAL}(?i:{strict}){_BBG_DATE_FIELD}"),
+        _rc(rf"{_BBG_LISTING}(?i:{listing}){_BBG_LISTING_DATE}"),
+    )
+    for name, markets, strict, listing in (
+        ("LOANS IN MARKET", (_LL, _PI), _BBG_LOAN, _BBG_LOAN),
+        (
+            "BONDS IN MARKET",
+            (_HY, _PI),
+            _BBG_NOTES.format(""),
+            _BBG_NOTES.format(r"(?:secured\s+)?"),
+        ),
+    )
 }
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
@@ -343,9 +366,10 @@ def _vendor_line_links(
 
 def _parse_bbg(
     subj: str, body: str, links: Mapping[int, str], subject_link: str | None
-) -> tuple[tuple[_Draft, str | None], ...]:
+) -> tuple[tuple[int | str, _Draft, str | None], ...]:
     section = None
-    out: list[tuple[_Draft, str | None]] = []
+    out: list[tuple[int | str, _Draft, str | None]] = []
+    strict_index = 0
     for index, line in enumerate(map(str.strip, _lines(body))):
         heading_text = line.removesuffix(":").rstrip().upper()
         heading = _BBG_SECTIONS.get(heading_text)
@@ -354,22 +378,35 @@ def _parse_bbg(
             continue
         if section is None:
             continue
-        markets, row_pattern = section
-        row = row_pattern.fullmatch(line)
-        if row is None:
-            continue
-        date_field = row["date"]
-        dates = _cdates(date_field or "")
-        if date_field and not dates:
-            continue
-        draft = (line[:140], line, markets, "primary_issuance", (_nws(row["issuer"]),), dates)
-        out.append((draft, links.get(index)))
+        draft: _Draft
+        markets, strict_pattern, listing_pattern = section
+        row = strict_pattern.fullmatch(line)
+        if row is not None:
+            date_field = row["date"]
+            dates = _cdates(date_field or "")
+            if not date_field or dates:
+                draft = (
+                    line[:140],
+                    line,
+                    markets,
+                    "primary_issuance",
+                    (_nws(row["issuer"]),),
+                    dates,
+                )
+                out.append((strict_index, draft, links.get(index)))
+                strict_index += 1
+                continue
+        title = _nws(line)
+        listing = listing_pattern.fullmatch(title)
+        if listing is not None and len(listing["issuer"]) <= _BBG_LISTING_ISSUER_LIMIT:
+            draft = (title, title, markets, "primary_issuance", (), ())
+            out.append((f"row-{index}", draft, links.get(index)))
     if out:
         return tuple(out)
     text = body or subj
     hints = tuple(dict.fromkeys(_BL_RE.findall(text)))
     url = subject_link if section is None else None
-    return (((subj, text, _mkts(text, (_LL, _HY)), _ecat(text), hints, _cdates(text)), url),)
+    return ((0, (subj, text, _mkts(text, (_LL, _HY)), _ecat(text), hints, _cdates(text)), url),)
 
 
 _SUBJECT_DEFAULT_MARKETS = {
@@ -478,7 +515,7 @@ def _parse_vendor_email(
                 make_item_key(sha16, 0),
                 dom,
                 fam,
-                email.subject,
+                _nws(email.subject) or f"{fam} update",
                 "",
                 pub,
                 url,
@@ -492,7 +529,7 @@ def _parse_vendor_email(
 
     linked_drafts = _parse_bbg(email.subject, email.body_text, line_links, subject_link)
     out: list[ParsedVendorStory] = []
-    for idx, ((title, body, markets, category, hints, dates), url) in enumerate(linked_drafts):
+    for idx, (title, body, markets, category, hints, dates), url in linked_drafts:
         summary = _nws(body)[: sanitize.SUMMARY_LIMIT] if shared_excerpt_permitted else ""
         out.append(
             ParsedVendorStory(

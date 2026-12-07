@@ -358,12 +358,14 @@ def test_bloomberg_pipeline_requires_complete_rows_in_each_section(permitted: bo
 def test_bloomberg_pipeline_accepts_only_a_complete_labelled_date(permitted: bool) -> None:
     loan = "Northbridge EUR 500m TLB (Deadline: 12 Dec 2026)"
     bond = "Southbank USD 300.5m SENIOR NOTES (Pricing Date: Dec 14, 2026)"
+    tentative = "Northbridge EUR 500m TLB (Deadline: 12 Dec 2026 tentative)"
+    impossible = "Northbridge EUR 500m TLB (Deadline: 31 Nov 2026)"
     stories = _p(
         "bloomberg.net",
         "EU LEVFIN PIPELINE",
         "LOANS IN MARKET\n"
-        "Northbridge EUR 500m TLB (Deadline: 12 Dec 2026 tentative)\n"
-        "Northbridge EUR 500m TLB (Deadline: 31 Nov 2026)\n"
+        f"{tentative}\n"
+        f"{impossible}\n"
         f"{loan}\n"
         "bonds in market :\n"
         "Southbank USD 300m notes are expected\n"
@@ -372,10 +374,103 @@ def test_bloomberg_pipeline_accepts_only_a_complete_labelled_date(permitted: boo
         perm=permitted,
     )
     assert [(story.title, story.markets, story.calendar_dates) for story in stories] == [
+        (tentative, ("Leveraged Loans", "Primary Issuance"), ()),
+        (impossible, ("Leveraged Loans", "Primary Issuance"), ()),
         (loan, ("Leveraged Loans", "Primary Issuance"), (("2026-12-12", "Deadline"),)),
         (bond, ("High Yield Bonds", "Primary Issuance"), (("2026-12-14", "Pricing Date"),)),
     ]
-    assert [story.summary for story in stories] == ([loan, bond] if permitted else ["", ""])
+    assert [story.summary for story in stories] == (
+        [tentative, impossible, loan, bond] if permitted else [""] * 4
+    )
+
+
+BBG_LISTING_ROWS = (
+    "Acme Holdings EUR 500m TLB (Commitment Deadline: 2026-12-10)",
+    "AT&T Inc. USD 800m TLB",
+    "Smith & Nephew USD 300m TLB",
+    "3i Group GBP 250m TLB",
+    "iHeartMedia USD 600m TLB",
+    "Foo Corp USD 1,250m TLB",
+    "Bar Corp USD 500M TLB",
+    "Baz Corp EUR 400m senior secured notes",
+)
+
+
+def bloomberg_listing_envelope() -> bytes:
+    acme, att, *loans, bond = BBG_LISTING_ROWS
+    body = "\n".join(
+        (
+            "LOANS IN MARKET:",
+            "",
+            acme,
+            f"{att} https://www.bloomberg.com/news/articles/att",
+            "The desk expects a lighter calendar. https://www.bloomberg.com/news/articles/outlook",
+            "Wrong Market EUR 500m senior notes",
+            *loans,
+            "BONDS IN MARKET:",
+            "The desk expects EUR 500m senior notes",
+            "Wrong Market EUR 500m TLB",
+            bond,
+        )
+    )
+    return _env(_eml("a@bloomberg.net", "EU LEVFIN PIPELINE", body, mid="<fixed-listing@v>"))
+
+
+def test_bloomberg_structured_rows_survive_optional_enrichment() -> None:
+    stories = ep.parse_vendor_envelope(bloomberg_listing_envelope())
+    assert [(s.title, s.issuer_hints, s.calendar_dates) for s in stories] == [
+        (BBG_LISTING_ROWS[0], ("Acme Holdings",), (("2026-12-10", "Commitment Deadline"),)),
+        *((row, (), ()) for row in BBG_LISTING_ROWS[1:]),
+    ]
+    assert [s.markets for s in stories] == [
+        ("Leveraged Loans", "Primary Issuance"),
+    ] * 7 + [("High Yield Bonds", "Primary Issuance")]
+    assert [(s.event_category, s.summary) for s in stories] == [("primary_issuance", "")] * 8
+    assert [s.display_only_url for s in stories] == [
+        None,
+        "https://www.bloomberg.com/news/articles/att",
+        *([None] * 6),
+    ]
+
+
+def test_bloomberg_fallback_only_listing_uses_the_normalized_row() -> None:
+    (story,) = _p("bloomberg.net", "Pipeline", "LOANS IN MARKET:\n\nAT&T   Inc. USD 800m TLB")
+    assert (story.title, story.issuer_hints, story.calendar_dates) == (BBG_LISTING_ROWS[1], (), ())
+
+
+def test_bloomberg_invalid_or_relative_dates_keep_the_listing() -> None:
+    rows = (
+        "Northbridge USD 300m TLB (Commitment Deadline: 2026-02-29)",
+        "Northbridge USD 300m TLB (Commitment Deadline: Friday)",
+    )
+    body = "\n".join(("LOANS IN MARKET:", BBG_LISTING_ROWS[0], *rows))
+    stories = _p("bloomberg.net", "Pipeline", body)
+    assert [(s.title, s.issuer_hints, s.calendar_dates) for s in stories] == [
+        (BBG_LISTING_ROWS[0], ("Acme Holdings",), (("2026-12-10", "Commitment Deadline"),)),
+        *((row, (), ()) for row in rows),
+    ]
+
+
+def test_bloomberg_fallback_bounds_the_matched_issuer_after_earlier_currency_token() -> None:
+    issuer = "AT&T EUR " + "Northbridge " * 14 + "Holdings"
+    (story,) = _p("bloomberg.net", "Pipeline", f"LOANS IN MARKET:\n{issuer} USD 800m TLB")
+    assert story.title == "Pipeline"
+
+
+@pytest.mark.parametrize("permitted", [False, True])
+@pytest.mark.parametrize("subject_header", [b"Subject: https://www.spglobal.com/\r\n", b""])
+def test_sp_blank_sanitized_subject_uses_the_publisher_title(
+    permitted: bool, subject_header: bytes
+) -> None:
+    eml = _eml("a@spglobal.com", "placeholder", "Distinctive body commentary.")
+    raw = _env(eml.replace(b"Subject: placeholder\r\n", subject_header))
+    (story,) = ep.parse_vendor_envelope(raw, shared_excerpt_permitted=permitted)
+    assert (story.title, story.summary, story.calendar_dates, story.published_at_utc) == (
+        "sp_global update",
+        "",
+        (),
+        "2026-12-01T12:00:00Z",
+    )
 
 
 def test_sp_research_update_fields_do_not_turn_narrative_into_rating_card() -> None:

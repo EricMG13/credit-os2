@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import io
 import json
@@ -18,6 +19,7 @@ from typing import Any
 
 import pytest
 from signal_app import PAGE, Live, short_folder, start_serving
+from test_intel_email_parsers import BBG_LISTING_ROWS, bloomberg_listing_envelope
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.store import Account
@@ -520,6 +522,74 @@ def test_unstructured_vendor_update_uses_its_subject_as_headline(tmp_path: Path)
             "SELECT title, summary FROM stories WHERE source_id=?", (source,)
         ).fetchall()
         assert [tuple(row) for row in rows] == [(subject, ""), (subject, "")]
+
+
+def test_bloomberg_import_commits_every_listing_row_in_order(tmp_path: Path) -> None:
+    with closing(store.open_db(tmp_path)) as db:
+        source = store.create_vendor_email_source(db, "Bloomberg", "bloomberg.net", "Ida")
+        result = email_ingest.import_email_bytes(db, source, bloomberg_listing_envelope(), NOW)
+        assert (result.total, result.new, result.folded) == (8, 8, 0)
+        assert [r[0] for r in db.execute("SELECT title FROM stories ORDER BY id")] == list(
+            BBG_LISTING_ROWS
+        )
+        dates = db.execute(
+            "SELECT title, event_date, label FROM story_calendar_dates "
+            "JOIN stories ON stories.id = story_calendar_dates.story_id"
+        )
+        assert [tuple(r) for r in dates] == [
+            (BBG_LISTING_ROWS[0], "2026-12-10", "Commitment Deadline")
+        ]
+        audit = db.execute("SELECT reason_code, count FROM email_ingest_audit")
+        assert [tuple(r) for r in audit] == [("IMPORTED", 8)]
+
+
+@pytest.mark.parametrize("predates_strict_row", [False, True], ids=["subject", "strict"])
+def test_bloomberg_replay_preserves_the_existing_numeric_key(
+    tmp_path: Path, predates_strict_row: bool
+) -> None:
+    subject, mid = "EU LEVFIN PIPELINE", "<legacy-listing@v>"
+    strict_row, fallback_row = BBG_LISTING_ROWS[:2]
+    old_title = strict_row if predates_strict_row else subject
+    body = f"LOANS IN MARKET:\n{fallback_row}"
+    if predates_strict_row:
+        body += f"\n{strict_row}\nNorthbridge EUR 500m TLB"
+    raw = _env("bloomberg.net", subject, body, mid)
+    digest = hashlib.sha256(b"<legacy-listing@v>").hexdigest()[:16]
+    key_prefix = f"vendor-email://bloomberg.net/urn:credit-os:email:{digest}:"
+    old_key = key_prefix + "0"
+
+    with closing(store.open_db(tmp_path)) as db:
+        source = store.create_vendor_email_source(db, "Bloomberg", "bloomberg.net", "Ida")
+        entry = Entry(old_title, "", NOW, "", "primary_issuance", old_key, fetch_eligible=False)
+        assert store.add_story(db, source, entry, NOW) == "new"
+        old_id = db.execute("SELECT id FROM stories WHERE link_key=?", (old_key,)).fetchone()[0]
+        assert email_ingest.import_email_bytes(db, source, raw, NOW).new == (
+            2 if predates_strict_row else 1
+        )
+        assert email_ingest.import_email_bytes(db, source, raw, NOW).new == 0
+        rows = db.execute("SELECT id, title, link_key FROM stories ORDER BY id").fetchall()
+        assert tuple(rows[0]) == (old_id, old_title, old_key)
+        assert rows[1]["title"] == fallback_row and rows[1]["link_key"] != old_key
+        if predates_strict_row:
+            assert [(r["title"], r["link_key"]) for r in rows[2:]] == [
+                ("Northbridge EUR 500m TLB", key_prefix + "1")
+            ]
+        else:
+            assert len(rows) == 2
+
+
+def test_sp_blank_subject_title_survives_ingest_feed_and_replay(tmp_path: Path) -> None:
+    raw = _env("spglobal.com", "https://www.spglobal.com/", "Distinctive body commentary.")
+    with closing(store.open_db(tmp_path)) as db:
+        source = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        store.set_source_policy(db, source, shared_excerpt_permitted=True)
+        assert email_ingest.import_email_bytes(db, source, raw, NOW).new == 1
+        assert email_ingest.import_email_bytes(db, source, raw, NOW).new == 0
+        stored = db.execute("SELECT title, summary FROM stories")
+        assert [tuple(r) for r in stored] == [("sp_global update", "")]
+        cards = feedview.feed(db, "Ida", "latest").cards
+        assert [(card.title, card.summary) for card in cards] == [("sp_global update", "")]
+        assert not feedview.feed(db, "Ida", "latest", query="distinctive").cards
 
 
 def test_vendor_excerpt_commands_preserve_existing_public_feed_summaries(tmp_path: Path) -> None:

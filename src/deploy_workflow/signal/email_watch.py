@@ -49,6 +49,17 @@ class _ClaimResult(NamedTuple):
 
 _ClaimInput = bytes | sanitize.QuarantineError | None
 _ClaimProcessor = Callable[[_ClaimInput], _ClaimResult]
+_RESTORE_ATTEMPTS = 4
+
+
+def _restore_target(fn: str, attempt: int) -> str:
+    # Keep the extension, including the .msg refusal semantics.
+    return fn if attempt == 0 else f"retry-{uuid4().hex}{os.path.splitext(fn)[1]}"
+
+
+def _read_retry(err: OSError) -> _ClaimResult:
+    log.warning("drop_dir claim read retry (%s, errno %s)", type(err).__name__, err.errno)
+    return _ClaimResult(False, False)
 
 
 if sys.platform != "win32":
@@ -156,6 +167,20 @@ if sys.platform != "win32":
         with os.fdopen(h_fd, "rb") as handle:
             return handle.read(EMAIL_MAX_BYTES + 1)
 
+    def _restore_claim(src_fd: int, claim_fd: int, cname: str, fn: str) -> None:
+        for attempt in range(_RESTORE_ATTEMPTS):
+            target = _restore_target(fn, attempt)
+            try:
+                os.link(
+                    cname, target, src_dir_fd=claim_fd, dst_dir_fd=src_fd, follow_symlinks=False
+                )
+            except FileExistsError:
+                if attempt == _RESTORE_ATTEMPTS - 1:
+                    raise
+            else:
+                os.unlink(cname, dir_fd=claim_fd)
+                return
+
     def _claim_read(
         src_fd: int,
         claim_fd: int,
@@ -174,22 +199,24 @@ if sys.platform != "win32":
             return delete_result
         cname = f"{uuid4().hex}.claim"
         os.rename(fn, cname, src_dir_fd=src_fd, dst_dir_fd=claim_fd)
-        processed: _ClaimResult | None = None
-        try:
+        if process is None:
             try:
-                raw = _read_claim(claim_fd, cname)
-            except sanitize.QuarantineError as err:
-                if process is None:
-                    raise
-                processed = process(err)
-                return processed
-            if process is None:
-                return raw
-            processed = process(raw)
-            return processed
-        finally:
-            if process is None or (processed is not None and processed.durable):
+                return _read_claim(claim_fd, cname)
+            finally:
                 _cleanup_claim(claim_fd, cname)
+        try:
+            raw = _read_claim(claim_fd, cname)
+        except sanitize.QuarantineError as err:
+            result = process(err)
+        except OSError as err:
+            result = _read_retry(err)
+        else:
+            result = process(raw)
+        if result.durable:
+            _cleanup_claim(claim_fd, cname)
+        else:
+            _restore_claim(src_fd, claim_fd, cname, fn)
+        return result
 
 else:
     from ctypes import wintypes
@@ -242,7 +269,7 @@ else:
         disp = ctypes.create_string_buffer(b"\x01")  # FILE_DISPOSITION_INFO: DeleteFile=1
         _wchk(_K32.SetFileInformationByHandle(wintypes.HANDLE(h), 4, disp, 1))
 
-    def _win_rename(h: int, target: Path) -> None:
+    def _win_rename(h: int, target: Path, *, replace: bool = True) -> None:
         dst = os.path.abspath(target)
         enc = dst.encode("utf-16-le")
         wlen = len(enc) // 2
@@ -255,8 +282,21 @@ else:
                 ("N", ctypes.c_wchar * wlen),
             ]
 
-        ren = _Ren(1, None, len(enc), dst)
+        ren = _Ren(replace, None, len(enc), dst)
         _wchk(_K32.SetFileInformationByHandle(_H(h), 3, ctypes.byref(ren), ctypes.sizeof(ren)))
+
+    def _restore_claim(h: int, src_ctx: Path, fn: str) -> None:
+        for attempt in range(_RESTORE_ATTEMPTS):
+            try:
+                _win_rename(h, src_ctx / _restore_target(fn, attempt), replace=False)
+            except OSError as err:
+                # ERROR_FILE_EXISTS and ERROR_ALREADY_EXISTS
+                if getattr(err, "winerror", None) not in (80, 183):
+                    raise
+                if attempt == _RESTORE_ATTEMPTS - 1:
+                    raise
+            else:
+                return
 
     def _read_claim(h: int, claim_ctx: Path, on_rename: Callable[[], None]) -> bytes:
         attrs = _win_attrs(h)
@@ -381,7 +421,7 @@ else:
     ) -> bytes | _ClaimResult:
         src = (claim_ctx if delete_only else src_ctx) / fn
         h = _win_open(src, 0x80110000, 0, 3, 0x02200000)
-        dispose = delete_only and process is None
+        dispose = False
         renamed = False
 
         def mark_renamed() -> None:
@@ -389,32 +429,28 @@ else:
             renamed = True
 
         try:
-            if delete_only:
-                if process is None:
-                    dispose = True
-                    return b""
-                delete_result = process(None)
-                dispose = delete_result.durable
-                return delete_result
-            try:
-                raw = _read_claim(h, claim_ctx, mark_renamed)
-            except sanitize.QuarantineError as err:
-                if process is None:
-                    raise
-                rejected = process(err)
-                dispose = rejected.durable
-                return rejected
             if process is None:
-                dispose = True
-                return raw
-            processed = process(raw)
-            dispose = processed.durable
-            return processed
+                return b"" if delete_only else _read_claim(h, claim_ctx, mark_renamed)
+            if delete_only:
+                result = process(None)
+            else:
+                try:
+                    raw = _read_claim(h, claim_ctx, mark_renamed)
+                except sanitize.QuarantineError as err:
+                    result = process(err)
+                except OSError as err:
+                    if not renamed:
+                        raise
+                    result = _read_retry(err)
+                else:
+                    result = process(raw)
+            dispose = result.durable
+            if renamed and not dispose:
+                _restore_claim(h, src_ctx, fn)
+            return result
         finally:
             try:
-                if process is None and renamed:
-                    dispose = True
-                if dispose and (delete_only or renamed):
+                if (dispose or process is None) and (delete_only or renamed):
                     _win_dispose(h)
             finally:
                 _K32.CloseHandle(wintypes.HANDLE(h))
@@ -490,31 +526,35 @@ class DropDirWatcher:
             return None
         self._drop, self._lock_fd, self._claim = opened
         rec = 0
-        for name, kind in _dir_list(self._claim):
-            if name.endswith(".claim") and kind in ("reg", "lnk"):
-                code = "RECOVERED_INTERRUPTED_CLAIM" if kind == "reg" else "REJECT_SYMLINK"
+        try:
+            for name, kind in _dir_list(self._claim):
+                if name.endswith(".claim") and kind in ("reg", "lnk"):
+                    code = "RECOVERED_INTERRUPTED_CLAIM" if kind == "reg" else "REJECT_SYMLINK"
 
-                def audit_recovery(_value: _ClaimInput, audit_code: str = code) -> _ClaimResult:
-                    audit_fail(db, None, audit_code, now)
-                    return _ClaimResult(False, True)
+                    def audit_recovery(_value: _ClaimInput, audit_code: str = code) -> _ClaimResult:
+                        audit_fail(db, None, audit_code, now)
+                        return _ClaimResult(False, True)
 
-                _claim_read(
-                    self._claim,
-                    self._claim,
-                    name,
-                    delete_only=True,
-                    process=audit_recovery,
-                )
-                rec += int(kind == "reg")
+                    _claim_read(
+                        self._claim,
+                        self._claim,
+                        name,
+                        delete_only=True,
+                        process=audit_recovery,
+                    )
+                    rec += int(kind == "reg")
+        except (StoreError, sqlite3.OperationalError):
+            self.close()
+            raise
         return rec
 
     def _ingest_entry(
         self, db: sqlite3.Connection, src: _Ctx, sid: int | None, fn: str, now: datetime
-    ) -> bool:
+    ) -> _ClaimResult:
         if self._claim is None:
             raise RuntimeError("drop watcher claim directory not open")
 
-        def process(value: _ClaimInput) -> _ClaimResult:
+        def decide(value: _ClaimInput) -> _ClaimResult:
             if isinstance(value, sanitize.QuarantineError):
                 audit_fail(db, sid, value.reason_code, now)
                 return _ClaimResult(False, True)
@@ -529,17 +569,21 @@ class DropDirWatcher:
                 audit_fail(db, sid, "REJECT_SOURCE_NOT_APPROVED", now)
             except Missing:
                 audit_fail(db, None, "REJECT_UNKNOWN_DOMAIN_DIR", now)
-            except StoreError as err:
-                log.warning("drop_dir store error for source %s: %s", sid, err)
-                return _ClaimResult(False, False)
             else:
                 return _ClaimResult(True, True)
             return _ClaimResult(False, True)
 
+        def process(value: _ClaimInput) -> _ClaimResult:
+            try:
+                return decide(value)
+            except (StoreError, sqlite3.OperationalError) as err:
+                log.warning("drop_dir claim retry for source %s (%s)", sid, type(err).__name__)
+                return _ClaimResult(False, False)
+
         result = _claim_read(src, self._claim, fn, process=process)
         if not isinstance(result, _ClaimResult):
             raise TypeError("claim processor returned an invalid result")
-        return result.imported
+        return result
 
     def _poll_domain(
         self, db: sqlite3.Connection, inc: _Ctx, name: str, sid: int | None, now: datetime
@@ -552,8 +596,9 @@ class DropDirWatcher:
                 if ek == "lnk":
                     rej += not audit_fail(db, sid, "REJECT_SYMLINK", now)
                 elif ek == "reg":
-                    ok = self._ingest_entry(db, dom, sid, fn, now)
-                    imp, rej = imp + int(ok), rej + int(not ok)
+                    result = self._ingest_entry(db, dom, sid, fn, now)
+                    imp += result.imported
+                    rej += result.durable and not result.imported
         finally:
             if isinstance(dom, int):
                 os.close(dom)
@@ -576,7 +621,7 @@ class DropDirWatcher:
                 if _is_staging_name(name):
                     continue
                 if kind == "reg":
-                    rej += not self._ingest_entry(db, inc, None, name, now)
+                    rej += self._ingest_entry(db, inc, None, name, now).durable
                 elif kind == "lnk":
                     rej += not audit_fail(db, None, "REJECT_SYMLINK", now)
                 elif kind == "dir":

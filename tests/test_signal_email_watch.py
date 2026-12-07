@@ -279,6 +279,8 @@ def _load_win32_watch(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, A
         "closed": [],
         "disp": [],
         "renames": [],
+        "rename_attempts": [],
+        "rename_errors": {},
         "fail_read": False,
         "contend": False,
         "public_acl": False,
@@ -303,9 +305,12 @@ def _load_win32_watch(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, dict[str, A
         if cls == 3:
             raw = ctypes.string_at(buf, sz)
             cdc = "utf-32-le" if ctypes.sizeof(ctypes.c_wchar) == 4 else "utf-16-le"
-            st["renames"].append(
-                (int.from_bytes(raw[16:20], "little"), raw[20:].decode(cdc).rstrip("\x00"))
-            )
+            dst = raw[20:].decode(cdc).rstrip("\x00")
+            st["rename_attempts"].append((int(h.value or 0), raw[0], dst))
+            if code := st["rename_errors"].pop(dst, 0):
+                st["err"] = code
+                return 0
+            st["renames"].append((int.from_bytes(raw[16:20], "little"), dst))
         elif cls == 4:
             st["disp"].append(st["files"][int(h.value or 0)]["path"])
         return 1
@@ -493,3 +498,232 @@ def test_watcher_reports_a_failed_claim_unlink_after_commit(
         assert db.execute("SELECT title FROM stories").fetchone()[0] == "Ratings note"
         (claim,) = (drop / ".claiming").glob("*.claim")
         assert claim.read_bytes() == raw
+
+
+def _assert_pending_retry(db: sqlite3.Connection, drop: Path, domain: Path, raw: bytes) -> None:
+    assert not list((drop / ".claiming").iterdir())
+    assert raw in [file.read_bytes() for file in domain.iterdir()]
+    assert db.execute("SELECT 1 FROM stories").fetchall() == []
+    assert db.execute("SELECT 1 FROM source_checks").fetchall() == []
+    assert db.execute("SELECT 1 FROM email_ingest_audit").fetchall() == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+@pytest.mark.parametrize("arrival", ["none", "same-id", "distinct-id"])
+def test_store_error_returns_the_original_claim_for_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, arrival: str
+) -> None:
+    drop, _, domain, _ = _mk_drop(tmp_path)
+    first = _env("spglobal.com", "Original", "Private body one.")
+    second_id = "<w2@v>" if arrival == "distinct-id" else "<w1@v>"
+    later = _env("spglobal.com", "Later arrival", "Private body two.", second_id)
+    path = domain / "mail.json"
+    path.write_bytes(first)
+
+    def fail_import(*_args: Any, **_kwargs: Any) -> None:
+        assert not path.exists()
+        if arrival != "none":
+            path.write_bytes(later)
+        raise store.StoreError("private error details")
+
+    with closing(store.open_db(tmp_path / "desk")) as db, email_watch.DropDirWatcher(drop) as w:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        with monkeypatch.context() as patch:
+            patch.setattr(email_watch, "import_email_bytes", fail_import)
+            assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+        _assert_pending_retry(db, drop, domain, first)
+        assert f"source {sid}" in caplog.text and "StoreError" in caplog.text
+        assert "private error details" not in caplog.text and "Private body" not in caplog.text
+        claimed = sorted((f.name, f.read_bytes()) for f in domain.iterdir() if f != path)
+        if arrival == "none":
+            assert path.read_bytes() == first and not claimed
+        else:
+            assert path.read_bytes() == later
+            ((name, original),) = claimed
+            assert not name.startswith(".") and name.endswith(".json") and original == first
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(
+            True, imported=1 if arrival == "none" else 2
+        )
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+        rows = [row[0] for row in db.execute("SELECT title FROM stories ORDER BY title")]
+        if arrival == "same-id":
+            assert len(rows) == 1 and rows[0] in {"Original", "Later arrival"}
+        else:
+            assert rows == (
+                ["Later arrival", "Original"] if arrival == "distinct-id" else ["Original"]
+            )
+        reasons = [row[0] for row in db.execute("SELECT reason_code FROM email_ingest_audit")]
+        assert reasons == ["IMPORTED"] * (1 if arrival == "none" else 2)
+        assert not list(domain.iterdir()) and not list((drop / ".claiming").iterdir())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+@pytest.mark.parametrize("case", ["valid", "malformed", "paused", "unreadable"])
+def test_busy_database_returns_claims_for_import_and_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, case: str
+) -> None:
+    drop, _, domain, _ = _mk_drop(tmp_path)
+    raw = b"{}" if case == "malformed" else _env("spglobal.com", "Ratings", "Private body.")
+    path = domain / "mail.json"
+    path.write_bytes(raw)
+    if case == "unreadable":
+
+        def refuse_read(*_args: Any) -> bytes:
+            raise email_watch.sanitize.QuarantineError("REJECT_OVERSIZE_ENVELOPE")
+
+        monkeypatch.setattr(email_watch, "_read_claim", refuse_read)
+    root = tmp_path / "desk"
+    with closing(store.open_db(root)) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        if case == "paused":
+            store.set_source_state(db, sid, "paused")
+        db.execute("PRAGMA busy_timeout=0")
+        with closing(store.open_db(root)) as holder, email_watch.DropDirWatcher(drop) as w:
+            holder.execute("BEGIN IMMEDIATE")
+            assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+            assert path.read_bytes() == raw
+            _assert_pending_retry(db, drop, domain, raw)
+            assert f"source {sid}" in caplog.text and "OperationalError" in caplog.text
+            assert "database is locked" not in caplog.text and "Private body" not in caplog.text
+            holder.rollback()
+        expected = {
+            "valid": "IMPORTED",
+            "malformed": "REJECT_MALFORMED_ENVELOPE",
+            "paused": "REJECT_SOURCE_NOT_APPROVED",
+            "unreadable": "REJECT_OVERSIZE_ENVELOPE",
+        }[case]
+        with email_watch.DropDirWatcher(drop) as fresh:
+            assert fresh.poll_once(db, NOW) == email_watch.WatcherOutcome(
+                True, imported=int(case == "valid"), rejected=int(case != "valid")
+            )
+            assert fresh.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+        audits = db.execute("SELECT source_id, reason_code FROM email_ingest_audit")
+        assert [tuple(row) for row in audits] == [(sid, expected)]
+        check = store.last_check(db, sid)
+        assert check is not None and check["ok"] == int(case == "valid")
+        assert check["reason"] == ("1 new (imported)" if case == "valid" else expected)
+        assert db.execute("SELECT count(*) FROM stories").fetchone()[0] == int(case == "valid")
+        assert not list(domain.iterdir()) and not list((drop / ".claiming").iterdir())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+def test_posix_read_error_returns_claim_until_permissions_are_restored(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    drop, _, domain, _ = _mk_drop(tmp_path)
+    raw = _env("spglobal.com", "Ratings", "Private body.")
+    path = domain / "mail.json"
+    path.write_bytes(raw)
+    path.chmod(0o200)
+    with closing(store.open_db(tmp_path / "desk")) as db, email_watch.DropDirWatcher(drop) as w:
+        store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+        path.chmod(0o600)
+        assert path.read_bytes() == raw
+        _assert_pending_retry(db, drop, domain, raw)
+        assert "PermissionError" in caplog.text and "Private body" not in caplog.text
+        assert "mail.json" not in caplog.text and ".claim" not in caplog.text
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True, imported=1)
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+@pytest.mark.parametrize("failure", [errno.EPERM, errno.ENOTSUP, errno.EXDEV])
+def test_posix_unsupported_restore_surfaces_error_and_keeps_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: int
+) -> None:
+    drop, _, domain, _ = _mk_drop(tmp_path)
+    raw = _env("spglobal.com", "Ratings", "Private body.")
+    path = domain / "mail.json"
+    path.write_bytes(raw)
+
+    def fail_link(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(failure, "link unavailable")
+
+    with closing(store.open_db(tmp_path / "desk")) as db:
+        sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")
+        store.set_source_state(db, sid, "paused")
+        monkeypatch.setattr(email_watch.os, "link", fail_link)
+        with (
+            mock.patch.object(email_watch, "audit_fail", side_effect=store.StoreError("private")),
+            pytest.raises(OSError) as error,
+        ):
+            email_watch.watch_drop_dir_once(db, drop, NOW)
+        assert error.value.errno == failure
+        (claim,) = (drop / ".claiming").iterdir()
+        assert claim.read_bytes() == raw and not path.exists()
+        assert db.execute("SELECT 1 FROM email_ingest_audit").fetchall() == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX drop-dir test")
+def test_busy_startup_retries_orphan_recovery_on_the_same_watcher(tmp_path: Path) -> None:
+    drop, _, _, _ = _mk_drop(tmp_path)
+    (claiming := drop / ".claiming").mkdir(mode=0o700)
+    (old := claiming / "old.claim").write_bytes(b"Interrupted mail.")
+    root = tmp_path / "desk"
+    with (
+        closing(store.open_db(root)) as db,
+        closing(store.open_db(root)) as holder,
+        email_watch.DropDirWatcher(drop) as w,
+    ):
+        db.execute("PRAGMA busy_timeout=0")
+        holder.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            w.poll_once(db, NOW)
+        assert old.read_bytes() == b"Interrupted mail."
+        assert db.execute("SELECT 1 FROM email_ingest_audit").fetchall() == []
+        holder.rollback()
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True, recovered=1)
+        assert w.poll_once(db, NOW) == email_watch.WatcherOutcome(True)
+        assert not old.exists()
+        audits = db.execute("SELECT source_id, reason_code FROM email_ingest_audit")
+        assert [tuple(row) for row in audits] == [(None, "RECOVERED_INTERRUPTED_CLAIM")]
+        assert db.execute("SELECT 1 FROM stories").fetchall() == []
+
+
+@pytest.mark.parametrize("failure", ["read", "refusal", "unmoved", "pre-move"])
+def test_win32_retry_disposition_keeps_the_original_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    mod, st = _load_win32_watch(monkeypatch)
+    (incoming := tmp_path / "incoming").mkdir()
+    (claiming := tmp_path / ".claiming").mkdir()
+    original = incoming / ("sym.msg" if failure == "unmoved" else "mail.MSG")
+    original.write_bytes(b"{}")
+    st["fail_read"] = failure == "read"
+    st["rename_errors"][str(original)] = 183
+    read_claim = mod._read_claim
+    received = []
+
+    def read_with_failure(*args: Any) -> bytes:
+        if failure == "pre-move":
+            raise PermissionError(errno.EACCES, "unable to move")
+        value = read_claim(*args)
+        if failure == "refusal":
+            raise mod.sanitize.QuarantineError("REJECT_OVERSIZE_ENVELOPE")
+        return value
+
+    def retry(value: Any) -> Any:
+        received.append(value.reason_code)
+        return mod._ClaimResult(False, False)
+
+    monkeypatch.setattr(mod, "_read_claim", read_with_failure)
+    if failure == "pre-move":
+        with pytest.raises(PermissionError, match="unable to move"):
+            mod._claim_read(incoming, claiming, original.name, process=retry)
+    else:
+        assert mod._claim_read(incoming, claiming, original.name, process=retry) == (False, False)
+    assert len(st["closed"]) == 1 and st["disp"] == []
+    if failure in {"unmoved", "pre-move"}:
+        assert st["rename_attempts"] == []
+        assert received == (["REJECT_SYMLINK"] if failure == "unmoved" else [])
+    else:
+        claim, occupied, alternate = st["rename_attempts"]
+        (handle,) = st["closed"]
+        assert claim[0] == occupied[0] == alternate[0] == handle
+        assert Path(claim[2]).parent == claiming and Path(claim[2]).suffix == ".claim"
+        assert occupied[1:] == (0, str(original)) and alternate[1] == 0
+        fresh = Path(alternate[2])
+        assert fresh.parent == incoming and fresh != original
+        assert fresh.suffix.casefold() == ".msg" and not fresh.name.startswith(".")
+        assert received == (["REJECT_OVERSIZE_ENVELOPE"] if failure == "refusal" else [])
