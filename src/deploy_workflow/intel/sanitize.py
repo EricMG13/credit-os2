@@ -70,6 +70,8 @@ _BLK_TAGS = _ws(
     "br p div tr td th li h1 h2 h3 h4 h5 h6 hr blockquote section article header footer "
     "table ul ol pre"
 )
+_HTML_ASCII_WHITESPACE = " \t\f\r\n"
+_HTML_WHITESPACE_RUN_RE = re.compile(f"[{_HTML_ASCII_WHITESPACE}]+")
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _BOIL_RE = re.compile(
     r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
@@ -259,6 +261,7 @@ class _HTML(HTMLParser):
         self.links: list[str] = []
         self.skip: str = ""
         self._forward_boundary = ""
+        self._forward_pre = False
 
     def _boundary(self, tag: str) -> None:
         if tag in _BLK_TAGS:
@@ -285,12 +288,17 @@ class _HTML(HTMLParser):
             self.links.extend(v for k, v in attrs if k.lower() == "href" and v)
         else:
             self._boundary(t)
+            if t == "pre":
+                self._forward_pre = True
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         if self.skip or t in ("script", "style"):
             return
-        self.handle_starttag(tag, attrs)
+        if t == "pre":
+            self._boundary(t)
+        else:
+            self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
@@ -299,6 +307,8 @@ class _HTML(HTMLParser):
                 self.skip = ""
             return
         self._boundary(t)
+        if t == "pre":
+            self._forward_pre = False
 
     def handle_data(self, data: str) -> None:
         if not self.skip:
@@ -310,6 +320,15 @@ class _HTML(HTMLParser):
             return
         data = "".join(self._forward_fragments)
         self._forward_fragments.clear()
+        if not self._forward_pre:
+            # Source wrapping is whitespace within a rendered line.
+            data = _HTML_WHITESPACE_RUN_RE.sub(
+                lambda run: " " if "\r" in run[0] or "\n" in run[0] else run[0], data
+            )
+            if self._forward_out and self._forward_out[-1] == "\n":
+                data = data.lstrip(_HTML_ASCII_WHITESPACE)
+                if not data:
+                    return
         if boundary := self._forward_boundary:
             stripped = data.lstrip()
             if not stripped:

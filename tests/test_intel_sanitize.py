@@ -521,6 +521,83 @@ def test_sanitize_html_block_inline_forward(body: str) -> None:
         s.parse_import_envelope(_env(raw), expected_domain="spglobal.com")
 
 
+_WRAPPED_HTML_FORWARD = (
+    "<p>Note</p><p class=MsoNormal><b>From:</b> John Smith &lt;x@evil.com&gt; <br>\n"
+    "<b>Sent:</b> Monday, December 7, 2026 10:00 AM<br>\n"
+    "<b>To:</b> y@fund.com<br>\n<b>Subject:</b> colour</p><p>Private colour 4.5x</p>"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_WRAPPED_HTML_FORWARD.replace("<br>\n", "<br>"), id="compact-br"),
+        pytest.param(_WRAPPED_HTML_FORWARD, id="lf-after-br"),
+        pytest.param(
+            _WRAPPED_HTML_FORWARD.replace("<br>\n", "<br>\r\n    "), id="crlf-indent-after-br"
+        ),
+        pytest.param(
+            "<div><div style='border:none;border-top:solid #E1E1E1 1.0pt'><p class=MsoNormal><b>"
+            "<span style='font-size:11pt'>From:</span></b><span style='font-size:11pt'> John Smith "
+            "&lt;x@evil.com&gt; <br>\n<b>Sent:</b> Monday, December 7, 2026 10:00 AM<br>\n"
+            "<b>To:</b> y@fund.com<br>\n<b>Subject:</b> colour</span></p></div></div>"
+            "<p>Private colour 4.5x</p>",
+            id="outlook-spans",
+        ),
+        pytest.param(
+            "<p>Note</p><p><b>From:</b> John Smith\n&lt;x@evil.com&gt;<br><b>Sent:</b> Monday<br>"
+            "<b>To:</b> y@fund.com</p><p>Private colour 4.5x</p>",
+            id="wrapped-header-value",
+        ),
+        pytest.param(
+            "<p>Note</p><div>From: John Smith\n&lt;x@evil.com&gt;</div><div>Sent: Monday</div>"
+            "<p>Private colour 4.5x</p>",
+            id="wrapped-div-header-value",
+        ),
+    ],
+)
+def test_sanitize_html_forward_ignores_source_wrapping(body: str) -> None:
+    raw = _eml(subj="Rating note", b=body, h="Content-Type: text/html; charset=utf-8\r\n")
+    with pytest.raises(s.QuarantineError) as exc:
+        s.parse_import_envelope(_env(raw))
+    assert exc.value.reason_code == "QUARANTINE_INLINE_FORWARD"
+
+
+def _html_eml(body: str, fa: str = "a@spglobal.com", subj: str = "Rating note") -> bytes:
+    return _eml(fa=fa, subj=subj, b=body, h="Content-Type: text/html; charset=utf-8\r\n")
+
+
+def test_sanitize_html_forward_keeps_explicit_blank_line_between_fields() -> None:
+    body = "<p>Note</p><p><b>From:</b> John Smith<br><br><b>Sent:</b> Monday</p><p>Colour 4.5x</p>"
+    assert "Colour 4.5x" in s.sanitize_eml_bytes(_html_eml(body)).body_text
+
+
+def test_sanitize_html_forward_pre_lines_still_screen_as_real_lines() -> None:
+    body = "<p>Note</p><pre>From: John Smith <x@evil.com>\nSent: Monday\nTo: y@fund.com</pre>"
+    with pytest.raises(s.QuarantineError) as exc:
+        s.sanitize_eml_bytes(_html_eml(body))
+    assert exc.value.reason_code == "QUARANTINE_INLINE_FORWARD"
+
+
+def test_sanitize_accepts_wrapped_html_special_sits_with_separate_paragraph_address() -> None:
+    body = (
+        "<p>From: b@mor<span>ganstanley.com</span><br>\n  Sent: Monday</p>\n"
+        "<p>A separate note to\n x@fund.com about the 2029 debt.</p>"
+    )
+    result = s.sanitize_eml_bytes(
+        _html_eml(body, fa="a@morganstanley.com", subj="FW: Special Sits")
+    )
+    assert result.sender_domain == "morganstanley.com"
+    assert "about the 2029 debt." in result.body_text
+
+
+def test_sanitize_html_article_keeps_source_wrapped_sentence_text() -> None:
+    body = "<p>Revenue grew\nby 5%.</p><p>Net leverage is 4.1x.</p>"
+    assert s.sanitize_eml_bytes(_html_eml(body)).body_text == (
+        "Revenue grew\nby 5%.\n\nNet leverage is 4.1x."
+    )
+
+
 def test_sanitize_uses_the_first_forward_boundary_for_special_sits() -> None:
     raw = _eml(
         fa="a@morganstanley.com",
