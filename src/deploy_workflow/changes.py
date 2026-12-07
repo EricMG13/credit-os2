@@ -75,6 +75,7 @@ fields below. The library also reads /2, which lacks selection.
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import json
 import logging
@@ -1021,6 +1022,9 @@ def pack_bytes(pack: Mapping[str, Any]) -> bytes:
     return (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+_NO_CREDIT_ASSESSMENT = "The credit analysis has no credit assessment table."
+
+
 def _direction_side(raw: bytes | None) -> dict[str, Any]:
     """Read one CP-2 view and retain the digest even when its assessment is unavailable."""
     if raw is None:
@@ -1033,15 +1037,14 @@ def _direction_side(raw: bytes | None) -> dict[str, Any]:
         gap = str(error)
     else:
         if card is None:
-            gap = "The credit analysis has no credit assessment table."
+            gap = _NO_CREDIT_ASSESSMENT
         else:
             view = next(item.view for item in card.assessments if item.name == "Credit Direction")
             gap = "Credit Direction is written as Not assessed." if view is None else None
     return {"view": view, "gap": gap, "source": {"module": "CP-2", "sha256": sha256(raw)}}
 
 
-def _credit_direction(prior: bytes | None, current: bytes) -> dict[str, Any]:
-    earlier, now = _direction_side(prior), _direction_side(current)
+def _credit_direction(earlier: dict[str, Any], now: dict[str, Any]) -> dict[str, Any]:
     gaps = [
         f"{label} run: {side['gap']}"
         for label, side in (("Earlier", earlier), ("Current", now))
@@ -1054,6 +1057,23 @@ def _credit_direction(prior: bytes | None, current: bytes) -> dict[str, Any]:
         "prior": earlier,
         "current": now,
     }
+
+
+def credit_direction_reservation_bytes(prior: bytes | None) -> int:
+    """Size the pack entry before CP-2 writes its handoff."""
+    # A blocked CP-2 without a table needs more bytes than a written view or Not assessed.
+    # Count the unknown digest by its fixed hex width. This object is only used for sizing.
+    current = {
+        "view": None,
+        "gap": _NO_CREDIT_ASSESSMENT,
+        "source": {"module": "CP-2", "sha256": ""},
+    }
+    entry = _credit_direction(_direction_side(prior), current)
+    return (
+        len(pack_bytes({"credit_direction": entry}))
+        - len(pack_bytes({}))
+        + (2 * hashlib.sha256().digest_size)
+    )
 
 
 HISTORY_LABELS = {key: column for key, _, column in CHART_MEASURES} | {
@@ -1231,7 +1251,8 @@ def pack_builder(  # noqa: PLR0913 - frozen run inputs and the current run's ide
             )
         if direction_comparison and "CP-2" in handoffs:
             pack["credit_direction"] = _credit_direction(
-                sources.get(f"{PRIOR_PREFIX}CP-2.md"), handoffs["CP-2"]
+                _direction_side(sources.get(f"{PRIOR_PREFIX}CP-2.md")),
+                _direction_side(handoffs["CP-2"]),
             )
         return pack_bytes(pack)
 
@@ -1245,6 +1266,7 @@ __all__ = [
     "PRIOR_PREFIX",
     "PriorRun",
     "build_pack",
+    "credit_direction_reservation_bytes",
     "decimal",
     "describe",
     "describe_run",
