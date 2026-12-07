@@ -25,7 +25,7 @@ from . import query_engine as qe
 from .authz import AuthzDenied, Principal
 from .query_engine import Row
 from .service import CoverageService
-from .service_projections import project_rows
+from .service_projections import _LEGS, project_rows
 from .snapshot_store import SnapshotEntry, SnapshotExpired
 
 _LOGGER = logging.getLogger("react_frontend.screens")
@@ -168,8 +168,9 @@ def _issuer_crossing(
 ) -> Pair | None:
     field, op, line = level["field"], level["op"], Decimal(level["level"])
     if field.startswith("rv."):
-        tranche = state.get("rvTranches", {}).get(key)
-        if tranche is None or tranche != before.get("rvTranches", {}).get(key):
+        tranches = state.get("rvTranches", {})
+        old_tranches = before.get("rvTranches", {})
+        if key not in tranches or key not in old_tranches or tranches[key] != old_tranches[key]:
             return None
     alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
     values, units = before.get("values", {}), before.get("units", {})
@@ -234,10 +235,13 @@ def _key(row: Row) -> str:
     return cast(str, row.get("issuerKey", row["key"]))
 
 
-def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str]) -> Iterator[Row]:
+def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str | None]) -> Iterator[Row]:
     for row in rows:
         if tranche := row.get("_representativeTranche"):
             tranches[row["key"]] = tranche
+        elif not any(row.get(field) for field in _LEGS):
+            # Explicit absence can match another read. Unresolved or older entries are missing.
+            tranches[row["key"]] = None
         yield row
 
 
@@ -254,7 +258,7 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
     matched_legs: dict[str, set[str]] = {}
     names, periods = {}, {}
     instruments = screen.get("subView") == "instruments"
-    rv_tranches: dict[str, str] = {}
+    rv_tranches: dict[str, str | None] = {}
     if not instruments and any(metric.startswith("rv.") for metric in matched_vals):
         rows = _issuer_tranches(rows, rv_tranches)
     for row in project_rows(rows, screen["recommendationReference"], instruments):

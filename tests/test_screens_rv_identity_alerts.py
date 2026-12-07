@@ -1,4 +1,4 @@
-"""D277 regression for native RV alerts across RV Book reads."""
+"""D277 and D291 regressions for native RV alerts across reads."""
 
 import json
 from datetime import UTC, datetime
@@ -94,6 +94,23 @@ def test_issuer_row_swap_is_silent_and_same_representative_crossing_alerts_once(
     )
 
     assert list(_notes(screen, swapped, baseline, {})) == []
+    assert list(_notes(screen, crossed, baseline, {})) == [
+        {
+            "kind": "level",
+            "issuer": ISSUER,
+            "issuerName": NAME,
+            "message": f"{FIELD} 450 bps, crossed above 400 bps",
+        }
+    ]
+    assert list(_notes(screen, crossed, crossed, {})) == []
+
+
+def test_issuer_rv_crossing_without_a_representative_alerts_once() -> None:
+    screen = {**SCREEN, "subView": "issuers"}
+    issuer = {"key": ISSUER, "name": NAME, "runState": "Delivered", "tranches": []}
+    baseline = _state(screen, (dict(issuer, rv={"mid_3y_dm": 300}),), {}, None)
+    crossed = _state(screen, (dict(issuer, rv={"mid_3y_dm": 450}),), {}, None)
+
     assert list(_notes(screen, crossed, baseline, {})) == [
         {
             "kind": "level",
