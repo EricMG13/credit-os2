@@ -121,13 +121,13 @@ type Observation = {
   basis?: string | null;
 };
 
-function trancheRow(t: Table, row: Row, prefix: string, pw?: string | null): Observation {
+function trancheRow(t: Table, row: Row, pw?: string | null): Observation {
   const name = clean(rawAt(t, row, NAME_COLS) || row.cells[0] || "", pw);
   const unit = rawAt(t, row, UNIT_COLS);
   const amountColumn = columnOf(t, "Amount");
   const lev = rowLev(t, row, pw);
   return {
-    name: prefix + name,
+    name,
     line: row.line,
     period: safeText(rawAt(t, row, PERIOD_COLS), pw),
     amount: amountColumn >= 0 ? fmt(row.cells[amountColumn], unit, pw) : undefined,
@@ -206,7 +206,8 @@ const thC = (i: number) =>
   `py-1.5 font-medium ${i ? "px-2" : "pr-3"} ${[1, 5, 6, 7].includes(i) ? "text-right" : ""}`;
 const tdC = (c: boolean, i: number) => {
   if (c && i) return "px-2 py-1.5 text-text-small-strong";
-  if ([0, 4, 5, 6].includes(i)) return "px-2 py-1.5 text-right font-mono tabular-nums";
+  if ([0, 4, 5, 6].includes(i))
+    return "px-2 py-1.5 text-right font-mono whitespace-nowrap tabular-nums";
   return `px-2 py-1.5 text-text-small-strong ${i === 2 ? "font-mono tabular-nums" : ""}`;
 };
 
@@ -218,24 +219,38 @@ export const capitalStructureLines = (entry: OutputEntry): number[] =>
   ].filter((n): n is number => n !== undefined);
 
 const ROW_HEADING = "py-1.5 pr-3 text-left font-medium text-text-primary";
+const PINNED_TRANCHE = "sticky left-0 z-10 w-44 max-w-44 min-w-36 wrap-anywhere";
 
 function CapitalRows({
   row,
   showAmount,
   source,
+  prefix = "",
   cash = false,
 }: {
   row: Observation;
   showAmount: boolean;
   source: (line: number | undefined, name: string) => ReactNode;
+  prefix?: string;
   cash?: boolean;
 }) {
   const { name, period, cells, amount, leverage, basis, line } = row;
   const heading = period ? `${name} ${period}` : name;
+  const sourceHeading = prefix + heading;
+  const groupContext = prefix && (
+    <>
+      <span className="sr-only">{prefix.trimEnd()}</span>{" "}
+    </>
+  );
+  // Keep the basis with each observation when the table is read by row. Show it once per tranche.
   return (
     <>
       <tr className={cash ? "bg-surface-subtle" : undefined}>
-        <th scope="row" className={ROW_HEADING}>
+        <th
+          scope="row"
+          className={`${ROW_HEADING} ${PINNED_TRANCHE} ${cash ? "bg-surface-subtle" : "bg-surface-card"}`}
+        >
+          {groupContext}
           {heading}
         </th>
         {cells.map((value, i) => (
@@ -246,27 +261,38 @@ function CapitalRows({
         {showAmount && (
           <td className="px-2 py-1.5 text-text-small-strong">
             {amount !== undefined && (
-              <div className="min-w-64 max-w-sm">
-                <span className="font-mono tabular-nums">Amount {amount}</span>
-                {basis && <> · {basis}</>}
+              <div className="max-w-52 wrap-anywhere">
+                <span className="font-mono whitespace-nowrap tabular-nums">Amount {amount}</span>
+                {basis && (
+                  <>
+                    {" "}
+                    <span className={leverage?.length ? "sr-only" : undefined}>· {basis}</span>
+                  </>
+                )}
               </div>
             )}
           </td>
         )}
-        <td className="py-1.5 pl-2 text-right">{source(line, heading)}</td>
+        <td className="py-1.5 pl-2 text-right">{source(line, sourceHeading)}</td>
       </tr>
-      {leverage?.map(({ column, label, value }) => (
+      {leverage?.map(({ column, label, value }, index) => (
         <tr key={column}>
-          <th scope="row" className={ROW_HEADING}>
-            {label} · {heading}
+          <th scope="row" className={`${ROW_HEADING} ${PINNED_TRANCHE} bg-surface-card`}>
+            {label} · {groupContext}
+            {heading}
           </th>
           <td
             colSpan={cells.length + Number(showAmount)}
             className="px-2 py-1.5 text-text-small-strong"
           >
-            {value} · {basis ?? "EBITDA basis not stated"}
+            <div className="max-w-52 wrap-anywhere">
+              {value}{" "}
+              <span className={index === 0 ? undefined : "sr-only"}>
+                · {basis ?? "EBITDA basis not stated"}
+              </span>
+            </div>
           </td>
-          <td className="py-1.5 pl-2 text-right">{source(line, `${heading} · ${label}`)}</td>
+          <td className="py-1.5 pl-2 text-right">{source(line, `${sourceHeading} · ${label}`)}</td>
         </tr>
       ))}
     </>
@@ -292,11 +318,15 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
         className="cs-cov-table-wrap overflow-x-auto"
         {...scrollRegion(true, "Multi-basis capital structure table")}
       >
-        <table className="w-full min-w-max border-collapse text-small">
+        <table className="w-full border-collapse text-small">
           <thead>
             <tr className="border-b border-border-hairline text-left text-caption text-text-small-strong">
               {headers.map((h, i) => (
-                <th key={h} scope="col" className={thC(i)}>
+                <th
+                  key={h}
+                  scope="col"
+                  className={i === 0 ? `${thC(i)} ${PINNED_TRANCHE} bg-surface-card` : thC(i)}
+                >
                   {h === "Source" ? <span className="sr-only">Source</span> : h}
                 </th>
               ))}
@@ -308,14 +338,15 @@ export function CapitalStructureView({ lead }: { lead: LeadProps }) {
               <tbody key={label} aria-label={label} className="divide-y divide-border-hairline">
                 <tr>
                   <th scope="rowgroup" colSpan={headers.length} className={ROW_HEADING}>
-                    {label}
+                    <span className="sticky left-0 block w-fit bg-surface-card">{label}</span>
                   </th>
                 </tr>
                 {tables.flatMap((t) =>
                   t.rows.map((row) => (
                     <CapitalRows
                       key={row.line}
-                      row={trancheRow(t, row, prefix, lead.run.pathway)}
+                      row={trancheRow(t, row, lead.run.pathway)}
+                      prefix={prefix}
                       showAmount={showAmount}
                       source={rowSource}
                     />

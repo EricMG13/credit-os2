@@ -17,17 +17,25 @@ function dotName(level: "warm" | "hot", band: string): string {
 
 /**
  * The dot a credit figure in a band carries (G-3): amber or red, no text. The band is its tooltip and
- * its accessible name. The trigger is a transparent 24 px square within the 32 px row (L3); the dot
- * is drawn inside it.
+ * its accessible name. The dot is centered inside the transparent trigger.
  */
-export function TemperatureDot({ mark }: { mark: { level: "warm" | "hot"; band: string } }) {
+export function TemperatureDot({
+  mark,
+  className,
+}: {
+  mark: { level: "warm" | "hot"; band: string };
+  className?: string;
+}) {
   return (
     <Tooltip title={mark.band}>
       <TooltipTrigger
         data-temperature={mark.level}
         data-band={mark.band}
         aria-label={dotName(mark.level, mark.band)}
-        className="inline-flex size-6 flex-none items-center justify-center rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2"
+        className={cx(
+          "inline-flex size-6 flex-none items-center justify-center rounded-ds-full outline-hidden focus-visible:ring-2 focus-visible:ring-offset-2",
+          className,
+        )}
       >
         <span
           aria-hidden="true"

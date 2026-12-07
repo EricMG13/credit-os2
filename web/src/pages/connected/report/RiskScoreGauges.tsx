@@ -87,10 +87,10 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
     </PublishedSource>
   );
   return (
-    <div className="grid min-w-0 gap-4">
+    <div className="@container grid min-w-0 gap-4">
       {as.rows.length > 0 && (
         <div
-          className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
+          className="grid grid-cols-1 gap-2 @min-[22rem]:grid-cols-2 @min-[48rem]:grid-cols-4"
           aria-label="Credit assessment summary"
         >
           {as.rows.map((item) => (
@@ -98,14 +98,18 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
               key={item.line}
               className="flex min-w-0 flex-col gap-1 rounded-ds-sm border border-border-hairline bg-surface-subtle p-3"
             >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-caption font-medium text-text-secondary">{item.key}</span>
-                {src(item.line, item.key)}
-                {item === direction && comparison && (
-                  <PublishedSource href={comparison.href} name="Credit Direction comparison">
-                    Source
-                  </PublishedSource>
-                )}
+              <div className="flex flex-wrap items-start justify-between gap-1">
+                <span className="wrap-anywhere text-caption font-medium text-text-secondary">
+                  {item.key}
+                </span>
+                <div className="ml-auto flex shrink-0 gap-1">
+                  {src(item.line, item.key)}
+                  {item === direction && comparison && (
+                    <PublishedSource href={comparison.href} name="Credit Direction comparison">
+                      Source
+                    </PublishedSource>
+                  )}
+                </div>
               </div>
               <span className="text-small font-semibold text-text-primary">
                 {item.val}
@@ -153,7 +157,7 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
                   <span className="font-mono font-medium text-text-primary tabular-nums">
                     {row.val}
                   </span>
-                  {mark && <TemperatureDot mark={mark} />}
+                  {mark && <TemperatureDot mark={mark} className="size-8" />}
                 </div>
                 {src(row.line, row.key)}
               </li>
