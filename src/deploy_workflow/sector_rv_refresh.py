@@ -16,7 +16,7 @@ import re
 import subprocess
 import tempfile
 import zlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -488,26 +488,35 @@ def repeat_refusal(head: Sequence[pe.Cell]) -> str | None:
     return f"its header row repeats {'; '.join(repeated)}" if repeated else None
 
 
-def first_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
-    """Each sheet's first non-empty row: sheet title, 1-based row number, cells."""
+def header_row(
+    rows: Iterable[tuple[int, Sequence[pe.Cell]]],
+) -> tuple[int, Sequence[pe.Cell]] | None:
+    """The first row, in sheet order, whose cells `market_index` accepts or `repeat_refusal`
+    refuses as the RV header: its 1-based number and cells. None when no row is."""
+    return next(
+        (
+            (num, cells)
+            for num, cells in rows
+            if market_index(cells) is not None or repeat_refusal(cells) is not None
+        ),
+        None,
+    )
+
+
+def header_rows(raw: bytes) -> list[tuple[str, int, Sequence[pe.Cell]]]:
+    """Each sheet's RV header row (`header_row`): sheet title, 1-based row number, cells."""
     found: list[tuple[str, int, Sequence[pe.Cell]]] = []
     with pe.reading(cached_formulas=True):
         for name in pe.workbook_sheets(raw):
-            rows = pe.sheet_rows(raw, name, exact=True)
-            if not rows:
-                continue
-            first = next(
-                ((num, cells) for num, cells in rows if any(c.text.strip() for c in cells)),
-                None,
-            )
-            if first is not None:
-                found.append((name, *first))
+            head = header_row(pe.sheet_rows(raw, name, exact=True) or ())
+            if head is not None:
+                found.append((name, *head))
     return found
 
 
 def _rv_header_rows(raw: bytes) -> dict[str, int]:
     """Map RV sheet title -> 1-based header row number."""
-    return {name: num for name, num, cells in first_rows(raw) if market_index(cells) is not None}
+    return {name: num for name, num, cells in header_rows(raw) if market_index(cells) is not None}
 
 
 def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
@@ -515,7 +524,7 @@ def _refused_sheets(source_name: str, raw: bytes) -> list[str]:
     safe_source = sanitize_text(source_name)
     found = [
         f"{safe_source} [worksheet {sanitize_text(name)}]: {why}"
-        for name, _, cells in first_rows(raw)
+        for name, _, cells in header_rows(raw)
         if (why := repeat_refusal(cells)) is not None
     ]
     for said in found:
@@ -642,10 +651,7 @@ def _known_not_rv(raw: bytes) -> bool:
     with pe.reading(cached_formulas=True):
         if not pe.workbook_sheets(raw):
             return False
-        return not any(
-            market_index(cells) is not None or repeat_refusal(cells) is not None
-            for _, _, cells in first_rows(raw)
-        )
+        return not header_rows(raw)
 
 
 def inspect_sources(

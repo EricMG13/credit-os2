@@ -3131,14 +3131,18 @@ Cells = Sequence[tuple[int, Sequence[pe.Cell]]]
 def _refused_headers(raw: bytes) -> list[tuple[str | None, str]]:
     """The source's sheets refused for a repeated RV column, as (worksheet title, None for a CSV;
     why). The sheets looked at are those `_source_rows` tests: each worksheet's, or the CSV's,
-    first row with text."""
+    RV header row (`srv.header_row`)."""
     heads: list[tuple[str | None, Sequence[pe.Cell]]]
     if raw.startswith(b"PK\x03\x04"):
-        heads = [(name, cells) for name, _, cells in srv.first_rows(raw)]
+        heads = [(name, cells) for name, _, cells in srv.header_rows(raw)]
     else:
         text = decode_csv_text(raw).removeprefix("\ufeff")
-        rows = ([pe.Cell(cell) for cell in row] for row in csv.reader(io.StringIO(text)))
-        heads = [(None, next(filter(_filled, rows), []))]
+        rows = (
+            (number, [pe.Cell(cell) for cell in row])
+            for number, row in enumerate(csv.reader(io.StringIO(text)), 1)
+        )
+        head = srv.header_row(rows)
+        heads = [(None, head[1] if head else [])]
     return [(tab, why) for tab, cells in heads if (why := srv.repeat_refusal(cells)) is not None]
 
 
@@ -3154,8 +3158,8 @@ def _capped(rows: Cells) -> Cells:
 
 
 def _has_rv_head(rows: Cells) -> bool:
-    first = next((cells for _, cells in rows if _filled(cells)), None)
-    return first is not None and srv.market_index(first) is not None
+    head = srv.header_row(rows)
+    return head is not None and srv.market_index(head[1]) is not None
 
 
 def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
@@ -3183,24 +3187,17 @@ def _rv_workbook_tabs(raw: bytes) -> list[tuple[str | None, Cells]]:
 
 def _source_rows(raw: bytes) -> list[tuple[str | None, Cells]]:
     """The exact workbook titles with their rows, or a CSV's rows with no title. CSV cells are as
-    entered and use the record number. A CSV whose first populated row lacks the RV headers gives
+    entered and use the record number. A CSV with no RV header row gives
     no sheet. An oversized RV tab is refused independently of other tabs. A CSV that is neither
     UTF-8 nor Windows-1252 is a `CsvDecodeError` (a `ValueError`)."""
     if raw.startswith(b"PK\x03\x04"):
         return _rv_workbook_tabs(raw)
     text = decode_csv_text(raw).removeprefix("\ufeff")  # UTF-8 else Windows-1252, as pe.csv_rows
     rows: list[tuple[int, list[pe.Cell]]] = []
-    filled = 0
     for number, row in enumerate(csv.reader(io.StringIO(text)), 1):
         cells = [pe.Cell(cell) for cell in row]
-        if _filled(cells):
-            if filled == 0 and srv.market_index(cells) is None:
-                return []
-            filled += 1
-            if filled > rp.MAX_ROWS:
-                raise ValueError(f"the sheet has more than {rp.MAX_ROWS:,} rows")
         rows.append((number, cells))
-    return [(None, rows)]
+    return [(None, _capped(rows))] if _has_rv_head(rows) else []
 
 
 _SLASH_DATE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
@@ -3236,14 +3233,13 @@ def _maturity(cell: pe.Cell) -> date | None:
 def market_sheet(
     file: str, sha256: str, rows: Cells, *, tab: str | None = None
 ) -> MarketSheet | None:
-    """`rows` as an RV worksheet, or None when its first non-empty row lacks the headers (compared
-    ignoring case and spaces) or repeats one of them."""
-    start = next((i for i, (_, cells) in enumerate(rows) if _filled(cells)), None)
-    if start is None:
+    """`rows` as an RV worksheet, or None when no header row (`srv.header_row`) has the headers
+    (compared ignoring case and spaces) or it repeats one of them."""
+    head = srv.header_row(rows)
+    index = srv.market_index(head[1]) if head else None
+    if head is None or index is None:
         return None
-    index = srv.market_index(rows[start][1])
-    if index is None:
-        return None
+    start = next(i for i, (number, _) in enumerate(rows) if number == head[0])
     body = []
     for number, cells in rows[start + 1 :]:
         if not _filled(cells):

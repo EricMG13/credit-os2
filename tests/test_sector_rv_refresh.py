@@ -951,6 +951,39 @@ def test_inspect_sources_classifies_formula_vs_replay_and_skips_non_rv():
     assert by_name["replay_rv.xlsx"].classification == "replay_fixture"
 
 
+def _banner_rv_bytes(header_row: int) -> bytes:
+    """An RV sheet with headers on `header_row`, under a `Date` banner on row 2 (row 1 blank)."""
+    book = Workbook()
+    ws = book.active
+    assert ws is not None
+    ws.title = "RV"
+    if header_row > 1:
+        ws.cell(row=2, column=1, value="Date")
+        ws.cell(row=2, column=2, value="2025-03-31")
+    for col, head in enumerate(RV_HEADERS, 1):
+        ws.cell(row=header_row, column=col, value=head)
+    ws.cell(row=header_row + 1, column=1, value="Synthetic Credit Co")
+    ws.cell(row=header_row + 1, column=2, value="Synthetic Credit Co")
+    return _save_book(book)
+
+
+def test_ak_f9_the_rv_header_is_found_by_search_not_taken_from_the_first_row():
+    """AK-F9: a `Date` banner on row 2 and the RV header on row 5 gives header row 5; a row-1
+    header still gives 1. Credit Snapshot reads the same sheet from the same row."""
+    banner, plain = _banner_rv_bytes(5), _banner_rv_bytes(1)
+    assert srv._rv_header_rows(banner) == {"RV": 5}
+    assert srv._rv_header_rows(plain) == {"RV": 1}
+    inspected = srv.inspect_sources(
+        {"banner.xlsx": banner}, case_kind="private", refresh_configured=False
+    )
+    assert [b.rv_sheets for b in inspected.workbooks] == [("RV",)]
+    tabs = snap._source_rows(banner)
+    assert [tab for tab, _ in tabs] == ["RV"]
+    sheet = snap.market_sheet("banner.xlsx", "0" * 64, tabs[0][1], tab="RV")
+    assert sheet is not None
+    assert len(sheet.rows) == 1
+
+
 def test_instruction_budget_unaffected_without_rv_workbook(tmp_path: Path):
     assert srv.instructions(srv.NOT_APPLICABLE, "CP-0") == ""
     assert srv.instructions(srv.NOT_APPLICABLE, "CP-3") == ""
