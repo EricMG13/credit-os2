@@ -141,13 +141,13 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   go(mov, "button", /Stored Spread/);
   non(mov, "YtdOnly", "Bad");
   tc(mov.getAllByRole("row")[1] ?? null, "SmallFirst");
-  expect(mov.getByRole("button", { name: "BP" })).toHaveClass("min-w-8");
+  expect(mov.getByRole("button", { name: "Open details for BP" })).toHaveClass("min-w-8");
   go(mov, "button", /Published Run/, "Changes since the last run: Leverage fell.");
   vis(mov, "computed from stored RV history", "18bps (2026-11-15)", "No RV (2026-11-10)");
   non(mov, /\bCP-8\b/);
   go(mov, "button", /Workbook Price/);
-  const t2 = mov.getByRole("button", { name: "Tech Two" });
-  expect(t2).toHaveClass("min-w-8", "whitespace-normal!");
+  const t2 = mov.getByRole("button", { name: "Open details for Tech Two" });
+  expect(t2).toHaveClass("min-w-8");
   fireEvent.click(t2);
   expect(onIssuer).toHaveBeenCalledWith("t2", expect.anything());
   rerender(lens(rows.slice(0, 3), { ratingTransitions: tr() }));

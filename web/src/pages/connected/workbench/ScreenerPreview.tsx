@@ -2,6 +2,8 @@ import { useContext, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
+import { IssuerNameLink } from "../IssuerNameLink";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { TemperatureDot } from "../coverage/TemperatureDot";
 import { scrollRegion } from "../report/overview/useFrameWidth";
@@ -14,7 +16,6 @@ import * as A from "./workbenchApi";
 import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 
 type Pending = { from: ScreenerMode; ids: string[]; issuers: string[] };
-const LNK = `inline-flex min-h-8 min-w-8 items-center rounded-ds-xs font-medium text-text-link hover:underline ${FOCUS}`;
 const TH = `inline-flex min-h-8 min-w-8 w-full items-center gap-1 rounded-ds-xs font-semibold ${FOCUS}`;
 const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hover:bg-surface-subtle disabled:opacity-50`;
 const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
@@ -253,9 +254,10 @@ export function ScreenerLens(
       <td key={c.id} className={cls}>
         {c.id === "issuer.name" ? (
           <>
-            <button type="button" className={LNK} disabled={off} onClick={go}>
-              {text}
-            </button>
+            <span className="inline-flex items-center gap-1">
+              <IssuerNameLink name={text} folder={r.runFolder} />
+              <IssuerDetailsButton name={text} disabled={off} onOpen={go} />
+            </span>
             {p.mode === "instruments" && (
               <span className="ml-2 text-caption whitespace-nowrap text-text-small-strong">
                 {instrumentLabel(r)}
@@ -397,7 +399,14 @@ export function ScreenerLens(
                     style={{ height: 46 }}
                     aria-rowindex={visibleStart + i + 2}
                     aria-current={sel || undefined}
-                    className={sel ? "bg-surface-selected" : undefined}
+                    className={sel ? "bg-surface-selected cursor-pointer" : "cursor-pointer"}
+                    onClick={(e) => {
+                      // The name link, the details button and the checkbox keep their own action.
+                      if (off || (e.target as Element).closest("a,button,input,label")) return;
+                      // A drag-select across the row is not a request to open the drawer.
+                      if (window.getSelection()?.toString()) return;
+                      p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
+                    }}
                   >
                     <td>
                       {chk(

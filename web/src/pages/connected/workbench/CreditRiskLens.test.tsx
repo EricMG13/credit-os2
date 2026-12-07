@@ -130,7 +130,7 @@ it("renders X-axis maturities, partial/computed badges, covenants, G-5 suppressi
   fireEvent.click(btn(rec, "Severe"));
   expect(within(rec).getByText("Not supplied for Severe")).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-\d+[A-Z]?\b/);
-  fireEvent.click(btn(matCard, "Northbridge Group"));
+  fireEvent.click(btn(matCard, "Open details for Northbridge Group"));
   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
 });
 
