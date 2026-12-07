@@ -403,6 +403,8 @@ export function ScreenerLens(
                     onClick={(e) => {
                       // The name link, the details button and the checkbox keep their own action.
                       if (off || (e.target as Element).closest("a,button,input,label")) return;
+                      // A drag-select across the row is not a request to open the drawer.
+                      if (window.getSelection()?.toString()) return;
                       p.onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
                     }}
                   >

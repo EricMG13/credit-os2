@@ -103,7 +103,10 @@ it("scrubs CP-* methodology labels while keeping CP-10 and zero AI chrome", asyn
   ])
     expect(within(grid).getByText(new RegExp(s))).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-[0-8][A-Z]?\b/);
-  expect(screen.queryByRole("button", { name: /\b(ai|ask)\b/i })).toBeNull();
+  const chrome = screen
+    .queryAllByRole("button", { name: /ai|ask/i })
+    .filter((b) => !(b.getAttribute("aria-label") ?? "").startsWith("Open details for"));
+  expect(chrome).toHaveLength(0);
   expect(container.querySelectorAll("button[disabled]")).toHaveLength(0);
 });
 

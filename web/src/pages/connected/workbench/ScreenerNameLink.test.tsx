@@ -81,3 +81,13 @@ it("AK-X8: in instruments mode two tranches of one issuer link to the same repor
     `/report/${FOLDER}`,
   ]);
 });
+
+it("AK-L2: a row click with text selected does not open the drawer", () => {
+  const onIssuer = draw([base]);
+  const sel = vi.spyOn(window, "getSelection").mockReturnValue({
+    toString: () => "Industrials",
+  } as unknown as Selection);
+  fireEvent.click(screen.getByRole("cell", { name: "Industrials" }));
+  sel.mockRestore();
+  expect(onIssuer).not.toHaveBeenCalled();
+});
