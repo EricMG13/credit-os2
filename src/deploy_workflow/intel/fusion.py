@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,7 +26,7 @@ CATEGORY_MULTIPLIER = _dec_map(
 TIER1 = ("rating_action", "default_lme", "regulator_decision", "official_filing")
 TIER1_SOLID_CATEGORIES = frozenset(TIER1)
 RRF_K, MMR_LAMBDA, SYNDICATION_JACCARD = 60, Decimal("0.75"), Decimal("0.75")
-_TOK_RE, _QUANT = re.compile(r"[a-z0-9]+"), Decimal("0.000001")
+_TOK_RE, _QUANT = re.compile(r"[^\W_]+"), Decimal("0.000001")
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -70,8 +71,10 @@ class FusionOutcome:
 
 
 def title_jaccard(a: str, b: str) -> Decimal:
-    """Normalized lowercase alphanumeric token Jaccard similarity."""
-    ta, tb = set(_TOK_RE.findall(a.lower())), set(_TOK_RE.findall(b.lower()))
+    """Canonically normalized Unicode alphanumeric token Jaccard similarity."""
+    ta, tb = (
+        set(_TOK_RE.findall(unicodedata.normalize("NFC", text).casefold())) for text in (a, b)
+    )
     return Decimal(len(ta & tb)) / Decimal(len(ta | tb)) if (ta and tb) else Decimal(0)
 
 
@@ -138,13 +141,19 @@ def _mmr_rerank(ordered: list[tuple[ScoredItem, str]], target: int) -> list[Scor
     if target == 1 or len(ordered) == 1:
         return chosen
     rem, max_sim = list(range(1, len(ordered))), [Decimal(0)] * len(ordered)
-    last_title, w_rel, w_div = ordered[0][1], MMR_LAMBDA, Decimal(1) - MMR_LAMBDA
+    last_title = ordered[0][1]
+    top_score = ordered[0][0].score or Decimal(1)
+    # Multiplying the adjusted score by top_score avoids rounding a division
+    # when comparing normalized relevance against title similarity.
+    diversity_weight = (Decimal(1) - MMR_LAMBDA) * top_score
     while len(chosen) < target and rem:
         for idx in rem:
             max_sim[idx] = max(max_sim[idx], title_jaccard(ordered[idx][1], last_title))
         best_pos = max(
             range(len(rem)),
-            key=lambda p: w_rel * ordered[rem[p]][0].score - w_div * max_sim[rem[p]],
+            key=lambda p: (
+                MMR_LAMBDA * ordered[rem[p]][0].score - diversity_weight * max_sim[rem[p]]
+            ),
         )
         best = rem.pop(best_pos)
         chosen.append(ordered[best][0])

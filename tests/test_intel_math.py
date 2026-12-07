@@ -96,6 +96,28 @@ def test_fusion_worked_rrf_oracle_and_syndication() -> None:
     assert len(f.fuse_items((ic, ia, id_, ib), apply_mmr=True, limit=2).items) == 2
 
 
+def test_fusion_unicode_syndicated_titles_are_one_source() -> None:
+    t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    title = "債券格付け発表"
+    item = f.FusionItem(
+        "source-a",
+        title,
+        "commentary",
+        "publisher-a",
+        t,
+        (f.LaneHit("news", 2), f.LaneHit("web_search", 1)),
+        (f.Corroborator("source-b", "publisher-b", title),),
+    )
+
+    scored = f.score_item(item)
+    assert (scored.score, scored.confidence, scored.independent_corroborators) == (
+        Decimal("0.023406"),
+        "not_solid",
+        1,
+    )
+    assert f.title_jaccard("Caf\u00e9 lender update", "Cafe\u0301 lender update") == Decimal(1)
+
+
 def test_fusion_confidence_floor_before_limit() -> None:
     t = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
     fi, lh = f.FusionItem, f.LaneHit

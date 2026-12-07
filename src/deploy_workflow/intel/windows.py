@@ -61,9 +61,16 @@ def resolve_window(
         return DateWindow(date(as_of.year, 1, 1), as_of, "YTD")
     if preset == "custom" and from_date and to_date and from_date <= to_date <= as_of:
         return DateWindow(from_date, to_date, f"{from_date.isoformat()} to {to_date.isoformat()}")
-    if preset == "since_prior_run" and prior_as_of is not None and prior_as_of < as_of:
-        return DateWindow(prior_as_of + timedelta(days=1), as_of, f"Since {prior_as_of}")
     if preset == "since_prior_run":
+        if prior_as_of is not None and prior_as_of <= as_of:
+            same_day = prior_as_of == as_of
+            start = prior_as_of if same_day else prior_as_of + timedelta(days=1)
+            disclosure = (
+                "The prior run has the same as-of date. Includes the full UTC day."
+                if same_day
+                else None
+            )
+            return DateWindow(start, as_of, f"Since {prior_as_of}", disclosure)
         disc = "No eligible prior run — defaulted to Trailing 1Y"
         return DateWindow(subtract_calendar_months(as_of, 12), as_of, "Trailing 1Y", disc)
     raise ValueError(f"Invalid window preset/dates: {preset}")
