@@ -68,6 +68,9 @@ fields below. The library also reads /2, which lacks selection.
   for the earlier run and `C1`, `C2` ... for the current one, in the order the handoffs are given
   (a run's modules in the order they ran), then the order in the handoff. CP-8 pairs them by
   meaning; Python does not.
+- `credit_direction`: when the plan requests it and the current run has CP-2, the two written
+  Credit Direction views, their CP-2 digests and any gaps. CP-8 judges comparability when both
+  views are available.
 """
 
 from __future__ import annotations
@@ -1018,6 +1021,41 @@ def pack_bytes(pack: Mapping[str, Any]) -> bytes:
     return (json.dumps(pack, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _direction_side(raw: bytes | None) -> dict[str, Any]:
+    """Read one CP-2 view and retain the digest even when its assessment is unavailable."""
+    if raw is None:
+        return {"view": None, "gap": "This run has no credit analysis handoff.", "source": None}
+    view = None
+    gap: str | None
+    try:
+        card = parse_scorecard(raw.decode("utf-8"))
+    except ScorecardError as error:
+        gap = str(error)
+    else:
+        if card is None:
+            gap = "The credit analysis has no credit assessment table."
+        else:
+            view = next(item.view for item in card.assessments if item.name == "Credit Direction")
+            gap = "Credit Direction is written as Not assessed." if view is None else None
+    return {"view": view, "gap": gap, "source": {"module": "CP-2", "sha256": sha256(raw)}}
+
+
+def _credit_direction(prior: bytes | None, current: bytes) -> dict[str, Any]:
+    earlier, now = _direction_side(prior), _direction_side(current)
+    gaps = [
+        f"{label} run: {side['gap']}"
+        for label, side in (("Earlier", earlier), ("Current", now))
+        if side["gap"] is not None
+    ]
+    return {
+        "label": "Credit Direction",
+        "comparable": "no" if gaps else "judge",
+        "reason": " ".join(gaps) if gaps else None,
+        "prior": earlier,
+        "current": now,
+    }
+
+
 HISTORY_LABELS = {key: column for key, _, column in CHART_MEASURES} | {
     "free_cash_flow": "Free cash flow"
 }
@@ -1153,6 +1191,7 @@ def pack_builder(  # noqa: PLR0913 - frozen run inputs and the current run's ide
     issuer_id: str | None = None,
     case_kind: str | None = None,
     phase_selection: Mapping[str, Sequence[str]] | None = None,
+    direction_comparison: bool = False,
 ) -> Callable[[Mapping[str, bytes], Mapping[str, bytes]], bytes]:
     """Emit /4 from frozen history. A legacy plan with no history still reproduces its /3 pack."""
 
@@ -1189,6 +1228,10 @@ def pack_builder(  # noqa: PLR0913 - frozen run inputs and the current run's ide
             }
             pack.update(
                 _history_fields([*history, _snapshot(identity, (), handoffs)], overflow_count)
+            )
+        if direction_comparison and "CP-2" in handoffs:
+            pack["credit_direction"] = _credit_direction(
+                sources.get(f"{PRIOR_PREFIX}CP-2.md"), handoffs["CP-2"]
             )
         return pack_bytes(pack)
 
