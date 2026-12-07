@@ -251,6 +251,34 @@ def test_task2_strip_urls_and_sanitize_output_hardened() -> None:
     )
 
 
+def test_list_omits_only_the_briefing_with_an_unavailable_watchlist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    alice = r2._acct(1, "analyst", "Alice")
+    _, ws, _, host = r2._host(tmp_path)
+    with closing(host):
+        healthy, broken = (
+            ws.create(alice, {"name": name, "kind": "issuers", "items": ["Acme"]}, now=NOW)
+            for name in ("Healthy", "Broken")
+        )
+        good_id, _ = r2._queue(host, alice, _foc("Healthy", "private_watchlist", healthy["id"]))
+        desk_id, _ = r2._queue(host, alice, _foc("Desk", "desk_all", ""))
+        broken_id, _ = r2._queue(host, alice, _foc("Broken", "private_watchlist", broken["id"]))
+        get = ws.get
+
+        def get_watchlist(account: Account, watchlist_id: str) -> dict[str, Any]:
+            if watchlist_id == broken["id"]:
+                raise sqlite3.OperationalError("watchlist read failed")
+            return get(account, watchlist_id)
+
+        monkeypatch.setattr(ws, "get", get_watchlist)
+        assert r2._api(host, alice, "POST", f"/api/briefings/{broken_id}/run").status == 503
+        listing = r2._api(host, alice, "GET", "/api/briefings")
+        assert listing.status == 200
+        assert [row["id"] for row in listing.body["briefings"]] == [str(desk_id), str(good_id)]
+        assert f"Briefing {broken_id} omitted: scope unavailable" in caplog.messages
+
+
 def test_task3_corrupt_watchlists_503_no_starvation_and_boundaries(tmp_path: Path) -> None:
     alice, bob = r2._acct(1, "analyst", "Alice"), r2._acct(2, "analyst", "Bob")
     pa, pb = r2._principal(alice), r2._principal(bob)
@@ -270,13 +298,15 @@ def test_task3_corrupt_watchlists_503_no_starvation_and_boundaries(tmp_path: Pat
             h.scope_provider.can_read(pb, "shared_watchlist", wl["id"])
         assert h.scope_provider._get_wl(pb, wl["id"], strict=False) is None
         reqs = [
-            ("GET", "/api/briefings", None),
             ("GET", f"/api/briefings/{b_wl}", None),
             ("POST", "/api/briefings", f_wl),
             ("POST", f"/api/briefings/{b_wl}/run", None),
             ("POST", f"/api/briefings/{b_wl}/share", {"shared": False}),
         ]
         assert all(r2._api(h, alice, m, p, d).status == 503 for m, p, d in reqs)
+        listing = r2._api(h, bob, "GET", "/api/briefings")
+        assert listing.status == 200
+        assert [row["id"] for row in listing.body["briefings"]] == [str(b_ok)]
         mdl = fakes.FakeModel([fakes.ok(r2._b_json("OK", "S", [f"story:{st}"]))])
         res = ai_briefing.run_queued(
             db,

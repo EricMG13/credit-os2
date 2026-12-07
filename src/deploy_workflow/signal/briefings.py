@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
@@ -14,8 +15,9 @@ from typing import Any, Literal, Protocol
 
 from deploy_workflow.accounts.store import MAX_DISPLAY_NAME, PROFILE_TYPES, Account
 from deploy_workflow.intel.email_parsers import MARKETS
-from deploy_workflow.signal import store
+from deploy_workflow.signal import ai_ledger, store
 
+log = logging.getLogger(__name__)
 type _Db = sqlite3.Connection
 type _Dict = dict[str, Any]
 MODES, VISIBILITIES = frozenset({"pulse", "focused"}), frozenset({"private", "shared"})
@@ -287,11 +289,16 @@ def list_briefings(db: _Db, principal: _P, scope_provider: _Sp = None) -> list[_
     sql = _BRIEFING_ROWS + " WHERE b.owner = ? OR b.visibility = 'shared' ORDER BY b.id DESC"
     with _read_transaction(db):
         rows = db.execute(sql, (principal.key,)).fetchall()
-    return [
-        _b_dict(r, principal)
-        for r in rows
-        if _can_read(scope_provider, principal, r["scope_kind"], r["scope_ref"])
-    ]
+    visible: list[_Dict] = []
+    for row in rows:
+        try:
+            can_read = _can_read(scope_provider, principal, row["scope_kind"], row["scope_ref"])
+        except ScopeResolutionError:
+            log.warning("Briefing %s omitted: scope unavailable", row["id"])
+            continue
+        if can_read:
+            visible.append(_b_dict(row, principal))
+    return visible
 
 
 def get_briefing(db: _Db, principal: _P, briefing_id: int, scope_provider: _Sp = None) -> _Dict:
@@ -367,6 +374,12 @@ def queue_run(
     sel = _RUN_ROWS + " WHERE r.id = ?"
     with store._write_transaction(db):
         _visible(db, principal, briefing_id, scope_provider)
+        queued = db.execute(
+            "SELECT COUNT(*) FROM briefing_runs WHERE status = 'queued' AND triggered_by = ?",
+            (principal.key,),
+        ).fetchone()[0]
+        if queued >= ai_ledger.BRIEFINGS_PER_DAY:
+            raise BriefingError("Too many queued briefing runs for this account.")
         _remember_principal(db, principal)
         cur = db.execute(q, (briefing_id, principal.key, store._utc_text(now)))
         row: sqlite3.Row | None = db.execute(sel, (cur.lastrowid,)).fetchone()

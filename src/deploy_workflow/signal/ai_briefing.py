@@ -209,7 +209,7 @@ def claim_next_run(
     principal_lookup: PrincipalLookup,
     scope_provider: briefings.ScopeProvider | None = None,
     *,
-    skip_ids: Sequence[int] = (),
+    skip_ids: Sequence[int | str] = (),
 ) -> ai_ledger.BriefingClaim | RunResult | None:
     """Atomically authorize and claim the oldest queued run, releasing the lock before work."""
     stamp = _utc_text(now)
@@ -217,11 +217,13 @@ def claim_next_run(
     max_attempts = min((int(cnt_row[0]) if cnt_row else 0) + 5, 1000)
     sel = (
         "SELECT id, briefing_id, triggered_by FROM briefing_runs"
-        " WHERE status = 'queued' AND id NOT IN (SELECT value FROM json_each(?))"
+        " WHERE status = 'queued' AND id NOT IN (SELECT value FROM json_each(?1))"
+        " AND triggered_by NOT IN (SELECT value FROM json_each(?1))"
         " ORDER BY created_at ASC, id ASC LIMIT 1"
     )
+    params = (json.dumps(list(skip_ids)),)
     for _ in range(max_attempts):
-        cand = db.execute(sel, (json.dumps(list(skip_ids)),)).fetchone()
+        cand = db.execute(sel, params).fetchone()
         if cand is None:
             return None
         run_id, bid, trig = int(cand["id"]), int(cand["briefing_id"]), str(cand["triggered_by"])
@@ -707,17 +709,22 @@ def run_queued(
         options.get("web_search_factory"),
     )
     results: list[RunResult] = []
-    seen_ids: list[int] = []
+    # Integer run IDs and namespaced account keys share the pass's exclusions.
+    skipped: list[int | str] = []
     calls = 0
     for _ in range(MAX_RUNS_PER_PASS):
         if calls >= CALLS_PER_PASS:
             break
         claimed = claim_next_run(
-            db, now, runner.principal_lookup, runner.scope_provider, skip_ids=seen_ids
+            db,
+            now,
+            runner.principal_lookup,
+            runner.scope_provider,
+            skip_ids=skipped,
         )
         if claimed is None:
             break
-        seen_ids.append(claimed.run_id)
+        skipped.append(claimed.run_id)
         if isinstance(claimed, RunResult):
             results.append(claimed)
             continue
@@ -725,6 +732,8 @@ def run_queued(
         if res.usage_id is not None:
             calls += 1
         results.append(res)
+        if res.error_code == "NAME_FULL":
+            skipped.append(claimed.triggered_by)
         if stop:
             break
     return results

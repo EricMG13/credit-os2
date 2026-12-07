@@ -421,11 +421,11 @@ def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filte
     before = filters.get("before")
     if before is not None:
         stamp, story_id = _cursor(before)
-        conditions.append(f"({_NORM_PUB} < ? OR ({_NORM_PUB} = ? AND s.id < ?))")
-        params += [stamp, stamp, story_id]
+        conditions.append("(s.published_at, s.id) < (?, ?)")
+        params += [stamp, story_id]
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     rows = db.execute(
-        _CARD_SELECT + where + f" ORDER BY {_NORM_PUB} DESC, s.id DESC LIMIT ?",
+        _CARD_SELECT + where + " ORDER BY s.published_at DESC, s.id DESC LIMIT ?",
         [user_name, *params, PAGE + 1],
     ).fetchall()
     names = _topic_names_many(db, [int(row["id"]) for row in rows[:PAGE]], user_name)

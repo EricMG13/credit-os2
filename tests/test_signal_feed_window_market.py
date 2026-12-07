@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import urllib.parse
+from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -16,7 +17,7 @@ from signal_ai_fakes import environ, write_ruling
 
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.http_base import Reply
-from deploy_workflow.signal import ai_ledger, ai_run, feedview, issuers, market, service
+from deploy_workflow.signal import ai_ledger, ai_run, feedview, issuers, market, service, store
 from deploy_workflow.signal.routing import Incoming
 from deploy_workflow.signal.store import MARKET, VENDOR_EMAIL, open_db, set_source_state
 
@@ -369,15 +370,29 @@ def test_unapproved_and_paused_sources_never_leak_into_feed_or_counts(tmp_path: 
 
 def test_mixed_z_and_fractional_plus_ordering_and_cursor_pagination(tmp_path: Path) -> None:
     anchor = datetime(2026, 11, 2, tzinfo=UTC)
-    db = open_db(tmp_path)
-    with db:
-        src = _seed_source(db, "Wire", "news", "https://wire.example/rss")
-        for idx in range(30):
-            _insert_story(db, src, f"OlderZ {idx:02d}", "2026-11-01T10:00:00Z", markets=("CLOs",))
-        _insert_story(
-            db, src, "NewerFracPlus", "2026-11-01T10:00:00.500000+00:00", markets=("CLOs",)
+    (tmp_path / "signal").mkdir()
+    with closing(sqlite3.connect(tmp_path / "signal" / "signal.db")) as old, old:
+        old.executescript(
+            "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            + "".join(store.MIGRATIONS[:13])
         )
+        old.executemany(
+            "INSERT INTO meta VALUES (?, ?)",
+            [("schema_version", "13"), ("schema_hash", store.scripts_hash(13))],
+        )
+        src = _seed_source(old, "Wire", "news", "https://wire.example/rss")
+        for idx in range(30):
+            zone = "Z" if idx % 2 else "+00:00"
+            _insert_story(
+                old, src, f"Same second {idx:02d}", f"2026-11-01T10:00:00{zone}", markets=("CLOs",)
+            )
+        _insert_story(
+            old, src, "NewerFracPlus", "2026-11-01T10:00:00.500000+00:00", markets=("CLOs",)
+        )
+        _insert_story(old, src, "Before window", "2026-10-31T23:59:59Z", markets=("CLOs",))
+        _insert_story(old, src, "After window", "2026-11-02T00:00:00+00:00", markets=("CLOs",))
 
+    db = open_db(tmp_path)
     p1 = feedview.feed(
         db, "ak", "latest", date_from="2026-11-01", date_to="2026-11-01", market="CLOs", now=anchor
     )
@@ -391,11 +406,24 @@ def test_mixed_z_and_fractional_plus_ordering_and_cursor_pagination(tmp_path: Pa
         before=p1.next_before,
         now=anchor,
     )
-    db.close()
-    assert p1.cards[0].title == "NewerFracPlus"
-    assert len(p1.cards) == 30 and len(p2.cards) == 1
+    assert [c.title for c in (*p1.cards, *p2.cards)] == [
+        "NewerFracPlus",
+        *(f"Same second {idx:02d}" for idx in reversed(range(30))),
+    ]
     assert p1.total_matching == 31 and p2.total_matching == 31
-    assert [c.title for c in (*p1.cards, *p2.cards)][-1] == "OlderZ 00"
+
+    with closing(db):
+        statements: list[str] = []
+        db.set_trace_callback(statements.append)
+        first = feedview.feed(db, "ak", "latest")
+        feedview.feed(db, "ak", "latest", before=first.next_before)
+        db.set_trace_callback(None)
+        queries = [sql for sql in statements if "FROM stories s JOIN sources src" in sql]
+        assert len(queries) == 2
+        for query in queries:
+            plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + query)]
+            assert any("idx_stories_published_at_id" in step for step in plan), plan
+            assert not any("TEMP B-TREE FOR ORDER BY" in step for step in plan), plan
 
 
 def test_non_ascii_digits_in_dates_are_rejected(tmp_path: Path) -> None:

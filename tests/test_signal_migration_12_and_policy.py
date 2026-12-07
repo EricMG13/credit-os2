@@ -96,8 +96,8 @@ def test_v11_upgrade_source_policies_and_nested_transactions(tmp_path: Path) -> 
             f"('ai_switched_off','0','{STAMP}');"
         )
     with closing(store.open_db(tmp_path)) as db:
-        assert store.get_meta(db, "schema_version") == "13"
-        assert store.get_meta(db, "schema_hash") == store.scripts_hash(13)
+        assert store.get_meta(db, "schema_version") == "14"
+        assert store.get_meta(db, "schema_hash") == store.scripts_hash(14)
         assert store.get_meta(db, "policy_epoch") == "0"
         assert store.get_meta(db, "signal_generation") == "0"
         assert dict(db.execute("SELECT key, value FROM settings").fetchall()) == {

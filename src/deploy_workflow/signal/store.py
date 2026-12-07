@@ -673,6 +673,12 @@ CREATE TABLE briefing_run_web_search_budget(
     attempts INTEGER NOT NULL CHECK(attempts > 0));
 """
 
+_MIGRATION_14 = """
+ALTER TABLE briefing_run_web_search_budget ADD COLUMN result_json TEXT;
+UPDATE stories SET published_at = substr(published_at, 1, length(published_at) - 1) || '+00:00'
+WHERE substr(published_at, -1) = 'Z';
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
 MIGRATIONS = [
     _MIGRATION_1,
@@ -688,6 +694,7 @@ MIGRATIONS = [
     _MIGRATION_11,
     _MIGRATION_12,
     _MIGRATION_13,
+    _MIGRATION_14,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash

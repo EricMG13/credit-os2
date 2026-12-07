@@ -28,8 +28,8 @@ from deploy_workflow.intel import fusion, leak_guard
 from deploy_workflow.model.adapter import AdapterReply
 from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.owners import cpos
-from deploy_workflow.research.weblookup import Refused, Runtime
-from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, WebSearchClient
+from deploy_workflow.research.weblookup import STATUS_LATER, STATUS_USABLE, Refused, Runtime
+from deploy_workflow.research.websearch import SEARCH_API_KEY_ENV, SearchHit, WebSearchClient
 from deploy_workflow.signal import (
     ai_briefing,
     ai_call,
@@ -235,6 +235,109 @@ def test_web_search_budget_survives_quota_deferral(tmp_path: Path, quota_race: b
         assert second.status == ("completed" if quota_race else "deferred")
 
 
+def test_web_retry_rechecks_source_and_portal_permissions(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    with closing(host), closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(db, CAP, NOW)
+        revoked_src, _ = _pub(
+            db,
+            "Revocable wire",
+            "https://revoked.example/feed",
+            "Archived news",
+            "Archive control.",
+        )
+        shared_title = "Issuer announces another senior notes tender"
+        _pub(db, "Public wire", "https://wire.example/feed", shared_title, "")
+        folded = "https://revoked.example/folded"
+        assert (
+            store.add_story(db, revoked_src, Entry(shared_title, folded, NOW, ""), NOW)
+            == "duplicate"
+        )
+        vendor = _ven_src(db, "vendor.example", ai=0, ex=0)
+        vendor_story = _ven_story(db, vendor, "Subscriber update", "")
+        bid, rid = _queue(
+            host,
+            alice,
+            {
+                "name": "Focused",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "allow_web_search": True,
+            },
+        )
+        urls = ("https://public.example/update", "https://revoked.example/feed/1")
+        portal = "https://other.example/new-portal"
+        requests: list[str] = []
+
+        def search(query: str, **_dates: object) -> tuple[SearchHit, ...]:
+            requests.append(query)
+            ai_ledger.set_cap(db, Decimal("0.10"), NOW)
+            return (
+                SearchHit("Public", urls[0], "", None, "public.example", "undated"),
+                SearchHit("Revoked", urls[1], "", None, "revoked.example", "undated"),
+                SearchHit("Folded", folded, "", None, "revoked.example", "undated"),
+                SearchHit(
+                    "Mirror",
+                    "https://mirror.example/update",
+                    portal,
+                    None,
+                    "mirror.example",
+                    "undated",
+                ),
+            )
+
+        model = fakes.FakeModel([fakes.ok(_b_json("Update", "Public update.", ["web:1"]))])
+        guard = _guard(tmp_path)
+        (first,) = _run_q(db, model, guard, host, alice, web_search=search)
+        assert (first.status, first.error_code) == ("deferred", "REFUSED")
+        assert not model.requests
+        cached, _ = json.loads(
+            db.execute(
+                "SELECT result_json FROM briefing_run_web_search_budget WHERE run_id = ?", (rid,)
+            ).fetchone()[0]
+        )
+        assert [hit["title"] for hit in cached] == ["Public", "Revoked", "Folded", "Mirror"]
+        store.set_source_policy(db, revoked_src, ai_permitted=False)
+        with db:
+            db.execute(
+                "UPDATE stories SET display_only_url = ? WHERE id = ?", (portal, vendor_story)
+            )
+        ai_ledger.set_cap(db, CAP, NOW)
+
+        (second,) = _run_q(db, model, guard, host, alice, web_search=search)
+        assert second.status == "completed" and len(requests) == 1
+        items = [json.loads(line) for line in model.requests[0].messages[1].text.splitlines()[2:-1]]
+        assert [item["title"] for item in items if item["kind"] == "web_search"] == ["Public"]
+        result = _api(host, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
+        assert result["lanes_status"]["web_search"] == "searched"
+        assert [cite["link"] for cite in result["citations"]] == [urls[0]]
+        with db:
+            db.execute("DELETE FROM briefing_runs WHERE id = ?", (rid,))
+        assert (
+            db.execute(
+                "SELECT 1 FROM briefing_run_web_search_budget WHERE run_id = ?", (rid,)
+            ).fetchone()
+            is None
+        )
+
+
+def test_queue_limit_is_per_account_and_releases_a_claimed_slot(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice, bob = _acct(1, "analyst", "Alice"), _acct(2, "analyst", "Bob")
+    principal = _principal(alice)
+    form = {"name": "Desk", "mode": "focused", "scope_kind": "desk_all", "visibility": "shared"}
+    with closing(host), closing(store.open_db(root)) as db:
+        bid, _ = _queue(host, alice, form)
+        for _ in range(49):
+            briefings.queue_run(db, principal, bid, NOW, host.scope_provider)
+        assert _api(host, alice, "POST", f"/api/briefings/{bid}/run").status == 400
+        assert _api(host, bob, "POST", f"/api/briefings/{bid}/run").status == 200
+        claim = ai_briefing.claim_next_run(db, NOW, {principal.key: principal}.get)
+        assert isinstance(claim, ai_ledger.BriefingClaim)
+        assert _api(host, alice, "POST", f"/api/briefings/{bid}/run").status == 200
+
+
 def test_brave_redirect_cannot_spend_a_second_briefing_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -321,6 +424,48 @@ def test_search_discards_vendor_urls_and_snippets_before_synthesis(tmp_path: Pat
         detail = _api(host, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
         assert [citation["link"] for citation in stored["citations"]] == [public]
         assert detail == stored
+
+
+def test_search_excludes_later_hits_from_model_request(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    with closing(host), closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(db, CAP, NOW)
+        _queue(
+            host,
+            alice,
+            {
+                "name": "Focused",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "allow_web_search": True,
+            },
+        )
+
+        def search(_query: str, **_dates: object) -> tuple[SearchHit, ...]:
+            return (
+                SearchHit(
+                    "Later event",
+                    "https://public.example/later",
+                    "Later report.",
+                    "2026-12-06",
+                    "public.example",
+                    STATUS_LATER,
+                ),
+                SearchHit(
+                    "In-window event",
+                    "https://public.example/current",
+                    "Current report.",
+                    "2026-12-04",
+                    "public.example",
+                    STATUS_USABLE,
+                ),
+            )
+
+        model = fakes.FakeModel([fakes.ok(_b_json("Update", "Current report.", ["web:1"]))])
+        _run_q(db, model, _guard(tmp_path), host, alice, web_search=search)
+        items = [json.loads(line) for line in model.requests[0].messages[1].text.splitlines()[2:-1]]
+        assert [item["title"] for item in items] == ["In-window event"]
 
 
 def test_revoked_vendor_excerpt_is_omitted_from_focused_topic(tmp_path: Path) -> None:

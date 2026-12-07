@@ -7,7 +7,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -18,6 +18,7 @@ from deploy_workflow.accounts import watchlists
 from deploy_workflow.intel import email_parsers, fusion, grounding, leak_guard, windows
 from deploy_workflow.research import weblookup, websearch
 from deploy_workflow.signal import ai_ledger, briefings, store
+from deploy_workflow.signal.fold import link_key
 from deploy_workflow.signal.store import FILING, MARKET, VENDOR_EMAIL
 
 log = logging.getLogger(__name__)
@@ -594,18 +595,72 @@ def _take_search_slot(db: sqlite3.Connection, claim: ai_ledger.BriefingClaim) ->
     return True
 
 
-def _is_public_web_hit(db: sqlite3.Connection, hit: websearch.SearchHit) -> bool:
+def _is_public_web_hit(db: sqlite3.Connection, hit: websearch.SearchHit | WebItem) -> bool:
     text = f"{hit.url}\n{hit.snippet}\n{hit.title}\n{hit.source_host}"
     if leak_guard.contains_portal_host(text):
         return False
     return (
         db.execute(
             "SELECT 1 FROM stories WHERE display_only_url <> ''"
-            " AND instr(?, display_only_url) > 0 LIMIT 1",
-            (text,),
+            " AND instr(:text, display_only_url) > 0"
+            " UNION ALL SELECT 1 FROM sources"
+            " WHERE url = :url AND kind <> :filing AND ai_permitted = 0"
+            " UNION ALL SELECT 1 FROM stories s JOIN sources src ON src.id = s.source_id"
+            " WHERE s.link_key = :link AND src.kind <> :filing AND src.ai_permitted = 0"
+            " UNION ALL SELECT 1 FROM story_duplicates d"
+            " JOIN sources src ON src.id = d.duplicate_source_id"
+            " WHERE d.link_key = :link AND src.kind <> :filing AND src.ai_permitted = 0 LIMIT 1",
+            {"text": text, "url": hit.url, "filing": FILING, "link": link_key(hit.url)},
         ).fetchone()
         is None
     )
+
+
+def _saved_web_result(db: sqlite3.Connection, run_id: int) -> tuple[list[WebItem], str] | None:
+    row = db.execute(
+        "SELECT result_json FROM briefing_run_web_search_budget WHERE run_id = ?", (run_id,)
+    ).fetchone()
+    if row is None:
+        return None
+    if row[0] is None:  # A charged request was interrupted or predates evidence retention.
+        return [], "truncated"
+    items, lane = json.loads(row[0])
+    decoded = (WebItem(**item) for item in items)
+    hits = [hit for hit in decoded if _is_public_web_hit(db, hit)]
+    return hits, "searched" if lane == "truncated" and hits else str(lane)
+
+
+def _save_web_result(
+    db: sqlite3.Connection, claim: ai_ledger.BriefingClaim, hits: list[WebItem], lane: str
+) -> None:
+    payload = json.dumps(([asdict(hit) for hit in hits], lane))
+    with store._write_transaction(db):
+        updated = db.execute(
+            "UPDATE briefing_run_web_search_budget SET result_json = ? WHERE run_id = ?"
+            " AND EXISTS (SELECT 1 FROM briefing_runs r WHERE r.id = ? AND r.triggered_by = ?"
+            " AND r.claimed_at = ? AND r.status = 'claimed' AND r.ai_usage_id IS NULL)",
+            (payload, claim.run_id, claim.run_id, claim.triggered_by, claim.claimed_at),
+        )
+        if updated.rowcount != 1:
+            raise ai_ledger.ClaimLost("the briefing claim was lost during web search")
+
+
+def _screen_web_hits(
+    db: sqlite3.Connection, raw: Iterable[websearch.SearchHit], hits: list[WebItem]
+) -> None:
+    for h in raw:
+        # Undated web hits remain eligible.
+        if h.status != weblookup.STATUS_LATER and _is_public_web_hit(db, h):
+            hits.append(
+                WebItem(
+                    f"web:{len(hits) + 1}",
+                    h.title,
+                    h.snippet[:SUMMARY_LIMIT],
+                    h.published_date,
+                    h.source_host,
+                    h.url,
+                )
+            )
 
 
 def _collect_web_hits(
@@ -616,28 +671,44 @@ def _collect_web_hits(
     window: windows.DateWindow,
 ) -> tuple[list[WebItem], str]:
     hits: list[WebItem] = []
-    for query in queries:
+    for attempt, query in enumerate(queries, start=1):
         if not _take_search_slot(db, claim):
             return hits, "truncated"
         res = _invoke_search(client, query, window)
         if isinstance(res, weblookup.Refused):
-            return hits, "unavailable" if "unconfigured" in str(res) else "refused"
-        raw: Iterable[websearch.SearchHit] = (
-            res.hits if isinstance(res, websearch.SearchOutcome) else res
-        )
-        for h in raw:
-            if h.status != "post_cutoff" and _is_public_web_hit(db, h):
-                hits.append(
-                    WebItem(
-                        f"web:{len(hits) + 1}",
-                        h.title,
-                        h.snippet[:SUMMARY_LIMIT],
-                        h.published_date,
-                        h.source_host,
-                        h.url,
-                    )
-                )
+            lane = "unavailable" if "unconfigured" in str(res) else "refused"
+            _save_web_result(db, claim, hits, lane)
+            return hits, lane
+        _screen_web_hits(db, res.hits if isinstance(res, websearch.SearchOutcome) else res, hits)
+        _save_web_result(db, claim, hits, "searched" if attempt == len(queries) else "truncated")
     return hits, "searched"
+
+
+def _screened_focused_query(
+    db: sqlite3.Connection,
+    ctx: BriefingContext,
+    scope_provider: briefings.ScopeProvider | None,
+    window: windows.DateWindow,
+) -> str | None:
+    try:
+        priv = collect_private_names(db, ctx, scope_provider)
+    except PrivateNamesUnavailable:
+        return None
+    query, allowed = _focused_query_and_terms(db, ctx, window)
+    reason = (
+        "ungrounded scope items"
+        if query is None
+        else leak_guard.check_outbound_text(
+            query,
+            private_names=priv,
+            protected_prose=_vendor_protected_prose(db),
+            allowed_terms=allowed,
+        )
+    )
+    if reason is not None:
+        log.info("Briefing %s web_search blocked: %s", ctx.briefing["id"], reason)
+        return None
+    return query
 
 
 def run_web_search(
@@ -650,32 +721,22 @@ def run_web_search(
     """Execute opt-in bounded public web search after host-construction or leak-guard screening."""
     if not bool(ctx.briefing["allow_web_search"]):
         return [], "disabled"
-    if web_search is None or ctx.window is None:
+    window = ctx.window
+    if window is None:
+        return [], "unavailable"
+    saved = _saved_web_result(db, ctx.claim.run_id)
+    if web_search is None and saved is None:
         return [], "unavailable"
     if str(ctx.briefing["mode"]) == "pulse":
         labels = list(ctx.markets) if ctx.markets else list(email_parsers.MARKETS)
-        queries = list(
-            leak_guard.build_pulse_queries(labels[:MAX_BRIEFING_WEB_SEARCHES], ctx.window)
-        )
+        queries = list(leak_guard.build_pulse_queries(labels[:MAX_BRIEFING_WEB_SEARCHES], window))
     else:
-        try:
-            priv = collect_private_names(db, ctx, scope_provider)
-        except PrivateNamesUnavailable:
+        query = _screened_focused_query(db, ctx, scope_provider, window)
+        if query is None:
             return [], "blocked_leak_guard"
-        q, allowed = _focused_query_and_terms(db, ctx, ctx.window)
-        if q is None:
-            log.info("Briefing %s web_search blocked: ungrounded scope items", ctx.briefing["id"])
-            return [], "blocked_leak_guard"
-        reason = leak_guard.check_outbound_text(
-            q,
-            private_names=priv,
-            protected_prose=_vendor_protected_prose(db),
-            allowed_terms=allowed,
-        )
-        if reason is not None:
-            log.info("Briefing %s web_search blocked: %s", ctx.briefing["id"], reason)
-            return [], "blocked_leak_guard"
-        queries = [q]
+        queries = [query]
     if (refusal := ai_ledger.briefing_quota_refusal(db, now, ctx.claim.triggered_by)) is not None:
         raise refusal
-    return _collect_web_hits(db, ctx.claim, web_search, queries, ctx.window)
+    if saved is not None:
+        return saved
+    return _collect_web_hits(db, ctx.claim, web_search, queries, window)
