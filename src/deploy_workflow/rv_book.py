@@ -18,7 +18,6 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
-from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from zipfile import BadZipFile
@@ -37,12 +36,12 @@ SCHEMA_LOANS_V3 = "loans_v3"
 SCHEMA_VERSIONS = (SCHEMA_LEGACY_V1, SCHEMA_TWO_TAB_V2, SCHEMA_LOANS_V3)
 TAB_KIND_LEGACY_ISSUER = "legacy_issuer"
 TAB_KIND_LEGACY_PEER = "legacy_peer"
-TAB_KIND_UNIVERSE = "universe"
+TAB_KIND_UNIVERSE = "universe"  # a stored label only: no reader produces it (R8)
 TAB_KIND_LOANS = "loans"
 TAB_KIND_INDEX = "index"
 TAB_KIND_OTHER = "other"
-_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_UNIVERSE, TAB_KIND_LOANS)
-TAB_KINDS = (*_ROW_KINDS, TAB_KIND_INDEX, TAB_KIND_OTHER)
+_ROW_KINDS = (TAB_KIND_LEGACY_ISSUER, TAB_KIND_LEGACY_PEER, TAB_KIND_LOANS)
+TAB_KINDS = (*_ROW_KINDS, TAB_KIND_UNIVERSE, TAB_KIND_INDEX, TAB_KIND_OTHER)
 DATE_SOURCE_HEADER = "header"
 DATE_SOURCE_READ_TIME = "read_time"
 DATE_SOURCES = (DATE_SOURCE_HEADER, DATE_SOURCE_READ_TIME)
@@ -52,13 +51,15 @@ IDENTITY_ID_CONFLICT = "id_conflict"
 IDENTITY_UNRESOLVED_EPHEMERAL = "unresolved_ephemeral"
 _CONFLICT_NOTICE = "Conflicting "
 PEER_REQUIRED_HEADERS = ("Group", "Company", "Bloomberg", "Ranking", "Rating", "Maturity")
-UNIVERSE_REQUIRED_HEADERS = ("Company", "Borrower Name", "Ranking", "Rating", "Maturity")
 LOANS_REQUIRED_HEADERS = (
     *("Company", "Borrower Name", "Bloomberg", "FIGI"),
     *("Ranking", "Rating", "Maturity"),
 )
 LOANS_SHEET = "loans"
 INDEX_SHEET = "index & sector rv"
+UNIVERSE_REFUSAL = (
+    "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
+)
 GROUP_NOTICE = "Group Relative Value table not read: it depends on the sheet's filters"
 CURRENCY_NOTICE = (
     "Currency: USD for every row (ruled for the whole book; the sheet has no Currency column)"
@@ -484,9 +485,8 @@ def _fold(text: str) -> str:
 
 
 def _classify(
-    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, layout: str = ""
+    number: int, cells: Sequence[workbook.Cell], start: int, stop: int, *, loans: bool = False
 ) -> _Header | None:
-    universe, loans = layout == TAB_KIND_UNIVERSE, layout == TAB_KIND_LOANS
     columns = tuple(
         (position, _CANONICAL[key], cells[position].text)
         for position in range(start, stop)
@@ -500,24 +500,20 @@ def _classify(
         kind = TAB_KIND_INDEX
     elif loans and (row_table or set(LOANS_REQUIRED_HEADERS) <= names):
         kind = TAB_KIND_LOANS
-    elif universe and (row_table or set(UNIVERSE_REQUIRED_HEADERS) <= names):
-        kind = TAB_KIND_UNIVERSE
-    elif (
-        not (universe or loans) and row_table and "Group" in names and "Borrower Name" not in names
-    ):
+    elif not loans and row_table and "Group" in names and "Borrower Name" not in names:
         kind = TAB_KIND_LEGACY_PEER
-    elif not (universe or loans) and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
+    elif not loans and len(names.intersection(ISSUER_HEADERS)) >= _MIN_TABLE_HEADERS:
         kind = TAB_KIND_LEGACY_ISSUER
     else:
         return None
     return _Header(kind, number, start, stop, columns)
 
 
-def _headers(rows: workbook.Rows, *, layout: str = "") -> list[_Header]:
+def _headers(rows: workbook.Rows, *, loans: bool) -> list[_Header]:
     found: list[_Header] = []
     for number, cells in rows:
         for start, stop in _spans(cells):
-            header = _classify(number, cells, start, stop, layout=layout)
+            header = _classify(number, cells, start, stop, loans=loans)
             if header is not None:
                 found.append(header)
     return found
@@ -624,7 +620,6 @@ def _header_problem(header: _Header) -> str | None:
     required = {
         TAB_KIND_LEGACY_ISSUER: ISSUER_HEADERS,
         TAB_KIND_LEGACY_PEER: PEER_REQUIRED_HEADERS,
-        TAB_KIND_UNIVERSE: UNIVERSE_REQUIRED_HEADERS,
         TAB_KIND_LOANS: LOANS_REQUIRED_HEADERS,
     }[header.kind]
     missing = [name for name in required if name not in names]
@@ -649,7 +644,7 @@ def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRo
 def _tab(
     title: str, rows: workbook.Rows, read_at: datetime, headers: list[_Header] | None = None
 ) -> TabRead:
-    headers = _limited(_headers(rows)) if headers is None else headers
+    headers = _limited(_headers(rows, loans=False)) if headers is None else headers
     averages = tuple(
         _block(title, rows, h, SECTOR_AVERAGE_COLUMNS) for h in headers if h.kind == "sector"
     )
@@ -689,32 +684,6 @@ def _workbook_rows(raw: bytes) -> list[tuple[str, workbook.Rows]]:
         raise MarketFileError("RV book could not be parsed.") from None
 
 
-def _banner_date(rows: workbook.Rows, header: int) -> date | None:
-    for number, cells in rows:
-        if number >= header:
-            break
-        for label, cell in pairwise(cell for cell in cells if cell.text.strip()):
-            if (
-                _fold(label.text) in {"date", "as of date", "as-of date"}
-                and (day := _banner_cell_date(cell)) is not None
-            ):
-                return day
-    return None
-
-
-def _banner_cell_date(cell: workbook.Cell) -> date | None:
-    if cell.date_format and _bounded(cell.text):
-        return workbook.read_date(cell)
-    text = cell.text.strip()
-    if len(text) != 10:
-        return None
-    try:
-        day = date.fromisoformat(text)
-    except ValueError:
-        return None
-    return day if day.isoformat() == text else None
-
-
 def _with_conflict_notices(book: RvBookRead) -> RvBookRead:
     notices = (note for note in book.notices if not note.startswith(_CONFLICT_NOTICE))
     conflicts = dict.fromkeys(i.reason for i in assign_tranche_identities(book.rows()) if i.reason)
@@ -735,23 +704,11 @@ def _v2_headers(headers: list[_Header], *, explicit_index: bool) -> list[_Header
     return indexes if explicit_index else headers
 
 
-def _kept_in_cutover(
-    headers: list[_Header], *, in_universe: bool, in_index_tab: bool, has_index_tabs: bool
-) -> bool:
-    if in_universe or in_index_tab:
-        return True
-    if has_index_tabs:
-        return False
-    return any(h.kind == TAB_KIND_INDEX for h in headers) and not any(
-        h.kind in _ROW_KINDS for h in headers
-    )
-
-
 def _titled(sheets: Sequence[tuple[str, workbook.Rows]], name: str) -> str | None:
     """The one sheet with this stripped, casefolded title; None when none; error when several."""
     found = [title for title, _ in sheets if title.strip().casefold() == name]
     if len(found) > 1:
-        raise MarketFileError(f"RV book has more than one {name} tab.")
+        raise MarketFileError(f"RV book has more than one {found[0].strip()} tab.")
     return found[0] if found else None
 
 
@@ -788,7 +745,7 @@ def _parse_loans(
     notices: list[str] = []
     for title, rows in sheets:
         if title == loans:
-            headers = _limited(_headers(rows, layout=TAB_KIND_LOANS))
+            headers = _limited(_headers(rows, loans=True))
             tab = _tab(title, rows, read_at, headers)
             if tab.tab_kind != TAB_KIND_LOANS or tab.result != READ:
                 raise MarketFileError(f"RV book Loans: {tab.result}.")
@@ -798,13 +755,13 @@ def _parse_loans(
             no_currency = "Currency" not in tab.headers
             tab = _with_usd(tab, rows=True) if no_currency else tab
         elif title == index_sheet:
-            headers = _v2_headers(_limited(_headers(rows)), explicit_index=True)
+            headers = _v2_headers(_limited(_headers(rows, loans=False)), explicit_index=True)
             tab = _tab(title, rows, read_at, headers)
             notices.append(GROUP_NOTICE)
             no_currency = any("Currency" not in b.columns for b in tab.index_statistics)
             tab = _with_usd(tab, rows=False) if no_currency else tab
         else:
-            notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
+            notices.append(f"Ignored tab: {_notice_text(title)}")
             continue
         if no_currency and CURRENCY_NOTICE not in notices:
             notices.append(CURRENCY_NOTICE)
@@ -814,60 +771,17 @@ def _parse_loans(
     )
 
 
-def _parse_two_tab_or_legacy(
-    sheets: Sequence[tuple[str, workbook.Rows]], read_at: datetime
-) -> RvBookRead:
-    """Read saved values and refuse invalid v2 headers before publishing any tabs."""
-    universe = [title for title, _ in sheets if title.strip().casefold() == "universe"]
-    if len(universe) > 1:
-        raise MarketFileError("RV book has more than one Universe tab.")
-    index_tabs = [
-        title for title, _ in sheets if universe and title.strip().casefold() == "index statistics"
-    ]
-    if len(index_tabs) > 1:
-        raise MarketFileError("RV book has more than one Index Statistics tab.")
-    tabs = []
-    day = None
-    notices: list[str] = []
-    for title, rows in sheets:
-        in_universe = title in universe
-        in_index_tab = title in index_tabs
-        headers = _limited(_headers(rows, layout=TAB_KIND_UNIVERSE if in_universe else ""))
-        if universe:
-            if not _kept_in_cutover(
-                headers,
-                in_universe=in_universe,
-                in_index_tab=in_index_tab,
-                has_index_tabs=bool(index_tabs),
-            ):
-                notices.append(f"Ignored tab during Universe cutover: {_notice_text(title)}")
-                continue
-            headers = _v2_headers(headers, explicit_index=in_index_tab)
-        tab = _tab(title, rows, read_at, headers)
-        if in_universe:
-            if tab.tab_kind != TAB_KIND_UNIVERSE or tab.result != READ:
-                raise MarketFileError(f"RV book Universe: {tab.result}.")
-            day = _banner_date(rows, next(h.number for h in headers if h.kind == TAB_KIND_UNIVERSE))
-        tabs.append(tab)
-    book = RvBookRead(
-        read_at,
-        tuple(tabs),
-        SCHEMA_TWO_TAB_V2 if universe else SCHEMA_LEGACY_V1,
-        day,
-        DATE_SOURCE_HEADER if day else DATE_SOURCE_READ_TIME,
-        tuple(notices),
-    )
-    return book
-
-
 def parse_rv_book(raw: bytes, *, read_at: datetime) -> RvBookRead:
-    """A `Loans` sheet makes the book the v3 layout; any other book is read as before."""
+    """Read saved values. A `Loans` book is the v3 layout; a book with `Universe` and no `Loans`
+    is refused (R7, never a fall-through to the legacy reader); any other book is legacy (R9)."""
     sheets = _workbook_rows(raw)
     loans = _titled(sheets, LOANS_SHEET)
+    if loans is None and _titled(sheets, "universe") is not None:
+        raise MarketFileError(UNIVERSE_REFUSAL)
     if loans is not None:
         book = _parse_loans(sheets, loans, read_at)
     else:
-        book = _parse_two_tab_or_legacy(sheets, read_at)
+        book = RvBookRead(read_at, tuple(_tab(title, rows, read_at) for title, rows in sheets))
     return _with_conflict_notices(book)
 
 

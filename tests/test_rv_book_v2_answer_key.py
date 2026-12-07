@@ -3,7 +3,10 @@ alias-normalized duplicate-header refusal, and durable tranche identity.
 
 Derived from `docs/superpowers/specs/2026-12-05-coverage-workbench.md` (§3.1, §7 #5) and
 `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md` (§3.1, §3.2). Independent of
-production code. Production modules are imported inside tests. Implementer MUST NOT edit."""
+production code. Production modules are imported inside tests. Implementer MUST NOT edit.
+
+Retired to refusal cases (B1.1, D382, spec 2.2 of `2026-12-07-last-items.md`): every case that
+parsed a Universe-only workbook now asserts R7's refusal. Legacy and tranche-identity cases stay."""
 
 from __future__ import annotations
 
@@ -33,6 +36,7 @@ INDEX_V2_ROWS: list[list[Any]] = [
     ["US HY Ba", "USD", Decimal("98.50"), Decimal("6.25"), 260, 265, 255],
     ["US HY B", "USD", Decimal("95.40"), Decimal("8.40"), 490, 505, 488],
 ]
+R7_TEXT = "RV book uses the Universe layout, which is no longer read. Save it in the Loans layout."
 
 
 def _write_xlsx(path: Path, sheets: Sequence[tuple[str, Sequence[Sequence[Any]]]]) -> Path:
@@ -100,54 +104,6 @@ def _assert_step_a_legacy(desk: Any) -> None:
     }
 
 
-def _assert_step_b_mixed(desk: Any) -> None:
-    book = desk.snapshot().book
-    assert book is not None and book.schema_version == "two_tab_v2"
-    assert [t.tab for t in book.tabs] == ["Universe"]
-    assert (book.tab("Universe").tab_kind, len(book.rows()), book.header_changes()) == (
-        "universe",
-        50,
-        (),
-    )
-    assert any("software" in note.casefold() for note in book.notices)
-
-
-def _assert_step_c_v2(desk: Any, root: Path, clock: Any) -> Any:
-    from deploy_workflow.rv_book import RvValue
-    from react_frontend.market import RvDesk
-
-    snap = desk.snapshot()
-    book = snap.book
-    assert book is not None
-    assert (book.schema_version, book.workbook_as_of_date, book.date_source, len(book.rows())) == (
-        "two_tab_v2",
-        date(2026, 12, 5),
-        "header",
-        55,
-    )
-    first = book.tab("Universe").rows[0].values
-    expected = {
-        "OAS": RvValue(Decimal(425)),
-        "Z-Spread": RvValue(Decimal(410)),
-        "YTW": RvValue(Decimal("6.85")),
-        "Coupon": RvValue(Decimal("7.25")),
-        "Next Call Date": RvValue(date(2027, 6, 15)),
-        "Industry": RvValue("Technology"),
-        "Desk Group": RvValue("Enterprise SaaS"),
-    }
-    assert {k: first[k] for k in expected} == expected and first["OAS"] != first["Z-Spread"]
-    idx_tab = book.tab("Index Statistics")
-    assert (idx_tab.tab_kind, len(idx_tab.index_statistics)) == ("index", 1)
-    idx_rows = idx_tab.index_statistics[0].rows
-    assert len(idx_rows) == 4
-    assert (idx_rows[0]["OAS"], idx_rows[0]["Z-Spread"]) == (
-        RvValue(Decimal(240)),
-        RvValue(Decimal(232)),
-    )
-    assert RvDesk(root, clock).snapshot().book == book
-    return snap
-
-
 @pytest.mark.parametrize("mixed_order", ["legacy_first", "universe_first"])
 def test_atomic_migration_replay_legacy_to_mixed_to_v2_and_malformed_refusal(
     tmp_path: Path, mixed_order: str
@@ -165,64 +121,49 @@ def test_atomic_migration_replay_legacy_to_mixed_to_v2_and_malformed_refusal(
     desk.refresh_due()
     _assert_step_a_legacy(desk)
 
+    legacy_book = desk.snapshot().book
     uni_50 = ("Universe", [UNIVERSE_HEADERS, *_universe_rows(50, prefix="Mix")])
     sw_80 = _legacy_software_sheet()
     mixed_sheets = [sw_80, uni_50] if mixed_order == "legacy_first" else [uni_50, sw_80]
-    shutil.copyfile(_write_xlsx(tmp_path / "mixed.xlsx", mixed_sheets), book)
-    now[0] += HOUR
-    desk.refresh_due()
-    _assert_step_b_mixed(desk)
-
     v2_uni = (
         "Universe",
         [["Date", "2026-12-05"], [], UNIVERSE_HEADERS, *_universe_rows(55, prefix="V2")],
     )
     v2_idx = ("Index Statistics", [INDEX_V2_HEADERS, *INDEX_V2_ROWS])
-    shutil.copyfile(_write_xlsx(tmp_path / "v2.xlsx", [v2_uni, v2_idx]), book)
-    now[0] += HOUR
-    desk.refresh_due()
-    snap_c = _assert_step_c_v2(desk, root, lambda: now[0])
-
     bad_headers = [*UNIVERSE_HEADERS, "Mid YTM"]
     bad_rows = [[*row, Decimal("7.10")] for row in _universe_rows(5, prefix="Bad")]
-    malformed = _write_xlsx(
-        tmp_path / "malformed.xlsx", [sw_80, ("Universe", [bad_headers, *bad_rows])]
-    )
-    with pytest.raises(MarketFileError):
-        read_rv_book(malformed, read_at=now[0])
-    shutil.copyfile(malformed, book)
-    now[0] += HOUR
-    desk.refresh_due()
-    status_d, snap_d = desk.admin_status(), desk.snapshot()
-    assert status_d["last_error"] is not None and status_d["stale"] is True
-    assert snap_d.book == snap_c.book and len(snap_d.book.rows()) == 55
-    assert len(snap_d.book.tab("Index Statistics").index_statistics[0].rows) == 4
+    refused = {
+        "mixed": mixed_sheets,
+        "v2": [v2_uni, v2_idx],
+        "malformed": [sw_80, ("Universe", [bad_headers, *bad_rows])],
+    }
+    for name, sheets in refused.items():
+        candidate = _write_xlsx(tmp_path / f"{name}.xlsx", sheets)
+        with pytest.raises(MarketFileError) as error:
+            read_rv_book(candidate, read_at=now[0])
+        assert str(error.value) == R7_TEXT
+        shutil.copyfile(candidate, book)
+        now[0] += HOUR
+        desk.refresh_due()
+        status = desk.admin_status()
+        assert status["last_error"] == R7_TEXT and status["stale"] is True
+        assert desk.snapshot().book == legacy_book
 
 
-def test_banner_date_accepts_excel_date_and_rejects_slash_dates(tmp_path: Path) -> None:
+@pytest.mark.parametrize("banner", [date(2026, 12, 5), "05/12/2026", "15/12/2026"])
+def test_a_universe_workbook_with_any_banner_date_is_refused(tmp_path: Path, banner: Any) -> None:
+    from deploy_workflow.market_file import MarketFileError
     from deploy_workflow.rv_book import read_rv_book
 
     minimal_headers = ["Company", "Borrower Name", "Ranking", "Rating", "Maturity", "OAS"]
     minimal_row = ["Acme", "Acme Corp", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 425]
-    excel_book = _write_xlsx(
-        tmp_path / "excel_date.xlsx",
-        [("Universe", [["Date", date(2026, 12, 5)], minimal_headers, minimal_row])],
+    book = _write_xlsx(
+        tmp_path / "banner.xlsx",
+        [("Universe", [["Date", banner], minimal_headers, minimal_row])],
     )
-    parsed = read_rv_book(excel_book, read_at=START)
-    assert (parsed.schema_version, parsed.workbook_as_of_date, parsed.date_source) == (
-        "two_tab_v2",
-        date(2026, 12, 5),
-        "header",
-    )
-    assert len(parsed.rows()) == 1
-
-    for idx, bad_date in enumerate(("05/12/2026", "15/12/2026")):
-        slash_book = _write_xlsx(
-            tmp_path / f"slash_{idx}.xlsx",
-            [("Universe", [["Date", bad_date], minimal_headers, minimal_row])],
-        )
-        parsed_slash = read_rv_book(slash_book, read_at=START)
-        assert (parsed_slash.workbook_as_of_date, parsed_slash.date_source) == (None, "read_time")
+    with pytest.raises(MarketFileError) as error:
+        read_rv_book(book, read_at=START)
+    assert str(error.value) == R7_TEXT
 
 
 def test_alias_normalized_duplicate_bloomberg_header_is_refused(tmp_path: Path) -> None:
@@ -235,8 +176,14 @@ def test_alias_normalized_duplicate_bloomberg_header_is_refused(tmp_path: Path) 
     ]
     dup_row = ["Acme", "Acme Corp", "SYN1", "SYN2", "1L Sr. Secd", "B2 / B", date(2030, 1, 15), 99]
     dup_universe = _write_xlsx(tmp_path / "dup_u.xlsx", [("Universe", [dup_headers, dup_row])])
-    with pytest.raises(MarketFileError, match="Bloomberg"):
+    with pytest.raises(MarketFileError) as refused:
         read_rv_book(dup_universe, read_at=START)
+    assert str(refused.value) == R7_TEXT
+
+    loans_headers = [*dup_headers, "FIGI"]
+    dup_loans = _write_xlsx(tmp_path / "dup_l.xlsx", [("Loans", [loans_headers, [*dup_row, "F1"]])])
+    with pytest.raises(MarketFileError, match="Bloomberg"):
+        read_rv_book(dup_loans, read_at=START)
 
     dup_legacy = build_rv_book(
         tmp_path / "dup_legacy.xlsx", extra_columns={"software": {"Bloomberg": {0: "SYN999"}}}
@@ -264,6 +211,7 @@ def _mk_row(tab: str, line: int, borrower: str, extra: dict[str, Any] | None = N
 
 
 def test_tranche_identity_hierarchy_conflicts_and_line_invariance(tmp_path: Path) -> None:
+    from deploy_workflow.market_file import MarketFileError
     from deploy_workflow.rv_book import assign_tranche_identities, read_rv_book, tranche_identity
 
     d29, d31 = date(2029, 1, 1), date(2031, 1, 1)
@@ -292,4 +240,13 @@ def test_tranche_identity_hierarchy_conflicts_and_line_invariance(tmp_path: Path
         ["Delta", "Delta Corp", "SYNBBG_DUP", "1L Sr. Secd", "B2 / B", d31, 98],
     ]
     c_book = _write_xlsx(tmp_path / "conflict.xlsx", [("Universe", [hdr, *c_rows])])
-    assert any("SYNBBG_DUP" in note for note in read_rv_book(c_book, read_at=START).notices)
+    with pytest.raises(MarketFileError) as refused:
+        read_rv_book(c_book, read_at=START)
+    assert str(refused.value) == R7_TEXT
+
+    loans_hdr = [*hdr, "FIGI"]
+    loans_rows = [
+        [*row, None] for row in c_rows
+    ]  # a FIGI header, no FIGI: the Bloomberg id decides
+    c_loans = _write_xlsx(tmp_path / "conflict_loans.xlsx", [("Loans", [loans_hdr, *loans_rows])])
+    assert any("SYNBBG_DUP" in note for note in read_rv_book(c_loans, read_at=START).notices)

@@ -12,10 +12,10 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from deploy_workflow.rv_book import (
-    SCHEMA_TWO_TAB_V2,
+    SCHEMA_LOANS_V3,
     TAB_KIND_INDEX,
     TAB_KIND_LEGACY_PEER,
-    TAB_KIND_UNIVERSE,
+    TAB_KIND_LOANS,
     RvBookRead,
     RvRow,
     RvValue,
@@ -28,7 +28,7 @@ READ_AT = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
 def _v2_book() -> RvBookRead:
     universe_rows = (
         RvRow(
-            "Universe",
+            "Loans",
             3,
             {
                 "Borrower Name": RvValue("Acme Telecom Holdings"),
@@ -46,7 +46,7 @@ def _v2_book() -> RvBookRead:
             },
         ),
         RvRow(
-            "Universe",
+            "Loans",
             4,
             {
                 "Borrower Name": RvValue("Conflict Corp"),
@@ -58,7 +58,7 @@ def _v2_book() -> RvBookRead:
             },
         ),
         RvRow(
-            "Universe",
+            "Loans",
             5,
             {
                 "Borrower Name": RvValue("Conflict Corp"),
@@ -70,7 +70,7 @@ def _v2_book() -> RvBookRead:
             },
         ),
         RvRow(
-            "Universe",
+            "Loans",
             6,
             {
                 "Borrower Name": RvValue("Dual Alpha Borrower"),
@@ -82,7 +82,7 @@ def _v2_book() -> RvBookRead:
             },
         ),
         RvRow(
-            "Universe",
+            "Loans",
             7,
             {
                 "Borrower Name": RvValue("Dual Beta Borrower"),
@@ -111,7 +111,7 @@ def _v2_book() -> RvBookRead:
         read_at=READ_AT,
         tabs=(
             TabRead(
-                "Universe",
+                "Loans",
                 "ok",
                 universe_rows,
                 {},
@@ -120,14 +120,14 @@ def _v2_book() -> RvBookRead:
                 (),
                 (),
                 (),
-                TAB_KIND_UNIVERSE,
+                TAB_KIND_LOANS,
             ),
             TabRead(
                 "Chemicals", "ok", peer_rows, {}, False, READ_AT, (), (), (), TAB_KIND_LEGACY_PEER
             ),
             TabRead("Index Statistics", "ok", (), {}, False, READ_AT, (), (), (), TAB_KIND_INDEX),
         ),
-        schema_version=SCHEMA_TWO_TAB_V2,
+        schema_version=SCHEMA_LOANS_V3,
         date_source="header",
     )
 
