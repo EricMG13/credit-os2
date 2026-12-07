@@ -13,6 +13,7 @@ import {
 } from "../../publishedReport";
 import { readFinding } from "../../ReportContent";
 import { withUnit } from "../../moneyUnits";
+import { statedGapReason } from "../../statedGap";
 import {
   latestReported,
   namedTable,
@@ -364,8 +365,8 @@ export function lastTwo(series: Series, entry?: OutputEntry) {
   return { latest: line?.latest, prior: line?.prior };
 }
 
-/** A `Not supplied: reason` cell's reason, in the module's words; null for any other cell. */
-export const gapReason = (cell: string) => /^Not supplied:\s*(\S.*)$/.exec(cell)?.[1] ?? null;
+/** A stated-gap cell's reason (`Not supplied:`, `Not calculable:`, `Not applicable:`), in the module's words; null for any other cell. */
+export const gapReason = statedGapReason;
 
 /**
  * A module's bottom line as written: its paragraphs and tables in order (`passageBlocks`), or the

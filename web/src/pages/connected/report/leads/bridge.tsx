@@ -1,7 +1,7 @@
 import { unitLabel } from "../../publishedReport";
 import { ticks, type SourceTable } from "../../visuals/visualData";
 import { readFigureCell, type Cell } from "../overview/figureData";
-import { gapReason } from "../overview/read";
+import { statedGapWords } from "../../statedGap";
 import { BarRow, Trace, type LeadTable } from "./parts";
 import { readerCell, readerCellOf, WITHHELD, type Chart } from "./read";
 
@@ -26,11 +26,18 @@ function bridgeSteps(table: SourceTable, amountColumn = 1) {
     if (steps.length < 3) return "The bridge states fewer than an opening, a change and a closing.";
     if (!unit) return "The bridge's rows are in more than one unit.";
     if (stated) {
-      const reason = gapReason(stated.cell.text) ?? stated.cell.reason;
+      const written = statedGapWords(stated.cell.text);
+      const reason = written?.reason ?? stated.cell.reason;
+      // The module's own lead words ("Not calculable", ...), lower-cased to sit in the sentence.
+      const words = (
+        written?.words ??
+        /^(Not [a-z]+):/i.exec(stated.cell.text)?.[1] ??
+        "Not supplied"
+      ).toLowerCase();
       if (reason === "In Evidence")
-        return `${stated.label} is not supplied; the reason is recorded in Evidence.`;
+        return `${stated.label} is ${words}; the reason is recorded in Evidence.`;
       return reason
-        ? `${stated.label} is not supplied: ${reason}`
+        ? `${stated.label} is ${words}: ${reason}`
         : `${stated.label} has no amount the figure can place.`;
     }
     const values = steps.map((step) => step.cell.value ?? 0);
