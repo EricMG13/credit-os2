@@ -27,7 +27,7 @@ FEED = (
     b"<pubDate>Fri, 13 Nov 2026 09:00:00 GMT</pubDate></item></channel></rss>"
 )
 # What ``/connected/context`` sends beside the context an analyst's answers carry.
-NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access")
+NOT_CONTEXT = ("copilot_models", "submission_caps_usd", "run_access", "bics")
 PARENT_KEYS = (
     "OPENAI_API_KEY",
     "OPENROUTER_API_KEY",
