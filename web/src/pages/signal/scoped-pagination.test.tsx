@@ -58,9 +58,7 @@ it("pages through an empty scoped page and refreshes the open story after vendor
   );
 
   showLive("#/signal/main/feed/for-you");
-  fireEvent.click(
-    await screen.findByRole("button", { name: /Scope/ }, { timeout: 10_000 }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: /Scope/ }, { timeout: 10_000 }));
   fireEvent.click(await screen.findByRole("option", { name: "Standing · CLO" }));
   fireEvent.click(screen.getByRole("button", { name: "Split pane" }));
   fireEvent.click(screen.getByRole("button", { name: "1Y" }));
