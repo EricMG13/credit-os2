@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
+
+- **Scope:** #461 adds the Coverage v2 HTTP routes, admission gate and cooperative deadline; #505 (merged into it) adds reservation cleanup and per-instrument deadline checks. Candidate `b6e0ea8ad` on main `8e9d40212`; D-W2-06 separates Coverage validation (400) from accidental failures (fixed 500 and a service log); D287 publishes a cold build that finishes past the deadline before refusing the late caller.
+- **Reviews:** Codex adversary pass; pre-merge `mx-architect` (Claude Opus 5.5 xhigh while Fable was limited) 1 Medium (D287), fixed and re-reviewed pass; `/code-review` 0 findings; `/security-review` 0 findings. Lows L1–L3 and I1 parked for the end batch.
+- **Checks:** scoped suite with sockets 1,402 passed; lint-imports 5 kept; quality gate 0 findings; CI on `b6e0ea8ad`.
+- **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
+
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
 - **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.
