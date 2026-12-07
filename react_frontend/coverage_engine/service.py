@@ -6,6 +6,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from hashlib import sha256
 from itertools import product
@@ -45,9 +46,12 @@ def _principal_key(principal: Principal) -> str:
 
 
 def _detach(value: Any) -> Any:
-    if isinstance(value, Mapping):
+    kind = type(value)
+    if kind in (str, int, bool, Decimal, type(None)):
+        return value
+    if kind is dict or isinstance(value, Mapping):
         return {k: _detach(v) for k, v in value.items()}
-    if type(value) in (list, tuple):
+    if kind in (list, tuple):
         return tuple(_detach(v) for v in value)
     return value
 
@@ -405,7 +409,7 @@ class CoverageService:
         data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
         return self._envelope(entry, data)
 
-    def series(self, principal: Principal, payload: Row) -> Envelope:
+    def series(self, principal: Principal, payload: Row, *, presentation: bool = False) -> Envelope:
         context = self._authorize(principal, payload)
         entities, metrics, periods = (
             project.strings(payload.get(k, ()), k) for k in ("entities", "metrics", "periods")
@@ -420,6 +424,8 @@ class CoverageService:
         scope = context[0]
         watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
         rows = {row["key"]: row for row in self._rows(principal, entry, scope, watchlist)}
+        if payload.get("includeForecast") is not True:
+            project.require_statement_series(metrics, rows)
         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
         points = {(k, m): project.series_cells(rows[k], m) for k, m in selected}
         carried = {period for line in points.values() for period in line}
@@ -445,9 +451,10 @@ class CoverageService:
         if anchor:  # empty means absent, as `periodKey` does
             payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
         register = partial(self._register, entry, context)
-        data = project.transform(
-            points, periods, payload, register, entry.payload.get("_trace_meta")
+        trace = partial(
+            project.register_series_trace, register, entry.payload.get("_trace_meta") or {}
         )
+        data = project.transform(points, periods, payload, trace, presentation=presentation)
         warnings = project.series_history(
             data, entry.payload, payload, {k: rows[k] for k in entities if k in rows}, watchlist
         )

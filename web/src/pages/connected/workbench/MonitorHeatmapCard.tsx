@@ -59,7 +59,9 @@ export function MonitorHeatmapCard({
     >
       {showRec ? (
         <>
-          <p className="pb-2 text-center text-small text-text-small-strong">Valuation score (1–5)</p>
+          <p className="pb-2 text-center text-small text-text-small-strong">
+            Valuation score (1–5)
+          </p>
           <div role="table" aria-label={title} className="grid gap-1 text-center text-small">
             <div role="row" className="grid grid-cols-6 items-center gap-1">
               {["Credit score", ...levels].map((head, index) => (

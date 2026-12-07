@@ -58,7 +58,11 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
       });
       const hasMove = mags.length > 0;
       if (hasMove || gaps.some(Boolean)) {
-        const rank = hasMove ? Math.max(...mags) : gaps.includes("Quote date after cutoff") ? -1 : -2;
+        const rank = hasMove
+          ? Math.max(...mags)
+          : gaps.includes("Quote date after cutoff")
+            ? -1
+            : -2;
         out.push([row, 0, rank, mode === "spread" && hasMove, cols]);
       }
     }

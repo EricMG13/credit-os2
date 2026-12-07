@@ -589,9 +589,11 @@ def group_id(text: str) -> str:
 
 def _first(data: object, keys: tuple[str, ...]) -> object:
     """The value under the first of `keys` the mapping carries (present, even if None)."""
-    if not isinstance(data, Mapping):
-        return None
-    return next((data[key] for key in keys if key in data), None)
+    if type(data) is dict or isinstance(data, Mapping):
+        for key in keys:
+            if key in data:
+                return data[key]
+    return None
 
 
 def _ratio_data(row: Mapping[str, Any], period: object) -> object:

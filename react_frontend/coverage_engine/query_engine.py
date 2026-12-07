@@ -4,13 +4,14 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from hashlib import sha256
 from operator import ge, gt, le, lt
 from typing import Any, TypeGuard
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.prose_checks import ISO_4217
-from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
+from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead, number_in_bounds
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
 from . import analytics as an
@@ -124,7 +125,16 @@ def _adhoc(field: str) -> vocab.FieldSpec | None:
     )
 
 
+@lru_cache(maxsize=256)
+def _string_spec(field: str) -> vocab.FieldSpec | None:
+    return _uncached_spec(field)
+
+
 def _spec_of(field: object) -> vocab.FieldSpec | None:
+    return _string_spec(field) if type(field) is str else _uncached_spec(field)
+
+
+def _uncached_spec(field: object) -> vocab.FieldSpec | None:
     if not _allowed(field):
         return None
     return _registered(field) or _adhoc(field)
@@ -141,6 +151,8 @@ def legacy_field(field: str) -> bool:
 
 
 def _number(value: object) -> Decimal | None:
+    if type(value) is Decimal:
+        return value if number_in_bounds(value) else None
     if not isinstance(value, (str, int, Decimal)) or isinstance(value, bool):
         return None
     try:
@@ -400,8 +412,8 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
     if unit := _HEADROOM.get(field):
         return unit if _headroom_values(row, unit) else None
     spec = _spec_of(field)
-    units = row.get("units") or {}
     if spec is not None and spec.id == "rv.Size":
+        units = row.get("units") or {}
         rv = row.get("rv") or {}
         explicit = units.get(field) or units.get("rv.Size") or units.get("rv.size")
         currency = (
@@ -416,6 +428,11 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
     record = _field_record(row, field, period)
     if record is None and spec is not None and spec.periodic and period not in (None, ""):
         return None
+    return _record_unit(row, field, spec, record)
+
+
+def _record_unit(row: Row, field: str, spec: vocab.FieldSpec | None, record: Any) -> str | None:
+    units = row.get("units") or {}
     stated = next(
         (units[name] for name in _unit_names(field, spec) if units.get(name) is not None), None
     )

@@ -5,7 +5,13 @@ import { askAhead } from "../ahead";
 import { Coverage } from "../Coverage";
 import { PreviewReport } from "../startAction";
 import { COVERAGE_META_ADDRESS } from "./workbenchApi";
-import type { CompareRequest, CoverageEnvelope, QueryPayload, QuerySpec, TracePage } from "./workbenchTypes";
+import type {
+  CompareRequest,
+  CoverageEnvelope,
+  QueryPayload,
+  QuerySpec,
+  TracePage,
+} from "./workbenchTypes";
 const meta = {
   totalCount: 8,
   rvLoaded: true,

@@ -183,7 +183,7 @@ export function OverlaidTrendsView(p: Props) {
       return [labels[key], unit].filter(Boolean).join(" · ");
     };
     const caption = keys.map(title).join(" | ");
-    const mixed = !indexed && keys.some((key) => units(key).size > 1);
+    const mixed = keys.some((key) => units(key).size > 1);
     const included = (line: (typeof series)[number]) =>
       keys.includes(line.metric) && !line.excludedFromTransform;
     const lines = series.filter(included).map((line) => {
@@ -199,16 +199,28 @@ export function OverlaidTrendsView(p: Props) {
     const bands = new Map(buckets);
     const notes = Array.from(cohorts, ([period, cohort]) => renderCohort(period, cohort));
     const hasPoints = lines.some((l) => l.values.some((v) => v != null)) || bands.size > 0;
-    const chart = mixed
-      ? h("p", null, caption + " · Mixed units. See Data Table.")
-      : !hasPoints
-        ? h(
-            "p",
-            { className: "text-small text-text-small-strong" },
-            caption + " · No observations for this selection.",
-          )
-        : h(TrendPlot, { caption, periods: domain, lines, bands, showForecast });
-    return h("div", { key: metric }, chart, notes);
+    const chart =
+      mixed && !indexed
+        ? h("p", null, caption + " · Mixed units. See Data Table.")
+        : !hasPoints
+          ? h(
+              "p",
+              { className: "text-small text-text-small-strong" },
+              caption + " · No observations for this selection.",
+            )
+          : h(TrendPlot, {
+              caption,
+              periods: domain,
+              lines,
+              bands,
+              showForecast,
+              precision: indexed ? (percent ? 2 : 1) : undefined,
+            });
+    const mixedNote =
+      indexed && mixed && !series.some((line) => included(line) && line.note)
+        ? h("p", null, "Mixed units. Each indexed line uses its own reporting unit.")
+        : null;
+    return h("div", { key: metric }, mixedNote, chart, notes);
   };
   const columns = ["Issuer", "Metric", ...domain.map(periodLabel), "Trace"];
   const head = columns.map((key) => h("th", { key, scope: "col" }, key));
@@ -233,10 +245,10 @@ export function OverlaidTrendsView(p: Props) {
   const tableProps = { className: "cs-cov-table", "aria-label": "Financial series" };
   const header = h("thead", null, h("tr", null, head));
   const exact = h("table", tableProps, header, h("tbody", null, cells, cohortRows));
-  const excluded = series.map((line) => {
-    if (!line.excludedFromTransform) return null;
+  const seriesNotes = series.map((line) => {
+    if (!line.note) return null;
     const raw = line.rawValues[periods.indexOf(anchorPeriod ?? "")];
-    const zero = raw != null && seriesDecimal(raw) === "0";
+    const zero = line.excludedFromTransform && raw != null && seriesDecimal(raw) === "0";
     const note = zero ? "Excluded at anchor: explicit zero" : line.note;
     const words = [names.get(line.entity), labels[line.metric], note];
     return h("p", { key: id(line) }, words.join(" · "));
@@ -315,7 +327,7 @@ export function OverlaidTrendsView(p: Props) {
           </p>
         )}
         {anchorPeriod && <p>Anchor period {periodLabel(anchorPeriod)}</p>}
-        {excluded}
+        {seriesNotes}
         {data && h("div", scroll, table ? exact : summary.map(plot))}
         {data && rvOverlay !== "None" && <RvHistoryPanel history={rvHistory} table={table} />}
         {data && detail && (

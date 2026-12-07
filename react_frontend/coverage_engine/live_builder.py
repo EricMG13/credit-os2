@@ -369,6 +369,30 @@ def _cell_unit(cell: statements.PhysicalCell) -> str | None:
     return cell.unit_raw or None
 
 
+def _handoff_trace(sources: list[Row], data: statements.StatementExtraction, risk: Row) -> Row:
+    maturities = risk.get("maturities", {})
+    operands = maturities.pop("coverage_24m_operands", ())
+    fraction = maturities.pop("coverage_24m_fraction", None)
+    cp1 = next((source for source in sources if source["module"] == "CP-1"), None)
+    if cp1 is not None:
+        for operand in operands:
+            if not operand["source"]:
+                operand["source"] = f"CP-1 · {cp1['output']} · {cp1['sha256']}"
+    trace = {
+        "formula": "Published handoffs",
+        "scope": {"kind": "all"},
+        "recommendationReference": {"kind": "none"},
+        "operands": [
+            *operands,
+            *sources,
+            *({**asdict(cell), "unit": _cell_unit(cell)} for cell in data.cells),
+        ],
+    }
+    if fraction is not None:
+        trace.update(result=fraction, rounding="24M liquidity coverage rounded to 0.01×")
+    return trace
+
+
 def _issuer_row(
     workspace: Row,
     item: tuple[str, Row, Row],
@@ -406,6 +430,8 @@ def _issuer_row(
         withheld_events += view.withheld_event_count
         excluded_sources += view.excluded_source_bearing_count
     scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
+    risk = _risks(handoffs, as_of)
+    trace = _handoff_trace(sources, data, risk)
     row = dict(
         key=issuer,
         name=name,
@@ -432,14 +458,8 @@ def _issuer_row(
         events=events,
         withheldEventCount=withheld_events,
         excludedSourceBearingCount=excluded_sources,
-        **_risks(handoffs, as_of),
+        **risk,
     )
-    trace = {
-        "formula": "Published handoffs",
-        "scope": {"kind": "all"},
-        "recommendationReference": {"kind": "none"},
-        "operands": sources + [{**asdict(cell), "unit": _cell_unit(cell)} for cell in data.cells],
-    }
     return row, trace, scorecard
 
 

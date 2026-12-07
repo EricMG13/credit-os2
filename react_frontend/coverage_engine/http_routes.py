@@ -154,6 +154,54 @@ _JSON_ENCODE = json.JSONEncoder(ensure_ascii=False, allow_nan=False).encode
 _STR_CHUNK = 16_384
 
 
+def _small_decimal(value: Decimal) -> str | None:
+    return str(value) if value.is_finite() else None
+
+
+_FAST_SAFE = json.JSONEncoder(ensure_ascii=False, allow_nan=False, default=_small_decimal).encode
+
+
+def _small_json_value(value: Any, kind: type[Any], safe: bool) -> bool:
+    if kind is bool or value is None:
+        return True
+    if kind is int:
+        return int.bit_length(value) <= 128
+    if kind is float:
+        return isfinite(value)
+    return (
+        safe
+        and kind is Decimal
+        and Decimal.__sizeof__(value) == Decimal.__basicsize__
+        and abs(value.adjusted()) <= 100
+    )
+
+
+def _small_json_dict(value: dict[str, Any], safe: bool) -> bool:
+    """Bound the native encoder's input by depth, entry count and total text length."""
+    stack: list[tuple[dict[str, Any] | list[Any] | tuple[Any, ...], int]] = [(value, 0)]
+    entries = chars = 0
+    while stack:
+        node, depth = stack.pop()
+        entries += 1 + len(node)
+        if depth > 12 or entries > 1_998:
+            return False
+        if isinstance(node, dict):
+            if not all(type(key) is str for key in node):
+                return False
+            chars += sum(map(len, node))
+        for item in node.values() if isinstance(node, dict) else node:
+            kind = type(item)
+            if kind is str:
+                chars += len(item)
+            elif kind in (dict, list, tuple):
+                stack.append((item, depth + 1))
+            elif not _small_json_value(item, kind, safe):
+                return False
+        if chars > _STR_CHUNK:
+            return False
+    return True
+
+
 class _TooLarge(Exception):
     pass
 
@@ -290,6 +338,10 @@ def _encode_bounded(
     value: Any, limit: int = MAX_JSON_RESPONSE_BYTES, *, safe: bool = False
 ) -> bytes | None:
     check_deadline()
+    if type(value) is dict and limit >= 262_144 and _small_json_dict(value, safe):
+        raw = (_FAST_SAFE if safe else _JSON_ENCODE)(value).encode("utf-8")
+        check_deadline()
+        return raw if len(raw) <= limit else None
     enc = _Enc(limit, safe=safe)
     try:
         enc.write(value)
@@ -327,8 +379,10 @@ def _dispatch(
         if (raw := service.query_json(principal, data, _encode_safe)) is None:
             return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
         return http_base.Reply(200, raw, {"Content-Type": http_base.JSON, **_NO_STORE})
-    method = {SERIES_PATH: service.series, COMPARE_PATH: service.compare}
-    return _json_reply(method[endpoint](principal, data))
+    method = (
+        partial(service.series, presentation=True) if endpoint == SERIES_PATH else service.compare
+    )
+    return _json_reply(method(principal, data))
 
 
 def _prepare_request(

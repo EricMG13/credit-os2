@@ -148,7 +148,9 @@ export function ScreenerLens(
     const kept = usableSort.filter(({ field }) => ids.includes(field));
     onViewStateChange(
       [...ids],
-      kept.length ? kept : [{ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" }],
+      kept.length
+        ? kept
+        : [{ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" }],
     );
     scrollToIndex(0);
   };
@@ -397,7 +399,11 @@ export function ScreenerLens(
                     className={sel ? "bg-surface-selected" : undefined}
                   >
                     <td>
-                      {chk(`Select ${serviceText(r.name?.trim() || r.key)}`, selectedIds.has(r.key), r.key)}
+                      {chk(
+                        `Select ${serviceText(r.name?.trim() || r.key)}`,
+                        selectedIds.has(r.key),
+                        r.key,
+                      )}
                     </td>
                     {cols.map((c) => cell(r, c))}
                   </tr>

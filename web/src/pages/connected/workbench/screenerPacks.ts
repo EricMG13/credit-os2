@@ -214,7 +214,8 @@ export function readScreenerField(row: QueryRow, field: string, pk: string | nul
   return typeof value === "string" || typeof value === "number" ? value : null;
 }
 export function screenerUnit(row: QueryRow, col: ScreenerColumn, period: string | null) {
-  if (col.id === "rv.Size" || col.id === "rv.size") return row.sizeUnit === undefined ? sizeUnit(row, "") : (row.sizeUnit ?? undefined);
+  if (col.id === "rv.Size" || col.id === "rv.size")
+    return row.sizeUnit === undefined ? sizeUnit(row, "") : (row.sizeUnit ?? undefined);
   if (col.id.startsWith("cp1.ratio.")) return ratioCell(row, col.id, period)?.unit ?? col.unit;
   const stated = col.id.startsWith("rv.") ? readRv(row.units, col.id) : row.units?.[col.id];
   return stated ?? col.unit;
