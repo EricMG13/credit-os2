@@ -69,15 +69,17 @@ def _miss_bench(fx: pf.PerfFixture, rev: str, start: int) -> dict[str, float]:
         return result
 
     with patch.object(ring, "get_response", side_effect=observe):
-        samples = [_ms(partial(send, req)) for req, _, _ in reqs]
-    for (_, result), (_, count, exp_keys) in zip(samples, reqs, strict=True):
-        _chk(result, rev, len(exp_keys), count)
-        d, cs = result[1]["data"], result[1]["data"]["cohortStats"]
-        assert d["totalCount"] > 0 and cs is not None and cs["count"] >= 3
-        assert all(cs.get(k) is not None for k in ("median", "q1", "q3"))
-        assert [row["key"] for row in d["rows"]] == exp_keys
+        times = []
+        for req, count, exp_keys in reqs:
+            ms, result = _ms(partial(send, req))
+            _chk(result, rev, len(exp_keys), count)
+            d, cs = result[1]["data"], result[1]["data"]["cohortStats"]
+            assert d["totalCount"] > 0 and cs is not None and cs["count"] >= 3
+            assert all(cs.get(k) is not None for k in ("median", "q1", "q3"))
+            assert [row["key"] for row in d["rows"]] == exp_keys
+            times.append(ms)
     assert lookups == [False] * 22
-    return _latency([ms for ms, _ in samples[2:]])
+    return _latency(times[2:])
 
 
 def _run_scale(fx: pf.PerfFixture) -> dict[str, Any]:
