@@ -991,3 +991,8 @@ had two load timeouts (`ConnectedApp.test.tsx`, `case-choice.test.tsx`) that pas
 
 - S2-L-S2g: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: Impeccable (end of run). CI 46935218212 success.
+
+## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
+Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
+- PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- Not verified: browser and Impeccable (no visible change until A-b); CI not run on PRs (weekly suite).

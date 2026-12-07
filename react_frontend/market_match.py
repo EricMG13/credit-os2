@@ -14,9 +14,16 @@ from deploy_workflow import rv_matching as rvm
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.bics_sectors import UNCLASSIFIED, TabMapping
 from deploy_workflow.run_start import service
-from deploy_workflow.rv_book import TAB_KIND_LEGACY_ISSUER, TAB_KIND_UNIVERSE, RvBookRead, RvRow
+from deploy_workflow.rv_book import (
+    TAB_KIND_LEGACY_ISSUER,
+    TAB_KIND_UNIVERSE,
+    RvBookRead,
+    RvRow,
+    RvValue,
+)
 from deploy_workflow.sector_taxonomy import classify_row
 from react_frontend import market
+from react_frontend.coverage_market import value_token
 
 MATCH_PATH = "/connected/market/match"
 
@@ -26,6 +33,7 @@ def _reply(
     catalog: dict[str, Any] | None = None,
     found: rvm.IssuerMatch | None = None,
     classification: dict[str, Any] | None = None,
+    loans: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "matchState": state,
@@ -34,7 +42,27 @@ def _reply(
         "reason": found.reason if found else None,
         "classification": classification,
         "catalog": catalog or {"l1": [], "l2ByL1": {}},
+        "loans": loans or [],
     }
+
+
+_ABSENT = RvValue(None)
+
+
+def _loans(rows: Sequence[RvRow]) -> list[dict[str, Any]]:
+    """One entry per matched RV Book row, each cell as written; the parser stores the
+    "Bloomberg ID" header under the `Bloomberg` key (D352)."""
+    return [
+        {
+            "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
+            "figi": value_token(row.values.get("FIGI", _ABSENT)),
+            "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
+            "ranking": value_token(row.values.get("Ranking", _ABSENT)),
+            "maturity": value_token(row.values.get("Maturity", _ABSENT)),
+            "size": value_token(row.values.get("Size", _ABSENT)),
+        }
+        for row in rows
+    ]
 
 
 def _catalog(rows: Sequence[RvRow], mapping: TabMapping) -> dict[str, Any]:
@@ -84,7 +112,13 @@ def _unique(
         "rvSnapshotAt": book.read_at.isoformat(),
         "suggestedSector": first.l2 if base and first.l2 else base,
     }
-    return _reply("stale" if stale else "unique", catalog, replace(found, reason=None), cls)
+    return _reply(
+        "stale" if stale else "unique",
+        catalog,
+        replace(found, reason=None),
+        cls,
+        _loans(found.rows),
+    )
 
 
 class _MatchInputs(TypedDict, total=False):
