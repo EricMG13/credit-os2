@@ -4,11 +4,11 @@ import hashlib
 import json
 import os
 import re
-import tempfile
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Final, Literal, Self
+from uuid import uuid4
 
 from pydantic import field_validator, model_validator
 
@@ -224,8 +224,8 @@ class EvidenceItem(Contract):
 def write_bytes_atomic(path: Path, raw: bytes) -> None:
     """Write ``raw`` to ``path`` via a sibling temp file, fsync and an atomic replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    tmp = Path(temp_name)
+    tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(raw)

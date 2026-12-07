@@ -686,14 +686,6 @@ class Scheduler:
                 raise submissions.Refused("too many runs are waiting; try again later")
             sealed = submissions.seal(self.layout, sid, actor)
             try:
-                if not answers["modules"]:
-                    approval = submissions.issued_approval(self.layout, sid)
-                    self._check_approval_actor(approval, actor)
-                    if approval.digest and approval.preset_modules is None:
-                        raise submissions.Refused(
-                            "This default module approval cannot be verified; "
-                            "review the summary again."
-                        )
                 record = self._record_for(sid, answers, approved_digest, sealed, actor)
             except BaseException:
                 submissions.unseal(self.layout, sid)
@@ -730,6 +722,23 @@ class Scheduler:
         and save the queued record. Nothing has moved when this raises."""
         approval = submissions.issued_approval(self.layout, sid)
         self._check_approval_actor(approval, actor)
+        context = answers["context"]
+        custom = context["run"]["pathway"] == submissions.CUSTOM
+        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
+        if custom and not submissions.custom_cap_ok(approval.cap):
+            raise submissions.Refused(
+                "the run's cap is not the one the summary showed; review the summary again"
+            )
+        # Report an obsolete cap before checking the roster pin. Older summaries can lack both.
+        if approval.digest and approval.cap != cap:
+            raise submissions.Refused(
+                f"the run's cap is now USD {cap}, not the one the summary showed; review the "
+                "summary again"
+            )
+        if not answers["modules"] and approval.digest and approval.preset_modules is None:
+            raise submissions.Refused(
+                "This default module approval cannot be verified; review the summary again."
+            )
         # context.json is made here from the answers; a left-over one (an earlier cut-short
         # attempt) is ours, since an upload may not carry that name. Verify actor consent first.
         (sealed / "context.json").unlink(missing_ok=True)
@@ -742,15 +751,9 @@ class Scheduler:
             ),
             approval.prior,
         )
-        context = answers["context"]
-        custom = context["run"]["pathway"] == submissions.CUSTOM
         if custom:
             # The cap the launcher computed and the summary issued: bound into the approval.
-            if not submissions.custom_cap_ok(approval.cap):
-                raise submissions.Refused(
-                    "the run's cap is not the one the summary showed; review the summary again"
-                )
-            current = submissions.bound_cap(current, approval.cap)
+            current = submissions.bound_cap(current, cap)
         # The approval also covers the comparison portfolio, when one was supplied. The record
         # keeps the documents' digest (``current``), which the launch re-checks against the drop;
         # the portfolio never goes to the drop.
@@ -759,14 +762,6 @@ class Scheduler:
         if not approved_digest or not (approved_digest == approval.digest == approved):
             raise submissions.Refused(
                 "the documents or answers changed after approval; review the summary again"
-            )
-        # The cap the approved summary showed is the run's; a table changed since (or a summary
-        # made before per-pathway caps, which records none) needs a new summary.
-        cap = approval.cap if custom else str(PATHWAY_CAP_USD[context["run"]["pathway"]])
-        if approval.cap != cap:
-            raise submissions.Refused(
-                f"the run's cap is now USD {cap}, not the one the summary showed; review the "
-                "summary again"
             )
         if self.settings.submission_blocker and (
             reason := self.settings.submission_blocker(sealed, answers, approval.prior)

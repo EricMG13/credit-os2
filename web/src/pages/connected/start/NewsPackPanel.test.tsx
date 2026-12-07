@@ -560,7 +560,7 @@ describe("NewsPackPanel", () => {
     });
   });
 
-  it("renders #366 Signal DB missing Callout warning while keeping run-local drop available", async () => {
+  it("renders the Signal DB missing Callout warning while keeping run-local drop available", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() =>

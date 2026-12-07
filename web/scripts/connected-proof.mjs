@@ -355,7 +355,7 @@ async function approveRunInputs(page, paidPreview) {
   await page.getByRole("radio", { name: "Lite credit assessment", exact: true }).waitFor();
   await page.getByRole("radio", { name: "Full credit assessment", exact: true }).waitFor();
   await page.getByRole("radio", { name: "Deep credit assessment", exact: true }).waitFor();
-  await page.getByText("20 base modules", { exact: true }).waitFor();
+  await page.getByText("21 base modules", { exact: true }).waitFor();
   await page.getByRole("radio", { name: "Full credit assessment", exact: true }).waitFor();
   await page.getByRole("button", { name: "Continue to context", exact: true }).click();
   assert.match(await current.innerText(), /More context/u);
