@@ -189,8 +189,11 @@ def monitor_context(
             for k in (r.get("issuerKey") or r["key"],)
             if k in stories
         },
-        "monitor": _monitor_summary(
-            issuers, payload.get("rvLoaded", False), include_unverified=include_unverified
+        "monitor": dict(
+            _monitor_summary(
+                issuers, payload.get("rvLoaded", False), include_unverified=include_unverified
+            ),
+            indexStatistics=payload.get("indexStatistics", ()),
         ),
     }
 
@@ -265,8 +268,23 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
         if not instruments or legs is None:
             yield row
         else:
-            market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
-            market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
+            market = _MARKET | {
+                "rv",
+                "size_currency",
+                "sizecurrency",
+                "sizeunit",
+                "quote_date",
+                "quotedate",
+            }
+            market |= {
+                "tranchekey",
+                "tab",
+                "line",
+                "tabkind",
+                "ratingoutlookwatch",
+                *_IDENTIFIERS,
+                *_LEGS,
+            }
             parent = {
                 k: v
                 for k, v in row.items()
@@ -509,11 +527,13 @@ def csv_cell(row: Row, field: str, period: str | None) -> Any:
         return row.get(field[3:])
     if field not in qe._RV_SIZE_FIELDS or qe._number(value) is None:
         return value
+    if size_unit := row.get("sizeUnit"):
+        return f"{value} {size_unit}"
     units = _mapping(row.get("units"))
     extra = str(units.get(field) or units.get("rv.Size") or units.get("rv.size") or "").strip()
-    ccy = (qe.field_unit(row, field, period) or "").strip().upper()
     if not extra:
-        return f"{value} {ccy} millions" if ccy else value
+        return value
+    ccy = (qe.field_unit(row, field, period) or "").strip().upper()
     kind, code, scale = statements._unit(extra, ccy)
     unit = f"{code} {scale or ''}".strip() if kind == "money" and code else extra
     return f"{value} {unit}"

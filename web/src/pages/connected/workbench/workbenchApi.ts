@@ -14,6 +14,14 @@ import type {
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
 export const isEligibleRun = (row: QueryRow) =>
   !["Unverified", "Test preview"].includes(row.runState ?? "");
+
+export function monitorSector(row: QueryRow, rvLoaded: boolean) {
+  const sector = row.taxonomy?.l1?.trim();
+  return (
+    (rvLoaded && sector && sector !== "Unclassified" ? sector : row.runSector?.trim()) ||
+    "Unclassified"
+  );
+}
 export class CoverageHttpError extends Error {
   constructor(
     readonly status: number,

@@ -105,7 +105,7 @@ def test_rv_size_uses_the_size_currency(field: str) -> None:
     r_e = {"rv": {"Size": "100"}, "sizeCurrency": "EUR"}
     r_u = {"rv": {"Size": "100"}, "units": {"rv.Size": "USD"}}
     assert qe.field_unit(r_e, field, None) == "EUR"
-    assert [sp.csv_cell(r, field, None) for r in (r_e, r_u)] == ["100 EUR millions", "100 USD"]
+    assert [sp.csv_cell(r, field, None) for r in (r_e, r_u)] == ["100", "100 USD"]
 
 
 def test_extended_query_fields_and_metadata() -> None:
@@ -174,7 +174,7 @@ def test_headroom_sort_csv_and_rv_size_units() -> None:
     assert hx == [Decimal("0E-8"), Decimal("0.45"), Decimal("1.2"), None]
     assert hp == [None, Decimal("12.3"), None, Decimal("4.0")]
     sizes = [sp.csv_cell(r, "rv.Size", None) for r in rs]
-    assert sizes == ["100", "100 USD millions", "100 EUR millions", "100"]
+    assert sizes == ["100", "100", "100", "100"]
 
 
 def test_instruments_cohort_deduplicates_by_issuer_key() -> None:

@@ -132,8 +132,7 @@ export function MonitorLens({
   };
   const eligibleRows = data.rows.filter(isEligibleRun);
   const eligibleScope = heatmapRows.filter(isEligibleRun);
-  const means = sectorMeans(eligibleRows);
-  const noFactors = sectorMeans(eligibleScope).every(({ count }) => count === 0);
+  const noFactors = sectorMeans(eligibleScope, false).every(({ count }) => count === 0);
   const noPairs = showRec && !eligibleScope.some(hasScorePair);
   const rvLoaded = Boolean(monitor?.rvLoaded);
   const shared = { rows: data.rows, periodKey, rvLoaded };
@@ -162,8 +161,8 @@ export function MonitorLens({
           )}
           {!noFactors && (
             <MonitorScorecardCard
-              means={means}
-              total={eligibleRows.length}
+              rows={eligibleRows}
+              rvLoaded={rvLoaded}
               expanded={expanded === "scorecard"}
               onToggleExpand={toggleScorecard}
             />

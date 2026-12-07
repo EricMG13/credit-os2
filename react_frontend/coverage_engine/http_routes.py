@@ -178,12 +178,27 @@ def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
     return remaining >= 0
 
 
-def _json_reply(payload: Envelope | None) -> http_base.Reply:
+def _fit_query_page(payload: Envelope, encoder: json.JSONEncoder) -> Envelope | None:
+    """Shorten the current page without changing its offset, revision or total."""
+    data = payload["data"]
+    rows = data["rows"]
+    while len(rows) > 1:
+        check_deadline()
+        rows = rows[: len(rows) // 2]
+        shortened = dict(payload, data=dict(data, rows=rows))
+        if _json_fits(shortened, encoder):
+            return shortened
+    return None
+
+
+def _json_reply(payload: Envelope | None, *, query_page: bool = False) -> http_base.Reply:
     if payload is None:
         return _error(404, "not_found", "Coverage item not found.")
     encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
     if not _json_fits(payload, encoder):
-        return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
+        payload = _fit_query_page(payload, encoder) if query_page else None
+        if payload is None:
+            return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
     encoded = bytearray()
     for chunk in encoder.iterencode(payload):
         check_deadline()
@@ -205,7 +220,7 @@ def _dispatch(
         hdrs = _NO_STORE | {"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": cd}
         return http_base.Reply(200, content, hdrs)
     method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
-    return _json_reply(method[endpoint](principal, data))
+    return _json_reply(method[endpoint](principal, data), query_page=endpoint == QUERY_PATH)
 
 
 def _prepare_request(

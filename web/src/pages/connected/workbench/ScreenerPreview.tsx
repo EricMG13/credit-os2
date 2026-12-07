@@ -170,7 +170,11 @@ export function ScreenerLens(
     setBusy(true);
     setErr(null);
     const sel: A.ExportSpec["filter"] = sub
-      ? { op: "in", field: "issuer.key", values: [...selectedIds] }
+      ? {
+          op: "in",
+          field: p.mode === "instruments" ? "tranche.key" : "issuer.key",
+          values: [...selectedIds],
+        }
       : null;
     const filter =
       p.filter && sel ? { op: "and" as const, children: [p.filter, sel] } : (sel ?? p.filter);

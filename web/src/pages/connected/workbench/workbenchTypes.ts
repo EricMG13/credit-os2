@@ -94,6 +94,7 @@ export type QueryRow = {
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios>; series?: Series };
   size_currency?: S;
   sizeCurrency?: S;
+  sizeUnit?: S;
   ratios?: Record<string, Ratios>;
   series?: Series;
   runState?: string;

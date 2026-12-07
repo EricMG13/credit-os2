@@ -137,18 +137,10 @@ const DIRECT = new Map(
 );
 const covU = (u?: string) =>
   ({ "×": "x", pp: "%" })[u?.trim().toLowerCase() ?? ""] ?? u?.trim().toLowerCase();
-const ISO_CCY =
-  typeof Intl.supportedValuesOf === "function" ? new Set(Intl.supportedValuesOf("currency")) : null;
 const ratioCell = (row: QueryRow, field: string, pk: string | null) => {
   const k = field.slice(10);
   const r = pk ? (row.ratios?.[pk] ?? row.cp1?.ratios?.[pk]) : row.cp1?.ratio;
   return [k, ...(ALIAS[k] ?? [])].map((n) => r?.[n]).find(Boolean);
-};
-const sizeUnit = (row: QueryRow) => {
-  const c0 = row.rv?.size_currency ?? row.rv?.sizeCurrency;
-  const raw = c0 ?? row.size_currency ?? row.sizeCurrency ?? row.currency ?? "";
-  const c = String(raw).trim().toUpperCase();
-  return (ISO_CCY ? ISO_CCY.has(c) : /^[A-Z]{3}$/.test(c)) ? `${c} millions` : undefined;
 };
 function readScreenerField(row: QueryRow, field: string, pk: string | null): Scalar {
   const prop = DIRECT.get(field);
@@ -196,7 +188,7 @@ export function screenerCell(row: QueryRow, col: ScreenerColumn, pk: string | nu
   const sci = SCI.test(sRaw) ? decOf(sRaw) : null;
   const num = sci ? decimalText(sci.n, sci.places) : sRaw;
   const cell = col.field.startsWith("cp1.ratio.") ? ratioCell(row, col.field, pk) : undefined;
-  const u = col.id === "rv.Size" ? sizeUnit(row) : cell?.unit || col.unit;
+  const u = col.id === "rv.Size" ? row.sizeUnit : cell?.unit || col.unit;
   const text = serviceText(col.align === "right" ? displayNumber(num, u, "grid") : sRaw || "–");
   const tk = TEMP[col.id];
   const okT = tk && text !== "–" && u?.toLowerCase() === (tk === "covenantHeadroom" ? "%" : "x");

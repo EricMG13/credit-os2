@@ -7,7 +7,7 @@ import { dec, median } from "../coverage/coverageMath";
 import { useWidth } from "../coverage/useWidth";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
-import { isEligibleRun } from "./workbenchApi";
+import { isEligibleRun, monitorSector } from "./workbenchApi";
 import type { QueryRow } from "./workbenchTypes";
 
 type ModeId = "net_lev" | "ebitda_margin" | "market_1m";
@@ -31,16 +31,21 @@ const shift2 = (d: string) => {
   const [w = "0", f = ""] = b.split(".");
   return dec(`${s}${w}${f.padEnd(2, "0").slice(0, 2)}${f.slice(2) ? `.${f.slice(2)}` : ""}`);
 };
-export function readRatio(r: QueryRow, p: string | null, ks: readonly string[], exp: "x" | "%") {
+export function readRatio(
+  r: QueryRow,
+  p: string | null,
+  ks: readonly string[],
+  exp: "x" | "%",
+): Item | null {
   const src = p ? (r.ratios?.[p] ?? r.cp1?.ratios?.[p]) : r.cp1?.ratio;
   const c = ks.map((k) => src?.[k]).find((x) => x?.value);
-  if (!c?.value) return null;
+  const grain = c?.cohort_key;
+  if (!c?.value || grain?.length !== 5 || !grain.every((part) => part?.trim())) return null;
   const [raw, u] = [c.value.trim(), (c.unit ?? "").trim().toLowerCase()];
   const f = exp === "%" && fractionUnit(u);
   const d = dec(f || u === "%" ? raw.replace(/%$/, "") : raw);
   const v = d === null ? null : f ? shift2(d) : !u || u === exp ? d : null;
-  const k = c.cohort_key ? Object.entries(c.cohort_key).sort().join("|") || null : null;
-  return { v, u: f ? "%" : u || exp, c: (r.currency ?? "").trim().toUpperCase(), k };
+  return { v, u: f ? "%" : u || exp, c: grain[4] ?? "", k: JSON.stringify(grain) };
 }
 export function cohortMedian(xs: readonly Item[], u: string) {
   const uq = (fn: (x: Item) => string | null) => new Set(xs.map(fn)).size > 1;
@@ -135,9 +140,7 @@ export function MonitorSectorChartCard(
   const eligible = p.rows.filter(isEligibleRun);
   const g = new Map<string, Item[]>();
   for (const r of eligible) {
-    const l1 = r.taxonomy?.l1?.trim();
-    const k =
-      (p.rvLoaded && l1 && l1 !== "Unclassified" ? l1 : r.runSector?.trim()) || "Unclassified";
+    const k = monitorSector(r, p.rvLoaded);
     const it = readItem(r, p.periodKey, active);
     g.set(k, [...(g.get(k) ?? []), ...(it ? [it] : [])]);
   }

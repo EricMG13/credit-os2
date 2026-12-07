@@ -27,6 +27,7 @@ MAX_TRACE_LIMIT = 50
 
 _FIELDS = {
     "issuer.key": "key",
+    "tranche.key": "key",
     "issuer.name": "name",
     "run.state": "runState",
     "run.sector": "runSector",
@@ -323,6 +324,8 @@ def alert_unit(row: Row, field: str, period: str | None) -> str | None:
 
 
 def _field(row: Row, field: str, period: object) -> Any:
+    if field == "issuer.key":
+        return row.get("issuerKey") or row.get("key")
     value = _field_record(row, field, period)
     value = value.get("value") if isinstance(value, Mapping) else value
     return value.isoformat() if isinstance(value, date) else value

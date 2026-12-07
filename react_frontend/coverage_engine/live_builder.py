@@ -371,6 +371,7 @@ def build_live_universe(
         "universe": rows,
         "publicationLoaded": pub["publicationLoaded"],
         "rvLoaded": bool(snap and snap.book),
+        "indexStatistics": live_market.index_statistics(snap),
         "signalState": signal.state,
         "signalStories": stories,
         "signalGeneration": projection.generation if projection else 0,

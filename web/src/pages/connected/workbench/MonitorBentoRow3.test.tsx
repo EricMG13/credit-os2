@@ -180,7 +180,9 @@ it("uses every query page, shows the 17 factors and withholds means below three 
     key: String(i),
     factors: { Technology: i < 7 ? 3 : i < 40 ? 2 : null },
   }));
-  const specs = mount([...sample.slice(0, 2), ...bulk, sample[2]]);
+  const specs = mount(
+    [...sample.slice(0, 2), ...bulk, sample[2]].map((row) => ({ ...row, runSector: "Technology" })),
+  );
   const card = await screen.findByRole("region", { name: "Fundamental credit" });
   const factors = within(card).getAllByRole("listitem");
   expect(factors).toHaveLength(17);

@@ -5,8 +5,12 @@ import type { QueryPayload } from "./workbenchTypes";
 
 afterEach(cleanup);
 const cv = (v: string, unit: string, ck?: string[] | null) => ({ value: v, unit, cohort_key: ck });
+const grain = (unit: string, period = "2025-Q4") => ["FY", period, "consolidated", unit, "USD"];
 const cp = (l: string, m: string, u0 = "%", k?: string[], lu = "x") => ({
-  ratio: { net_debt_to_ebitda: cv(l, lu), ebitda_margin: cv(m, u0, k) },
+  ratio: {
+    net_debt_to_ebitda: cv(l, lu, grain("multiple")),
+    ebitda_margin: cv(m, u0, k ?? grain("percent")),
+  },
 });
 const rv1 = { mid_3y_dm: "310", mid_ytm: "7.5", Δ1M: "1.5" };
 const rv2 = { mid_3y_dm: "340", mid_ytm: "8.0", Δ1W: "0.5", Δ1M: "-2.5", ΔYTD: "-3.0" };
@@ -39,7 +43,10 @@ const rows = [
   mr("e4|E|Test preview|B|15|9.9"),
   mr("n1|E||NR", u, { name: "YtdOnly", storedDeltas: { dmYtd: "500" } }),
   ...m3("f", () => ({ taxonomy: { l1: "Frac" }, rv: { Δ1M: "-2" }, cp1: fc })),
-  ...m3("m", (i) => ({ taxonomy: { l1: "Mixed" }, cp1: cp("0", "12", "%", [String(i)]) })),
+  ...m3("m", (i) => ({
+    taxonomy: { l1: "Mixed" },
+    cp1: cp("0", "12", "%", grain("percent", `202${String(i)}-Q4`)),
+  })),
   ...m3("u", (i) => (i - 3 ? u1 : u2)),
 ];
 type SR = string | RegExp;
@@ -160,7 +167,7 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   const kR = m3("k", (i) => ({ taxonomy: { l1: T1 }, currency: "USD", ratios: rt(i) }));
   rerender(lens([...bR, ...kR], { rvLoaded: true }, null, fp));
   go(reg("Sector fundamentals"), "button", /Net Leverage/);
-  tc(li(T1), /^Technology–n = 3$/);
+  tc(li(T1), /^Technology–n = 2 \(< 3\)$/);
   goTab("Rating Averages");
   rr(/^B\b/, "B3–––––");
   non(rat, /350/);

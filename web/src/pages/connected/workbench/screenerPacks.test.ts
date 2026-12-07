@@ -51,7 +51,15 @@ describe("screenerPacks", () => {
     const sc = pack("credit_scorecard", "issuers").filter((c) => c.field.startsWith("cp2.factor."));
     const iIds = avail("instruments").flatMap((c) => (c.instrumentsOnly ? [c.id] : []));
     const sz = (["USD", "EUR", "CHF", null] as const).map((ccy, i) =>
-      cell({ key: "x", currency: ccy, rv: { Size: i ? 500 : 1055 } }, "rv.Size"),
+      cell(
+        {
+          key: "x",
+          currency: ccy,
+          sizeUnit: ccy && `${ccy} millions`,
+          rv: { Size: i ? 500 : 1055 },
+        },
+        "rv.Size",
+      ),
     );
     const cov: QueryRow = {
       key: "c",
@@ -85,8 +93,18 @@ describe("screenerPacks", () => {
     expect(tog(o, "issuer.name", "issuers")).toEqual(o);
     expect(san(["rv.FIGI"], "issuers")).toEqual(o);
     expect(sz).toEqual(["$1,055m", "€500m", "CHF 500m", "500"]);
-    const s1: QueryRow = { key: "a", size_currency: "USD", currency: "EUR", rv: { Size: "40" } };
-    const s2: QueryRow = { key: "b", size_currency: "EUR", currency: null, rv: { Size: "500" } };
+    const s1: QueryRow = {
+      key: "a",
+      sizeUnit: "USD millions",
+      currency: "EUR",
+      rv: { Size: "40" },
+    };
+    const s2: QueryRow = {
+      key: "b",
+      sizeUnit: "EUR millions",
+      currency: null,
+      rv: { Size: "500" },
+    };
     expect([cell(s1, "rv.Size"), cell(s2, "rv.Size")]).toEqual(["$40m", "€500m"]);
     expect(cell(cov, "covenant.headroom_x")).toBe("0.45x");
     expect(cell(cov, "covenant.headroom_pct")).toBe("12.3%");
@@ -305,6 +323,7 @@ describe("useVirtualRows & Screener live lens", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
     clk("Close");
     await settle("Export selected CSV");
+    expect(exports.at(-1)).toContain('"field":"tranche.key"');
     alert(/re-select instruments/);
     expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
     expect(exports).toHaveLength(8);

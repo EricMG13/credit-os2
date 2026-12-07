@@ -4,6 +4,7 @@ import logging
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +62,35 @@ def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios
 
 
 _IDENTITY_PREFIX = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
+_INDEX_FIELDS = {
+    "Index": "indexName",
+    "Index ID": "indexId",
+    "Currency": "currency",
+    "Avg Price": "avgPrice",
+    "YTM": "ytm",
+    "3Y DM": "dm3y",
+    "OAS": "oas",
+    "Z-Spread": "zSpread",
+    "Δ1M": "delta1m",
+}
+
+
+def index_statistics(snapshot: market.Snapshot | None) -> list[Row]:
+    if snapshot is None or snapshot.book is None:
+        return []
+    return [
+        {
+            field: cell.value
+            for header, field in _INDEX_FIELDS.items()
+            if (cell := row.get(header)) is not None and isinstance(cell.value, (str, Decimal))
+        }
+        for tab in snapshot.book.tabs
+        for block in tab.index_statistics
+        for row in block.rows
+        if (name := row.get("Index")) is not None
+        and isinstance(name.value, str)
+        and name.value.strip()
+    ]
 
 
 def tranche_keys(
@@ -135,15 +165,27 @@ def market_fields(
                 watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
             ):
                 leg["ratingOutlookWatch"] = marks
-            for field in ("maturity", "assetClass"):
-                if field in instrument:
-                    leg[field] = instrument[field]
+            leg["maturity"] = instrument["maturity"]
+            leg["currency"] = coverage_market._text_of(raw, "Currency").upper() or None
+            leg["assetClass"] = coverage_market._text_of(raw, "Asset Class") or None
+            leg["sizeUnit"] = (
+                "USD millions" if instrument["size"].get("unit", "").casefold() == "$mn" else None
+            )
             leg.update(composite=rating, ratings=agency_ratings(instrument["ratings"]))
             legs.append(leg)
             rated.append((leg, order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
-            excluded = {"key", "tab", "line", "tabKind", "identity", "identityReason"}
+            excluded = {
+                "key",
+                "tab",
+                "line",
+                "tabKind",
+                "identity",
+                "identityReason",
+                "currency",
+                "assetClass",
+            }
             if representative["ratingRank"] is None:
                 excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}

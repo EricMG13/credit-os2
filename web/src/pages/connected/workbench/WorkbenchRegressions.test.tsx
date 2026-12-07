@@ -1,0 +1,90 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vitest";
+import { MonitorLens } from "./MonitorLens";
+import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
+import { resolveColumns, screenerCell } from "./screenerPacks";
+import type { QueryPayload, QueryRow } from "./workbenchTypes";
+
+afterEach(cleanup);
+
+it("shows each sector's own score and sample count in Fundamental credit", () => {
+  const rows: QueryRow[] = [
+    { key: "a", runState: "Delivered", runSector: "Technology", factors: { Scale: 1 } },
+    { key: "b", runState: "Delivered", runSector: "Technology", factors: { Scale: 2 } },
+    { key: "c", runState: "Partial", runSector: "Technology", factors: { Scale: 3 } },
+    { key: "d", runState: "Delivered", runSector: "Energy", factors: { Scale: 5 } },
+    { key: "e", runState: "Delivered", runSector: "Energy", factors: { Scale: 5 } },
+  ];
+  const data: QueryPayload = {
+    rows,
+    totalCount: rows.length,
+    portfolioSummary: null,
+    signalState: "ok",
+    cohortStats: null,
+    cohortTraceId: null,
+    cohortQualifyingCount: 0,
+    cohortExcluded: [],
+    excludedCounts: { missing: 0, preview: 0, unverified: 0 },
+  };
+  render(
+    <MonitorLens
+      data={data}
+      showRec={false}
+      canStart={false}
+      heatmapRows={rows}
+      activeCell={null}
+      onSelectCell={() => {}}
+    >
+      {null}
+    </MonitorLens>,
+  );
+  const card = within(screen.getByRole("region", { name: "Fundamental credit" }));
+  const values = card.getAllByText("Scale").map((label) => label.closest("li")?.textContent);
+  expect(values).toEqual(expect.arrayContaining(["Scale2.00 computed3 / 3", "Scale–2 / 2"]));
+});
+
+it("excludes an unstated reporting grain from the latest leverage median", () => {
+  const rows: QueryRow[] = [2, 4, 6, 100].map((value) => ({
+    key: String(value),
+    currency: "USD",
+    runState: "Delivered",
+    runSector: "Technology",
+    cp1: {
+      ratio: {
+        net_debt_to_ebitda: {
+          value: String(value),
+          metric: "net_debt_to_ebitda",
+          period_label: "FY2025",
+          origin: "stated",
+          note: null,
+          gap_reason: null,
+          unit: "x",
+          cohort_key: ["FY", "2025-Q4", "consolidated", "multiple", value === 100 ? null : "USD"],
+        },
+      },
+    },
+  }));
+  render(
+    <MonitorSectorChartCard
+      rows={rows}
+      periodKey={null}
+      rvLoaded={false}
+      expanded={false}
+      onToggleExpand={() => {}}
+    />,
+  );
+  const sector = screen.getByText("Technology").closest("li");
+  expect(sector).toHaveTextContent(/4\.00x.*computed.*n = 3/);
+});
+
+it("keeps a plain workbook Size on its written scale in the Screener", () => {
+  const row: QueryRow = {
+    key: "a",
+    currency: "USD",
+    size_currency: "USD",
+    rv: { Size: "250000000" },
+  };
+  const [column] = resolveColumns(["rv.Size"], "market_rv", "instruments");
+  if (!column) throw new Error("Size column is unavailable");
+  expect(screenerCell(row, column, null).text).toBe("250,000,000");
+});
