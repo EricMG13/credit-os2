@@ -647,8 +647,10 @@ function IntakeForm({
     bics,
     (match) => {
       const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
-      // Every loan of a unique match starts ticked; a stale match lists them unticked.
-      const loans = match.matchState === "unique" ? loanIdsOf(match.loans) : [];
+      // Every loan of a unique match starts ticked only when the context carries none; carried
+      // loans stay as carried and the matched ones are listed unticked. A stale match ticks none.
+      const carried = Boolean(identity.loan_ids?.length);
+      const loans = match.matchState === "unique" && !carried ? loanIdsOf(match.loans) : [];
       if (!Object.keys(sector).length && !loans.length) return;
       invalidateReview();
       setContext((previous) => ({

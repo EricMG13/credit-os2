@@ -295,7 +295,8 @@ function pathParts(path: string): Resolved | null {
     token?.startsWith("[") ? Number(token.slice(1, -1)) : undefined;
   const plain = PLAIN_BOXES[path];
   if (plain) return { parts: plain[0] ? [plain[0], plain[1]] : [plain[1]] };
-  const item = /^identity\.(sponsors|aliases|guarantors)\[(\d+)\]$/.exec(path);
+  const item = /^identity\.(sponsors|aliases|guarantors|loan_ids)\[(\d+)\](?:\.\w+)?$/.exec(path);
+  if (item?.[1] === "loan_ids") return { parts: [ISSUER_DETAILS, LOANS_TITLE] };
   const list = ISSUER_LIST_BOXES.find(([key]) => key === item?.[1]);
   if (list && item?.[2])
     return { parts: [ISSUER_DETAILS, list[1], `entry ${String(Number(item[2]) + 1)}`] };

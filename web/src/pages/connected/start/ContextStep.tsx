@@ -370,6 +370,7 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
       ))}
       <LoanChecklist
         loans={rvMatch?.loans ?? []}
+        matchState={rvMatch?.matchState}
         ticked={identity.loan_ids ?? []}
         onChange={view.changeLoanIds}
       />

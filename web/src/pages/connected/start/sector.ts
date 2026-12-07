@@ -30,7 +30,7 @@ export function sectorFields({
 /** One RV Book loan of the matched issuer, as written, for the checklist. */
 export type LoanRow = LoanId & { loanType: string; ranking: string; maturity: string };
 
-export const loanKey = (loan: LoanId) => `${loan.bloomberg_id}\u0000${loan.figi}`;
+export const loanKey = (loan: LoanId) => `${loan.bloomberg_id.trim()}\u0000${loan.figi.trim()}`;
 
 /** A reply cell as text: the service sends `{text, kind}`, or `{missing: true}` for a blank. */
 function cellText(cell: unknown): string {

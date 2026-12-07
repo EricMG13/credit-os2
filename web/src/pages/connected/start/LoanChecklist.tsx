@@ -1,6 +1,7 @@
 import type { LoanId } from "../api";
 import { useId } from "react";
 import { LOANS_TITLE } from "./plain";
+import type { RvMatchView } from "./intake";
 import { loanKey, type LoanRow } from "./sector";
 
 const CHECK = "flex items-center gap-2 text-small text-text-primary max-[480px]:min-h-11";
@@ -23,10 +24,13 @@ const words = (loan: LoanRow | LoanId) =>
  */
 export function LoanChecklist({
   loans,
+  matchState,
   ticked,
   onChange,
 }: {
   loans: readonly LoanRow[];
+  /** The lookup's answer; undefined while it is pending. */
+  matchState?: RvMatchView["matchState"];
   ticked: readonly LoanId[];
   onChange: (ids: LoanId[]) => void;
 }) {
@@ -47,22 +51,26 @@ export function LoanChecklist({
       <p id={titleId} className="mb-1 text-small font-medium text-text-primary">
         {LOANS_TITLE}
       </p>
-      {rows.length === 0 ? (
-        <p className="text-caption text-text-secondary">No RV Book match. No loans to pick.</p>
-      ) : (
-        rows.map((loan) => (
-          <label key={loanKey(loan)} className={CHECK}>
-            <input
-              type="checkbox"
-              checked={held.has(loanKey(loan))}
-              onChange={(event) => {
-                toggle(loan, event.target.checked);
-              }}
-            />
-            {words(loan)}
-          </label>
-        ))
-      )}
+      {rows.length === 0
+        ? matchState !== undefined && (
+            <p className="text-caption text-text-secondary">
+              {matchState === "unique" || matchState === "stale"
+                ? "The matched RV Book rows carry no loan id."
+                : "No RV Book match."}
+            </p>
+          )
+        : rows.map((loan) => (
+            <label key={loanKey(loan)} className={CHECK}>
+              <input
+                type="checkbox"
+                checked={held.has(loanKey(loan))}
+                onChange={(event) => {
+                  toggle(loan, event.target.checked);
+                }}
+              />
+              {words(loan)}
+            </label>
+          ))}
     </div>
   );
 }

@@ -135,7 +135,11 @@ export function issuerDetails({ identity }: Context): InputGroup {
       ]),
       [
         LOANS_TITLE,
-        given((identity.loan_ids ?? []).map((loan) => [loan.bloomberg_id, loan.figi].join(" / "))),
+        given(
+          (identity.loan_ids ?? []).map((loan) =>
+            [loan.bloomberg_id, loan.figi].filter(Boolean).join(" / "),
+          ),
+        ),
       ],
     ],
     groups: [],

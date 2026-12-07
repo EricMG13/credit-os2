@@ -178,7 +178,7 @@ it("says so when the RV Book sector is not in the BICS list, and leaves the sele
     ),
   ).toBeVisible();
   expect(level1()).toHaveValue("");
-  expect(screen.getByText("No RV Book match. No loans to pick.")).toBeVisible();
+  expect(screen.getByText("The matched RV Book rows carry no loan id.")).toBeVisible();
 });
 
 it("AK-L8: level 1 lists the eleven BICS names when the match is unavailable", async () => {
@@ -229,6 +229,33 @@ it("AK-L10: the request carries only the ticked loan, ids as written", async () 
   expect(urls.summaries.at(-1)).toMatchObject({
     identity: { loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }] },
   });
+});
+
+it("D429: a unique match ticks every loan only when the carried context has none; carried ones stay as carried", async () => {
+  const urls = mockFetch(() => reply(telecom), {
+    issuer_name: "Acme",
+    loan_ids: [{ bloomberg_id: " BL4471235 ", figi: "BBG00NB1TLB2" }],
+  });
+  render(<ConnectedApp path="/start" mode="live" />);
+  await enterContext();
+  openDetails();
+  await waitFor(() => expect(level2()).toHaveValue(telecom));
+  expect(loan("BL4471235")).toBeChecked();
+  expect(loan("BL4471234")).not.toBeChecked();
+  click("Review run");
+  await screen.findByRole("checkbox", { name: /Approve:/ });
+  const sent = urls.summaries.at(-1) as { identity: { loan_ids: unknown[] } };
+  expect(sent.identity.loan_ids).toHaveLength(1);
+  expect(sent.identity.loan_ids[0]).toMatchObject({ figi: "BBG00NB1TLB2" });
+});
+
+it("words the empty loan line by the match: nothing while pending, no match, or no loan id", async () => {
+  mockFetch(() => json({ matchState: "unmatched", classification: null, loans: [] }));
+  render(<ConnectedApp path="/start" mode="live" />);
+  await enterContext("Acme");
+  openDetails();
+  expect(screen.queryByText(/No RV Book match|carry no loan id/)).toBeNull();
+  expect(await screen.findByText("No RV Book match.")).toBeVisible();
 });
 
 it("lists only loans with an id, once each, and no free-text entry", async () => {
