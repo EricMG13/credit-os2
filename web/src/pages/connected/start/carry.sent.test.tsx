@@ -272,3 +272,42 @@ it("D428 the RV Book match fills the selects of a run carrying only free-text se
   });
   expect(identity).toMatchObject({ sector_l1: "Communications", sector_l2: "Telecommunications" });
 });
+
+it("D429 loans a copied run carried stay as carried through a name change; the match does not tick its own", async () => {
+  const cell = (text: string) => ({ text, kind: "text" });
+  const carried = [{ bloomberg_id: "BL4471235", figi: "BBG00NB1TLB2" }];
+  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
+  const match = {
+    matchState: "unique",
+    classification: null,
+    loans: [
+      {
+        bloombergId: cell("BL4471234"),
+        figi: cell("BBG00NB1TLB1"),
+        loanType: cell("Term Loan B"),
+        ranking: cell("First Lien"),
+        maturity: { text: "2029-06-30", kind: "date" },
+        size: { text: "500", kind: "number" },
+      },
+    ],
+  };
+  const bodies = service(
+    { identity: { ...base.identity, loan_ids: carried }, run },
+    "basic",
+    match,
+  );
+  await openContext("Northbridge Holdings");
+  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
+  await screen.findByRole("heading", { name: "More context" });
+  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
+  const row = await screen.findByRole("checkbox", { name: /BL4471234/ });
+  expect(row).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
+  expect((bodies[0] as Body).context.identity).toMatchObject({ loan_ids: carried });
+  expect(((bodies[0] as Body).context.identity as { loan_ids: unknown[] }).loan_ids).toHaveLength(
+    1,
+  );
+});

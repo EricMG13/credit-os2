@@ -30,6 +30,7 @@ export type Context = {
     sponsor?: string;
     sponsors?: string[];
     bloomberg_ticker?: string;
+    loan_ids?: LoanId[];
   };
   attachments?: {
     legal_documents: string;
@@ -38,6 +39,8 @@ export type Context = {
     prior_case: boolean;
   };
 };
+/** One RV Book loan as written: either id may be empty, never both. */
+export type LoanId = { bloomberg_id: string; figi: string };
 export type RunAccess = { can_prepare: boolean; analyst_name: string | null };
 const PRIVATE_RUN_CONTEXT_FIELDS = new Set([
   "account",

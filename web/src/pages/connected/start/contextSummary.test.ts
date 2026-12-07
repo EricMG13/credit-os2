@@ -231,9 +231,12 @@ describe("the one-line summaries", () => {
           sponsors: ["Harbour Peak Capital", "Calder Partners"],
           aliases: ["NB"],
           guarantors: ["A", "B"],
+          loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }],
         }),
       }),
-    ).toBe("Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors");
+    ).toBe(
+      "Borrower, sector and country given · 2 sponsors · 1 other name · 2 guarantors · 1 loan",
+    );
   });
 
   it("says the peer source and valuation basis, with the rows each adds", () => {

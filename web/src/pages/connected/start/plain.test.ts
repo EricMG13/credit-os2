@@ -227,6 +227,9 @@ it("names a list item's line in the box it belongs to", () => {
   expect(refusalLines("identity.aliases[0]: list items must not be empty.")).toEqual([
     "Issuer details · Other names in the filings · entry 1: list items must not be empty.",
   ]);
+  expect(refusalLines("identity.loan_ids[0].figi: must not be empty.")).toEqual([
+    "Issuer details · Issuer's loans in the RV Book: must not be empty.",
+  ]);
 });
 
 it("shows the box's own option value by its label, whole words only", () => {

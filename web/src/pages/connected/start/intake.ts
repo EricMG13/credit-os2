@@ -12,12 +12,13 @@ import {
   type BicsList,
   type Context,
   type DocumentRecord,
+  type LoanId,
   type PriorInputs,
   type ReadinessItem,
   type Reading,
   type Summary,
 } from "../api";
-import type { SectorPair } from "./sector";
+import type { LoanRow, SectorPair } from "./sector";
 import type { ComparisonView } from "./referencePortfolio";
 import type { StandingView } from "./standingPortfoliosModel";
 import type { PublicFilingsView } from "./publicFilingsModel";
@@ -270,6 +271,7 @@ export type RvMatchView = {
   /** `rvPair` as the BICS list spells it; undefined when the list does not hold it. */
   suggested?: SectorPair;
   overridden: boolean;
+  loans: LoanRow[];
 };
 
 export type IntakeView = {
@@ -348,6 +350,8 @@ export type IntakeView = {
   /** Level 1 and 2 of the BICS list, as the service serves them. */
   bics: BicsList;
   changeSector: (pair: SectorPair) => void;
+  /** The loans ticked in the checklist, in the order the RV Book lists them. */
+  changeLoanIds: (ids: LoanId[]) => void;
   changeRun: (key: keyof Context["run"], value: string) => void;
   changeIssuerId: (value: string) => void;
   changeSubmittedBy: (value: string) => void;

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { getLatestIssuerRun, type BicsList } from "../api";
-import { pairInList } from "./sector";
+import { loanRows, pairInList } from "./sector";
 import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
 import { focusField } from "./fields";
 
@@ -134,6 +134,7 @@ function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
   const d = raw as {
     matchState?: unknown;
     classification?: Record<string, unknown> | null;
+    loans?: unknown;
   };
   if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
     return undefined;
@@ -152,6 +153,7 @@ function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
     rvPair: pair,
     suggested: pair && pairInList(bics, pair.l1, pair.l2),
     overridden: false,
+    loans: loanRows(d.loans),
   };
 }
 

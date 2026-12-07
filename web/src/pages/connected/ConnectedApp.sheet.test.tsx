@@ -381,7 +381,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     const details = part(sheet, "Issuer details");
     // With nothing given the sheet names every box once, under one "Not given".
     expect(details).toHaveTextContent(
-      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors",
+      "Not given: Borrower (legal entity), Parent, Sector level 1, Sector level 2, Country, Sponsors, Other names in the filings, Guarantors, Issuer's loans in the RV Book",
     );
     expect(details).not.toHaveTextContent(/ticker/);
   });
