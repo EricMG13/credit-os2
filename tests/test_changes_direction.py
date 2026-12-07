@@ -185,8 +185,7 @@ def test_synthetic_unassessed_and_malformed_cells_explain_both_gaps():
     assert direction["comparable"] == "no"
     assert direction["reason"] == (
         "Earlier run: Credit Direction is written as Not assessed. "
-        "Current run: T2.14 row `Credit Direction`: View `Unclear` is not allowed; "
-        "write exactly one of Improving, Stable, Deteriorating or `Not assessed`."
+        "Current run: The credit scorecard could not be read."
     )
 
 

@@ -1033,8 +1033,8 @@ def _direction_side(raw: bytes | None) -> dict[str, Any]:
     gap: str | None
     try:
         card = parse_scorecard(raw.decode("utf-8"))
-    except ScorecardError as error:
-        gap = str(error)
+    except ScorecardError:
+        gap = "The credit scorecard could not be read."
     else:
         if card is None:
             gap = _NO_CREDIT_ASSESSMENT
@@ -1061,7 +1061,8 @@ def _credit_direction(earlier: dict[str, Any], now: dict[str, Any]) -> dict[str,
 
 def credit_direction_reservation_bytes(prior: bytes | None) -> int:
     """Size the pack entry before CP-2 writes its handoff."""
-    # A blocked CP-2 without a table needs more bytes than a written view or Not assessed.
+    # Every gap is a fixed sentence. For any given prior, the entry for a current handoff
+    # without an assessment table is the largest.
     # Count the unknown digest by its fixed hex width. This object is only used for sizing.
     current = {
         "view": None,
