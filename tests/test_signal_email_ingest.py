@@ -41,6 +41,8 @@ from react_frontend import make_server, signal_host
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 URL = "https://www.spglobal.com/ratings/doc?docId=42"
 BBG_ARTICLE_URL = "https://www.bloomberg.com/news/articles/northbridge"
+VENDOR_PROSE_ONE = "The syndicate now expects EUR 500m of senior notes at 325 bps."
+VENDOR_PROSE_TWO = "The desk forecasts downside recovery of 47 percent."
 
 
 def _eml(dom: str, subj: str, body: str, mid: str = "<m1@v>") -> bytes:
@@ -237,6 +239,61 @@ def test_bloomberg_commentary_import_uses_subject_and_obeys_excerpt_policy(
         assert [row["topic_id"] for row in links] == (
             [subject_topic, body_topic] if permitted else [subject_topic]
         )
+
+
+@pytest.mark.parametrize(
+    ("domain", "name", "subject", "sections"),
+    [
+        ("morganstanley.com", "Morgan Stanley", "Morning Rundown", ("", "")),
+        ("fitchratings.com", "Fitch Ratings", "Northbridge credit commentary", ("", "")),
+        ("rbccm.com", "RBC", "RBC Morning Wrap", ("EUR Corps\n", "Hybrids\n")),
+        (
+            "ubs.com",
+            "UBS",
+            "EMEA Leveraged Credit | The Morning Bullet",
+            ("Headlines\n", "Secondary\n"),
+        ),
+        ("rbccm.com", "RBC", "RBC Morning Wrap", ("EUR Corps: ", "Hybrids\n")),
+        ("ubs.com", "UBS", "Morning Bullet", ("Headlines: ", "Secondary expects: ")),
+    ],
+)
+def test_default_off_vendor_ingest_keeps_body_prose_out_of_titles(
+    tmp_path: Path, domain: str, name: str, subject: str, sections: tuple[str, str]
+) -> None:
+    body = f"{sections[0]}{VENDOR_PROSE_ONE}\n\n{sections[1]}{VENDOR_PROSE_TWO}"
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, name, domain, "Desk Admin")
+        flags = db.execute(
+            "SELECT shared_excerpt_permitted, ai_permitted FROM sources WHERE id=?", (sid,)
+        ).fetchone()
+        assert tuple(flags) == (0, 0)
+        email_ingest.import_email_bytes(db, sid, _env(domain, subject, body), NOW)
+        rows = db.execute(
+            "SELECT title, summary FROM stories UNION ALL SELECT title, summary FROM stories_fts"
+        ).fetchall()
+        stored = "\n".join(str(cell) for row in rows for cell in row)
+        assert "325 bps" not in stored and "47 percent" not in stored, stored
+        assert list(feedview.feed(db, "Desk Analyst", "latest", query="recovery").cards) == []
+        cards = feedview.feed(db, "Desk Analyst", "latest").cards
+        if not sections[0]:
+            assert [(card.title, card.summary) for card in cards] == [(subject, "")]
+        elif sections[0].endswith(": "):
+            assert [(card.title, card.summary) for card in cards] == [(sections[0][:-2], "")]
+
+
+def test_vendor_opt_in_matches_commentary_as_an_excerpt(tmp_path: Path) -> None:
+    domain, subject = "morganstanley.com", "Morning Rundown"
+    with closing(store.open_db(tmp_path)) as db:
+        sid = store.create_vendor_email_source(db, "Morgan Stanley", domain, "Desk Admin")
+        store.set_source_policy(db, sid, shared_excerpt_permitted=True)
+        topic = topics.add_topic(db, "Recovery", ["47 percent"], [], "Desk Admin")
+        body = f"{VENDOR_PROSE_ONE}\n\n{VENDOR_PROSE_TWO}"
+        email_ingest.import_email_bytes(db, sid, _env(domain, subject, body), NOW)
+        expected = [(subject, f"{VENDOR_PROSE_ONE} {VENDOR_PROSE_TWO}")]
+        for query in ("", "recovery"):
+            cards = feedview.feed(db, "Desk Analyst", "latest", query=query).cards
+            assert [(card.title, card.summary) for card in cards] == expected
+        assert [row[0] for row in db.execute("SELECT topic_id FROM topic_stories")] == [topic]
 
 
 def test_email_policy_toctou_and_quarantine(tmp_path: Path, monkeypatch: Any) -> None:

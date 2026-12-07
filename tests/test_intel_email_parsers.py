@@ -450,3 +450,171 @@ def test_bnp_markets_360_preserves_dated_card_headlines() -> None:
         ("Macro Card", "2026-12-01T16:05:00Z"),
     ]
     assert all(story.summary == "" for story in stories)
+
+
+@pytest.mark.parametrize(
+    ("domain", "subject", "body", "display_name", "headlines"),
+    [
+        (
+            "creditsightsmail.com",
+            "Covenant Review",
+            "- {prose}\n\n- {recovery}",
+            "",
+            ["Covenant Review"],
+        ),
+        (
+            "creditsightsmail.com",
+            "Digest",
+            "{prose}\nR: NBH\n{recovery}\nN: Acme",
+            "",
+            ["R: NBH", "N: Acme"],
+        ),
+        (
+            "mail.marquee.gs.com",
+            "Weekend Reading",
+            "{prose}\n1. First\n{recovery}\n2. Second",
+            "",
+            ["1. First", "2. Second"],
+        ),
+        (
+            "creditsightsmail.com",
+            "LFI",
+            "[Insight]\n{prose}\nInsight: {recovery}",
+            "LFI",
+            ["LFI"],
+        ),
+        (
+            "creditsightsmail.com",
+            "LFI",
+            "[New Issue] {prose}\nBorrower: NBH Ltd\n{recovery}",
+            "LFI",
+            ["New Issue: NBH Ltd"],
+        ),
+        (
+            "creditsightsmail.com",
+            "LFI",
+            "[New Issue]\nBorrower: {prose}\n{recovery}",
+            "LFI",
+            ["LFI"],
+        ),
+        (
+            "fitchsolutions.com",
+            "Weekly Alert",
+            "UK · Macro · 01 Dec 2026 · Fitch · Commentary\n{prose}\n{recovery}",
+            "",
+            ["Weekly Alert"],
+        ),
+        (
+            "fitchsolutions.com",
+            "Weekly Alert",
+            "{prose}\nUK · Macro · 01 Dec 2026 · Fitch · Commentary\n{recovery}",
+            "",
+            ["Weekly Alert"],
+        ),
+        (
+            "fitchratings.com",
+            "Roundup",
+            "Affirms the recovery forecast at the low end of the range.",
+            "",
+            ["Roundup"],
+        ),
+    ],
+)
+def test_vendor_headline_admission_uses_identifying_structure(
+    domain: str, subject: str, body: str, display_name: str, headlines: list[str]
+) -> None:
+    prose = "The syndicate now expects EUR 500m of senior notes at 325 bps."
+    recovery = "The desk forecasts downside recovery of 47 percent."
+    bodies = body.format(prose=prose, recovery=recovery)
+    stories = _p(domain, subject, bodies, display_name, perm=False)
+    assert [(story.title, story.summary) for story in stories] == [
+        (title, "") for title in headlines
+    ]
+
+
+def test_fitch_solutions_requires_a_five_field_row_and_valid_date() -> None:
+    body = (
+        "UK · Macro · 31 Nov 2026 · Fitch · Commentary\n"
+        "UK · Macro · 01 Dec 2026 · Fitch · Commentary · Extra\n"
+        "UK · Macro · commentary on 01 Dec 2026 · Fitch · Commentary\n"
+        "UK · Macro · 02 Dec 2026 · Fitch · Commentary\n"
+        "The desk forecasts downside recovery of 47 percent."
+    )
+    (story,) = _p("fitchsolutions.com", "Weekly Alert", body)
+    assert (story.title, story.published_at_utc) == ("Weekly Alert", "2026-12-02T00:00:00Z")
+
+
+def test_fitch_roundup_keeps_actual_headline_and_continuation() -> None:
+    headline = "Fitch Affirms NBH Ltd at B+"
+    continuation = "The desk forecasts downside recovery of 47 percent."
+    stories = _p(
+        "fitchratings.com", "Roundup", f"Commentary follows.\n\n{headline}\n\n{continuation}"
+    )
+    assert [(s.title, s.summary, s.issuer_hints, s.event_category) for s in stories] == [
+        (headline, f"{headline} {continuation}", ("NBH Ltd",), "rating_action")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("domain", "subject", "body", "title"),
+    [
+        (
+            "rbccm.com",
+            "Morning Wrap",
+            (
+                "Hybrids\nMarket coverage. https://www.rbccm.com/news/outlook\n"
+                "EUR Corps: Tighter 2 bps."
+            ),
+            "EUR Corps",
+        ),
+        (
+            "fitchratings.com",
+            "Roundup",
+            (
+                "Commentary. https://www.fitchratings.com/research/outlook\n\n"
+                "Fitch Affirms NBH Ltd at B+"
+            ),
+            "Fitch Affirms NBH Ltd at B+",
+        ),
+        (
+            "mail.marquee.gs.com",
+            "Weekend Reading",
+            "Market overview. https://marquee.gs.com/news/outlook\n1. First item",
+            "1. First item",
+        ),
+    ],
+)
+def test_vendor_filtering_does_not_move_commentary_links_to_surviving_cards(
+    domain: str, subject: str, body: str, title: str
+) -> None:
+    stories = _p(domain, subject, body, perm=False)
+    assert [(s.title, s.display_only_url) for s in stories] == [(title, None)]
+
+
+def test_vendor_filtering_keeps_a_link_on_its_recognized_row() -> None:
+    commentary = "https://www.rbccm.com/news/outlook"
+    article = "https://www.rbccm.com/news/eur-corps"
+    body = (
+        f"Hybrids\nMarket coverage. {commentary}\n"
+        f"EUR Corps: Tighter 2 bps. {article}\nRates: Steady."
+    )
+    stories = _p("rbccm.com", "Morning Wrap", body, perm=False)
+    assert [(s.title, s.display_only_url) for s in stories] == [
+        ("EUR Corps", article),
+        ("Rates", None),
+    ]
+
+
+def test_sp_rating_key_and_title_ignore_unlabelled_continuations() -> None:
+    body = (
+        "Issuer: Northbridge Ltd\nThe syndicate now expects EUR 500m of senior notes at 325 bps.\n"
+        "Rating Type: Issuer Credit Rating\nAction: Affirmed B+\n"
+        "The desk forecasts downside recovery of 47 percent.\n"
+        "Published: 2026-12-01T10:00:00Z"
+    )
+    expected_title = "Northbridge Ltd: Affirmed B+"
+    expected_key = "urn:credit-os:email:9b5a8269f2bad327:3d95fec14bc7"
+    (story,) = _p("spglobal.com", "Ratings Alert", body, perm=False)
+    assert (story.title, story.item_key, story.summary) == (expected_title, expected_key, "")
+    (excerpt,) = _p("spglobal.com", "Ratings Alert", body)
+    assert "325 bps" in excerpt.summary and "47 percent" in excerpt.summary

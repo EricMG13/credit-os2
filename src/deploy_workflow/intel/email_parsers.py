@@ -66,7 +66,7 @@ _DMY_RE = _rc(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\b")
 _MDY_RE = _rc(r"\b([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})\b")
 _BORR_RE = _rc(r"(?im)^[ \t]*Borrower\s*:\s*([^\n]+)$")
 _RCNB_RE = _rc(r"^(?:\[[RCNB]\]|[RCNB]\s*[:|\-\u2013])\s*\S")
-_NUM_RE, _BUL_RE = _rc(r"^\d+\.\s+\S"), _rc(r"^(?:[-*\u2022]|\d+\.)\s+(.+)$")
+_NUM_RE = _rc(r"^\d+\.\s+\S")
 _BNP_RE = _rc(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})\s+(\d{2})[·:.](\d{2})\s+(?:GMT|UTC)\b")
 _BNP_DIGEST_RE = _rc(r"\b(?:credit|markets)\s*360\b", re.IGNORECASE)
 _DATE_LABELS = (
@@ -77,8 +77,12 @@ _DATE_LBL_RE = _rc(
     rf"(?i)\b({_DATE_LABELS})\b\s*[:\-]\s*([^\n;)]+?)"
     rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
 )
-_BBG_NAME = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
-_BBG_DEAL = rf"(?P<issuer>{_BBG_NAME}(?:\s+{_BBG_NAME})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
+_ISSUER_WORD = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
+_ISSUER_NAME = rf"{_ISSUER_WORD}(?: (?:{_ISSUER_WORD}|&|of|the))*"
+_ISSUER_NAME_RE = _rc(_ISSUER_NAME)
+_BBG_DEAL = (
+    rf"(?P<issuer>{_ISSUER_WORD}(?:\s+{_ISSUER_WORD})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
+)
 _BBG_DATE_VALUE = "|".join(pat.pattern for pat in (_ISO_RE, _DMY_RE, _MDY_RE))
 _BBG_DATE_FIELD = rf"(?:\s+\(\s*(?P<date>(?i:{_DATE_LABELS})\s*[:-]\s*(?:{_BBG_DATE_VALUE}))\s*\))?"
 _BBG_DOMAIN = "bloomberg.net"
@@ -100,18 +104,24 @@ _FITCH_RE = _rc(
     r"(?i)^(?:Fitch(?:\s+Ratings)?\s+)?(?:Affirms|Upgrades|Downgrades|Assigns|Revises|"
     r"Withdraws|Places)\s+([A-Z][A-Za-z0-9&.,'() -]{1,80}?)(?=\s+(?:at|to|on|'s|\u2019s)\b|$)"
 )
+_FITCH_HEADING_RE = _rc(
+    r"^(?i:Fitch(?: Ratings)? (?:Affirms|Upgrades|Downgrades|Assigns|Revises)) "
+    rf"(?P<issuer>{_ISSUER_NAME}) "
+    r"(?i:at|to) ['‘]?(?:AAA|AA|A|BBB|BB|B|CCC|CC|C|RD|D)[+-]?['’]?$"
+)
 _LFI_RE = _rc(
     rf"(?i)^(?:\[(?P<bcat>{_LFI_ALT})\]\s*[:|\-\u2013\u2014]?\s*(?P<brest>.*)|"
     rf"(?P<ccat>{_LFI_ALT})\s*[:|\-\u2013\u2014]\s+(?P<crest>\S.*)|(?P<scat>{_LFI_ALT})\s*)$"
 )
+_SECTION_REST = r"\b(?:\s*[:-]\s*(?P<rest>\S.*)?)?$"
 _RBC_RE = _rc(
     r"(?i)^(?P<sec>\u20ac\s*Corps|EUR\s*Corps|Hybrids|\u20ac\s*Snr\s*Fins|EUR\s*Snr\s*Fins|"
     r"\u20ac\s*T2/AT1|T2/AT1|\u00a3\s*Corps|GBP\s*Corps|\u00a3\s*Fins|GBP\s*Fins|"
-    r"Loans|Rates)\b[:\s-]*(?P<rest>.*)$"
+    r"Loans|Rates)" + _SECTION_REST
 )
 _UBS_RE = _rc(
     r"(?i)^(?P<sec>Market\s+KPIs|KPIs|Rating\s+Actions|Primary|Secondary|"
-    r"Headlines|Credit\s+News|Restructuring)\b\s*[:\-]?\s*(?P<rest>.*)$"
+    r"Headlines|Credit\s+News|Restructuring)" + _SECTION_REST
 )
 _SP_RE = _rc(
     r"(?im)^(?P<k>Issuer|Entity|Company|Obligor|Rating\s+Type|Type|Rating\s+Action|"
@@ -279,20 +289,13 @@ def _mkts(text: str, default: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(lbl for lbl, pat in _MKTS if pat.search(text)) or default
 
 
-def _blocks(text: str) -> list[str]:
-    blks, cur = list[list[str]](), list[str]()
-    for s in map(str.strip, _lines(text)):
-        if s and s != "---":
-            cur.append(s)
-        elif cur:
-            blks, cur = [*blks, cur], []
-    return ["\n".join(b) for b in ([*blks, cur] if cur else blks)]
-
-
 def _group_by(text: str, pat: re.Pattern[str]) -> list[list[str]]:
     groups: list[list[str]] = []
     for s in filter(None, map(str.strip, _lines(text))):
-        groups.append([s]) if (pat.match(s) or not groups) else groups[-1].append(s)
+        if pat.match(s):
+            groups.append([s])
+        elif groups:
+            groups[-1].append(s)
     return groups
 
 
@@ -300,28 +303,20 @@ def _sec_d(
     text: str, pat: re.Pattern[str], rules: _Rules, dm: tuple[str, ...]
 ) -> tuple[_Draft, ...]:
     secs: list[tuple[str, list[str]]] = []
+    current: list[str] | None = None
     for s in filter(None, map(str.strip, _lines(text))):
         if m := pat.match(s):
-            secs.append((_nws(m["sec"]), [m["rest"].strip()] if m["rest"].strip() else []))
-        elif secs:
-            secs[-1][1].append(s)
+            current = None
+            if rest := m["rest"]:
+                current = [rest]
+                secs.append((_nws(m["sec"]), current))
+        elif current is not None:
+            current.append(s)
     out: list[_Draft] = []
     for sec, lns in secs:
-        lo, txt = sec.lower(), "\n".join(lns) or sec
+        lo, txt = sec.lower(), "\n".join(lns)
         mk, ec = next(((mk, ec) for kws, mk, ec in rules if any(k in lo for k in kws)), (dm, ""))
-        out.append(_d(f"{sec}: {lns[0][:100]}" if lns else sec, txt, mk, ec or _ecat(txt)))
-    return tuple(out)
-
-
-def _blk_d(
-    subj: str, body: str, dm: tuple[str, ...], h: tuple[str, ...] = ()
-) -> tuple[_Draft, ...]:
-    items = blks if len(blks := _blocks(body)) > 1 else [body or subj]
-    out: list[_Draft] = []
-    for b in items:
-        ttl = _nws(b.splitlines()[0])[:140] if len(items) > 1 else subj
-        meta: _Meta = (tuple(dict.fromkeys(_BL_RE.findall(b))) or h, _cdates(b), "", None)
-        out.append(_d(ttl, b, _mkts(b, dm), _ecat(b), meta))
+        out.append(_d(sec, txt, mk, ec or _ecat(txt)))
     return tuple(out)
 
 
@@ -331,30 +326,27 @@ def _lfi_cat(m: re.Match[str] | None) -> str:
 
 
 def _parse_lfi(subj: str, body: str) -> tuple[_Draft, ...]:
-    lines, chunks = _lines(body), list[tuple[str, str, list[str]]]()
-    dcat = _lfi_cat(_LFI_RE.match(subj.strip()))
-    cat, ttl, buf, i = "", "", list[str](), 0
-    while i < len(lines):
-        if m := _LFI_RE.match(s := lines[i].strip()):
-            if cat or buf:
-                chunks.append((cat or dcat, ttl or subj, buf))
-            cat, rest = _lfi_cat(m), _nws(m["brest"] or m["crest"] or "")
-            if not rest and i + 1 < len(lines) and lines[i + 1].strip():
-                i += 1
-                rest = _nws(lines[i])
-            ttl, buf = rest or f"{cat}: {subj}", []
-        elif s:
-            buf.append(s)
-        i += 1
-    if cat or buf:
-        chunks.append((cat or dcat, ttl or subj, buf))
-    chunks = chunks or [(dcat, subj, [])]
+    def borrower_hints(text: str) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(filter(None, map(_nws, _BORR_RE.findall(text)))))
+
+    def draft(title: str, category: str, text: str, hints: tuple[str, ...]) -> _Draft:
+        mkts, ecat = LFI_CATEGORY_MAP[category]
+        return _d(title, text or subj, mkts, ecat, (hints, _cdates(text), "", None))
+
+    groups = _group_by(body, _LFI_RE)
     out: list[_Draft] = []
-    for c, t, blns in chunks:
-        txt, (mkts, ecat) = "\n".join(blns), LFI_CATEGORY_MAP[c]
-        hints = tuple(dict.fromkeys(_nws(x) for x in _BORR_RE.findall(txt) if _nws(x)))
-        out.append(_d(t, txt or t, mkts, ecat, (hints, _cdates(txt), "", None)))
-    return tuple(out)
+    for group in groups:
+        text = "\n".join(group)
+        hints = borrower_hints(text)
+        if len(hints) == 1 and _ISSUER_NAME_RE.fullmatch(hints[0]):
+            category = _lfi_cat(_LFI_RE.match(group[0]))
+            out.append(draft(f"{category}: {hints[0]}", category, text, hints))
+    if out:
+        return tuple(out)
+    category_match = _LFI_RE.match(subj.strip()) or (
+        _LFI_RE.match(groups[0][0]) if groups else None
+    )
+    return (draft(subj, _lfi_cat(category_match), body, borrower_hints(body)),)
 
 
 def _parse_cs(subj: str, body: str, dn: str, _pub: str) -> tuple[_Draft, ...]:
@@ -362,11 +354,8 @@ def _parse_cs(subj: str, body: str, dn: str, _pub: str) -> tuple[_Draft, ...]:
     if "levfininsights" in dn_lo or "lfi" in dn_lo or "levfininsights" in sj_lo:
         return _parse_lfi(subj, body)
     if "covenant review" in dn_lo or "covenant review" in sj_lo:
-        blks = _blocks(body)
-        if len(blks) > 1 and all(_BUL_RE.match(b.splitlines()[0]) or len(b) < 220 for b in blks):
-            return tuple(_d(b.splitlines()[0][:140], b, (_LL, _HY), "covenant") for b in blks)
         return (_d(subj, body or subj, (_LL, _HY), "covenant"),)
-    if len(groups := _group_by(body, _RCNB_RE)) > 1:
+    if groups := _group_by(body, _RCNB_RE):
         return tuple(
             _d(g[0][:140], t := "\n".join(g), _mkts(t, (_LL, _HY)), _ecat(t)) for g in groups
         )
@@ -388,8 +377,9 @@ def _parse_sp(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
             if (k := _nws(m["k"]).lower()) in _SP_START and cur:
                 cards, cur = [*cards, cur], {}
             cur[k], lk = _nws(m["v"]), k
-        elif lk and lk not in {"published", "date"}:
-            cur[lk] = _nws(f"{cur[lk]} {s}")
+        elif cur:
+            field = lk if lk in {"summary", "rationale"} else "continuation"
+            cur[field] = _nws(f"{cur.get(field, '')} {s}")
     out: list[_Draft] = []
     for c in [*cards, cur] if cur else cards:
         g = c.get
@@ -398,6 +388,7 @@ def _parse_sp(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
         pub = _parse_dt(g("published") or g("date") or "") or epub
         comp = f"{_nws(iss).lower()}\0{pub}\0{_nws(rt).lower()}\0{_nws(act).lower()}".encode()
         src = g("summary") or g("rationale") or f"{iss} {rt} {act}".strip()
+        src = _nws(f"{src} {g('continuation', '')}")
         ttl = f"{iss}: {act}" if iss and act else (iss or subj)
         mk = _mkts(f"{g('sector', '')} {src}", (_HY, _IG))
         meta: _Meta = ((iss,) if iss else (), (), pub, hashlib.sha256(comp).hexdigest()[:12])
@@ -412,33 +403,35 @@ def _parse_moodys(subj: str, _body: str, _dn: str, _pub: str) -> tuple[_Draft, .
 
 
 def _parse_fitch_sol(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
-    out: list[_Draft] = []
-    for blk in _blocks(body):
-        lns = blk.splitlines()
-        if (mi := next((i for i, ln in enumerate(lns) if ln.count("\u00b7") >= 2), -1)) < 0:
+    rows: list[tuple[str, str]] = []
+    for line in _lines(body):
+        fields = [field.strip() for field in line.split("\u00b7")]
+        if len(fields) != 5 or not all(fields):
             continue
-        p = [_nws(x) for x in lns[mi].split("\u00b7")]
-        other = [ln for i, ln in enumerate(lns) if i != mi]
-        t = lns[mi - 1] if mi > 0 else (other[0] if other else subj)
-        cat = f"{p[1] if len(p) > 1 else ''} {p[4] if len(p) > 4 else ''}"
-        pub, txt = _parse_dt(p[2] if len(p) > 2 else "") or epub, "\n".join(other) or lns[mi]
-        mk, ec = _mkts(f"{cat}\n{txt}", (_RM, _HY)), _ecat(f"{cat}\n{txt}")
-        out.append(_d(t, txt, mk, ec, ((), (), pub, None)))
-    return tuple(out) or (_d(subj, body or subj, (_RM,)),)
+        _, category, raw_date, _, kind = fields
+        if any(pat.fullmatch(raw_date) for pat in (_ISO_RE, _DMY_RE, _MDY_RE)) and (
+            pub := _parse_dt(raw_date)
+        ):
+            rows.append((f"{category} {kind}", pub))
+    context = " ".join(category for category, _ in rows)
+    pub = rows[0][1] if len(rows) == 1 else epub
+    markets = _mkts(context, (_RM, _HY) if rows else (_RM,))
+    return (_d(subj, body or subj, markets, _ecat(context), ((), (), pub, None)),)
 
 
 def _parse_fitch_rat(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
-    items = blks if len(blks := _blocks(body)) > 1 else [body or subj]
-    single, out = len(items) == 1, list[_Draft]()
-    for blk in items:
-        first = _nws(blk.splitlines()[0]) if blk.splitlines() else subj
-        mf, ms = _FITCH_RE.match(first), _FITCH_RE.match(_nws(subj)) if single else None
-        m, ctx = mf or ms, f"{subj}\n{blk}" if single else blk
-        ec = "rating_action" if (m or _ecat(ctx) == "rating_action") else "commentary"
-        ttl = first if (mf or not single) else (subj or first)
-        hints = (_nws(m[1]),) if m else ()
-        out.append(_d(ttl, blk, _mkts(ctx, (_IG, _HY)), ec, (hints, (), "", None)))
-    return tuple(out)
+    out: list[_Draft] = []
+    for group in _group_by(body, _FITCH_HEADING_RE):
+        title, text = group[0], "\n".join(group)
+        if heading := _FITCH_HEADING_RE.fullmatch(title):
+            meta: _Meta = ((heading["issuer"],), (), "", None)
+            out.append(_d(title, text, _mkts(text, (_IG, _HY)), "rating_action", meta))
+    if out:
+        return tuple(out)
+    ctx = f"{subj}\n{body}"
+    issuer = (_nws(m[1]),) if (m := _FITCH_RE.match(_nws(subj))) else ()
+    ec = "rating_action" if (issuer or _ecat(ctx) == "rating_action") else "commentary"
+    return (_d(subj, body or subj, _mkts(ctx, (_IG, _HY)), ec, (issuer, (), "", None)),)
 
 
 class _BloombergHTML(sanitize._HTML):
@@ -533,7 +526,9 @@ def _bloomberg_has_detached_url(source: str, body: str, approved_url: str) -> bo
     )
 
 
-def _bloomberg_links(eml: bytes, san: sanitize.SanitizedEmail) -> tuple[dict[int, str], str | None]:
+def _vendor_line_links(
+    eml: bytes, san: sanitize.SanitizedEmail
+) -> tuple[dict[int, str], str | None]:
     parts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
     for part in email.message_from_bytes(eml, policy=email.policy.compat32).walk():
         kind = part.get_content_type()
@@ -609,7 +604,8 @@ def _parse_ms(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
     ):
         if kw in sj_lo:
             return (_d(subj, clean or subj, mk, ec, meta),)
-    return _blk_d(subj, clean, (_LL, _HY), hints)
+    text = clean or subj
+    return (_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta),)
 
 
 def _parse_ubs(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
@@ -648,7 +644,7 @@ def _parse_bnp(subj: str, body: str, _dn: str, epub: str) -> tuple[_Draft, ...]:
 
 
 def _parse_gs(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
-    if len(secs := _group_by(body, _NUM_RE)) > 1 or (secs and _NUM_RE.match(secs[0][0])):
+    if secs := _group_by(body, _NUM_RE):
         return tuple(
             _d(_nws(g[0])[:140], t := "\n".join(g), _mkts(t, (_LL, _HY)), _ecat(t)) for g in secs
         )
@@ -667,6 +663,47 @@ _HANDLERS: Mapping[str, Callable[[str, str, str, str], tuple[_Draft, ...]]] = {
     "bnpparibas.com": _parse_bnp,
     "mail.marquee.gs.com": _parse_gs,
 }
+_LINE_LINK_DOMAINS = frozenset(
+    {
+        _BBG_DOMAIN,
+        "creditsightsmail.com",
+        "fitchratings.com",
+        "fitchsolutions.com",
+        "mail.marquee.gs.com",
+        "morganstanley.com",
+        "rbccm.com",
+        "ubs.com",
+    }
+)
+_SECTION_PATTERNS = {"rbccm.com": _RBC_RE, "ubs.com": _UBS_RE}
+
+
+def _filtered_vendor_links(
+    drafts: tuple[_Draft, ...],
+    email: sanitize.SanitizedEmail,
+    line_links: Mapping[int, str],
+    subject_link: str | None,
+) -> tuple[tuple[_Draft, str | None], ...]:
+    if not line_links and subject_link is None:
+        return tuple((draft, None) for draft in drafts)
+    rows: dict[tuple[str, str], list[int]] = defaultdict(list)
+    section = _SECTION_PATTERNS.get(email.sender_domain)
+    for index, line in enumerate(_lines(email.body_text)):
+        if section and (match := section.fullmatch(line)) and match["rest"]:
+            rows[(_nws(match["sec"]), match["rest"])].append(index)
+        else:
+            rows[(line[:140], line)].append(index)
+    linked: list[tuple[_Draft, str | None]] = []
+    for draft in drafts:
+        title, text = draft[:2]
+        if title == email.subject and text == email.body_text:
+            url = subject_link
+        else:
+            # An identical row elsewhere in the body makes the association ambiguous.
+            matches = rows.get((title, _lines(text)[0]), [])
+            url = line_links.get(matches[0]) if len(matches) == 1 else None
+        linked.append((draft, url))
+    return tuple(linked)
 
 
 def parse_vendor_email(
@@ -683,8 +720,8 @@ def _parse_vendor_email(
     email: sanitize.SanitizedEmail,
     shared_excerpt_permitted: bool,
     display_name: str,
-    bloomberg_links: Mapping[int, str],
-    bloomberg_subject_link: str | None,
+    line_links: Mapping[int, str],
+    subject_link: str | None,
 ) -> tuple[ParsedVendorStory, ...]:
     dom = email.sender_domain.strip().lower()
     if dom not in VENDOR_FAMILY_BY_DOMAIN:
@@ -693,15 +730,16 @@ def _parse_vendor_email(
     sha16 = compute_msg_sha16(email.message_id, dom, pub, email.subject, email.body_text.encode())
     urls, ao, out = email.portal_urls, email.attachments_omitted, list[ParsedVendorStory]()
     if dom == _BBG_DOMAIN:
-        linked_drafts = _parse_bbg(
-            email.subject, email.body_text, bloomberg_links, bloomberg_subject_link
-        )
+        linked_drafts = _parse_bbg(email.subject, email.body_text, line_links, subject_link)
     else:
         drafts = _HANDLERS[dom](email.subject, email.body_text, display_name, pub)
-        linked_drafts = tuple(
-            (draft, urls[idx] if idx < len(urls) else (urls[0] if len(urls) == 1 else None))
-            for idx, draft in enumerate(drafts)
-        )
+        if dom in _LINE_LINK_DOMAINS:
+            linked_drafts = _filtered_vendor_links(drafts, email, line_links, subject_link)
+        else:
+            linked_drafts = tuple(
+                (draft, urls[idx] if idx < len(urls) else (urls[0] if len(urls) == 1 else None))
+                for idx, draft in enumerate(drafts)
+            )
     for idx, ((ttl, bdy, mk, ec, (h, cd, dp, kidx)), u) in enumerate(linked_drafts):
         s = _nws(bdy)[: sanitize.SUMMARY_LIMIT] if shared_excerpt_permitted else ""
         k = make_item_key(sha16, kidx if kidx is not None else idx)
@@ -730,8 +768,8 @@ def parse_vendor_envelope(
             if pairs := getaddresses([str(hdr or "")]):
                 d = _nws(pairs[0][0])
     links, subject_link = (
-        _bloomberg_links(eml, san)
-        if san.sender_domain == _BBG_DOMAIN and san.portal_urls
+        _vendor_line_links(eml, san)
+        if san.sender_domain in _LINE_LINK_DOMAINS and san.portal_urls
         else ({}, None)
     )
     return _parse_vendor_email(san, shared_excerpt_permitted, d, links, subject_link)
