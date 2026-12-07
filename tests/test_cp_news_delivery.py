@@ -8,9 +8,10 @@ import os
 import time
 from pathlib import Path
 
+import pytest
 from library_fixtures import make_run
 
-from deploy_workflow import credit_snapshot
+from deploy_workflow import credit_snapshot, update_library
 from deploy_workflow.credit_os import evidence, handoff_fields, source, store
 from tests.test_cp_news_registration import GOLDEN_CP_NEWS_HANDOFF
 
@@ -170,6 +171,47 @@ def test_news_pack_evidence_absent_returns_none_without_issues(tmp_path: Path) -
     issues: list[str] = []
     assert store.news_pack_evidence(run_dir, issues) is None
     assert issues == []
+
+
+@pytest.mark.parametrize(
+    ("citation", "recognised"),
+    [("news_pack:np-002", True), ("news_pack:np-999", False)],
+)
+def test_published_cp_news_basis_recognition(
+    tmp_path: Path, citation: str, recognised: bool
+) -> None:
+    handoff = "# CP-NEWS handoff\n\n" + GOLDEN_CP_NEWS_HANDOFF.replace(
+        "Basis: news_pack:np-002.", f"Basis: {citation}."
+    )
+    run_dir = make_run(
+        tmp_path,
+        "run-cpnews",
+        as_of="2026-12-01",
+        modules=("CP-0", "CP-1", "CP-NEWS"),
+        answers={"CP-NEWS": handoff},
+    )
+    inputs_dir = run_dir / "inputs"
+    inputs_dir.mkdir(exist_ok=True)
+    (inputs_dir / "news_pack_sealed.json").write_text(
+        json.dumps(_valid_sealed_pack()), encoding="utf-8"
+    )
+
+    update_library.update_library(tmp_path)
+    script = (tmp_path / "library" / "data.js").read_text(encoding="utf-8")
+    snapshot = json.loads(script.removeprefix("window.CREDIT_OS_DATA=").strip().removesuffix(";"))
+    workspace = snapshot["workspace"]
+    (output_id,) = [
+        key for key, output in workspace["outputs"].items() if output["module"] == "CP-NEWS"
+    ]
+    line = next(
+        number
+        for number, text in enumerate(handoff.splitlines(), 1)
+        if text.startswith("- Lead: Management launched an amend-and-extend")
+    )
+
+    assert "news_pack:np-002" in workspace["runs"]["run-cpnews"]["evidence"]["newsPack"]["links"]
+    labels = {c["label"] for c in snapshot["chips"].get(f"{output_id}:{line}", [])}
+    assert ("Basis item not recognised" in labels) == (not recognised)
 
 
 def test_news_pack_evidence_rejects_unapproved_schemes_hosts_and_kinds(tmp_path: Path) -> None:
