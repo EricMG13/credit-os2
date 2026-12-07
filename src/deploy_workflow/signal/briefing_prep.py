@@ -616,7 +616,39 @@ def _is_public_web_hit(db: sqlite3.Connection, hit: websearch.SearchHit | WebIte
     )
 
 
-def _saved_web_result(db: sqlite3.Connection, run_id: int) -> tuple[list[WebItem], str] | None:
+def _web_date_in_window(published: str | None, window: windows.DateWindow) -> bool:
+    if published is None:
+        return True
+    try:
+        day = date.fromisoformat(published)
+    except (TypeError, ValueError):
+        return False
+    return published == day.isoformat() and window.from_date <= day <= window.to_date
+
+
+def _eligible_web_hit(
+    db: sqlite3.Connection,
+    hit: websearch.SearchHit | WebItem,
+    window: windows.DateWindow | None,
+) -> bool:
+    return (
+        window is not None
+        and _web_date_in_window(hit.published_date, window)
+        and _is_public_web_hit(db, hit)
+    )
+
+
+def verify_web_items(
+    db: sqlite3.Connection, window: windows.DateWindow | None, items: Sequence[WebItem]
+) -> None:
+    """Recheck the prompt's web evidence against policy in the caller's transaction."""
+    if any(not _eligible_web_hit(db, hit, window) for hit in items):
+        raise ai_ledger.SourceRevoked("web evidence is no longer eligible")
+
+
+def _saved_web_result(
+    db: sqlite3.Connection, run_id: int, window: windows.DateWindow
+) -> tuple[list[WebItem], str] | None:
     row = db.execute(
         "SELECT result_json FROM briefing_run_web_search_budget WHERE run_id = ?", (run_id,)
     ).fetchone()
@@ -626,7 +658,7 @@ def _saved_web_result(db: sqlite3.Connection, run_id: int) -> tuple[list[WebItem
         return [], "truncated"
     items, lane = json.loads(row[0])
     decoded = (WebItem(**item) for item in items)
-    hits = [hit for hit in decoded if _is_public_web_hit(db, hit)]
+    hits = [hit for hit in decoded if _eligible_web_hit(db, hit, window)]
     return hits, "searched" if lane == "truncated" and hits else str(lane)
 
 
@@ -646,11 +678,13 @@ def _save_web_result(
 
 
 def _screen_web_hits(
-    db: sqlite3.Connection, raw: Iterable[websearch.SearchHit], hits: list[WebItem]
+    db: sqlite3.Connection,
+    raw: Iterable[websearch.SearchHit],
+    hits: list[WebItem],
+    window: windows.DateWindow,
 ) -> None:
     for h in raw:
-        # Undated web hits remain eligible.
-        if h.status != weblookup.STATUS_LATER and _is_public_web_hit(db, h):
+        if h.status != weblookup.STATUS_LATER and _eligible_web_hit(db, h, window):
             hits.append(
                 WebItem(
                     f"web:{len(hits) + 1}",
@@ -679,7 +713,9 @@ def _collect_web_hits(
             lane = "unavailable" if "unconfigured" in str(res) else "refused"
             _save_web_result(db, claim, hits, lane)
             return hits, lane
-        _screen_web_hits(db, res.hits if isinstance(res, websearch.SearchOutcome) else res, hits)
+        _screen_web_hits(
+            db, res.hits if isinstance(res, websearch.SearchOutcome) else res, hits, window
+        )
         _save_web_result(db, claim, hits, "searched" if attempt == len(queries) else "truncated")
     return hits, "searched"
 
@@ -724,7 +760,7 @@ def run_web_search(
     window = ctx.window
     if window is None:
         return [], "unavailable"
-    saved = _saved_web_result(db, ctx.claim.run_id)
+    saved = _saved_web_result(db, ctx.claim.run_id, window)
     if web_search is None and saved is None:
         return [], "unavailable"
     if str(ctx.briefing["mode"]) == "pulse":

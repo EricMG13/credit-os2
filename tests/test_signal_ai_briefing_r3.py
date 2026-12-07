@@ -349,7 +349,7 @@ def test_task3_corrupt_watchlists_post_claim_boundaries(tmp_path: Path) -> None:
                 prompt = ai_briefing._prompt(
                     ctx, cands, [], "n", ai_briefing.prompt_metadata(db, ctx, hb.scope_provider)
                 )
-                adm = ai_briefing.admitted_sources(cands)
+                adm = ai_briefing._AdmittedEvidence(ai_briefing.admitted_sources(cands), ())
                 if bnd == "verify_entitlements":
                     (sub / "accts" / WL_FILE).write_bytes(b"not sqlite")
                     got, _ = ai_briefing._call_model(db, ctx, runner, prompt, adm)

@@ -121,6 +121,16 @@ class _Runner:
     web_search_factory: Callable[[date], Any] | None = None
 
 
+@dataclass(frozen=True)
+class _AdmittedEvidence:
+    sources: tuple[ai_ledger.AdmittedSource, ...]
+    web_items: tuple[WebItem, ...]
+
+    def verify(self, db: sqlite3.Connection, ctx: BriefingContext) -> None:
+        verify_briefing_sources(db, ctx.store_id, self.sources)
+        briefing_prep.verify_web_items(db, ctx.window, self.web_items)
+
+
 class BriefingTheme(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     title: str = Field(min_length=1, max_length=160)
@@ -406,14 +416,14 @@ def _reverify_claimed_run(
     db: sqlite3.Connection,
     ctx: BriefingContext,
     runner: _Runner,
-    admitted: Sequence[ai_ledger.AdmittedSource],
+    admitted: _AdmittedEvidence,
     usage_id: int | None,
 ) -> RunResult | None:
     run_id, bid = ctx.claim.run_id, int(ctx.briefing["id"])
     looked_up = _lookup_caller(db, ctx.claim.triggered_by, runner.principal_lookup)
     live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
     try:
-        briefing_prep.verify_briefing_sources(db, ctx.store_id, admitted)
+        admitted.verify(db, ctx)
         ok_auth = briefings.authorize_queued_run(
             db, run_id, live_caller, runner.scope_provider, now=runner.now
         )
@@ -442,7 +452,7 @@ def _persist_success(
     db: sqlite3.Connection,
     ctx: BriefingContext,
     runner: _Runner,
-    admitted: Sequence[ai_ledger.AdmittedSource],
+    admitted: _AdmittedEvidence,
     outcome: tuple[dict[str, Any], int | None, bool],
 ) -> RunResult:
     payload, usage_id, bind_refs = outcome
@@ -468,7 +478,7 @@ def _persist_success(
         if upd.rowcount != 1:
             return RunResult(run_id, bid, "claim_lost", usage_id=usage_id, error_code="CLAIM_LOST")
         if bind_refs:
-            _write_vendor_refs(db, run_id, ctx.store_id, admitted)
+            _write_vendor_refs(db, run_id, ctx.store_id, admitted.sources)
     return RunResult(
         run_id,
         bid,
@@ -561,9 +571,9 @@ def _verify_model_entitlements(
     tx: sqlite3.Connection,
     ctx: BriefingContext,
     runner: _Runner,
-    admitted: Sequence[ai_ledger.AdmittedSource],
+    admitted: _AdmittedEvidence,
 ) -> None:
-    verify_briefing_sources(tx, ctx.store_id, admitted)
+    admitted.verify(tx, ctx)
     looked_up = _lookup_caller(tx, ctx.claim.triggered_by, runner.principal_lookup)
     live_caller = _inactive_principal(ctx.claim.triggered_by) if looked_up is None else looked_up
     if not briefings.authorize_queued_run(
@@ -577,7 +587,7 @@ def _call_model(
     ctx: BriefingContext,
     runner: _Runner,
     prompt: ai_call.Prompt,
-    admitted: Sequence[ai_ledger.AdmittedSource],
+    admitted: _AdmittedEvidence,
 ) -> tuple[ai_call.Answer | RunResult, bool]:
     bid, run_id = int(ctx.briefing["id"]), ctx.claim.run_id
     res: ai_call.Answer | RunResult
@@ -642,7 +652,9 @@ def _execute_claim(
             "citations": [],
             "lanes_status": lanes_status,
         }
-        return _persist_success(db, ctx, runner, (), (empty, None, False)), False
+        return _persist_success(
+            db, ctx, runner, _AdmittedEvidence((), ()), (empty, None, False)
+        ), False
     return _synthesize(db, ctx, runner, ranked, (web_items, lanes_status))
 
 
@@ -655,11 +667,11 @@ def _synthesize(
 ) -> tuple[RunResult, bool]:
     run_id, bid = ctx.claim.run_id, int(ctx.briefing["id"])
     web_items, lanes_status = web
-    admitted = admitted_sources(ranked)
+    admitted = _AdmittedEvidence(admitted_sources(ranked), tuple(web_items))
     prompt = _prompt(
         ctx,
         ranked,
-        web_items,
+        admitted.web_items,
         runner.nonce_fn(),
         prompt_metadata(db, ctx, runner.scope_provider),
     )
@@ -670,7 +682,7 @@ def _synthesize(
         code = "MODEL_NOT_SENT" if got.not_sent else "MODEL_CALL_FAILED"
         _mark_failed(db, run_id, code, runner.now)
         return RunResult(run_id, bid, "failed_error", usage_id=got.call_id, error_code=code), False
-    sanitized = _sanitize_output(got.text, _citation_map(ranked, web_items), lanes_status)
+    sanitized = _sanitize_output(got.text, _citation_map(ranked, admitted.web_items), lanes_status)
     if sanitized is None:
         try:
             ai_ledger.relabel(db, got.call_id, "result failed its check")

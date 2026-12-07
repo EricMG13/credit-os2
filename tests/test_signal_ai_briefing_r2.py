@@ -305,9 +305,8 @@ def test_high2_t_auth_toctou_blocked_inside_reserve_with_zero_spend(tmp_path: Pa
                 )
             else:
                 bob_dis[0] = True
-            got, stop = ai_briefing._call_model(
-                db, ctx, runner, prompt, ai_briefing.admitted_sources(cands)
-            )
+            admitted = ai_briefing._AdmittedEvidence(ai_briefing.admitted_sources(cands), ())
+            got, stop = ai_briefing._call_model(db, ctx, runner, prompt, admitted)
             assert isinstance(got, ai_briefing.RunResult) and got.status == "cancelled_auth_revoked"
             assert not stop and mdl.requests == []
             assert db.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0] == 0

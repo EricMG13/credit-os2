@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -466,6 +466,132 @@ def test_search_excludes_later_hits_from_model_request(tmp_path: Path) -> None:
         _run_q(db, model, _guard(tmp_path), host, alice, web_search=search)
         items = [json.loads(line) for line in model.requests[0].messages[1].text.splitlines()[2:-1]]
         assert [item["title"] for item in items] == ["In-window event"]
+
+
+def test_web_retry_after_busy_reservation_keeps_only_window_hits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    with closing(host), closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(db, CAP, NOW)
+        bid, rid = _queue(
+            host,
+            alice,
+            {
+                "name": "Weekly credit",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "window_preset": "1W",
+                "allow_web_search": True,
+            },
+        )
+        dates = (
+            ("too-old", "2026-11-27", STATUS_USABLE),
+            ("first-day", "2026-11-28", STATUS_USABLE),
+            ("last-day", "2026-12-05", STATUS_USABLE),
+            ("too-new", "2026-12-06", STATUS_USABLE),
+            ("malformed", "2026-11-31", STATUS_USABLE),
+            ("later", "2026-12-04", STATUS_LATER),
+            ("undated", None, "undated"),
+        )
+        searches = []
+
+        def search(_query: str, *, date_from: date, date_to: date) -> tuple[SearchHit, ...]:
+            searches.append((date_from, date_to))
+            return tuple(
+                SearchHit(name, f"https://wire.example/{name}", "", day, "wire.example", status)
+                for name, day, status in dates
+            )
+
+        def busy(*_args: Any, **_kwargs: Any) -> int:
+            error = sqlite3.OperationalError("database is locked")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            raise error
+
+        model = fakes.FakeModel(
+            [fakes.ok(_b_json("Credit update", "News.", ["web:1", "web:2", "web:3"]))]
+        )
+        guard = _guard(tmp_path)
+        with monkeypatch.context() as patch:
+            patch.setattr(ai_ledger, "reserve", busy)
+            (first,) = _run_q(db, model, guard, host, alice, web_search=search)
+        assert (first.run_id, first.status, first.error_code) == (rid, "deferred", "REFUSED")
+        assert db.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0] == 0
+        assert not model.requests
+        assert searches == [(date(2026, 11, 28), date(2026, 12, 5))]
+        cached, lane = json.loads(
+            db.execute(
+                "SELECT result_json FROM briefing_run_web_search_budget WHERE run_id = ?", (rid,)
+            ).fetchone()[0]
+        )
+        assert lane == "searched"
+        assert [item["published_date"] for item in cached] == ["2026-11-28", "2026-12-05", None]
+
+        (second,) = _run_q(db, model, guard, host, alice, web_search=search)
+        assert (second.run_id, second.status) == (rid, "completed")
+        assert searches == [(date(2026, 11, 28), date(2026, 12, 5))]
+        (req,) = model.requests
+        items = [json.loads(line) for line in req.messages[1].text.splitlines()[2:-1]]
+        assert [item["published"] for item in items] == ["2026-11-28", "2026-12-05", None]
+        result = _api(host, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"]
+        assert [citation["link"] for citation in result["citations"]] == [
+            "https://wire.example/first-day",
+            "https://wire.example/last-day",
+            "https://wire.example/undated",
+        ]
+
+
+def test_fresh_web_revocation_in_flight_settles_without_publishing(tmp_path: Path) -> None:
+    root, _, host = _host(tmp_path)
+    alice = _acct(1, "analyst", "Alice")
+    with closing(host), closing(store.open_db(root)) as writer, closing(store.open_db(root)) as db:
+        ai_ledger.set_cap(writer, CAP, NOW)
+        url = "https://wire.example/update"
+        source = store.propose_source(writer, "Wire", "news", url, "Alice")
+        store.set_source_state(writer, source, "approved")
+        store.set_source_policy(writer, source, ai_permitted=True)
+        bid, rid = _queue(
+            host,
+            alice,
+            {
+                "name": "Credit",
+                "mode": "focused",
+                "scope_kind": "desk_all",
+                "allow_web_search": True,
+            },
+        )
+
+        def search(_query: str, **_dates: object) -> tuple[SearchHit, ...]:
+            return (
+                SearchHit("Public update", url, "", "2026-12-05", "wire.example", STATUS_USABLE),
+            )
+
+        def revoke(_request: TurnRequest) -> AdapterReply:
+            store.set_source_policy(writer, source, ai_permitted=False)
+            return fakes.ok(_b_json("Credit update", "News.", ["web:1"]), usd="0.004")
+
+        model = fakes.FakeModel(answer=revoke)
+        (outcome,) = _run_q(db, model, _guard(tmp_path), host, alice, web_search=search)
+        (req,) = model.requests
+        items = [json.loads(line) for line in req.messages[1].text.splitlines()[2:-1]]
+        assert [(item["kind"], item["title"]) for item in items] == [
+            ("web_search", "Public update")
+        ]
+        usage = writer.execute("SELECT id, status, settled_usd FROM ai_usage").fetchall()
+        assert [tuple(row) for row in usage] == [(outcome.usage_id, "settled", "0.004")]
+        assert (outcome.run_id, outcome.status, outcome.error_code) == (
+            rid,
+            "failed_source_revoked",
+            "SOURCE_REVOKED_IN_FLIGHT",
+        )
+        assert (
+            writer.execute("SELECT result_json FROM briefing_runs WHERE id = ?", (rid,)).fetchone()[
+                0
+            ]
+            is None
+        )
+        assert _api(host, alice, "GET", f"/api/briefings/{bid}").body["runs"][0]["result"] is None
 
 
 def test_revoked_vendor_excerpt_is_omitted_from_focused_topic(tmp_path: Path) -> None:
