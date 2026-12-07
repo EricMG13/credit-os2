@@ -1,25 +1,28 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
 from collections import Counter
-from collections.abc import Iterator, Sequence
-from contextlib import suppress
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict
+from decimal import Decimal
 from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
+from deploy_vii.inputs.portfolio_export import EXACT
+from deploy_workflow import recommendation, rv_book
 from deploy_workflow import reference_portfolios as portfolios
-from deploy_workflow import rv_book
+from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
-from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
-from react_frontend import coverage_market, market
+from deploy_workflow.run_start import reference_portfolio, submissions
+from react_frontend import coverage_market, coverage_portfolios, market
 
 from . import profiles, query_engine
 from .signal_projection import ProjectionReadResult
 
 type Row = dict[str, Any]
 type IssuerRun = tuple[str, Row, Row]
+type ListedPortfolio = tuple[Row, portfolios.Portfolio | None]
 
 
 def _has_symlink(path: Path, stop_at: Path) -> bool:
@@ -121,6 +124,11 @@ def market_fields(
                 leg["identityReason"] = reason
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
+            dm = raw.values.get("Mid 3Y DM")
+            if raw.mid_3y_dm_non_percent and dm is not None:
+                leg["_recommendationLevelBp"] = dm.value
+            if instrument["tenor"] is not None:
+                leg["rv"]["tenor_bucket"] = instrument["tenor"]
             for field in ("maturity", "assetClass"):
                 if field in instrument:
                     leg[field] = instrument[field]
@@ -128,7 +136,16 @@ def market_fields(
             rated.append((dict(leg, composite=rating), order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
-            excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
+            excluded = {
+                "key",
+                "composite",
+                "tab",
+                "line",
+                "tabKind",
+                "identity",
+                "identityReason",
+                "_recommendationLevelBp",
+            }
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
             if representative["identity"] in _IDENTITY_PREFIX:
                 fields[key]["_representativeTranche"] = representative["key"]
@@ -162,31 +179,86 @@ def _claims(
     return claims
 
 
-def portfolio_data(
-    layout: Layout, workspace: Row, rows: list[Row], newest: dict[str, IssuerRun]
-) -> Row:
-    standing = portfolios.Store(reference_portfolio.standing_root(layout))
-    listed = (
-        []
-        if _has_symlink(standing.root, layout.root)
-        else standing_portfolios.listing(layout)["portfolios"]
+def _price(values: Row) -> Decimal | None:
+    if (mid := query_engine._number(values.get("Mid"))) is not None:
+        return mid
+    bid = query_engine._number(values.get("bid"))
+    ask = query_engine._number(values.get("ask"))
+    return (
+        EXACT.divide(EXACT.add(bid, ask), Decimal(2))
+        if bid is not None and ask is not None
+        else None
     )
-    entries = [(standing, dict(item, portfolioScope="standing")) for item in listed]
-    for folder, store in run_stores(layout, workspace):
-        item = asdict(portfolios._summary(store, reference_portfolio.KEY, "run"))
-        entries.append((store, dict(item, portfolioScope="run", runFolder=folder)))
+
+
+def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
+    values = leg["rv"]
+    asset = str(values.get("Asset Class") or "").strip().casefold()
+    loan_type = values.get("Loan Type")
+    if not asset and loan_type and leg["tabKind"] == rv_book.TAB_KIND_LEGACY_ISSUER:
+        asset = "loan"  # In the legacy issuer book, Loan Type identifies a loan.
+    bucket = leg["ratingBucket"]
+    if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
+        return None
+    kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
+    # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
+    level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
+    return recommendation.Instrument(
+        str(loan_type or values.get("Borrower Name") or leg["key"]),
+        kind,
+        bucket,
+        level,
+        _price(values),
+        key=leg["key"],
+    )
+
+
+def _standing_proposals(
+    portfolio: portfolios.Portfolio, rows: list[Row], scorecards: Mapping[str, Scorecard | None]
+) -> None:
+    digest = coverage_portfolios.portfolio_content_sha256(portfolio)
+    as_of = portfolio.as_of.isoformat() if portfolio.as_of else None
+    for row in rows:
+        instruments = [
+            item for leg in row["tranches"] if (item := _recommendation_instrument(leg)) is not None
+        ]
+        result = profiles.evaluate_portfolio_recommendation(
+            scorecard=scorecards[row["key"]],
+            instruments=instruments,
+            portfolio=portfolio,
+            ref_scope="standing",
+            ref_key=portfolio.key,
+            ref_content_sha256=digest,
+            ref_as_of=as_of,
+            sector=row["runSector"],
+        )
+        row.setdefault("recommendations", {})["standing", "", portfolio.key] = result
+
+
+def portfolio_data(
+    standing: Sequence[ListedPortfolio],
+    runs: Iterator[tuple[str, portfolios.Store]],
+    rows: list[Row],
+    newest: dict[str, IssuerRun],
+    scorecards: Mapping[str, Scorecard | None],
+) -> Row:
+    entries = [(dict(item, portfolioScope="standing"), portfolio) for item, portfolio in standing]
+    for folder, store in runs:
+        summary, portfolio, _ = portfolios._listed_set(store, reference_portfolio.KEY, "run")
+        entries.append((dict(asdict(summary), portfolioScope="run", runFolder=folder), portfolio))
     members: dict[tuple[str, str, str], list[str]] = {}
-    for store, item in entries:
+    for item, portfolio in entries:
         key, scope, folder = item["key"], item["portfolioScope"], item.get("runFolder", "")
         claims: dict[int, set[str]] = {}
-        # An unreadable set already has an error in its listing and confers no membership.
-        with suppress(portfolios.StoreError):
-            claims = _claims(store.load(key).positions, rows, newest)
+        if portfolio is not None:
+            claims = _claims(portfolio.positions, rows, newest)
+            if scope == "standing":
+                _standing_proposals(portfolio, rows, scorecards)
         item["ambiguousPositions"] = sum(len(owners) > 1 for owners in claims.values())
         unique = {issuer for owners in claims.values() if len(owners) == 1 for issuer in owners}
         members[scope, folder, key] = sorted(unique)
     return {
-        "portfolios": [item for _, item in entries],
-        "recReferences": [dict(item, kind=item["portfolioScope"]) for _, item in entries],
+        "portfolios": [item for item, _ in entries],
+        "recReferences": [dict(item, kind=item["portfolioScope"]) for item, _ in entries],
         "portfolioMembers": members,
     }

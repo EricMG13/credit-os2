@@ -135,8 +135,17 @@ def _entry(item: portfolios.Summary) -> dict[str, Any]:
 def listing(layout: Layout) -> dict[str, Any]:
     """``{"portfolios": [...]}``: each standing reference, in ``STANDING`` order, as the store holds
     it. Read from the store alone: nothing is fetched."""
-    listed = portfolios.list_portfolios(_store(layout))
-    return {"portfolios": [_entry(item) for item in listed if item.key in portfolios.STANDING]}
+    return {"portfolios": [item for item, _, _ in capture(layout)]}
+
+
+def capture(
+    layout: Layout,
+) -> Iterator[tuple[dict[str, Any], portfolios.Portfolio | None, bytes | None]]:
+    """Yield each standing listing entry with the holdings and bytes that produced it."""
+    store = _store(layout)
+    for key in portfolios.STANDING:
+        summary, portfolio, source = portfolios._listed_set(store, key, "standing")
+        yield _entry(summary), portfolio, source
 
 
 # --- Fetching -------------------------------------------------------------------------------------

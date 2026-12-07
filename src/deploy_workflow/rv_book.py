@@ -209,11 +209,22 @@ class RvValue:
         return self.value is not None
 
 
+def has_discount_margin_bp_basis(dm: RvValue | None) -> bool:
+    """A supported non-percent discount margin with magnitude of at least one bp (D309)."""
+    return (
+        dm is not None
+        and isinstance(dm.value, Decimal)
+        and dm.token is None
+        and dm.value.copy_abs() >= 1
+    )
+
+
 @dataclass(frozen=True)
 class RvRow:
     tab: str
     line: int  # sheet row number, 1-based
     values: Mapping[str, RvValue]
+    mid_3y_dm_non_percent: bool = False  # has an unambiguous basis for valuation
 
 
 @dataclass(frozen=True)
@@ -418,6 +429,8 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
+        if name == "Mid 3Y DM" and cell.percent_format:
+            return RvValue(None, token=_shown(cell))
         return _number(cell)
     if name in {"Maturity", "Next Call Date", "Quote Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
@@ -594,14 +607,12 @@ def _header_problem(header: _Header) -> str | None:
 def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
     names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
     columns = _first_columns(header, names)
-    return tuple(
-        RvRow(
-            title,
-            number,
-            MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns}),
-        )
-        for number, cells in _body(rows, header)
-    )
+    found = []
+    for number, cells in _body(rows, header):
+        values = {name: _value(name, _at(cells, pos)) for pos, name, _ in columns}
+        bp_basis = has_discount_margin_bp_basis(values.get("Mid 3Y DM"))
+        found.append(RvRow(title, number, MappingProxyType(values), bp_basis))
+    return tuple(found)
 
 
 def _tab(

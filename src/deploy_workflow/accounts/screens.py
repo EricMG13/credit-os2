@@ -423,10 +423,10 @@ def _public(
     return result
 
 
-def _validate(record: object, schema: int) -> dict[str, Any]:
+def _validate(record: object, schema: int, *, stored_period: object = None) -> dict[str, Any]:
     from deploy_workflow.accounts.screens_v2 import validate_v2
 
-    return validate(record) if schema == 1 else validate_v2(record)
+    return validate(record) if schema == 1 else validate_v2(record, stored_period=stored_period)
 
 
 def _check_schema(schema: int) -> None:
@@ -634,7 +634,7 @@ class Store:
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
             raise RevisionConflict("screen revision changed", current=row["revision"])
         stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
-        clean = _validate(record, schema)
+        clean = _validate(record, schema, stored_period=stored.get("period"))
         if owns_screen:
             self._check_share(account, clean)
             if clean["shared"]:

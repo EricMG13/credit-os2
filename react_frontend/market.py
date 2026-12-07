@@ -897,7 +897,7 @@ def _decode_value(item: list[Any]) -> RvValue:
         raise ValueError("a stored value has the wrong number of parts")
     token = _operand(item, 2) if len(item) == 3 else None
     text = _operand(item, 1)
-    if kind == "n":
+    if kind in {"n", "bp"}:
         return RvValue(_stored_number(text), token)
     if kind == "d":
         return RvValue(_stored_date(text), token)
@@ -982,7 +982,12 @@ def _decode_block(tab: str, found: Mapping[str, Any]) -> Block:
 
 
 def _tab_values(position: int, tab: TabRead) -> tuple[object, ...]:
-    rows = [{"line": row.line, "values": _encode_cells(row.values)} for row in tab.rows]
+    rows = []
+    for row in tab.rows:
+        found: dict[str, object] = {"line": row.line, "values": _encode_cells(row.values)}
+        if row.mid_3y_dm_non_percent:
+            found["mid_3y_dm_non_percent"] = True
+        rows.append(found)
     return (
         position,
         tab.tab,
@@ -1005,15 +1010,28 @@ def _stored_label(value: object, allowed: tuple[str, ...]) -> str:
     return label
 
 
+def _decode_row(title: str, found: Mapping[str, Any]) -> RvRow:
+    encoded = found["values"]
+    values = _decode_cells(encoded)
+    dm = values.get("Mid 3Y DM")
+    accepted = dm is not None and isinstance(dm.value, Decimal) and dm.token is None
+    # Earlier writers used 'bp' only for accepted, non-percent DM cells.
+    legacy_marker = accepted and encoded["Mid 3Y DM"][0] == "bp"
+    marker = found.get("mid_3y_dm_non_percent", legacy_marker)
+    if not isinstance(marker, bool) or (marker and not accepted):
+        raise ValueError("a stored discount margin format marker is invalid")
+    # Earlier writers could mark a sub-bp figure. Keep the cell and apply D309 to its basis.
+    return RvRow(
+        title, _whole(found["line"]), values, marker and rv_book.has_discount_margin_bp_basis(dm)
+    )
+
+
 def _decode_tab(row: Mapping[str, Any]) -> TabRead:
     """Strict: every structural field has the type the encoder wrote, or it is a ValueError."""
     title = _stored_text(row["tab"])
     if row["kept"] not in {0, 1} or type(row["kept"]) is not int:
         raise ValueError("a stored kept mark is not 0 or 1")
-    rows = tuple(
-        RvRow(title, _whole(found["line"]), _decode_cells(found["values"]))
-        for found in _list_of(json.loads(row["rows_json"]))
-    )
+    rows = tuple(_decode_row(title, found) for found in _list_of(json.loads(row["rows_json"])))
     return TabRead(
         title,
         _stored_text(row["result"]),
