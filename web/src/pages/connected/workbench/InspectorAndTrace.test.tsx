@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { CoverageWorkbench } from "./CoverageWorkbench";
+import { TraceDrawer } from "./IssuerInspector";
 
 const acme = { key: "acme:co", name: "Acme" };
 const peer = { key: "peer", name: "Peer" };
@@ -35,7 +36,14 @@ const iss = {
   composite: "B+",
   traceId: "issuer-acme",
   ...rec,
-  tranches: [{ key: "loan", assetClass: "Loan", maturity: { text: "2027-11-07" } }],
+  tranches: [
+    {
+      key: "loan",
+      assetClass: "bond",
+      rv: { "Loan Type": "   " },
+      maturity: { text: "2027-11-07" },
+    },
+  ],
 };
 const ex = { preview: 0, unverified: 0, missing: 0 };
 const ok = (d: object, snapshotRevision = "rev") =>
@@ -95,9 +103,8 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(d.getByTitle("on watch *-")).toBeVisible();
   shown(d, ["30 Sep 2024", "Proposed", "3.25x", "Composite rating (computed)"]);
   expect(d.getAllByText("–")).toHaveLength(9);
-  expect(
-    within(d.getByRole("grid", { name: "Tranche and RV summary" })).getByText("2027-11-07"),
-  ).toHaveClass("whitespace-nowrap");
+  const tranches = within(d.getByRole("grid", { name: "Tranche and RV summary" }));
+  expect(tranches.getByText("2027-11-07")).toHaveClass("whitespace-nowrap");
   const trigger = btn("Trace", d);
   const [tf, rf] = [vi.spyOn(trigger, "focus"), vi.spyOn(row, "focus")];
   press(trigger);
@@ -122,6 +129,31 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   expect(row).toHaveFocus();
   await waitFor(() => expect(inspector).not.toBeInTheDocument());
 });
+
+it("falls back from a blank Loan Type to the projected asset class", async () => {
+  mount(acme.key);
+  const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
+  expect(within(grid).getByText("bond")).toBeVisible();
+});
+
+it.each([
+  [{ issuerKey: "acme", issuerName: "   " }, "Acme Inc"],
+  [{ issuerKey: "bolt", issuerName: "name:   " }, "bolt"],
+])("draws the next usable trace label for %o", async (operand, expected) => {
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(ok({ formula: "Published handoffs", totalOperands: 1, operands: [operand] })),
+  );
+  render(
+    <TraceDrawer
+      traceId="issuer-acme"
+      snapshotRevision="rev"
+      peers={[{ key: "acme", name: "Acme Inc" }]}
+      onClose={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(expected)).toBeVisible();
+});
+
 it("recovers R1->R2->R3 on Retry and clears refreshed alert", async () => {
   const f = mount("name:Example A/S");
   press(await screen.findByRole("button", { name: "Try again" }, { timeout: 5000 }));

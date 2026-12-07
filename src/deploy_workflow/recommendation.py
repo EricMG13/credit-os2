@@ -143,6 +143,8 @@ class Instrument:
     level_bp: Decimal | None
     price: Decimal | None
     key: str | None = None
+    # Preserve the written tie-break input when an adapter repairs the displayed name.
+    ranking_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -657,7 +659,7 @@ def _tie_key(item: Instrument) -> tuple[object, ...]:
     still ordered, every other field. The name is the coordinator's key; the rest breaks a tie
     on the name only, and no list order ever decides."""
     return (
-        item.name,
+        item.ranking_name if item.ranking_name is not None else item.name,
         item.asset_type,
         item.rating_bucket,
         _number_key(item.level_bp),

@@ -217,7 +217,7 @@ export function MonitorLens({
               <ul className="divide-y divide-border-hairline">
                 {fund.uncoveredHoldings.map(({ row, borrower, identifiers, weight }) => (
                   <li key={row} className="flex items-center gap-3 py-1">
-                    <strong>{written(borrower || identifiers[0])}</strong>
+                    <strong>{written(borrower?.trim() || identifiers[0])}</strong>
                     <span>{serviceText(displayNumber(weight, "%"))}</span>
                     {canStart && borrower?.trim() && (
                       <a

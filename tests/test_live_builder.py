@@ -106,6 +106,7 @@ def _hash_json(value: object) -> str:
         ({"op": "eq", "value": "Negative"}, False, ["acme"]),
         ({"op": "in", "values": ["Negative"]}, False, ["acme"]),
         ({"op": "eq", "value": "Watch positive"}, False, ["acme"]),
+        ({"op": "in", "values": ["Watch positive"]}, False, ["acme"]),
     ],
 )
 def test_issuer_matches_its_outlook_and_representative_bond_watch(
@@ -136,11 +137,15 @@ def test_issuer_matches_its_outlook_and_representative_bond_watch(
             assert [row["key"] for row in rows] == keys
 
 
-def test_nameless_published_runs_draw_distinct_issuer_keys(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", [None, "", "   "], ids=["missing", "empty", "spaces"])
+def test_nameless_published_runs_draw_distinct_issuer_keys(
+    tmp_path: Path, name: str | None
+) -> None:
     layout = Layout(tmp_path)
     keys = ("acme", "bolt")
+    name_field = {} if name is None else {"name": name}
     snapshot = {
-        "catalogue": {"real": [{"id": key, "date": "2026-06-30"} for key in keys]},
+        "catalogue": {"real": [{"id": key, "date": "2026-06-30", **name_field} for key in keys]},
         "workspace": {
             "runs": {
                 key: {
@@ -167,6 +172,56 @@ def test_nameless_published_runs_draw_distinct_issuer_keys(tmp_path: Path) -> No
         with closing(reader):
             rows = svc.query(LOCAL, {})["data"]["rows"]
             assert {row["key"]: row["name"] for row in rows} == {"acme": "acme", "bolt": "bolt"}
+
+
+@pytest.mark.parametrize(
+    ("fallback_key", "expected_names"),
+    [
+        ("bolt", ["A", "A · 2", "bolt", "BL1234567"]),
+        ("A", ["A · 2", "A · 3", "A", "BL1234567"]),
+        ("B / BL1234567", ["A", "A · 2", "B / BL1234567", "BL1234567"]),
+    ],
+)
+def test_published_names_reserve_fallbacks_when_numbering_codes(
+    tmp_path: Path, fallback_key: str, expected_names: list[str]
+) -> None:
+    layout = Layout(tmp_path)
+    published_names = {
+        "one": "A / BL1234567",
+        "two": "A, BL7654321 Corp",
+        fallback_key: "   ",
+        "code": "BL1234567",
+    }
+    snapshot = {
+        "catalogue": {
+            "real": [
+                {"id": key, "name": name, "date": "2026-06-30"}
+                for key, name in published_names.items()
+            ],
+        },
+        "workspace": {
+            "runs": {
+                key: {
+                    "folder": key,
+                    "issuerKey": key,
+                    "publicationVerified": True,
+                    "assessmentScope": "standard",
+                }
+                for key in published_names
+            },
+        },
+        "activity": {},
+        "chips": {},
+    }
+    path = layout.engine / "library/data.js"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"window.CREDIT_OS_DATA={json.dumps(snapshot)};\n")
+    svc, reader = live.make_coverage_service(live.LiveDeps(layout))
+    with closing(reader):
+        rows = svc.query(LOCAL, {})["data"]["rows"]
+    assert {row["key"]: row["name"] for row in rows} == dict(
+        zip(published_names, expected_names, strict=True)
+    )
 
 
 def test_run_owner_lookup(tmp_path: Path) -> None:
@@ -576,6 +631,67 @@ def test_standing_proposal_identifies_the_winning_tranche(standing_case: Standin
     assert (row["chosenInstrumentId"], row["chosenInstrumentName"]) == ("figi:SYN01SXS88NT", "TL B")
 
 
+@pytest.mark.parametrize(
+    ("borrower", "expected_name"), [("Acme Inc", "Acme Inc"), ("   ", "figi:ABC")]
+)
+def test_recommendation_instrument_draws_the_next_usable_label(
+    borrower: str, expected_name: str
+) -> None:
+    leg = {
+        "key": "figi:ABC",
+        "ratingBucket": "B",
+        "rv": {"Asset Class": "bond", "Loan Type": "   ", "Borrower Name": borrower, "Mid": "99"},
+    }
+    instrument = live.live_market._recommendation_instrument(leg)
+    assert instrument is not None
+    assert (instrument.key, instrument.asset_type, instrument.rating_bucket) == (
+        "figi:ABC",
+        "bond",
+        "B",
+    )
+    assert (instrument.price, instrument.level_bp) == (Decimal(99), None)
+    assert instrument.name == expected_name
+
+
+def test_standing_proposal_preserves_tranche_and_score_with_a_blank_label(
+    standing_case: StandingCase,
+) -> None:
+    layout, _, _ = standing_case
+    equal_value = {
+        (1, "Company"): "Amber Field",
+        (1, "Borrower Name"): "Amber Field Lux Sarl",
+        (1, "Loan Type"): "AAA",
+        (1, "Ratings"): "B3 / B-",
+        (1, "Mid 3Y DM"): 400,
+    }
+    with (
+        closing(_standing_desk(layout, edits=equal_value)) as desk,
+        closing(sqlite3.connect(desk._store)) as db,
+        db,
+    ):
+        (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
+        rows = json.loads(saved)
+        rows[0]["values"]["Loan Type"] = ["s", "   "]
+        db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
+
+    with closing(Desk(layout.root, lambda: NOW)) as desk:
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+    assert result is not None
+    row = result["data"]
+    assert {leg["key"] for leg in row["tranches"]} == {"figi:SYN01SXS88NT", "figi:SYN01T2ZH3CW"}
+    assert (row["creditScore"], row["valuationScore"], row["finalRecommendation"]) == (
+        2,
+        1,
+        "Modest OW",
+    )
+    assert (row["chosenInstrumentId"], row["chosenInstrumentName"]) == (
+        "figi:SYN01SXS88NT",
+        "Amber Field Lux Sarl",
+    )
+
+
 def test_standing_csv_labels_proposed_recommendations(standing_case: StandingCase) -> None:
     layout, _, _ = standing_case
     with closing(_standing_desk(layout)) as desk:
@@ -913,6 +1029,49 @@ def _publish_monitor_issuers(layout: Layout) -> None:
     (layout.engine / "library/data.js").write_text(
         f"window.CREDIT_OS_DATA={json.dumps(publication)};\n"
     )
+
+
+def test_published_display_names_reach_workbench_surfaces(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    _publish_monitor_issuers(layout)
+    path = layout.engine / "library/data.js"
+    publication = json.loads(
+        path.read_text().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n")
+    )
+    acme, bolt, _ = publication["catalogue"]["real"]
+    acme["name"], bolt["name"] = "   ", "** / BL1234567"
+    published_runs = publication["workspace"]["runs"]
+    published_runs["alpha"].update(issuerKey="acme", issuerName="Acme Display", issuer="Acme Inc")
+    published_runs["beta"].update(issuerKey="bolt", issuerName="", issuer="Bolt Inc")
+    path.write_text(f"window.CREDIT_OS_DATA={json.dumps(publication)};\n")
+    news = {"acme": {"count7d": 1, "stories": [{"title": "Credit update"}]}}
+    assert SignalProjectionPublisher(tmp_path).publish_candidate(7, {"news": news})
+    svc, reader = live.make_coverage_service(live.LiveDeps(layout, signal_root=tmp_path))
+    scope = {"kind": "sector", "values": ["Telecoms"]}
+    expected = {"acme": "Acme Display", "bolt": "Bolt Inc", "gamma": "Gamma"}
+    with closing(reader):
+        reply = svc.query(
+            LOCAL, {"scope": scope, "periodKey": "FY:2025-Q4", "cohortMetric": "net_debt_to_ebitda"}
+        )
+        query = reply["data"]
+        trace = svc.trace(
+            LOCAL, query["cohortTraceId"], requested_revision=reply["snapshotRevision"]
+        )
+        assert trace is not None
+        operands = {op["issuerKey"]: op.get("issuerName") for op in trace["data"]["operands"]}
+        details = {key: svc.issuer(LOCAL, key) for key in ("acme", "bolt")}
+        csv, _ = svc.export_csv(LOCAL, {"scope": scope, "columns": ["issuer.name"]})
+    assert {row["key"]: row["name"] for row in query["rows"]} == expected
+    assert all(detail is not None for detail in details.values())
+    assert {key: detail["data"]["name"] for key, detail in details.items() if detail} == {
+        "acme": "Acme Display",
+        "bolt": "Bolt Inc",
+    }
+    header, *records = csv_reader(StringIO(csv.decode()))
+    assert header == ["issuer.name"]
+    assert sorted(records) == [["Acme Display"], ["Bolt Inc"], ["Gamma"]]
+    assert operands["acme"] == "Acme Display"
+    assert query["signalStories"]["acme"]["name"] == "Acme Display"
 
 
 @pytest.fixture

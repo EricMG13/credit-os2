@@ -424,13 +424,19 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
     # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
     level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
+    borrower = values.get("Borrower Name")
+    name = next(
+        (value for value in (loan_type, borrower) if profiles.has_display_name(value)), leg["key"]
+    )
+    ranking_name = str(loan_type or borrower or leg["key"])
     return recommendation.Instrument(
-        str(loan_type or values.get("Borrower Name") or leg["key"]),
+        name,
         kind,
         bucket,
         level,
         _price(values),
         key=leg["key"],
+        ranking_name=ranking_name if ranking_name != name else None,
     )
 
 

@@ -416,16 +416,27 @@ def build_live_universe(
     market_rows = live_market.market_fields(pub, snap, inputs.pins)
     newest = _latest(pub)
     raw = {
-        k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
+        k: next(
+            (
+                name
+                for name in (entry.get("name"), run.get("issuerName"), run.get("issuer"))
+                if profiles.has_display_name(name)
+            ),
+            None,
+        )
         for k, (_, run, entry) in newest.items()
     }
-    drawn = profiles.drawn_display_names(list(raw.values()))
+    drawn = profiles.drawn_display_names(
+        [name for name in raw.values() if name is not None],
+        reserved={key for key, name in raw.items() if name is None},
+    )
     rows, traces = [], {}
     scorecards = {}
     preview = deps.preview or principal.mode == "preview"
     for key, item in newest.items():
+        name = raw[key]
         row, trace, scorecard = _issuer_row(
-            workspace, item, (key, drawn[raw[key]]), preview=preview
+            workspace, item, (key, drawn[name] if name is not None else key), preview=preview
         )
         scorecards[key] = scorecard
         row["completeness"].update(

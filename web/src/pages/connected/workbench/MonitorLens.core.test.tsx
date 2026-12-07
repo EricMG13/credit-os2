@@ -26,7 +26,9 @@ const fund = {
   weightLabel: "% Priced MV",
   complianceCounts: { compliant: 2, watch: 1, breached: 1, unknown: 1 },
   limits,
-  uncoveredHoldings: [{ row: 2, borrower: "New borrower", weight: "2" }],
+  uncoveredHoldings: [
+    { row: 2, borrower: "New borrower", identifiers: ["SYN01SXS88NT"], weight: "2" },
+  ],
 };
 const stories = {
   a: { name: "Acme", count7d: 3, stories: [{ id: 1, headline: "CP-1 filed", date: "2026-12-05" }] },
@@ -100,6 +102,15 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
 it.each(["readOnly", "preview"])("hides draft actions for %s", async (mode) => {
   mount(mode);
   expect(await screen.findByText("Mandate compliance")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Start run →" })).toBeNull();
+});
+
+it("draws the retained identifier for an uncovered holding with a blank borrower", async () => {
+  mount("editable", {
+    ...fund,
+    uncoveredHoldings: [{ row: 2, borrower: "   ", identifiers: ["SYN01SXS88NT"], weight: "2" }],
+  });
+  expect(await screen.findByText("SYN01SXS88NT")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Start run →" })).toBeNull();
 });
 

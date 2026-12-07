@@ -42,7 +42,8 @@ const RATIOS: [string, string, string?][] = [
   ["revenue_growth", "Revenue growth"],
 ];
 type Tranche = NonNullable<IssuerDetail["tranches"]>[number];
-const tName = (r: Tranche) => w(r.rv?.["Loan Type"] || (r.assetClass ?? r.rv?.["Asset Class"]));
+const tName = (r: Tranche) =>
+  w([r.rv?.["Loan Type"], r.assetClass, r.rv?.["Asset Class"]].map(s).find((v) => v.trim()));
 const cols: DataTableColumn<Tranche>[] = [
   { key: "assetClass", header: "Tranche", cell: tName },
   {
@@ -139,13 +140,14 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
   const origin = op.origin ?? (frac ? "computed" : op.statement_kind ? "stated" : undefined);
   const line = op.physical_line != null && `Line ${s(op.physical_line)}`;
   const cite = op.source || [op.statement_kind, line].filter(Boolean).join(" · ");
-  const rawWho = op.issuerName || (k && (peers.find((r) => r.key === k)?.name || k));
+  const issuer =
+    who(s(op.issuerName)) || (k ? who(s(peers.find((r) => r.key === k)?.name)) || who(k) : "");
   const unit = op.unit ?? (uk === "multiple" ? "x" : uk === "percent" ? "%" : op.unit_raw);
   const val = s(op.raw_text || (op.value ?? op.value_decimal ?? "–"));
   const show = unit && /^[+-]?\(?\.?\d/.test(val) && !val.replace(/×$/, "x").endsWith(unit);
   const disp = show ? `${val}${unit === "x" || unit === "%" ? "" : " "}${unit}` : val;
   const q = [
-    op.metric && rawWho ? who(rawWho) : null,
+    op.metric && issuer,
     op.period ?? op.period_label,
     disp,
     op.currency,
@@ -155,7 +157,7 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
     op.note ?? op.notes,
   ];
   const meta = [...new Set([...q, op.qualification, op.basis, op.gap_reason].filter(Boolean))];
-  const head = clean(op.metric || op.written_heading || (rawWho ? who(rawWho) : "–"));
+  const head = clean(op.metric || op.written_heading || issuer || "–");
   const tag = /^(stated|computed)$/.test(origin ?? "") && <Badge size="sm">{origin}</Badge>;
   return (
     <li className="grid gap-1 py-2 text-small wrap-anywhere">
