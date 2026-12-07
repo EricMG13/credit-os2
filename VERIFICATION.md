@@ -13,10 +13,12 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   - Pre-merge `mx-architect` (Fable, second account): one Medium (the CP-NEWS turn screen ended a run on the model's own text). An `mx-autonomous` plan led to fix 3, which screens host-supplied turns only; re-review 3 passed.
   - `/security-review`: no findings.
   - `/code-review`: two important findings (binary-mode atomic writes, a false excerpt redaction), fixed at `18328856f`.
+  - Browser check with Impeccable: one P1 (valid CP-NEWS `news_pack:` citations labelled "Basis item not recognised" in Trace and Evidence), fixed at `9a09adf0e` with a failing-first test; three P2s parked for the end batch.
 - **Checks:**
   - With sockets at `18328856f`: Signal, run start, auth and answer keys, 1,707 passed.
   - The connected browser proof passed in Chrome and Edge at `387c4af7e`.
   - S1a frozen probes: 15 pass, plus their 8 accepted failures. S1b: 23 pass, plus D327 and a stale control that expects 12 migrations.
+  - Browser re-check at `9a09adf0e` (Chrome, 1440×900): the resolved citation keeps its `Vendor login` link with no gap text, an unknown id is still flagged, and News shows no vendor URL or id. Loopback suites at `9a09adf0e`: 887 passed.
   - `lint-imports` and the quality gate exit 0.
 - **Ledger:** S2 integration agent=mx-feature fix-rounds=3 gates-first-pass=n (fix 3 followed an `mx-autonomous` plan; the CI and `/code-review` fixes are not counted as rounds).
 - **Not verified:** native Windows I/O; live providers and vendor portals; the full suite (weekly).
