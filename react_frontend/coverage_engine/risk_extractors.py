@@ -52,12 +52,28 @@ _STRESS_HEADER = re.compile(r"(?:base|downside|stress|severe|upside|control|s[0-
 _SCENARIO_SEP = re.compile(r"\s+[—–-]\s+")
 _FULCRUM_COLS = ("fulcrum class/range", "fulcrum class", "fulcrum")
 _FULCRUM_SCENARIO = ("scenario/ev range", "scenario")
-_PERIMETER = r"consolidated(?: group)?|restricted (?:subsidiary group|group|subsidiaries)(?: only)?"
-_PERIMETER_PREFIX = re.compile(
-    rf"^(?:entity perimeter:\s*)?({_PERIMETER})(?=\s+as of\b|\s*[,;.]|$)", re.IGNORECASE
+_PERIMETER = re.compile(
+    r"(?:entity perimeter:\s*)?"
+    r"(consolidated(?: group)?|restricted (?:subsidiary group|group|subsidiaries)(?: only)?)"
 )
-_PERIMETER_TERM = re.compile(rf"\b(?:{_PERIMETER})\b", re.IGNORECASE)
-_BASIS_DATE = re.compile(r"\bas of\s+(\d{4}-\d{2}-\d{2})\b", re.IGNORECASE)
+_SCOPE_COLS = ("entity perimeter", "consolidation basis", "perimeter")
+_BASIS_COLS = ("basis and limitation", "basis")
+_DATE_COLS = ("as of", "as of date", "as-of date")
+_LIQ_CHART = "Chart data: liquidity"
+_MAT_CHART = "Chart data: debt maturities"
+_BASIS_CITATION = re.compile(r"(?:^|, )(?:(?:source|basis): )?annual report p\. [0-9]+\.$")
+_BASIS_PART = re.compile(r"[,;]|\s+(?=as (?:of|at)\b|(?:includ|exclud)(?:ing|es)\b)")
+_BASIS_DATE = re.compile(r"as (?:of|at)\b\s*(.*)")
+_ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_SCOPE_QUALIFIER = re.compile(
+    r"(includ|exclud)(?:ing|es) (?:the )?"
+    r"((?:[\w'-]+ ){0,12}(?:subsidiar(?:y|ies)|entit(?:y|ies)|operations?|facilit(?:y|ies)|"
+    r"vehicles?|ltd|limited|plc|llc|inc))"
+)
+_UNRESOLVED_SCOPE = re.compile(
+    r"\b(?:and|or|but|except|unless|only|not|without|outside|all|certain|some|other|"
+    r"unknown|unidentified|unspecified|undisclosed)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -71,11 +87,18 @@ class MaturityBar:
 
 
 @dataclass(frozen=True)
+class _BasisClaims:
+    perimeter: str | None = None
+    qualifiers: frozenset[tuple[str, str]] = frozenset()
+    as_of: date | None = None
+    gap: str | None = None
+
+
+@dataclass(frozen=True)
 class _RiskBasis:
-    perimeter: str | None
+    claims: _BasisClaims
     basis: str
     source: str
-    as_of: str
 
 
 @dataclass(frozen=True)
@@ -287,17 +310,109 @@ def _perimeter_key(perimeter: str | None) -> str | None:
     return normalized if _gap(normalized) is None else None
 
 
-def _maturity_basis(row: Sequence[str], idx: Mapping[str, int]) -> _RiskBasis:
-    basis = _c(row, idx, "basis and limitation", "basis")
-    perimeter = _perimeter_key(_c(row, idx, "entity perimeter", "consolidation basis", "perimeter"))
-    if not perimeter and (match := _PERIMETER_PREFIX.match(basis)):
-        perimeter = _perimeter_key(match[1])
-    if any(_perimeter_key(term) != perimeter for term in _PERIMETER_TERM.findall(basis)):
-        perimeter = None
-    stated_date = _c(row, idx, "as of", "as of date", "as-of date")
-    if not stated_date and (match := _BASIS_DATE.search(basis)):
-        stated_date = match[1]
-    return _RiskBasis(perimeter, basis, _c(row, idx, "source"), stated_date)
+def _date_claim(value: str) -> _BasisClaims:
+    if _ISO_DAY.fullmatch(value):
+        try:
+            return _BasisClaims(as_of=date.fromisoformat(value))
+        except ValueError:
+            pass
+    return _BasisClaims(gap="has an invalid or unrecognized observation date")
+
+
+def _basis_part(text: str) -> _BasisClaims:
+    if match := _BASIS_DATE.fullmatch(text):
+        return _date_claim(match[1])
+    if match := _PERIMETER.fullmatch(text):
+        return _BasisClaims(perimeter=_perimeter_key(match[1]))
+    if (match := _SCOPE_QUALIFIER.fullmatch(text)) and not _UNRESOLVED_SCOPE.search(match[2]):
+        return _BasisClaims(qualifiers=frozenset({(match[1], match[2])}))
+    return _BasisClaims(gap="has an unproven entity perimeter or qualification")
+
+
+def _reconcile_basis(claims: Sequence[_BasisClaims], *, same_scope: bool = False) -> _BasisClaims:
+    if gap := next((claim.gap for claim in claims if claim.gap), None):
+        return _BasisClaims(gap=gap)
+    dates = {claim.as_of for claim in claims if claim.as_of is not None}
+    if len(dates) > 1:
+        return _BasisClaims(gap="has conflicting observation dates")
+    perimeters = {claim.perimeter for claim in claims if claim.perimeter is not None}
+    scopes = {
+        (claim.perimeter, claim.qualifiers)
+        for claim in claims
+        if claim.perimeter or claim.qualifiers
+    }
+    if len(perimeters) > 1 or (same_scope and len(scopes) > 1):
+        return _BasisClaims(gap="has conflicting entity perimeters or qualifications")
+    qualifiers = frozenset(qualifier for claim in claims for qualifier in claim.qualifiers)
+    if len(qualifiers) != len({entity for _, entity in qualifiers}):
+        return _BasisClaims(gap="has contradictory entity inclusions and exclusions")
+    return _BasisClaims(next(iter(perimeters), None), qualifiers, next(iter(dates), None))
+
+
+def _written_basis(value: str) -> _BasisClaims:
+    normalized = " ".join(value.casefold().split())
+    scope_and_date = _BASIS_CITATION.sub("", normalized).removesuffix(".").strip()
+    return _reconcile_basis(
+        [_basis_part(part.strip()) for part in _BASIS_PART.split(scope_and_date) if part.strip()]
+    )
+
+
+def _chart_basis(sections: SectionsArg, heading: str) -> tuple[_BasisClaims, list[str]]:
+    sections = sections or ()
+    matches = [
+        i
+        for i, section in enumerate(sections)
+        if isinstance(section, Mapping)
+        and _text(section.get("heading")).casefold() == heading.casefold()
+    ]
+    if not matches:
+        return _BasisClaims(), []
+    if len(matches) > 1 or _has_chart_subsection(sections, matches[0]):
+        return _BasisClaims(gap="has unresolved chart sections"), []
+    blocks = [
+        block for block in _items(sections[matches[0]].get("blocks")) if isinstance(block, Mapping)
+    ]
+    notes = [_text(block.get("text")) for block in blocks if block.get("type") == "text"]
+    if sum(block.get("type") == "table" for block in blocks) > 1 or any(
+        _text(block.get("type")) not in {"table", "text"} for block in blocks
+    ):
+        return _BasisClaims(gap="has unresolved chart tables"), notes
+    claims = [
+        _written_basis(re.sub(r"^(?:note|basis):\s*", "", line.strip(), flags=re.IGNORECASE))
+        for note in notes
+        for line in note.splitlines()
+        if line.strip()
+    ]
+    return _reconcile_basis(claims), notes
+
+
+def _has_chart_subsection(sections: Sequence[Mapping[str, Any]], index: int) -> bool:
+    if index + 1 >= len(sections) or not isinstance(sections[index + 1], Mapping):
+        return False
+    level = sections[index].get("level")
+    following = sections[index + 1].get("level")
+    return isinstance(level, int) and isinstance(following, int) and following > level
+
+
+def _maturity_basis(
+    row: Sequence[str],
+    table: TableData,
+    chart: tuple[_BasisClaims, list[str]],
+    period_date: date | None = None,
+) -> _RiskBasis:
+    headers, idx, _ = table
+    scope_fields = [
+        cell for h, cell in zip(headers, row) if h.casefold() in _BASIS_COLS + _SCOPE_COLS and cell
+    ]
+    date_fields = [cell for h, cell in zip(headers, row) if h.casefold() in _DATE_COLS and cell]
+    scope = _reconcile_basis([_written_basis(value) for value in scope_fields], same_scope=True)
+    section, notes = chart
+    claims = _reconcile_basis(
+        [scope, section, _BasisClaims(as_of=period_date), *map(_date_claim, date_fields)]
+    )
+    return _RiskBasis(
+        claims, "\n".join([*scope_fields, *date_fields, *notes]), _c(row, idx, "source")
+    )
 
 
 def _cov_24m(
@@ -306,13 +421,13 @@ def _cov_24m(
     liq: _Liquidity,
     perimeters: tuple[str | None, str | None],
     *,
-    require_stated_perimeter: bool,
+    published: bool,
 ) -> tuple[Fraction | None, str | None]:
     if as_of is None:
         return None, "as_of date not supplied"
     if liq.total is None or liq.unit is None:
         return None, "Liquidity (Cash and Undrawn committed facilities) not supplied"
-    gap = _coverage_basis_gap(schedule, as_of, liq, perimeters, require_stated_perimeter)
+    gap = _coverage_basis_gap(schedule, as_of, liq, perimeters, published)
     if gap is not None:
         return None, gap
     amounts, gap = _annual_amounts([bar for bar, _ in schedule], as_of.year, liq.unit)
@@ -325,21 +440,42 @@ def _coverage_basis_gap(
     as_of: date,
     liq: _Liquidity,
     perimeters: tuple[str | None, str | None],
-    require_stated_perimeter: bool,
+    published: bool,
 ) -> str | None:
-    if liq.end != as_of or liq.evidence.as_of not in ("", as_of.isoformat()):
+    if liq.end != as_of:
         return "Liquidity date does not match as_of"
     if (as_of.month, as_of.day) != (12, 31):
         return "Annual maturities cannot prove 24M coverage from this as_of date"
-    window = [basis for bar, basis in schedule if bar.year in (as_of.year + 1, as_of.year + 2)]
-    stated = [liq.evidence.perimeter, *(b.perimeter for b in window)]
+    liquidity = liq.evidence.claims
+    window = [
+        basis.claims for bar, basis in schedule if bar.year in (as_of.year + 1, as_of.year + 2)
+    ]
+    for label, claims in (("Liquidity", [liquidity]), ("Maturity schedule", window)):
+        if gap := _observation_gap(claims, as_of, published):
+            return f"{label} {gap}"
+    stated = [liquidity, *window]
+    scopes = {
+        (claim.perimeter, claim.qualifiers)
+        for claim in stated
+        if claim.perimeter or claim.qualifiers
+    }
     ep, lp = perimeters
-    if len(set(stated + [ep, lp]) - {None}) > 1 or (ep is None) != (lp is None):
-        return "Entity and liquidity perimeters do not match"
-    if require_stated_perimeter and None in stated:
-        return "Entity perimeter not supplied for liquidity or maturities"
-    if any(b.as_of not in ("", as_of.isoformat()) for b in window):
-        return "Maturity schedule date does not match as_of"
+    scopes.update((perimeter, frozenset()) for perimeter in (ep, lp) if perimeter is not None)
+    if len(scopes) > 1 or (ep is None) != (lp is None):
+        return "Liquidity and maturity entity perimeters or qualifications do not match"
+    return None
+
+
+def _observation_gap(claims: Sequence[_BasisClaims], cutoff: date, published: bool) -> str | None:
+    for claim in claims:
+        if claim.gap:
+            return claim.gap
+        if published and claim.perimeter is None:
+            return "has no proven entity perimeter"
+        if published and claim.as_of is None:
+            return "has no explicit observation date"
+        if claim.as_of not in (None, cutoff):
+            return "observation date does not match as_of"
     return None
 
 
@@ -365,7 +501,8 @@ def _annual_amounts(
 
 
 def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
-    _, idx, rows = _tbl(sections, "Chart data: liquidity") or ([], {}, [])
+    table = _tbl(sections, _LIQ_CHART) or ([], {}, [])
+    _, idx, rows = table
     dated = (
         (end, row)
         for row in rows
@@ -373,6 +510,11 @@ def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
         and (as_of is None or end <= as_of)
     )
     end, row = max(dated, key=lambda pair: pair[0], default=(None, []))
+    period = _c(row, idx, "period")
+    parsed = parse_period(period)
+    explicit = (
+        end if parsed and parsed.span == "date" and parsed.period_class < PeriodClass.PF else None
+    )
     cash = _dec(_c(row, idx, "cash"))
     undrawn = _dec(_c(row, idx, "undrawn committed facilities"))
     unit = _c(row, idx, "reporting unit", "unit")
@@ -383,10 +525,10 @@ def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
         total,
         unit if _unit(unit) is not None else None,
         end,
-        _c(row, idx, "period"),
+        period,
         cash,
         undrawn,
-        _maturity_basis(row, idx),
+        _maturity_basis(row, table, _chart_basis(sections, _LIQ_CHART), explicit),
     )
 
 
@@ -429,8 +571,9 @@ def extract_maturities_and_liquidity(
     liquidity_perimeter: str | None = None,
 ) -> MaturityLiquidityProfile:
     sec, schedule, stacked = _sec(markdown, sections), [], False
-    if (t := _tbl(sec, "Chart data: debt maturities")) is not None:
+    if (t := _tbl(sec, _MAT_CHART)) is not None:
         _, idx, rows = t
+        chart = _chart_basis(sec, _MAT_CHART)
         rd = [(r, _c(r, idx, *_SEN_COLS), _c(r, idx, "debt maturing", "amount")) for r in rows]
         amts = [_dec(ac) for _, _, ac in rd]
         sup = [s for (_, s, _), a in zip(rd, amts, strict=True) if a is not None]
@@ -440,15 +583,13 @@ def extract_maturities_and_liquidity(
             gap = None if a is not None else (_gap(ac) or ac)
             year = int(match[1]) if (match := _ANNUAL.fullmatch(per)) else None
             bar = MaturityBar(per, year, a, u, s if stacked and a is not None else None, gap)
-            schedule.append((bar, _maturity_basis(r, idx)))
+            schedule.append((bar, _maturity_basis(r, t, chart)))
     schedule.sort(key=lambda pair: _period_end(pair[0].period) or date.max)
     liquidity = _liquidity(sec, as_of)
     ep, lp = _perimeter_key(entity_perimeter), _perimeter_key(liquidity_perimeter)
     # Structured sections are the published Coverage handoff. Standalone Markdown callers can
     # also supply an explicit perimeter pair for fixtures and older source tables.
-    exact, cgap = _cov_24m(
-        schedule, as_of, liquidity, (ep, lp), require_stated_perimeter=sections is not None
-    )
+    exact, cgap = _cov_24m(schedule, as_of, liquidity, (ep, lp), published=sections is not None)
     ratio = analytics._rounded(exact) if exact is not None else None
     fraction = analytics._fraction_trace(exact) if exact is not None else None
     status = (
