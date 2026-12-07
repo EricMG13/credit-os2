@@ -33,6 +33,5 @@
  {"kind": "dict-keys", "file": "src/deploy_vii/contracts.py", "name": "_PRESETS", "prefix": "pathway:"},
  {"kind": "dict-keys", "file": "src/deploy_vii/contracts.py", "name": "_CAPS_USD", "prefix": "cap:"},
  {"kind": "ts-exports", "file": "web/src/pages/connected/coverage/coverageMath.ts", "prefix": "calc:coverage "},
- {"kind": "ts-exports", "file": "web/src/pages/connected/coverage/cohort.ts", "prefix": "calc:coverage "},
  {"kind": "ts-exports", "file": "web/src/pages/connected/coverage/direction.ts", "prefix": "calc:coverage "}
 ]

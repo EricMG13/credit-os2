@@ -52,6 +52,8 @@ const gone = (c: string) =>
   Response.json({ error: "snapshot_expired", currentRevision: c }, { status: 410 });
 function reply(address: string, rev?: string) {
   const { pathname: p, searchParams: q } = new URL(address, location.origin);
+  if (p.startsWith("/connected/screens") || p === "/connected/watchlists")
+    return new Response("{}", { status: 404 });
   if (p.endsWith("/meta")) return ok(meta);
   if (p === url) return ok(iss);
   if (p.endsWith("/issuer/peer")) return ok(peer);
@@ -133,7 +135,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
 it("falls back from a blank Loan Type to the projected asset class", async () => {
   mount(acme.key);
   const grid = await screen.findByRole("grid", { name: "Tranche and RV summary" });
-  expect(within(grid).getByText("bond")).toBeVisible();
+  expect(await within(grid).findByText("bond")).toBeVisible();
 });
 
 it.each([

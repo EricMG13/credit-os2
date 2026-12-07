@@ -24,10 +24,17 @@ function closing(text: string) {
   return null;
 }
 
-/** A name without the code that closes it; any other text as it is. */
+/** Removes a closing instrument code from a display name. */
 export function withoutInstrumentCode(text: string) {
   const found = closing(text);
   return found ? `${found.base}${found.marks}` : text;
+}
+
+/** RV captions may contain a raw FIGI even when no display name precedes it. */
+export function withoutRvInstrumentCode(text: string) {
+  return withoutInstrumentCode(text)
+    .replace(/(?:\s*[/,]\s*)?\bBBG[A-Z0-9]{9}\b/g, "")
+    .trim();
 }
 
 const INSTRUMENT_CODE = String.raw`(?:BL\d+(?: Corp)?|I\d+US(?: Index)?)`;

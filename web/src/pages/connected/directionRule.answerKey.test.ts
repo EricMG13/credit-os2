@@ -13,8 +13,6 @@
 //   export const DIRECTION_RULES: readonly DirectionRule[]; // the 15 rows of section 1.9.2, in any order
 import { describe, expect, it } from "vitest";
 import { changeTrend, DIRECTION, TYPED_DIRECTION } from "./coverage/direction";
-import { deltaOf, deltaTone, groupOf, rowsOf, type Delta } from "./coverage/model";
-import { build, fact } from "./coverage/replyFixture";
 import { DIRECTION_RULES, slug } from "./directionRule";
 import { exactDifference, movedColour, tone } from "./signal";
 
@@ -122,7 +120,7 @@ const B: readonly [string, string, string, string, Tone, string][] = [
   ["cp-2h/coverage-data/notches-to-next-trigger", "trigger_headroom", "2", "1", "worse", "worse"],
 ];
 
-// Fields with no row: the page passes no key, so deltaTone is none, and Trend words the move without a direction.
+// Fields with no rule: Trend words the move without a direction.
 const NO_ROW: readonly [string, string, string, string][] = [
   ["cp-1/coverage-data/ebitda-margin", "20", "22", "up"],
   ["cp-1/coverage-data/net-debt", "100", "90", "down"],
@@ -135,20 +133,6 @@ const NO_ROW: readonly [string, string, string, string][] = [
   ["cp-4/coverage-data/net-leverage", "4", "3", "down"],
 ];
 
-/** The real deltaOf over a two-period fixture, FY2023 then FY2024 (the pattern of deltaTone.answerKey.test.ts). */
-function delta(field: string, prior: string, current: string): Delta {
-  const data = build(
-    ["a"],
-    [fact("a", field, prior, "x", "FY2023", null), fact("a", field, current, "x", "FY2024")],
-  );
-  const group = groupOf(data.periodGroups, null);
-  const row = group ? rowsOf(data, group)[0] : undefined;
-  if (!row) throw new Error("the fixture lacks its row");
-  const found = deltaOf(row, data, field, field, "YoY");
-  if (!found) throw new Error(`no delta for ${field} ${prior} to ${current}`);
-  return found;
-}
-
 const word = (field: string, prior: string, current: string) =>
   changeTrend(field, { value: current, period: "FY2024" }, { value: prior, period: "FY2023" })
     ?.word;
@@ -160,11 +144,9 @@ describe("B: the badge and Coverage's Trend say the same thing", () => {
       const change = exactDifference(current, prior);
       expect(tone(key, change, current, prior)).toBe(expected);
       expect(word(field, prior, current)).toBe(trend);
-      expect(deltaTone(field, delta(field, prior, current))).toBe(expected);
     },
   );
-  it.each(NO_ROW)("%s %s to %s: no tone, Trend %s", (field, prior, current, trend) => {
-    expect(deltaTone(field, delta(field, prior, current))).toBe("none");
+  it.each(NO_ROW)("%s %s to %s: Trend %s", (field, prior, current, trend) => {
     expect(word(field, prior, current)).toBe(trend);
   });
 });

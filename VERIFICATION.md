@@ -4,6 +4,22 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Coverage W5 integration (#495–#504, #506, #507)
+
+- **Scope:** one integration PR (D276) merging #507's head (the stack #495–#506) over main after #567 and #568, with the previous PR manager's reconciled candidates carried by source commit. D-W4-01: Workbench is the only `/coverage` surface and 88 legacy Coverage files are retired; an AST import scan found zero surviving references. `direction.ts` and the retained `directionRule.answerKey.test.ts` assertions match main. D331: the client-side Screener sort keeps JS lowercase (casefold parity parked). W4 behaviour on main (D-W4-03, non-blank name selection, ranking tie key) holds.
+- **Checks:** with sockets on `2462d2335`: Coverage HTTP, IDOR, screens, watchlists answer keys, perf budget, auth deny-by-default and repo rules 142 passed. Codex sandbox: 1,663 offline Python tests; W4 frozen probes 17/17 and the seven TSX probe files; Workbench vitest 114; typecheck, knip, ESLint, lint-imports and the quality gate exit 0. In-process query-miss p95 on a quieter host: 34 ms (150 issuers, budget 50) and 131 ms (1,000 issuers, budget 200).
+- **Fixes:** Codex adversary review raised six figure Mediums and a perf regression; fixes 1–2 (`e4705fe0d`) fixed them and restored the 1,000-issuer p95 to #507's cost. Fix 3 (`8168905fb`) parsed qualified bases; re-review 2 still found a nested inclusion computing. Owner D348 replaced the parsing: 24M liquidity coverage is computed only when both sides are the plain consolidated group at the same date, else withheld with a reason (fix 4); D350 reads an undated row as its handoff's date (fix 5, `85fec0dc5`). The frozen probe `probes-r2/...::test_identically_named_legal_perimeter_computes` fails by ruling (D348).
+- **Checks (fix 5):** risk extractors and risk answer key 30 passed; W4/W5 frozen probes 25 passed; nine TSX probes and the direction answer key 114 passed; targeted Coverage suite 661 passed and answer keys 523 passed with the 71 socket-bound nodes deselected; `lint-imports` and the quality gate exit 0.
+- **Perf (CI):** after the main merge, the rebuilt-cache miss missed its 50 ms budget. Field availability is now kept with the authorized projection (`c1510895f`), and trace records are stored as compact JSON bytes (`a8f69b245`); retained objects per 20 misses fell from 8,933 to 120. The real test passed 3/3 locally against #507 at a similar cost.
+- **Pre-merge and Claude reviews:**
+  - Pre-merge `mx-architect` (Fable, second account) found two Mediums: the Total liquidity and maturity-wall sums lacked `computed` and their Trace operands. Owner D351 allowed fix 6. Its re-review found a mixed ratio Trace (owner D357, fix 6b) and then a wrong group label (fix 6c, `7d2bcf6be`).
+  - `/security-review`: no findings.
+  - `/code-review`: one Medium, a shared cache cap; fixed at `518ae9d1f`.
+  - Lows L1–L3 and four code-review Lows are parked for the end batch.
+- **Checks at `518ae9d1f`:** Coverage, live, projections, answer keys and repo rules with sockets 1,153 passed, perf budget included.
+- **Perf harness (D375):** the miss benchmark held its 22 decoded replies, so a 25–28 ms generation-1 GC pause fell inside timed requests (about 60 ms on CI). It now checks and drops each reply (`877a5cd8d`); the requests, checks and 50 ms budget are unchanged. Local rebuilt p95 18.8 ms, budget test 3/3. The web overlaid-trends test has a 15 s timeout (`0d06c9570`).
+- **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
+
 ## 2026-12-07 — Signal S2 integration (#549–#556)
 
 - **Scope:** one integration PR (D276) merging #556's head (the stack #549–#555) over main `4bff29625`, after #567, #568 and #569. It carries owner decisions D-PR-29 and D-PR-37 to D-PR-43 from the previous PR manager's reconciled candidates.
@@ -967,20 +983,3 @@ Check: `s1-acceptance.cjs --landing all` on the served synthetic run (`3810aa5c6
 item 6 reads 524.0 px of 6 tracks at 1440 and 448.0 px of 8 tracks at 1024. `node --check` and prettier 0.
 
 - Not verified: 1280 (between the two measured widths, the 6/12 rule applies). CI 46933681400 success.
-
-## 2026-12-02 — Design grill L-S6c1: Coverage credit columns, StaleMark, R16 re-points (`7770890a4`)
-
-`design/base` `54035b8dd` → `7770890a4`. S6 (19 picks, `daa4d2ca1..79e1333f9`), no conflict; the tree equals S6's
-`79e1333f9` plus L-S2f, L-S4b1b and the records, minus S6's report. Keys C1a/C1b (deltaTone secured pin, GridView help heading,
-bento K4-8/9, fixture change 5, K1-1/K1-3 re-key, K2-7, K-SM, K-N-B items 1, 2, 3, 3a) and two key corrections that compare
-exactly; C1r/C1r-2 re-point the R16 tests to the credit columns by heading (PC-Q18, G-24); C2s `components/gap/StaleMark.tsx`
-(PC-Q5 ownership exception); C2 the credit columns Total lev, Secured lev and Composite rating (T4b credit half), Δ Int cover
-by column id (review M1). Keys in their own commits; each removed assertion is re-keyed to the thirteen default columns or
-replaced by an exact one. Gates: web gates 0 (902 files, 12,590 tests); audit, unused, duplication, build, test:scripts,
-test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base 54035b8dd` 0; Fallow 0; gitleaks 0; repo
-rules 0; compare_1_9 0. Browser: check-render Coverage `--stress --fixture` light, dark, dim 0 at 1440/1280/1024; K1-B 0,
-K4-B 0, K-N-B 0 (the served synthetic Northbridge run). S6's task reviews: no open High or Medium.
-
-- S6-C1a: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C1b: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C1r: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C2s: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C2: agent=mx-scaffold fix-rounds=1 gates-first-pass=n.
-- H3: S6's hold on `coverage/model.ts` ends here; T15 may land. Composite rating reads NR on the synthetic run (no desk); B+ and StaleMark's drawn 32 px row are L-S6c2.
-- Not verified: Impeccable (end of run; the 13 default columns scroll sideways in the 8-span card); the cross-page check (after L-S5c). CI 46933134871 success.

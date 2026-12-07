@@ -1,5 +1,7 @@
 import { requestAhead } from "../ahead";
 import type {
+  ComparePayload,
+  CompareRequest,
   CoverageApiError,
   CoverageEnvelope,
   IssuerDetail,
@@ -8,10 +10,66 @@ import type {
   QueryRow,
   QuerySpec,
   RecRefSelector,
+  SavedViewV2,
+  SavedViewWritePayload,
   ScopeSelector,
+  SeriesPayload,
+  SeriesRequest,
   TracePage,
+  Watchlist,
+  WatchlistWritePayload,
 } from "./workbenchTypes";
 export const COVERAGE_META_ADDRESS = "/connected/coverage/meta";
+const schemaHeaders = { "X-Coverage-Schema": "2" };
+const screens = "/connected/screens";
+const screenUrl = (id?: string) => `${screens}${id ? `/${encodeURIComponent(id)}` : ""}?schema=2`;
+export async function listViews(signal?: AbortSignal) {
+  const res = await fetch(screenUrl(), { headers: schemaHeaders, signal, cache: "no-store" });
+  if (res.status === 404) return null;
+  const { screens: views } = await readJson<{ screens: SavedViewV2[] }>(res, signal);
+  if (!Array.isArray(views)) throw new Error("Invalid saved views response.");
+  return views;
+}
+export async function saveView(view: SavedViewWritePayload, edit?: SavedViewV2) {
+  const res = await fetch(screenUrl(edit?.id), {
+    method: edit ? "PUT" : "POST",
+    headers: { ...schemaHeaders, "Content-Type": "application/json" },
+    body: JSON.stringify(edit ? { ...view, revision: edit.revision } : view),
+  });
+  return readJson<SavedViewV2>(res);
+}
+export async function deleteView(id: string) {
+  const res = await fetch(screenUrl(id), { method: "DELETE", headers: schemaHeaders });
+  return readJson<{ deleted: string }>(res);
+}
+const watchlists = "/connected/watchlists";
+const watchlistItem = (id: string) => `${watchlists}/${encodeURIComponent(id)}`;
+export const watchlistBody = (body: WatchlistWritePayload, revision?: number) =>
+  JSON.stringify(revision === undefined ? body : { ...body, revision });
+export const watchlistsApi = {
+  list: async (signal?: AbortSignal) => {
+    const res = await fetch(watchlists, { cache: "no-store", signal });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return null;
+    }
+    const { watchlists: items } = await readJson<{ watchlists: Watchlist[] }>(res, signal);
+    if (!Array.isArray(items)) throw new Error("Invalid watchlist collection.");
+    return items;
+  },
+  async save(body: string, id?: string) {
+    const res = await fetch(id ? watchlistItem(id) : watchlists, {
+      method: id ? "PUT" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+    return readJson<Watchlist>(res);
+  },
+  async remove(id: string) {
+    const res = await fetch(watchlistItem(id), { method: "DELETE" });
+    return readJson<{ deleted: string }>(res);
+  },
+};
 export const isEligibleRun = (row: QueryRow) =>
   !["Unverified", "Test preview"].includes(row.runState ?? "");
 
@@ -57,16 +115,21 @@ async function readError(response: Response): Promise<never> {
     response.headers.get("Retry-After") ?? undefined,
   );
 }
-async function read<T>(response: Response, signal?: AbortSignal): Promise<CoverageEnvelope<T>> {
+async function readJson<T>(response: Response, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
-  if (response.ok) return (await response.json()) as CoverageEnvelope<T>;
+  if (response.ok) return (await response.json()) as T;
   return readError(response);
 }
+const read = <T>(res: Response, signal?: AbortSignal) => readJson<CoverageEnvelope<T>>(res, signal);
 export async function fetchCoverageMeta(signal = new AbortController().signal) {
   signal.throwIfAborted();
   return read<MetaPayload>(await requestAhead(COVERAGE_META_ADDRESS, signal), signal);
 }
-function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortSignal) {
+async function postCoverage(
+  path: "query" | "export" | "series" | "compare",
+  spec: object,
+  signal?: AbortSignal,
+) {
   return fetch(`/connected/coverage/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,9 +138,10 @@ function postCoverage(path: "query" | "export", spec: QuerySpec, signal?: AbortS
     signal,
   });
 }
-async function runCoverageQuery(spec: QuerySpec, signal?: AbortSignal) {
-  return read<QueryPayload>(await postCoverage("query", spec, signal), signal);
-}
+const runCoverageQuery = (spec: QuerySpec, signal?: AbortSignal) =>
+  postCoverage("query", spec, signal).then((r) => read<QueryPayload>(r, signal));
+const fetchSeries = (spec: SeriesRequest, signal?: AbortSignal) =>
+  postCoverage("series", spec, signal).then((r) => read<SeriesPayload>(r, signal));
 type Refresh = (revision: string, meta?: CoverageEnvelope<MetaPayload>) => boolean;
 async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal) {
   if (!(error instanceof CoverageHttpError && error.expired)) throw error;
@@ -88,6 +152,28 @@ async function refreshRev(error: unknown, refresh: Refresh, signal?: AbortSignal
   return refresh(revision, meta) ? revision : null;
 }
 
+export async function seriesWithRevisionRecovery(
+  spec: SeriesRequest,
+  refresh: Refresh,
+  signal?: AbortSignal,
+) {
+  try {
+    return await fetchSeries(spec, signal);
+  } catch (error) {
+    const snapshotRevision = await refreshRev(error, refresh, signal);
+    if (!snapshotRevision) throw error;
+    return fetchSeries({ ...spec, snapshotRevision }, signal);
+  }
+}
+
+export async function fetchCompare(spec: CompareRequest, refresh: Refresh, signal: AbortSignal) {
+  try {
+    return await read<ComparePayload>(await postCoverage("compare", spec, signal), signal);
+  } catch (error) {
+    const revision = await refreshRev(error, refresh, signal);
+    if (!revision || revision === spec.snapshotRevision) throw error;
+  }
+}
 const MONITOR_PAGE_SIZE = 200;
 
 async function allMonitorRows(spec: QuerySpec, signal?: AbortSignal) {

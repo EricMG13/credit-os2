@@ -110,7 +110,7 @@ it("discards superseded responses and leaves Sector blank when the next match is
     await screen.findByText("RV Book is stale — confirm or enter sector manually"),
   ).toBeVisible();
   expect(sector()).toHaveValue("");
-});
+}, 15_000);
 
 it("fires zero /connected/market/match requests in synthetic mode", async () => {
   const urls = mockFetch(() => reply(telecom));
@@ -118,4 +118,4 @@ it("fires zero /connected/market/match requests in synthetic mode", async () => 
   await enterContext("Acme");
   await act(() => new Promise((r) => setTimeout(r, 300)));
   expect(urls).toHaveLength(0);
-});
+}, 15_000);

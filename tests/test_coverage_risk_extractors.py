@@ -14,14 +14,18 @@ from react_frontend.coverage_engine.risk_extractors import (
 
 PROOF = Path(__file__).resolve().parent.parent / "proof/handoffs"
 END = date(2025, 12, 31)
+CONSOLIDATED = "Consolidated group as of 2025-12-31"
 LIQ = "Chart data: liquidity\nPeriod | Cash | Undrawn committed facilities | Unit"
 MAT = "Chart data: debt maturities\nPeriod | Seniority | Debt maturing | Unit"
 COV = """Chart data: covenant headroom
 Test | Threshold | Current | Headroom | Direction | Unit | Test date | Waiver | Applies"""
 
 
-def _table(data: str) -> str:
+def _table(data: str, *, basis: str = "") -> str:
     heading, header, *rows = data.splitlines()
+    if basis:
+        header += " | Basis"
+        rows = [f"{row} | {basis}" for row in rows]
     rule = " | ".join(["---"] * (header.count("|") + 1))
     return f"### {heading}\n" + "".join(f"| {row} |\n" for row in (header, rule, *rows)) + "\n"
 
@@ -83,12 +87,15 @@ Current | 5x | Not disclosed | 0.8x | max | x | 2025-03-31 | None | Yes""")
 
 
 def test_stacked_maturities_sort_and_require_matching_units() -> None:
-    md = _table(f"{LIQ}\nFY2025 | 200 | 400 | US$m") + _table(f"""{MAT}
+    md = _table(f"{LIQ}\nFY2025 | 200 | 400 | US$m", basis=CONSOLIDATED) + _table(
+        f"""{MAT}
 Thereafter | 1L | 10 | US$m
 FY2027 | 1L | 150 | USD millions
 FY2026 | 1L | 100 | USD millions
 FY2026 | 2L | 50 | USD millions
-2028+ | Not supplied: no split | Not supplied: missing | US$m""")
+2028+ | Not supplied: no split | Not supplied: missing | US$m""",
+        basis=CONSOLIDATED,
+    )
     prof = extract_maturities_and_liquidity(markdown=md, as_of=END)
     assert prof.stacked_by_seniority and prof.seniority_note is None
     periods = [b.period for b in prof.annual_bars]
@@ -107,8 +114,16 @@ def test_24m_withholds_invalid_annual_inputs() -> None:
         ("FY2026", -100, "US$m", "Negative maturity amount"),
         ("FY2026", 100, "", "Liquidity (Cash and Undrawn committed facilities) not supplied"),
     ):
-        md = _table(f"{LIQ}\nFY2025 / 2025-12-31 | 300 | 300 | {unit}\nFY2024 | 200 | 200 | {unit}")
-        md += _table(f"{MAT}\n{period} | | {amount} | {unit}\nFY2027 | | 100 | {unit}")
+        md = _table(
+            f"{LIQ}\nFY2025 / 2025-12-31 | 300 | 300 | {unit}\nFY2024 | 200 | 200 | {unit}",
+            basis=CONSOLIDATED,
+        ).replace(
+            f"FY2024 | 200 | 200 | {unit} | {CONSOLIDATED}",
+            f"FY2024 | 200 | 200 | {unit} | Consolidated group as of 2024-12-31",
+        )
+        md += _table(
+            f"{MAT}\n{period} | | {amount} | {unit}\nFY2027 | | 100 | {unit}", basis=CONSOLIDATED
+        )
         prof = extract_maturities_and_liquidity(markdown=md, as_of=END)
         assert (prof.coverage_24m_status, prof.coverage_24m_gap) == ("withheld", gap)
         assert not prof.stacked_by_seniority
@@ -116,6 +131,38 @@ def test_24m_withholds_invalid_annual_inputs() -> None:
         assert extract_maturities_and_liquidity(markdown=md).total_liquidity == 600
         old = extract_maturities_and_liquidity(markdown=md, as_of=date(2024, 12, 31))
         assert old.total_liquidity == 400
+
+
+def test_24m_withholds_identically_qualified_bases() -> None:
+    for basis in (
+        "Consolidated group excluding UK subsidiaries as of 2025-12-31",
+        "Consolidated group including UK subsidiaries as of 2025-12-31",
+        "Restricted subsidiary group as of 2025-12-31",
+        "Acme Funding LLC as of 2025-12-31",
+    ):
+        markdown = _table(f"{LIQ}\nFY2025 | 325 | 275 | US$m", basis=basis) + _table(
+            f"{MAT}\nFY2026 | | 210 | US$m\nFY2027 | | 90 | US$m", basis=basis
+        )
+        prof = extract_maturities_and_liquidity(markdown=markdown, as_of=END)
+        assert (prof.coverage_24m_status, prof.coverage_24m_ratio) == ("withheld", None), basis
+        assert prof.coverage_24m_gap and not prof.coverage_24m_operands
+
+
+def test_24m_inherits_handoff_date_for_undated_consolidated_rows() -> None:
+    basis = "Consolidated group"
+    liquidity = _table(f"{LIQ}\nFY2025 | 325 | 275 | US$m", basis=basis)
+    maturities = _table(f"{MAT}\nFY2026 | | 210 | US$m\nFY2027 | | 90 | US$m", basis=basis)
+    prof = extract_maturities_and_liquidity(markdown=liquidity + maturities, as_of=END)
+    assert (prof.coverage_24m_status, prof.coverage_24m_ratio) == ("computed", Decimal("2.00"))
+    assert prof.coverage_24m_gap is None
+
+    for mismatch in (
+        liquidity.replace(basis, f"{basis} as of 2024-12-31") + maturities,
+        liquidity + maturities.replace(basis, f"{basis} as of 2024-12-31", 1),
+    ):
+        prof = extract_maturities_and_liquidity(markdown=mismatch, as_of=END)
+        assert (prof.coverage_24m_status, prof.coverage_24m_ratio) == ("withheld", None)
+        assert prof.coverage_24m_gap and not prof.coverage_24m_operands
 
 
 def test_recovery_bounds_units_and_fulcrum() -> None:

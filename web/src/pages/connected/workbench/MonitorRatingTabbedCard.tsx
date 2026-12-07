@@ -46,7 +46,7 @@ const AVG_S =
   "net_debt_to_ebitda net_leverage|total_debt_to_ebitda gross_leverage|ebitda_to_cash_interest|dm|ytm".split(
     "|",
   );
-const M = "text-small text-text-secondary";
+const M = "text-small text-text-small-strong";
 const NO_IDX = ["RV Book not loaded", "No Index Statistics supplied in the loaded RV Book"];
 const P_GRID = "grid grid-cols-1 gap-x-4 gap-y-1 text-caption tabular-nums min-[420px]:grid-cols-2";
 const ok = (v: number | null | undefined): v is number => v != null && Number.isFinite(v);
@@ -229,7 +229,7 @@ export function MonitorRatingTabbedCard(
         <span aria-hidden="true" className="h-2 rounded-full bg-surface-subtle">
           {c > 0 && <span className="block h-full rounded-full bg-text-link" style={st} />}
         </span>
-        <span className="text-right text-text-secondary">{c}</span>
+        <span className="text-right text-text-small-strong">{c}</span>
       </div>
     );
   });
@@ -342,7 +342,7 @@ export function MonitorRatingTabbedCard(
           )}
         </TabPanel>
         <TabPanel id="averages" className="grid gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-caption text-text-secondary">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-text-small-strong">
             <Badge size="sm">computed</Badge>
             <span>n ≥ 3 per metric · Unverified &amp; preview excluded</span>
           </div>

@@ -54,7 +54,7 @@ function recordedValues(raw: unknown): Recorded[] | null {
 }
 
 /** A number written with an exponent as the same number in plain decimals, digit for digit. */
-function plainDecimal(text: string) {
+export function plainDecimal(text: string) {
   const parts = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/u.exec(text.trim());
   if (!parts) return text;
   const digits = `${parts[2] ?? ""}${parts[3] ?? ""}`;

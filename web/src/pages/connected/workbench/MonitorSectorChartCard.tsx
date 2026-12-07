@@ -18,7 +18,7 @@ const MODES = [
   ["ebitda_margin", "Median EBITDA Margin (%)", "%"],
   ["market_1m", "Market Δ1M Price (pts)", "pts"],
 ] as const;
-const M = "text-text-secondary";
+const M = "text-text-small-strong";
 const LI =
   "grid grid-cols-[minmax(7rem,1.2fr)_minmax(6rem,1.4fr)_auto_auto] items-center gap-3 py-1.5";
 export const fmtGrid = (v: string | number | null | undefined, u: string) =>

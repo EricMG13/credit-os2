@@ -2,10 +2,12 @@
 
 import json
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Mapping
 from contextlib import suppress
+from datetime import date
 from decimal import Decimal, InvalidOperation
-from itertools import chain
+from functools import partial
+from math import isfinite
 from typing import Any
 from urllib.parse import SplitResult, parse_qsl, unquote
 
@@ -26,6 +28,7 @@ EXPORT_PATH = "/connected/coverage/export"
 ISSUER_RE = re.compile(r"/connected/coverage/issuer/([0-9A-Za-z._~!*()':%-]{1,3072})")
 TRACE_RE = re.compile(r"/connected/coverage/trace/([0-9A-Za-z._~!*()':%-]{1,3072})")
 MAX_BODY = 64 * 1024
+MAX_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
 
 _K = ("watchlistId", "portfolioScope", "runFolder")
 _SCOPE = {"scopeKind": "kind", "scopeKey": "key"} | {k: k for k in _K}
@@ -147,63 +150,216 @@ def _get_request(query: str, endpoint: str, key: str) -> tuple[str, dict[str, An
     return key, result
 
 
-def _json_fits(value: Envelope, encoder: json.JSONEncoder) -> bool:
-    """Size a JSON response in UTF-8 without encoding a large string in one allocation."""
-    remaining, end, enc = 4 * 1024 * 1024, object(), encoder.encode
-    stack: list[Iterator[Any]] = [iter((value,))]
-    while stack and remaining >= 0:
-        check_deadline()
-        if (item := next(stack[-1], end)) is end:
-            stack.pop()
-        elif isinstance(item, (dict, list, tuple)):
-            size = len(item)
-            remaining -= 2 + max(0, size - 1) * len(encoder.item_separator)
-            if isinstance(item, dict):
-                remaining -= size * len(encoder.key_separator)
-                pairs = ((k if isinstance(k, str) else enc(k), v) for k, v in item.items())
-                stack.append(chain.from_iterable(pairs))
-            else:
-                stack.append(iter(item))
-        elif isinstance(item, str):
-            remaining -= 2
-            if len(item) > remaining:
+_JSON_ENCODE = json.JSONEncoder(ensure_ascii=False, allow_nan=False).encode
+_STR_CHUNK = 16_384
+
+
+def _small_decimal(value: Decimal) -> str | None:
+    return str(value) if value.is_finite() else None
+
+
+_FAST_SAFE = json.JSONEncoder(ensure_ascii=False, allow_nan=False, default=_small_decimal).encode
+
+
+def _small_json_value(value: Any, kind: type[Any], safe: bool) -> bool:
+    if kind is bool or value is None:
+        return True
+    if kind is int:
+        return int.bit_length(value) <= 128
+    if kind is float:
+        return isfinite(value)
+    return (
+        safe
+        and kind is Decimal
+        and Decimal.__sizeof__(value) == Decimal.__basicsize__
+        and abs(value.adjusted()) <= 100
+    )
+
+
+def _small_json_dict(value: dict[str, Any], safe: bool) -> bool:
+    """Bound the native encoder's input by depth, entry count and total text length."""
+    stack: list[tuple[dict[str, Any] | list[Any] | tuple[Any, ...], int]] = [(value, 0)]
+    entries = chars = 0
+    while stack:
+        node, depth = stack.pop()
+        entries += 1 + len(node)
+        if depth > 12 or entries > 1_998:
+            return False
+        if isinstance(node, dict):
+            if not all(type(key) is str for key in node):
                 return False
-            for start in range(0, len(item), 65536):
-                check_deadline()
-                part = enc(item[start : start + 65536]).encode("utf-8")
-                if (remaining := remaining - (len(part) - 2)) < 0:
-                    return False
+            chars += sum(map(len, node))
+        for item in node.values() if isinstance(node, dict) else node:
+            kind = type(item)
+            if kind is str:
+                chars += len(item)
+            elif kind in (dict, list, tuple):
+                stack.append((item, depth + 1))
+            elif not _small_json_value(item, kind, safe):
+                return False
+        if chars > _STR_CHUNK:
+            return False
+    return True
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def _dec_over(value: Decimal, extra: int, adj: int, rem: int) -> bool:
+    if extra > 4096:
+        lo, hi = (extra // 8 - 1) * 19 + 1, (extra // 8) * 19
+        if lo > rem or hi + max(8, 4 + len(str(abs(adj)))) <= rem:
+            return lo > rem
+        q = (k for k in range(lo, hi + 1) if value.same_quantum(Decimal(f"1e{adj + 1 - k}")))
+        n = next(q, 0)
+    elif extra <= 0 and rem >= 128:
+        return False
+    else:
+        n = len(value.as_tuple().digits)
+    exp, s = adj + 1 - n, int(value.is_signed())
+    if n == 0:
+        return True
+    if exp <= 0 and adj >= -6:
+        return s + (n if exp == 0 else n + 1 if adj >= 0 else 2 - exp) > rem
+    return s + n + (n > 1) + 2 + len(str(abs(adj))) > rem
+
+
+class _Enc:
+    __slots__ = ("buf", "kcache", "limit", "ops", "safe", "seen", "vcache")
+
+    def __init__(self, limit: int, *, safe: bool = False) -> None:
+        self.buf, self.limit, self.safe, self.ops = bytearray(), limit, safe, 0
+        self.kcache: dict[str, bytes] = {}
+        self.vcache: dict[str, bytes] = {}
+        self.seen: set[int] = set()
+
+    def _sv(self, text: str, suffix: bytes = b"") -> bytes:
+        cache, cap = (self.kcache, 512) if suffix else (self.vcache, 1024)
+        if (b := cache.get(text)) is None:
+            b = _JSON_ENCODE(text).encode("utf-8") + suffix
+            if len(cache) < cap:
+                cache[text] = b
+        return b
+
+    def write_str(self, text: str) -> None:
+        if len(self.buf) + 2 + len(text) > self.limit:
+            raise _TooLarge
+        if len(text) <= _STR_CHUNK:
+            self.buf.extend(self._sv(text) if len(text) <= 128 else _JSON_ENCODE(text).encode())
+            return
+        self.buf.extend(b'"')
+        for i in range(0, len(text), _STR_CHUNK):
+            check_deadline()
+            self.buf.extend(_JSON_ENCODE(text[i : i + _STR_CHUNK]).encode()[1:-1])
+            if len(self.buf) + 1 > self.limit:
+                raise _TooLarge
+        self.buf.extend(b'"')
+
+    def write_decimal(self, value: Decimal) -> None:
+        if not value.is_finite():
+            self.buf.extend(b"null")
+            return
+        rem = self.limit - len(self.buf) - 2 - len(self.seen)
+        extra, adj = Decimal.__sizeof__(value) - type(value).__basicsize__, value.adjusted()
+        if rem <= 0 or abs(adj) > self.limit or _dec_over(value, extra, adj, rem):
+            raise _TooLarge
+        self.buf.extend(f'"{value}"'.encode("ascii"))
+
+    def write_key(self, key: Any) -> None:
+        if type(key) is str and len(key) <= 128:
+            self.buf.extend(self._sv(key, b": "))
+        elif isinstance(key, str):
+            self.write_str(str(key))
+            self.buf.extend(b": ")
+        elif key is None or (self.safe and isinstance(key, float) and not isfinite(key)):
+            self.buf.extend(b'"null": ')
         else:
-            remaining -= len(enc(item).encode("utf-8"))
-    return remaining >= 0
+            raw = _JSON_ENCODE(key if isinstance(key, (bool, int, float)) else {key: 0})
+            self.buf.extend(f'"{raw}": '.encode())
+        if len(self.buf) > self.limit:
+            raise _TooLarge
+
+    def write_container(self, obj: Mapping[Any, Any] | list[Any] | tuple[Any, ...]) -> None:
+        is_dict = type(obj) is dict or (type(obj) not in (list, tuple) and isinstance(obj, Mapping))
+        if len(self.buf) + 2 + max(0, len(obj) * (5 if is_dict else 3) - 2) > self.limit:
+            raise _TooLarge
+        if (oid := id(obj)) in self.seen:
+            raise ValueError("Circular reference detected")
+        self.seen.add(oid)
+        try:
+            self.buf.append(123 if is_dict else 91)
+            for idx, entry in enumerate(obj.items() if isinstance(obj, Mapping) else obj):
+                if idx:
+                    self.buf.extend(b", ")
+                if is_dict:
+                    self.write_key(entry[0])
+                self.write(entry[1] if is_dict else entry)
+            self.buf.append(125 if is_dict else 93)
+        finally:
+            self.seen.remove(oid)
+
+    def write(self, value: Any) -> None:
+        self.ops += 1
+        if self.ops & 255 == 0:
+            check_deadline()
+        kind = type(value)
+        if kind is str and len(value) <= _STR_CHUNK:
+            self.buf.extend(self._sv(value) if len(value) <= 64 else _JSON_ENCODE(value).encode())
+        elif kind is int:
+            self.buf.extend(str(value).encode("ascii"))
+        elif kind is bool:
+            self.buf.extend(b"true" if value else b"false")
+        elif value is None:
+            self.buf.extend(b"null")
+        elif kind is dict or kind is list or kind is tuple:
+            self.write_container(value)
+        else:
+            self._write_other(value, kind)
+        if len(self.buf) > self.limit:
+            raise _TooLarge
+
+    def _write_other(self, value: Any, kind: type[Any]) -> None:
+        if (kind is Decimal or isinstance(value, Decimal)) and self.safe:
+            self.write_decimal(value)
+        elif isinstance(value, str):
+            self.write_str(str(value))
+        elif kind is float and self.safe and not isfinite(value):
+            self.buf.extend(b"null")
+        elif isinstance(value, (list, tuple)) or (self.safe and isinstance(value, Mapping)):
+            self.write_container(value)
+        elif self.safe and isinstance(value, date):
+            self.buf.extend(self._sv(value.isoformat()))
+        else:
+            self.buf.extend(_JSON_ENCODE(value).encode("utf-8"))
 
 
-def _fit_query_page(payload: Envelope, encoder: json.JSONEncoder) -> Envelope | None:
-    """Shorten the current page without changing its offset, revision or total."""
-    data = payload["data"]
-    rows = data["rows"]
-    while len(rows) > 1:
+def _encode_bounded(
+    value: Any, limit: int = MAX_JSON_RESPONSE_BYTES, *, safe: bool = False
+) -> bytes | None:
+    check_deadline()
+    if type(value) is dict and limit >= 262_144 and _small_json_dict(value, safe):
+        raw = (_FAST_SAFE if safe else _JSON_ENCODE)(value).encode("utf-8")
         check_deadline()
-        rows = rows[: len(rows) // 2]
-        shortened = dict(payload, data=dict(data, rows=rows))
-        if _json_fits(shortened, encoder):
-            return shortened
-    return None
+        return raw if len(raw) <= limit else None
+    enc = _Enc(limit, safe=safe)
+    try:
+        enc.write(value)
+    except _TooLarge:
+        return None
+    check_deadline()
+    return bytes(enc.buf)
 
 
-def _json_reply(payload: Envelope | None, *, query_page: bool = False) -> http_base.Reply:
+_encode_safe = partial(_encode_bounded, safe=True)
+
+
+def _json_reply(payload: Envelope | None) -> http_base.Reply:
     if payload is None:
         return _error(404, "not_found", "Coverage item not found.")
-    encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False)
-    if not _json_fits(payload, encoder):
-        payload = _fit_query_page(payload, encoder) if query_page else None
-        if payload is None:
-            return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
-    encoded = bytearray()
-    for chunk in encoder.iterencode(payload):
-        check_deadline()
-        encoded.extend(chunk.encode("utf-8"))
-    return http_base.Reply(200, bytes(encoded), {"Content-Type": http_base.JSON, **_NO_STORE})
+    if (encoded := _encode_bounded(payload)) is None:
+        return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
+    return http_base.Reply(200, encoded, {"Content-Type": http_base.JSON, **_NO_STORE})
 
 
 def _dispatch(
@@ -219,8 +375,14 @@ def _dispatch(
         cd = f'attachment; filename="{filename}"'
         hdrs = _NO_STORE | {"Content-Type": "text/csv; charset=utf-8", "Content-Disposition": cd}
         return http_base.Reply(200, content, hdrs)
-    method = {QUERY_PATH: service.query, SERIES_PATH: service.series, COMPARE_PATH: service.compare}
-    return _json_reply(method[endpoint](principal, data), query_page=endpoint == QUERY_PATH)
+    if endpoint == QUERY_PATH:
+        if (raw := service.query_json(principal, data, _encode_safe)) is None:
+            return _error(413, "response_too_large", "Coverage response exceeds 4 MiB.")
+        return http_base.Reply(200, raw, {"Content-Type": http_base.JSON, **_NO_STORE})
+    method = (
+        partial(service.series, presentation=True) if endpoint == SERIES_PATH else service.compare
+    )
+    return _json_reply(method(principal, data))
 
 
 def _prepare_request(

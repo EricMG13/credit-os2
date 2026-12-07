@@ -1,0 +1,220 @@
+import { useId, useState, type ReactNode } from "react";
+import { Alert } from "@/components/alert/Alert";
+import { Badge } from "@/components/base/badges/badges";
+import { Button } from "@/components/base/buttons/button";
+import { scrollRegion } from "../report/overview/useFrameWidth";
+import { buildQualitativeView, matchSpans, MAX_SEARCH } from "./qualitativeModel";
+import type { QueryPayload } from "./workbenchTypes";
+
+const FOCUS =
+  "min-h-8 min-w-8 outline-focus focus-visible:outline-2 focus-visible:outline-offset-2";
+const INPUT = `flex-1 min-w-64 rounded-ds-sm border border-border-control bg-surface-card px-3 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`;
+const WRAP = "align-top wrap-anywhere whitespace-normal py-2";
+const CARD = "cs-cov-card col-span-12 grid min-w-0 gap-4";
+const HDR = "flex flex-wrap items-center justify-between gap-2";
+const H3 = "text-base font-semibold text-text-primary";
+const MUTED = "text-small text-text-small-strong";
+const MARK = "rounded-ds-xs bg-action-subtle-hover px-0.5 text-text-primary";
+const LNK = {
+  size: "sm" as const,
+  color: "link-gray" as const,
+  className: `${FOCUS} whitespace-normal! text-left`,
+};
+const TERT = { size: "sm" as const, color: "tertiary" as const, className: FOCUS };
+const Dash = () => <span className="text-text-small-strong">–</span>;
+
+function Highlight({ text, terms }: { text: string; terms: readonly string[] }) {
+  const spans = matchSpans(text, terms);
+  if (!spans.length) return <>{text}</>;
+  const out: ReactNode[] = [];
+  let at = 0;
+  for (const [s, e] of spans) {
+    if (s > at) out.push(text.slice(at, s));
+    out.push(
+      <mark key={s} className={MARK}>
+        {text.slice(s, e)}
+      </mark>,
+    );
+    at = e;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <>{out}</>;
+}
+
+type Props = {
+  data: QueryPayload;
+  showRec: boolean;
+  selectedIssuer?: string | null;
+  onIssuer: (key: string, event: { target: Element }) => void;
+  onTrace: (traceId: string, event: { target: Element }) => void;
+};
+
+export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTrace }: Props) {
+  const [search, setSearch] = useState("");
+  const searchId = useId();
+  const { terms, shown, status, items, disclosures, milestoneCount } = buildQualitativeView(
+    data,
+    search,
+    showRec,
+  );
+  const gridRegion = scrollRegion(true, "Qualitative research grid");
+
+  return (
+    <div className="grid grid-cols-12 gap-4">
+      <section className={CARD} aria-label="Structured research grid">
+        <div className={HDR}>
+          <h3 className={H3}>Structured research grid</h3>
+          <p role="status" aria-live="polite" className={`${MUTED} tabular-nums`}>
+            {status}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={searchId} className="text-small font-medium text-text-primary">
+            Search passages
+          </label>
+          <input
+            id={searchId}
+            type="search"
+            maxLength={MAX_SEARCH}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+            }}
+            placeholder="Literal filter (e.g. liquidity, covenant)"
+            autoComplete="off"
+            className={INPUT}
+          />
+          {search.length > 0 && (
+            <Button {...TERT} onPress={setSearch.bind(null, "")}>
+              Clear search
+            </Button>
+          )}
+        </div>
+        {terms.length > 0 && shown.length === 0 ? (
+          <p
+            className={`rounded-ds-sm border border-border-hairline bg-surface-subtle p-4 ${MUTED}`}
+          >
+            No qualitative passages match the current search.
+          </p>
+        ) : (
+          <div className="cs-cov-table-wrap" {...gridRegion}>
+            <table className="cs-cov-table" aria-label="Structured research grid table">
+              <thead>
+                <tr>
+                  {["Issuer", "Posture & Clearance", "Authorized passages", "Trace"].map((c) => (
+                    <th key={c} scope="col">
+                      {c}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map(({ entry: e }) => (
+                  <tr
+                    key={e.key}
+                    className={e.key === selectedIssuer ? "bg-surface-selected" : undefined}
+                    aria-current={e.key === selectedIssuer || undefined}
+                  >
+                    <th scope="row" className={WRAP}>
+                      <Button {...LNK} onPress={onIssuer.bind(null, e.key)}>
+                        <Highlight text={e.name} terms={terms} />
+                      </Button>
+                      {e.meta && (
+                        <div className="text-caption text-text-small-strong">
+                          <Highlight text={e.meta} terms={terms} />
+                        </div>
+                      )}
+                      {e.unverified && (
+                        <Badge size="sm" color="warning" className="mt-1">
+                          <Highlight text="Unverified" terms={terms} />
+                        </Badge>
+                      )}
+                    </th>
+                    <td className={WRAP}>
+                      {e.tags.length ? (
+                        e.tags.map(([l, v]) => (
+                          <p key={l} className="mt-1 first:mt-0">
+                            <span className="font-medium">{l}: </span>
+                            <Highlight text={v} terms={terms} />
+                          </p>
+                        ))
+                      ) : (
+                        <Dash />
+                      )}
+                    </td>
+                    <td className={WRAP}>
+                      {e.passages.length ? (
+                        e.passages.map((p, i) => (
+                          <p key={i} className="mt-2 first:mt-0 text-small text-text-primary">
+                            <Highlight text={p} terms={terms} />
+                          </p>
+                        ))
+                      ) : (
+                        <span className="text-text-small-strong">
+                          No qualitative passages supplied
+                        </span>
+                      )}
+                    </td>
+                    <td className="align-top">
+                      {e.traceId ? (
+                        <Button
+                          {...TERT}
+                          aria-label={`Trace ${e.name}`}
+                          onPress={onTrace.bind(null, e.traceId)}
+                        >
+                          Trace
+                        </Button>
+                      ) : (
+                        <Dash />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <section className={CARD} aria-label="Catalyst and decision timeline">
+        <div className={HDR}>
+          <h3 className={H3}>Catalyst & decision timeline</h3>
+          <span className={`${MUTED} tabular-nums`}>{milestoneCount}</span>
+        </div>
+        {disclosures.length > 0 && (
+          <Alert tone="warning" title="Withheld & excluded event disclosure">
+            <ul className="mt-1 list-disc space-y-1 pl-4">
+              {disclosures.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          </Alert>
+        )}
+        {items.length ? (
+          <ol className="divide-y divide-border-hairline text-small">
+            {items.map((item) => (
+              <li key={item.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
+                <time
+                  dateTime={/^\d{4}-\d{2}-\d{2}/.test(item.date) ? item.date : undefined}
+                  className="font-medium text-text-primary tabular-nums"
+                >
+                  {item.date}
+                </time>
+                <Button {...LNK} onPress={onIssuer.bind(null, item.issuerKey)}>
+                  {item.issuerName}
+                </Button>
+                <Badge size="sm" color="gray">
+                  {item.category}
+                </Badge>
+                <span className="text-text-primary">
+                  <Highlight text={item.summary} terms={terms} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className={MUTED}>No dated catalysts or decision milestones in active scope.</p>
+        )}
+      </section>
+    </div>
+  );
+}

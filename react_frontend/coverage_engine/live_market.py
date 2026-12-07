@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, timedelta
 from decimal import Decimal
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal
 
@@ -162,9 +163,12 @@ def capture_history(desk: market.Desk | None, inputs: MarketInputs, rows: list[R
             if snap and snap.book
             else None
         )
-        result = {"historyRetained": retain, "snapshotCount": count}
-        if retain and count >= 2 and day is not None:
-            result.update(_history_rows(db, rows, day))
+        result: Row = {"historyRetained": retain, "snapshotCount": count}
+        if retain and day is not None and snap is not None and snap.book is not None:
+            if count >= 2:
+                result.update(_history_rows(db, rows, day))
+            if count:
+                result["rvHistory"] = retained_series(db, snap.book, rows)
         return result
 
     data = desk.query_history(read, timeout=0.25)
@@ -287,9 +291,9 @@ def agency_ratings(items: list[Row]) -> list[Row]:
 
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
-) -> dict[str, Row]:
+) -> tuple[dict[str, Row], int]:
     if snap is None or snap.book is None:
-        return {}
+        return {}, 0
     rows = query_engine.rv_book_instruments(snap.book, mapping=snap.mapping)
     instruments = {(row["tab"], row["line"]): row for row in rows}
     identities = tranche_keys(snap.book.rows())
@@ -313,8 +317,14 @@ def market_fields(
                 leg["_recommendationLevelBp"] = dm.value
             if instrument["tenor"] is not None:
                 leg["rv"]["tenor_bucket"] = instrument["tenor"]
-            if (text := instrument["maturity"]["text"]) and (due := read_date(Cell(text.strip()))):
-                leg["rv"]["maturity_year"] = due.year
+            due = leg["rv"].get("Maturity")
+            instrument["maturity"]["value"] = due.isoformat() if isinstance(due, date) else None
+            if (text := instrument["maturity"]["text"]) and (
+                dated := read_date(Cell(text.strip()))
+            ):
+                leg["rv"]["maturity_year"] = dated.year
+            if unit := instrument["size"].get("unit"):
+                leg["rv"]["size_unit"] = unit
             watches = {"*+": "Watch positive", "*-": "Watch negative", "*": "Watch"}
             if marks := tuple(
                 watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
@@ -354,7 +364,7 @@ def market_fields(
             if representative["identity"] in _IDENTITY_PREFIX:
                 fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
-    return fields
+    return fields, len(match.unmatched_borrowers) if match else 0
 
 
 def _portfolio_issuers(
@@ -364,9 +374,16 @@ def _portfolio_issuers(
     for row in rows:
         key = row["key"]
         _, run, entry = newest[key]
-        raw = entry.get("name") or run.get("issuerName") or run.get("issuer") or ""
+        raw = next(
+            (
+                name
+                for name in (entry.get("name"), run.get("issuerName"), run.get("issuer"))
+                if profiles.has_display_name(name)
+            ),
+            None,
+        )
         terms = run.get("issuerTerms")
-        names = {raw, profiles.drawn_display_names([raw])[raw]}
+        names = {raw, profiles.drawn_display_names([raw])[raw]} if raw is not None else set()
         if isinstance(terms, (list, tuple)):
             names.update(term for term in terms if isinstance(term, str))
         codes = ("FIGI", "CUSIP", "ISIN", "SEDOL", "Identifier", "Bloomberg")
@@ -505,3 +522,82 @@ def portfolio_data(
         "portfolioSummaries": summaries,
         "portfolioWeights": weights,
     }
+
+
+_RV_MEASURES = {"Mid 3Y DM": "bps", "Mid YTM": "%", "OAS": "bps", "Z-Spread": "bps", "Bid": "pts"}
+_INDEX_MEASURES = {"3Y DM": "bps", "YTM": "%", "Avg Price": "pts"}
+
+
+type RvOwners = dict[str, tuple[str, str, str]]
+_RV_WARNING = "Ambiguous RV instrument history rows were withheld."
+
+
+def _stored_series(db: sqlite3.Connection, owners: RvOwners) -> dict[str, list[Row]]:
+    sql = "SELECT series_key, index_name FROM rv_history_indices ORDER BY workbook_as_of_date"
+    labels = dict(db.execute(sql))
+    counts: Counter[str] = Counter()
+    for key, (entity, name, _) in sorted(owners.items()):
+        counts[entity] += 1
+        labels[key] = f"{name} · Tranche {counts[entity]}"
+
+    def record(
+        key: str, measure: str, unit: str, points: tuple[market_history.IndexPoint, ...]
+    ) -> Row:
+        entity, _, instrument = owners.get(key, ("", "", ""))
+        label = f"{labels[key]} · {measure}"
+        identity = sha256(key.encode()).hexdigest()[:24]
+        dates = [
+            {
+                "date": p.as_of.isoformat(),
+                "value": p.value,
+                "dateSource": p.date_source,
+                "currency": p.currency,
+            }
+            for p in points
+        ]
+        leg = {"entity": entity, "instrumentId": instrument}
+        return dict(leg, id=f"{measure}:{identity}", label=label, unit=unit, points=dates)
+
+    indices: list[Row] = []
+    for measure, unit in _INDEX_MEASURES.items():
+        index = market_history.index_series(db, measure=measure)
+        indices.extend(record(key, measure, unit, points) for key, points in index.series.items())
+        if index.conflicts:
+            indices.append({"entity": "", "warning": "Ambiguous index history rows were withheld."})
+    result = {"Index Statistics": indices}
+    for measure, unit in _RV_MEASURES.items():
+        conflicts: set[str] = set()
+        series = market_history.instrument_series(
+            db, measure=measure, tranche_keys=tuple(owners), conflicts=conflicts
+        )
+        result[measure] = [record(key, measure, unit, points) for key, points in series.items()]
+        result[measure].extend(
+            {"entity": owners[key][0], "instrumentId": owners[key][2], "warning": _RV_WARNING}
+            for key in conflicts
+        )
+    return result
+
+
+def retained_series(
+    db: sqlite3.Connection, rv_book_read: rv_book.RvBookRead, rows: list[Row]
+) -> dict[str, list[Row]]:
+    book = rv_book_read.rows()
+    prefixes = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
+    identities = {
+        (row.tab, row.line): identity
+        for row, identity in zip(book, rv_book.assign_tranche_identities(book), strict=True)
+    }
+    owners: RvOwners = {}
+    conflicts = []
+    legs = ((row, leg) for row in rows for leg in row["tranches"])
+    for row, leg in legs:
+        identity = identities[leg["tab"], leg["line"]]
+        owner = row["key"], row["name"], leg["key"]
+        if prefix := prefixes.get(identity.kind):
+            owners[f"{prefix}:{identity.key}"] = owner
+        elif identity.kind == rv_book.IDENTITY_ID_CONFLICT:
+            conflicts.append({"entity": owner[0], "instrumentId": owner[2], "warning": _RV_WARNING})
+    result = _stored_series(db, owners)
+    for measure in _RV_MEASURES:
+        result.setdefault(measure, []).extend(conflicts)
+    return result

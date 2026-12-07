@@ -1,0 +1,190 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { CoverageWorkbench } from "./CoverageWorkbench";
+import { FilterDrawer, filterAst, withoutField } from "./FilterDrawer";
+import { selectionFromSavedView } from "./ScopeBar";
+import type { MetaPayload, SavedViewV2 } from "./workbenchTypes";
+const json = Response.json.bind(Response);
+const empty: [] = [];
+const facets = { runSectors: empty, periods: empty, pathways: empty, currencies: empty };
+const meta: MetaPayload = {
+  ...facets,
+  ratingBuckets: empty,
+  instrumentCurrencies: empty,
+  portfolios: empty,
+  watchlists: empty,
+  totalCount: 2,
+  rvLoaded: true,
+  signalState: null,
+  runStates: ["Delivered"],
+  taxonomy: { l1: empty, l2: empty, l3: empty, subGroup: empty, deskGroup: empty },
+  recReferences: [{ kind: "standing", key: "clo", name: "CLO" }],
+};
+const view: SavedViewV2 = {
+  id: "v1",
+  owner: 1,
+  revision: 3,
+  schemaVersion: 2,
+  name: "Desk view",
+  shared: false,
+  deskDefault: false,
+  lens: "screener",
+  subView: "issuers",
+  scope: { kind: "watchlist", watchlistId: "private1" },
+  recommendationReference: { key: "clo", kind: "standing" },
+  period: { mode: "latest" },
+  filter: { op: "and", children: [] },
+  columns: ["issuer.name", "run.sector"],
+  sort: ["run.sector", "taxonomy.l1"].map((field) => ({ field, dir: "asc" })),
+  instrumentMatchMode: "same_tranche",
+  notify: { membership: true, levels: [], news: false },
+};
+const never = () => new Promise<Response>(() => {});
+const account = () => json({ account: { id: 1, display_name: "Ada", profile_type: "analyst" } });
+const env = (data: object) =>
+  json({ schemaVersion: 2, snapshotRevision: "r1", data, warnings: [] });
+const body = (init?: RequestInit): unknown =>
+  JSON.parse(typeof init?.body === "string" ? init.body : "");
+function setup(
+  screens: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  readAccount: () => Response | Promise<Response> = account,
+) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/connected/watchlists")
+      return json({
+        watchlists: [{ id: "private1", name: "Private", items: [], kind: "issuers" }],
+      });
+    if (url === "/auth/me") return readAccount();
+    if (url.endsWith("/meta")) return env(meta);
+    if (url.endsWith("/query")) return env({ rows: [], totalCount: 0, excludedCounts: {} });
+    return screens(url, init);
+  });
+  return render(<CoverageWorkbench />);
+}
+const menu = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: "Saved views (1)" }));
+  return within(await screen.findByRole("dialog", { name: "Saved views" }));
+};
+const click = (name: string, query: Pick<typeof screen, "getByRole"> = screen) =>
+  fireEvent.click(query.getByRole("button", { name }));
+const saveCopy = (q: Pick<typeof screen, "getByLabelText" | "getByRole">) => {
+  fireEvent.change(q.getByLabelText("Saved view name"), { target: { value: "Copy" } });
+  click("Save view", q);
+};
+afterEach(cleanup);
+afterEach(vi.unstubAllGlobals);
+it("uses the v2 wire contract for private sharing, revision recovery and deletion", async () => {
+  let latest = view;
+  const share = "Switch scope and recommendation reference to shared/public before sharing.";
+  const saves: SavedViewV2[] = [];
+  setup((url, init) => {
+    expect(new Headers(init?.headers).get("X-Coverage-Schema")).toBe("2");
+    const method = init?.method ?? "GET";
+    const suffix = method === "GET" || method === "POST" ? "" : "/v1";
+    expect(url).toBe(`/connected/screens${suffix}?schema=2`);
+    if (method === "GET") return json({ screens: [latest] });
+    if (method === "DELETE") return json({ deleted: view.id });
+    const sent = body(init) as SavedViewV2;
+    saves.push(sent);
+    if (method === "POST") return json({ error: "share_policy", message: share }, { status: 400 });
+    const conflict = { error: "revision_conflict", message: "screen revision changed" };
+    return sent.revision === 4 ? json({ ...view, revision: 5 }) : json(conflict, { status: 409 });
+  });
+  click(view.name, await menu());
+  await screen.findByText("No issuers match current filters");
+  const q = await menu();
+  expect(q.queryByLabelText("Desk default")).toBeNull();
+  fireEvent.click(q.getByLabelText("Shared"));
+  saveCopy(q);
+  await q.findByText(share);
+  expect(saves[0]).toMatchObject({
+    shared: true,
+    scope: view.scope,
+    sort: view.sort,
+    columns: view.columns,
+  });
+  click("Edit", q);
+  click("Cancel edit", q);
+  expect(q.getByRole("button", { name: "Save view" })).toBeVisible();
+  expect(q.queryByRole("button", { name: "Save changes" })).toBeNull();
+  click("Edit", q);
+  click("Save changes", q);
+  await q.findByText("This view changed elsewhere.");
+  latest = { ...view, revision: 4, name: "Updated" };
+  click("Reload latest", q);
+  await q.findByText("Updated");
+  click("Save changes", q);
+  await q.findByText(view.name);
+  expect(saves.slice(1).map((body) => body.revision)).toEqual([3, 4]);
+  click("Delete", q);
+  await q.findByText("No saved views yet.");
+});
+it("keeps owner controls and stale views hidden during pending reads", async () => {
+  let reads = 0;
+  const r = setup(() => (++reads === 1 ? json({ screens: [view] }) : never()), never);
+  const q = await menu();
+  expect(q.queryByText("Alerts on")).toBeNull();
+  expect(q.queryByRole("button", { name: /Edit|Delete/ })).toBeNull();
+  r.rerender(<CoverageWorkbench readOnly />);
+  r.rerender(<CoverageWorkbench />);
+  expect(reads).toBe(2);
+  expect(screen.queryByRole("button", { name: /Saved views/ })).toBeNull();
+});
+it("round-trips range, trend lens and tranche matching through a new save", async () => {
+  const period = { mode: "range", start: "FY:2022-Q4", end: "FY:2024-Q4" };
+  const lens = "charts_compare";
+  const context = { lens, subView: "trends", instrumentMatchMode: "any_tranche", period };
+  setup((_, init) => {
+    if (init?.method !== "POST") return json({ screens: [{ ...view, ...context }] });
+    expect(body(init)).toMatchObject(context);
+    return json({ ...view, ...context, id: "v2", name: "Copy" });
+  });
+  click(view.name, await menu());
+  await screen.findByText("This saved period or tranche match is unavailable here.");
+  const q = await menu();
+  saveCopy(q);
+  await q.findByText("Copy");
+});
+const eq = (field: string, value: string | boolean | number, includeMissing?: boolean) =>
+  ({ op: "eq", field, value, includeMissing }) as const;
+const restore = (...children: SavedViewV2["filter"][]) =>
+  selectionFromSavedView({ ...view, filter: { op: "and", children } }, meta);
+it.each(["rec", "cp2"])("restores a reordered %s heatmap outside its base cohort", (schema) => {
+  const score = (axis: string, value: number, includeMissing?: boolean) =>
+    eq(schema === "rec" ? `rec.${axis}_score` : `cp2.scores.${axis}`, value, includeMissing);
+  const state = eq("run.state", "Delivered");
+  const children = [score("valuation", 3, false), state, score("credit", 2)];
+  const { filters } = restore(...children);
+  const includingMissing = [score("valuation", 3, true), state, score("credit", 2)];
+  const { heatmap, leaves } = restore(...includingMissing).filters;
+  expect([heatmap, leaves]).toEqual([undefined, includingMissing]);
+  expect(filters.heatmap).toEqual({ credit: 2, valuation: 3 });
+  expect(filterAst(withoutField(filters, "heatmap"))).toEqual(state);
+  expect(restore(...children, score("credit", 1)).filters.heatmap).toBeUndefined();
+});
+it("restores editable completeness OR and preserves unrelated groups", async () => {
+  const sector = eq("run.sector", "Tech");
+  const flags = ["creditAssessment", "forecast"].map((key) => eq(`completeness.${key}`, true));
+  const range = { op: "between", field: "cp1.ratio.net_lev", min: 4, max: null } as const;
+  const other: SavedViewV2["filter"][] = [
+    { op: "not", child: sector },
+    { op: "or", children: [sector, eq("rating.bucket", "BBB")] },
+  ];
+  const { filters, reference } = restore(sector, range, { op: "or", children: flags }, ...other);
+  expect(reference.label).toBe("Standing · CLO");
+  const apply = vi.fn();
+  render(<FilterDrawer meta={meta} filters={filters} onApply={apply} />);
+  click("Filters 5");
+  expect(await screen.findByRole("button", { name: "OR", pressed: true })).toBeVisible();
+  expect(screen.getByLabelText("Has Forecast")).toBeChecked();
+  const assessment = screen.getByLabelText("Has Credit Assessment");
+  expect(assessment).toBeChecked();
+  fireEvent.click(assessment);
+  click("Apply");
+  expect(apply.mock.calls[0]?.[0]).toEqual({
+    heatmap: undefined,
+    leaves: [sector, range, flags[1]],
+    completeness: "or",
+    extra: other,
+  });
+});

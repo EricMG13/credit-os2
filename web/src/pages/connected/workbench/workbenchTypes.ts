@@ -1,4 +1,5 @@
-import type { AgencyRating } from "../coverage/model";
+import type { DeskBands } from "@/utils/creditColour";
+import type { AgencyRating } from "../coverage/AgencyMark";
 
 type PortfolioIdentity =
   | { portfolioScope: "standing"; key: string }
@@ -13,20 +14,23 @@ export type RecRefSelector =
   | { kind: "standing"; key: string }
   | { kind: "watchlist"; watchlistId: string }
   | { kind: "run"; key: string; runFolder: string };
-export type PeriodSelector = { kind: "latest" } | { kind: "group"; key: string };
+export type PeriodSelector =
+  | { kind: "latest" }
+  | { kind: "group"; key: string }
+  | { kind: "range"; start: string; end: string };
 type Scalar = string | number | boolean | null;
-type FilterNode =
+export type FilterNode =
   | { op: "and" | "or"; children: FilterNode[] }
   | { op: "not"; child: FilterNode }
-  | { op: "eq"; field: string; value: Scalar }
+  | { op: "eq"; field: string; value: Scalar; includeMissing?: boolean }
   | { op: "gt" | "gte" | "lt" | "lte"; field: string; value: string | number }
   | { op: "in"; field: string; values: Scalar[] }
   | {
       op: "between";
       field: string;
-      min: string | null;
-      max: string | null;
-      includeMissing: boolean;
+      min: string | number | null;
+      max: string | number | null;
+      includeMissing?: boolean;
       unit?: string;
     }
   | { op: "contains_literal"; field: string; value: string }
@@ -51,6 +55,7 @@ type Listing = { name?: string; label?: string; as_of?: string | null };
 type PortfolioListing = PortfolioIdentity & Listing;
 type Facet = "runStates" | "runSectors" | "ratingBuckets" | "pathways" | "currencies";
 export type MetaPayload = Record<Facet, string[]> & {
+  creditBands?: DeskBands | null;
   totalCount: number;
   rvLoaded: boolean;
   instrumentCurrencies: string[];
@@ -61,12 +66,36 @@ export type MetaPayload = Record<Facet, string[]> & {
   recReferences: (Exclude<RecRefSelector, { kind: "none" }> & Listing)[];
   watchlists: Watchlist[];
 };
-type Watchlist = Record<"id" | "name" | "createdAt" | "updatedAt", string> &
+export type Watchlist = Record<"id" | "name" | "createdAt" | "updatedAt", string> &
   Record<"ownerId" | "revision", number> &
   Record<"shared" | "deskDefault" | "preset", boolean> & {
     kind: "issuers" | "instruments";
     items: string[];
   };
+export type WatchlistWritePayload = Pick<Watchlist, "name" | "kind" | "items" | "shared"> &
+  Partial<Pick<Watchlist, "deskDefault">>;
+type SavedViewNotify = Record<"membership" | "news", boolean> & {
+  levels: { field: string; op: "above" | "below"; level: string }[];
+};
+export type SavedViewV2 = Record<"id" | "name" | "subView", string> &
+  Record<"owner" | "revision", number> &
+  Record<"shared" | "deskDefault", boolean> & {
+    schemaVersion: 2;
+    lens: "monitor" | "screener" | "charts_compare" | "credit_risk" | "qualitative";
+    scope: Exclude<ScopeSelector, { kind: "sector" }> | { kind: "sector"; sector: string };
+    recommendationReference: RecRefSelector;
+    period:
+      | { mode: "latest" }
+      | { mode: "group"; groupId: string }
+      | { mode: "range"; start: string; end: string };
+    columns: string[];
+    sort: SortSpec[];
+    filter: FilterNode;
+    instrumentMatchMode: "same_tranche" | "any_tranche";
+    notify?: SavedViewNotify;
+    trend?: Record<"field" | "span" | "word", string>;
+  };
+export type SavedViewWritePayload = Omit<SavedViewV2, "id" | "owner" | "revision">;
 export type QuerySpec = {
   snapshotRevision?: string;
   scope?: ScopeSelector;
@@ -102,11 +131,34 @@ export type RatingBucket = {
   medians: Record<"netLev" | "grossLev" | "interestCover" | "dm" | "ytm", MonitorValue>;
 };
 export type TraceAction = (id: string, event: { target: Element }) => void;
+type CovTest = Partial<
+  Record<"name" | "test_date" | "waiver_status" | "gap_reason" | "financial_marker_label", S>
+> &
+  Partial<Record<"threshold" | "current" | "headroom" | "financial_marker", SN>> &
+  Partial<{
+    unit: string;
+    test_direction: "max" | "min" | null;
+    applies: boolean | null;
+    bullet_eligible: boolean;
+  }>;
+type MatBar = { period: string; year?: number | null; amount: SN; unit: string } & Partial<
+  Record<"seniority" | "gap_reason", S>
+>;
+type RecCls = { class_name: string; recovery_pct: SN } & Partial<
+  Record<"claim" | "recovery_amount", SN>
+> &
+  Partial<{ unit: string; is_fulcrum: boolean; stacked: boolean; gap_reason: S }>;
 export type QueryRow = {
   key: string;
   issuerKey?: string;
+  tranches?: QueryRow[];
+  traceId?: S;
+  units?: Record<string, string>;
+  scale?: S;
+  completeness?: { report?: boolean };
   name?: string | null;
   runAsOf?: string | null;
+  runFolder?: S;
   cp1?: { ratio?: Ratios; ratios?: Record<string, Ratios>; series?: Series };
   size_currency?: S;
   sizeCurrency?: S;
@@ -114,6 +166,7 @@ export type QueryRow = {
   ratios?: Record<string, Ratios>;
   series?: Series;
   runState?: string;
+  pathway?: S;
   runSector?: S;
   currency?: S;
   assetClass?: S;
@@ -123,9 +176,13 @@ export type QueryRow = {
   ratingBucket?: S;
   ratingOutlookWatch?: string | readonly string[] | null;
   ratings?: AgencyRating[];
-  maturity?: { text?: S } | S;
+  maturity?: { text?: S; value?: S } | S;
   rv?: Record<string, SN | undefined>;
-  runChanges?: { bottomLine?: S; keyFindings?: readonly string[] } | null;
+  runChanges?: {
+    bottomLine?: S;
+    keyFindings?: readonly string[];
+    limitations?: readonly string[];
+  } | null;
   storedDeltas?:
     | (Partial<
         Record<"dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf", SN>
@@ -146,8 +203,29 @@ export type QueryRow = {
   clearanceStatus?: string | null;
   postureStatus?: string | null;
   trendDirection?: string | null;
-  covenants?: {
-    tests?: { applies?: boolean | null; unit?: string; headroom?: string | number | null }[];
+  qualitativeText?: S;
+  scorecardGap?: S;
+  events?: readonly Record<string, string | null | undefined>[];
+  withheldEventCount?: number;
+  excludedSourceBearingCount?: number;
+  covenants?: { tests?: CovTest[] };
+  maturities?: {
+    annual_bars: MatBar[];
+    stacked_by_seniority: boolean;
+    coverage_24m_status: string;
+    liquidity_unit: S;
+  } & Partial<Record<"seniority_note" | "coverage_24m_gap", S>> &
+    Record<"total_liquidity" | "coverage_24m_ratio", SN>;
+  downside?: {
+    scenarios?: Record<"scenario_id" | "name" | "ebitda_decline" | "interest_increase", string>[];
+    dumbbells: (Record<"metric" | "base_scenario" | "downside_scenario", string> & {
+      base_value: SN;
+      downside_value: SN;
+      gap_reason?: S;
+    })[];
+  };
+  recovery?: {
+    scenarios?: Record<string, { scenario: string; fulcrum_class?: S; classes: RecCls[] }>;
   };
 };
 type Excluded = [issuer: string, reason: string][];
@@ -222,6 +300,7 @@ type SignalStory = Partial<Record<"headline" | "title" | "date", string | null>>
 };
 type SignalGroup = { name?: string | null; count7d: number; stories: SignalStory[] };
 export type QueryPayload = {
+  creditBands?: DeskBands | null;
   portfolioSummary: PortfolioSummary | null;
   signalState: MetaPayload["signalState"];
   signalStories?: Record<string, SignalGroup>;
@@ -229,7 +308,7 @@ export type QueryPayload = {
   rows: QueryRow[];
   totalCount: number;
   unavailableFields?: { id: string; reason: string }[];
-  excludedCounts: Record<"unverified" | "preview" | "missing", number>;
+  excludedCounts: Record<"unverified" | "preview" | "missing", number> & { marketOnly?: number };
   cohortStats: CohortStats | null;
   cohortTraceId: string | null;
   cohortQualifyingCount: number;
@@ -237,9 +316,9 @@ export type QueryPayload = {
 };
 export type CoverageApiError = { error: string; message: string; currentRevision?: string | null };
 
-type IssuerText = "runFolder" | "runSector" | "composite" | "traceId";
+type IssuerText = "runSector" | "composite" | "traceId";
 type RvText = "Loan Type" | "Asset Class" | "mid_3y_dm" | "mid_ytm";
-export type IssuerDetail = QueryRow &
+export type IssuerDetail = Omit<QueryRow, "tranches"> &
   Partial<Record<IssuerText, string | null>> & {
     taxonomy?: Partial<Record<"l1" | "l2" | "l3" | "sub_group" | "desk_group", string | null>>;
     ratings?: AgencyRating[];
@@ -249,7 +328,7 @@ export type IssuerDetail = QueryRow &
       rv?: Partial<Record<RvText, string | number | null>>;
     })[];
   };
-type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "period";
+type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "period" | "group";
 type TraceMeta = "written_heading" | "raw_text" | "unit_raw" | "unit_kind" | "status" | "notes";
 type TraceRef = "basis" | "qualification" | "value_decimal" | "source" | "statement_kind";
 type TraceWho = "issuerKey" | "issuerName" | "exactNumerator" | "exactDenominator";
@@ -259,10 +338,50 @@ type WrittenOperand = Partial<
     Record<TraceKey | TraceMeta | TraceRef | TraceWho | ExtraOperand, string | null>
 > & { value?: string | number | null; physical_line?: number };
 export type TraceOperand = { module: string; output: string; sha256: string } | WrittenOperand;
+export type LocalTrace = { formula: string; operands: readonly TraceOperand[] };
 export type TracePage = {
   formula: string;
   totalOperands: number;
   operands: TraceOperand[];
   rounding?: string | null;
-  result?: { exactNumerator?: string; exactDenominator?: string } | null;
+  result?: { exactNumerator?: string; exactDenominator?: string; operandGroup?: string } | null;
+};
+
+type SeriesMode = "raw" | "indexed" | "indexed_100" | "pct_change";
+type SeriesContext = Pick<QuerySpec, "snapshotRevision" | "scope" | "recommendationReference">;
+type SeriesFlags = Partial<Record<"clip" | "clipOutliers" | "includeForecast", boolean>>;
+type SeriesOptions = { periods?: string[]; transform?: SeriesMode; anchorPeriod?: string | null };
+export type SeriesRequest = SeriesContext &
+  SeriesFlags &
+  SeriesOptions &
+  Record<"entities" | "metrics", string[]> &
+  Partial<Record<"periodKind" | "rvOverlay", string>>;
+type SeriesPoint = {
+  date: string;
+  value: string;
+  dateSource: "workbook_cell" | "read_time";
+  currency?: S;
+};
+type SeriesLine = Record<"entity" | "metric", string> &
+  Record<"rawValues" | "transformedValues" | "displayValues", (string | null)[]> & {
+    units: (string | null)[];
+    origins: (TypedCell["origin"] | null)[];
+    note: string | null;
+    excludedFromTransform: boolean;
+    exactFractions?: (Record<"exactNumerator" | "exactDenominator", string> | null)[];
+    traceId?: string;
+  };
+export type SeriesCohortBucket = Record<"q1" | "median" | "q3", string> & { count: number };
+export type RvHistory = Record<"entity" | "id" | "label" | "unit" | "instrumentId", string> & {
+  points: SeriesPoint[];
+};
+export type SeriesPayload = {
+  periods: string[];
+  anchorPeriod: string | null;
+  series: SeriesLine[];
+  rvHistory?: RvHistory[];
+};
+export type CompareRequest = QuerySpec & { ids: string[]; benchmarkId?: string | null };
+export type ComparePayload = {
+  columns: (QueryRow & { isBenchmark: boolean; deltaVsBenchmark: Record<string, string> })[];
 };

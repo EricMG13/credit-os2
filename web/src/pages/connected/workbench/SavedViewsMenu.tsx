@@ -1,0 +1,268 @@
+import { useCallback, useState, type SubmitEvent } from "react";
+import { Button as AriaButton, Dialog, DialogTrigger, Popover } from "react-aria-components";
+import { readAccount } from "../account";
+import { Alert } from "@/components/alert/Alert";
+import { action, CheckField, viewBadge } from "./CollectionParts";
+import { filterAst, withoutField } from "./FilterDrawer";
+import {
+  DEFAULT_SELECTION,
+  reconcileWatchlists,
+  selectionFromSavedView,
+  selectorKey,
+  type Selection,
+} from "./ScopeBar";
+import { packColumns, type ScreenerMode } from "./screenerPacks";
+import { FOCUS } from "./ScreenerControls";
+import { useResource } from "../useResource";
+import { CoverageHttpError, deleteView, listViews, saveView } from "./workbenchApi";
+import { WatchlistManager } from "./WatchlistManager";
+import type { MetaPayload, SavedViewV2, SavedViewWritePayload, SortSpec } from "./workbenchTypes";
+const POP =
+  "right-0 z-40 w-96 max-w-[calc(100vw-2rem)] rounded-ds-md border border-border-hairline bg-surface-card p-3 text-text-primary shadow-2";
+const TARGET = `min-h-8 min-w-8 rounded-ds-xs px-2 text-small font-medium ${FOCUS}`;
+const NAME_INPUT = {
+  name: "name",
+  maxLength: 80,
+  placeholder: "Saved view name",
+  className: `min-h-8 w-full rounded-ds-sm border border-border-control bg-surface-card px-2.5 py-1.5 text-small text-text-primary placeholder:text-text-small-strong ${FOCUS}`,
+  required: true,
+};
+type Snapshot = Omit<SavedViewWritePayload, "name" | "shared" | "deskDefault">;
+type MenuProps = { snapshot: Snapshot; onApplyView: (v: SavedViewV2) => void };
+function SavedViewsMenu(p: MenuProps) {
+  const { error, value } = useResource(listViews);
+  if (error) return <p role="alert">Saved views could not be loaded.</p>;
+  return value && <ViewEditor {...p} initial={value} />;
+}
+function ViewEditor({ initial, snapshot, onApplyView }: MenuProps & { initial: SavedViewV2[] }) {
+  const [items, setItems] = useState<SavedViewV2[] | null>(initial);
+  const { value: account } = useResource(readAccount);
+  const [target, setTarget] = useState<SavedViewV2>();
+  const [busy, setBusy] = useState(false);
+  const [issue, setIssue] = useState<Error>();
+  const canDesk = account?.profile_type === "admin";
+  const run = async (task: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setIssue(undefined);
+    try {
+      await task();
+    } catch (error) {
+      setIssue(
+        error instanceof CoverageHttpError ? error : new Error("Saved views request failed."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!items) return null;
+  const conflict = issue instanceof CoverageHttpError && issue.status === 409;
+  const edit = (v?: SavedViewV2) => {
+    setTarget(v);
+    setIssue(undefined);
+  };
+  const write = (body: SavedViewWritePayload, current?: SavedViewV2, done?: () => void) =>
+    void run(async () => {
+      const saved = await saveView(body, current);
+      setItems(current ? items.map((v) => (v.id === saved.id ? saved : v)) : [...items, saved]);
+      done?.();
+    });
+  const remove = (id: string) =>
+    void run(async () => {
+      await deleteView(id);
+      setItems(items.filter((item) => item.id !== id));
+      if (target?.id === id) edit();
+    });
+  const reload = () =>
+    void run(async () => {
+      const views = await listViews();
+      setItems(views);
+      edit(views?.find((v) => v.id === target?.id));
+    });
+  const save = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const name = data.get("name");
+    if (typeof name !== "string" || !name.trim()) return;
+    const shared = data.has("shared") || data.has("deskDefault");
+    const deskDefault = shared && (canDesk ? data.has("deskDefault") : !!target?.deskDefault);
+    const notify = {
+      levels: [],
+      news: false,
+      ...target?.notify,
+      membership: data.has("membership"),
+    };
+    const body = { ...(target ?? snapshot), name: name.trim(), shared, deskDefault, notify };
+    write(body, target, () => {
+      form.reset();
+      edit();
+    });
+  };
+  const key = target ? [target.id, target.revision].join(":") : "new";
+  const title = conflict ? "This view changed elsewhere." : (issue?.message ?? "");
+  const reloadAction = conflict && action("Reload latest", busy, reload);
+  return (
+    <DialogTrigger>
+      <AriaButton className={`${TARGET} border border-border-hairline bg-surface-card`}>
+        Saved views ({items.length})
+      </AriaButton>
+      <Popover placement="bottom end" className={POP}>
+        <Dialog aria-label="Saved views" className="grid gap-3 outline-none">
+          {issue && (
+            <Alert tone={conflict ? "warning" : "error"} title={title} action={reloadAction} />
+          )}
+          {items.length ? (
+            <ul className="max-h-56 divide-y divide-border-hairline overflow-y-auto rounded-ds-sm border border-border-hairline">
+              {items.map((v) => {
+                const own = account?.id === v.owner;
+                const { id, name, notify, deskDefault, shared } = v;
+                const label = deskDefault ? "Clear default" : "Set default";
+                const alerts = own && (notify?.membership || notify?.news || notify?.levels.length);
+                const toggle = write.bind(null, { ...v, deskDefault: !deskDefault }, v, undefined);
+                return (
+                  <li key={id} className="flex flex-wrap items-center gap-1 p-2">
+                    <AriaButton slot="close" className={TARGET} onPress={onApplyView.bind(null, v)}>
+                      {name}
+                    </AriaButton>
+                    {deskDefault
+                      ? viewBadge("Desk default", "brand")
+                      : shared && viewBadge("Shared", "gray")}
+                    {!!alerts && viewBadge("Alerts on", "sky")}
+                    {own && action("Edit", busy, edit.bind(null, v))}
+                    {own && action("Delete", busy, remove.bind(null, id))}
+                    {!own && canDesk && shared && action(label, busy, toggle)}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-small">No saved views yet.</p>
+          )}
+          <form
+            key={key}
+            className="grid gap-2 border-t border-border-hairline pt-2"
+            onSubmit={save}
+          >
+            <input {...NAME_INPUT} aria-label="Saved view name" defaultValue={target?.name} />
+            <div className="flex flex-wrap gap-3 text-small">
+              {CheckField("Shared", { name: "shared", defaultChecked: target?.shared })}
+              {canDesk &&
+                CheckField("Desk default", {
+                  name: "deskDefault",
+                  defaultChecked: target?.deskDefault,
+                })}
+              {CheckField("Notify changes", {
+                name: "membership",
+                defaultChecked: target?.notify?.membership,
+              })}
+            </div>
+            <div className="flex justify-end gap-2">
+              {target && action("Cancel edit", busy, edit.bind(null, undefined))}
+              {action(target ? "Save changes" : "Save view", busy)}
+            </div>
+          </form>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  );
+}
+const DEFAULT_SORT: SortSpec[] = [{ field: "issuer.name", dir: "asc" }];
+function savedPeriod(period: Selection["period"]["selector"]): Snapshot["period"] {
+  if (period.kind === "group") return { mode: "group", groupId: period.key };
+  if (period.kind === "range") return { mode: "range", start: period.start, end: period.end };
+  return { mode: "latest" };
+}
+export function useSavedViewState(
+  initialMeta: MetaPayload,
+  linkedIssuer?: string,
+  disabled = false,
+) {
+  const [watchlists, setWatchlists] = useState<MetaPayload["watchlists"]>();
+  const meta = disabled || !watchlists ? initialMeta : { ...initialMeta, watchlists };
+  const [selection, setSelection] = useState<Selection>(() => ({
+    ...DEFAULT_SELECTION,
+    filters: linkedIssuer
+      ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
+      : DEFAULT_SELECTION.filters,
+  }));
+  const onWatchlists = useCallback((items: MetaPayload["watchlists"]) => {
+    setWatchlists(items);
+    setSelection((current) => reconcileWatchlists(current, items));
+  }, []);
+  const [held, setHeld] = useState<Partial<Snapshot> & { seq?: number; mode?: ScreenerMode }>({});
+  const lens = held.lens ?? "monitor";
+  const sort = held.sort ?? DEFAULT_SORT;
+  const screenerMode = held.mode ?? "issuers";
+  const setLens = (next: SavedViewV2["lens"]) => {
+    if (next === lens) return;
+    const subView = next === "screener" ? screenerMode : "overview";
+    const order = next === "monitor" ? DEFAULT_SORT : sort;
+    setHeld({ ...held, lens: next, subView, trend: undefined, sort: order });
+  };
+  const apply = (saved: SavedViewV2) => {
+    const mode = saved.subView === "instruments" ? saved.subView : "issuers";
+    setHeld((current) => ({ ...saved, seq: (current.seq ?? 0) + 1, mode }));
+    setSelection(selectionFromSavedView(saved, meta));
+  };
+  const scope = selection.scope.selector;
+  const period = selection.period.selector;
+  const reference = selection.reference.selector;
+  const snapshot: Snapshot = {
+    trend: held.trend,
+    schemaVersion: 2,
+    lens,
+    sort,
+    instrumentMatchMode: held.instrumentMatchMode ?? "same_tranche",
+    subView: held.subView ?? "overview",
+    scope: scope.kind === "sector" ? { kind: "sector", sector: scope.values[0] ?? "" } : scope,
+    recommendationReference: reference,
+    period: savedPeriod(period),
+    filter: filterAst(selection.filters) ?? { op: "and", children: [] },
+    columns: held.columns ?? packColumns("credit_overview", screenerMode).map((c) => c.id),
+  };
+  const unsupported =
+    (period.kind === "range" || snapshot.instrumentMatchMode === "any_tranche") &&
+    "This saved period or tranche match is unavailable here.";
+  const revisions = [scope, reference].map((selector) =>
+    selector.kind === "watchlist"
+      ? meta.watchlists.find((item) => item.id === selector.watchlistId)?.revision
+      : undefined,
+  );
+  return {
+    revisions,
+    selection,
+    setSelection,
+    lens,
+    setLens,
+    screenerMode,
+    seq: held.seq,
+    screener: {
+      columns: held.columns?.length ? held.columns : null,
+      sort,
+      onModeChange: (mode: ScreenerMode) => {
+        setHeld((v) => ({ ...v, subView: mode, mode }));
+      },
+      onViewStateChange: (columns: string[], sort: SortSpec[]) => {
+        setHeld((current) => ({ ...current, columns, sort }));
+      },
+    },
+    scopeBar: {
+      meta,
+      selection,
+      lens,
+      onLensChange: setLens,
+      onChange: (next: Selection) => {
+        if (selectorKey(next.reference.selector) === selectorKey(reference)) setSelection(next);
+        else setSelection({ ...next, filters: withoutField(next.filters, "heatmap") });
+      },
+      toolbarExtra: !disabled && (
+        <>
+          <SavedViewsMenu snapshot={snapshot} onApplyView={apply} />
+          <WatchlistManager onWatchlists={onWatchlists} />
+        </>
+      ),
+    },
+    unsupported,
+  };
+}

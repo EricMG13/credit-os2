@@ -7,15 +7,18 @@ from calendar import monthrange
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
+from decimal import Context, Decimal
+from fractions import Fraction
 from typing import Any, Literal
 
 from deploy_vii.period_order import PeriodClass, parse_period
 from deploy_workflow.credit_os.source import structured
+from deploy_workflow.prose_checks import ISO_4217
+
+from . import analytics
 
 type SectionsArg = Sequence[Mapping[str, Any]] | None
 type TableData = tuple[list[str], dict[str, int], list[list[str]]]
-type _Liquidity = tuple[Decimal | None, str | None, date | None]
 
 _GAP_PREFIX = re.compile(
     r"^(?:not (?:supplied|calculated|stated|available|applicable|calculable|determinable|assessed)"
@@ -49,6 +52,33 @@ _STRESS_HEADER = re.compile(r"(?:base|downside|stress|severe|upside|control|s[0-
 _SCENARIO_SEP = re.compile(r"\s+[—–-]\s+")
 _FULCRUM_COLS = ("fulcrum class/range", "fulcrum class", "fulcrum")
 _FULCRUM_SCENARIO = ("scenario/ev range", "scenario")
+_BASIS_COLS = frozenset(
+    {
+        "basis",
+        "basis and limitation",
+        "basis and limitations",
+        "limitation",
+        "limitations",
+        "entity perimeter",
+        "consolidation basis",
+        "perimeter",
+        "entity scope",
+        "scope",
+    }
+)
+_DATE_COLS = ("as of", "as of date", "as-of date", "observation date")
+_LIQ_CHART = "Chart data: liquidity"
+_MAT_CHART = "Chart data: debt maturities"
+_BASIS_CITATION = re.compile(r"(?:^|, )(?:(?:source|basis): )?annual report p\. [0-9]+\.$")
+_ISO_DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+_OBSERVATION = rf"as (?:of|at) ({_ISO_DAY})"
+_CONSOLIDATED_BASIS = re.compile(
+    rf"(?:entity perimeter: *)?consolidated(?: group)?(?:,? {_OBSERVATION})?"
+)
+_OBSERVATION_NOTE = re.compile(_OBSERVATION)
+_BASIS_GAP = (
+    "Liquidity and maturities need the same observation date and a consolidated group basis."
+)
 
 
 @dataclass(frozen=True)
@@ -62,6 +92,39 @@ class MaturityBar:
 
 
 @dataclass(frozen=True)
+class _RiskBasis:
+    consolidated_as_of: date | None
+    basis: str
+    source: str
+
+
+@dataclass(frozen=True)
+class _Liquidity:
+    total: Decimal | None
+    written_unit: str
+    end: date | None
+    period: str
+    cash: Decimal | None
+    undrawn: Decimal | None
+    evidence: _RiskBasis
+
+    @property
+    def unit(self) -> str | None:
+        return self.written_unit if _unit(self.written_unit) is not None else None
+
+
+@dataclass(frozen=True)
+class _LiquidityOperand:
+    metric: str
+    value: Decimal
+    unit: str
+    period: str
+    basis: str
+    source: str
+    note: str | None = None
+
+
+@dataclass(frozen=True)
 class MaturityLiquidityProfile:
     annual_bars: tuple[MaturityBar, ...]
     stacked_by_seniority: bool
@@ -71,6 +134,9 @@ class MaturityLiquidityProfile:
     coverage_24m_ratio: Decimal | None
     coverage_24m_status: str
     coverage_24m_gap: str | None
+    coverage_24m_operands: tuple[_LiquidityOperand, ...]
+    coverage_24m_fraction: analytics.FractionTrace | None
+    other_written_operands: tuple[_LiquidityOperand, ...]
 
 
 @dataclass(frozen=True)
@@ -239,68 +305,219 @@ def _arithmetic(values: Sequence[Decimal]) -> Context:
     return Context(prec=max(28, 2 * (high - low + len(str(len(values)))) + 8))
 
 
+def _consolidated_as_of(
+    basis_fields: Sequence[str],
+    date_fields: Sequence[str],
+    period_date: date | None,
+    handoff_date: date | None,
+) -> date | None:
+    dates = set(date_fields)
+    consolidated = False
+    for field in basis_fields:
+        text = re.sub(r"^(?:note|basis): *", "", " ".join(field.casefold().split()))
+        if _BASIS_CITATION.fullmatch(text):
+            continue
+        text = _BASIS_CITATION.sub("", text).removesuffix(".").strip()
+        if match := _CONSOLIDATED_BASIS.fullmatch(text):
+            consolidated = True
+        elif not (match := _OBSERVATION_NOTE.fullmatch(text)):
+            return None
+        if match[1]:
+            dates.add(match[1])
+    if period_date is not None:
+        dates.add(period_date.isoformat())
+    if not consolidated or len(dates) > 1:
+        return None
+    if not dates:
+        return handoff_date
+    value = dates.pop()
+    if not re.fullmatch(_ISO_DAY, value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _chart_notes(sections: SectionsArg, heading: str) -> list[str] | None:
+    sections = sections or ()
+    matches = [
+        i
+        for i, section in enumerate(sections)
+        if isinstance(section, Mapping)
+        and _text(section.get("heading")).casefold() == heading.casefold()
+    ]
+    if len(matches) != 1 or _has_chart_subsection(sections, matches[0]):
+        return None
+    blocks = [
+        block for block in _items(sections[matches[0]].get("blocks")) if isinstance(block, Mapping)
+    ]
+    if sum(block.get("type") == "table" for block in blocks) > 1 or any(
+        _text(block.get("type")) not in {"table", "text"} for block in blocks
+    ):
+        return None
+    return [
+        line.strip()
+        for block in blocks
+        if block.get("type") == "text"
+        for line in _text(block.get("text")).splitlines()
+        if line.strip()
+    ]
+
+
+def _has_chart_subsection(sections: Sequence[Mapping[str, Any]], index: int) -> bool:
+    if index + 1 >= len(sections) or not isinstance(sections[index + 1], Mapping):
+        return False
+    level = sections[index].get("level")
+    following = sections[index + 1].get("level")
+    return isinstance(level, int) and isinstance(following, int) and following > level
+
+
+def _risk_basis(
+    row: Sequence[str],
+    table: TableData,
+    notes: list[str] | None,
+    *,
+    handoff_date: date | None,
+    period_date: date | None = None,
+) -> _RiskBasis:
+    headers, idx, _ = table
+    scope_fields = [cell for h, cell in zip(headers, row) if h.casefold() in _BASIS_COLS and cell]
+    date_fields = [cell for h, cell in zip(headers, row) if h.casefold() in _DATE_COLS and cell]
+    observed = (
+        None
+        if notes is None
+        else _consolidated_as_of([*scope_fields, *notes], date_fields, period_date, handoff_date)
+    )
+    return _RiskBasis(
+        observed, "\n".join([*scope_fields, *date_fields, *(notes or [])]), _c(row, idx, "source")
+    )
+
+
 def _cov_24m(
-    bars: Sequence[MaturityBar],
+    schedule: Sequence[tuple[MaturityBar, _RiskBasis]],
     as_of: date | None,
-    ep: str | None,
-    lp: str | None,
     liq: _Liquidity,
-) -> tuple[Decimal | None, str, str | None]:
-    tot, lu, end = liq
+    perimeters: tuple[str | None, str | None],
+) -> tuple[Fraction | None, str | None]:
     if as_of is None:
-        return None, "withheld", "as_of date not supplied"
-    if (ep is None) != (lp is None) or (ep or "").strip().casefold() != (
-        lp or ""
-    ).strip().casefold():
-        return None, "withheld", "Entity and liquidity perimeters do not match"
-    if tot is None or lu is None:
-        return None, "withheld", "Liquidity (Cash and Undrawn committed facilities) not supplied"
-    if end != as_of:
-        return None, "withheld", "Liquidity date does not match as_of"
+        return None, "as_of date not supplied"
+    if liq.total is None or liq.unit is None:
+        return None, "Liquidity (Cash and Undrawn committed facilities) not supplied"
+    # Caller hints can contradict written evidence, but cannot supply a missing observation.
+    if any(
+        value is not None
+        and " ".join(value.casefold().split()) not in {"consolidated", "consolidated group"}
+        for value in perimeters
+    ):
+        return None, _BASIS_GAP
+    if (
+        liq.end != as_of
+        or liq.evidence.consolidated_as_of != as_of
+        or any(basis.consolidated_as_of != as_of for _, basis in schedule)
+    ):
+        return None, _BASIS_GAP
     if (as_of.month, as_of.day) != (12, 31):
-        return None, "withheld", "Annual maturities cannot prove 24M coverage from this as_of date"
-    return _annual_coverage(bars, as_of.year, tot, lu)
+        return None, "Annual maturities cannot prove 24M coverage from this as_of date"
+    amounts, gap = _annual_amounts([bar for bar, _ in schedule], as_of.year, liq.unit)
+    due = sum(map(Fraction, amounts))
+    return (Fraction(liq.total) / due if due else None), gap
 
 
-def _annual_coverage(
-    bars: Sequence[MaturityBar], year: int, total: Decimal, unit: str
-) -> tuple[Decimal | None, str, str | None]:
+def _annual_amounts(
+    bars: Sequence[MaturityBar], year: int, unit: str
+) -> tuple[list[Decimal], str | None]:
     if any(b.amount is not None and b.amount < 0 for b in bars):
-        return None, "withheld", "Negative maturity amount"
+        return [], "Negative maturity amount"
     amounts, norm_liq = [], _unit(unit)
+    if norm_liq is None or norm_liq[0] not in ISO_4217 or not norm_liq[1]:
+        return [], "Liquidity currency/unit not supplied"
     for yr in (year + 1, year + 2):
         yb = [b for b in bars if b.year == yr]
         if not yb:
-            return None, "withheld", f"Missing maturity schedule for {yr}"
+            return [], f"Missing maturity schedule for {yr}"
         for b in yb:
             if b.amount is None:
-                return None, "withheld", f"Incomplete maturity for {yr}: {b.gap_reason}"
+                return [], f"Incomplete maturity for {yr}: {b.gap_reason}"
             if _unit(b.unit) != norm_liq:
-                return None, "withheld", "Currency/unit mismatch between liquidity and maturities"
+                return [], "Currency/unit mismatch between liquidity and maturities"
             amounts.append(b.amount)
-    with localcontext(_arithmetic([total, *amounts])):
-        due = sum(amounts, Decimal(0))
-        if not due:
-            return None, "No maturities due within 24M", None
-        return (total / due).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), "computed", None
+    return amounts, None
 
 
 def _liquidity(sections: SectionsArg, as_of: date | None) -> _Liquidity:
-    _, idx, rows = _tbl(sections, "Chart data: liquidity") or ([], {}, [])
-    dated = (
+    table = _tbl(sections, _LIQ_CHART) or ([], {}, [])
+    _, idx, rows = table
+    dated = [
         (end, row)
         for row in rows
         if (end := _period_end(_c(row, idx, "period"), actual_only=True))
         and (as_of is None or end <= as_of)
-    )
+    ]
     end, row = max(dated, key=lambda pair: pair[0], default=(None, []))
+    period = _c(row, idx, "period")
+    parsed = parse_period(period)
+    explicit = (
+        end if parsed and parsed.span == "date" and parsed.period_class < PeriodClass.PF else None
+    )
+    notes = _chart_notes(sections, _LIQ_CHART) if sum(day == end for day, _ in dated) == 1 else None
     cash = _dec(_c(row, idx, "cash"))
     undrawn = _dec(_c(row, idx, "undrawn committed facilities"))
     unit = _c(row, idx, "reporting unit", "unit")
     total = (
         None if cash is None or undrawn is None else _arithmetic([cash, undrawn]).add(cash, undrawn)
     )
-    return total, unit if _unit(unit) is not None else None, end
+    return _Liquidity(
+        total,
+        unit,
+        end,
+        period,
+        cash,
+        undrawn,
+        _risk_basis(row, table, notes, handoff_date=as_of, period_date=explicit),
+    )
+
+
+def _maturity_liquidity_operands(
+    liquidity: _Liquidity,
+    schedule: Sequence[tuple[MaturityBar, _RiskBasis]],
+    *,
+    coverage_years: tuple[int, ...],
+) -> tuple[tuple[_LiquidityOperand, ...], tuple[_LiquidityOperand, ...]]:
+    coverage: list[_LiquidityOperand] = []
+    other: list[_LiquidityOperand] = []
+    funding = coverage if coverage_years else other
+    evidence = liquidity.evidence
+    for metric, value in (
+        ("Cash", liquidity.cash),
+        ("Undrawn committed facilities", liquidity.undrawn),
+    ):
+        if value is not None:
+            funding.append(
+                _LiquidityOperand(
+                    metric,
+                    value,
+                    liquidity.written_unit,
+                    liquidity.period,
+                    evidence.basis,
+                    evidence.source,
+                )
+            )
+    for bar, basis in schedule:
+        if bar.amount is not None:
+            destination = coverage if bar.year in coverage_years else other
+            destination.append(
+                _LiquidityOperand(
+                    "Scheduled maturity",
+                    bar.amount,
+                    bar.unit,
+                    bar.period,
+                    basis.basis,
+                    basis.source,
+                    bar.seniority,
+                )
+            )
+    return tuple(coverage), tuple(other)
 
 
 def extract_maturities_and_liquidity(
@@ -311,9 +528,10 @@ def extract_maturities_and_liquidity(
     entity_perimeter: str | None = None,
     liquidity_perimeter: str | None = None,
 ) -> MaturityLiquidityProfile:
-    sec, bars, stacked = _sec(markdown, sections), [], False
-    if (t := _tbl(sec, "Chart data: debt maturities")) is not None:
+    sec, schedule, stacked = _sec(markdown, sections), [], False
+    if (t := _tbl(sec, _MAT_CHART)) is not None:
         _, idx, rows = t
+        notes = _chart_notes(sec, _MAT_CHART)
         rd = [(r, _c(r, idx, *_SEN_COLS), _c(r, idx, "debt maturing", "amount")) for r in rows]
         amts = [_dec(ac) for _, _, ac in rd]
         sup = [s for (_, s, _), a in zip(rd, amts, strict=True) if a is not None]
@@ -322,12 +540,33 @@ def extract_maturities_and_liquidity(
             per, u = _c(r, idx, "period"), _c(r, idx, "reporting unit", "unit")
             gap = None if a is not None else (_gap(ac) or ac)
             year = int(match[1]) if (match := _ANNUAL.fullmatch(per)) else None
-            bars.append(MaturityBar(per, year, a, u, s if stacked and a is not None else None, gap))
-    bars.sort(key=lambda bar: _period_end(bar.period) or date.max)
+            bar = MaturityBar(per, year, a, u, s if stacked and a is not None else None, gap)
+            schedule.append((bar, _risk_basis(r, t, notes, handoff_date=as_of)))
+    schedule.sort(key=lambda pair: _period_end(pair[0].period) or date.max)
     liquidity = _liquidity(sec, as_of)
-    ratio, status, cgap = _cov_24m(bars, as_of, entity_perimeter, liquidity_perimeter, liquidity)
+    exact, cgap = _cov_24m(schedule, as_of, liquidity, (entity_perimeter, liquidity_perimeter))
+    ratio = analytics._rounded(exact) if exact is not None else None
+    fraction = analytics._fraction_trace(exact) if exact is not None else None
+    status = (
+        "withheld" if cgap else ("No maturities due within 24M" if ratio is None else "computed")
+    )
     note = None if stacked else "Seniority split not supplied"
-    return MaturityLiquidityProfile(tuple(bars), stacked, note, *liquidity[:2], ratio, status, cgap)
+    years = (as_of.year + 1, as_of.year + 2) if exact is not None and as_of is not None else ()
+    operands, other = _maturity_liquidity_operands(liquidity, schedule, coverage_years=years)
+    bars = tuple(bar for bar, _ in schedule)
+    return MaturityLiquidityProfile(
+        bars,
+        stacked,
+        note,
+        liquidity.total,
+        liquidity.unit,
+        ratio,
+        status,
+        cgap,
+        operands,
+        fraction,
+        other,
+    )
 
 
 def _covenant_gap(raw: str, field: str) -> str:

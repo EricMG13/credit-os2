@@ -1,7 +1,7 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
@@ -9,7 +9,6 @@ from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isfinite
-from statistics import median
 from typing import Any
 
 from deploy_workflow import coverage_vocabulary as vocab
@@ -43,23 +42,27 @@ _HIDDEN = (
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 _RV_UNITS = {"rv.mid_3y_dm": "bps", "rv.Δ1M": "pts"}
+_NO_GRAIN = object()
 
 type PortfolioKey = tuple[str, str, str]
 type Register = Callable[[Row], str]
-type Points = Mapping[tuple[str, str], Mapping[str, Decimal | None]]
+type SeriesCells = Mapping[tuple[str, str], Mapping[str, Row]]
+type _MedianObservation = tuple[Row, str, Decimal, object]
 
 
 def json_safe(value: Any) -> Any:
-    if isinstance(value, Decimal):
-        return str(value) if value.is_finite() else None
-    if isinstance(value, float) and not isfinite(value):
-        return None
-    if isinstance(value, date):
-        return value.isoformat()
-    if isinstance(value, Mapping):
-        return {key: json_safe(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list)):
-        return [json_safe(item) for item in value]
+    kind = type(value)
+    if kind is not str and kind is not int and kind is not bool and value is not None:
+        if isinstance(value, Decimal):
+            return str(value) if value.is_finite() else None
+        if isinstance(value, float) and not isfinite(value):
+            return None
+        if isinstance(value, date):
+            return value.isoformat()
+        if kind is dict or isinstance(value, Mapping):
+            return {key: json_safe(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [json_safe(item) for item in value]
     return value
 
 
@@ -86,7 +89,7 @@ def _identity(spec: Row, kind: str) -> PortfolioKey:
 
 
 def _mapping(value: object) -> Mapping[Any, Any]:
-    return value if isinstance(value, Mapping) else {}
+    return value if type(value) is dict or isinstance(value, Mapping) else {}
 
 
 def _reference(container: object, identity: PortfolioKey) -> Any:
@@ -117,18 +120,12 @@ def _outlook(row: Row) -> str | None:
     return next(iter(chosen), None)
 
 
-def _market_measure(row: Row, field: str) -> tuple[str, str, str] | None:
-    expected = _RV_UNITS.get(field)
-    unit = (qe.field_unit(row, field, None) or "").strip() or (expected or "")
-    if not unit or (expected and unit.casefold() != expected):
+def _market_measure(row: Row, record: Any, field: str, unit: str) -> tuple[str, str, str] | None:
+    if unit.casefold() != _RV_UNITS[field]:
         return None
     if unit.casefold() == "pts":
         return ("pts", "", "")
-    raw_ccy = (
-        _currency(row, field, qe._field_record(row, field, None), unit)
-        or row.get("size_currency")
-        or ""
-    )
+    raw_ccy = _currency(row, field, record, unit) or row.get("size_currency") or ""
     ccy = raw_ccy.strip().upper() if isinstance(raw_ccy, str) else ""
     kind, code, scale = statements._unit(unit, ccy)
     return None if kind == "incompatible" else (kind, code or "", scale or "")
@@ -169,14 +166,19 @@ def _operand(row: Row, field: str, value: Decimal, unit: str, period: str | None
     }
 
 
-def _median_cell(items: Sequence[tuple[Row, object]], unit: str, register: Register | None) -> Row:
+def _median_cell(
+    items: Sequence[_MedianObservation],
+    unit: str,
+    register: Register | None,
+    period: str | None = None,
+) -> Row:
     count = len(items)
-    grains = {grain for _, grain in items}
+    grains = {grain for _, _, _, grain in items}
     if count < 3 or len(grains) != 1 or None in grains:
         return {"count": count, "value": None}
-    operands = [op for op, _ in items]
-    mid = median(Fraction(op["value"]) for op in operands)
-    cell = {"count": count, "value": analytics._decimal(mid)}
+    values = sorted(value for _, _, value, _ in items)
+    left, right = Fraction(values[(count - 1) // 2]), Fraction(values[count // 2])
+    cell = {"count": count, "value": analytics._decimal((left + right) / 2)}
     if register is None:
         return cell
     rounding = {
@@ -190,7 +192,9 @@ def _median_cell(items: Sequence[tuple[Row, object]], unit: str, register: Regis
         {
             "formula": "Median of one observation per issuer",
             "rounding": rounding,
-            "operands": operands,
+            "operands": [
+                _operand(row, field, value, unit, period) for row, field, value, _ in items
+            ],
         }
     )
     return dict(cell, traceId=trace_id)
@@ -198,25 +202,27 @@ def _median_cell(items: Sequence[tuple[Row, object]], unit: str, register: Regis
 
 def _market_items(
     rows: Sequence[Row], field: str, unit: str, *, kpi: bool = False
-) -> list[tuple[Row, object]]:
+) -> list[_MedianObservation]:
     out = []
+    spec = vocab.resolve(field)
+    grain: object = _NO_GRAIN
     for row in rows:
-        value = qe._field(row, field, None)
+        record = vocab.row_record(row, spec, None)
+        value = record.get("value") if isinstance(record, Mapping) else record
         if unit == "%" and isinstance(value, str):
             value = value.strip().removesuffix("%")
         if (number := qe._number(value)) is not None:
-            measure: object = (
-                _market_measure(row, field) if kpi else _market_group(row, field, unit)
-            )
-            out.append((_operand(row, field, number, unit, None), measure))
+            measure: object = None
+            # A mixed grain withholds the median; the remaining points only affect its count.
+            if grain is not None:
+                written = qe._record_unit(row, field, spec, record) or unit
+                if kpi:
+                    measure = _market_measure(row, record, field, written.strip() or unit)
+                elif written.strip().casefold() == unit:
+                    measure = (unit, _currency(row, field, None, unit))
+                grain = measure if grain is _NO_GRAIN or grain == measure else None
+            out.append((row, field, number, measure))
     return out
-
-
-def _market_group(row: Row, field: str, unit: str) -> object:
-    written = qe.field_unit(row, field, None) or unit
-    if written.strip().casefold() != unit:
-        return None
-    return (unit, _currency(row, field, None, unit))
 
 
 def _market_median(rows: Sequence[Row], field: str) -> Decimal | None:
@@ -227,45 +233,50 @@ def _market_median(rows: Sequence[Row], field: str) -> Decimal | None:
 
 
 def _ratio_items(
-    rows: Sequence[Row], fields: tuple[str, ...], unit: str, period: str | None
-) -> list[tuple[Row, object]]:
-    out: list[tuple[Row, object]] = []
+    rows: Sequence[Row], field: str, unit: str, period: str | None
+) -> list[_MedianObservation]:
+    out: list[_MedianObservation] = []
+    period_grain = tuple(period.split(":")) if period else None
+    spec = vocab.resolve(field)
+    validated_grains: dict[tuple[Any, ...], analytics.CohortKey] = {}
     for row in rows:
-        for field in fields:
-            record = _mapping(qe._field_record(row, field, period))
-            grain = tuple(record.get("cohort_key") or ())
-            if not grain or record.get("value") is None:
+        record = _mapping(vocab.row_record(row, spec, period))
+        grain = tuple(record.get("cohort_key") or ())
+        if not grain or (raw := record.get("value")) is None:
+            continue
+        try:
+            validated = validated_grains.get(grain)
+        except TypeError:
+            # A grain containing a list or mapping cannot be a string-only cohort key.
+            continue
+        if validated is None:
+            if (validated := qe._period_grain(grain, period_grain or grain[:2])) is None:
                 continue
-            validated = qe._period_grain(grain, tuple(period.split(":")) if period else grain[:2])
-            if validated is None:
-                continue
-            stated = str(record.get("unit") or unit).strip().lower()
-            raw = record["value"]
-            if unit == "%" and isinstance(raw, str):
-                raw = raw.strip().removesuffix("%")
-            number = qe._number(raw)
-            if number is not None and stated == "fraction" and unit == "%":
-                number = analytics._decimal(Fraction(number) * 100)
-                stated = "%"
-            if number is not None:
-                op = _operand(row, field, number, unit, period)
-                out.append((op, validated if stated == unit else None))
-            break
+            validated_grains[grain] = validated
+        stated = str(record.get("unit") or unit).strip().lower()
+        if unit == "%" and isinstance(raw, str):
+            raw = raw.strip().removesuffix("%")
+        number = qe._number(raw)
+        if number is not None and stated == "fraction" and unit == "%":
+            number = analytics._decimal(Fraction(number) * 100)
+            stated = "%"
+        if number is not None:
+            out.append((row, field, number, validated if stated == unit else None))
     return out
 
 
-_NET = ("cp1.ratio.net_debt_to_ebitda", "cp1.ratio.net_leverage")
+_NET = "cp1.ratio.net_debt_to_ebitda"
 _SECTOR_METRICS = (
     ("net_lev", _NET, "x"),
-    ("ebitda_margin", ("cp1.ratio.ebitda_margin",), "%"),
-    ("market_1m", ("rv.Δ1M",), "pts"),
+    ("ebitda_margin", "cp1.ratio.ebitda_margin", "%"),
+    ("market_1m", "rv.Δ1M", "pts"),
 )
 _BUCKET_METRICS = (
     ("netLev", _NET, "x"),
-    ("grossLev", ("cp1.ratio.total_debt_to_ebitda", "cp1.ratio.gross_leverage"), "x"),
-    ("interestCover", ("cp1.ratio.ebitda_to_cash_interest",), "x"),
-    ("dm", ("rv.mid_3y_dm",), "bps"),
-    ("ytm", ("rv.mid_ytm",), "%"),
+    ("grossLev", "cp1.ratio.total_debt_to_ebitda", "x"),
+    ("interestCover", "cp1.ratio.ebitda_to_cash_interest", "x"),
+    ("dm", "rv.mid_3y_dm", "bps"),
+    ("ytm", "rv.mid_ytm", "%"),
 )
 _BUCKETS = ("BBB and above", "BB", "B", "CCC and below", "NR")
 
@@ -288,23 +299,26 @@ def _bucket(row: Row) -> str:
 
 def _medians(
     members: Sequence[Row],
-    fields: Sequence[tuple[str, tuple[str, ...], str]],
+    fields: Sequence[tuple[str, str, str]],
     period: str | None,
     register: Register,
 ) -> Row:
     return {
         key: _median_cell(
-            _market_items(members, names[0], unit)
-            if names[0].startswith("rv.")
-            else _ratio_items(members, names, unit, period),
+            _market_items(members, field, unit)
+            if field.startswith("rv.")
+            else _ratio_items(members, field, unit, period),
             unit,
             register,
+            None if field.startswith("rv.") else period,
         )
-        for key, names, unit in fields
+        for key, field, unit in fields
     }
 
 
 def _factor_means(members: Sequence[Row], register: Register, classified: bool) -> list[Row]:
+    if not any(row.get("factors") for row in members):
+        return []
     scores = [(_issuer_key(row), _mapping(row.get("factors"))) for row in members]
     means = analytics.scorecard_factor_means(scores, factor_keys=FACTORS)
     result: list[Row] = []
@@ -364,15 +378,12 @@ def _grouped_monitor(
 
 
 def _kpi_medians(rows: Sequence[Row], rated: Sequence[Row], register: Register) -> Row:
-    values: list[tuple[str, list[tuple[Row, object]], str]] = [
+    values: list[tuple[str, list[_MedianObservation], str]] = [
         ("medianDm", _market_items(rows, "rv.mid_3y_dm", "bps", kpi=True), "bps"),
         ("medianChange", _market_items(rows, "rv.Δ1M", "pts", kpi=True), "pts"),
         (
             "medianRank",
-            [
-                (_operand(row, "rating.rank", Decimal(row["ratingRank"]), "rank", None), "rank")
-                for row in rated
-            ],
+            [(row, "rating.rank", Decimal(row["ratingRank"]), "rank") for row in rated],
             "rank",
         ),
     ]
@@ -722,13 +733,18 @@ def _in_portfolio(items: Sequence[Any], identity: PortfolioKey) -> bool:
     return identity in structured or (kind == "standing" and ":" not in key and key in items)
 
 
-def sector_matches(row: Row, scope: Row) -> bool:
-    values = strings(
-        scope.get("values", (scope.get("value", scope.get("sector")),)), "sector scope"
-    )
+def sector_values(scope: Row) -> Sequence[str]:
+    return strings(scope.get("values", (scope.get("value", scope.get("sector")),)), "sector scope")
+
+
+def row_sectors(row: Row) -> tuple[object, ...]:
     taxonomy = _mapping(row.get("taxonomy"))
-    sectors = (row.get("runSector"), *(taxonomy.get(k) for k in ("l1", "l2", "desk_group")))
-    return any(sector in values for sector in sectors)
+    return (row.get("runSector"), *(taxonomy.get(k) for k in ("l1", "l2", "desk_group")))
+
+
+def sector_matches(row: Row, scope: Row) -> bool:
+    values = sector_values(scope)
+    return any(sector in values for sector in row_sectors(row))
 
 
 def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]:
@@ -829,7 +845,7 @@ def watchlist_rows(rows: Iterable[Row], watchlist: Row) -> Iterator[Row]:
                 yield dict(row, **nested)
 
 
-_PERIOD_KEY = re.compile(r"([A-Z0-9]+):(\d{4})-Q([1-4])")
+_PERIOD_KEY = re.compile(r"([A-Z0-9]+):(\d{4})-Q([1-4])(E)?")
 # Months a period of each kind spans, so the longer period of one end quarter can be preferred.
 _DURATION = {"FQ": 3, "Q": 3, "H": 6, "9M": 9, "LTM": 12, "FY": 12}
 
@@ -868,46 +884,252 @@ def metric_spec(metric: str) -> vocab.FieldSpec:
         raise qe.QueryError("unknown_field", detail=metric) from None
 
 
-def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
-    """The points of one ratio, found under the name asked for or any row key of its metric."""
+_SERIES_ONLY_METRICS = {"gross_profit", "fcf_to_debt"}
+
+
+def _series_keys(metric: str) -> tuple[str, ...]:
+    short = metric.removeprefix("cp1.ratio.")
+    if (statement := qe._STATEMENT_METRICS.get(short)) is not None:
+        return metric, statement
+    if short in _SERIES_ONLY_METRICS:
+        return metric, short
     spec = metric_spec(metric)
-    series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
-    short = spec.id.removeprefix("cp1.ratio.")
-    names = (metric, metric.removeprefix("cp1.ratio."), short, *spec.row_keys)
-    points = next((series[name] for name in names if name in series), ())
-    return {point["period"]: qe._number(point.get("value")) for point in points}
+    return (metric, short, *spec.row_keys)
+
+
+def require_series_metric(metric: str) -> None:
+    short = metric.removeprefix("cp1.ratio.")
+    if short not in qe._STATEMENT_METRICS and short not in _SERIES_ONLY_METRICS:
+        require_supplied([metric_spec(metric).id])
+
+
+def _series_source(row: Row) -> Mapping[Any, Any]:
+    return _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
+
+
+def require_statement_series(metrics: Sequence[str], rows: Mapping[str, Row]) -> None:
+    """Legacy snapshots without statement series retain the ratio-only metric contract."""
+    for metric in metrics:
+        if not rows or metric.removeprefix("cp1.ratio.") not in qe._STATEMENT_METRICS:
+            continue
+        keys = _series_keys(metric)
+        if all(_series_source(row).keys().isdisjoint(keys) for row in rows.values()):
+            raise qe.QueryError("unknown_field", detail=metric)
+
+
+def series_cells(row: Row, metric: str) -> dict[str, Row]:
+    series = _series_source(row)
+    points = next((series[name] for name in _series_keys(metric) if name in series), ())
+    return {point["period"]: point for point in points}
+
+
+def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
+    metric_spec(metric)
+    return {p: qe._number(cell.get("value")) for p, cell in series_cells(row, metric).items()}
+
+
+def series_history(
+    data: dict[str, Any],
+    snapshot: Row,
+    request: Row,
+    selected: Mapping[str, Row],
+    watchlist: Row | None,
+) -> list[str]:
+    if not isinstance(overlay := request.get("rvOverlay"), str):
+        return []
+    legs = None
+    if watchlist and watchlist["kind"] == "instruments":
+        members = set(watchlist["items"])
+        available = project_rows(selected.values(), {"kind": "none"}, True)
+        legs = {row["key"] for row in available if _listed(row, members)}
+    items = [
+        item
+        for item in snapshot.get("rvHistory", {}).get(overlay, ())
+        if not item["entity"]
+        or (item["entity"] in selected and (legs is None or item.get("instrumentId") in legs))
+    ]
+    data["rvHistory"] = [item for item in items if "warning" not in item]
+    return list(dict.fromkeys(item["warning"] for item in items if "warning" in item))
+
+
+def _clip_series(
+    plotted: analytics.Series, cells: SeriesCells, periods: Sequence[str]
+) -> analytics.Series:
+    buckets: dict[tuple[object, ...], list[tuple[str, int, Decimal]]] = defaultdict(list)
+    for i, ((entity, metric), line) in enumerate(cells.items()):
+        name = str(i)
+        for j, value in enumerate(plotted.get(name, ())):
+            if value is not None:
+                cell = line[periods[j]]
+                grain: Sequence[str | None] = cell.get("cohort_key") or ()
+                currency = cell.get("currency") or (grain[4] if len(grain) == 5 else None)
+                unit = statements._unit(cell.get("unit") or "", currency or "")
+                kind, currency, scale = unit
+                separate = entity if kind in {"unknown", "incompatible"} else None
+                key = metric, cell.get("unit_kind") or kind, cell.get("unit"), currency
+                buckets[*key, cell.get("scale") or scale, separate].append((name, j, value))
+    display = {name: list(line) for name, line in plotted.items()}
+    for points in buckets.values():
+        raw = {"bucket": [value for _, _, value in points]}
+        result = analytics.transform_series(raw, clip_p5_p95=True)
+        values = (result.clipped_series or raw)["bucket"]
+        for (name, j, _), value in zip(points, values, strict=True):
+            display[name][j] = value
+    return display
+
+
+def _series_anchor(periods: Sequence[str], anchor: str | None, raw: analytics.Series) -> int | None:
+    if anchor is not None:
+        return next((i for i, period in enumerate(periods) if period == anchor), -1)
+    ordered = sorted(range(len(periods)), key=lambda i: (chronological(periods[i]), periods[i]))
+    return next(
+        (
+            i
+            for i in ordered
+            if raw and all(analytics.finite(v := line[i]) and v > 0 for line in raw.values())
+        ),
+        None,
+    )
+
+
+def _series_unit(cell: Row) -> tuple[str, str | None, str | None] | None:
+    raw = (cell.get("unit") or "").strip()
+    currency = (cell.get("currency") or "").strip().upper()
+    kind, code, scale = statements._unit(raw, currency)
+    explicit_scale = cell.get("scale")
+    if scale and explicit_scale and scale != explicit_scale:
+        return None
+    if not raw or kind == "incompatible" or raw.casefold() in {"not supplied", "unknown", "n/a"}:
+        return None
+    if kind == "money" or raw.casefold() in statements._SCALE:
+        scale = scale or explicit_scale
+        return ("money", code, scale) if code and scale else None
+    if cell.get("unit_kind") == "money":
+        return None
+    return kind, code, scale
+
+
+def _implicit_ratio_unit(
+    metric: str, cells: Sequence[Row], values: Sequence[Decimal | None]
+) -> tuple[str, str | None, str | None] | None:
+    metadata = ("unit", "currency", "scale", "unit_kind", "cohort_key")
+    if any(
+        any(str(cell.get(field) or "").strip() for field in metadata)
+        for cell, value in zip(cells, values, strict=True)
+        if analytics.finite(value)
+    ):
+        return None
+    with suppress(vocab.UnknownField):
+        unit = vocab.resolve_metric(metric).unit
+        if unit in ("x", "%"):
+            return statements._unit(unit, "")
+    return None
+
+
+def _comparable_series(
+    raw: analytics.Series, cells: SeriesCells, periods: Sequence[str], index: int | None
+) -> tuple[analytics.Series, dict[str, str]]:
+    if index is None or index < 0:
+        return raw, {}
+    eligible, notes = {}, {}
+    for i, ((_, metric), line) in enumerate(cells.items()):
+        name = str(i)
+        values = raw[name]
+        observations = [line.get(period, {}) for period in periods]
+        units = [_series_unit(cell) for cell in observations]
+        if units[index] is None and (
+            implicit := _implicit_ratio_unit(metric, observations, values)
+        ):
+            units = [implicit] * len(periods)
+        base = units[index]
+        eligible[name] = [
+            v if base is not None and unit == base else None
+            for v, unit in zip(values, units, strict=True)
+        ]
+        if not analytics.finite(anchor := values[index]) or anchor <= 0:
+            continue
+        if base is None:
+            notes[name] = "Anchor reporting unit or currency is unavailable"
+        elif any(v is not None and unit != base for v, unit in zip(values, units, strict=True)):
+            notes[name] = "Mixed units or currencies. Incompatible observations are withheld."
+    return eligible, notes
+
+
+def _series_display(
+    values: Sequence[Decimal | None], mode: analytics.SeriesMode
+) -> list[str | None]:
+    if mode == "raw":
+        return [str(v) if v is not None else None for v in values]
+    places = 1 if mode == "indexed" else 2
+    return [
+        format(analytics._rounded(Fraction(v), places), "f") if v is not None else None
+        for v in values
+    ]
+
+
+def register_series_trace(register: Register, metadata: Row, record: Row) -> str:
+    operands = record["operands"]
+    entity_meta = metadata.get(record["entity"], {})
+    if not entity_meta:
+        return register(record)
+    keys = _series_keys(operands[0]["metric"])
+    series_meta: Row = next((entity_meta[key] for key in keys if key in entity_meta), {})
+    return register(
+        dict(record, operands=[series_meta.get(op["period"], {}) | op for op in operands])
+    )
 
 
 def transform(
-    points: Points, periods: Sequence[str], payload: Row, trace: Callable[[Row], str]
+    cells: SeriesCells,
+    periods: Sequence[str],
+    payload: Row,
+    trace: Register,
+    *,
+    presentation: bool = False,
 ) -> dict[str, Any]:
     requested = payload.get("transform", "raw")
     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
     anchor = payload.get("anchorPeriod") or None  # "" is absent, as series() already treats it
-    index = next((i for i, p in enumerate(periods) if p == anchor), -1)
-    raw = {str(i): [line.get(p) for p in periods] for i, line in enumerate(points.values())}
-    result = analytics.transform_series(
-        raw,
-        mode=mode,
-        anchor_index=index if anchor is not None else None,
-        clip_p5_p95=payload.get("clip") is True,
-    )
+    raw = {
+        str(i): [qe._number(line.get(p, {}).get("value")) for p in periods]
+        for i, line in enumerate(cells.values())
+    }
+    index = _series_anchor(periods, anchor, raw) if mode != "raw" or anchor is not None else None
+    eligible, notes = _comparable_series(raw, cells, periods, index) if mode != "raw" else (raw, {})
+    result = analytics.transform_series(eligible, mode=mode, anchor_index=index)
+    clipping = payload.get("clip") is True or payload.get("clipOutliers") is True
+    clipped = _clip_series(result.series, cells, periods) if clipping else result.series
     selected = result.anchor_index
     anchor = periods[selected] if selected is not None and 0 <= selected < len(periods) else None
     lines = []
-    for i, (entity, metric) in enumerate(points):
+    for i, ((entity, metric), records) in enumerate(cells.items()):
         name = str(i)
         plotted = result.series.get(name, [None] * len(periods))
-        display = (result.clipped_series or {}).get(name, plotted)
-        note = result.excluded.get(name)
+        transformed = _series_display(plotted, mode)
+        display = (
+            _series_display(clipped[name], mode) if clipping and name in clipped else transformed
+        )
+        excluded = result.excluded.get(name)
+        note = notes.get(name, excluded)
         line: dict[str, Any] = {"entity": entity, "metric": metric, "rawValues": raw[name]}
-        line.update(note=note, displayValues=display, excludedFromTransform=note is not None)
-        line["transformedValues"] = plotted
+        line.update(note=note, displayValues=display, excludedFromTransform=excluded is not None)
+        line["transformedValues"] = transformed
+        for field in ("unit", "origin"):
+            line[field + "s"] = [records.get(p, {}).get(field) for p in periods]
+        by_period = {p: dict(records[p], period=p, metric=metric) for p in periods if p in records}
+        operands = list(by_period.values())
+        formula = "Published financial series"
         if fractions := result.exact_fractions.get(name):
-            line["transformedValues"] = [_rounded_fraction(f) if f else None for f in fractions]
-            operands = [dict(f, period=p) for p, f in zip(periods, fractions, strict=True) if f]
-            record = {"formula": mode, "entity": entity, "metric": metric, "operands": operands}
-            line.update(exactFractions=fractions, traceId=trace(record))
+            if not presentation:
+                line["transformedValues"] = [_rounded_fraction(f) if f else None for f in fractions]
+            operands = [
+                dict(by_period[p], **(f or {}))
+                for p, f in zip(periods, fractions, strict=True)
+                if p in by_period
+            ]
+            line["exactFractions"], formula = fractions, mode
+        if operands:
+            line["traceId"] = trace({"formula": formula, "entity": entity, "operands": operands})
         lines.append(line)
     return {"periods": periods, "anchorPeriod": anchor, "series": lines}
 
@@ -928,6 +1150,8 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
     cells = _mapping(_mapping(row.get("ratios")).get(period, dated))
     fields = set(row) | {f"rv.{k}" for k in _mapping(row.get("rv"))}
     fields.update(f"cp1.ratio.{key}" for key in cells)
+    fields.update(f"cp2.factor.{key}" for key in _mapping(row.get("factors")))
+    fields.update(("rec.credit_score", "rec.valuation_score"))
     result = {"rating.rank": ("rating.rank", "rating.rank")}
     for field in sorted(fields, reverse=True):
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
@@ -1032,6 +1256,9 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
             scale = min(value.as_tuple().exponent, base.as_tuple().exponent)
             ctx.prec = max(1, max(value.adjusted(), base.adjusted()) - int(scale) + 2)
             deltas[shown] = value - base
+        if shown.startswith(("cp2.factor.", "rec.")):
+            score = shown.rsplit(".", 1)[1].removesuffix("_score")
+            deltas[f"cp2.scores.{score}"] = deltas[shown]
     return deltas
 
 

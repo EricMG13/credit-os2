@@ -9,12 +9,14 @@ import type { MetaPayload, QuerySpec } from "./workbenchTypes";
 
 export const NO_FILTERS: FilterSet = { leaves: [], completeness: "and" };
 
-export function filterAst({ leaves, completeness, heatmap }: FilterSet): QuerySpec["filter"] {
+export function filterAst(filters: FilterSet): QuerySpec["filter"] {
+  const { leaves, completeness, heatmap, extra } = filters;
   const flags = leaves.filter(({ field }) => field.startsWith("completeness."));
   const clauses = leaves.filter((leaf) => !flags.includes(leaf));
   const children: NonNullable<QuerySpec["filter"]>[] = flags.length
     ? [...clauses, { op: completeness, children: flags }]
     : clauses;
+  if (extra) children.push(...extra);
   if (heatmap) {
     children.push(
       { op: "eq", field: "rec.credit_score", value: heatmap.credit },
@@ -41,6 +43,7 @@ export function AppliedChips({ filters, onRemove }: AppliedChipsProps) {
           {filterLabel(leaf)}
         </RemovableChip>
       ))}
+      {Boolean(filters.extra?.length) && <span>Saved predicates</span>}
       {heatmap && (
         <RemovableChip onRemove={onRemove.bind(undefined, "heatmap")}>
           {`Credit score ${String(heatmap.credit)} · Valuation ${String(heatmap.valuation)}`}
@@ -56,7 +59,7 @@ export function FilterDrawer({ meta, filters, onApply }: Props) {
   const [draft, setDraft] = useState(filters);
   const [open, setOpen] = useState(false);
   const invalidRange = draft.leaves.some((leaf) => leaf.op === "between" && rangeIssue(leaf));
-  const count = filters.leaves.length + Number(Boolean(filters.heatmap));
+  const count = filters.leaves.length + Number(!!filters.heatmap) + Number(!!filters.extra?.length);
   const close = setOpen.bind(null, false);
   const apply = () => {
     onApply(draft);

@@ -58,7 +58,12 @@ function modeRows(mode: MoverMode, rows: readonly QueryRow[]) {
       });
       const hasMove = mags.length > 0;
       if (hasMove || gaps.some(Boolean)) {
-        out.push([row, 0, hasMove ? Math.max(...mags) : -1, mode === "spread" && hasMove, cols]);
+        const rank = hasMove
+          ? Math.max(...mags)
+          : gaps.includes("Quote date after cutoff")
+            ? -1
+            : -2;
+        out.push([row, 0, rank, mode === "spread" && hasMove, cols]);
       }
     }
   }
@@ -148,7 +153,7 @@ export function MonitorMoversCard(p: {
             {trs}
           </WorkbenchTable>
         ) : (
-          <p className="text-small text-text-secondary">{empty}</p>
+          <p className="text-small text-text-small-strong">{empty}</p>
         )}
       </div>
     </WorkbenchBentoCard>

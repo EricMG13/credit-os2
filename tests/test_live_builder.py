@@ -260,8 +260,9 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
     run_file = reference_portfolio.run_store(layout, "latest").save(stored)
     reference_portfolio.run_store(layout, "queued").save(stored)
     desk = Desk(tmp_path, lambda: NOW)
-    book = build_rv_book(tmp_path / "rv.xlsx", edits={"telecoms": {(0, "Ratings"): rating}})
-    desk.configure(Options(str(book), enabled=True))
+    maturity = "03" + " " * 40 + "May 2030" if rating == "NR" else date(2029, 11, 5)
+    edits = {"telecoms": {(0, "Ratings"): rating, (0, "Maturity"): maturity}}
+    desk.configure(Options(str(build_rv_book(tmp_path / "rv.xlsx", edits=edits)), enabled=True))
     desk.refresh_due()
     desk.set_aliases([])
     assert SignalProjectionPublisher(tmp_path).publish_candidate(
@@ -285,9 +286,14 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
             market_book_version=1,
         )
         rev_1 = svc.meta(principal)["snapshotRevision"]
+        assert svc.query(principal, {})["data"]["excludedCounts"]["marketOnly"] > 0
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
         assert detail is not None
         row = detail["data"]
+        assert (
+            row["tranches"][0]["maturity"]["value"] == (None if rating == "NR" else "2029-11-05")
+            and row["rv"]["size_unit"] == "$Mn"
+        )
         assert (row["ratingBucket"], row["ratingRank"]) == pair and row["rv"]["Size"] == "1055"
         exp = [("Moody's", "Baa2")] if rating == "NR" else [("Moody's", "B3"), ("S&P", "B-")]
         assert row["composite"] == ("BBB" if rating == "NR" else "B-")
@@ -299,10 +305,8 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
         assert svc.trace(principal, trace, requested_revision=rev_1) is not None
         assert desk.pinned_signal_identities()
         signal.projection_path(tmp_path).unlink()
-        outage = svc.issuer(principal, "acme")["data"]
-        assert outage["tranches"] == row["tranches"]
-        assert desk.purge_history() == 1
-        assert not svc._traces
+        assert svc.issuer(principal, "acme")["data"]["tranches"] == row["tranches"]
+        assert desk.purge_history() == 1 and not svc._traces
         with pytest.raises(SnapshotExpired):
             svc.trace(principal, trace, requested_revision=rev_1)
         assert live.build_snapshot_key(deps, principal, reader).market_history_revision == 1
@@ -589,7 +593,7 @@ def test_standing_cold_build_pins_holdings(
     market_fields = live.live_market.market_fields
     replaced = False
 
-    def replace_during_build(*args: Any, **kwargs: Any) -> dict[str, Any]:
+    def replace_during_build(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], int]:
         nonlocal replaced
         fields = market_fields(*args, **kwargs)
         store.save(replace(original, positions=changed))
@@ -1344,10 +1348,10 @@ def test_monitor_withholds_incompatible_grouped_cells(
             gross["cohort_key"] = (*gross["cohort_key"][:4], "EUR")
         return row, trace, scorecard
 
-    def market_fields(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
-        rows = real_market(*args, **kwargs)
+    def market_fields(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], int]:
+        rows, count = real_market(*args, **kwargs)
         rows["gamma"]["rv"]["Currency"] = "EUR"
-        return rows
+        return rows, count
 
     monkeypatch.setattr(live, "_issuer_row", issuer_row)
     monkeypatch.setattr(live.live_market, "market_fields", market_fields)
@@ -1386,3 +1390,31 @@ def test_monitor_refuses_a_history_policy_race_during_capture(
         summary = svc.query(LOCAL, {})["data"]["monitor"]["ratingTransitions"]
         assert summary["historyRetained"] is False and summary["historyAvailable"] is True
         assert "windows" not in summary
+
+
+def test_live_universe_emits_events_and_withheld_counts(tmp_path: Path) -> None:
+    layout = Layout(tmp_path)
+    _publish(layout)
+    data_js = layout.engine / "library" / "data.js"
+    pub = json.loads(data_js.read_text().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n"))
+    handoff = (
+        "## Findings\n### Bottom line\nCash held up.\n\n"
+        "### Key findings\nRefers to CP-1 register T1.2.\n\n"
+        "### Events: Financing\n"
+        "| Event | Status | Source | Event date |\n| --- | --- | --- | --- |\n"
+        "| Refinancing | Scheduled | Filing p. 3 | 2026-09-30 |\n"
+        "| Secret swap | Withheld | Filing p. 4 | 2026-10-15 |\n"
+        "| Amendment | Refers to CP-4 | Filing p. 5 | 2026-11-01 |\n"
+    )
+    digest = hashlib.sha256(handoff.encode()).hexdigest()
+    pub["workspace"]["outputs"]["out"]["sha256"] = digest
+    pub["workspace"]["handoffs"][digest] = sections_of(handoff)
+    data_js.write_text(f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8")
+    deps = live.LiveDeps(layout, signal_root=tmp_path)
+    with closing(signal.SignalProjectionReader()) as reader:
+        (row,) = live.build_live_universe(deps, LOCAL, reader)["universe"]
+    assert row["events"] == [
+        {"Event": "Refinancing", "Status": "Scheduled", "Event date": "2026-09-30"}
+    ]
+    assert row["withheldEventCount"] == 1
+    assert row["excludedSourceBearingCount"] == 2

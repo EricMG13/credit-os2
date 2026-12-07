@@ -2,15 +2,16 @@
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from hashlib import sha256
 from itertools import product
 from threading import Lock
-from typing import Any
+from typing import Any, cast
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -25,8 +26,17 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
-type Trace = tuple[str, Row, Row, Row]
+type Trace = tuple[str, Row, Row, Row | bytes]
 type SnapshotBuild = tuple[SnapshotKey, Callable[[], Mapping[str, Any]]]
+type _EncFn = Callable[[Any, int], bytes | None]
+
+
+@dataclass(frozen=True)
+class _ScopedRows:
+    source: tuple[Row, ...]
+    projected: tuple[Row, ...]
+    unavailable: tuple[tuple[str, str], ...]
+    duplicate_keys: frozenset[tuple[str, str]] = frozenset()
 
 
 def _checked[T](items: Iterable[T]) -> Iterable[T]:
@@ -43,9 +53,12 @@ def _principal_key(principal: Principal) -> str:
 
 
 def _detach(value: Any) -> Any:
-    if isinstance(value, Mapping):
+    kind = type(value)
+    if kind in (str, int, bool, Decimal, type(None)):
+        return value
+    if kind is dict or isinstance(value, Mapping):
         return {k: _detach(v) for k, v in value.items()}
-    if type(value) in (list, tuple):
+    if kind in (list, tuple):
         return tuple(_detach(v) for v in value)
     return value
 
@@ -69,21 +82,27 @@ class CoverageService:
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _latest_by_principal: dict[str, str] = field(default_factory=dict, init=False)
     _traces: dict[tuple[str, str], dict[str, Trace]] = field(default_factory=dict, init=False)
+    # Scope projections and the sector index share a cap independent of encoded rows.
+    _row_json: dict[tuple[str, str], dict[Any, Any]] = field(default_factory=dict, init=False)
+    _row_bytes: dict[tuple[str, str], dict[Any, bytes]] = field(default_factory=dict, init=False)
     _last_stamp: datetime | None = field(default=None, init=False)
     _lock: Lock = field(default_factory=Lock, init=False)
 
     def _live(self, revision: str) -> SnapshotEntry | None:
         try:
-            return self.ring.get(revision)
+            return self.ring.get(revision, copy=False)
         except SnapshotExpired:
             return None
 
     def _prune(self) -> None:
-        revisions = {r for r, _ in self._traces} | set(self._latest_by_principal.values())
-        live = {r: e.created_at for r in revisions if (e := self._live(r)) is not None}
-        for generation in list(self._traces):
+        gens = set(self._traces) | set(self._row_json) | set(self._row_bytes)
+        revs = {r for r, _ in gens}.union(self._latest_by_principal.values())
+        live = {r: e.created_at for r in revs if (e := self._live(r)) is not None}
+        for generation in gens:
             if live.get(generation[0]) != generation[1]:
-                del self._traces[generation]
+                self._traces.pop(generation, None)
+                self._row_json.pop(generation, None)
+                self._row_bytes.pop(generation, None)
         for owner, rev in list(self._latest_by_principal.items()):
             if rev not in live:
                 del self._latest_by_principal[owner]
@@ -124,7 +143,7 @@ class CoverageService:
             with self._lock:
                 now, previous = self.clock(), self._last_stamp
                 now = max(now, previous + timedelta(microseconds=1)) if previous else now
-                entry = self.ring.get_or_build(key, build, created_at=now.isoformat())
+                entry = self.ring.get_or_build(key, build, created_at=now.isoformat(), copy=False)
                 generation = entry.revision, entry.created_at
                 if generation not in self._traces:
                     object.__setattr__(self, "_last_stamp", now)
@@ -139,14 +158,14 @@ class CoverageService:
 
     def _check_live(self, entry: SnapshotEntry) -> None:
         check_deadline()
-        live = self._live(entry.revision)
-        if live is None or live.created_at != entry.created_at:
+        if not self.ring.is_live(entry.revision, entry.created_at):
             raise self._expired(entry.payload["_coveragePrincipal"], entry.revision)
 
-    def _envelope(self, entry: SnapshotEntry, data: Any) -> Envelope:
+    def _envelope(self, entry: SnapshotEntry, data: Any, *, safe: bool = False) -> Envelope:
         check_deadline()
         header = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
-        result = dict(header, generatedAt=self.clock().isoformat(), data=project.json_safe(data))
+        body = data if safe else project.json_safe(data)
+        result = dict(header, generatedAt=self.clock().isoformat(), data=body)
         self._check_live(entry)
         return result
 
@@ -189,7 +208,13 @@ class CoverageService:
         generation = entry.revision, entry.created_at
         owner = entry.payload["_coveragePrincipal"]
         trace_id = sha256(repr((generation, owner, auth, record)).encode()).hexdigest()
-        bound = (owner, _detach(context[0]), _detach(context[1]), _detach(record))
+        with self._lock:
+            traces = self._traces.get(generation)
+            if traces is None or trace_id in traces:
+                return trace_id
+        # Retain generated operands in their output representation for this generation.
+        encoded = json.dumps(project.json_safe(record), separators=(",", ":")).encode()
+        bound = (owner, _detach(context[0]), _detach(context[1]), encoded)
         with self._lock:
             self._traces.get(generation, {}).setdefault(trace_id, bound)
         return trace_id
@@ -205,6 +230,7 @@ class CoverageService:
             row.get("currency") for row in _checked(instruments)
         )
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
+        data["creditBands"] = payload.get("creditBands")
         data.update(project.metadata(payload, principal, self.authorizer))
         data["unavailableFields"] = project.unavailable_fields(rows)
         store, account = self.watchlist_store, principal.account
@@ -213,9 +239,65 @@ class CoverageService:
         )
         return self._envelope(entry, data)
 
-    def query(self, principal: Principal, payload: Row) -> Envelope:
-        context = self._authorize(principal, payload)
-        scope, ref = context
+    def _sector_index(self, entry: SnapshotEntry) -> frozenset[str]:
+        gen = entry.revision, entry.created_at
+        key = ("sector-index",)
+        with self._lock:
+            if (cached := self._row_json.get(gen, {}).get(key)) is not None:
+                return cast(frozenset[str], cached)
+        sectors = frozenset(
+            value
+            for row in _checked(entry.payload.get("universe", ()))
+            for value in project.row_sectors(row)
+            if isinstance(value, str)
+        )
+        with self._lock:
+            if self.ring.is_live(*gen) and len(cache := self._row_json.setdefault(gen, {})) < 4096:
+                cache[key] = sectors
+        return sectors
+
+    def _projection_scope(self, entry: SnapshotEntry, scope: Row) -> Row:
+        kind = scope["kind"]
+        if kind == "sector":
+            values = project.sector_values(scope)
+            return {"kind": kind, "values": sorted(self._sector_index(entry).intersection(values))}
+        if kind == "portfolio":
+            result = {"kind": kind, "portfolioScope": scope["portfolioScope"], "key": scope["key"]}
+            if scope["portfolioScope"] == "run":
+                result["runFolder"] = scope["runFolder"]
+            return result
+        return {"kind": "all"} if kind == "all" else scope
+
+    def _scope_rows(
+        self, principal: Principal, entry: SnapshotEntry, ctx: Context, wl: Row | None, inst: bool
+    ) -> _ScopedRows:
+        if wl is not None:
+            rows = tuple(project.watchlist_rows(_checked(entry.payload.get("universe", ())), wl))
+            return self._project_scope(rows, ctx[1], inst)
+        key = ("p", json.dumps(ctx[0], sort_keys=True), json.dumps(ctx[1], sort_keys=True), inst)
+        gen = entry.revision, entry.created_at
+        with self._lock:
+            if (hit := self._row_json.get(gen, {}).get(key)) is not None:
+                return cast(_ScopedRows, hit)
+        scoped = self._project_scope(tuple(self._rows(principal, entry, ctx[0])), ctx[1], inst)
+        keys = ((str(r.get("issuerKey") or ""), r.get("key")) for r in scoped.projected)
+        counts = Counter((owner, key) for owner, key in keys if isinstance(key, str))
+        scoped = replace(scoped, duplicate_keys=frozenset(k for k, n in counts.items() if n > 1))
+        with self._lock:
+            if self.ring.is_live(*gen) and len(c := self._row_json.setdefault(gen, {})) < 4096:
+                c[key] = scoped
+        return scoped
+
+    @staticmethod
+    def _project_scope(rows: tuple[Row, ...], ref: Row, instruments: bool) -> _ScopedRows:
+        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
+        unavailable = tuple((f["id"], f["reason"]) for f in project.unavailable_fields(projected))
+        return _ScopedRows(rows, projected, unavailable)
+
+    def _query_impl(
+        self, principal: Principal, payload: Row
+    ) -> tuple[SnapshotEntry, str, str, Row | bytes]:
+        scope = (context := self._authorize(principal, payload))[0]
         instruments = project.instrument_mode(payload)
         normalized = qe.validate_query_spec(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
@@ -224,11 +306,11 @@ class CoverageService:
         cache_input = (entry.created_at, watchlist and watchlist["revision"], normalized)
         key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
-            return self._envelope(entry, cached)
-        rows = tuple(self._rows(principal, entry, scope, watchlist=watchlist))
-        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
-        project.require_supplied(self._query_fields(normalized), projected)
-        result = qe.evaluate_query(_checked(projected), normalized, unpaged=True)
+            return entry, owner, key, cached
+        context = self._projection_scope(entry, scope), context[1]
+        scoped = self._scope_rows(principal, entry, context, watchlist, instruments)
+        project.require_supplied(self._query_fields(normalized), scoped.projected)
+        result = qe.evaluate_query(scoped.projected, normalized, unpaged=True)
         check_deadline()
         page = normalized.get("page", {})
         offset, limit = page.get("offset", 0), page.get("limit", qe.DEFAULT_PAGE_LIMIT)
@@ -243,17 +325,108 @@ class CoverageService:
             page_rows = tuple(project.stored_mover(row, deltas, register) for row in page_rows)
         data = {"rows": page_rows, "totalCount": result.total_count}
         data["cohortStats"] = stats or None
-        data["unavailableFields"] = project.unavailable_fields(projected)
+        data["unavailableFields"] = [
+            {"id": field, "reason": reason} for field, reason in scoped.unavailable
+        ]
         data.update(
-            project.monitor_context(entry, scope, (rows, result.rows), normalized, register)
+            project.monitor_context(
+                entry, scope, (scoped.source, result.rows), normalized, register
+            )
         )
+        if scope["kind"] == "all":
+            result.excluded_counts["marketOnly"] = entry.payload.get("marketOnlyCount", 0)
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         # Issuer rows read the representative tranche (coverage_market._senior); say so.
         data["instrumentBasis"] = None if instruments else "representative_tranche"
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
         data["cohortExcluded"] = result.cohort_excluded
-        self.ring.put_response(entry.revision, owner, "query", key, data)
-        return self._envelope(entry, data)
+        data["creditBands"] = entry.payload.get("creditBands")
+        return entry, owner, key, data
+
+    def query(self, principal: Principal, payload: Row) -> Envelope:
+        entry, owner, key, data = self._query_impl(principal, payload)
+        if isinstance(data, bytes):
+            return self._envelope(entry, json.loads(data), safe=True)
+        safe_data = project.json_safe(data)
+        encoded = json.dumps(safe_data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self.ring.put_response(entry.revision, owner, "query", key, encoded)
+        return self._envelope(entry, safe_data, safe=True)
+
+    def _encode_query(
+        self, entry: SnapshotEntry, payload: Row, data: Row, encode_fn: _EncFn, limit: int
+    ) -> bytes | None:
+        if (payload.get("scope") or {}).get("kind") == "watchlist" or not isinstance(
+            encode_fn, Hashable
+        ):
+            return encode_fn(data, limit)
+        inst, jd = project.instrument_mode(payload), partial(json.dumps, sort_keys=True)
+        sc = jd(self._projection_scope(entry, dict(payload.get("scope") or {"kind": "all"})))
+        rf = jd(dict(payload.get("recommendationReference") or {"kind": "none"}))
+        gen = (entry.revision, entry.created_at)
+        with self._lock:
+            scoped = self._row_json.get(gen, {}).get(("p", sc, rf, inst))
+            cache = self._row_bytes.get(gen, {}).copy() if scoped is not None else None
+        if scoped is None or cache is None:
+            return encode_fn(data, limit)
+        shell = encode_fn({k: v for k, v in data.items() if k != "rows"}, limit)
+        if shell is None or (rem := limit - len(shell) - 12) < 0:
+            return None
+        ctx, dups, parts, pending = (encode_fn, inst, sc, rf), scoped.duplicate_keys, [], []
+        for idx, row in enumerate(data["rows"]):
+            ikey, rid = str(row.get("issuerKey") or ""), row.get("key")
+            rk = ("r", ctx, ikey, rid) if isinstance(rid, str) and (ikey, rid) not in dups else None
+            need = rem - (2 if idx else 0)
+            if (rb := cache.get(rk) if rk is not None else None) is None:
+                if (rb := encode_fn(row, need)) is None:
+                    return None
+                if rk is not None:
+                    pending.append((rk, rb))
+            elif len(rb) > need:
+                return None
+            parts.append(rb)
+            rem -= len(rb) + (2 if idx else 0)
+        if pending:
+            with self._lock:
+                if self.ring.is_live(*gen):
+                    c = self._row_bytes.setdefault(gen, {})
+                    c.update(pending[: max(0, 4096 - len(c))])
+        return shell[:-1] + b', "rows": [' + b", ".join(parts) + b"]}"
+
+    def _fit_query_page(
+        self, entry: SnapshotEntry, payload: Row, data: Row, encode_fn: _EncFn, limit: int
+    ) -> bytes | None:
+        rows = data["rows"]
+        while len(rows) > 1:
+            check_deadline()
+            rows = rows[: len(rows) // 2]
+            encoded = self._encode_query(entry, payload, dict(data, rows=rows), encode_fn, limit)
+            if encoded is not None:
+                return encoded
+        return None
+
+    def query_json(
+        self, principal: Principal, payload: Row, encode_fn: _EncFn, max_bytes: int = 4_194_304
+    ) -> bytes | None:
+        entry, owner, key, data = self._query_impl(principal, payload)
+        hdr = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
+        prefix = json.dumps(hdr | {"generatedAt": self.clock().isoformat()}).encode("utf-8")[:-1]
+        if (data_limit := max_bytes - len(prefix) - 11) < 2:
+            return None
+        encoded = (
+            data
+            if isinstance(data, bytes)
+            else self._encode_query(entry, payload, data, encode_fn, data_limit)
+        )
+        if encoded is not None and len(encoded) <= data_limit:
+            if not isinstance(data, bytes):
+                self.ring.put_response(entry.revision, owner, "query", key, encoded)
+        else:
+            full = json.loads(data) if isinstance(data, bytes) else data
+            encoded = self._fit_query_page(entry, payload, full, encode_fn, data_limit)
+            if encoded is None:
+                return None
+        self._check_live(entry)
+        return prefix + b', "data": ' + encoded + b"}"
 
     def issuer(
         self,
@@ -293,39 +466,63 @@ class CoverageService:
         if owner != _principal_key(principal):
             raise AuthzDenied(403, "Trace owner mismatch.")
         self.authorizer.authorize_query_request(principal, scope, ref)
+        if isinstance(record, bytes):
+            record = json.loads(record)
         page = qe.get_trace_page({trace_id: record}, trace_id, offset=offset, limit=limit)
         data = {key: value for key, value in vars(page).items() if value is not None}
         data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
         return self._envelope(entry, data)
 
-    def series(self, principal: Principal, payload: Row) -> Envelope:
+    def series(self, principal: Principal, payload: Row, *, presentation: bool = False) -> Envelope:
         context = self._authorize(principal, payload)
         entities, metrics, periods = (
             project.strings(payload.get(k, ()), k) for k in ("entities", "metrics", "periods")
         )
         if len(entities) > 20 or len(metrics) > 6:
             raise qe.QueryError("series: at most 20 entities and 6 metrics")
+        if len(periods) > 40:
+            raise qe.QueryError("series: at most 40 periods")
         for metric in metrics:
-            project.require_supplied([project.metric_spec(metric).id])
+            project.require_series_metric(metric)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        rows = {row["key"]: row for row in self._rows(principal, entry, context[0])}
+        scope = context[0]
+        watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
+        rows = {row["key"]: row for row in self._rows(principal, entry, scope, watchlist)}
+        if payload.get("includeForecast") is not True:
+            project.require_statement_series(metrics, rows)
         selected = ((k, m) for k, m in product(entities, metrics) if k in rows)
-        points = {(k, m): project.series_points(rows[k], m) for k, m in selected}
+        points = {(k, m): project.series_cells(rows[k], m) for k, m in selected}
         carried = {period for line in points.values() for period in line}
         if "periods" not in payload:
-            observed = dict.fromkeys(period for line in points.values() for period in line)
+            observed = dict.fromkeys(
+                period
+                for row in _checked(rows.values())
+                for metric in metrics
+                for period in project.series_cells(row, metric)
+            )
             known = [period for period in entry.payload.get("periods", ()) if period in observed]
             periods = project.default_periods([*known, *observed])
         else:
             periods = list(dict.fromkeys(project.series_period(p, carried) for p in periods))
+        if payload.get("includeForecast") is not True:
+            periods = [p for p in periods if not (p.startswith("FY:") and p.endswith("E"))]
+        if kind := payload.get("periodKind"):
+            periods = [p for p in periods if p.startswith(f"{kind}:")][-40:]
         if len(periods) > 40:
             raise qe.QueryError("series: at most 40 periods")
         if not isinstance(anchor := payload.get("anchorPeriod"), (str, type(None))):
             raise qe.QueryError("invalid_period")
         if anchor:  # empty means absent, as `periodKey` does
             payload = dict(payload, anchorPeriod=project.series_period(anchor, carried))
-        data = project.transform(points, periods, payload, partial(self._register, entry, context))
-        return self._envelope(entry, data)
+        register = partial(self._register, entry, context)
+        trace = partial(
+            project.register_series_trace, register, entry.payload.get("_trace_meta") or {}
+        )
+        data = project.transform(points, periods, payload, trace, presentation=presentation)
+        warnings = project.series_history(
+            data, entry.payload, payload, {k: rows[k] for k in entities if k in rows}, watchlist
+        )
+        return dict(self._envelope(entry, data), warnings=warnings)
 
     def compare(self, principal: Principal, payload: Row) -> Envelope:
         scope, ref = self._authorize(principal, payload)
@@ -359,7 +556,9 @@ class CoverageService:
     @staticmethod
     def _query_fields(spec: Row) -> list[str]:
         fields = qe.spec_fields(spec)
-        if metric := spec.get("cohortMetric"):
+        if (metric := spec.get("cohortMetric")) and (
+            metric.removeprefix("cp1.ratio.") not in qe._STATEMENT_METRICS
+        ):
             fields.append(metric)
         return fields
 
