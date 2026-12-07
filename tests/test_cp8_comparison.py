@@ -12,7 +12,7 @@ from deploy_vii.contracts import Run, View
 from deploy_vii.render import render
 from deploy_vii.report_view import ReportView
 from deploy_workflow.handoff_delivery import HandoffInput, comparison_files
-from deploy_workflow.owners.cpos import _comparison_bundle
+from deploy_workflow.owners.cpos import Refused, _comparison_bundle, _sanitize_comparison_files
 
 OLD_DIMENSIONS = (
     "Values",
@@ -34,6 +34,19 @@ RUN = Run(
     pathway="credit_snapshot",
     requested_modules=("CP-1", "CP-8"),
 )
+
+
+def test_unreadable_comparison_json_is_refused() -> None:
+    with pytest.raises(Refused, match=r"^cp8_comparison_json_invalid:"):
+        _sanitize_comparison_files({"cash-figures.json": b'{"period":"FY24","cash":'})
+
+
+def test_readable_comparison_json_and_markdown_keep_exact_bytes() -> None:
+    files = {
+        "cash-figures.json": b'{ "period": "FY24", "cash": 12.50 }\n',
+        "analyst-notes.md": b"FY24 closing cash, USD 12.50 million.\n",
+    }
+    assert _sanitize_comparison_files(files) == files
 
 
 def answer(dimensions: tuple[str, ...]) -> bytes:

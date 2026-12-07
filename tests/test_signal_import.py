@@ -38,7 +38,8 @@ def _seed(
             issuers.add_issuer(db, issuers.Form("Acme Corp", cik="0001234567"), "owner")
             sid = int(db.execute("SELECT id FROM sources WHERE kind='filing'").fetchone()[0])
         elif kind == "market":
-            sid = store.insert_source(db, "Market", "market", "https://m.example/r", "owner")
+            with store._write_transaction(db):
+                sid = store.insert_source(db, "Market", "market", "https://m.example/r", "owner")
         else:
             sid = store.propose_source(db, f"Wire-{state}", kind, url, "owner")
         if state != "proposed":
@@ -81,7 +82,8 @@ def test_cli_import_rss_atom_dedup_and_refusals(tmp_path: Path, monkeypatch: Any
 
 def test_ingest_import(tmp_path: Path, monkeypatch: Any) -> None:
     with closing(store.open_db(tmp_path / "r")) as db:
-        sid = store.insert_source(db, "Unlinked", "filing", "https://www.sec.gov/f", "owner")
+        with store._write_transaction(db):
+            sid = store.insert_source(db, "Unlinked", "filing", "https://www.sec.gov/f", "owner")
         store.set_source_state(db, sid, "approved")
         with pytest.raises(store.StoreError, match="linked to an issuer"):
             ingest.import_feed_bytes(db, sid, ATOM_XML, NOW)

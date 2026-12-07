@@ -21,7 +21,7 @@ from typing import Any
 
 from deploy_workflow.signal import filings, ingest, issuers
 from deploy_workflow.signal.identity import User
-from deploy_workflow.signal.store import FILING
+from deploy_workflow.signal.store import FILING, VENDOR_EMAIL
 from deploy_workflow.signal.texts import ago
 
 Json = dict[str, Any]
@@ -116,19 +116,21 @@ SCENE = "main"
 
 def _story_rows(db: sqlite3.Connection, issuer_id: int, until: str) -> list[sqlite3.Row]:
     """The issuer's stories published up to `until`, newest first. `kind` is the AI pass's kind
-    where it wrote one, else "rating action" for a ratings source, else the source's own kind;
-    `filing` says the source is a filing source."""
+    where it wrote one and AI is permitted on the source, else "rating action" for a ratings
+    source, else the source's own kind; `filing` says the source is a filing source. Only approved
+    non-vendor sources are exposed."""
     return db.execute(
         "SELECT s.id, s.title, s.published_at,"
-        " COALESCE(CASE WHEN a.outcome = 'written' THEN a.kind END,"
+        " COALESCE(CASE WHEN a.outcome = 'written' AND src.ai_permitted = 1 THEN a.kind END,"
         " CASE WHEN src.kind = 'ratings' THEN ? END, src.kind) AS kind,"
         " (src.kind = ?) AS filing"
         " FROM issuer_stories l JOIN stories s ON s.id = l.story_id"
         " JOIN sources src ON src.id = s.source_id"
         " LEFT JOIN story_ai a ON a.story_id = s.id"
         " WHERE l.issuer_id = ? AND s.published_at <= ?"
+        " AND src.state = 'approved' AND src.kind != ?"
         " ORDER BY s.published_at DESC, s.id DESC",
-        (RATING_ACTION, FILING, issuer_id, until),
+        (RATING_ACTION, FILING, issuer_id, until, VENDOR_EMAIL),
     ).fetchall()
 
 

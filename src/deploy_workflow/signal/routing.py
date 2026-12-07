@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Protocol
 
 from deploy_workflow.accounts.store import Account
@@ -42,6 +43,7 @@ class Req:
     """What a route handler may use: its own connection, who asked, and the request's parts."""
 
     db: sqlite3.Connection
+    root: Path
     user: identity.User | None
     groups: tuple[str, ...]
     params: dict[str, str]

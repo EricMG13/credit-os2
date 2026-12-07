@@ -155,7 +155,7 @@ def test_concurrent_first_open_all_succeed(tmp_path: Path) -> None:
             parent.close()
         for p in procs:
             p.join(30)
-        assert got == ["ok 11"] * 4  # every migration, 1 to 11
+        assert got == ["ok 12"] * 4  # every migration, 1 to 12
 
 
 def test_fts_follows_title_update_and_delete(tmp_path: Path) -> None:
@@ -344,8 +344,8 @@ def test_a_released_version_two_store_is_upgraded_and_records_its_hash(tmp_path)
     db.close()
     open_db(tmp_path).close()
     held = _meta(tmp_path)
-    assert held["schema_version"] == "11"
-    assert held["schema_hash"] == store.scripts_hash(11)
+    assert held["schema_version"] == "12"
+    assert held["schema_hash"] == store.scripts_hash(12)
     backup = sqlite3.connect(tmp_path / "signal" / "signal.db.before-accounts")
     try:
         assert backup.execute("SELECT name FROM users").fetchall() == [("Mara L",)]
@@ -402,7 +402,7 @@ _OTHER = "was made by another build of Signal whose migrations differ from this 
         ("4", None, f"the store at schema version 4 {_OTHER}"),  # an earlier commit, no hash
         ("5", "0" * 64, f"the store at schema version 5 {_OTHER}"),
         ("3", "made-elsewhere", f"the store at schema version 3 {_OTHER}"),
-        ("12", None, "the store is at schema version 12, later than this build's 11"),
+        ("13", None, "the store is at schema version 13, later than this build's 12"),
     ],
 )
 def test_a_store_another_build_made_is_refused_with_its_remedy(tmp_path, version, recorded, says):

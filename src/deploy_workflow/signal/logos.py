@@ -42,6 +42,7 @@ from urllib.parse import urljoin, urlsplit
 
 from deploy_workflow.signal.fetch import Fetched, FetchRefused, check_form
 from deploy_workflow.signal.store import (
+    VENDOR_EMAIL,
     Missing,
     StoreError,
     _utc_text,
@@ -229,7 +230,8 @@ def _due(db: sqlite3.Connection, now: datetime, limit: int) -> list[sqlite3.Row]
     return db.execute(
         "SELECT s.id, s.url, l.declared FROM sources s"
         " LEFT JOIN source_logos l ON l.source_id = s.id"
-        " WHERE s.state='approved' AND COALESCE(l.cleared, 0) = 0 AND (l.fetched_at IS NULL"
+        " WHERE s.state='approved' AND s.kind != 'vendor_email'"
+        "  AND COALESCE(l.cleared, 0) = 0 AND (l.fetched_at IS NULL"
         "  OR (l.note IS NULL AND l.fetched_at <= ?) OR (l.note IS NOT NULL AND l.fetched_at <= ?))"
         " ORDER BY l.fetched_at IS NOT NULL, l.fetched_at, s.id LIMIT ?",
         (_utc_text(now - REFRESH), _utc_text(now - RETRY), limit),
@@ -307,12 +309,14 @@ def run_due(db: sqlite3.Connection, now: datetime, fetch_fn: LogoFetch | None) -
 
 def _approved(db: sqlite3.Connection, source_id: int) -> sqlite3.Row:
     row: sqlite3.Row | None = db.execute(
-        "SELECT s.id, s.url, s.state, l.declared FROM sources s"
+        "SELECT s.id, s.kind, s.url, s.state, l.declared FROM sources s"
         " LEFT JOIN source_logos l ON l.source_id = s.id WHERE s.id=?",
         (source_id,),
     ).fetchone()
     if row is None:
         raise Missing(f"no source with id {source_id}")
+    if row["kind"] == VENDOR_EMAIL:
+        raise StoreError("vendor_email sources do not fetch web logos")
     if row["state"] != "approved":
         raise StoreError(f"source {source_id} is not approved, so its logo is not fetched")
     return row

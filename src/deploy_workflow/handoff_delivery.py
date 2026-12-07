@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
@@ -43,7 +43,7 @@ from deploy_vii.contracts import (
 from deploy_vii.model._cells import no_negative_zero
 from deploy_vii.registry import modules
 from deploy_vii.report_view import FactCoord, ReportView, build, pathways
-from deploy_workflow.handoff_contract import HEADINGS
+from deploy_workflow.handoff_contract import HEADINGS, LegacySignalOrigin
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
 
 __all__ = ["HEADINGS"]
@@ -183,6 +183,11 @@ class DeliveryRequest(Contract):
         dict[str, Literal["host-session", "retained-response-replay", "synthetic", "live-provider"]]
         | None
     ) = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
+    legacy_signal_origins: dict[str, LegacySignalOrigin] = Field(
+        default_factory=dict, exclude_if=lambda v: not v
+    )
 
 
 SOURCE_NUMBER = re.compile(
@@ -824,6 +829,10 @@ def delivery_files(manifest: Path) -> dict[str, bytes]:
         "analytical_runtime_executed": False,
         "cp_model_published": has_model,
     }
+    if request.signal_authority_schema is not None:
+        record["signal_authority_schema"] = request.signal_authority_schema
+    if request.signal_authority is not None:
+        record["signal_authority"] = request.signal_authority
     return with_receipt(files, record)
 
 
@@ -843,7 +852,14 @@ def verify_delivery(manifest: Path, destination: Path) -> Path:
     return verify_files(destination, delivery_files(manifest))
 
 
-def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[str, bytes]:
+def comparison_files(
+    run: Run,
+    response: bytes,
+    inputs: dict[str, str],
+    *,
+    signal_authority_schema: str | None = None,
+    signal_authority: Mapping[str, object] | None = None,
+) -> dict[str, bytes]:
     """Publish the checked CP-8 answer; input hashes retain prior/current lineage."""
     response_sha = hashlib.sha256(response).hexdigest()
     from deploy_vii.report_view import _refs_by_fact, _slot
@@ -964,11 +980,15 @@ def comparison_files(run: Run, response: bytes, inputs: dict[str, str]) -> dict[
         "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         "comparison-inputs.json": (json.dumps(inputs, sort_keys=True, indent=2) + "\n").encode(),
     }
-    receipt = {
+    receipt: dict[str, object] = {
         "kind": "checked_deliverable_comparison",
         "scope": scope,
         "analytical_runtime_executed": False,
     }
+    if signal_authority_schema is not None:
+        receipt["signal_authority_schema"] = signal_authority_schema
+    if signal_authority is not None:
+        receipt["signal_authority"] = signal_authority
     return with_receipt(files, receipt)
 
 

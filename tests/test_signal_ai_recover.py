@@ -32,6 +32,7 @@ CONFIG = "copilot-luna-xhigh"
 def _world(root: Path) -> Any:
     db = store.open_db(root)
     source = store.propose_source(db, "Wire", "news", "https://wire.example/f", "x")
+    store.set_source_state(db, source, "approved")
     when = NOW - timedelta(hours=1)
     store.add_story(db, source, Entry("A bond story", "https://wire.example/1", when, "S."), when)
     ai_ledger.set_cap(db, Decimal(15), NOW)

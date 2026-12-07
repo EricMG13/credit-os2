@@ -18,11 +18,12 @@ import hashlib
 import json
 import logging
 import re
+import shutil
 import sqlite3
 import sys
 import threading
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -53,11 +54,18 @@ from deploy_workflow.changes import (
 )
 from deploy_workflow.handoff_contract import (
     HEADINGS,
+    LEGACY_RESUME_ORIGINS_VARIABLE,
+    SIGNAL_AUTHORITY_NOTE,
+    AdmittedSignalSet,
     HandoffTask,
+    LegacySignalOrigin,
+    SignalAuthorityRevoked,
+    SignalAuthorityVerifier,
     _checked_handoff,
     _proceed,
     _unheard,
     request_fingerprint,
+    verify_admitted_signal,
 )
 from deploy_workflow.handoff_delivery import (
     DeliveryRequest,
@@ -76,6 +84,7 @@ from deploy_workflow.library_index import (
     delivery_folder,
     displayed_execution,
     json_object,
+    read_inside,
     read_pinned,
     withheld_model,
 )
@@ -102,6 +111,7 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # Names moved to `handoff_contract` (Layer 5); callers and tests keep importing them from here.
 __all__ = [
@@ -123,6 +133,30 @@ class RetainedHandoff(HandoffInput):
 
     source_hashes: dict[str, Hash]
     upstream: dict[str, Hash]
+    review: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
+    signal_authority: HandoffInput | None = Field(default=None, exclude_if=lambda v: v is None)
+    provenance_schema: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    legacy_origin_delivery: HandoffInput | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+    @model_validator(mode="after")
+    def provenance_shape(self) -> "RetainedHandoff":
+        if self.provenance_schema not in (None, "signal_authority/1"):
+            raise ValueError("cpos_retained_provenance: unsupported provenance_schema")
+        if (self.review is None) != (self.signal_authority is None):
+            raise ValueError("cpos_retained_provenance: review and signal_authority pair required")
+        if self.provenance_schema == "signal_authority/1" and (
+            self.review is None or self.signal_authority is None
+        ):
+            raise ValueError(
+                "cpos_retained_provenance: provenance_schema requires review and signal_authority"
+            )
+        if self.legacy_origin_delivery is not None and (
+            self.review is not None or self.provenance_schema is not None
+        ):
+            raise ValueError("cpos_retained_provenance: legacy_origin_delivery excludes sidecars")
+        return self
 
 
 class HandoffPlan(Contract):
@@ -145,6 +179,9 @@ class HandoffPlan(Contract):
     rv_snapshot_pins: tuple[RvSnapshotPin, ...] = Field(default=(), exclude_if=lambda v: not v)
     overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    historical_signal_authority: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
     # Only a preset run is a comparison base (`deploy_workflow.changes.find_prior`), except that a
     # custom run is the base of a custom run of the same completed modules. A custom run records
@@ -346,6 +383,267 @@ def _judge(
     return feedback
 
 
+def _is_plain_dir(path: Path) -> bool:
+    return not path.is_symlink() and path.is_dir()
+
+
+def _is_plain_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _is_confined_child(parent: Path, child: Path) -> bool:
+    try:
+        resolved_parent, resolved_child = parent.resolve(), child.resolve()
+        return resolved_child != resolved_parent and resolved_child.is_relative_to(resolved_parent)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _read_verified_pin(base: Path, spec: HandoffInput, label: str) -> bytes:
+    path = base / spec.path
+    if not _is_plain_file(path):
+        raise ValueError(f"cpos_input_changed: {label}")
+    raw = path.read_bytes()
+    if _sha(raw) != spec.sha256:
+        raise ValueError(f"cpos_input_changed: {label}")
+    return raw
+
+
+def _has_key_recursive(obj: object, key: str) -> bool:
+    if isinstance(obj, Mapping):
+        return key in obj or any(_has_key_recursive(v, key) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_has_key_recursive(v, key) for v in obj)
+    return False
+
+
+_LEGACY_DELIVERY_KINDS = frozenset(
+    {
+        "manual_handoff_delivery",
+        "literal_handoff_delivery",
+        "cpos-markdown-delivery/1",
+        "cpos-handoff-snapshot/1",
+    }
+)
+
+
+def _check_no_symlink_walk(base: Path, rel: str) -> Path:
+    if base.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    cur = base
+    for part in Path(rel).parts:
+        if part in ("", "."):
+            continue
+        cur = cur.parent if part == ".." else cur / part
+        if cur.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    return cur
+
+
+def _verify_legacy_origin_files(
+    deliv_path: Path, hashes: Mapping[str, str], module_id: str, retained_sha: str
+) -> None:
+    if {p.name for p in deliv_path.parent.iterdir()} != set(hashes) | {deliv_path.name}:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    files: dict[str, bytes] = {}
+    for name, digest in hashes.items():
+        fp = deliv_path.parent / name
+        if not _is_plain_file(fp) or _sha(raw := fp.read_bytes()) != digest:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        files[name] = raw
+    try:
+        view = View.model_validate_json(files["view.json"])
+    except ValueError as exc:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
+    if any(m.module_id == "CP-NEWS" for m in view.modules) or not any(
+        m.module_id == module_id and m.artifact_sha256 == retained_sha for m in view.modules
+    ):
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+
+
+def _verify_legacy_origin_delivery(
+    base: Path, spec: HandoffInput, module_id: str, retained_sha: str
+) -> None:
+    deliv_path = _check_no_symlink_walk(base, spec.path)
+    if deliv_path.parent.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    if deliv_path.parent.parent.name == "deliveries":
+        if deliv_path.parent.parent.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        run_dir = deliv_path.parent.parent.parent
+        if run_dir.is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        try:
+            has_sig = (
+                cpos_history.requests_signal_authority(run_dir)[1]
+                or _parent_run_signal_authority(run_dir)[1]
+            )
+        except Refused as exc:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
+        if has_sig:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    deliv_raw = _read_verified_pin(base, spec, f"{module_id} legacy_origin_delivery")
+    try:
+        deliv = json.loads(deliv_raw.decode("utf-8"))
+        hashes = TypeAdapter(dict[str, Hash]).validate_python(deliv["files"])
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as exc:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid") from exc
+    if (
+        not isinstance(deliv, dict)
+        or deliv.get("kind") not in _LEGACY_DELIVERY_KINDS
+        or "signal_authority_schema" in deliv
+        or "signal_authority" in deliv
+        or _has_key_recursive(deliv, "signal_authority_sha256")
+        or "delivery.json" in hashes
+        or "CP-NEWS.md" in hashes
+        or "view.json" not in hashes
+        or "report-view.json" not in hashes
+        or any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", n) is None for n in hashes)
+        or hashes.get(f"{module_id}.md") != retained_sha
+    ):
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+    _verify_legacy_origin_files(deliv_path, hashes, module_id, retained_sha)
+
+
+@dataclass(frozen=True)
+class _AttemptCtx:
+    retained: bytes | None = None
+    fresh: bool = True
+    verifier: SignalAuthorityVerifier | None = None
+    upstream_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
+    module_id: str = ""
+    manifest_dir: Path | None = None
+    execution: str = "synthetic"
+    retained_spec: RetainedHandoff | None = None
+    legacy_signal_origin: LegacySignalOrigin | None = None
+
+
+def _resolve_retained_authority(
+    ctx: _AttemptCtx, retained_sha: str
+) -> tuple[AdmittedSignalSet, bytes]:
+    spec = ctx.retained_spec
+    if spec is not None and spec.review is not None:
+        if ctx.manifest_dir is None or spec.signal_authority is None:
+            raise SignalAuthorityRevoked("signal_authority_provenance_missing")
+        rev_raw = _read_verified_pin(ctx.manifest_dir, spec.review, f"{ctx.module_id} review")
+        auth_raw = _read_verified_pin(
+            ctx.manifest_dir, spec.signal_authority, f"{ctx.module_id} signal_authority"
+        )
+        try:
+            rev_obj = json.loads(rev_raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ValueError(f"cpos_retained_provenance: {ctx.module_id} review invalid") from exc
+        if (
+            not isinstance(rev_obj, dict)
+            or rev_obj.get("response_sha256") != retained_sha
+            or rev_obj.get("signal_authority_sha256") != spec.signal_authority.sha256
+        ):
+            raise ValueError(
+                f"cpos_retained_provenance: {ctx.module_id} common-origin review mismatch"
+            )
+        module_admitted = AdmittedSignalSet.from_bytes(auth_raw)
+        verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+        return module_admitted, auth_raw
+    if spec is not None and spec.legacy_origin_delivery is not None:
+        if ctx.manifest_dir is None:
+            raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
+        _verify_legacy_origin_delivery(
+            ctx.manifest_dir, spec.legacy_origin_delivery, ctx.module_id, retained_sha
+        )
+        verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+        empty = AdmittedSignalSet()
+        return empty, empty.to_bytes()
+    if ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS":
+        raise SignalAuthorityRevoked("signal_authority_provenance_missing")
+    verify_admitted_signal(ctx.upstream_admitted, ctx.verifier)
+    empty = AdmittedSignalSet()
+    return empty, empty.to_bytes()
+
+
+def _existing_attempt_authority(
+    authority_path: Path, review_path: Path, ctx: _AttemptCtx
+) -> tuple[AdmittedSignalSet, bytes | None]:
+    if authority_path.is_symlink() or review_path.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    auth_bytes: bytes | None = None
+    if review_path.exists():
+        prev_review = json.loads(review_path.read_bytes())
+        if "signal_authority_sha256" in prev_review:
+            if not authority_path.is_file():
+                raise SignalAuthorityRevoked("signal_authority_missing")
+            auth_bytes = authority_path.read_bytes()
+            if _sha(auth_bytes) != prev_review["signal_authority_sha256"]:
+                raise SignalAuthorityRevoked("signal_authority_tampered")
+        elif authority_path.exists():
+            raise SignalAuthorityRevoked("signal_authority_spurious")
+        elif ctx.retained is not None:
+            module_admitted, _ = _resolve_retained_authority(ctx, _sha(ctx.retained))
+            return module_admitted, None
+        elif ctx.legacy_signal_origin is None and (
+            ctx.execution == "live-provider"
+            or ctx.verifier is not None
+            or ctx.module_id == "CP-NEWS"
+        ):
+            raise SignalAuthorityRevoked("signal_authority_missing")
+    elif authority_path.is_file():
+        auth_bytes = authority_path.read_bytes()
+    elif ctx.retained is not None:
+        _, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
+        _put(authority_path, auth_bytes)
+    elif ctx.execution == "live-provider" or ctx.verifier is not None or ctx.module_id == "CP-NEWS":
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    module_admitted = (
+        AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
+    )
+    verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+    return module_admitted, auth_bytes
+
+
+def _executor_admitted_signal(execute: Callable[[HandoffTask], bytes]) -> AdmittedSignalSet:
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    return (
+        execute.admitted_signal_set if isinstance(execute, HandoffExecutor) else AdmittedSignalSet()
+    )
+
+
+def _prepare_attempt_response(
+    current: HandoffTask,
+    folder: Path,
+    execute: Callable[[HandoffTask], bytes],
+    ctx: _AttemptCtx,
+) -> tuple[bytes, AdmittedSignalSet, bytes | None]:
+    attempt = current.attempt
+    response_path = folder / f"{attempt}.response.md"
+    review_path = folder / f"{attempt}.review.json"
+    authority_path = folder / f"{attempt}{SIGNAL_AUTHORITY_NOTE}"
+    if origin := ctx.legacy_signal_origin:
+        directory = folder.parents[2]
+        cpos_history.verify_legacy_attempt(
+            directory, current.module_id, response_path.relative_to(directory).as_posix(), origin
+        )
+    if response_path.exists():
+        module_admitted, auth_bytes = _existing_attempt_authority(authority_path, review_path, ctx)
+        return response_path.read_bytes(), module_admitted, auth_bytes
+    if ctx.retained is not None:
+        module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
+        response = ctx.retained
+    else:
+        response = execute(current)
+        if not isinstance(response, bytes):
+            raise ValueError("cpos_response: executor must return bytes")
+        module_admitted = _executor_admitted_signal(execute)
+        verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+        auth_bytes = module_admitted.to_bytes()
+    # first: the retained response is what a resume trusts, so the note is already there
+    _retain_compaction(execute, ctx.retained, folder / f"{attempt}{COMPACTION_NOTE}")
+    if ctx.retained is None and ctx.fresh:
+        _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
+    _put(authority_path, auth_bytes)
+    _put(response_path, response)
+    return response, module_admitted, auth_bytes
+
+
 def _handoff(  # noqa: PLR0913 - existing signature
     task: HandoffTask,
     directory: Path,
@@ -355,10 +653,18 @@ def _handoff(  # noqa: PLR0913 - existing signature
     *,
     retained: bytes | None = None,
     fresh: bool = True,
+    retained_spec: RetainedHandoff | None = None,
+    manifest_dir: Path | None = None,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
+    upstream_admitted: AdmittedSignalSet | None = None,
+    execution: str = "synthetic",
+    on_admitted: Callable[[AdmittedSignalSet], None] | None = None,
+    legacy_signal_origin: LegacySignalOrigin | None = None,
 ) -> tuple[bytes, str]:
     """Retain before checking; resume checked bytes, never a half-finished call. ``fresh`` is
     False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
     answer is not a fresh execution, so the cash bridge record is not made for it."""
+    upstream = AdmittedSignalSet() if upstream_admitted is None else upstream_admitted
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -380,26 +686,36 @@ def _handoff(  # noqa: PLR0913 - existing signature
         request = {**inputs, "attempt": attempt, "feedback": feedback}
         raw_request = json.dumps(request, sort_keys=True, indent=2).encode()
         already_started = _retain_request(request_path, raw_request, task.module_id)
-        if response_path.exists():
-            response = response_path.read_bytes()
-        elif already_started:
+        if already_started and not response_path.exists():
             raise ValueError(f"cpos_interrupted: response not retained for {task.module_id}")
-        else:
-            response = retained if retained is not None else execute(current)
-            if not isinstance(response, bytes):
-                raise ValueError("cpos_response: executor must return bytes")
-            # first: the retained response is what a resume trusts, so the note is already there
-            _retain_compaction(execute, retained, folder / f"{attempt}{COMPACTION_NOTE}")
-            if retained is None and fresh:
-                _retain_cash_bridge(current, response, folder / f"{attempt}{CASH_BRIDGE_NOTE}")
-            _put(response_path, response)
+        response, module_admitted, auth_bytes = _prepare_attempt_response(
+            current,
+            folder,
+            execute,
+            _AttemptCtx(
+                retained,
+                fresh,
+                signal_authority_verifier,
+                upstream,
+                task.module_id,
+                manifest_dir,
+                execution,
+                retained_spec,
+                legacy_signal_origin,
+            ),
+        )
         if retained is not None and response != retained:
             raise ValueError(f"cpos_response_changed: {task.module_id}")
         feedback = _judge(current, response, check, review_path)
-        review = {"response_sha256": _sha(response), "issues": feedback}
+        review: dict[str, Any] = {"response_sha256": _sha(response), "issues": feedback}
+        if auth_bytes is not None:
+            review["signal_authority_sha256"] = _sha(auth_bytes)
         _retain_review(review_path, json.dumps(review, sort_keys=True, indent=2).encode())
         _retain_method_checks(folder / f"{attempt}{method_scripts.RECORD_SUFFIX}", task, response)
         if not feedback:
+            verify_admitted_signal(upstream.union(module_admitted), signal_authority_verifier)
+            if on_admitted is not None:
+                on_admitted(module_admitted)
             return response, str(response_path.relative_to(directory))
         if retained is not None:
             message = f"cpos_retained_rejected: {task.module_id}: {'; '.join(feedback)}"
@@ -737,16 +1053,127 @@ class _ModuleLoop:
     check: Callable[[HandoffTask, bytes], tuple[str, ...]]
     on_handoff: Callable[[HandoffTask, bytes], None] | None
     events: Path | None
+    manifest_dir: Path | None = None
+    signal_authority_verifier: SignalAuthorityVerifier | None = None
+    legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
+    prior_workspace: Path | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
+    admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
+    _admitted_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changes: HandoffInput | None = None  # CP-8's comparison pack, once built
     not_produced: str | None = None  # why CP-8 was planned and not produced
     flights: _Flights = field(default_factory=dict)  # each module started beside others
     failures: dict[str, Exception] = field(default_factory=dict)  # and each one that failed
 
+    def _record_admitted(self, module_id: str, admitted: AdmittedSignalSet) -> None:
+        with self._admitted_lock:
+            self.admitted_by_module[module_id] = admitted
+
+    def _transitive_producers(self, module_id: str) -> set[str]:
+        seen: set[str] = set()
+        stack = list(self.producers.get(module_id, ()))
+        while stack:
+            prod = stack.pop()
+            if prod not in seen:
+                seen.add(prod)
+                stack.extend(self.producers.get(prod, ()))
+        return seen
+
+    def _transitive_admitted(self, module_id: str) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        acc = AdmittedSignalSet()
+        for prod in self.ordered:
+            if prod in self._transitive_producers(module_id) and prod in snap:
+                acc = acc.union(snap[prod])
+        return acc
+
+    def _historical_admitted(self) -> AdmittedSignalSet:
+        acc = AdmittedSignalSet()
+        if (prior := self.request.prior) is not None:
+            base = self.prior_workspace
+            if base is None:
+                base = next(
+                    (
+                        path
+                        for path in (self.directory.parent, self.manifest_dir)
+                        if path is not None
+                        and _is_plain_dir(path)
+                        and _is_plain_dir(path / prior.folder)
+                    ),
+                    None,
+                )
+            if base is not None:
+                try:
+                    acc = cpos_history.historical_signal_authority(
+                        base, prior, self.request.prior_runs
+                    )
+                except Refused as exc:
+                    raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+            elif (
+                self.signal_authority_verifier is not None
+                or self.request.execution == "live-provider"
+            ):
+                raise SignalAuthorityRevoked("signal_authority_prior_unverifiable")
+        if self.request.historical_signal_authority is not None:
+            acc = acc.union(AdmittedSignalSet.from_dict(self.request.historical_signal_authority))
+        return acc
+
+    def _cp8_upstream_admitted(self) -> AdmittedSignalSet:
+        return self._transitive_admitted("CP-8").union(self._historical_admitted())
+
+    def aggregate_admitted(self, modules: Sequence[str]) -> AdmittedSignalSet:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        acc = AdmittedSignalSet()
+        for mod in modules:
+            if mod in snap:
+                acc = acc.union(snap[mod])
+        if "CP-8" in modules and (
+            self.request.prior is not None or self.request.historical_signal_authority is not None
+        ):
+            acc = acc.union(self._historical_admitted())
+        return acc
+
+    def _check_historical_revocation(self, direct: set[str]) -> None:
+        if "CP-8" not in self.ordered or (
+            self.request.prior is None and self.request.historical_signal_authority is None
+        ):
+            return
+        try:
+            hist = self._historical_admitted()
+            if hist.items:
+                verify_admitted_signal(hist, self.signal_authority_verifier)
+        except (SignalAuthorityRevoked, Refused):
+            direct.add("CP-8")
+
+    def affected_modules_on_revocation(self) -> set[str]:
+        with self._admitted_lock:
+            snap = dict(self.admitted_by_module)
+        direct = {m for m, e in self.failures.items() if isinstance(e, SignalAuthorityRevoked)}
+        for mod, admitted in snap.items():
+            if admitted.items:
+                try:
+                    verify_admitted_signal(admitted, self.signal_authority_verifier)
+                except SignalAuthorityRevoked:
+                    direct.add(mod)
+        self._check_historical_revocation(direct)
+        if not direct:
+            direct = {mod for mod, admitted in snap.items() if admitted.items}
+        return {
+            mod
+            for mod in self.ordered
+            if mod in direct or (self._transitive_producers(mod) & direct)
+        }
+
     def run(self, width: int) -> None:
         from deploy_workflow.model.handoff import HandoffExecutor
 
+        if "CP-8" in self.ordered and self.request.prior is not None:
+            hist = self._historical_admitted()
+            if hist.items:
+                verify_admitted_signal(hist, self.signal_authority_verifier)
         if self.events is not None:
             # A launch boundary for the readers of the log (``run_events.progress``): what an
             # earlier, killed launch left running ended before this one started anything.
@@ -761,12 +1188,14 @@ class _ModuleLoop:
 
     def _one_at_a_time(self) -> None:
         for module_id in self.ordered:
-            task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
-            if task is None:
-                break
             try:
+                task = self._dispatch(module_id, MappingProxyType(dict(self.handoffs)), _proceed)
+                if task is None:
+                    break
                 raw, path = self._work(task)
             except (ValueError, RuntimeError) as error:
+                if isinstance(error, SignalAuthorityRevoked):
+                    self.failures[module_id] = error
                 if not self._unaccepted(module_id, error):
                     raise
                 break
@@ -784,6 +1213,12 @@ class _ModuleLoop:
         supplied = {m: handoffs[m] for m in self.ordered if m in self.producers[module_id]}
         if spec is not None and spec.upstream != {m: _sha(raw) for m, raw in supplied.items()}:
             raise ValueError(f"cpos_retained_stale: {module_id}")
+        upstream_sig = (
+            self._cp8_upstream_admitted()
+            if module_id == "CP-8"
+            else self._transitive_admitted(module_id)
+        )
+        verify_admitted_signal(upstream_sig, self.signal_authority_verifier)
         # The earlier run's handoffs are for CP-8 alone: every other module is sent the run's own
         # sources only.
         task_sources = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
@@ -821,6 +1256,11 @@ class _ModuleLoop:
     def _work(self, task: HandoffTask) -> tuple[bytes, str]:
         """One module's exchange, on whichever thread runs it: it writes only under the module's
         own request folder."""
+        upstream_sig = (
+            self._cp8_upstream_admitted()
+            if task.module_id == "CP-8"
+            else self._transitive_admitted(task.module_id)
+        )
         return _handoff(
             task,
             self.directory,
@@ -829,6 +1269,16 @@ class _ModuleLoop:
             self.request.max_attempts,
             retained=self.retained.get(task.module_id),
             fresh=self.request.execution != "retained-response-replay",
+            retained_spec=self.request.retained_handoffs.get(task.module_id),
+            manifest_dir=self.manifest_dir,
+            signal_authority_verifier=self.signal_authority_verifier,
+            upstream_admitted=upstream_sig,
+            execution=self.request.execution,
+            on_admitted=lambda admitted: self._record_admitted(
+                task.module_id,
+                upstream_sig.union(admitted) if task.module_id == "CP-8" else admitted,
+            ),
+            legacy_signal_origin=self.legacy_signal_origins.get(task.module_id),
         )
 
     def _unaccepted(self, module_id: str, error: BaseException) -> bool:
@@ -910,7 +1360,10 @@ class _ModuleLoop:
                     self.failures[module_id] if isinstance(raised, ModuleHalted) else raised
                 )
         failed = [m for m in self.ordered if m in self.failures]
-        causes = [m for m in failed if not _stopped_by_another(self.failures[m])] or failed
+        sig_failed = [m for m in failed if isinstance(self.failures[m], SignalAuthorityRevoked)]
+        causes = sig_failed or (
+            [m for m in failed if not _stopped_by_another(self.failures[m])] or failed
+        )
         cause = self.failures[causes[0]]
         for module_id in failed:
             if module_id != causes[0]:
@@ -1085,6 +1538,205 @@ def _refuse_pins_of_replayed(
             raise ValueError(f"cpos_retained_stale: {module_id}")
 
 
+def _invocation_module_id(invocation_path: Path) -> str | None:
+    try:
+        msgs = json.loads(invocation_path.read_bytes().decode("utf-8")).get("messages")
+        if not isinstance(msgs, list) or len(msgs) < 2 or not isinstance(msgs[1], dict):
+            return None
+        raw_payload = msgs[1].get("text")
+        if not isinstance(raw_payload, str):
+            raw_payload = msgs[1].get("content")
+        if isinstance(raw_payload, str):
+            mod = json.loads(raw_payload).get("module_id")
+            return mod if isinstance(mod, str) else None
+    except (OSError, ValueError, UnicodeDecodeError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _is_revoked_marker(path: Path) -> bool:
+    if not path.name.endswith(".response.json") or not _is_plain_file(path):
+        return False
+    try:
+        obj = json.loads(path.read_bytes().decode("utf-8"))
+        return isinstance(obj, dict) and obj.get("kind") == "revoked_after_dispatch"
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+
+
+def _call_digests(calls_path: Path, affected: Collection[str]) -> set[str]:
+    try:
+        lines = calls_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        log.warning(
+            "calls.jsonl unreadable during Signal revocation purge in %s", calls_path.parent
+        )
+        return set()
+    digests: set[str] = set()
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            log.warning("ignoring invalid calls.jsonl record during Signal revocation purge")
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("module_id"), str):
+            continue
+        if rec["module_id"] not in affected:
+            continue
+        dig = rec.get("invocation_digest")
+        if isinstance(dig, str) and _SHA256_RE.fullmatch(dig):
+            digests.add(dig)
+        else:
+            log.warning(
+                "ignoring invalid invocation digest metadata during Signal revocation purge"
+            )
+    return digests
+
+
+def _directory_digests(mods_dir: Path, affected: Collection[str]) -> set[str]:
+    digests: set[str] = set()
+    for entry in mods_dir.iterdir():
+        if not _is_plain_dir(entry) or not _is_plain_file(inv := entry / "invocation.json"):
+            continue
+        if _invocation_module_id(inv) not in affected:
+            continue
+        if _SHA256_RE.fullmatch(entry.name):
+            digests.add(entry.name)
+        else:
+            log.warning(
+                "ignoring invalid invocation directory metadata during Signal revocation purge"
+            )
+    return digests
+
+
+def _affected_digests(live_dir: Path, affected: Collection[str]) -> set[str]:
+    calls_path, mods_dir = live_dir / "calls.jsonl", live_dir / "modules"
+    digests = _call_digests(calls_path, affected) if _is_plain_file(calls_path) else set()
+    if _is_plain_dir(mods_dir):
+        digests.update(_directory_digests(mods_dir, affected))
+    return digests
+
+
+def _purge_live_mod_dir(mod_dir: Path) -> None:
+    if not _is_plain_dir(mod_dir):
+        return
+    for entry in list(mod_dir.iterdir()):
+        if not _is_confined_child(mod_dir, entry):
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        elif _is_plain_file(entry) and not _is_revoked_marker(entry):
+            entry.unlink(missing_ok=True)
+    if not any(mod_dir.iterdir()):
+        mod_dir.rmdir()
+
+
+def _purge_live_tree(directory: Path, affected: Collection[str]) -> None:
+    live_dir = directory / "live"
+    if not _is_plain_dir(live_dir):
+        return
+    digests = _affected_digests(live_dir, affected)
+    if _is_plain_dir(mods_dir := live_dir / "modules"):
+        for name in (*affected, *digests):
+            child = mods_dir / name
+            if _is_confined_child(mods_dir, child):
+                _purge_live_mod_dir(child)
+    if _is_plain_dir(raw_dir := live_dir / "raw"):
+        for dig in digests:
+            for raw_file in raw_dir.glob(f"{dig}-*.json"):
+                if _is_confined_child(raw_dir, raw_file) and _is_plain_file(raw_file):
+                    raw_file.unlink(missing_ok=True)
+
+
+_PURGED_REQUEST_SUFFIXES = (
+    ".request.json",
+    ".response.md",
+    ".review.json",
+    SIGNAL_AUTHORITY_NOTE,
+    COMPACTION_NOTE,
+    method_scripts.RECORD_SUFFIX,
+    CASH_BRIDGE_NOTE,
+)
+
+
+def _is_purged_request_file(name: str) -> bool:
+    return (
+        name.endswith(_PURGED_REQUEST_SUFFIXES) or ".review-" in name or ".method-checks-" in name
+    )
+
+
+def _purge_requests_modules(directory: Path, affected: Collection[str]) -> None:
+    if not _is_plain_dir(req_root := directory / "requests"):
+        return
+    for mod in affected:
+        if not _is_plain_dir(mod_dir := req_root / mod):
+            continue
+        for fp_dir in mod_dir.iterdir():
+            if _is_plain_dir(fp_dir):
+                for item in fp_dir.iterdir():
+                    if _is_plain_file(item) and _is_purged_request_file(item.name):
+                        item.unlink(missing_ok=True)
+
+
+def _purge_inputs(
+    directory: Path, remove_shas: Collection[str], preserved_shas: Collection[str]
+) -> None:
+    if not _is_plain_dir(inputs_dir := directory / "inputs"):
+        return
+    for sha in set(remove_shas) - set(preserved_shas):
+        if _is_plain_file(target := inputs_dir / sha):
+            target.unlink(missing_ok=True)
+
+
+def _purge_staging(staging: Path | None, delivery_manifest: Path | None = None) -> None:
+    if staging is not None and staging.exists() and not staging.is_symlink():
+        shutil.rmtree(staging)
+    if delivery_manifest is not None and _is_plain_file(delivery_manifest):
+        delivery_manifest.unlink(missing_ok=True)
+
+
+def _purge_unpublished_on_revocation(
+    modules: _ModuleLoop,
+    retained: Mapping[str, bytes],
+    sources: Mapping[str, bytes],
+    preserved_shas: Collection[str],
+    pending: tuple[Path | None, Path | None] = (None, None),
+) -> None:
+    """Purge all unpublished revoked-module content across the 6 output trees."""
+    directory = modules.directory
+    affected = modules.affected_modules_on_revocation()
+    staging, delivery_manifest = pending
+    _purge_live_tree(directory, affected)
+    _purge_requests_modules(directory, affected)
+    extra = (
+        ({_sha(raw) for k, raw in sources.items() if k.startswith(PRIOR_PREFIX)})
+        | ({modules.changes.sha256} if modules.changes is not None else set())
+        if "CP-8" in affected
+        else set()
+    )
+    remove_shas = {_sha(retained[m]) for m in affected if m in retained} | extra
+    keep_shas = set(preserved_shas) | {
+        _sha(raw) for mod, raw in retained.items() if mod not in affected
+    }
+    _purge_inputs(directory, remove_shas, keep_shas)
+    _purge_staging(staging, delivery_manifest)
+
+
+def _purge_comparison_on_revocation(
+    directory: Path,
+    sources: Mapping[str, bytes],
+    instructions: bytes,
+    staging: Path | None = None,
+) -> None:
+    _purge_live_tree(directory, ("CP-8",))
+    _purge_requests_modules(directory, ("CP-8",))
+    remove_shas = {_sha(raw) for raw in (*sources.values(), instructions)}
+    _purge_inputs(directory, remove_shas, ())
+    _purge_staging(staging, None)
+
+
 def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrator; events is one more observer
     manifest: Path,
     directory: Path,
@@ -1094,7 +1746,10 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     on_handoff: Callable[[HandoffTask, bytes], None] | None = None,
     events: Path | None = None,
     width: int = 1,
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
     _locked: bool = False,
+    legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
+    prior_workspace: Path | None = None,
 ) -> Path:
     """CP-OS exchange: plan, retain, check, pass current handoffs, deliver.
 
@@ -1123,6 +1778,13 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     if request.rv_snapshot_pins:
         rv_history_pin.verify_pinned_rv_snapshots(manifest.parent, request.rv_snapshot_pins)
     live = _live_binding(request, execute, directory, check)
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    verifier = (
+        signal_authority_verifier
+        if signal_authority_verifier is not None
+        else (execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None)
+    )
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
     if request.layout is None and (
@@ -1161,6 +1823,9 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                 "cpos_layout: route selected modules to unique blocks of the requested pathway"
             )
     ordered = tuple(m for m in planned if m != "CP-MODEL")
+    legacy_origins = legacy_signal_origins or {}
+    if legacy_origins.keys() - set(ordered) or "CP-NEWS" in legacy_origins:
+        raise SignalAuthorityRevoked("signal_authority_legacy_origin_invalid")
     if request.publish_forecast and (request.layout is None or "CP-1" not in ordered):
         raise ValueError("cpos_forecast: a forecast needs a layout and the CP-1 module")
     if set(request.instructions) != set(ordered):
@@ -1239,10 +1904,21 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             check,
             on_handoff,
             events,
+            manifest_dir=manifest.parent,
+            signal_authority_verifier=verifier,
+            legacy_signal_origins=legacy_origins,
+            prior_workspace=prior_workspace,
         )
-        # A retained module is refused before any call once an accepted module contradicts its pin
-        # (``_refuse_pins_of_replayed``): that order of refusal and call holds only one at a time.
-        modules.run(1 if request.retained_handoffs else width)
+        preserved_shas = {
+            _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
+        } | {_sha(raw) for raw in (*instructions.values(), *model_raws.values())}
+        try:
+            # A retained module is refused before any call once an accepted module contradicts its
+            # pin (``_refuse_pins_of_replayed``): that order holds one at a time.
+            modules.run(1 if request.retained_handoffs else width)
+        except SignalAuthorityRevoked:
+            _purge_unpublished_on_revocation(modules, retained, sources, preserved_shas)
+            raise
         handoffs, selected = modules.handoffs, modules.selected
         changes, not_produced = modules.changes, modules.not_produced
         layout = request.layout
@@ -1281,6 +1957,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
                     append_event(events, "model_not_published", reason=failure)
         if events is not None:
             append_event(events, "delivery_started")
+        aggregate_admitted = modules.aggregate_admitted(ordered)
         delivery_request = DeliveryRequest(
             run=request.run,
             handoffs={
@@ -1297,6 +1974,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             if request.layout is not None
             else None,
+            signal_authority_schema="signal_authority/1",
+            signal_authority=aggregate_admitted.to_dict(),
+            legacy_signal_origins={
+                m: origin for m, origin in legacy_origins.items() if m in handoffs
+            },
             model=None
             if request.model is None
             else request.model.model_copy(
@@ -1325,12 +2007,21 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             ).encode()
         )
         destination = directory / "deliveries" / delivery_id
-        if not destination.exists():
-            staging = directory / "pending-deliveries" / uuid4().hex
-            deliver(delivery_manifest, staging)
-            verify_delivery(delivery_manifest, staging)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            platform_io.replace(staging, destination)
+        staging: Path | None = None
+        try:
+            verify_admitted_signal(aggregate_admitted, verifier)
+            if not destination.exists():
+                staging = directory / "pending-deliveries" / uuid4().hex
+                deliver(delivery_manifest, staging)
+                verify_delivery(delivery_manifest, staging)
+                verify_admitted_signal(aggregate_admitted, verifier)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                platform_io.replace(staging, destination)
+        except SignalAuthorityRevoked:
+            _purge_unpublished_on_revocation(
+                modules, retained, sources, preserved_shas, (staging, delivery_manifest)
+            )
+            raise
         receipt = verify_delivery(delivery_manifest, destination)
         completion = {
             "kind": "cpos-handoff-snapshot/1"
@@ -1616,46 +2307,133 @@ def host_web_search_run(config: str) -> bool:
 
 
 _SIGNAL_TOKEN_RE = re.compile(r"[A-Za-z0-9]{2,}")
+_V12_COLS = frozenset(
+    (
+        "kind",
+        "state",
+        "url",
+        "ai_permitted",
+        "shared_excerpt_permitted",
+        "ai_epoch",
+        "excerpt_epoch",
+    )
+)
+_V12_EX = (
+    "LOWER(TRIM(src.kind))!='filing' AND "
+    "(LOWER(TRIM(src.kind))!='vendor_email' OR src.shared_excerpt_permitted=1)"
+)
+_V12_WHERE = (
+    "LOWER(TRIM(src.state))='approved' AND LOWER(TRIM(src.kind))!='market' AND "
+    "(LOWER(TRIM(src.kind))='filing' OR src.ai_permitted=1)"
+)
+_ORDER_LIMIT = "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
+
+
+def _table_cols(conn: sqlite3.Connection, table: str) -> frozenset[str]:
+    return frozenset(str(r[1]).lower() for r in conn.execute(f"PRAGMA table_info({table})"))
+
+
+def _run_signal_query(
+    conn: sqlite3.Connection, where: str, params: Sequence[Any], *, v12: bool, fts: bool = False
+) -> list[tuple[Any, ...]]:
+    sc, stc = _table_cols(conn, "sources"), _table_cols(conn, "stories")
+    hp = ["LOWER(TRIM(src.kind))='vendor_email'"] if "kind" in sc else []
+    hp += ["COALESCE(s.fetch_eligible,0)=0"] if "fetch_eligible" in stc else []
+    hp += ["s.display_only_url IS NOT NULL"] if "display_only_url" in stc else []
+    hid = " OR ".join(hp)
+    lk = f"CASE WHEN ({hid}) THEN '' ELSE s.link END" if hid else "s.link"
+    if not v12:
+        src = "stories_fts f JOIN stories s ON s.id=f.rowid" if fts else "stories s"
+        sm = "CASE WHEN LOWER(TRIM(src.kind))='filing' THEN '' ELSE s.summary END"
+        w = [where] + (["LOWER(TRIM(src.state))='approved'"] if "state" in sc else [])
+        w += ["LOWER(TRIM(src.kind))!='market'"] if "kind" in sc else []
+        if "ai_permitted" in sc:
+            ex = "(LOWER(TRIM(src.kind))='filing' OR src.ai_permitted=1)"
+            w.append(ex if "kind" in sc else "src.ai_permitted=1")
+        sel = f"SELECT s.title,src.name,s.published_at,{lk},{sm if 'kind' in sc else 's.summary'}"
+        sql = f"{sel} FROM {src} JOIN sources src ON src.id=s.source_id WHERE {' AND '.join(w)}"
+        return conn.execute(f"{sql} {_ORDER_LIMIT}", params).fetchall()
+    sm = f"CASE WHEN {_V12_EX} THEN substr(s.summary, 1, 300) ELSE '' END"
+    c = "src.id,src.kind,src.url,src.shared_excerpt_permitted,src.ai_epoch,src.excerpt_epoch"
+    q = f"SELECT s.title,src.name,s.published_at,{lk},{sm},CASE WHEN ({hid}) THEN 0 ELSE 1 END,{c}"
+    q += f" FROM stories s JOIN sources src ON src.id=s.source_id WHERE {_V12_WHERE} AND {where}"
+    return conn.execute(f"{q} {_ORDER_LIMIT}", params).fetchall()
 
 
 def _query_signal_fts(
-    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+    c: sqlite3.Connection, toks: Sequence[str], cut: str, n: int, *, v12: bool = True
 ) -> list[tuple[Any, ...]]:
-    match_expr = " ".join(f'"{tok}"' for tok in tokens)
-    sql = (
-        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
-        "FROM stories_fts f "
-        "JOIN stories s ON s.id = f.rowid "
-        "JOIN sources src ON src.id = s.source_id "
-        "WHERE stories_fts MATCH ? AND date(s.published_at) <= ? "
-        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
-    )
-    return conn.execute(sql, (match_expr, cutoff_iso, bounded)).fetchall()
+    m = " ".join(f'"{tok}"' for tok in toks)
+    src_cols = _table_cols(c, "sources")
+    sub = "s.id IN (SELECT rowid FROM stories_fts WHERE stories_fts MATCH ?)"
+    if not v12 and "kind" not in src_cols:
+        w = "stories_fts MATCH ? AND date(s.published_at) <= ?"
+        return _run_signal_query(c, w, (m, cut, n), v12=False, fts=True)
+    ex = _V12_EX if v12 else "LOWER(TRIM(src.kind))!='filing'"
+    w = f"date(s.published_at)<=? AND (({ex} AND {sub}) OR ((NOT ({ex})) AND {sub}))"
+    return _run_signal_query(c, w, (cut, m, f"{{title}} : ({m})", n), v12=v12)
 
 
 def _query_signal_like(
-    conn: sqlite3.Connection, tokens: Sequence[str], cutoff_iso: str, bounded: int
+    c: sqlite3.Connection, toks: Sequence[str], cut: str, n: int, *, v12: bool = True
 ) -> list[tuple[Any, ...]]:
-    clauses = " AND ".join("(s.title LIKE ? OR s.summary LIKE ?)" for _ in tokens)
-    params: list[Any] = [cutoff_iso]
-    for tok in tokens:
-        pattern = f"%{tok}%"
-        params.extend((pattern, pattern))
-    params.append(bounded)
-    sql = (
-        "SELECT s.title, src.name, s.published_at, s.link, s.summary "
-        "FROM stories s "
-        "JOIN sources src ON src.id = s.source_id "
-        f"WHERE date(s.published_at) <= ? AND {clauses} "
-        "ORDER BY datetime(s.published_at) DESC, s.id DESC LIMIT ?"
-    )
-    return conn.execute(sql, params).fetchall()
+    ex = _V12_EX if v12 else "LOWER(TRIM(src.kind))!='filing'"
+    use_ex = v12 or "kind" in _table_cols(c, "sources")
+    s_expr = f"(CASE WHEN {ex} THEN s.summary ELSE '' END)" if use_ex else "s.summary"
+    clauses = " AND ".join(f"(s.title LIKE ? OR {s_expr} LIKE ?)" for _ in toks)
+    params: list[Any] = [cut, *(f"%{tok}%" for tok in toks for _ in (0, 1)), n]
+    return _run_signal_query(c, f"date(s.published_at) <= ? AND {clauses}", params, v12=v12)
+
+
+def _query_signal_rows(
+    conn: sqlite3.Connection, tokens: Sequence[str], cutoff: str, limit: int, *, v12: bool
+) -> list[tuple[Any, ...]]:
+    fts_q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories_fts'"
+    if conn.execute(fts_q).fetchone() is None:
+        return _query_signal_like(conn, tokens, cutoff, limit, v12=v12)
+    try:
+        return _query_signal_fts(conn, tokens, cutoff, limit, v12=v12)
+    except sqlite3.OperationalError as exc:
+        if "no such table" not in str(exc).lower():
+            raise
+        return _query_signal_like(conn, tokens, cutoff, limit, v12=v12)
+
+
+def _signal_store_id(conn: sqlite3.Connection) -> str | None:
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+    ).fetchone():
+        return None
+    row = conn.execute("SELECT value FROM meta WHERE key = 'store_id'").fetchone()
+    val = str(row[0]).strip() if row and row[0] is not None else ""
+    return val or None
+
+
+_K5 = ("title", "source", "published_at", "link", "summary")
+_K9 = ("fetch_eligible", "source_id", "source_kind", "source_url", "shared_excerpt_permitted")
+_ROW_KEYS = (*_K5, *_K9, "used_excerpt", "ai_epoch", "excerpt_epoch", "signal_store_id")
+
+
+def _signal_row_dict(row: tuple[Any, ...], store_id: str | None) -> dict[str, Any]:
+    if len(row) == 5:
+        return dict(zip(_ROW_KEYS[:5], row, strict=True))
+    t, src, pub, lk, sm, el, sid, kd, su, ex, ae, ee = row
+    kd_s, ex_ok = str(kd).strip().lower(), ex == 1
+    sum_txt = str(sm or "") if (kd_s != "filing" and (kd_s != "vendor_email" or ex_ok)) else ""
+    ve = kd_s == "vendor_email"
+    vals: tuple[Any, ...] = (t, src, pub, "" if ve else lk, sum_txt, 0 if ve else int(el))
+    vals += (int(sid), kd_s, str(su), ex_ok, bool(sum_txt), int(ae), int(ee), store_id)
+    return dict(zip(_ROW_KEYS, vals, strict=True))
 
 
 def _signal_rows_from_db(
-    db_path: Path, query: str, cutoff: date, limit: int
+    db_path: Path, query: str, cutoff: date, limit: int, *, require_authority: bool = False
 ) -> list[dict[str, Any]]:
+    from deploy_workflow.research.weblookup import SignalArchiveUnavailable
+
     if not db_path.is_file():
+        if require_authority:
+            raise SignalArchiveUnavailable("local Signal database is unavailable")
         # Documented fail-open, as for a bad database below: the research loop goes on without the
         # archive, and the log names the path, so a mistyped --signal-root is not read as no news.
         log.warning("signal_search found no Signal database at %s; returning no stories", db_path)
@@ -1663,39 +2441,36 @@ def _signal_rows_from_db(
     tokens = _SIGNAL_TOKEN_RE.findall(query)[:6]
     if not tokens:
         return []
-    bounded = min(max(1, limit), 50)
-    cutoff_iso = cutoff.isoformat()
-    uri = db_path.resolve().as_uri() + "?mode=ro"
-    conn: sqlite3.Connection | None = None
+    bounded, cutoff_iso, conn = min(max(1, limit), 50), cutoff.isoformat(), None
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5.0)
         conn.execute("PRAGMA query_only = ON")
-        has_fts = (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stories_fts'"
-            ).fetchone()
-            is not None
-        )
-        if has_fts:
-            try:
-                rows = _query_signal_fts(conn, tokens, cutoff_iso, bounded)
-            except sqlite3.OperationalError as exc:
-                if "no such table" not in str(exc).lower():
-                    raise
-                rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
-        else:
-            rows = _query_signal_like(conn, tokens, cutoff_iso, bounded)
-        return [
-            {
-                "title": row[0],
-                "source": row[1],
-                "published_at": row[2],
-                "link": row[3],
-                "summary": row[4],
-            }
-            for row in rows
-        ]
+        if require_authority:
+            # Keep schema, store identity, and returned rows on one read-only snapshot.
+            conn.execute("BEGIN DEFERRED")
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+        cols = _table_cols(conn, "sources")
+        v12 = _V12_COLS <= cols
+        if require_authority and not v12:
+            raise SignalArchiveUnavailable(
+                "local Signal schema cannot provide verifiable source records"
+            )
+        ve_q = "SELECT 1 FROM sources WHERE LOWER(TRIM(kind))='vendor_email' LIMIT 1"
+        if not v12 and "kind" in cols and conn.execute(ve_q).fetchone():
+            log.warning("signal_search refused legacy schema for vendor_email on %s", db_path.name)
+            return []
+        store_id = _signal_store_id(conn) if v12 else None
+        if v12 and not store_id:
+            if require_authority:
+                raise SignalArchiveUnavailable("local Signal store identity is unavailable")
+            log.warning("signal_search refused v12 DB missing meta.store_id on %s", db_path.name)
+            return []
+        rows = _query_signal_rows(conn, tokens, cutoff_iso, bounded, v12=v12)
+        return [_signal_row_dict(row, store_id) for row in rows]
     except sqlite3.Error as exc:
+        if require_authority:
+            log.warning("signal_search could not verify the local archive: %s", type(exc).__name__)
+            raise SignalArchiveUnavailable("local Signal archive cannot be read") from exc
         # Documented fail-open: local Signal archive is auxiliary; a busy/corrupt DB must not
         # crash CP-DR's research loop, so we log a warning and return an empty hit list.
         log.warning("signal_search read failed on %s: %s", db_path.name, exc)
@@ -1707,16 +2482,91 @@ def _signal_rows_from_db(
 
 def make_signal_story_search(
     signal_root: Path | None,
+    *,
+    require_authority: bool = False,
 ) -> Callable[[str, date, int], list[dict[str, Any]]] | None:
-    """Return a read-only SQLite story callback for ``signal_root/signal/signal.db``."""
+    """Return a read-only story callback; optionally require the modern authority schema."""
     if signal_root is None:
         return None
-    db_path = signal_root / "signal" / "signal.db"
+    db = signal_root / "signal" / "signal.db"
+    return lambda q, c, lim: _signal_rows_from_db(
+        db, q, c, lim, require_authority=require_authority
+    )
 
-    def search(query: str, cutoff: date, limit: int) -> list[dict[str, Any]]:
-        return _signal_rows_from_db(db_path, query, cutoff, limit)
 
-    return search
+def _col_int(val: Any, reason: str) -> int:
+    try:
+        if val is not None and not isinstance(val, bool) and isinstance(val, int | str):
+            return int(val)
+    except ValueError as exc:
+        raise SignalAuthorityRevoked(reason) from exc
+    raise SignalAuthorityRevoked(reason)
+
+
+def _verify_admitted_row(item: Any, row: tuple[Any, ...] | None) -> None:
+    if row is None:
+        raise SignalAuthorityRevoked("signal_source_missing")
+    _, st, kd, url, ai_p, ex_p, ai_ep, ex_ep = row
+    st_s, kd_s = str(st or "").strip().lower(), str(kd or "").strip().lower()
+    if st_s != "approved" or kd_s != item.source_kind or url != item.source_url or kd_s == "market":
+        raise SignalAuthorityRevoked("signal_source_revoked")
+    if kd_s == "filing":
+        if item.used_excerpt:
+            raise SignalAuthorityRevoked("signal_filing_excerpt_disallowed")
+        return
+    r_ai, r_ex = "signal_ai_revoked", "signal_excerpt_revoked"
+    if _col_int(ai_p, r_ai) != 1 or _col_int(ai_ep, r_ai) != item.ai_epoch:
+        raise SignalAuthorityRevoked(r_ai)
+    if (
+        kd_s == "vendor_email"
+        and item.used_excerpt
+        and (_col_int(ex_p, r_ex) != 1 or _col_int(ex_ep, r_ex) != item.excerpt_epoch)
+    ):
+        raise SignalAuthorityRevoked(r_ex)
+
+
+def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
+    """Verify every admitted Signal source against a live read-only WAL snapshot."""
+    if not admitted.items:
+        return
+    if not (admitted.signal_store_id and admitted.signal_store_id.strip()):
+        raise SignalAuthorityRevoked("signal_store_id_missing")
+    if not db_path.is_file():
+        raise SignalAuthorityRevoked("signal_db_unavailable")
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    try:
+        with contextlib.closing(
+            sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None)
+        ) as conn:
+            conn.execute("PRAGMA query_only = ON")
+            conn.execute("BEGIN DEFERRED")
+            try:
+                if _signal_store_id(conn) != admitted.signal_store_id:
+                    raise SignalAuthorityRevoked("signal_store_mismatch")
+                ids = sorted({item.source_id for item in admitted.items})
+                f = "id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch"
+                rows = conn.execute(
+                    f"SELECT {f} FROM sources WHERE id IN ({','.join('?' * len(ids))})", ids
+                ).fetchall()
+            finally:
+                if conn.in_transaction:
+                    conn.execute("COMMIT")
+    except SignalAuthorityRevoked:
+        raise
+    except (sqlite3.Error, OSError) as exc:
+        raise SignalAuthorityRevoked("signal_db_unavailable") from exc
+    by_id = {int(r[0]): r for r in rows}
+    for item in admitted.items:
+        _verify_admitted_row(item, by_id.get(item.source_id))
+
+
+def make_signal_authority_verifier(signal_root: Path | None) -> SignalAuthorityVerifier | None:
+    """Return a live read-only Signal authority verifier for ``signal_root/signal/signal.db``."""
+    return (
+        None
+        if signal_root is None
+        else (lambda a: verify_signal_authority(signal_root / "signal" / "signal.db", a))
+    )
 
 
 def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes every run option
@@ -1737,6 +2587,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     lookup_cutoff: date | None = None,
     module_width: int = 1,
     signal_root: Path | None = None,
+    prior_workspace: Path | None = None,
 ) -> Path:
     """Explicit paid entry point; callers supply an evidence/instruction checker.
 
@@ -1749,6 +2600,9 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     here, against the plan's modules and case kind, so the executor and ``loop.json`` hold the
     answer; a run folder started earlier keeps the setting its ``live/loop.json`` recorded, and a
     contradicting setting is refused (``ValueError``).
+
+    When preparation selected a prior from an explicit workspace, pass that same
+    workspace here for the historical Signal check.
 
     No provider execution occurs during build, import, replay or normal delivery.
     Credentials come from the launching environment, never a file in this API.
@@ -1766,7 +2620,9 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
     request = HandoffPlan.model_validate_json(manifest.read_bytes())
     if request.execution != "live-provider":
         raise ValueError("cpos_live_mode: manifest must explicitly declare live-provider")
-    environment = os.environ if environ is None else environ
+    environment = dict(os.environ if environ is None else environ)
+    raw_legacy_origins = environment.pop(LEGACY_RESUME_ORIGINS_VARIABLE, "{}")
+    legacy_origins = TypeAdapter(dict[str, LegacySignalOrigin]).validate_json(raw_legacy_origins)
     directory.mkdir(parents=True, exist_ok=True)
     with _single_writer(directory):
         if not 1 <= module_width <= MAX_MODULE_WIDTH:
@@ -1797,8 +2653,9 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 lookup_cutoff=lookup_cutoff,
                 lookup_runtime=Runtime(
                     env=environment,
-                    signal_search=make_signal_story_search(signal_root),
+                    signal_search=make_signal_story_search(signal_root, require_authority=True),
                 ),
+                signal_authority_verifier=make_signal_authority_verifier(signal_root),
             )
             result = run_handoffs(
                 manifest,
@@ -1809,6 +2666,8 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 events=directory,
                 width=module_width,
                 _locked=True,
+                legacy_signal_origins=legacy_origins,
+                prior_workspace=prior_workspace,
             )
         except BaseException as stop:
             # Documented fail-open: a release failure must not mask the stop it follows; it is
@@ -1946,10 +2805,249 @@ def _check_comparison_pair(request: ComparisonPlan, prior: View, current: View) 
         )
     if request.prior.sha256 == request.current.sha256:
         raise ValueError("cp8_same_delivery: prior and current pin the same delivery receipt")
+    if (
+        prior.run.case_kind != request.run.case_kind
+        or current.run.case_kind != request.run.case_kind
+    ):
+        raise ValueError("cp8_case_kind: both deliveries must match the comparison case_kind")
     if prior.run.as_of > current.run.as_of:
         raise ValueError(
             "cp8_order: the prior delivery's financial date is after the current delivery's"
         )
+
+
+def _strip_display_only_url(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {k: _strip_display_only_url(v) for k, v in value.items() if k != "display_only_url"}
+    if isinstance(value, list):
+        return [_strip_display_only_url(v) for v in value]
+    return value
+
+
+def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
+    cleaned: dict[str, bytes] = {}
+    for name, raw in files.items():
+        if Path(name).name == "news_pack_sealed.json":
+            continue
+        if name.endswith(".json"):
+            try:
+                obj = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as exc:
+                raise Refused("cp8_comparison_json_invalid: comparison JSON is unreadable") from exc
+            if _has_key_recursive(obj, "display_only_url"):
+                if (
+                    isinstance(obj, Mapping)
+                    and "display_only_url" in obj
+                    and set(obj)
+                    <= {"display_only_url", "source_id", "news_pack_id", "portal", "story_id"}
+                ):
+                    continue
+                raw = (
+                    json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
+                ).encode()
+        cleaned[name] = raw
+    return cleaned
+
+
+def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, bool]:
+    if not _is_plain_dir(run_parent):
+        return AdmittedSignalSet(), False
+    try:
+        records = completion_records(run_parent)
+        if any(rec.get("kind") == "cpos-markdown-delivery/1" for _, rec in records):
+            acc = cpos_history.run_signal_authority(run_parent)
+            return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
+        snap_shas = [
+            sha
+            for _, rec in records
+            if rec.get("kind") == "cpos-handoff-snapshot/1"
+            and isinstance(sha := rec.get("delivery_manifest_sha256"), str)
+            and sha
+            and _is_plain_file(run_parent / f"delivery-{sha}.json")
+        ]
+        if snap_shas:
+            acc = AdmittedSignalSet()
+            for sha in snap_shas:
+                acc = acc.union(cpos_history.run_signal_authority(run_parent, manifest_sha=sha))
+            return acc, bool(acc.items) or cpos_history.requests_signal_authority(run_parent)[1]
+        return cpos_history.requests_signal_authority(run_parent)
+    except Refused as exc:
+        raise SignalAuthorityRevoked("signal_authority_manifest_invalid") from exc
+
+
+def _bundle_signal_authority(
+    base: Path, spec: HandoffInput, view: View, files: Mapping[str, bytes]
+) -> tuple[AdmittedSignalSet, bool]:
+    receipt = json.loads(files["delivery.json"].decode("utf-8"))
+    deliv_sig = cpos_history._receipt_signal_authority(receipt, "delivery.json")
+    has_sig = "signal_authority" in receipt or "signal_authority_schema" in receipt
+    has_news = (
+        "CP-NEWS.md" in files
+        or any(m.module_id == "CP-NEWS" for m in view.modules)
+        or "news_pack_sealed.json" in files
+    )
+    deliv_path = _check_no_symlink_walk(base, spec.path)
+    run_parent = (
+        deliv_path.parent.parent.parent if deliv_path.parent.parent.name == "deliveries" else None
+    )
+    if run_parent is not None and run_parent.is_symlink():
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    run_acc, parent_sealed = (
+        _parent_run_signal_authority(run_parent)
+        if run_parent is not None
+        else (AdmittedSignalSet(), False)
+    )
+    if has_sig:
+        if parent_sealed and not set(run_acc.items).issubset(set(deliv_sig.items)):
+            raise SignalAuthorityRevoked("signal_authority_manifest_invalid")
+        return deliv_sig.union(run_acc), True
+    if has_news or parent_sealed:
+        raise SignalAuthorityRevoked("signal_authority_missing")
+    return AdmittedSignalSet(), False
+
+
+def _comparison_verifier(
+    execute: Callable[[HandoffTask], bytes],
+    signal_authority_verifier: SignalAuthorityVerifier | None,
+) -> SignalAuthorityVerifier | None:
+    if signal_authority_verifier is not None:
+        return signal_authority_verifier
+    from deploy_workflow.model.handoff import HandoffExecutor
+
+    return execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None
+
+
+def _verify_comparison_bundles_authority(
+    base: Path,
+    request: ComparisonPlan,
+    bundles: tuple[tuple[View, dict[str, bytes]], tuple[View, dict[str, bytes]]],
+    verifier: SignalAuthorityVerifier | None,
+) -> tuple[AdmittedSignalSet, bool]:
+    (prior_view, prior_files), (curr_view, curr_files) = bundles
+    prior_sig, prior_sealed = _bundle_signal_authority(base, request.prior, prior_view, prior_files)
+    curr_sig, curr_sealed = _bundle_signal_authority(base, request.current, curr_view, curr_files)
+    union_sig = prior_sig.union(curr_sig)
+    sealed = prior_sealed or curr_sealed or bool(union_sig.items)
+    if request.execution == "retained-response-replay":
+        return union_sig, sealed
+    live = request.execution == "live-provider"
+    if live and verifier is None:
+        raise SignalAuthorityRevoked("signal_authority_verifier_missing")
+    verify_admitted_signal(union_sig, verifier)
+    return union_sig, live or sealed or verifier is not None
+
+
+def _stage_comparison_sources(
+    manifest_dir: Path,
+    request: ComparisonPlan,
+    prior: Mapping[str, bytes],
+    current: Mapping[str, bytes],
+    live: bool,
+) -> tuple[bytes, dict[str, bytes], dict[str, str], dict[str, Any]]:
+    instructions = _pinned_inputs(manifest_dir, {"CP-8": request.instructions})["CP-8"]
+    instructions.decode("utf-8")
+    sources = {
+        **{"prior/" + k: v for k, v in _sanitize_comparison_files(prior).items()},
+        **{"current/" + k: v for k, v in _sanitize_comparison_files(current).items()},
+    }
+    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
+    identity = request.model_dump(mode="json", exclude={"prior", "current", "instructions"})
+    if not live:
+        identity["provider_cap_usd"] = 0  # Preserve identities of existing provider-free runs.
+    return instructions, sources, source_hashes, identity
+
+
+def _checked_comparison_response(
+    task: HandoffTask,
+    raw: bytes,
+    source_hashes: dict[str, str],
+    sig_kw: Mapping[str, Any],
+    check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+) -> tuple[str, ...]:
+    try:
+        comparison_files(task.run, raw, source_hashes, **sig_kw)
+    except ValueError as error:
+        if str(error).startswith("cp8_dimensions:"):
+            return (str(error),)
+        raise
+    return check(task, raw)
+
+
+def _recorded_comparison(
+    directory: Path,
+    request: ComparisonPlan,
+    identity_raw: bytes,
+    task: HandoffTask,
+    checked_response: Callable[[HandoffTask, bytes], tuple[str, ...]],
+) -> Path | None:
+    """Verify a completed CP-8 request and return its pinned receipt without writing."""
+    try:
+        records = completion_records(directory)
+        if not records:
+            return None
+        if len(records) != 1:
+            raise ValueError("cpos_comparison_completed: completion is ambiguous")
+        _, record = records[0]
+        if record.get("kind") != "cpos-deliverable-comparison/1":
+            raise ValueError("cpos_comparison_completed: invalid completion record")
+        source_hashes = {name: _sha(raw) for name, raw in task.sources.items()}
+        if (
+            record.get("execution") != request.execution
+            or record.get("input_files") != source_hashes
+        ):
+            raise ValueError("cpos_comparison_completed: request inputs differ")
+        read_pinned(directory, "identity.json", _sha(identity_raw))
+
+        inputs = {
+            "run": task.run.model_dump(mode="json"),
+            "module_id": task.module_id,
+            "instructions": task.instructions.decode("utf-8"),
+            "sources": {key: _sha(raw) for key, raw in task.sources.items()},
+            "handoffs": {key: _sha(raw) for key, raw in task.handoffs.items()},
+            "retained_response_sha256": None,
+        }
+        fingerprint = request_fingerprint(inputs)
+        response_rel = record.get("response")
+        response_path = (
+            PureWindowsPath(response_rel).as_posix() if isinstance(response_rel, str) else ""
+        )
+        match = _HOST_RESPONSE_PATH.fullmatch(response_path)
+        if (
+            match is None
+            or match[1] != "CP-8"
+            or match[2] != fingerprint
+            or int(match[3]) > request.max_attempts
+        ):
+            raise ValueError("cpos_comparison_completed: response path is not this request")
+        attempt = int(match[3])
+        response = read_pinned(directory, response_path, record.get("response_sha256"))
+        request_rel = f"requests/CP-8/{fingerprint}/{attempt}.request.json"
+        saved_request = json_object(read_inside(directory, request_rel), request_rel)
+        feedback = saved_request.get("feedback")
+        if (
+            set(saved_request) != set(inputs) | {"attempt", "feedback"}
+            or any(saved_request.get(key) != value for key, value in inputs.items())
+            or saved_request.get("attempt") != attempt
+            or not isinstance(feedback, list)
+            or any(not isinstance(item, str) for item in feedback)
+        ):
+            raise ValueError("cpos_comparison_completed: retained request differs")
+        delivery_sha = record.get("delivery_sha256")
+        if not isinstance(delivery_sha, str):
+            raise TypeError("cpos_comparison_completed: receipt hash is missing")
+        delivery_rel, _ = delivery_folder(directory, delivery_sha, receipt_hash=True)
+        delivery_id = record.get("delivery_id")
+        if not isinstance(delivery_id, str) or delivery_rel != f"deliveries/{delivery_id}":
+            raise ValueError("cpos_comparison_completed: receipt path differs")
+
+        if request.execution == "retained-response-replay":
+            replay_task = replace(task, attempt=attempt, feedback=tuple(feedback))
+            issues = checked_response(replay_task, response)
+            if issues:
+                raise ResponseRefused(f"cpos_retained_rejected: CP-8: {'; '.join(issues)}", issues)
+        return directory / delivery_rel / "delivery.json"
+    except Refused as error:
+        raise ValueError(f"cpos_comparison_completed: {error}") from error
 
 
 def run_comparison(
@@ -1958,6 +3056,7 @@ def run_comparison(
     *,
     execute: Callable[[HandoffTask], bytes],
     check: Callable[[HandoffTask, bytes], tuple[str, ...]],
+    signal_authority_verifier: SignalAuthorityVerifier | None = None,
 ) -> Path:
     """CP-OS: verify both deliveries, request/check CP-8, publish its actual handoff."""
     request = ComparisonPlan.model_validate_json(manifest.read_bytes())
@@ -1967,56 +3066,92 @@ def run_comparison(
     prior_view, prior = _comparison_bundle(manifest.parent, request.prior)
     current_view, current = _comparison_bundle(manifest.parent, request.current)
     _check_comparison_pair(request, prior_view, current_view)
-    instructions = _pinned_inputs(manifest.parent, {"CP-8": request.instructions})["CP-8"]
-    instructions.decode("utf-8")
-    sources = {
-        **{"prior/" + k: v for k, v in prior.items()},
-        **{"current/" + k: v for k, v in current.items()},
-    }
-    source_hashes = {name: _sha(raw) for name, raw in sources.items()}
-    identity = request.model_dump(mode="json", exclude={"prior", "current", "instructions"})
-    if not live:
-        identity["provider_cap_usd"] = 0  # Preserve identities of existing provider-free runs.
+    verifier = _comparison_verifier(execute, signal_authority_verifier)
+    union_sig, seal_sig = _verify_comparison_bundles_authority(
+        manifest.parent, request, ((prior_view, prior), (current_view, current)), verifier
+    )
+    instructions, sources, source_hashes, identity = _stage_comparison_sources(
+        manifest.parent, request, prior, current, live
+    )
+    identity_raw = json.dumps(identity, sort_keys=True).encode()
+    task = HandoffTask(
+        request.run,
+        "CP-8",
+        instructions,
+        MappingProxyType(sources),
+        MappingProxyType({}),
+        1,
+        (),
+    )
+    sig_kw: dict[str, Any] = (
+        {"signal_authority_schema": "signal_authority/1", "signal_authority": union_sig.to_dict()}
+        if seal_sig
+        else {}
+    )
+    checked_response = partial(
+        _checked_comparison_response,
+        source_hashes=source_hashes,
+        sig_kw=sig_kw,
+        check=check,
+    )
+
     directory.mkdir(parents=True, exist_ok=True)
     with _single_writer(directory):
-        _put(directory / "identity.json", json.dumps(identity, sort_keys=True).encode())
+        if (
+            receipt := _recorded_comparison(
+                directory,
+                request,
+                identity_raw,
+                task,
+                checked_response,
+            )
+        ) is not None:
+            if request.execution != "retained-response-replay":
+                verify_admitted_signal(union_sig, verifier)
+            return receipt
+
+        _put(directory / "identity.json", identity_raw)
         for raw in (*sources.values(), instructions):
             _put(directory / "inputs" / _sha(raw), raw)
-        task = HandoffTask(
-            request.run,
-            "CP-8",
-            instructions,
-            MappingProxyType(sources),
-            MappingProxyType({}),
-            1,
-            (),
-        )
 
-        def checked_response(current_task: HandoffTask, raw: bytes) -> tuple[str, ...]:
-            try:
-                comparison_files(current_task.run, raw, source_hashes)
-            except ValueError as error:
-                if str(error).startswith("cp8_dimensions:"):
-                    return (str(error),)
-                raise
-            return check(current_task, raw)
-
-        response, response_path = _handoff(
-            task, directory, execute, checked_response, request.max_attempts
-        )
-        report_compaction(directory, response_path, "CP-8")
-        files = comparison_files(request.run, response, source_hashes)
-        delivery_id = _sha(
-            json.dumps({name: _sha(raw) for name, raw in files.items()}, sort_keys=True).encode()
-        )
-        destination = directory / "deliveries" / delivery_id
-        if not destination.exists():
-            staging = directory / "pending-deliveries" / uuid4().hex
-            for name, raw in files.items():
-                _put(staging / name, raw)
-            verify_files(staging, files)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            platform_io.replace(staging, destination)
+        staging: Path | None = None
+        try:
+            response, response_path = _handoff(
+                task,
+                directory,
+                execute,
+                checked_response,
+                request.max_attempts,
+                signal_authority_verifier=None
+                if request.execution == "retained-response-replay"
+                else verifier,
+                upstream_admitted=AdmittedSignalSet()
+                if request.execution == "retained-response-replay"
+                else union_sig,
+                execution=request.execution,
+            )
+            report_compaction(directory, response_path, "CP-8")
+            files = comparison_files(request.run, response, source_hashes, **sig_kw)
+            delivery_id = _sha(
+                json.dumps(
+                    {name: _sha(raw) for name, raw in files.items()}, sort_keys=True
+                ).encode()
+            )
+            destination = directory / "deliveries" / delivery_id
+            if request.execution != "retained-response-replay":
+                verify_admitted_signal(union_sig, verifier)
+            if not destination.exists():
+                staging = directory / "pending-deliveries" / uuid4().hex
+                for name, raw in files.items():
+                    _put(staging / name, raw)
+                verify_files(staging, files)
+                if request.execution != "retained-response-replay":
+                    verify_admitted_signal(union_sig, verifier)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                platform_io.replace(staging, destination)
+        except SignalAuthorityRevoked:
+            _purge_comparison_on_revocation(directory, sources, instructions, staging)
+            raise
         receipt = verify_files(destination, files)
         completion = {
             "kind": "cpos-deliverable-comparison/1",

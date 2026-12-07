@@ -35,6 +35,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
 - Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
 
+## 2026-12-07 — Signal S1.1c–S1.3 integration (#514–#532)
+
+- **Scope:** one integration PR (D276) built by merge commits over main (#513, #566 and #481 landed), replacing #514–#532. Carried owner decisions: D-PR-15, D-PR-16, D-PR-31, D-PR-33, D289 (provisional D-PR-17, SEC topic matching title-only), D281 (D-PR-18: a refused launch keeps completed run folders; CP-8 reopens the workspace it verified), #531's three Mediums (CLI storage modes, watcher staging claim, drop-directory privacy), D314 (frozen probe judged by intent) and D316 (non-Bloomberg vendor mail publishes one subject-only card with an empty excerpt; a display-only portal link only when exactly one approved URL; no headline, date or classification from body text; Bloomberg per-deal cards unchanged).
+- **Reviews:** Codex adversary review and re-reviews 1–4 (M1–M6 and the Bloomberg H1 fixed); pre-merge `mx-architect` (Fable 5.2) FAIL with one High (body prose as headlines for four other vendors); fix 6 and re-review 5 (M7 portal links, BNP digest High); fix 7 under D316 and re-review 6 PASS at `a57950419`, no new High or Medium. Frozen-probe conflicts under D316: `test_bnp_dated_digest_does_not_publish_the_deck_with_excerpts_off[headlines-only]` and `[headline-with-deck]` assert body headlines; their fixtures pass with the D316 expectation. Parked: pre-merge 3 Low and 3 Info. Dropped body-derived metadata (S&P body rating keys, body issuer hints, article timestamps and body classifications) is listed in the fix 7 report. PR code review (Claude) then found two data-loss Mediums (unmatched Bloomberg rows dropped; drop-directory claim deleted after a transient store error) and a blank-title Low (D321). Round 8 (`mx-autonomous` root-cause plan, fresh `mx-feature`) returned failed claims to `incoming/` with a no-replace `os.link`/`unlink`, retried a failed startup audit on the same watcher, and gave blank subjects a `<family> update` title; re-review 8 passed those and failed the widened Bloomberg row grammar (commentary became a card; comma issuers still dropped). Round 9 (owner D324): Bloomberg cards only for strict rows, plus one subject card with no body text when any listing line is unmatched; re-review 9 PASS at `9d07c4ebb`. `/security-review`: no finding at confidence 8 or above. Parked (D322): Bloomberg HTML-table rows and the no-Message-ID identity fold; code-review nits 4–10.
+- **Checks:** scoped Signal, Intel, inbox, auth and repo-rules suite with sockets 2,864 passed on `9d07c4ebb`; on the main-merged `d50393b50` the wider suite with Coverage and screens passed 3,930 and the 157 React reader checks 648 with web dependencies; lint-imports 5 kept; quality gate 0 findings. Frozen probes: 15 pass; the 8 failures are the ruled conflicts (2 D316 BNP, 4 D314 type mismatch judged by intent, 2 D324 in `probes-rereview8/`). Browser: Signal feed shows Bloomberg per-deal cards and one subject card per other vendor, no body text; the display-only link renders from S1.6c (#548).
+- **Ledger:** S1a integration agent=mx-feature fix-rounds=9 gates-first-pass=n (owner exceptions D304, D312, D316, D321 and D324 authorised rounds beyond three; rounds 6–9 followed `mx-autonomous` root-cause plans or owner simplifications).
+- **Not verified:** real vendor mail corpus (inputs are synthetic); Windows drop-directory DACL path on Windows (simulated Win32 calls only); Windows CI; full suite (weekly CI).
+
 ## 2026-12-07 — Standing holdings feed Coverage's proposed recommendation (#481, T2 vocabulary)
 
 - **Scope:** candidate over main `32ef9631e` (#477 base merged; #493 and #513 landed). D282 applied. Loans are valued on the exact `Mid 3Y DM` only when the workbook or retained snapshot establishes a non-percent basis; ambiguous values still display with Valuation left blank; one captured standing read feeds the snapshot key, listing and calculation; the winning tranche keeps its canonical id.
@@ -963,23 +971,3 @@ mx-adversary on T5b and clear_binding; mx-invariants on T5b rounds 1–3; no ope
 - S4-T6: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-T5b: agent=mx-feature+mx-autonomous fix-rounds=3 gates-first-pass=y (round 3 mx-autonomous then a fresh mx-feature). S4-CB: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-T9: agent=mx-feature fix-rounds=2 gates-first-pass=y.
 - Open for L-S4b2: `validate-input rv` reports a cell-count refusal as "not a readable .xlsx file" (`tests/test_preparation_caps.py` edit not confirmed); the clause comes through `refusal_reason`, test first.
 - Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite. CI 46931206694 success.
-
-## 2026-12-02 — Design grill L-S2f: QoQ changes on consecutive quarters; whole EventAxis labels (`3c5de2fdb`)
-
-`design/base` `3f704f65b` → `3c5de2fdb`. S2 (14, picked in S2's order; each patch id equals S2's). OI-1 (C-S2-OI1, an additive
-amendment to the frozen `leads/kit/changes.ts`): key `a3289ad6f` in its own commit; `changeBetween` and `comparisonOf`
-also pair two consecutive actual quarters (same form, same unit, both labels fiscal-prefixed or neither), labelled QoQ by
-G-28's badge key; a fast-check property test against an independent exact decimal difference over three label forms; every
-caller pinned in `quarterCallers.test.tsx` (Earnings and debt, `gaugeChange`, `earningsDeltaData`, the CP-1 cover, the periods
-strip, cash ladder, net debt and segments now compare quarters; `shortSnapshotData` stays year-only); comment-only edits in
-S3's three files. OI-3 (C-S2-EA, C-S2-OI3, C-S2-OI3b): controller key change `5c686bac4` (the lane has no 720 px floor);
-`EventAxis` gains `minPlotPx` (default 720, Calendar's F5e pins unchanged), the CP-2E lane passes 0; a period label that
-fits neither inside nor beside its bar is drawn whole on its own row (Calendar too); `leads/parts.tsx` one prop and its
-comment (S3 informed). Removed assertions are import or reflow lines only. Gates: `npm --prefix web run gates` 0 (899
-files, 12,571 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 3f704f65b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0;
-render check (CP-2E, CP-2D, CP-0, CP-3C, CP-1, Overview, Calendar; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; CP-2E
-at 1024 dark looked at: every Hedge dates label whole, no sideways scroll.
-
-- S2-OI1: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n. S2-OI3: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: a quarterly CP-1 on a real run (no proof handoff has one; fixtures only); the "below" label against the as-of line (end batch). CI 46928125006 success.

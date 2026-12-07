@@ -20,6 +20,7 @@ from deploy_workflow.signal.fold import link_key
 from deploy_workflow.signal.store import (
     FILING,
     MARKET,
+    VENDOR_EMAIL,
     Check,
     Missing,
     StoreError,
@@ -154,6 +155,8 @@ def _validate_import_source(
         raise StoreError("only an approved source can be imported")
     if row["kind"] == MARKET:
         raise StoreError("market source cannot be imported from a feed file")
+    if row["kind"] == VENDOR_EMAIL:
+        raise StoreError("vendor_email source cannot be imported from a feed file")
     owner: issuers.Issuer | None = None
     if row["kind"] == FILING:
         owner = issuers.of_source(db, source_id)
@@ -229,7 +232,7 @@ def _plans(
     planned: list[tuple[sqlite3.Row, _Plan]] = []
     filing = 0
     for source in sources(db, "approved"):
-        if source["kind"] == MARKET or not _is_due(db, source["id"], now):
+        if source["kind"] in (MARKET, VENDOR_EMAIL) or not _is_due(db, source["id"], now):
             continue
         if source["kind"] != FILING:
             planned.append((source, _Plan(fetch_fn)))

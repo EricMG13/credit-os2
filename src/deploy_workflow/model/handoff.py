@@ -58,6 +58,13 @@ from deploy_vii.preparation import (
     xml_part,
 )
 from deploy_vii.registry import modules, purpose
+from deploy_workflow.handoff_contract import (
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+    SignalAuthorityVerifier,
+    verify_admitted_signal,
+)
+from deploy_workflow.intel.leak_guard import check_outbound_text
 from deploy_workflow.model.adapter import AdapterReply, ModelAdapter
 from deploy_workflow.model.budget import Budget, BudgetError, OverrunStop, exact_multiply, exact_sum
 from deploy_workflow.model.configs import CONFIGS
@@ -101,6 +108,7 @@ from deploy_workflow.research.plan import (
 )
 from deploy_workflow.research.weblookup import (
     EVENT_LABEL,
+    SIGNAL_ARCHIVE_UNAVAILABLE,
     EdgarResult,
     KnownPages,
     Refused,
@@ -134,6 +142,7 @@ Check = Callable[["HandoffTask", bytes], tuple[str, ...]]
 MAX_PAGES_PER_READ = 8
 MAX_HITS = 20
 MAX_WRITES = 3
+_SIGNAL_ARCHIVE_GAP = "Signal was unavailable for one or more searches."
 REDACTION_FAILED = "redaction failed; the failure detail is withheld"
 FAILED_NO_USAGE = (
     "failed, no usage reported"  # the reason written when a failed call reports no usage
@@ -360,7 +369,9 @@ HOST_WEB_SEARCH_RULES = (
     "citing. Pre-flight privacy boundary: outbound queries and URLs may carry only public names "
     "and terms, never private figures, file names, or source text. Cite planned question IDs in "
     "## Findings or tables alongside read web-* IDs, or log searched-none-found gaps by question "
-    "ID under ## Gaps."
+    "ID under ## Gaps. If signal_search returns `ERROR: signal_archive_unavailable:`, continue "
+    "with web_search and sec_efts_search and state the Signal archive was unavailable in the "
+    "handoff limitations."
 )
 
 
@@ -914,6 +925,9 @@ class ModuleTools:
         compact_handoffs: bool = False,
         search_client: WebSearchClient | None = None,
         depth_tracker: DepthTracker | None = None,
+        admitted_signal: AdmittedSignalSet | None = None,
+        signal_authority_verifier: SignalAuthorityVerifier | None = None,
+        on_admitted_signal: Callable[[AdmittedSignalSet], None] | None = None,
     ) -> None:
         self.task, self.directory, self.check = task, directory, check
         self.strip_markers = strip_markers
@@ -921,6 +935,11 @@ class ModuleTools:
         self.events = events
         self.search_client = search_client
         self.depth_tracker = depth_tracker
+        self._protected_prose_texts: list[str] = []
+        self._signal_archive_unavailable = False
+        self.admitted_signal: AdmittedSignalSet = admitted_signal or AdmittedSignalSet()
+        self._signal_authority_verifier = signal_authority_verifier
+        self._on_admitted_signal = on_admitted_signal
         self.sources: dict[str, dict[str, Any]] = {
             name: {"sha256": hashlib.sha256(raw).hexdigest(), "pages": _pages(name, raw)}
             for name, raw in task.sources.items()
@@ -1116,10 +1135,24 @@ class ModuleTools:
             return "ERROR: limit must be an integer"
         result = self._lookup().signal_search(query, limit)
         if isinstance(result, Refused):
+            self._signal_archive_unavailable |= result.reason.startswith(
+                f"{SIGNAL_ARCHIVE_UNAVAILABLE}:"
+            )
             return f"ERROR: {result.reason}"
+        if result.admitted.items:
+            self.record_admitted_signal(result.admitted)
+        for prose in result.protected_prose:
+            if prose and prose not in self._protected_prose_texts:
+                self._protected_prose_texts.append(prose)
         if self.depth_tracker is not None:
             self.depth_tracker.record_search(query)
         return result.summary
+
+    def record_admitted_signal(self, admitted: AdmittedSignalSet) -> None:
+        if admitted.items:
+            self.admitted_signal = self.admitted_signal.union(admitted)
+            if self._on_admitted_signal is not None:
+                self._on_admitted_signal(self.admitted_signal)
 
     def web_search(self, query: str, count: int = 8) -> str:
         if self.search_client is None:
@@ -1183,19 +1216,24 @@ class ModuleTools:
             for name, s in self.sources.items()
             if name in self.task.sources
         }
-        other = "\n".join(
-            raw.decode("utf-8", errors="replace") for raw in self.task.handoffs.values()
-        )
+        h_txt = (raw.decode("utf-8", errors="replace") for raw in self.task.handoffs.values())
+        other = "\n".join((*h_txt, *self._protected_prose_texts))
         case_hosts = self.lookup._case_hosts if self.lookup is not None else ()
         allowed_terms = [self.task.run.issuer_name, self.task.run.issuer_id, *case_hosts]
         blocked = check_outgoing_query(text, files, other, allowed_terms=allowed_terms)
-        if blocked is None:
-            return None
-        category, _detail = blocked
-        if category == "source_figure" and (
-            (cik_field and self._lookup().returned_by_company_search(text))
-            or (tool == "fetch_page" and self._lookup().returned_by_web_search(text))
+        if blocked is not None and not (
+            blocked[0] == "source_figure"
+            and (
+                (cik_field and self._lookup().returned_by_company_search(text))
+                or (tool == "fetch_page" and self._lookup().returned_by_web_search(text))
+            )
         ):
+            category: str | None = blocked[0]
+        else:
+            category = check_outbound_text(
+                text, protected_prose=self._protected_prose_texts, allowed_terms=allowed_terms
+            )
+        if category is None:
             return None
         if self.events is not None:
             digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()[:12]
@@ -1411,15 +1449,30 @@ class ModuleTools:
                 )
         return cleaned, removed
 
+    def _include_signal_archive_gap(self, markdown: str) -> str:
+        if self.task.module_id != "CP-DR" or not self._signal_archive_unavailable:
+            return markdown
+        heading = re.search(r"(?:\A|(?<=[\r\n]))## Gaps(\r\n|\n|\r)", markdown)
+        if heading is None:
+            return markdown
+        newline = heading[1]
+        gap = f"{newline}{_SIGNAL_ARCHIVE_GAP}{newline}{newline}"
+        start = heading.end()
+        if markdown.startswith(gap, start):
+            return markdown
+        return markdown[:start] + gap + markdown[start:]
+
     def write_handoff(self, markdown: str) -> str:
         from deploy_workflow.handoff_contract import _checked_handoff
 
+        verify_admitted_signal(self.admitted_signal, self._signal_authority_verifier)
         if not isinstance(markdown, str):
             return "ERROR: markdown must be text"
         if (pushback := self._depth_pushback(markdown)) is not None:
             return pushback
         self.writes += 1
         markdown, removed = self._strip_markers_if_needed(markdown)
+        markdown = self._include_signal_archive_gap(markdown)
         self.draft = markdown.encode("utf-8")
         _put(self.directory / f"{self.writes}.draft.md", self.draft)
         issues = [
@@ -1532,10 +1585,10 @@ def _web_columns(item: Retained | None) -> str:
     )
 
 
-def _compaction_record(c: Compaction) -> CompactionRecord:
+def _compaction_record(c: Compaction, *, redact_attempt_id: bool = False) -> CompactionRecord:
     return CompactionRecord(
         kind=c.kind,
-        attempt_id=c.attempt_id,
+        attempt_id=None if redact_attempt_id else c.attempt_id,
         tokens_before=c.tokens_before,
         tokens_after=c.tokens_after,
         token_limit=c.token_limit,
@@ -2142,6 +2195,7 @@ class HandoffExecutor:
     _ended = _PerModule[set[str]](set)  # attempts that reported a completion (charged or not)
     _reported = _PerModule[set[str]](set)  # starts already disclosed as uncharged
     _query_check = _PerModule[tuple[Mapping[str, str], str] | None](lambda: None)
+    admitted_signal_set = _PerModule[AdmittedSignalSet](AdmittedSignalSet)
 
     def __init__(  # noqa: PLR0913 -- keyword-only run limits, one of them the optional event folder
         self,
@@ -2161,6 +2215,7 @@ class HandoffExecutor:
         web_hosts: Sequence[str] = (),
         lookup_cutoff: date | None = None,
         lookup_runtime: Runtime | None = None,
+        signal_authority_verifier: SignalAuthorityVerifier | None = None,
         _locked: bool = False,
     ) -> None:
         if (
@@ -2194,6 +2249,7 @@ class HandoffExecutor:
         self.web_lookup = web_lookup
         self.web_hosts = tuple(h.lower() for h in web_hosts)
         self.lookup_cutoff, self.lookup_runtime = lookup_cutoff, lookup_runtime
+        self.signal_authority_verifier = signal_authority_verifier
         self._lookup: WebLookup | None = None
         efforts = dict(effort_by_module or {})
         known = {m.module_id for m in modules()}
@@ -2477,6 +2533,7 @@ class HandoffExecutor:
     def _run(self, task: HandoffTask) -> bytes:
         self._digest, self._last_call = None, 0
         self._starts, self._ended, self._reported = {}, set(), set()
+        self.admitted_signal_set = AdmittedSignalSet()
         try:
             return self._run_module(task)
         except Exception as error:
@@ -2533,7 +2590,14 @@ class HandoffExecutor:
             compact_handoffs=self._compact_handoffs(task),
             search_client=search_client,
             depth_tracker=depth_tracker,
+            admitted_signal=self.admitted_signal_set,
+            signal_authority_verifier=self.signal_authority_verifier,
+            on_admitted_signal=lambda admitted: setattr(self, "admitted_signal_set", admitted),
         )
+
+    def _verify_signal_authority(self, admitted: AdmittedSignalSet | None = None) -> None:
+        target = self.admitted_signal_set if admitted is None else admitted
+        verify_admitted_signal(target, self.signal_authority_verifier)
 
     def _execute_turn_tools(
         self,
@@ -2628,6 +2692,7 @@ class HandoffExecutor:
         )
         nudges = 0
         for index in range(self.max_turns):
+            self._verify_signal_authority(module.admitted_signal)
             request = redacted_request(
                 self.redactor,
                 TurnRequest(tuple(history), tools, self.max_output_tokens, effort),
@@ -2915,9 +2980,59 @@ class HandoffExecutor:
         raises."""
         try:
             self._last_look(task, call_id)
+            try:
+                self._verify_signal_authority()
+            except BaseException as refusal:
+                _, failed = _caught(lambda: self.budget.release(call_id))
+                if failed is not None:
+                    refusal.add_note(
+                        f"its hold was not released: {type(failed).__name__}: {failed}"
+                    )
+                raise
         except BaseException as refusal:
             _noted(refusal, self._not_sent(task, turn))
             raise
+
+    def _settle_and_verify(
+        self,
+        task: HandoffTask,
+        ids: tuple[Path, int, str],
+        reply: AdapterReply,
+        actual: Decimal | None,
+    ) -> tuple[tuple[str, ...], bool, Exception | None]:
+        folder, index, call_id = ids
+        overrun = False
+        noted: tuple[str, ...] = ()
+        try:
+            noted = self._close_hold(task, call_id, index + 1, reply, actual)
+        except OverrunStop:
+            overrun = True
+        _, verification_failure = _caught(self._verify_signal_authority)
+        if isinstance(verification_failure, SignalAuthorityRevoked):
+            revoked = verification_failure
+            rev = {"kind": "revoked_after_dispatch", "reservation_id": call_id}
+            rev["error_class"] = "signal_authority_revoked"
+            _, failed = _caught(
+                lambda: _put(folder / f"{index}.response.json", dump_json(rev).encode())
+            )
+            if failed is not None:
+                revoked.add_note(f"revoked response stub was not written: {type(failed).__name__}")
+            if overrun:
+                revoked.add_note("settled cost exceeded its reserved amount")
+                _, failed = _caught(partial(task.failed, revoked))
+                if failed is not None:
+                    revoked.add_note(f"overrun notification failed: {type(failed).__name__}")
+            return noted, overrun, _noted(revoked, noted)
+        if verification_failure is not None:
+            failed = verification_failure
+            if overrun:
+                failed.add_note("settled cost exceeded its reserved amount")
+                _, notify_failed = _caught(partial(task.failed, failed))
+                if notify_failed is not None:
+                    failed.add_note(f"overrun notification failed: {type(notify_failed).__name__}")
+            return noted, overrun, failed
+        self._known_failed(task, overrun, f"{reply.kind}; overrun=True")
+        return noted, overrun, None
 
     def _not_sent(self, task: HandoffTask, turn: int) -> tuple[str, ...]:
         """Follow the ``turn`` event of a call that was not sent with ``turn_not_sent``; return
@@ -3028,13 +3143,37 @@ class HandoffExecutor:
         fault_class = reply.error_class if reply.kind != "ok" else "BadTurn"  # as loop.py
         # an ``ok`` reply that cannot be used ends the run too
         self._known_failed(task, turn is None or actual is None, f"{reply.kind}; charge={actual}")
-        overrun = False
-        noted: tuple[str, ...] = ()  # on the error raised below
-        try:
-            noted = self._close_hold(task, call_id, index + 1, reply, actual)
-        except OverrunStop:
-            overrun = True
-            self._known_failed(task, overrun, f"{reply.kind}; overrun=True")
+        noted, overrun, authority_failure = self._settle_and_verify(
+            task, (folder, index, call_id), reply, actual
+        )
+        revoked = isinstance(authority_failure, SignalAuthorityRevoked)
+        raw_err = (
+            reply.message
+            if fault_trace is None
+            else "\n".join(filter(None, (reply.message, fault_trace)))
+        )
+        err_c = (
+            "signal_authority_revoked"
+            if revoked
+            else (
+                type(authority_failure).__name__
+                if authority_failure is not None
+                else (reply.error_class if fault is None else fault_class)
+            )
+        )
+        record_error = (
+            "revoked_after_dispatch"
+            if revoked
+            else (
+                f"signal_authority_verification_failed: {type(authority_failure).__name__}"
+                if authority_failure is not None
+                else raw_err
+            )
+        )
+        compactions = tuple(
+            _compaction_record(c, redact_attempt_id=authority_failure is not None)
+            for c in reply.compactions
+        )
         self.log.append(
             CallRecord.build(
                 self.redactor,
@@ -3077,7 +3216,7 @@ class HandoffExecutor:
                     else priced.cost_status
                 ),
                 tool_calls=[]
-                if turn is None
+                if turn is None or authority_failure is not None
                 else [
                     {
                         "name": c.name,
@@ -3088,17 +3227,13 @@ class HandoffExecutor:
                     for c in turn.tool_calls
                 ],
                 submit_sha256=None,
-                error_class=reply.error_class if fault is None else fault_class,
-                error=reply.message
-                if fault_trace is None
-                else "\n".join(filter(None, (reply.message, fault_trace))),
-                **(
-                    {"compactions": tuple(_compaction_record(c) for c in reply.compactions)}
-                    if reply.compactions
-                    else {}
-                ),
+                error_class=err_c,
+                error=record_error,
+                **({"compactions": compactions} if compactions else {}),
             )
         )
+        if authority_failure is not None:
+            raise authority_failure
         self._record_compactions(task, index, reply.compactions)
         if reply.raw is not None:
             self.log.write_raw(

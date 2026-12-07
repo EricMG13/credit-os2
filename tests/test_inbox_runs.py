@@ -182,15 +182,16 @@ def test_start_runs_the_plan_and_logs(layout, fake_env, monkeypatch):
             "exit": 0,
         }
     )
-    process = start(layout, RECORD, CTX, launcher=FAKE, ruling=RULING)
+    process = _live(layout)
     assert process.wait(timeout=60) == 0
     assert outcome(layout, RECORD, 0) == ("finished", "")
     assert (layout.runs / "id1" / "deliveries" / "d1" / "delivery.json").is_file()
     assert (layout.logs / "id1.log").is_file()
 
 
-def _live(layout, **kw):
-    return start(layout, RECORD, CTX, launcher=FAKE, **kw)
+def _live(layout):
+    argv = command(layout, RECORD, CTX, launcher=FAKE, ruling=RULING)
+    return start(layout, RECORD, argv)
 
 
 def test_child_environment_adds_the_source_folder_and_utf8_and_keeps_the_key(monkeypatch):
@@ -208,7 +209,7 @@ def test_child_environment_adds_the_source_folder_and_utf8_and_keeps_the_key(mon
 def test_start_puts_the_run_in_its_own_session(layout, fake_env, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "fake-key-for-the-test")
     fake_env({"sleep": 5})
-    process = _live(layout, ruling=RULING)
+    process = _live(layout)
     try:
         assert os.getpgid(process.pid) != os.getpgid(os.getpid())
     finally:
@@ -361,10 +362,8 @@ def test_start_gives_the_child_a_pid_file_beside_the_record_and_load_all_ignores
     real_shape = str(Path(__file__).parent / "fixtures" / "real_shape_launcher.py")
     monkeypatch.setenv("REAL_SHAPE_HOLD", str(tmp_path / "never"))  # stays alive; killed below
     expected = layout.state / "id1.pid"
-    process = start(
-        layout, RECORD, CTX, launcher=[sys.executable, real_shape],
-        ruling=RULING,
-    )  # fmt: skip
+    argv = command(layout, RECORD, CTX, launcher=[sys.executable, real_shape], ruling=RULING)
+    process = start(layout, RECORD, argv)
     try:
         deadline = time.monotonic() + 30
         while not expected.exists() and time.monotonic() < deadline:
@@ -391,7 +390,7 @@ def test_the_pid_file_variable_is_in_the_child_environment_only_through_start(
 
     monkeypatch.setattr(subprocess, "Popen", spy)
     fake_env({})
-    start(layout, RECORD, CTX, launcher=FAKE, ruling=RULING).wait()
+    _live(layout).wait()
     assert captured["DEPLOY_WORKFLOW_PID_FILE"] == str(layout.state / "id1.pid")
 
 
@@ -424,7 +423,7 @@ def test_a_log_handle_that_fails_to_close_does_not_lose_the_started_launcher(
         return _CloseFails(handle) if self.suffix == ".log" and mode == "ab" else handle
 
     monkeypatch.setattr(Path, "open", open_)
-    child = _live(layout, ruling=RULING)
+    child = _live(layout)
     try:
         assert isinstance(child, subprocess.Popen)
         assert "log handle" in caplog.text
@@ -433,11 +432,9 @@ def test_a_log_handle_that_fails_to_close_does_not_lose_the_started_launcher(
 
 
 def test_a_launcher_that_cannot_be_started_still_raises(layout):
+    argv = command(layout, RECORD, CTX, launcher=["/no/such/launcher"], ruling=RULING)
     with pytest.raises(OSError):
-        start(
-            layout, RECORD, CTX, launcher=["/no/such/launcher"],
-            ruling=RULING,
-        )  # fmt: skip
+        start(layout, RECORD, argv)
 
 
 def test_an_event_line_nested_too_deep_to_parse_leaves_the_exit_code_to_decide(layout):

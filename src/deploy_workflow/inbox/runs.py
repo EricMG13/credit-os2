@@ -15,8 +15,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal, cast, get_args
 
+from pydantic import TypeAdapter
+
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import platform_io
+from deploy_workflow.handoff_contract import LEGACY_RESUME_ORIGINS_VARIABLE, LegacySignalOrigin
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.model.configs import CONFIGS
 from deploy_workflow.owners.cpos_history import APPROVED_SET
@@ -85,6 +88,7 @@ class Record:
     config: str = ""  # Copilot config shown when approved. Older records predate the cutover.
     resumed_from: str = ""  # earlier stopped run ID whose accepted modules were staged here
     retained_modules: tuple[str, ...] = ()  # verified contiguous accepted modules carried over
+    signal_authority_required: bool = False  # the originating approval used per-attempt seals
 
 
 def approved_summary_limits(value: object) -> list[Item] | None:
@@ -151,6 +155,7 @@ def child_environment() -> dict[str, str]:
     passes through untouched; the Teams webhook, a secret no run needs, is left out."""
     env = dict(os.environ)
     env.pop(TEAMS_WEBHOOK_VARIABLE, None)
+    env.pop(LEGACY_RESUME_ORIGINS_VARIABLE, None)
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = os.pathsep.join([str(_SRC), existing] if existing else [str(_SRC)])
     env["PYTHONUTF8"] = "1"
@@ -163,6 +168,8 @@ def save(layout: Layout, record: Record) -> None:
         raise ValueError(f"run ID {record.id!r} is not a plain file name")
     target = layout.state / f"{record.id}.json"
     data = asdict(record)
+    if not record.signal_authority_required:
+        data.pop("signal_authority_required")
     if record.account_id is None:
         data.pop("account_id")
     elif (
@@ -452,15 +459,19 @@ def command(
 def start(
     layout: Layout,
     record: Record,
-    context: Path,
+    argv: Sequence[str],
     *,
-    launcher: Sequence[str],
-    ruling: Path,
+    legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
 ) -> subprocess.Popen[bytes]:
-    """Start the paid run as a child; stdout and stderr append to logs/<id>.log."""
-    argv = command(layout, record, context, launcher=launcher, ruling=ruling)
+    """Start the checked command as a child; stdout and stderr append to logs/<id>.log."""
     env = child_environment()
     env[PID_FILE_VARIABLE] = str(pid_file(layout, record.id))
+    if legacy_signal_origins:
+        env[LEGACY_RESUME_ORIGINS_VARIABLE] = (
+            TypeAdapter(dict[str, LegacySignalOrigin])
+            .dump_json(legacy_signal_origins)
+            .decode("utf-8")
+        )
     child: subprocess.Popen[bytes] | None = None
     try:
         with (layout.logs / f"{record.id}.log").open("ab") as log_file:

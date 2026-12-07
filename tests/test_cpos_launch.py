@@ -6,9 +6,11 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import types
 import typing
 from collections import Counter
+from contextlib import closing
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -2092,14 +2094,25 @@ def test_answers_pinned_to_their_producers_are_replayed_unsent(tmp_path, provide
         asked = json.loads(record.read_text())
         assert sorted(asked["handoffs"]) == COVENANT_PRODUCERS[asked["module_id"]]
         response = (record.parent / "1.response.md").read_bytes()
-        path = f"retained/{asked['module_id']}.md"
+        rev_bytes = (record.parent / "1.review.json").read_bytes()
+        auth_bytes = (record.parent / "1.signal_authority.json").read_bytes()
+        mod_id = asked["module_id"]
+        path = f"retained/{mod_id}.md"
+        rev_path = f"retained/{mod_id}.review.json"
+        auth_path = f"retained/{mod_id}.signal_authority.json"
         (out / path).parent.mkdir(exist_ok=True)
         (out / path).write_bytes(response)
-        pins[asked["module_id"]] = RetainedHandoff(
+        (out / rev_path).write_bytes(rev_bytes)
+        (out / auth_path).write_bytes(auth_bytes)
+        pins[mod_id] = RetainedHandoff(
             path=path,
             sha256=hashlib.sha256(response).hexdigest(),
             source_hashes=asked["sources"],
             upstream=asked["handoffs"],
+            review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
+            signal_authority=HandoffInput(
+                path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
+            ),
         )
     request = HandoffPlan.model_validate_json((out / "workflow.json").read_bytes())
     manifest = out / "workflow-retained.json"
@@ -7551,6 +7564,125 @@ def test_run_live_handoffs_hands_the_effort_map_to_the_executor(tmp_path, monkey
     assert seen["effort_by_module"] == {"CP-4": "high"}
 
 
+def test_run_live_handoffs_refuses_unverifiable_signal_archive_but_keeps_legacy_reader(
+    tmp_path, monkeypatch
+):
+    from datetime import date
+
+    from deploy_workflow.model import handoff
+    from deploy_workflow.owners import cpos
+    from deploy_workflow.owners.cpos import make_signal_story_search
+    from deploy_workflow.research.weblookup import Refused, RunScope, WebLookup
+    from deploy_workflow.signal import store as signal_store
+
+    class ExecutorCaptured(Exception):
+        pass
+
+    seen = {}
+
+    def capture_executor(*_args, **kwargs):
+        seen.update(kwargs)
+        raise ExecutorCaptured
+
+    monkeypatch.setattr(handoff, "HandoffExecutor", capture_executor)
+    monkeypatch.setattr(cpos, "live_adapter_for", lambda *_args, **_kwargs: object())
+    signal = tmp_path / "signal"
+    signal.mkdir()
+    with closing(sqlite3.connect(signal / "signal.db")) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE sources (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE stories (id INTEGER PRIMARY KEY, source_id INTEGER, title TEXT,
+                link TEXT, published_at TEXT, summary TEXT);
+            INSERT INTO sources VALUES (1, 'Local archive');
+            INSERT INTO stories VALUES (1, 1, 'Northbridge prior financing',
+                'https://wire.example/legacy', '2025-04-01', 'The company refinanced.');
+            """
+        )
+
+    prepare(
+        with_case_kind(context_file(tmp_path), "public"),
+        issuer_folder(tmp_path),
+        tmp_path / "out",
+        config="sol-medium",
+        cap="15",
+    )
+    with pytest.raises(ExecutorCaptured):
+        cpos.run_live_handoffs(
+            tmp_path / "out/workflow.json",
+            tmp_path / "live",
+            ruling=RULING,
+            check=lambda *_: (),
+            environ={},
+            signal_root=tmp_path,
+        )
+
+    legacy_reader = make_signal_story_search(tmp_path)
+    assert legacy_reader is not None
+    assert legacy_reader("Northbridge", date(2025, 6, 30), 10)[0]["link"] == (
+        "https://wire.example/legacy"
+    )
+    lookup = WebLookup(
+        RunScope(tmp_path / "research", date(2025, 6, 30), "CP-DR"),
+        seen["lookup_runtime"],
+    )
+    result = lookup.signal_search("Northbridge")
+    assert isinstance(result, Refused)
+    assert result.reason.startswith("signal_archive_unavailable:")
+
+    modern_root = tmp_path / "modern"
+    with closing(signal_store.open_db(modern_root)):
+        pass
+    verified_reader = make_signal_story_search(modern_root, require_authority=True)
+    assert verified_reader is not None
+    assert verified_reader("Northbridge", date(2025, 6, 30), 10) == []
+
+
+def test_unreadable_signal_archive_is_reported_by_cpdr_tool(tmp_path, caplog) -> None:
+    from datetime import date
+
+    from test_handoff_loop import task
+
+    from deploy_workflow.model.handoff import HOST_WEB_SEARCH_RULES, ModuleTools
+    from deploy_workflow.owners.cpos import make_signal_story_search
+    from deploy_workflow.owners.cpos_launch_prompts import CPDR_TWO_PASS_BLOCK
+    from deploy_workflow.research.weblookup import RunScope, Runtime, WebLookup
+
+    signal_dir = tmp_path / "signal"
+    signal_dir.mkdir()
+    (signal_dir / "signal.db").write_text("This local copy is incomplete.\n")
+    signal_search = make_signal_story_search(tmp_path, require_authority=True)
+    assert signal_search is not None
+    lookup = WebLookup(
+        RunScope(tmp_path / "research", date(2025, 6, 30), "CP-DR"),
+        Runtime(signal_search=signal_search),
+    )
+    module_dir = tmp_path / "module"
+    module_dir.mkdir()
+    tools = ModuleTools(
+        task(),
+        module_dir,
+        lambda *_: (),
+        tmp_path / "events",
+        lookup=lookup,
+        lookup_dir=tmp_path / "research",
+    )
+
+    caplog.set_level("WARNING")
+    assert tools.call("signal_search", {"query": "Northbridge"}) == (
+        "ERROR: signal_archive_unavailable: local Signal archive cannot be read"
+    )
+    assert any(
+        "signal_search could not verify the local archive" in record.getMessage()
+        for record in caplog.records
+    )
+    for prompt in (HOST_WEB_SEARCH_RULES, CPDR_TWO_PASS_BLOCK):
+        assert "ERROR: signal_archive_unavailable:" in prompt
+        assert "handoff limitations" in prompt
+    assert "continue with web_search and sec_efts_search" in HOST_WEB_SEARCH_RULES
+    assert "continue with web/SEC and state it in handoff limitations" in CPDR_TWO_PASS_BLOCK
+
+
 def test_the_service_standing_ruling_lists_web_search_so_runs_from_the_page_search():
     from deploy_workflow.inbox.startup import STANDING_RULING
     from deploy_workflow.owners.cpos import web_search_ruled
@@ -9328,14 +9460,29 @@ def retained_cpdr(tmp_path, provider, kind="public"):
 
 def resume_with(retained, response, again):
     request, asked, _, out = retained
+    (orig_rev,) = out.glob("requests/CP-DR/*/1.review.json")
+    rev_obj = json.loads(orig_rev.read_text())
+    auth_bytes = orig_rev.with_name("1.signal_authority.json").read_bytes()
+    resp_bytes = response.encode()
+    resp_sha = hashlib.sha256(resp_bytes).hexdigest()
+    rev_bytes = json.dumps(
+        {**rev_obj, "response_sha256": resp_sha}, sort_keys=True, indent=2
+    ).encode()
     path = "retained/CP-DR.md"
+    rev_path, auth_path = "retained/CP-DR.review.json", "retained/CP-DR.signal_authority.json"
     (out / path).parent.mkdir(exist_ok=True)
-    (out / path).write_text(response)
+    (out / path).write_bytes(resp_bytes)
+    (out / rev_path).write_bytes(rev_bytes)
+    (out / auth_path).write_bytes(auth_bytes)
     pin = RetainedHandoff(
         path=path,
-        sha256=hashlib.sha256(response.encode()).hexdigest(),
+        sha256=resp_sha,
         source_hashes=asked["sources"],
         upstream=asked["handoffs"],
+        review=HandoffInput(path=rev_path, sha256=hashlib.sha256(rev_bytes).hexdigest()),
+        signal_authority=HandoffInput(
+            path=auth_path, sha256=hashlib.sha256(auth_bytes).hexdigest()
+        ),
     )
     manifest = out / "workflow-retained.json"
     manifest.write_text(
