@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from pydantic import SerializerFunctionWrapHandler, ValidationError, model_serializer
 
+from deploy_vii.bics import BICS
 from deploy_vii.contracts import Contract, PathwayId, Run
 from deploy_vii.preparation import (
     MAX_BYTES,
@@ -29,7 +30,6 @@ from deploy_vii.preparation import (
     SourceRequest,
     prepare,
 )
-from deploy_workflow.bics_sectors import BICS
 
 SCHEMA = "context/1"
 CONTEXT_SOURCE_ID = "context"
@@ -122,8 +122,8 @@ class Identity(Contract):
     country: str
     sponsor: str
     # Launcher fields (D352-D355). Unset = omitted on dump, so a file written before them loads and
-    # dumps byte-identically. ``sector`` stays the one sector readers use: ``sector_l2 or sector_l1``
-    # when ``sector_l1`` is set. ``sponsor`` is legacy: "" once ``sponsors`` is given.
+    # dumps byte-identically. ``sector`` stays the one sector readers use: ``sector_l2 or
+    # sector_l1`` when ``sector_l1`` is set. ``sponsor`` is legacy: "" once ``sponsors`` is given.
     sector_l1: str = ""
     sector_l2: str = ""
     sponsors: tuple[str, ...] = ()

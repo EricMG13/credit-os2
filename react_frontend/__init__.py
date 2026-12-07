@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
+from deploy_vii.bics import BICS
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
 from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
 from deploy_workflow.accounts import screens as screen_store
@@ -34,7 +35,6 @@ from deploy_workflow.accounts.entra import (
     microsoft_provider,
 )
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.bics_sectors import BICS
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings

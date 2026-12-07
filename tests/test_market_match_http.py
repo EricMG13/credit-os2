@@ -103,13 +103,14 @@ def test_match_http_auth_roles(tmp_path: Path, method: str) -> None:
 def _northbridge_book() -> rvb.RvBookRead:
     """Two loans of one issuer, plus a second issuer, written as the two-tab Universe layout."""
 
-    def row(line: int, name: str, loan_id: str, figi: str, kind: str, day: date) -> rvb.RvRow:
+    def row(line: int, name: str, ids: tuple[str, str], day: date) -> rvb.RvRow:
+        loan_id, figi = ids
         values = {
             "Borrower Name": rvb.RvValue(name),
             "Company": rvb.RvValue(name),
             "Bloomberg ID": rvb.RvValue(loan_id),
             "FIGI": rvb.RvValue(figi),
-            "Loan Type": rvb.RvValue(kind),
+            "Loan Type": rvb.RvValue("TLB"),
             "Ranking": rvb.RvValue("1st Lien"),
             "Maturity": rvb.RvValue(day),
             "Size": rvb.RvValue(Decimal("750.5")),
@@ -119,9 +120,9 @@ def _northbridge_book() -> rvb.RvBookRead:
         return rvb.RvRow("Universe", line, values)
 
     rows = (
-        row(3, "Northbridge Holdings", "BL4471234", "BBG00NB1TLB1", "TLB", date(2031, 3, 31)),
-        row(4, "Northbridge Holdings", "BL4471235", "BBG00NB1TLB2", "TLB", date(2029, 6, 30)),
-        row(5, "Other Issuer", "BL9", "BBG000OTHER1", "TLB", date(2030, 1, 1)),
+        row(3, "Northbridge Holdings", ("BL4471234", "BBG00NB1TLB1"), date(2031, 3, 31)),
+        row(4, "Northbridge Holdings", ("BL4471235", "BBG00NB1TLB2"), date(2029, 6, 30)),
+        row(5, "Other Issuer", ("BL9", "BBG000OTHER1"), date(2030, 1, 1)),
     )
     book = _v2_book()
     return replace(book, tabs=(replace(book.tabs[0], rows=rows), *book.tabs[1:]))

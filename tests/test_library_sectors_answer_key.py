@@ -13,7 +13,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from deploy_workflow.bics_sectors import BICS, UNCLASSIFIED
+from deploy_vii.bics import BICS
+from deploy_workflow.bics_sectors import UNCLASSIFIED
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.rv_book import BICS_HEADERS, READ, RvBookRead, RvRow, RvValue, TabRead
 from deploy_workflow.rv_matching import NO_ROW, SECTORS_DIFFER
