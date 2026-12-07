@@ -667,6 +667,18 @@ CREATE INDEX idx_discovery_queue_run ON discovery_queue(briefing_run_id);
 CREATE INDEX idx_discovery_queue_owner ON discovery_queue(owner, status, id);
 """
 
+_MIGRATION_13 = """
+CREATE TABLE briefing_run_web_search_budget(
+    run_id INTEGER PRIMARY KEY REFERENCES briefing_runs(id) ON DELETE CASCADE,
+    attempts INTEGER NOT NULL CHECK(attempts > 0));
+"""
+
+_MIGRATION_14 = """
+ALTER TABLE briefing_run_web_search_budget ADD COLUMN result_json TEXT;
+UPDATE stories SET published_at = substr(published_at, 1, length(published_at) - 1) || '+00:00'
+WHERE substr(published_at, -1) = 'Z';
+"""
+
 # Ordered; later slices append. Index i holds the script that brings the schema to version i + 1.
 MIGRATIONS = [
     _MIGRATION_1,
@@ -681,6 +693,8 @@ MIGRATIONS = [
     _MIGRATION_10,
     _MIGRATION_11,
     _MIGRATION_12,
+    _MIGRATION_13,
+    _MIGRATION_14,
 ]
 _BUSY_SECONDS = 30
 RELEASED = 2  # versions a released build made, before stores recorded their scripts' hash
@@ -1413,7 +1427,7 @@ def set_source_policy(
                 " excerpt_epoch=?, ai_epoch=? WHERE id=?",
                 (new_ex, new_ai, ex_ep, ai_ep, source_id),
             )
-            bump_signal_generation(db, policy=policy_bumped)
+            bump_signal_generation(db, policy=policy_bumped or kind == VENDOR_EMAIL)
         updated: sqlite3.Row | None = db.execute(
             "SELECT * FROM sources WHERE id=?", (source_id,)
         ).fetchone()

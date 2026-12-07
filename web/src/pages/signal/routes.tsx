@@ -18,6 +18,12 @@ export const signalRoutes: readonly Route[] = [
     title: "Signal",
     render: page("feed"),
   },
+  {
+    path: "/signal/:scene/briefings",
+    layout: "bleed",
+    title: "Signal",
+    render: page("briefings"),
+  },
   { path: "/signal/:scene/topic/:topic", layout: "bleed", title: "Signal", render: page("topic") },
   {
     path: "/signal/:scene/issuer/:issuer",

@@ -101,7 +101,8 @@ class Line {
 
   add<T>(job: (stop: AbortSignal) => Promise<T>): Promise<T> {
     this.waiting += 1;
-    const done = this.last.then(() => job(this.stop.signal));
+    const signal = this.stop.signal;
+    const done = this.last.then(() => job(signal));
     const settle = () => {
       this.waiting -= 1;
     };
@@ -145,6 +146,7 @@ function actionsOn(line: Line, dispatch: Dispatch<Event>): SignalActions {
           }
           return answer;
         }
+        request.onAccepted?.();
         const read = await load(line, stop, dispatch, request.fresh !== true);
         return read ? answer : { ...answer, stale: true };
       }),
@@ -154,6 +156,14 @@ function actionsOn(line: Line, dispatch: Dispatch<Event>): SignalActions {
     refresh: () => {
       dispatch({ type: "retry" });
       void line.add((stop) => load(line, stop, dispatch, true));
+    },
+    readUnauthorized: (text) => {
+      line.close();
+      line.open();
+      dispatch({
+        type: "failed",
+        failure: { kind: "request", text, reason: null, unauthorized: true },
+      });
     },
   };
 }

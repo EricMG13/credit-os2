@@ -55,6 +55,7 @@ export type SignalMarketRow = {
 /** `notices`: the attribution texts the rows' publishers require, as delivered; empty where none is owed. */
 export type SignalMarket = { asOf: string; rows: SignalMarketRow[]; notices: string[] };
 export type SignalStory = {
+  isVendorEmail?: boolean;
   id: string;
   kind: "regulator" | "news" | "ratings" | "research" | "filing" | "market" | "vendor_email";
   kindLabel: string;
@@ -300,6 +301,8 @@ export type SignalSource = {
   id: string;
   name: string;
   kind: string;
+  aiPermitted?: boolean;
+  sharedExcerptPermitted?: boolean;
   state: "Proposed" | "Approved" | "Paused";
   health: "Healthy" | "Quiet" | "Failing" | null;
   reason: string | null;
@@ -382,6 +385,7 @@ type SignalSettings = {
   filings: { contactSet: boolean; note: string } | null;
 };
 type SignalSnapshot = {
+  policyEpoch?: number;
   viewer: SignalViewer;
   channels: SignalChannels;
   feed: SignalFeed;
@@ -536,8 +540,8 @@ const marketRowShape = shape<SignalMarketRow>({
   note: strOrNull,
 });
 /**
- * A series has a value with its own date and three changes, or the note saying why it has none
- * (it then holds no changes, or the three). A change has its earlier date and its value, or neither.
+ * A series has a value with its date and either three or seven changes. A series with a note
+ * can have no changes. Each change has both its earlier date and its value, or neither.
  */
 const marketRow: Reader<SignalMarketRow> = (v, path) => {
   const got = marketRowShape(v, path);
@@ -553,10 +557,10 @@ const marketRow: Reader<SignalMarketRow> = (v, path) => {
     return bad(`${path}.note`, "the note saying why the series has no value");
   }
   const none = row.note !== null && row.changes.length === 0;
-  if (row.changes.length !== 3 && !none) {
+  if (row.changes.length !== 3 && row.changes.length !== 7 && !none) {
     return bad(
       `${path}.changes`,
-      row.note === null ? "exactly three changes" : "three changes or none on a series with a note",
+      row.note === null ? "three or seven changes" : "three or seven changes, or none with a note",
     );
   }
   const half = row.changes.findIndex(
@@ -569,7 +573,7 @@ const marketRow: Reader<SignalMarketRow> = (v, path) => {
         "both a change and the date it is since, or neither",
       );
 };
-/** A series is listed once, and every series names its three changes as the first that has any does: the table has one heading row. */
+/** Each series appears once and its changes share the table's headings. */
 const marketTable: Reader<SignalMarket> = (v, path) => {
   // `notices` is required: a licence duty, so a table that arrives without the list is refused.
   const got = shape<SignalMarket>({ asOf: str, rows: list(marketRow), notices: list(str) })(
@@ -595,7 +599,25 @@ const marketTable: Reader<SignalMarket> = (v, path) => {
         "the labels the table's first series gives its changes",
       );
 };
+const storyAi = shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) });
+const storyDetails = {
+  ai: optional(storyAi, null),
+  strength: orNull(shape({ marks, word: str })),
+  stage: orNull(
+    shape({
+      current: str,
+      label: str,
+      position: unit,
+      stages: stageSteps,
+    }),
+  ),
+  ratingMoves: list(shape({ from: str, to: str, word: str })),
+  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
+  market: optional(orNull(marketTable), null),
+};
+
 const storyShape = shape<SignalStory>({
+  isVendorEmail: optional(bool, undefined),
   id,
   kind: oneOf(
     ["regulator", "news", "ratings", "research", "filing", "market", "vendor_email"],
@@ -622,22 +644,10 @@ const storyShape = shape<SignalStory>({
     }),
   ),
   sharedBy: orNull(shape({ initials: str, label: str })),
-  ai: orNull(shape({ line: str, kind: optional(bool, false), tags: optional(list(str), []) })),
-  strength: orNull(shape({ marks, word: str })),
   saved: bool,
   commentCount: strOrNull,
   threadRef: orNull(shape({ groupId: id, threadId: id })),
-  stage: orNull(
-    shape({
-      current: str,
-      label: str,
-      position: unit,
-      stages: stageSteps,
-    }),
-  ),
-  ratingMoves: list(shape({ from: str, to: str, word: str })),
-  issuers: optional(list(shape({ id, name: str, doubt: optional(bool, undefined) })), []),
-  market: optional(orNull(marketTable), null),
+  ...storyDetails,
   displayOnlyUrl: optional(httpsOrNull, undefined),
 });
 /**
@@ -654,7 +664,7 @@ function kindProblem(one: SignalStory, path: string): Got<never> | null {
         : "null on a story that is no market post",
     );
   }
-  if (one.kind === "vendor_email" && one.url !== null) {
+  if ((one.isVendorEmail === true || one.kind === "vendor_email") && one.url !== null) {
     return bad(`${path}.url`, "null on a vendor_email story");
   }
   if (one.kind !== "filing" && one.kind !== "market") return null;
@@ -1226,6 +1236,8 @@ const sourceBase = shape<SignalSource>({
   weeks: list(sourceWeek),
   sort: shape({ name: rank, state: rank, health: rank }),
   logo: optional(bool, false),
+  aiPermitted: optional(bool, undefined),
+  sharedExcerptPermitted: optional(bool, undefined),
 });
 /** A reason goes with Failing and only with it; a proposed source is not checked, so has no health. */
 const source: Reader<SignalSource> = (v, path) => {
@@ -1338,6 +1350,7 @@ const sampleLogo: Reader<string> = (v, path) =>
     ? bad(path, "a data: URL of a PNG, JPEG, GIF, WebP or ICO image of at most 32 KiB")
     : good(v as string);
 const snapshotBase = shape<SignalSnapshot>({
+  policyEpoch: optional(count, undefined),
   viewer,
   channels,
   feed,
@@ -1905,6 +1918,15 @@ function withMain(
 const scenes = shape<SignalSlice>({
   scenes: uniqueScenes(withMain(nonEmpty(shape<SignalScene>({ id, snapshot })))),
 });
+
+export function readStoryDetail<K extends keyof typeof storyDetails>(
+  key: K,
+  value: unknown,
+): SignalStory[K] | undefined {
+  const reader: Reader<SignalStory[K]> = storyDetails[key] as Reader<SignalStory[K]>;
+  const got = reader(value, key);
+  return got.ok ? got.value : undefined;
+}
 
 export function readSlice(source: unknown): SliceResult<SignalSlice> {
   if (source === undefined) return { kind: "absent" };

@@ -48,6 +48,24 @@ def db(tmp_path: Path) -> Any:
     held.close()
 
 
+@pytest.mark.parametrize(("purpose", "owner"), [("stories", None), ("digest", "Mara L")])
+def test_purpose_excluded_by_ruling_cannot_reserve_a_call(
+    db: sqlite3.Connection,
+    guard: ai_call.Guard,
+    purpose: ai_ledger.Purpose,
+    owner: str | None,
+) -> None:
+    ruling = guard.rulings_root / fakes.RULING_NAME
+    ruling.write_text(ruling.read_text(encoding="utf-8") + "purposes: briefing\n", encoding="utf-8")
+    model = FakeModel(replies=[not_sent()])
+
+    with pytest.raises(ai_ledger.Refused, match=f"the ruling does not allow {purpose}"):
+        ai_call.call(db, model, guard, purpose, ai_call.Prompt("System", "Input", 16), owner=owner)
+
+    assert model.requests == []
+    assert db.execute("SELECT COUNT(*) FROM ai_usage").fetchone()[0] == 0
+
+
 def stories(db: sqlite3.Connection, count: int, title: str = "Story {n}") -> list[int]:
     """`count` stories fetched an hour ago, published a minute apart (the first is the newest)."""
     for n in range(count):

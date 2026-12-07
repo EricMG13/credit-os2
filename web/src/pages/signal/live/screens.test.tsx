@@ -52,6 +52,8 @@ const PRESSABLE = [
   /^(Edit members|Edit|Delete|Run once now): /, // a group's members, a topic, a digest, a group
   /^(Topics|Rename): /, // a group's topics and its name
   /^(Top|Latest)$/, // the order of the list on screen
+  /^(All|1W|1M|3M|6M|YTD|1Y)$/, // time window filter pills
+  /^(All markets|Leveraged Loans|High Yield Bonds|Investment Grade|CLOs|Private Credit|Rates & Macro|Primary Issuance|Distressed & LME)$/, // market filter pills
   /^Show older$/,
   /^Show \d+ new (story|stories)$/,
   /^Earlier digests/,

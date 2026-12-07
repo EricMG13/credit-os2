@@ -17,11 +17,22 @@ import sqlite3
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from deploy_workflow.model.adapter import LIVE_RULINGS_ROOT
-from deploy_workflow.signal import ai_call, ai_digest, ai_gate, ai_ledger, ai_pass, digests
+from deploy_workflow.signal import (
+    ai_briefing,
+    ai_call,
+    ai_digest,
+    ai_gate,
+    ai_ledger,
+    ai_pass,
+    briefings,
+    digests,
+)
+from deploy_workflow.signal.store import _utc_text, _write_transaction
 
 
 def live_model(config_id: str, ruling: Path) -> ai_call.Model:
@@ -52,8 +63,10 @@ class Setup:
         return ai_call.Guard(self.environ, self.rulings_root, self.clock)
 
 
-def status(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_gate.Status:
-    return ai_gate.status(db, now, setup.environ, setup.rulings_root)
+def status(
+    db: sqlite3.Connection, now: datetime, setup: Setup, purpose: str | None = None
+) -> ai_gate.Status:
+    return ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose=purpose)
 
 
 def shown_status(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_gate.Status:
@@ -70,12 +83,14 @@ class Job:
 
 
 @contextmanager
-def session(db: sqlite3.Connection, now: datetime, setup: Setup) -> Iterator[Job | None]:
+def session(
+    db: sqlite3.Connection, now: datetime, setup: Setup, purpose: str = "stories"
+) -> Iterator[Job | None]:
     """The model for one job while the pass is on, else None. When the job ends the model is
     closed (the adapter's exchanges are torn down) and the exchange homes its calls caused are
     removed (``ai_call.remove_homes``)."""
     ai_ledger.expire(db, setup.clock())
-    held = status(db, now, setup)
+    held = status(db, now, setup, purpose=purpose)
     if held.state != "on" or held.gate.config_id is None or held.gate.ruling is None:
         yield None
         return
@@ -91,15 +106,81 @@ def session(db: sqlite3.Connection, now: datetime, setup: Setup) -> Iterator[Job
             ai_call.remove_homes(job.guard)
 
 
+def _usage_settled(usage: sqlite3.Row | None) -> bool:
+    if usage is None:
+        return False
+    status = str(usage["status"])
+    outcome = str(usage["outcome"])
+    return status == "settled" and not outcome.startswith(("not_sent:", "sent_known:"))
+
+
+def _briefing_failure(usage: sqlite3.Row | None) -> tuple[str, str] | None:
+    if usage is not None and str(usage["status"]) == "open":
+        return None
+    if _usage_settled(usage):
+        return "failed_unrecorded", "INTERRUPTED_AFTER_SETTLEMENT"
+    if (
+        usage is not None
+        and str(usage["status"]) == "unknown"
+        and str(usage["outcome"]) != "never settled"
+    ):
+        return "failed_interrupted", "INTERRUPTED_UNKNOWN_SETTLEMENT"
+    return "failed_interrupted", "INTERRUPTED_BEFORE_SETTLEMENT"
+
+
+def recover_briefing_claims(db: sqlite3.Connection, cutoff: datetime, now: datetime) -> int:
+    """Record stale claimed ``briefing_runs`` older than ``cutoff`` as unrecorded or interrupted."""
+    cutoff_text = _utc_text(cutoff)
+    finished_text = _utc_text(now)
+    updated = 0
+    with _write_transaction(db):
+        has_table = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='briefing_runs'"
+        ).fetchone()
+        if has_table is None:
+            return 0
+        rows = db.execute(
+            "SELECT id, ai_usage_id FROM briefing_runs"
+            " WHERE status = 'claimed' AND claimed_at IS NOT NULL AND claimed_at < ?",
+            (cutoff_text,),
+        ).fetchall()
+        for row in rows:
+            usage_id = row["ai_usage_id"]
+            usage = (
+                db.execute(
+                    "SELECT status, outcome, reserved_at FROM ai_usage WHERE id = ?", (usage_id,)
+                ).fetchone()
+                if usage_id is not None
+                else None
+            )
+            if usage is not None and usage["reserved_at"] >= cutoff_text:
+                continue
+            failure = _briefing_failure(usage)
+            if failure is None:
+                continue
+            new_status, error_code = failure
+            db.execute(
+                "UPDATE briefing_runs SET status = ?, error_code = ?, finished_at = ? WHERE id = ?",
+                (new_status, error_code, finished_text, int(row["id"])),
+            )
+            updated += 1
+    return updated
+
+
 def recover(db: sqlite3.Connection, setup: Setup) -> tuple[int, int]:
     """What a process does as it starts (the application hosting Signal, ``signal ai pass``): every
     open reservation older than the adapter's own bound on a call (``ai_ledger.CALL_BOUND``) is
-    settled as unknown at its full hold, which switches the pass off; every digest run claimed
-    before then with no result is recorded as failed (``digests.recover_claims``). Younger ones are
-    left: another process may own them. (reservations settled, runs recorded)."""
+    settled as unknown at its full hold, which switches the pass off; every digest or briefing run
+    claimed before then with no result is recorded as failed. Younger ones are left: another
+    process may own them. (reservations settled, runs recorded)."""
     now = setup.clock()
-    held = ai_ledger.expire(db, now, ai_ledger.CALL_BOUND)
-    return held, digests.recover_claims(db, now - ai_ledger.CALL_BOUND, now)
+    cutoff = now - ai_ledger.CALL_BOUND
+    with _write_transaction(db):
+        held = ai_ledger.expire(db, now, ai_ledger.CALL_BOUND)
+        recovered = digests.recover_claims(db, cutoff, now) + recover_briefing_claims(
+            db, cutoff, now
+        )
+    return held, recovered
 
 
 def story_pass(db: sqlite3.Connection, now: datetime, setup: Setup) -> ai_pass.Report | None:
@@ -121,7 +202,7 @@ def digest_pass(
 ) -> list[tuple[int, digests.Run]]:
     """The due digests, with the AI pass's writer while it is on. DigestsLeftDue when the pass
     left any due for the next tick or holds any claim, so the loop's digest error says so."""
-    with session(db, now, setup) as job:
+    with session(db, now, setup, purpose="digest") as job:
         writer = None if job is None else ai_digest.Writer(db, job.model, job.guard, now)
         ran = digests.run_due(db, now, writer, recovery_at=setup.clock())
     said = []
@@ -132,3 +213,44 @@ def digest_pass(
     if said:
         raise DigestsLeftDue("; ".join(said))
     return list(ran)
+
+
+class BriefingOptions(TypedDict, total=False):
+    principal_lookup: ai_briefing.PrincipalLookup | None
+    scope_provider: briefings.ScopeProvider | None
+    web_search: object | None
+    web_search_factory: Callable[[date], object] | None
+    nonce: Callable[[], str] | None
+
+
+def briefing_pass(
+    db: sqlite3.Connection,
+    now: datetime,
+    setup: Setup,
+    **options: Unpack[BriefingOptions],
+) -> list[ai_briefing.RunResult]:
+    """Run queued briefings when the briefing gate is on and a principal lookup is supplied."""
+    principal_lookup = options.get("principal_lookup")
+    if principal_lookup is None:
+        return []
+    now_clk = setup.clock()
+    with _write_transaction(db):
+        ai_ledger.expire(db, now_clk, ai_ledger.CALL_BOUND)
+        recover_briefing_claims(db, now_clk - ai_ledger.CALL_BOUND, now_clk)
+    held = ai_gate.status(db, now, setup.environ, setup.rulings_root, purpose="briefing")
+    if held.state != "on":
+        return []
+    with session(db, now, setup, purpose="briefing") as job:
+        if job is None:
+            return []
+        return ai_briefing.run_queued(
+            db,
+            job.model,
+            job.guard,
+            now,
+            principal_lookup=principal_lookup,
+            scope_provider=options.get("scope_provider"),
+            web_search=options.get("web_search"),
+            web_search_factory=options.get("web_search_factory"),
+            nonce=options.get("nonce"),
+        )

@@ -1,18 +1,32 @@
-// A feed page: its view title row (title, freshness, Top or Latest), the kind tabs and search, the
-// pill for new stories, then the entries on one card with hairlines between them, then Show older.
-// An entry is a story or a digest card. Order, filter, search, the pill and Show older all act on
-// in-memory state over the entries the slice supplied; nothing is fetched or stored. On a service
-// the pill's Show is the one exception: the service's page folds the waiting stories into the list
-// it supplies, so the next ones to arrive wait behind a pill of their own.
-import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+// A feed page draws stories and digest cards from its slice. Live time and market filters read
+// paged stories from the service. Show folds waiting stories into the slice and rechecks
+// the filtered list when one is active.
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
 import { useSignalActions } from "./actions";
 import { DigestCard } from "./DigestCard";
-import { FeedControls, OrderToggle, type FeedKind, type FeedOrder } from "./FeedControls";
+import {
+  FeedControls,
+  OrderToggle,
+  type FeedFilterMeta,
+  type FeedKind,
+  type FeedOrder,
+  type SignalMarketName,
+  type SignalWindow,
+} from "./FeedControls";
 import { EmptyNote, FeedAlert, FeedEmpty, FeedSkeleton, type EmptyContext } from "./FeedStates";
 import { useDismissInboundIssuer, useInboundIssuer, useLibraryIssuer } from "./live/libraryBridge";
+import { readFilteredFeed, type Failure, type FeedFilterParams } from "./live/service";
 import { useOpener } from "./parts/focus";
 import { FormDialog, type FormField } from "./parts/FormDialog";
 import { KindKey } from "./parts/KindDot";
@@ -130,10 +144,41 @@ function FeedHeader({
   );
 }
 
+/** Client-side fallback market/window filter for offline sample scenes. */
+function matchesOfflineFilters(
+  entry: FeedEntry,
+  windowFilter: SignalWindow | null,
+  marketFilter: SignalMarketName | null,
+): boolean {
+  if (windowFilter === null && marketFilter === null) return true;
+  if (entry.kind === "digest") return false;
+  const { story } = entry;
+  if (marketFilter !== null) {
+    const target = marketFilter.toLowerCase();
+    const hit =
+      story.tags.some((tag) => tag.toLowerCase() === target) ||
+      story.headline.toLowerCase().includes(target) ||
+      (story.summary ?? "").toLowerCase().includes(target);
+    if (!hit) return false;
+  }
+  if (windowFilter === "1W" && story.time !== null) {
+    const daysMatch = /^(\d+)\s*d\s+ago$/i.exec(story.time.trim());
+    if (daysMatch && Number(daysMatch[1]) > 7) return false;
+  }
+  return true;
+}
+
 /** Stories of the chosen kind whose headline, summary, source name, tag or issuer holds the query; a digest card is under All with no query only. */
-function visible(entries: FeedEntry[], kind: FeedKind, query: string): FeedEntry[] {
+function visible(
+  entries: FeedEntry[],
+  kind: FeedKind,
+  query: string,
+  windowFilter: SignalWindow | null = null,
+  marketFilter: SignalMarketName | null = null,
+): FeedEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => {
+    if (!matchesOfflineFilters(entry, windowFilter, marketFilter)) return false;
     if (entry.kind === "digest") return kind === "all" && needle === "";
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;
@@ -192,6 +237,7 @@ function FeedResult({
   hasEntries,
   kind,
   needle,
+  filtered,
   empty,
   loading,
   children,
@@ -199,6 +245,7 @@ function FeedResult({
   hasEntries: boolean;
   kind: FeedKind;
   needle: string;
+  filtered: boolean;
   empty: EmptyContext;
   loading: boolean;
   children: ReactNode;
@@ -216,6 +263,14 @@ function FeedResult({
   if (kind !== "all") {
     return <EmptyNote title="No stories of this kind here" hint="Choose All to see every kind." />;
   }
+  if (filtered) {
+    return (
+      <EmptyNote
+        title="No matching stories"
+        hint="Widen the time window or clear the market filter."
+      />
+    );
+  }
   return <FeedEmpty context={empty} />;
 }
 
@@ -224,12 +279,14 @@ function FeedNotices({
   waitingVisible,
   onReveal,
   error,
+  retry,
   shared,
 }: {
   waiting: FeedEntries["waiting"];
   waitingVisible: boolean;
   onReveal: () => void;
   error: "unreachable" | "request" | "unreadable" | null;
+  retry?: () => void;
   shared: number;
 }) {
   const live = useSignalActions() !== null;
@@ -243,7 +300,7 @@ function FeedNotices({
           </div>
         )}
       </div>
-      {error === null ? null : <FeedAlert error={error} />}
+      {error === null ? null : <FeedAlert error={error} retry={retry} />}
       <div aria-live="polite">
         {shared === 0 ? null : (
           <div key={shared} className="mt-4">
@@ -287,9 +344,15 @@ function entriesOnScreen(
   entries: FeedEntries,
   order: FeedOrder,
   revealed: boolean,
-  filter: { kind: FeedKind; needle: string },
+  filter: {
+    kind: FeedKind;
+    needle: string;
+    windowFilter: SignalWindow | null;
+    marketFilter: SignalMarketName | null;
+  },
 ): { first: FeedEntry[]; rest: FeedEntry[] } {
-  const pass = (list: FeedEntry[]) => visible(list, filter.kind, filter.needle);
+  const pass = (list: FeedEntry[]) =>
+    visible(list, filter.kind, filter.needle, filter.windowFilter, filter.marketFilter);
   const waiting = revealed && entries.waiting !== null ? entries.waiting.entries : [];
   const listed = pass([...waiting, ...entries[order]]);
   // Stories shown from the pill are drawn as well as what was: nothing leaves the foot of the list.
@@ -320,11 +383,12 @@ function restoreFeedFocus(
   list: HTMLDivElement | null,
 ): void {
   if (focusAt === null) return;
-  if (focusAt === "title") title?.focus();
-  else list?.querySelectorAll("article")[focusAt]?.querySelector("h2")?.focus();
+  const heading =
+    focusAt === "title" ? title : list?.querySelectorAll("article")[focusAt]?.querySelector("h2");
+  (heading ?? title)?.focus();
 }
 
-function useFeedFocus(revealed: boolean, olderShown: boolean) {
+function useFeedFocus(revealed: boolean, olderShown: boolean, loading: boolean) {
   const list = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const lastFocused = useRef(0);
@@ -333,18 +397,87 @@ function useFeedFocus(revealed: boolean, olderShown: boolean) {
     target: number | "title";
   } | null>(null);
   useEffect(() => {
-    if (focusRequest === null || focusRequest.version === lastFocused.current) return;
+    if (loading || focusRequest === null || focusRequest.version === lastFocused.current) return;
     lastFocused.current = focusRequest.version;
     restoreFeedFocus(focusRequest.target, title.current, list.current);
-  }, [focusRequest, revealed, olderShown]);
-  const setFocusAt = (target: number | "title") => {
+  }, [focusRequest, revealed, olderShown, loading]);
+  const setFocusAt = useCallback((target: number | "title") => {
     setFocusRequest((request) => ({ version: (request?.version ?? 0) + 1, target }));
-  };
+  }, []);
   return { list, title, setFocusAt };
 }
 
-function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boolean) {
-  const fold = useSignalActions()?.reveal;
+type ServerFilterState = {
+  key: string;
+  entries: FeedEntry[];
+  snapshotStories: SignalStory[];
+  meta: FeedFilterMeta | null;
+  nextBefore: string | null;
+  loadedOlder: boolean;
+  revealRetry: FilteredReveal | null;
+  loadingMore: boolean;
+  error: "unreachable" | "request" | "unreadable" | null;
+};
+
+type FilteredReveal = {
+  filterKey: string;
+  waitingIds: ReadonlySet<string>;
+  earlierCount: number;
+};
+
+async function readFilteredListing(
+  stop: AbortSignal,
+  params: FeedFilterParams,
+  existingById: ReadonlyMap<string, SignalStory>,
+  reveal: FilteredReveal | null,
+) {
+  const cards = new Map<string, SignalStory>();
+  let earlierCount = 0;
+  let nextBefore: string | null = null;
+  let meta: FeedFilterMeta | null = null;
+  let failure: Failure | null = null;
+  let loadedOlder = false;
+  do {
+    const result = await readFilteredFeed(
+      stop,
+      { ...params, before: nextBefore ?? undefined },
+      existingById,
+    );
+    if (!result.ok) {
+      failure = result.failure;
+      break;
+    }
+    loadedOlder ||= nextBefore !== null;
+    const previousCount = cards.size;
+    for (const story of result.cards) {
+      if (!cards.has(story.id) && !reveal?.waitingIds.has(story.id)) earlierCount += 1;
+      cards.set(story.id, story);
+    }
+    nextBefore = result.nextBefore;
+    meta = {
+      totalMatching: result.totalMatching,
+      truncated: result.truncated,
+      lanesStatus: result.lanesStatus,
+    };
+    // Fresh cursors recheck earlier rows without carrying forward cards from an old response.
+    if (cards.size === previousCount) break;
+  } while (!stop.aborted && nextBefore !== null && earlierCount < (reveal?.earlierCount ?? 0));
+  if (failure?.unauthorized) {
+    return { cards: [], nextBefore: null, meta: null, loadedOlder: false, failure };
+  }
+  return { cards: [...cards.values()], nextBefore, meta, loadedOlder, failure };
+}
+
+function useFeedView(
+  scene: SignalScene,
+  entries: FeedEntries,
+  startOn: FeedOrder,
+  issuerRoom: boolean,
+  serverView?: string,
+) {
+  const actions = useSignalActions();
+  const fold = actions?.reveal;
+  const readUnauthorized = actions?.readUnauthorized;
   const rawInbound = useInboundIssuer();
   const dismissInboundIssuer = useDismissInboundIssuer();
   const inboundIssuer = issuerRoom ? null : rawInbound;
@@ -352,20 +485,159 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
   const [order, setOrder] = useState<FeedOrder>(startOn);
   const [kind, setKind] = useState<FeedKind>("all");
   const [query, setQuery] = useState(inboundIssuer ?? "");
+  const [windowFilter, setWindowFilter] = useState<SignalWindow | null>(null);
+  const [marketFilter, setMarketFilter] = useState<SignalMarketName | null>(null);
+  const [filterRevision, setFilterRevision] = useState(0);
+  const reloadFiltered = () => {
+    setFilterRevision((revision) => revision + 1);
+  };
   if (inboundIssuer !== prevInbound) {
     setPrevInbound(inboundIssuer);
     setQuery(inboundIssuer ?? "");
   }
   const [revealed, setRevealed] = useState(false);
   const [olderShown, setOlderShown] = useState(false);
-  const { list, title, setFocusAt } = useFeedFocus(revealed, olderShown);
   const { waiting } = entries;
   const needle = query.trim();
-  const { first, rest } = entriesOnScreen(entries, order, revealed, { kind, needle });
-  const shown = olderShown ? [...first, ...rest] : first;
+
+  const snapshotStories = scene.snapshot.feed.stories;
+  const snapshotRef = useRef({ snapshotStories, existingById: new Map<string, SignalStory>() });
+  useLayoutEffect(() => {
+    const existingById = new Map(snapshotStories.map((story) => [story.id, story]));
+    snapshotRef.current = { snapshotStories, existingById };
+  }, [snapshotStories]);
+  const serverFiltered =
+    actions !== null &&
+    serverView !== undefined &&
+    (windowFilter !== null || marketFilter !== null);
+  const policy =
+    scene.snapshot.policyEpoch ??
+    scene.snapshot.settings.sources
+      .filter(({ kind }) => kind === "Vendor email")
+      .map((source) => [source.id, source.aiPermitted, source.sharedExcerptPermitted]);
+  const aiAvailable = scene.snapshot.settings.ai.state === "on";
+  const filterKey = serverFiltered
+    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle, policy, aiAvailable])
+    : null;
+  const requestKey = filterKey === null ? null : JSON.stringify([filterKey, filterRevision]);
+  const [serverState, setServerState] = useState<ServerFilterState | null>(null);
+  const moreAbort = useRef<AbortController | null>(null);
+  const pendingReveal = useRef<FilteredReveal | null>(null);
+  const serverReady = requestKey !== null && serverState?.key === requestKey;
+  const serverLoading = requestKey !== null && !serverReady;
+  const { list, title, setFocusAt } = useFeedFocus(revealed, olderShown, serverLoading);
+  if (serverState && serverState.key !== requestKey) {
+    setServerState(null);
+  } else if (serverState && serverState.snapshotStories !== snapshotStories) {
+    const fresh = new Map(snapshotStories.map((story) => [story.id, story]));
+    setServerState({
+      ...serverState,
+      snapshotStories,
+      entries: serverState.entries.map((entry) => {
+        if (entry.kind !== "story") return entry;
+        const story = fresh.get(entry.story.id);
+        if (!story) return entry;
+        const issuers = story.ai
+          ? story.issuers
+          : story.issuers.map(({ id, name }) => ({ id, name }));
+        return { kind: "story", story: { ...story, issuers } };
+      }),
+    });
+  }
+
+  useEffect(() => {
+    moreAbort.current?.abort();
+    moreAbort.current = null;
+    const reveal = pendingReveal.current?.filterKey === filterKey ? pendingReveal.current : null;
+    pendingReveal.current = null;
+    if (requestKey === null || serverView === undefined) return;
+    const controller = new AbortController();
+    const started = snapshotRef.current;
+    void readFilteredListing(
+      controller.signal,
+      {
+        view: serverView,
+        window: windowFilter ?? undefined,
+        market: marketFilter ?? undefined,
+        kind: kind === "all" ? undefined : kind,
+        q: needle || undefined,
+      },
+      started.existingById,
+      reveal,
+    ).then(({ cards, nextBefore, meta, loadedOlder, failure }) => {
+      if (controller.signal.aborted) return;
+      if (failure?.unauthorized) readUnauthorized?.(failure.text);
+      setServerState({
+        key: requestKey,
+        snapshotStories: started.snapshotStories,
+        entries: cards.map((story) => ({ kind: "story", story })),
+        meta,
+        nextBefore,
+        loadedOlder,
+        revealRetry: failure && !failure.unauthorized ? reveal : null,
+        loadingMore: false,
+        error: failure?.kind ?? null,
+      });
+      if (!failure && reveal !== null) {
+        const index = cards.findIndex((story) => reveal.waitingIds.has(story.id));
+        setFocusAt(index < 0 ? "title" : index);
+      }
+    });
+    return () => {
+      controller.abort();
+      moreAbort.current?.abort();
+      moreAbort.current = null;
+    };
+  }, [
+    filterKey,
+    requestKey,
+    serverView,
+    windowFilter,
+    marketFilter,
+    kind,
+    needle,
+    readUnauthorized,
+    setFocusAt,
+  ]);
+
+  const { first, rest } = entriesOnScreen(entries, order, revealed, {
+    kind,
+    needle,
+    windowFilter,
+    marketFilter,
+  });
+  const shown = serverFiltered
+    ? serverReady
+      ? serverState.entries
+      : []
+    : olderShown
+      ? [...first, ...rest]
+      : first;
 
   const reveal = () => {
-    setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, 0));
+    if (filterKey === null) {
+      setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, 0));
+    } else {
+      const waitingIds = new Set(
+        waiting?.entries.flatMap((entry) => (entry.kind === "story" ? [entry.story.id] : [])),
+      );
+      if (serverReady) {
+        for (const entry of serverState.entries) {
+          if (entry.kind === "story") waitingIds.delete(entry.story.id);
+        }
+      }
+      pendingReveal.current = {
+        filterKey,
+        waitingIds,
+        earlierCount: serverReady
+          ? Math.max(
+              serverState.revealRetry?.earlierCount ?? 0,
+              serverState.loadedOlder ? serverState.entries.length : 0,
+            )
+          : 0,
+      };
+      reloadFiltered();
+    }
     if (fold === undefined) setRevealed(true);
     else fold();
   };
@@ -374,13 +646,135 @@ function useFeedView(entries: FeedEntries, startOn: FeedOrder, issuerRoom: boole
     setFocusAt(rest.length > 0 ? shown.length : "title");
     setOlderShown(true);
   };
+  const loadMore = () => {
+    if (
+      !serverFiltered ||
+      !serverReady ||
+      serverState.nextBefore === null ||
+      serverState.loadingMore
+    ) {
+      return;
+    }
+    moreAbort.current?.abort();
+    const controller = new AbortController();
+    moreAbort.current = controller;
+    const activeKey = requestKey;
+    const cursor = serverState.nextBefore;
+    setServerState((prev) =>
+      prev && prev.key === activeKey ? { ...prev, loadingMore: true, error: null } : prev,
+    );
+    void readFilteredFeed(
+      controller.signal,
+      {
+        view: serverView,
+        window: windowFilter ?? undefined,
+        market: marketFilter ?? undefined,
+        kind: kind === "all" ? undefined : kind,
+        q: needle || undefined,
+        before: cursor,
+      },
+      snapshotRef.current.existingById,
+    ).then((result) => {
+      if (controller.signal.aborted) return;
+      if (!result.ok && result.failure.unauthorized) readUnauthorized?.(result.failure.text);
+      setServerState((prev) => {
+        if (!prev || prev.key !== activeKey) return prev;
+        if (!result.ok && result.failure.unauthorized) {
+          return {
+            ...prev,
+            entries: [],
+            meta: null,
+            nextBefore: null,
+            loadedOlder: false,
+            loadingMore: false,
+            error: result.failure.kind,
+          };
+        }
+        if (!result.ok) return { ...prev, loadingMore: false, error: result.failure.kind };
+        const seen = new Set(
+          prev.entries.map((e) => (e.kind === "story" ? e.story.id : e.digest.id)),
+        );
+        const added: FeedEntry[] = result.cards
+          .filter((story) => !seen.has(story.id))
+          .map((story) => ({ kind: "story", story }));
+        return {
+          ...prev,
+          snapshotStories,
+          entries: [...prev.entries, ...added],
+          meta: {
+            totalMatching: result.totalMatching,
+            truncated: result.truncated,
+            lanesStatus: result.lanesStatus,
+          },
+          nextBefore: result.nextBefore,
+          loadedOlder: true,
+          loadingMore: false,
+          error: null,
+        };
+      });
+    });
+  };
 
+  const retryFiltered = () => {
+    if (!serverReady) return;
+    if (serverState.revealRetry) {
+      pendingReveal.current = serverState.revealRetry;
+      reloadFiltered();
+    } else if (serverState.nextBefore !== null) {
+      loadMore();
+    } else {
+      reloadFiltered();
+    }
+  };
+
+  const saveAccepted = (id: string, saved: boolean) => {
+    if (serverView === "saved") {
+      reloadFiltered();
+      return;
+    }
+    setServerState((prev) => {
+      if (!prev || prev.key !== requestKey) return prev;
+      const entries = prev.entries.map((entry) =>
+        entry.kind === "story" && entry.story.id === id
+          ? { ...entry, story: { ...entry.story, saved } }
+          : entry,
+      );
+      return { ...prev, entries };
+    });
+  };
   return {
     inboundIssuer,
     header: { order, setOrder },
-    filter: { kind, setKind, query, setQuery, needle },
-    listing: { waiting, shown, more: moreWaits(entries, rest), revealed, olderShown },
-    actions: { reveal, showOlder, dismissInboundIssuer },
+    filter: {
+      kind,
+      setKind,
+      query,
+      setQuery,
+      needle,
+      windowFilter,
+      setWindowFilter,
+      marketFilter,
+      setMarketFilter,
+      serverFiltered,
+      filterMeta: serverFiltered && serverReady ? serverState.meta : null,
+      serverLoading,
+      serverError: serverFiltered && serverReady ? serverState.error : null,
+      loadingMore: serverFiltered && serverReady ? serverState.loadingMore : false,
+      hasMoreServer:
+        serverFiltered &&
+        serverReady &&
+        serverState.meta?.truncated === true &&
+        serverState.nextBefore !== null &&
+        serverState.revealRetry === null,
+    },
+    listing: {
+      waiting,
+      shown,
+      more: serverFiltered ? false : moreWaits(entries, rest),
+      revealed,
+      olderShown,
+    },
+    actions: { reveal, showOlder, loadMore, retryFiltered, dismissInboundIssuer, saveAccepted },
     refs: { list, title },
   };
 }
@@ -498,6 +892,7 @@ export function FeedPage({
   empty,
   topic,
   issuerRoom = false,
+  serverView,
 }: {
   scene: SignalScene;
   title: string;
@@ -517,13 +912,24 @@ export function FeedPage({
   topic: FeedTopic | null;
   /** True on an issuer room so inbound `?issuer=` filtering and banner never render inside it. */
   issuerRoom?: boolean;
+  /** Server-side `/signal/api/feed?view=` identifier for live window/market filtering. */
+  serverView?: string;
 }) {
   // In the sample Share to group writes nothing and the sentence says so; on a service it says the story was shared.
   // It counts the shares: the live wrapper below stays on the page and each share puts a fresh
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
-  const feed = useFeedView(entries, startOn, issuerRoom);
+  const feed = useFeedView(scene, entries, startOn, issuerRoom, serverView);
+  const filteredSave: SignalSave = {
+    ...save,
+    toggle(story) {
+      save.toggle(story, feed.actions.saveAccepted.bind(null, story.id));
+    },
+  };
   const live = useSignalActions() !== null;
+  const effectiveLoading = loading || feed.filter.serverLoading;
+  const effectiveError = feed.filter.serverError ?? error;
+  const filtered = feed.filter.windowFilter !== null || feed.filter.marketFilter !== null;
   return (
     <>
       <FeedHeader
@@ -537,7 +943,7 @@ export function FeedPage({
             : null
         }
         order={feed.header.order}
-        onOrder={switchable ? feed.header.setOrder : null}
+        onOrder={switchable && !feed.filter.serverFiltered ? feed.header.setOrder : null}
       />
       {!issuerRoom && feed.inboundIssuer !== null && feed.filter.query === feed.inboundIssuer ? (
         <InboundIssuerBanner
@@ -550,34 +956,41 @@ export function FeedPage({
           }}
         />
       ) : null}
-      {writer && !loading ? <QuickNoteBar scene={scene} /> : null}
+      {writer && !effectiveLoading ? <QuickNoteBar scene={scene} /> : null}
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}
         query={feed.filter.query}
         onQuery={feed.filter.setQuery}
+        windowFilter={feed.filter.windowFilter}
+        onWindowFilter={feed.filter.setWindowFilter}
+        marketFilter={feed.filter.marketFilter}
+        onMarketFilter={feed.filter.setMarketFilter}
+        filterMeta={feed.filter.filterMeta}
         above={
           <FeedNotices
             waiting={feed.listing.waiting}
-            waitingVisible={loading || feed.listing.revealed}
+            waitingVisible={effectiveLoading || feed.listing.revealed}
             onReveal={feed.actions.reveal}
-            error={error}
+            error={effectiveError}
+            retry={feed.filter.serverError === null ? undefined : feed.actions.retryFiltered}
             shared={shared}
           />
         }
       >
         <FeedResult
-          loading={loading}
+          loading={effectiveLoading}
           hasEntries={feed.listing.shown.length > 0}
           kind={feed.filter.kind}
           needle={feed.filter.needle}
+          filtered={filtered}
           empty={empty}
         >
           <EntryList
             entries={feed.listing.shown}
             scene={scene}
             writer={writer}
-            save={save}
+            save={feed.filter.serverFiltered ? filteredSave : save}
             onShared={() => {
               setShared(shared + 1);
             }}
@@ -586,11 +999,23 @@ export function FeedPage({
         </FeedResult>
         {feed.listing.olderShown ? null : (
           <OlderStories
-            loading={loading}
+            loading={effectiveLoading}
             more={feed.listing.more}
             onShow={feed.actions.showOlder}
           />
         )}
+        {!effectiveLoading && feed.filter.hasMoreServer ? (
+          <div className="mt-4 flex justify-center">
+            <Button
+              color="secondary"
+              size="sm"
+              isDisabled={feed.filter.loadingMore}
+              onPress={feed.actions.loadMore}
+            >
+              {feed.filter.loadingMore ? "Loading..." : "Load more"}
+            </Button>
+          </div>
+        ) : null}
       </FeedControls>
     </>
   );

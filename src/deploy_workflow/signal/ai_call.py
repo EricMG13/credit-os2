@@ -186,7 +186,7 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
     config_id: str,
     usd: Decimal,
     owner: str | None,
-    claim: ai_ledger.DigestClaim | None,
+    claim: ai_ledger.DigestClaim | ai_ledger.BriefingClaim | None,
     prompt: Prompt,
     verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
@@ -196,6 +196,8 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
     gate = ai_gate.check(db, guard.environ, guard.rulings_root, now)
     if not gate.on or gate.ruled_cap is None:
         raise ai_ledger.Refused(f"the AI pass is off: {gate.missing[0] if gate.missing else ''}")
+    if not gate.allows(purpose):
+        raise ai_ledger.Refused(f"the ruling does not allow {purpose}")
     if gate.config_id != config_id:
         raise ai_ledger.Refused(f"the ruling no longer allows {config_id}")
     if prompt.issuer_scope and prompt.issuer_scope != gate.issuer_scope:
@@ -290,7 +292,7 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
     prompt: Prompt,
     *,
     owner: str | None = None,
-    claim: ai_ledger.DigestClaim | None = None,
+    claim: ai_ledger.DigestClaim | ai_ledger.BriefingClaim | None = None,
     verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> Answer:
     """Check the gate, reserve, make one call, settle. ai_ledger.Refused when no call may be made
