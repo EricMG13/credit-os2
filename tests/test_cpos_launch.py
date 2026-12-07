@@ -1891,13 +1891,19 @@ def test_the_lite_pathway_runs_end_to_end_to_a_verified_delivery_with_a_syntheti
 # 2026-12-06 (D-03 / H5): _VOICE_HEAD adds 175 chars of \| pipe-escaping and table-id placement
 # guidance before METHOD_MARK; only relative_value (+2,090) and short_snapshot (+510) exceed
 # their prior ceilings, while the other nine ceilings hold unchanged.
+# 2026-12-06 (#465, CP-2A downside designation / CP-2G downside copy): the CP-2A `Designation`
+# paragraph and pinned column list (STRESS_BLOCK, cpos_launch_prompts.py) plus DOWNSIDE_COPY_RULE /
+# CP2G_DOWNSIDE_COPY_CONTRACT add +943 chars to covenant_refinancing, credit_snapshot,
+# deep_credit_assessment and distressed_restructuring and +526 to lite_credit_assessment; only
+# lite_credit_assessment exceeds its prior ceiling (+523) and rises to 697,746, while the other
+# ten ceilings hold unchanged.
 INSTRUCTION_BUDGET = {
     "credit_screening": 346_500,
     "deep_credit_assessment": 1_903_059,
     # Owner, 2026-11-26 (PR 7a): every module a custom run offers is one of Deep's and is sent
     # Deep's request, so Deep's ceiling bounds any custom selection.
     "custom": 1_903_059,
-    "lite_credit_assessment": 697_223,
+    "lite_credit_assessment": 697_746,
     "credit_snapshot": 1_667_319,
     "covenant_refinancing": 1_157_279,
     "distressed_restructuring": 1_188_321,

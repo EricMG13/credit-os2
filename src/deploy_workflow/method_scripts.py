@@ -258,6 +258,26 @@ def register_table(text: str, ident: str, *, raw_cells: bool = False) -> Table |
     return _table_after(lines, found[0], ident, raw_cells=raw_cells)
 
 
+def register_table_lines(text: str, ident: str) -> list[str]:
+    """The pipe lines of the one table the register ``ident`` starts, read or not; empty when
+    the register is absent, repeated or has no table before the next heading."""
+    lines = _unfenced(text)
+    pattern = _register_start(ident)
+    found = _one_start_each(lines, [i for i, line in enumerate(lines) if pattern.match(line)])
+    if len(found) != 1:
+        return []
+    rest = lines[found[0] + 1 :]
+    at = next((i for i, line in enumerate(rest) if line.lstrip().startswith("|")), None)
+    if at is None or any(_HEADING.match(line) for line in rest[:at]):
+        return []
+    table: list[str] = []
+    for line in rest[at:]:
+        if not line.lstrip().startswith("|"):
+            break
+        table.append(line)
+    return table
+
+
 def heading_table(text: str, heading: str, *, raw_cells: bool = False) -> Table | str:
     """The table under the `###` (or deeper) heading named exactly ``heading``, or why not."""
     lines = _unfenced(text)
