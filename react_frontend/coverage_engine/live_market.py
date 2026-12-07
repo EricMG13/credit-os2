@@ -147,6 +147,8 @@ def market_fields(
             if representative["ratingRank"] is None:
                 excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
+            if representative["identity"] in _IDENTITY_PREFIX:
+                fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
     return fields
 

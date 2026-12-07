@@ -24,7 +24,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
+_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_representativeTranche"}
 _REVERSE_ALIASES: dict[str, str] = {
     **{alias: key for key, alias in qe._ALIASES.items()},
     "net_leverage": "net_lev",

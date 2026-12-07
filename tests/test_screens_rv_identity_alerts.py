@@ -1,5 +1,6 @@
-"""D277 regression for native instrument alerts across RV Book reads."""
+"""D277 and D291 regressions for native RV alerts across reads."""
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -30,12 +31,12 @@ SCREEN = _v2_screen(
 )
 
 
-def _read(rows: tuple[RvRow, ...]) -> dict:
+def _read(rows: tuple[RvRow, ...], *, screen: dict = SCREEN) -> dict:
     tab = TabRead("Universe", "read", rows, {}, False, NOW, (), ())
     snapshot = Snapshot(NOW.isoformat(), False, book=RvBookRead(NOW, (tab,)))
     fields = live_market.market_fields(PUBLICATION, snapshot, ())[ISSUER]
     issuer = dict(fields, key=ISSUER, name=NAME, runState="Delivered")
-    return _state(SCREEN, (issuer,), {}, None)
+    return json.loads(json.dumps(_state(screen, (issuer,), {}, None)))
 
 
 def _tranche(line: int, column: str, identifier: str, spread: int) -> RvRow:
@@ -74,12 +75,77 @@ def test_row_swap_is_silent_and_same_instrument_crossing_alerts_once(
     assert list(_notes(SCREEN, crossed, crossed, {})) == []
 
 
-@pytest.mark.parametrize("identifier", ("", "BBG000ALPHA1"))
-def test_unresolved_or_duplicate_ids_do_not_link_rows_across_reads(identifier: str) -> None:
-    baseline = _read((_tranche(2, "FIGI", identifier, 300), _tranche(3, "FIGI", identifier, 500)))
-    swapped = _read((_tranche(2, "FIGI", identifier, 500), _tranche(3, "FIGI", identifier, 300)))
+@pytest.mark.parametrize(
+    ("column", "first", "second"),
+    (("FIGI", "BBG000ALPHA1", "BBG000ALPHA2"), ("Bloomberg", "ALPHA1", "ALPHA2")),
+)
+def test_issuer_row_swap_is_silent_and_same_representative_crossing_alerts_once(
+    column: str, first: str, second: str
+) -> None:
+    screen = {**SCREEN, "subView": "issuers"}
+    baseline = _read(
+        (_tranche(2, column, first, 300), _tranche(3, column, second, 500)), screen=screen
+    )
+    swapped = _read(
+        (_tranche(2, column, second, 500), _tranche(3, column, first, 300)), screen=screen
+    )
+    crossed = _read(
+        (_tranche(2, column, first, 450), _tranche(3, column, second, 500)), screen=screen
+    )
 
-    assert list(_notes(SCREEN, swapped, baseline, {})) == []
+    assert list(_notes(screen, swapped, baseline, {})) == []
+    assert list(_notes(screen, crossed, baseline, {})) == [
+        {
+            "kind": "level",
+            "issuer": ISSUER,
+            "issuerName": NAME,
+            "message": f"{FIELD} 450 bps, crossed above 400 bps",
+        }
+    ]
+    assert list(_notes(screen, crossed, crossed, {})) == []
+
+
+def test_issuer_rv_crossing_without_a_representative_alerts_once() -> None:
+    screen = {**SCREEN, "subView": "issuers"}
+    issuer = {"key": ISSUER, "name": NAME, "runState": "Delivered", "tranches": []}
+    baseline = _state(screen, (dict(issuer, rv={"mid_3y_dm": 300}),), {}, None)
+    crossed = _state(screen, (dict(issuer, rv={"mid_3y_dm": 450}),), {}, None)
+
+    assert list(_notes(screen, crossed, baseline, {})) == [
+        {
+            "kind": "level",
+            "issuer": ISSUER,
+            "issuerName": NAME,
+            "message": f"{FIELD} 450 bps, crossed above 400 bps",
+        }
+    ]
+    assert list(_notes(screen, crossed, crossed, {})) == []
+
+
+@pytest.mark.parametrize("identifier", ("", "BBG000ALPHA1"))
+@pytest.mark.parametrize("sub_view", ("issuers", "instruments"))
+def test_unresolved_or_duplicate_ids_do_not_link_rows_across_reads(
+    identifier: str, sub_view: str
+) -> None:
+    screen = {**SCREEN, "subView": sub_view}
+    baseline = _read(
+        (_tranche(2, "FIGI", identifier, 300), _tranche(3, "FIGI", identifier, 500)), screen=screen
+    )
+    swapped = _read(
+        (_tranche(2, "FIGI", identifier, 500), _tranche(3, "FIGI", identifier, 300)), screen=screen
+    )
+
+    assert list(_notes(screen, swapped, baseline, {})) == []
+
+
+def test_older_issuer_baseline_without_identity_establishes_a_new_baseline() -> None:
+    screen = {**SCREEN, "subView": "issuers"}
+    first = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 300),), screen=screen)
+    old = {k: first[k] for k in ("group", "members", "names", "periods", "stories", "values")}
+    crossed = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 450),), screen=screen)
+
+    assert list(_notes(screen, crossed, old, {})) == []
+    assert list(_notes(screen, crossed, crossed, {})) == []
 
 
 def test_issuer_only_baseline_does_not_claim_an_instrument_crossing() -> None:
