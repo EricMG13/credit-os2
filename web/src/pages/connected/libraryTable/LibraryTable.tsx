@@ -20,6 +20,7 @@ import { NoteMark } from "./NoteMark";
 import { useGridKeys } from "./gridKeys";
 import {
   FIRST_MEASURE,
+  readBoxHeight,
   readMeasured,
   readRunsHeights,
   sameHeights,
@@ -388,27 +389,34 @@ export function LibraryTable({
     [scrollRef],
   );
 
-  // The drawn heights are read after a draw that changes them; an equal read changes nothing.
+  const fittedCapped = useRef<boolean | null>(null);
+
+  // Batch initial box-height + table geometry reads before any state setters to avoid a mount layout cascade.
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     const next = readMeasured(element, measured);
+    const heights = expanded.size > 0 ? readRunsHeights(element) : null;
+    const fitBox = fittedCapped.current !== capped;
+    const nextBoxHeight = fitBox ? readBoxHeight(element, BOTTOM_GAP, MIN_BOX_HEIGHT) : undefined;
+    fittedCapped.current = capped;
     if (!sameMeasure(next, measured)) setMeasured(next);
-    const heights = readRunsHeights(element);
-    if (!sameHeights(runsHeights, heights)) setRunsHeights((held) => ({ ...held, ...heights }));
-  }, [measured, runsHeights, display, rowWindow.start, rowWindow.end]);
+    if (heights && !sameHeights(runsHeights, heights)) {
+      setRunsHeights((held) => ({ ...held, ...heights }));
+    }
+    if (nextBoxHeight !== undefined) {
+      setBoxHeight((held) => (held === nextBoxHeight ? held : nextBoxHeight));
+    }
+  }, [measured, runsHeights, expanded.size, display, rowWindow.start, rowWindow.end, capped]);
 
-  // The box fills the viewport below the filters, and follows the window's size.
+  // The box follows window resizes and height changes of bars above it (the initial fit ran above).
   useLayoutEffect(() => {
     const fit = () => {
       const element = box.current;
       if (!element) return;
-      const room = Math.floor(
-        window.innerHeight - element.getBoundingClientRect().top - BOTTOM_GAP,
-      );
-      setBoxHeight(Math.max(MIN_BOX_HEIGHT, room));
+      const next = readBoxHeight(element, BOTTOM_GAP, MIN_BOX_HEIGHT);
+      setBoxHeight((held) => (held === next ? held : next));
     };
-    fit();
     window.addEventListener("resize", fit);
     // Anything drawn above the box (the notice, the filter bar as it wraps) moves its top.
     const resizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);

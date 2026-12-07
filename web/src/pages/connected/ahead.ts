@@ -6,12 +6,25 @@ export function snapshotAddress(folder?: string) {
   return `/connected/snapshot${folder === undefined ? "" : `?run=${encodeURIComponent(folder)}`}`;
 }
 
-/** Asks for what a page reads first while that page's code is still loading. */
-export function askAhead(address: string) {
+function startAhead(address: string) {
   const answer = fetch(address, { cache: "no-store" });
   // A failure is reported to the page that takes this answer, not as an unhandled rejection.
   answer.catch(() => undefined);
   asked.set(address, answer);
+  return answer;
+}
+
+/** Asks for what a page reads first while that page's code is still loading. */
+export function askAhead(address: string): void {
+  void startAhead(address);
+}
+
+/** Asks ahead and returns an eviction callback that drops this exact entry on chunk failure. */
+export function trackAhead(address: string): () => void {
+  const answer = startAhead(address);
+  return () => {
+    if (asked.get(address) === answer) asked.delete(address);
+  };
 }
 
 /** The answer asked for ahead, taken once; any later request is made afresh. */

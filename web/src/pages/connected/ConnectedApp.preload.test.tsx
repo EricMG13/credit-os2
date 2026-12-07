@@ -3,12 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConnectedLoadBoundary } from "../../ConnectedLoadBoundary";
 import { askAhead, LIBRARY_ADDRESS, requestAhead, snapshotAddress } from "./ahead";
 import { ConnectedApp, preloadPage } from "./ConnectedApp";
+import { COVERAGE_META_ADDRESS } from "./workbench/workbenchApi";
 
 const INDEX = { catalogue: { real: [] }, workspace: { runs: {} } };
 
-// The run activity page's file cannot be loaded; every other page loads.
+// The run activity and coverage pages' files cannot be loaded; every other page loads.
 vi.mock("./RunActivity", () => {
   throw new Error("page file unavailable");
+});
+vi.mock("./Coverage", () => {
+  throw new Error("coverage file unavailable");
 });
 
 function serve() {
@@ -53,15 +57,23 @@ it("draws a page loaded ahead in the first drawing, with no loading state, and r
   expect(fetch).toHaveBeenCalledOnce();
 });
 
-it("asks ahead for a report's snapshot only once the report page has loaded", async () => {
+it("asks ahead for a report's snapshot in parallel before the report page finishes loading", async () => {
   const fetch = serve();
   const loaded = preloadPage("/report/acme%202026", true);
-  expect(fetch).not.toHaveBeenCalled();
-  await loaded;
   expect(fetch.mock.calls.map(([address]) => address)).toEqual([
     "/connected/snapshot?run=acme%202026",
   ]);
+  await loaded;
+  expect(fetch).toHaveBeenCalledOnce();
   expect(snapshotAddress()).toBe("/connected/snapshot");
+});
+
+it("evicts the ahead request when the preloaded page chunk fails to load", async () => {
+  const fetch = serve();
+  await preloadPage("/coverage", false);
+  expect(fetch.mock.calls).toEqual([[COVERAGE_META_ADDRESS, { cache: "no-store" }]]);
+  await requestAhead(COVERAGE_META_ADDRESS, new AbortController().signal);
+  expect(fetch).toHaveBeenCalledTimes(2);
 });
 
 it("fails in the first drawing when the page asked for ahead could not be loaded, and reads nothing", async () => {

@@ -977,7 +977,7 @@ Basis: ${filing}, page 7.`,
     expect(screen.queryByRole("link", { name: "Download Fundamental credit" })).toBeNull();
     // Handoff downloads are machinery of the Record tab of Evidence.
     window.location.hash = "evidence/record";
-    await screen.findByRole("link", { name: "Download Fundamental credit" });
+    await screen.findByRole("link", { name: "Download Fundamental credit" }, { timeout: 10_000 });
     expect(screen.getByRole("link", { name: "Download Fundamental credit" })).toHaveAttribute(
       "href",
       `/library/${download}`,
@@ -992,7 +992,9 @@ Basis: ${filing}, page 7.`,
     );
     window.location.hash = "modules/CP-2";
     // The module's table is in its records region, closed until the reader opens it.
-    fireEvent.click(await screen.findByRole("button", { name: "Show records" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Show records" }, { timeout: 10_000 }),
+    );
     expect(await screen.findByRole("cell", { name: "0" })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: "Source" })).toBeNull();
     expect(screen.queryByText("Downstream-only instructions.")).toBeNull();

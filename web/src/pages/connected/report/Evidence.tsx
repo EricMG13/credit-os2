@@ -2,10 +2,11 @@ import { Button } from "@/components/base/buttons/button";
 import { ArrowRight } from "@untitledui/icons";
 import { Segmented } from "@/components/kit/Segmented";
 import { citedSourcePages, sourceCitationNote } from "../sourceFiles";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { moduleName, type Mode } from "../api";
-import { field } from "../layout";
+import { card, field, heading } from "../layout";
 import {
+  comparisonRows,
   evidencePath,
   evidenceToken,
   FORECAST_INPUTS,
@@ -13,6 +14,7 @@ import {
   readerText,
   resolveEvidenceLocation,
   sectionContainsLine,
+  type comparisonForRun,
   type NewsPackEvidence,
   type OutputEntry,
   type PublishedRun,
@@ -32,7 +34,6 @@ import { ScriptChecks } from "./ScriptChecks";
 import { BARE_MODULE_CODE, handoffName } from "./evidenceLabels";
 import { EvidenceGaps, untitledGapRows } from "./EvidenceGaps";
 import { EvidenceTrust } from "./EvidenceTrust";
-import { EvidenceAuditDetails } from "./EvidenceAudit";
 import { EvidenceHandoffs } from "./EvidenceHandoffs";
 import { drawnSections, lineIsHidden } from "./evidenceDrawn";
 import { Disclosure } from "./evidenceKit";
@@ -44,6 +45,116 @@ import { searchEvidence } from "./evidenceSearchModel";
 import { EvidenceSearchField, EvidenceSearchResults, EvidenceSearchStatus } from "./EvidenceSearch";
 
 export { hasRecordedGap } from "./EvidenceGaps";
+
+const LazyComparisonTable = lazy(() =>
+  import("./Changes").then((file) => ({ default: file.ComparisonTable })),
+);
+
+const LazyEvidenceAuditDetails = lazy(() =>
+  import("./EvidenceAudit").then((file) => ({ default: file.EvidenceAuditDetails })),
+);
+
+function AuditMounted({ onMount }: { onMount: () => void }) {
+  useEffect(() => {
+    onMount();
+  }, [onMount]);
+  return null;
+}
+
+function AuditDetailsFallback({
+  open,
+  initiallyOpen,
+  onToggle,
+  children,
+}: {
+  open: boolean;
+  initiallyOpen: boolean;
+  onToggle: (next: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      open={open}
+      onToggle={(event) => {
+        onToggle(event.currentTarget.open);
+      }}
+      className="min-w-0 lg:col-span-12"
+    >
+      <summary className="cursor-pointer rounded-ds-lg border border-border-subtle bg-surface-card px-5 py-3 text-h4 font-medium text-text-primary focus-visible:outline-2 focus-visible:outline-focus">
+        Audit records
+      </summary>
+      {open && (
+        <div className="mt-4 grid min-w-0 gap-4">
+          {initiallyOpen && children}
+          <p className="text-small text-text-secondary" role="status">
+            {initiallyOpen ? "Loading unused handoff sections..." : "Loading audit records..."}
+          </p>
+        </div>
+      )}
+    </details>
+  );
+}
+
+function AuditSection({
+  initiallyOpen,
+  onReady,
+  run,
+  snapshot,
+  view,
+  entries,
+  module,
+  children,
+}: {
+  initiallyOpen: boolean;
+  onReady: () => void;
+  run: PublishedRun;
+  snapshot: Snapshot;
+  view?: ReportView;
+  entries: OutputEntry[];
+  module?: string;
+  children: ReactNode;
+}) {
+  const [fallbackOpen, setFallbackOpen] = useState(initiallyOpen);
+  return (
+    <Suspense
+      fallback={
+        <AuditDetailsFallback
+          open={fallbackOpen}
+          initiallyOpen={initiallyOpen}
+          onToggle={setFallbackOpen}
+        >
+          {children}
+        </AuditDetailsFallback>
+      }
+    >
+      <AuditMounted onMount={onReady} />
+      <LazyEvidenceAuditDetails
+        initiallyOpen={fallbackOpen}
+        run={run}
+        snapshot={snapshot}
+        view={view}
+        entries={entries}
+        module={module}
+      >
+        {children}
+      </LazyEvidenceAuditDetails>
+    </Suspense>
+  );
+}
+
+function ComparisonMeasures({ change }: { change: ReturnType<typeof comparisonForRun> }) {
+  if (!change?.pack || change.problem) return null;
+  const rows = comparisonRows(change);
+  if (!rows.length) return null;
+  return (
+    <section className={card}>
+      <h3 className={heading}>Comparison measures</h3>
+      <Suspense fallback={null}>
+        <LazyComparisonTable rows={rows} />
+      </Suspense>
+    </section>
+  );
+}
 
 /** The line of a handoff's own title: the first level-1 section headed by nothing but a module code. */
 function titleLine(sections: Section[]) {
@@ -468,17 +579,28 @@ function EvidenceHandoff({
  */
 function useLandOn(address: string | undefined, id: string | undefined) {
   const landed = useRef<string | undefined>(undefined);
+  const landedNode = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!address || !id) {
       landed.current = undefined;
+      landedNode.current = null;
       return;
     }
-    if (landed.current === address) return;
+    const target = document.getElementById(id);
+    if (
+      landed.current === address &&
+      landedNode.current !== null &&
+      landedNode.current.isConnected &&
+      landedNode.current === target
+    ) {
+      return;
+    }
     // After the frame's own "a new address opens at the top" reset, which runs in the same commit.
     const timer = window.setTimeout(() => {
       const element = document.getElementById(id);
       if (!element) return;
       landed.current = address;
+      landedNode.current = element;
       element.scrollIntoView({ block: "start" });
       element.focus({ preventScroll: true });
     }, 0);
@@ -695,6 +817,7 @@ type EvidenceProps = {
   entries: OutputEntry[];
   target?: string;
   comparison?: ReactNode;
+  change?: ReturnType<typeof comparisonForRun>;
   mode: Mode;
   models?: ForecastModel[];
   view?: ReportView;
@@ -789,7 +912,7 @@ function FindFigure({
 }
 
 export function ReportEvidence(props: EvidenceProps) {
-  const { snapshot, run, entries, target, comparison } = props;
+  const { snapshot, run, entries, target, comparison, change } = props;
   const { evidence } = run;
   const newsPack = publishedNewsPack(run);
   const checks = evidence.scriptChecks ?? [];
@@ -801,6 +924,7 @@ export function ReportEvidence(props: EvidenceProps) {
     entry && line !== undefined && !lineIsHidden(entry, line) && handoffBlockAt(entry, line),
   );
   const landing = landingId({ ...route, claim });
+  const [, notifyAuditReady] = useReducer((tick: number) => tick + 1, 0);
   useLandOn(landing && target, landing);
   const modules = [
     ...new Set([
@@ -887,8 +1011,10 @@ export function ReportEvidence(props: EvidenceProps) {
             </section>
           )}
           {traceIndex && <HandoffIndex entries={entries} module={module} run={run} />}
-          {traceIndex && (!module || module === "CP-8") && comparison && (
-            <div className="min-w-0 lg:col-span-12">{comparison}</div>
+          {traceIndex && (!module || module === "CP-8") && (comparison || change) && (
+            <div className="min-w-0 lg:col-span-12">
+              {comparison ?? <ComparisonMeasures change={change ?? null} />}
+            </div>
           )}
           {tab === "missing" && (
             <EvidenceGaps
@@ -901,9 +1027,10 @@ export function ReportEvidence(props: EvidenceProps) {
             />
           )}
           {tab === "audit" && (
-            <EvidenceAuditDetails
+            <AuditSection
               key={JSON.stringify([run.folder, target])}
               initiallyOpen={route.explicitAudit}
+              onReady={notifyAuditReady}
               run={run}
               snapshot={snapshot}
               view={props.view}
@@ -920,7 +1047,7 @@ export function ReportEvidence(props: EvidenceProps) {
               {!route.checksOnly && (
                 <AuditRecord {...props} module={module} recordTarget={recordTarget} />
               )}
-            </EvidenceAuditDetails>
+            </AuditSection>
           )}
           {tab === "audit" && props.view && !module && (
             <div

@@ -37,3 +37,9 @@ export function readMeasured(box: HTMLElement, previous: Measured): Measured {
 
 export const sameMeasure = (a: Measured, b: Measured) =>
   a.header === b.header && a.group === b.group && a.runsPad === b.runsPad && a.pinned === b.pinned;
+
+/** Available viewport height in px below the box's top edge, floored at `minHeight`. */
+export function readBoxHeight(box: HTMLElement, bottomGap: number, minHeight: number): number {
+  const room = Math.floor(window.innerHeight - box.getBoundingClientRect().top - bottomGap);
+  return Math.max(minHeight, room);
+}
