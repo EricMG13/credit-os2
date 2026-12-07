@@ -127,6 +127,7 @@ def test_what_is_stored_for_valid_and_invalid_answers(db, guard):
         "config_id": CONFIG,
         "written_at": "2026-11-24T12:00:00+00:00",
         "month": "2026-11",
+        "used_vendor_excerpt": 0,
     }
     for story in (second, third):
         assert (rows[story]["outcome"], rows[story]["why"], rows[story]["signal"]) == (

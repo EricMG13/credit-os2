@@ -25,6 +25,7 @@ import re
 import sys
 import tempfile
 import textwrap
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -68,6 +69,11 @@ from deploy_workflow.cp2_scorecard import PLACEMENT as SCORECARD_PLACEMENT
 from deploy_workflow.cp2_scorecard import scorecard_faults
 from deploy_workflow.credit_os_chips import MODULE_NAMES, module_names
 from deploy_workflow.docx_text import docx_text
+from deploy_workflow.handoff_contract import (
+    AdmittedSignalSet,
+    SignalAuthorityRevoked,
+    verify_admitted_signal,
+)
 from deploy_workflow.handoff_delivery import (
     BLANK_SPLITS,
     DeliveryRequest,
@@ -131,7 +137,7 @@ from deploy_workflow.model.pricing import (
     request_reservation_usd,
     web_search_usd,
 )
-from deploy_workflow.model.run_lock import _single_writer
+from deploy_workflow.model.run_lock import RunDirBusy, _single_writer
 from deploy_workflow.model.turn import MODEL_EFFORTS, dump_json
 from deploy_workflow.owners import (
     cp2g,
@@ -152,6 +158,7 @@ from deploy_workflow.owners.cpos import (
     HandoffTask,
     _require_live_route,
     grant_ruled,
+    make_signal_authority_verifier,
     run_live_handoffs,
     web_search_ruled,
     web_search_run,
@@ -304,7 +311,7 @@ from deploy_workflow.research.weblookup import (
     usable_user_agent,
 )
 from deploy_workflow.research.websearch import configured_provider, usable_search_key
-from deploy_workflow.run_events import CheckerReason, ReasonedIssue
+from deploy_workflow.run_events import CheckerReason, ReasonedIssue, append_event, stop_fields
 from deploy_workflow.run_expectations import (
     Item,
     edges_for,
@@ -542,6 +549,7 @@ class Prepared:
     portfolio: PortfolioCheck = NOT_COLLECTED  # The portfolio workbook found and its checks.
     estimate: cpos_custom.Estimate | None = None  # A custom run's estimate and cap; else None.
     sector_rv: srv.SectorRvCheck = srv.NOT_APPLICABLE  # Sector RV Bloomberg check/refresh.
+    prior_workspace: Path | None = None
 
     @property
     def omitted_titles(self) -> tuple[str, ...]:
@@ -1769,6 +1777,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     refresh_rv: bool = False,
     rv_refresher: srv.SectorRvRefresher | None = None,
     web_lookup: str = "default",
+    signal_root: Path | None = None,
 ) -> Prepared:
     """Check everything and write the manifest and instructions; a refusal writes nothing.
 
@@ -1824,23 +1833,20 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     rv_cache: list[srv.SectorRvCheck] = []
     resolved = _target_directory(context, sources, out, config)
     directory = resolved[-1]
-    approved = None
-    if approved_history is not None:
-        history_workspace = workspace or workspace_of(directory)
-        if prior is not None or history_workspace is None:
-            raise LaunchRefused("A reviewed comparison needs its workspace and one history choice.")
-        approved = cpos_history.load_approved(
-            history_workspace, approved_history, _sha(resolved[2])
-        )
+    prior_workspace = workspace.absolute() if workspace is not None else workspace_of(directory)
 
-    def attempt(left_out: str | None, write_stack: contextlib.ExitStack | None) -> Prepared:
+    def attempt(
+        left_out: str | None,
+        approved: cpos_history.EarlierInputs | None,
+        write_stack: contextlib.ExitStack | None,
+    ) -> Prepared:
         return _prepare(
             resolved,
             config=config,
             cap=cap,
             modules=modules,
             web_search=web_search,
-            workspace=workspace,
+            workspace=prior_workspace,
             choice=prior,
             approved=approved,
             left_out=left_out,
@@ -1852,6 +1858,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             rv_refresher=rv_refresher,
             _rv_cache=rv_cache,
             web_lookup=web_lookup,
+            signal_root=signal_root,
             _write_stack=write_stack,
         )
 
@@ -1860,10 +1867,24 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         if directory.is_dir():
             stack.enter_context(_single_writer(directory))
             write_stack = None
+        approved = None
+        if approved_history is not None:
+            if prior is not None or prior_workspace is None:
+                raise LaunchRefused(
+                    "A reviewed comparison needs its workspace and one history choice."
+                )
+            approved = cpos_history.load_approved(
+                prior_workspace,
+                approved_history,
+                _sha(resolved[2]),
+                signal_authority_verifier=(
+                    None if signal_root is None else make_signal_authority_verifier(signal_root)
+                ),
+            )
         try:
-            return attempt(None, write_stack)
+            return attempt(None, approved, write_stack)
         except _Cp8DoesNotFit as unfit:
-            return attempt(unfit.note, write_stack)
+            return attempt(unfit.note, approved, write_stack)
 
 
 def _add_reading_notes(
@@ -1917,6 +1938,16 @@ def _write_prepared_files(  # noqa: PLR0913 - explicit staged file groups
     _put(manifest, raw)
 
 
+def _out_has_symlink(raw_out: Path) -> bool:
+    abs_out = Path(os.path.abspath(raw_out))
+    if abs_out.is_symlink():
+        return True
+    parent = abs_out.parent
+    if len(parent.parts) > 2 and parent.is_symlink():
+        return True
+    return parent.name == "runs" and len(parent.parent.parts) > 2 and parent.parent.is_symlink()
+
+
 def _target_directory(
     context: Path, sources: Path, out: Path | None, config: str
 ) -> tuple[Path, Path, bytes, RunContext, Path]:
@@ -1925,7 +1956,10 @@ def _target_directory(
     raw_context = context_path.read_bytes()
     settings = load_context(raw_context)
     run_id = f"{settings.identity.issuer_id}-{settings.run.as_of}-{settings.run.pathway}-{config}"
-    directory = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser().resolve()
+    raw_out = (ROOT / "runs" / run_id if out is None else Path(out)).expanduser()
+    if _out_has_symlink(raw_out):
+        raise LaunchRefused(f"--out {raw_out}: must not be or go through a symlink")
+    directory = raw_out.resolve()
     if directory.is_relative_to(folder):
         raise LaunchRefused(f"--out {directory}: must be outside the issuer folder")
     if config == HOST:
@@ -1959,6 +1993,30 @@ def _lock_for_write(
         )
 
 
+def _verified_historical_signal(
+    workspace: Path | None,
+    history: cpos_history.EarlierInputs,
+    held: HandoffPlan | None,
+    signal_root: Path | None,
+) -> dict[str, Any] | None:
+    if history.prior is None:
+        return None if held is None else held.historical_signal_authority
+    hist_sig = AdmittedSignalSet()
+    if held is not None and held.historical_signal_authority is not None:
+        hist_sig = hist_sig.union(AdmittedSignalSet.from_dict(held.historical_signal_authority))
+    if workspace is not None:
+        hist_sig = hist_sig.union(
+            cpos_history.historical_signal_authority(workspace, history.prior, history.runs)
+        )
+    elif signal_root is not None:
+        raise SignalAuthorityRevoked("signal_authority_prior_unverifiable")
+    if signal_root is not None and hist_sig.items:
+        verify_admitted_signal(hist_sig, make_signal_authority_verifier(signal_root))
+    if held is not None:
+        return held.historical_signal_authority
+    return hist_sig.to_dict() if hist_sig.items else None
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     target: tuple[Path, Path, bytes, RunContext, Path],
     *,
@@ -1978,6 +2036,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     rv_refresher: srv.SectorRvRefresher | None = None,
     _rv_cache: list[srv.SectorRvCheck] | None = None,
     web_lookup: str = "default",
+    signal_root: Path | None = None,
     _write_stack: contextlib.ExitStack | None = None,
 ) -> Prepared:
     """`prepare`; ``left_out`` is the note of a run planned without CP-8 because its call did not
@@ -2003,7 +2062,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     held = _held_manifest(directory)
     history = _earlier_run(
         directory,
-        workspace if workspace is not None else workspace_of(directory),
+        workspace,
         held,
         issuer_id=settings.identity.issuer_id,
         issuer_name=settings.identity.issuer_name,
@@ -2202,6 +2261,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         rv_snapshot_pins=history.rv_snapshot_pins,
         overflow_count=history.overflow_count,
         changes_note=note,
+        historical_signal_authority=_verified_historical_signal(
+            workspace, history, held, signal_root
+        ),
         selection=selection,
         test_adaptations=test_adaptations,
         preset_requested_modules=pathway_modules(settings)
@@ -2276,6 +2338,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         portfolio,
         estimate,
         sector_rv,
+        prior_workspace=workspace,
     )
 
 
@@ -3653,7 +3716,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             modules=args.modules,
             prior=args.prior,
         )
-    except (ValueError, OSError, LivePauseInForce) as error:
+    except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
         print(error, file=sys.stderr)
         return 2
     print(_readiness(prepared, HOST), flush=True)
@@ -3665,6 +3728,47 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
     )
 
 
+def _record_prepare_stopped(
+    args: argparse.Namespace, context: RunContext, error: SignalAuthorityRevoked
+) -> int | None:
+    run_id = f"{context.identity.issuer_id}-{context.run.as_of}-{context.run.pathway}-{args.config}"
+    raw_dir = (ROOT / "runs" / run_id if args.out is None else Path(args.out)).expanduser()
+    if _out_has_symlink(raw_dir):
+        return None
+    run_dir = raw_dir.resolve()
+    if os.path.lexists(run_dir) and (run_dir.is_symlink() or not run_dir.is_dir()):
+        return None
+    try:
+        if any(run_dir.glob("completed-*.json")):
+            return None
+        run_dir.mkdir(parents=True, exist_ok=True)
+        with _single_writer(run_dir):
+            if not any(run_dir.glob("completed-*.json")):
+                append_event(run_dir, "stopped", **stop_fields(error))
+    except RunDirBusy as busy:
+        print(busy, file=sys.stderr)
+        return 2
+    except OSError as exc:
+        warnings.warn(f"run event not recorded: stopped: {exc}", RuntimeWarning, stacklevel=2)
+    return None
+
+
+def _handle_launch_prepare_error(
+    args: argparse.Namespace, context: RunContext | None, error: BaseException
+) -> int:
+    if isinstance(error, SignalAuthorityRevoked):
+        if (
+            args.live
+            and context is not None
+            and (busy_rc := _record_prepare_stopped(args, context, error)) is not None
+        ):
+            return busy_rc
+        print(f"Stopped: {with_notes(error)}", file=sys.stderr)
+        return 1
+    print(error, file=sys.stderr)
+    return 2
+
+
 def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     try:  # first: a run that cannot be tracked must not start
         _record_own_pid()
@@ -3674,6 +3778,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
     args = _parser().parse_args(argv)
     if args.config == HOST:
         return _main_host(args, allow_live=allow_live)
+    context: RunContext | None = None
     try:
         if args.live and not allow_live:
             raise LaunchRefused("the embedded Windows launcher supports offline preparation only")
@@ -3709,6 +3814,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             named_high=tuple(args.high_modules),
             refresh_rv=bool(args.live),
             web_lookup=args.web_lookup,
+            signal_root=args.signal_root,
         )
         efforts = (
             _high_efforts(
@@ -3725,9 +3831,8 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         lookup = settled_web_lookup(
             args.web_lookup, prepared.ordered, prepared.plan.run.case_kind, recorded
         )
-    except (ValueError, OSError, LivePauseInForce) as error:
-        print(error, file=sys.stderr)
-        return 2
+    except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
+        return _handle_launch_prepare_error(args, context, error)
     print(
         _readiness(
             prepared, args.config, args.ruling, web_lookup=args.web_lookup, web_hosts=args.web_host
@@ -3760,6 +3865,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             lookup_cutoff=effective_cutoff(prepared.plan.run.as_of, context.run.cutoff),
             module_width=width,
             signal_root=args.signal_root,
+            prior_workspace=prepared.prior_workspace,
         )
     except (ValueError, RuntimeError) as error:
         print(

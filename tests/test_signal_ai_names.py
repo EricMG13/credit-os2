@@ -29,6 +29,7 @@ from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.signal import ai_digest, ai_ledger, digests, store
 from deploy_workflow.signal.cli import main
 from deploy_workflow.signal.feeds import Entry
+from deploy_workflow.signal.fetch import Fetched
 from deploy_workflow.signal.service import Loop
 
 BASE = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
@@ -56,6 +57,8 @@ class World:
         self.root = tmp / "root"
         self.db = store.open_db(self.root)
         self.source = store.propose_source(self.db, "Wire", "news", "https://w.example/f", "x")
+        store.set_source_state(self.db, self.source, "approved")
+        self.check_source(start)
         for n in reversed(range(5)):  # oldest first, as ingest stores them: ids rise with time
             when = start - timedelta(hours=2 + n)
             entry = Entry(f"Bond story {n}", f"https://w.example/{n}", when, "S.")
@@ -66,8 +69,15 @@ class World:
         self.setup = setup(tmp, self.model, clock=lambda: self.at)
         self.loop = Loop(self.root, fetch_fn=_no_fetch, ai=self.setup)
 
+    def check_source(self, at: datetime) -> None:
+        """Keep the approved fixture source in the ingest scheduler's normal recent-check state."""
+        store.record_check(
+            self.db, self.source, store.Check(at, True, "fixture checked", None, None, 0)
+        )
+
     def tick(self, at: datetime) -> None:
         self.at = at
+        self.check_source(at)
         self.loop.run_once(at)
 
     def calls(self, owner: str | None = None) -> int:
@@ -91,8 +101,8 @@ class World:
         return digests.create(self.db, owner, spec, self.at)
 
 
-def _no_fetch(*args: object) -> Any:
-    raise AssertionError("no fetch in these tests")
+def _no_fetch(*_args: object, **_kwargs: object) -> Fetched:
+    pytest.fail("unexpected provider fetch in digest-only fixture")
 
 
 # N2: the reviewer's bypasses (review4/a1_digests.py) now stop at 5 paid calls for one name

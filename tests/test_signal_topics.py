@@ -12,7 +12,7 @@ from signal_reader_check import react_refusal, reader_part  # noqa: F401 (autous
 from test_signal_feeds import RSS
 from test_signal_ingest import NOW, recorded
 
-from deploy_workflow.signal import groups, snapshot
+from deploy_workflow.signal import feedview, filings, groups, snapshot
 from deploy_workflow.signal.feeds import Entry
 from deploy_workflow.signal.identity import User
 from deploy_workflow.signal.ingest import run_due
@@ -20,10 +20,13 @@ from deploy_workflow.signal.store import (
     MIGRATIONS,
     Conflict,
     StoreError,
+    _write_transaction,
     add_story,
     get_meta,
+    insert_source,
     open_db,
     propose_source,
+    set_source_state,
 )
 from deploy_workflow.signal.topics import (
     add_topic,
@@ -85,6 +88,71 @@ def test_topic_matches_existing_and_later_stories(db_two_sources):
     assert match_story(db_two_sources, 3) == [tid]
     assert match_story(db_two_sources, 3) == [tid]
     assert count(db_two_sources, "topic_stories") == 2
+
+
+def test_public_filing_topic_matching_uses_title_only(tmp_path):
+    db = open_db(tmp_path)
+    try:
+        with _write_transaction(db):
+            source_id = insert_source(
+                db, "Northbridge SEC", "filing", "https://www.sec.gov/x", "test"
+            )
+        set_source_state(db, source_id, "approved")
+        keyword = "Solvency Update"
+
+        def filing(link):
+            return filings.story_entry(
+                "Northbridge Holdings",
+                Entry(
+                    title="8-K - Current report",
+                    link=link,
+                    published=NOW,
+                    summary="Item 2.02: Solvency Update disclosed in the filing.",
+                    category="8-K",
+                ),
+            )
+
+        existing = filing("https://www.sec.gov/old")
+        assert keyword not in existing.title and keyword in existing.summary
+        assert add_story(db, source_id, existing, NOW) == "new"
+        existing_id = int(
+            db.execute("SELECT id FROM stories WHERE link=?", (existing.link,)).fetchone()[0]
+        )
+        topic_id = add_topic(db, "Filing summary topic", [keyword], [], "probe")
+        existing_match = (
+            db.execute(
+                "SELECT 1 FROM topic_stories WHERE topic_id=? AND story_id=?",
+                (topic_id, existing_id),
+            ).fetchone()
+            is not None
+        )
+
+        incoming = filing("https://www.sec.gov/new")
+        assert keyword not in incoming.title and keyword in incoming.summary
+
+        def match_new(conn):
+            story_id = int(
+                conn.execute("SELECT id FROM stories WHERE link=?", (incoming.link,)).fetchone()[0]
+            )
+            match_story(conn, story_id)
+
+        assert add_story(db, source_id, incoming, NOW, on_new=match_new) == "new"
+        incoming_id = int(
+            db.execute("SELECT id FROM stories WHERE link=?", (incoming.link,)).fetchone()[0]
+        )
+        incoming_match = (
+            db.execute(
+                "SELECT 1 FROM topic_stories WHERE topic_id=? AND story_id=?",
+                (topic_id, incoming_id),
+            ).fetchone()
+            is not None
+        )
+        direct_search = feedview.feed(db, "probe", "latest", kind="filing", query=keyword).cards
+
+        assert (existing_match, incoming_match) == (False, False)
+        assert direct_search == ()
+    finally:
+        db.close()
 
 
 def test_topic_kind_filter(db_two_sources):

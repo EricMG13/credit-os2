@@ -15,7 +15,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 from deploy_workflow.http_base import Reply, refuse
-from deploy_workflow.signal import ai_view, digests, feeds, fetch, ingest, store, topics
+from deploy_workflow.intel import sanitize
+from deploy_workflow.signal import (
+    ai_view,
+    digests,
+    email_ingest,
+    feeds,
+    fetch,
+    ingest,
+    store,
+    topics,
+)
 from deploy_workflow.signal.routing import ID, Req, Route
 
 WRITERS = ("writer", "owner")
@@ -33,6 +43,14 @@ def _writer(req: Req, what: str) -> str:
     person = req.person
     if person.role not in WRITERS:
         raise refuse(403, f"only a writer can {what}")
+    return person.name
+
+
+def _admin(req: Req) -> str:
+    """The asking user's name, refused (403) unless they are the Admin (owner)."""
+    person = req.person
+    if person.role != "owner":
+        raise refuse(403, "only an Admin can do this")
     return person.name
 
 
@@ -142,6 +160,63 @@ def _import_source(req: Req) -> Reply:
             "total": outcome.total,
         },
     )
+
+
+def _opt_bool(body: dict[str, Any], key: str) -> bool | None:
+    if (val := body.get(key)) is not None and not isinstance(val, bool):
+        raise refuse(400, f"{key} must be a boolean")
+    if key in body and body[key] is None:
+        raise refuse(400, f"{key} must be a boolean")
+    return val if isinstance(val, bool) else None
+
+
+def _create_vendor_email(req: Req) -> Reply:
+    by, body = _admin(req), req.body()
+    name, dom = _text(body, "name").strip(), _text(body, "domain").strip().lower()
+    try:
+        sid = store.create_vendor_email_source(req.db, name, dom, by)
+    except store.StoreError as error:
+        raise _fail(error) from None
+    return Reply(200, {"id": str(sid), "domain": dom})
+
+
+def _set_source_policy(req: Req) -> Reply:
+    _admin(req)
+    body = req.body()
+    ex, ai = _opt_bool(body, "shared_excerpt_permitted"), _opt_bool(body, "ai_permitted")
+    if ex is None and ai is None:
+        raise refuse(400, "provide shared_excerpt_permitted or ai_permitted")
+    try:
+        u = store.set_source_policy(
+            req.db,
+            _number(req),
+            shared_excerpt_permitted=ex,
+            ai_permitted=ai,
+            vendor_excerpt_only=True,
+        )
+    except store.StoreError as error:
+        raise _fail(error) from None
+    p = {
+        "id": str(u["id"]),
+        "shared_excerpt_permitted": bool(u["shared_excerpt_permitted"]),
+        "ai_permitted": bool(u["ai_permitted"]),
+        "excerpt_epoch": int(u["excerpt_epoch"]),
+        "ai_epoch": int(u["ai_epoch"]),
+    }
+    return Reply(200, p)
+
+
+def _import_email(req: Req) -> Reply:
+    _admin(req)
+    raw, sid = req.raw_body(), _number(req)
+    try:
+        out = email_ingest.import_email_bytes(req.db, sid, raw, _now(), transport="http")
+    except store.StoreError as error:
+        raise _fail(error) from None
+    except sanitize.QuarantineError as error:
+        raise refuse(400, error.reason_code) from None
+    r = {"source_id": str(sid), "new": out.new, "folded": out.folded, "total": out.total}
+    return Reply(200, r)
 
 
 # Digests: any named user, a reader included, builds their own.
@@ -271,7 +346,10 @@ ROUTES: tuple[Route, ...] = (
     Route("POST", re.compile(f"/api/topics/{ID}/edit"), _edit_topic),
     Route("DELETE", re.compile(f"/api/topics/{ID}"), _delete_topic),
     Route("POST", re.compile("/api/sources"), _propose_source),
+    Route("POST", re.compile("/api/sources/vendor-email"), _create_vendor_email),
+    Route("POST", re.compile(f"/api/sources/{ID}/policy"), _set_source_policy),
     Route("POST", re.compile(f"/api/sources/{ID}/import"), _import_source),
+    Route("POST", re.compile(f"/api/sources/{ID}/import-email"), _import_email),
     Route("POST", re.compile("/api/digests"), _new_digest),
     Route("POST", re.compile(f"/api/digests/{ID}/edit"), _edit_digest),
     Route("DELETE", re.compile(f"/api/digests/{ID}"), _delete_digest),

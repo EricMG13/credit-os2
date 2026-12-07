@@ -486,11 +486,13 @@ describe("Settings, Issuers, on the service", () => {
 
   it("is not a reader's: no tab, no list and no control at its address", async () => {
     const service = await open(reader);
-    expect(
-      content()
-        .getAllByRole("tab")
-        .map((tab) => tab.textContent),
-    ).toEqual(["Topics", "Digests", "Notifications"]);
+    await waitFor(() => {
+      expect(
+        content()
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual(["Topics", "Digests", "Notifications"]);
+    });
     expect(content().getByText("This section is for writers")).toBeInTheDocument();
     expect(content().queryByRole("button", { name: "New issuer" })).toBeNull();
     expect(content().queryByText("0001702780")).toBeNull();

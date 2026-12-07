@@ -40,6 +40,13 @@ from deploy_workflow.accounts.analyst_names import (
 )
 from deploy_workflow.changes import PACK_NAME, PRIOR_PREFIX
 from deploy_workflow.context import load_context
+from deploy_workflow.handoff_contract import (
+    SIGNAL_AUTHORITY_NOTE,
+    AdmittedSignalSet,
+    LegacySignalOrigin,
+    SignalAuthorityRevoked,
+    verify_admitted_signal,
+)
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.filing import safe_name
 from deploy_workflow.inbox.layout import MAX_ISSUER_ID, Layout
@@ -1516,6 +1523,7 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                         # The summary prepares in a temporary folder, so it names where the
                         # earlier runs are: the launcher's own `_engine` folder.
                         workspace=layout.engine,
+                        signal_root=layout.root,
                     )
                     after = folder_digest(files, answers)
                 except OSError as error:  # a file went away while it was being read: it changed
@@ -1530,7 +1538,10 @@ def _summarise(layout: Layout, sid: str, answers: object) -> dict[str, Any]:
                     prepared.plan,
                     _sha256_bytes(context_bytes(answers)),
                 )
-            except ValueError as refusal:  # Refused, ContextRefused and LaunchRefused included
+            except (
+                SignalAuthorityRevoked,
+                ValueError,
+            ) as refusal:  # Refused, ContextRefused and LaunchRefused included
                 return {"error": _without_path(_without_path(str(refusal), files), work)}
             issued_cap_text, shown_estimate = _custom_estimate(prepared) if custom else ("", None)
             approved = bound(after, chosen)
@@ -1643,6 +1654,31 @@ class AcceptedHandoff:
     compaction_sha256: str
     method_checks_sha256: str
     cash_bridge_sha256: str
+    signal_authority_sha256: str = ""
+
+
+_OPTIONAL_HANDOFF_NOTES = (
+    f"1{cpos.COMPACTION_NOTE}",
+    f"1{method_scripts.RECORD_SUFFIX}",
+    f"1{cpos.CASH_BRIDGE_NOTE}",
+    f"1{SIGNAL_AUTHORITY_NOTE}",
+)
+
+
+def _accepted_tuple(
+    handoff: AcceptedHandoff,
+) -> tuple[str, str, str, str, str, str, str, str, str]:
+    return (
+        handoff.module_id,
+        handoff.fingerprint,
+        handoff.request_sha256,
+        handoff.response_sha256,
+        handoff.review_sha256,
+        handoff.compaction_sha256,
+        handoff.method_checks_sha256,
+        handoff.cash_bridge_sha256,
+        handoff.signal_authority_sha256,
+    )
 
 
 @dataclass(frozen=True)
@@ -1675,20 +1711,29 @@ class ResumePlan:
     prior_handoffs: tuple[tuple[str, str], ...] = ()
 
 
-def _fp_dir_accepted_fast(fp_dir: Path) -> bool:
+def _fp_dir_accepted_fast(fp_dir: Path, *, require_sealed: bool = False) -> bool:
     try:
         req = json.loads(_read_regular_bytes(fp_dir / "1.request.json"))
         resp = _read_regular_bytes(fp_dir / "1.response.md")
         review = json.loads(_read_regular_bytes(fp_dir / "1.review.json"))
     except (OSError, ValueError, TypeError):
         return False
-    return (
+    if not (
         isinstance(req, dict)
         and req.get("retained_response_sha256") is None
         and isinstance(review, dict)
         and review.get("issues") == []
         and review.get("response_sha256") == _sha256_bytes(resp)
-    )
+    ):
+        return False
+    sig_path = fp_dir / f"1{SIGNAL_AUTHORITY_NOTE}"
+    if "signal_authority_sha256" in review:
+        if sig_path.is_symlink() or not sig_path.is_file():
+            return False
+        return bool(
+            _sha256_bytes(_read_regular_bytes(sig_path)) == review["signal_authority_sha256"]
+        )
+    return not require_sealed and not os.path.lexists(sig_path)
 
 
 def _first_planned_module(run_dir: Path, manifest: dict[str, Any] | None) -> str | None:
@@ -1750,7 +1795,11 @@ def can_resume_fast(
         ):
             return False
         return any(
-            _fp_dir_accepted_fast(fp_dir)
+            _fp_dir_accepted_fast(
+                fp_dir,
+                require_sealed=first == "CP-NEWS"
+                or (record.signal_authority_required and first not in record.retained_modules),
+            )
             for fp_dir in req_dir.iterdir()
             if not fp_dir.is_symlink() and fp_dir.is_dir()
         )
@@ -1992,9 +2041,101 @@ def _optional_artifact_sha(fp_dir: Path, filename: str) -> str:
     return _sha256_bytes(_read_regular_bytes(path))
 
 
+def _parse_signal_authority(
+    raw: bytes | None,
+    review: Mapping[str, Any],
+    module_id: str,
+    require_sealed: bool,
+) -> tuple[str, AdmittedSignalSet] | None:
+    if "signal_authority_sha256" in review:
+        expected = review["signal_authority_sha256"]
+        if not isinstance(expected, str) or raw is None or _sha256_bytes(raw) != expected:
+            return None
+        try:
+            return expected, AdmittedSignalSet.from_bytes(raw)
+        except SignalAuthorityRevoked:
+            return None
+    if raw is not None or module_id == "CP-NEWS" or require_sealed:
+        return None
+    return "", AdmittedSignalSet()
+
+
+def _run_requires_signal_seal(req_root: Path) -> bool:
+    if not req_root.is_dir():
+        return False
+    if os.path.lexists(req_root / "CP-NEWS") or any(
+        p.is_symlink() or p.is_file() for p in req_root.glob(f"*/*/1{SIGNAL_AUTHORITY_NOTE}")
+    ):
+        return True
+    for rev_path in req_root.glob("*/*/1.review.json"):
+        if rev_path.is_file() and not rev_path.is_symlink():
+            try:
+                rev = json.loads(_read_regular_bytes(rev_path).decode("utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                return True
+            if isinstance(rev, dict) and "signal_authority_sha256" in rev:
+                return True
+    return False
+
+
+def _legacy_attempt_source(
+    layout: Layout, record: runs.Record, module_id: str, fingerprint: str
+) -> tuple[str, Path] | None:
+    """Trace a retained module to the approved run that originally accepted it."""
+    if module_id == "CP-NEWS":
+        return None
+    seen = {record.id}
+    while record.resumed_from and module_id in record.retained_modules:
+        parent_id = record.resumed_from
+        if not _valid_run_id(parent_id) or parent_id in seen:
+            return None
+        seen.add(parent_id)
+        path = layout.state / f"{parent_id}.json"
+        with open_regular(path):
+            record = runs._load(path)
+        if record.id != parent_id:
+            return None
+    if (
+        record.signal_authority_required
+        or not record.digest
+        or not (record.submission or record.resumed_from)
+    ):
+        return None
+    run_dir = layout.runs / record.id
+    req_root = run_dir / "requests"
+    module_dir = req_root / module_id
+    attempt = module_dir / fingerprint
+    for directory in (run_dir, req_root, module_dir, attempt):
+        _require_plain_dir(directory, "legacy handoff origin")
+    if _run_requires_signal_seal(req_root):
+        return None
+    return record.id, attempt
+
+
+def _verified_legacy_attempt(
+    layout: Layout, record: runs.Record, handoff: AcceptedHandoff
+) -> str | None:
+    source = _legacy_attempt_source(layout, record, handoff.module_id, handoff.fingerprint)
+    if source is None:
+        return None
+    run_id, attempt = source
+    for name, digest in (
+        ("1.request.json", handoff.request_sha256),
+        ("1.response.md", handoff.response_sha256),
+        ("1.review.json", handoff.review_sha256),
+    ):
+        if _sha256_bytes(_read_regular_bytes(attempt / name)) != digest:
+            return None
+    return run_id
+
+
 def _read_accepted_fp(
-    fp_dir: Path, expected_req: bytes
-) -> tuple[bytes, bytes, bytes, str, str, str] | None:
+    fp_dir: Path,
+    expected_req: bytes,
+    *,
+    module_id: str = "",
+    require_sealed: bool = False,
+) -> tuple[bytes, bytes, bytes, str, str, str, str, AdmittedSignalSet] | None:
     req_path = fp_dir / "1.request.json"
     resp_path = fp_dir / "1.response.md"
     review_path = fp_dir / "1.review.json"
@@ -2018,10 +2159,29 @@ def _read_accepted_fp(
         or review.get("response_sha256") != _sha256_bytes(resp_bytes)
     ):
         return None
+    sig_path = fp_dir / f"1{SIGNAL_AUTHORITY_NOTE}"
+    if sig_path.is_symlink():
+        raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    sig = None
+    sig_exists = os.path.lexists(sig_path)
+    if not sig_exists or isinstance(review.get("signal_authority_sha256"), str):
+        sig_raw = _read_regular_bytes(sig_path) if sig_exists else None
+        sig = _parse_signal_authority(sig_raw, review, module_id, require_sealed)
+    if sig is None:
+        return None
     compaction_sha = _optional_artifact_sha(fp_dir, f"1{cpos.COMPACTION_NOTE}")
     method_checks_sha = _optional_artifact_sha(fp_dir, f"1{method_scripts.RECORD_SUFFIX}")
     cash_bridge_sha = _optional_artifact_sha(fp_dir, f"1{cpos.CASH_BRIDGE_NOTE}")
-    return req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, cash_bridge_sha
+    return (
+        req_bytes,
+        resp_bytes,
+        review_bytes,
+        compaction_sha,
+        method_checks_sha,
+        cash_bridge_sha,
+        sig[0],
+        sig[1],
+    )
 
 
 def _module_task_inputs(
@@ -2058,11 +2218,26 @@ def _module_task_inputs(
     return task_sources, supplied, fp, expected_req
 
 
+def _verify_signal_sets(
+    admitted_sets: Collection[AdmittedSignalSet], layout_root: Path | None
+) -> None:
+    try:
+        admitted = AdmittedSignalSet()
+        for admitted_set in admitted_sets:
+            admitted = admitted.union(admitted_set)
+        if admitted.items:
+            verify_admitted_signal(admitted, cpos.make_signal_authority_verifier(layout_root))
+    except SignalAuthorityRevoked as exc:
+        raise Refused(str(exc)) from exc
+
+
 def _collect_accepted_prefix(
     old_run_dir: Path,
     prepared: Prepared,
     expected_web_lookup: str,
     expected_web_search: bool,
+    *,
+    origin: tuple[Layout, runs.Record] | None = None,
 ) -> tuple[list[AcceptedHandoff], tuple[tuple[str, str], ...]]:
     sources = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.sources)
     instructions = cpos._pinned_inputs(prepared.manifest.parent, prepared.plan.instructions)
@@ -2071,8 +2246,11 @@ def _collect_accepted_prefix(
     req_root = old_run_dir / "requests"
     if req_root.is_symlink():
         raise Refused("The earlier run's request artifacts contain a symbolic link.")
+    layout_root = None if origin is None else origin[0].root
+    require_sealed = origin is None and _run_requires_signal_seal(req_root)
     accepted_bytes: dict[str, bytes] = {}
     accepted_list: list[AcceptedHandoff] = []
+    accepted_signal_sets: list[AdmittedSignalSet] = []
     verified_live_web: tuple[tuple[str, str], ...] = ()
     for module_id in prepared.ordered:
         built = _module_task_inputs(
@@ -2087,10 +2265,21 @@ def _collect_accepted_prefix(
             raise Refused("The earlier run's request artifacts contain a symbolic link.")
         if not fp_dir.is_dir():
             break
-        loaded = _read_accepted_fp(fp_dir, expected_req)
+        loaded = _read_accepted_fp(
+            fp_dir, expected_req, module_id=module_id, require_sealed=require_sealed
+        )
         if loaded is None:
             break
-        req_bytes, resp_bytes, review_bytes, compaction_sha, method_checks_sha, bridge_sha = loaded
+        (
+            req_bytes,
+            resp_bytes,
+            review_bytes,
+            comp_sha,
+            chk_sha,
+            bridge_sha,
+            sig_sha,
+            sig_set,
+        ) = loaded
         task = cpos.HandoffTask(
             prepared.plan.run,
             module_id,
@@ -2114,25 +2303,33 @@ def _collect_accepted_prefix(
             )
             if not web_ok:
                 break
-        accepted_list.append(
-            AcceptedHandoff(
-                module_id=module_id,
-                fingerprint=fp,
-                folder=fp_dir,
-                request_sha256=_sha256_bytes(req_bytes),
-                response_sha256=_sha256_bytes(resp_bytes),
-                review_sha256=_sha256_bytes(review_bytes),
-                compaction_sha256=compaction_sha,
-                method_checks_sha256=method_checks_sha,
-                cash_bridge_sha256=bridge_sha,
-            )
+        handoff = AcceptedHandoff(
+            module_id=module_id,
+            fingerprint=fp,
+            folder=fp_dir,
+            request_sha256=_sha256_bytes(req_bytes),
+            response_sha256=_sha256_bytes(resp_bytes),
+            review_sha256=_sha256_bytes(review_bytes),
+            compaction_sha256=comp_sha,
+            method_checks_sha256=chk_sha,
+            cash_bridge_sha256=bridge_sha,
+            signal_authority_sha256=sig_sha,
         )
+        if (
+            origin is not None
+            and not sig_sha
+            and _verified_legacy_attempt(*origin, handoff) is None
+        ):
+            break
+        accepted_list.append(handoff)
+        accepted_signal_sets.append(sig_set)
         accepted_bytes[module_id] = resp_bytes
     if not accepted_list:
         raise Refused(
             "No accepted modules from this run can be reused; "
             "start a new run from these files instead."
         )
+    _verify_signal_sets(accepted_signal_sets, layout_root)
     return accepted_list, verified_live_web
 
 
@@ -2228,7 +2425,7 @@ class _ResumeDigestInput:
     prior_choice: str
     cap: str
     newest_document_date: str
-    accepted_tuples: tuple[tuple[str, str, str, str, str, str, str, str], ...]
+    accepted_tuples: tuple[tuple[str, ...], ...]
     live_web_files: tuple[tuple[str, str], ...]
     reference_portfolio_files: tuple[tuple[str, str], ...]
     prior_handoffs: tuple[tuple[str, str], ...] = ()
@@ -2249,10 +2446,15 @@ def _resume_digest(data: _ResumeDigestInput) -> str:
         "prior_handoffs": [[name, sha] for name, sha in sorted(data.prior_handoffs)],
         "cap": data.cap,
         "retained_modules": [item[0] for item in data.accepted_tuples],
-        # The cash bridge sha joins only where a note exists, so a folder without one hashes as it
-        # did before the note was added.
+        # The cash bridge and signal authority hashes join only where present, so a legacy folder
+        # without them hashes identically to before they were added.
         "accepted_handoffs": [
-            list(item if any(item[7:]) else item[:7]) for item in data.accepted_tuples
+            list(
+                item[:9]
+                if len(item) > 8 and item[8]
+                else (item[:8] if any(item[7:8]) else item[:7])
+            )
+            for item in data.accepted_tuples
         ],
         "live_web": [[name, sha] for name, sha in sorted(data.live_web_files)],
         "reference_portfolio": [[rel, sha] for rel, sha in sorted(data.reference_portfolio_files)],
@@ -2325,12 +2527,20 @@ def _prepare_resume_candidate(
     custom = old_record.pathway == CUSTOM
     old_plan = _read_old_plan(layout.runs / old_record.id)
     try:
+        ctx_sha = _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME))
         prior_arg = cpos_history.store_approved(
             layout.engine,
             layout.runs / old_record.id,
             old_plan,
-            _sha256_bytes(_read_regular_bytes(drop / _CONTEXT_NAME)),
+            ctx_sha,
         )
+        if prior_arg != "none":
+            cpos_history.load_approved(
+                layout.engine,
+                prior_arg,
+                ctx_sha,
+                signal_authority_verifier=cpos.make_signal_authority_verifier(layout.root),
+            )
         prepared = prepare(
             drop / _CONTEXT_NAME,
             drop,
@@ -2343,8 +2553,9 @@ def _prepare_resume_candidate(
             workspace=layout.engine,
             approved_history=prior_arg,
             refresh_rv=False,
+            signal_root=layout.root,
         )
-    except (LaunchRefused, ValueError) as err:
+    except (LaunchRefused, SignalAuthorityRevoked, ValueError) as err:
         shown = _without_path(str(err), layout.runs / old_record.id)
         raise Refused(_without_path(shown, drop)) from err
     _verify_plan_parity(old_plan, prepared)
@@ -2367,7 +2578,11 @@ def _build_resume_plan(
         old_run_dir, prepared, config, old_record.id
     )
     accepted_list, live_web_files = _collect_accepted_prefix(
-        old_run_dir, prepared, exp_lookup, exp_search
+        old_run_dir,
+        prepared,
+        exp_lookup,
+        exp_search,
+        origin=(layout, old_record),
     )
     remaining = prepared.ordered[len(accepted_list) :]
     est_rem, fresh_cap, est_note = _compute_resume_budget(
@@ -2379,19 +2594,7 @@ def _build_resume_plan(
         or _read_regular_bytes(drop / _CONTEXT_NAME) != context_raw
     ):
         raise Refused(_CHANGED)
-    accepted_tuples = tuple(
-        (
-            h.module_id,
-            h.fingerprint,
-            h.request_sha256,
-            h.response_sha256,
-            h.review_sha256,
-            h.compaction_sha256,
-            h.method_checks_sha256,
-            h.cash_bridge_sha256,
-        )
-        for h in accepted_list
-    )
+    accepted_tuples = tuple(_accepted_tuple(h) for h in accepted_list)
     prior_choice = cpos_history.store_approved(
         layout.engine, prepared.directory, prepared.plan, _sha256_bytes(context_raw)
     )
@@ -2625,24 +2828,15 @@ def _copy_verified(src: Path, dst: Path, expected_sha: str) -> None:
 
 
 def _stage_accepted_handoffs(run_stage: Path, accepted: tuple[AcceptedHandoff, ...]) -> None:
+    file_names = ("1.request.json", "1.response.md", "1.review.json", *_OPTIONAL_HANDOFF_NOTES)
     for handoff in accepted:
         _require_plain_dir(handoff.folder.parent, f"module folder {handoff.module_id}")
         _require_plain_dir(handoff.folder, f"handoff folder {handoff.module_id}")
         dst_fp = run_stage / "requests" / handoff.module_id / handoff.fingerprint
-        files = [
-            ("1.request.json", handoff.request_sha256),
-            ("1.response.md", handoff.response_sha256),
-            ("1.review.json", handoff.review_sha256),
-        ]
-        if handoff.compaction_sha256:
-            files.append((f"1{cpos.COMPACTION_NOTE}", handoff.compaction_sha256))
-        if handoff.method_checks_sha256:
-            files.append((f"1{method_scripts.RECORD_SUFFIX}", handoff.method_checks_sha256))
-        if handoff.cash_bridge_sha256:
-            files.append((f"1{cpos.CASH_BRIDGE_NOTE}", handoff.cash_bridge_sha256))
-        for name, sha in files:
-            _refuse_links(handoff.folder, [name])
-            _copy_verified(handoff.folder / name, dst_fp / name, sha)
+        for name, sha in zip(file_names, _accepted_tuple(handoff)[2:], strict=True):
+            if sha:
+                _refuse_links(handoff.folder, [name])
+                _copy_verified(handoff.folder / name, dst_fp / name, sha)
 
 
 def _unlink_or_rmtree(path: Path) -> None:
@@ -2785,8 +2979,8 @@ def stage_resume_files(
 
 
 def _read_staged_handoff(
-    req_root: Path, module_id: str
-) -> tuple[str, str, str, str, str, str, str, str]:
+    req_root: Path, module_id: str, *, require_sealed: bool = False
+) -> tuple[AcceptedHandoff, AdmittedSignalSet]:
     mod_dir = req_root / module_id
     if mod_dir.is_symlink() or not mod_dir.is_dir():
         raise Refused("staged module folder missing")
@@ -2795,26 +2989,41 @@ def _read_staged_handoff(
         raise Refused("staged module must have one fingerprint folder")
     fp_dir = entries[0]
     required = {"1.request.json", "1.response.md", "1.review.json"}
-    compaction_name = f"1{cpos.COMPACTION_NOTE}"
-    checks_name = f"1{method_scripts.RECORD_SUFFIX}"
-    bridge_name = f"1{cpos.CASH_BRIDGE_NOTE}"
-    allowed = required | {compaction_name, checks_name, bridge_name}
+    compaction_name, checks_name, bridge_name, sig_name = _OPTIONAL_HANDOFF_NOTES
+    allowed = required | set(_OPTIONAL_HANDOFF_NOTES)
     hashes: dict[str, str] = {}
+    raw_by_name: dict[str, bytes] = {}
     for item in fp_dir.iterdir():
         if item.is_symlink() or item.is_dir() or not item.is_file() or item.name not in allowed:
             raise Refused("unexpected entry in staged handoff folder")
-        hashes[item.name] = _sha256_bytes(_read_regular_bytes(item))
+        raw = _read_regular_bytes(item)
+        raw_by_name[item.name] = raw
+        hashes[item.name] = _sha256_bytes(raw)
     if not required <= hashes.keys():
         raise Refused("missing required staged handoff file")
+    try:
+        review = json.loads(raw_by_name["1.review.json"].decode("utf-8"))
+    except (ValueError, UnicodeError) as exc:
+        raise Refused("invalid staged review file") from exc
+    if not isinstance(review, dict):
+        raise Refused("invalid staged review file")
+    sig = _parse_signal_authority(raw_by_name.get(sig_name), review, module_id, require_sealed)
+    if sig is None:
+        raise Refused("staged signal authority missing or invalid")
     return (
-        module_id,
-        fp_dir.name,
-        hashes["1.request.json"],
-        hashes["1.response.md"],
-        hashes["1.review.json"],
-        hashes.get(compaction_name, ""),
-        hashes.get(checks_name, ""),
-        hashes.get(bridge_name, ""),
+        AcceptedHandoff(
+            module_id=module_id,
+            fingerprint=fp_dir.name,
+            folder=fp_dir,
+            request_sha256=hashes["1.request.json"],
+            response_sha256=hashes["1.response.md"],
+            review_sha256=hashes["1.review.json"],
+            compaction_sha256=hashes.get(compaction_name, ""),
+            method_checks_sha256=hashes.get(checks_name, ""),
+            cash_bridge_sha256=hashes.get(bridge_name, ""),
+            signal_authority_sha256=sig[0],
+        ),
+        sig[1],
     )
 
 
@@ -2853,7 +3062,15 @@ def _staged_prior_handoffs(
         return ()
     if cpos_history.APPROVED_SET.fullmatch(record.prior):
         digest = _sha256_bytes(_read_regular_bytes(layout.drops / record.id / _CONTEXT_NAME))
-        frozen = cpos_history.load_approved(layout.engine, record.prior, digest)
+        try:
+            frozen = cpos_history.load_approved(
+                layout.engine,
+                record.prior,
+                digest,
+                signal_authority_verifier=cpos.make_signal_authority_verifier(layout.root),
+            )
+        except SignalAuthorityRevoked as exc:
+            raise Refused(str(exc)) from exc
         return tuple(sorted((k, _sha256_bytes(raw)) for k, raw in frozen.handoffs.items()))
     planned_custom: tuple[str, ...] | None = None
     phase_selection: Mapping[str, tuple[str, ...]] | None = None
@@ -2889,8 +3106,39 @@ def _staged_prior_handoffs(
     )
 
 
+@dataclass(frozen=True)
+class StagedResumeApproval:
+    digest: str
+    legacy_signal_origins: dict[str, LegacySignalOrigin]
+
+
 def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) -> str:
     """Recompute the canonical resume digest from staged files on disk for ``record``."""
+    return staged_resume_approval(layout, record, drop).digest
+
+
+def _staged_signal_origins(
+    layout: Layout, record: runs.Record, handoffs: tuple[AcceptedHandoff, ...]
+) -> dict[str, LegacySignalOrigin]:
+    origins: dict[str, LegacySignalOrigin] = {}
+    for handoff in handoffs:
+        if handoff.signal_authority_sha256:
+            continue
+        run_id = _verified_legacy_attempt(layout, record, handoff)
+        if run_id is None:
+            raise Refused("staged signal authority missing or invalid")
+        origins[handoff.module_id] = LegacySignalOrigin(
+            run_id=run_id,
+            fingerprint=handoff.fingerprint,
+            request_sha256=handoff.request_sha256,
+            response_sha256=handoff.response_sha256,
+            review_sha256=handoff.review_sha256,
+        )
+    return origins
+
+
+def staged_resume_approval(layout: Layout, record: runs.Record, drop: Path) -> StagedResumeApproval:
+    """Verify staged inputs and retain the origin of each legacy attempt bound by the digest."""
     _require_run_id(record.id)
     if (
         not record.resumed_from
@@ -2925,11 +3173,15 @@ def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) ->
     for mod_entry in req_root.iterdir():
         if mod_entry.is_symlink() or not mod_entry.is_dir() or mod_entry.name not in listed:
             raise Refused("unexpected module in staged requests")
-    accepted_tuples = tuple(_read_staged_handoff(req_root, m) for m in record.retained_modules)
+    staged_handoffs = tuple(_read_staged_handoff(req_root, m) for m in record.retained_modules)
+    accepted = tuple(handoff for handoff, _ in staged_handoffs)
+    origins = _staged_signal_origins(layout, record, accepted)
+    accepted_tuples = tuple(_accepted_tuple(handoff) for handoff in accepted)
+    _verify_signal_sets(tuple(item[1] for item in staged_handoffs), layout.root)
     live_web_files = _read_staged_live_web(run_dir)
     ref_files = _ref_portfolio_files(layout, record.id)
     prior_handoffs = _staged_prior_handoffs(layout, record, ctx)
-    return _resume_digest(
+    digest = _resume_digest(
         _ResumeDigestInput(
             resumed_from=record.resumed_from,
             context_sha256=_sha256_bytes(context_raw),
@@ -2948,3 +3200,4 @@ def resume_digest_for_staged(layout: Layout, record: runs.Record, drop: Path) ->
             prior_handoffs=prior_handoffs,
         )
     )
+    return StagedResumeApproval(digest, origins)

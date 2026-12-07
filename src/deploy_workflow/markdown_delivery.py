@@ -1416,7 +1416,7 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
             "report-view.json": report.__pydantic_serializer__.to_json(report, indent=2),
         }
     )
-    record = {
+    record: dict[str, object] = {
         "kind": "literal_handoff_delivery",
         "scope": layout.scope,
         "analytical_runtime_executed": False,
@@ -1424,4 +1424,8 @@ def markdown_files(  # noqa: C901, PLR0912, PLR0915 - pre-existing complexity
         **({"cp_forecast_published": True} if request.forecast else {}),
         "excel_output": False,
     }
+    if request.signal_authority_schema is not None:
+        record["signal_authority_schema"] = request.signal_authority_schema
+    if request.signal_authority is not None:
+        record["signal_authority"] = request.signal_authority
     return with_receipt(files, record)

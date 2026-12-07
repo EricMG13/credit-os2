@@ -188,6 +188,7 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
     owner: str | None,
     claim: ai_ledger.DigestClaim | None,
     prompt: Prompt,
+    verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
     """The gate checked again, then the hold; ai_ledger.Refused (nothing held) when it is off or
     no longer names `config_id`, or a limit refuses it."""
@@ -200,7 +201,15 @@ def _reserve(  # noqa: PLR0913 -- the call's store, guard, purpose, configuratio
     if prompt.issuer_scope and prompt.issuer_scope != gate.issuer_scope:
         raise ai_ledger.Refused("the approved issuer-match scope changed before reservation")
     return ai_ledger.reserve(
-        db, purpose, config_id, usd, now, ruled_cap=gate.ruled_cap, owner=owner, claim=claim
+        db,
+        purpose,
+        config_id,
+        usd,
+        now,
+        ruled_cap=gate.ruled_cap,
+        owner=owner,
+        claim=claim,
+        verify_entitlements=verify_entitlements,
     )
 
 
@@ -282,6 +291,7 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
     *,
     owner: str | None = None,
     claim: ai_ledger.DigestClaim | None = None,
+    verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> Answer:
     """Check the gate, reserve, make one call, settle. ai_ledger.Refused when no call may be made
     (nothing is held then); a digest call names its digest's `owner` (the per-name limit). A
@@ -292,7 +302,9 @@ def call(  # noqa: PLR0913 -- one call: its store, model, guard, purpose, prompt
     homes = Path.cwd() / HOMES  # where the adapter makes this exchange's home
     try:
         store_id = ai_ledger.store_id(db)  # read first: nothing may fail between hold and call
-        call_id = _reserve(db, guard, purpose, model.config_id, usd, owner, claim, prompt)
+        call_id = _reserve(
+            db, guard, purpose, model.config_id, usd, owner, claim, prompt, verify_entitlements
+        )
     except sqlite3.OperationalError as error:
         if not ai_ledger.is_busy(error):
             raise

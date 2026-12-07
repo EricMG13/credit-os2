@@ -16,9 +16,11 @@ from datetime import datetime
 from typing import NotRequired, TypedDict, Unpack
 
 from deploy_workflow.signal.store import (
+    FILING,
     KINDS,
     MARKET,
     SOURCE_KINDS,
+    VENDOR_EMAIL,
     _utc_text,
     _write_transaction,
     fts_phrase,
@@ -47,6 +49,9 @@ class Card:
     topics: tuple[str, ...]  # its topics' names, one per spelling, followed first (_fold_topics)
     category: str | None = None  # the feed's own category term (a filing's form type)
     source_id: int = 0
+    display_only_url: str | None = None
+    shared_excerpt_permitted: bool = True
+    ai_permitted: bool = True
 
 
 @dataclass(frozen=True)
@@ -239,6 +244,7 @@ def _topic_names_many(
 # A card's columns; the one parameter is the user whose saves are read.
 _CARD_SELECT = (
     "SELECT s.id, s.title, s.link, s.summary, s.published_at, s.category, s.source_id,"
+    " s.display_only_url, src.shared_excerpt_permitted, src.ai_permitted,"
     " src.name AS source,"
     " src.kind AS kind,"
     " (SELECT COUNT(DISTINCT d.duplicate_source_id) FROM story_duplicates d"
@@ -250,11 +256,15 @@ _CHUNK = 500  # ids per IN list, well under SQLite's variable limit
 
 
 def _card(row: sqlite3.Row, topics: tuple[str, ...]) -> Card:
+    excerpt_ok = bool(row["shared_excerpt_permitted"])
+    is_vendor = row["kind"] == VENDOR_EMAIL
+    summary = "" if (is_vendor and not excerpt_ok) else row["summary"]
+    link = "" if is_vendor else str(row["link"])
     return Card(
         id=row["id"],
         title=row["title"],
-        link=row["link"],
-        summary=row["summary"],
+        link=link,
+        summary=summary,
         source=row["source"],
         kind=row["kind"],
         published_at=row["published_at"],
@@ -263,6 +273,9 @@ def _card(row: sqlite3.Row, topics: tuple[str, ...]) -> Card:
         topics=topics,
         category=row["category"],
         source_id=int(row["source_id"]),
+        display_only_url=row["display_only_url"],
+        shared_excerpt_permitted=excerpt_ok,
+        ai_permitted=bool(row["ai_permitted"]),
     )
 
 
@@ -293,8 +306,11 @@ def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filte
         params.append(kind)
     match = _search_match(filters.get("query", ""))
     if match is not None:
-        conditions.append("s.id IN (SELECT rowid FROM stories_fts WHERE stories_fts MATCH ?)")
-        params.append(match)
+        sub = "s.id IN (SELECT rowid FROM stories_fts WHERE stories_fts MATCH ?)"
+        v_off = f"(src.kind='{VENDOR_EMAIL}' AND src.shared_excerpt_permitted=0)"
+        t = f"(src.kind='{FILING}' OR {v_off})"
+        conditions.append(f"((NOT {t} AND {sub}) OR ({t} AND {sub}))")
+        params += [match, f"{{title}} : ({match})"]
     if before is not None:
         stamp, story_id = _cursor(before)
         conditions.append("(s.published_at < ? OR (s.published_at = ? AND s.id < ?))")
