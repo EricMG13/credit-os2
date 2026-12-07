@@ -14,6 +14,8 @@ import { useResource } from "../useResource";
 import { ChartsCompareLens } from "./ChartsCompareLens";
 import { CreditRiskLens } from "./CreditRiskLens";
 import { filterAst, withoutField } from "./FilterDrawer";
+import { IssuerNameLink } from "../IssuerNameLink";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { IssuerInspector, TraceDrawer } from "./IssuerInspector";
 import {
   LinkBtn,
@@ -166,7 +168,15 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
                   />
                 </td>
                 <th scope="row" className="wrap-anywhere whitespace-normal">
-                  <LinkBtn onPress={onIssuer.bind(null, row.key)}>{written(row.name)}</LinkBtn>
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <IssuerNameLink name={written(row.name)} folder={row.runFolder} />
+                    <IssuerDetailsButton
+                      name={written(row.name)}
+                      onOpen={(e) => {
+                        onIssuer(row.key, { target: e.currentTarget });
+                      }}
+                    />
+                  </span>
                 </th>
                 <td>{serviceText(row.runAsOf || "–")}</td>
                 <td>{written(row.composite === "NR" ? null : row.composite)}</td>

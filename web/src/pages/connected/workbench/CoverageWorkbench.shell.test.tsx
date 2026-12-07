@@ -85,7 +85,7 @@ async function closeLinkedInspector() {
 async function choose(label: RegExp, option: string) {
   fireEvent.click(screen.getByRole("button", { name: label }));
   fireEvent.click(await screen.findByRole("option", { name: option }));
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
 }
 it.each([
   ["lens=screener", "Credit score"],
@@ -104,7 +104,7 @@ it.each([
 it("opens an authorized palette watchlist in Monitor", async () => {
   window.history.replaceState(null, "", "/coverage?watchlist=desk");
   render(<Coverage />);
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   expect(query().scope).toEqual({ kind: "watchlist", watchlistId: "desk" });
 });
 it("takes the preloaded metadata, highlights the linked issuer and draws reader-facing figures", async () => {
@@ -133,7 +133,7 @@ it("applies scope, reference and period independently and clears all selections"
   window.history.replaceState(null, "", "/coverage?issuer=a%2Fb");
   render(<Coverage />);
   await closeLinkedInspector();
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   await choose(/Scope\*?$/, "Sector · Industrials");
   fireEvent.click(screen.getByRole("button", { name: /Recommendation reference\*?$/ }));
   expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
@@ -151,7 +151,7 @@ it("applies scope, reference and period independently and clears all selections"
   });
   expect(screen.getAllByRole("button", { name: /^Remove filter/ })).toHaveLength(4);
   fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   expect(query()).toMatchObject({
     scope: { kind: "all" },
     recommendationReference: { kind: "none" },
@@ -196,7 +196,7 @@ it("offers a retry after a busy response", async () => {
   await screen.findByText("Coverage is busy");
   expect(screen.queryByText("internal details")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   expect(query().filter).toBeNull();
   expect(fetcher.mock.calls).toHaveLength(3);
 });
@@ -231,7 +231,7 @@ it("clears a scope with zero matches", async () => {
   expect(screen.queryByRole("region", { name: "Scope summary" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Start a run" })).not.toBeInTheDocument();
   fireEvent.click(within(empty).getByRole("button", { name: "Clear all" }));
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   expect(query().filter).toBeNull();
 });
 
@@ -316,7 +316,7 @@ it("refreshes tranche names before pinning and traces exact deltas", async () =>
   const set = (label: string, value: string) =>
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   render(<Coverage />);
-  await screen.findByRole("rowheader", { name: issuer });
+  await screen.findByRole("rowheader", { name: new RegExp(`^${issuer}`) });
   click("Charts & Compare");
   fireEvent.click(screen.getByRole("tab", { name: "Side-by-Side Compare" }));
   set("Entity type", "instruments");

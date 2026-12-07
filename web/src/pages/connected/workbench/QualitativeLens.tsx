@@ -2,7 +2,9 @@ import { useId, useState, type ReactNode } from "react";
 import { Alert } from "@/components/alert/Alert";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
+import { IssuerNameLink } from "../IssuerNameLink";
 import { scrollRegion } from "../report/overview/useFrameWidth";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { buildQualitativeView, matchSpans, MAX_SEARCH } from "./qualitativeModel";
 import type { QueryPayload } from "./workbenchTypes";
 
@@ -15,11 +17,6 @@ const HDR = "flex flex-wrap items-center justify-between gap-2";
 const H3 = "text-base font-semibold text-text-primary";
 const MUTED = "text-small text-text-small-strong";
 const MARK = "rounded-ds-xs bg-action-subtle-hover px-0.5 text-text-primary";
-const LNK = {
-  size: "sm" as const,
-  color: "link-gray" as const,
-  className: `${FOCUS} whitespace-normal! text-left`,
-};
 const TERT = { size: "sm" as const, color: "tertiary" as const, className: FOCUS };
 const Dash = () => <span className="text-text-small-strong">–</span>;
 
@@ -116,9 +113,17 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                     aria-current={e.key === selectedIssuer || undefined}
                   >
                     <th scope="row" className={WRAP}>
-                      <Button {...LNK} onPress={onIssuer.bind(null, e.key)}>
-                        <Highlight text={e.name} terms={terms} />
-                      </Button>
+                      <span className="inline-flex flex-wrap items-center gap-1">
+                        <IssuerNameLink name={e.name} folder={e.runFolder}>
+                          <Highlight text={e.name} terms={terms} />
+                        </IssuerNameLink>
+                        <IssuerDetailsButton
+                          name={e.name}
+                          onOpen={(ev) => {
+                            onIssuer(e.key, { target: ev.currentTarget });
+                          }}
+                        />
+                      </span>
                       {e.meta && (
                         <div className="text-caption text-text-small-strong">
                           <Highlight text={e.meta} terms={terms} />
@@ -199,9 +204,15 @@ export function QualitativeLens({ data, showRec, selectedIssuer, onIssuer, onTra
                 >
                   {item.date}
                 </time>
-                <Button {...LNK} onPress={onIssuer.bind(null, item.issuerKey)}>
-                  {item.issuerName}
-                </Button>
+                <span className="inline-flex flex-wrap items-center gap-1">
+                  <IssuerNameLink name={item.issuerName} folder={item.runFolder} />
+                  <IssuerDetailsButton
+                    name={item.issuerName}
+                    onOpen={(ev) => {
+                      onIssuer(item.issuerKey, { target: ev.currentTarget });
+                    }}
+                  />
+                </span>
                 <Badge size="sm" color="gray">
                   {item.category}
                 </Badge>

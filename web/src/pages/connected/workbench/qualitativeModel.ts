@@ -103,7 +103,8 @@ function toEntry(row: QueryRow, showRec: boolean) {
     row.traceId ?? null,
     foldWithMap(fields.join("\n")).folded,
   ];
-  return { key, name, meta, unverified, tags, passages, fields, traceId, haystack };
+  const runFolder = row.runFolder ?? null;
+  return { key, name, runFolder, meta, unverified, tags, passages, fields, traceId, haystack };
 }
 
 function readEvent(ev: Record<string, unknown>) {
@@ -114,7 +115,9 @@ function readEvent(ev: Record<string, unknown>) {
   return { d, s, lbl, rel: rel || "Catalyst", skip: withheld || undated, withheld };
 }
 
-type Item = Record<"id" | "date" | "issuerKey" | "issuerName" | "category" | "summary", string>;
+type Item = Record<"id" | "date" | "issuerKey" | "issuerName" | "category" | "summary", string> & {
+  runFolder: string | null;
+};
 
 function rowMilestones(
   r: QueryRow,
@@ -126,7 +129,15 @@ function rowMilestones(
   const push = (id: string, dt: string | null | undefined, category: string, raw: string) => {
     const [date, summary] = [clean(dt, pw), clean(raw, pw)];
     if (date && !GAP_RE.test(date) && summary)
-      out.push({ id: `${key}:${id}`, date, issuerKey: key, issuerName, category, summary });
+      out.push({
+        id: `${key}:${id}`,
+        date,
+        issuerKey: key,
+        issuerName,
+        runFolder: r.runFolder ?? null,
+        category,
+        summary,
+      });
   };
   const rec = showRec && r.status === "proposed" && r.finalRecommendation;
   const dec = [

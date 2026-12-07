@@ -4,6 +4,11 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Last items C-a (#576): issuer name opens the latest report (D362, D426)
+Gates: lint, typecheck 0; vitest workbench + libraryTable 44 files 339 passed; `proof:connected` Chrome 158 and Edge 158 pass at a93bb3b70 (Workbench row `/report/` link asserted); CI 20/20 at ea250758b. Reviews: mx-precise C1 PASS, C2 PASS; pre-merge (mx-architect, second account) FAIL M1 proof lookup, M2 Movers card → fixed, re-review PASS; /code-review 7 nits parked. CI fix: quality-loop harness strips the served `bics` key (main red since #574).
+- C1: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. C2: agent=mx-feature fix-rounds=2 gates-first-pass=y (proof port; Movers card).
+- Not verified: Impeccable on the rendered pages (end of run); real Tab+Enter; Firefox/WebKit.
+
 ## 2026-12-07 — Last items PR 0 (#573, docs) and A-a (#574): launcher identity fields, BICS list served, match loans
 Gates: quality gate 0; targeted pytest (identity key, context, market match, react frontend) 0; web lint, typecheck, api.test 0. Reviews: mx-precise pass after round 1 (H1 `bics` stripped before post); confidence-review no defects; sweep R1 Low parked; mx-architect pre-merge (second account) pass; /code-review 0 High/Medium.
 - PR0: agent=mx-architect fix-rounds=0 gates-first-pass=n/a. A-a: agent=mx-feature fix-rounds=1 gates-first-pass=y.

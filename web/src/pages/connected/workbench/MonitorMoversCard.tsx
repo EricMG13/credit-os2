@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { Badge } from "@/components/base/badges/badges";
-import { Button } from "@/components/base/buttons/button";
 import { displayMinus } from "@/utils/displayNumber";
 import { serviceText } from "../api";
 import { dec } from "../coverage/coverageMath";
 import { Chips, fmtGrid, historyAvailability, WorkbenchTable } from "./MonitorSectorChartCard";
+import { IssuerNameLink } from "../IssuerNameLink";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
 import { isEligibleRun } from "./workbenchApi";
 import { MonitorTrace } from "./IssuerInspector";
@@ -98,14 +99,11 @@ export function MonitorMoversCard(p: {
   const trs = list.map(([r, , , , cs]) => (
     <tr key={r.key}>
       <th scope="row" className={WRAP}>
-        <Button
-          size="sm"
-          color="link-gray"
-          className="min-h-8 min-w-8 whitespace-normal! text-left"
-          onPress={p.onIssuer?.bind(null, r.key)}
-        >
-          {serviceText(r.name || "–")}
-        </Button>
+        <IssuerNameLink name={serviceText(r.name || "–")} folder={r.runFolder} />
+        <IssuerDetailsButton
+          name={serviceText(r.name || "–")}
+          onOpen={(e) => p.onIssuer?.(r.issuerKey ?? r.key, { target: e.currentTarget })}
+        />
       </th>
       {cs.map((v, i) => {
         const field: StoredMeasure | undefined =

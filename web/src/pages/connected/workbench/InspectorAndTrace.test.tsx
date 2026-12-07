@@ -94,7 +94,7 @@ it("renders inspector, switches peers, paginates trace, and restores focus", asy
   const f = mount();
   await choose("Scope", "Sector · Industrials");
   await choose("Recommendation reference", "Standing · CLO");
-  const row = await screen.findByRole("button", { name: "Acme" });
+  const row = await screen.findByRole("button", { name: "Open details for Acme" });
   press(row);
   const inspector = await screen.findByRole("dialog", { name: "Issuer inspector" });
   const d = within(inspector);

@@ -191,6 +191,7 @@ function cellRender(
         <span aria-hidden="true">{display.expanded ? "▾" : "▸"}</span>
       </button>
     ),
+    reportFolder: (row) => groupFor(context, row).linked?.id ?? null,
     open: (row) => <OpenLinks row={row} group={groupFor(context, row)} />,
     trace: (figure, row) =>
       figure.key === "secured_leverage" && !(figure.line !== undefined && figure.source) ? (

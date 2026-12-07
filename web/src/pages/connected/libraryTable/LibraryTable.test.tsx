@@ -267,6 +267,49 @@ describe("fix round 1", () => {
     },
   });
 
+  const northbridge = (folder: string) => ({
+    catalogue: {
+      real: [
+        entryOf(
+          "northbridge-2026-11-30-full",
+          "Northbridge Holdings",
+          "Full credit assessment",
+          "2026-11-30",
+        ),
+        entryOf(
+          "northbridge-2026-12-05-full",
+          "Northbridge Holdings",
+          "Full credit assessment",
+          "2026-12-05",
+        ),
+        entryOf("quiet-full", "Quiet Issuer", "Full credit assessment", "2026-11-30"),
+      ],
+    },
+    workspace: { runs: { n1: runOf(folder, "northbridge", "credit_snapshot") } },
+  });
+
+  it("AK-X1: the issuer name links to the latest completed report", async () => {
+    serve(northbridge("northbridge-2026-11-30-full"));
+    render(<ReportLibrary />);
+    // A newer catalogue entry has no completed run, so the link still targets the 2026-11-30 run.
+    const rows = await screen.findAllByRole("row", { name: /Northbridge Holdings/ });
+    const links = rows.flatMap((r) =>
+      within(r).queryAllByRole("link", { name: "Northbridge Holdings" }),
+    );
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "/report/northbridge-2026-11-30-full",
+    ]);
+  });
+
+  it("AK-X2: an issuer with no completed report is text with No report yet", async () => {
+    serve(northbridge("northbridge-2026-11-30-full"));
+    render(<ReportLibrary />);
+    const row = within(await screen.findByRole("row", { name: /Quiet Issuer/ }));
+    expect(row.queryByRole("link", { name: "Quiet Issuer" })).toBeNull();
+    expect(row.getByText("Quiet Issuer")).toBeVisible();
+    expect(row.getByText("No report yet")).toBeVisible();
+  });
+
   it("H1: View in Coverage carries the bare issuer key", async () => {
     serve(two());
     render(<ReportLibrary />);

@@ -97,7 +97,7 @@ it("keeps holdings and rated counts separate, controls selection, and opens insp
   fireEvent.click(screen.getByRole("button", { name: "Hide table" }));
   expect(screen.getByRole("button", { name: "Show table" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Show table" }));
-  fireEvent.click(table.getByRole("button", { name: "Acme" }));
+  fireEvent.click(table.getByRole("button", { name: "Open details for Acme" }));
   expect(await screen.findByRole("dialog", { name: "Issuer inspector" })).toBeVisible();
 });
 
