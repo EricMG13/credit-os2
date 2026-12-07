@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import threading
 import zlib
 from pathlib import Path
@@ -98,6 +99,20 @@ def _asks_no_server(real_lookup: Any, host: Any) -> bool:
     except (OSError, ValueError):
         return False
     return True
+
+
+@pytest.fixture(autouse=True)
+def release_store_counter_fds(request: pytest.FixtureRequest) -> Any:
+    """The market store keeps one read-only descriptor per store file for the life of the process
+    (`market._counter_fd`), so a test process that opens many stores would run out of descriptors.
+    After a test that used `tmp_path`, close the descriptors under it. Only safe because every
+    store connection of such a test is closed by then."""
+    # asked for before the yield, so `tmp_path` is torn down after this fixture, not before
+    root = request.getfixturevalue("tmp_path") if "tmp_path" in request.fixturenames else None
+    yield
+    market = sys.modules.get("react_frontend.market")
+    if market is not None and root is not None:
+        market._release_counter_fds(root)
 
 
 @pytest.fixture(autouse=True)
