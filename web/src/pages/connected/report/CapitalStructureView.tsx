@@ -97,6 +97,21 @@ function declaredUnit(entry: OutputEntry, register: Table): string {
   return wide && kept && MONEY_UNIT.test(wide) ? wide : "";
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = { US$: "USD", $: "USD", "€": "EUR", "£": "GBP" };
+
+/** ISO code of a declared unit's currency (`GBP` from `GBP thousands`, `USD` from `US$m`). */
+function unitCurrency(unit: string): string {
+  const lead = /^(US\$|[A-Z]{3}(?=\s|m$)|[$€£])/i.exec(unit.trim())?.[1] ?? "";
+  return CURRENCY_SYMBOLS[lead] ?? lead.toUpperCase();
+}
+
+/** A declared unit scales a row only when the row's own currency is the declared currency. */
+function declaredFor(declared: string, currency: string): string {
+  const code = unitCurrency(declared);
+  const own = CURRENCY_SYMBOLS[currency.trim()] ?? currency.trim().toUpperCase();
+  return code && code === own ? declared : "";
+}
+
 /** Principal takes its scale only from a `Reporting unit` cell or T4.18's declaration; with
  * neither it is drawn as written beside its currency code. */
 function principalText(
@@ -190,7 +205,7 @@ function trancheRow(t: Table, row: Row, pw?: string | null, declared = ""): Obse
     cells: [
       principalText(
         row.cells[uniqueColumnOf(t, "Principal")],
-        rawAt(t, row, ["Reporting unit"]) || declared,
+        rawAt(t, row, ["Reporting unit"]) || declaredFor(declared, rawAt(t, row, ["Currency"])),
         rawAt(t, row, ["Currency"]),
         pw,
       ),
