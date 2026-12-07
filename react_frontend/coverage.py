@@ -197,8 +197,8 @@ def _table_index(sections: list[dict[str, Any]]) -> dict[object, dict[str, Any]]
 def _table(sections: list[dict[str, Any]], line: object) -> dict[str, Any] | None:
     for section in sections:
         for block in section["blocks"]:
-            if block["type"] == "table" and block["line"] == line:
-                return block  # type: ignore[no-any-return]
+            if isinstance(block, dict) and block["type"] == "table" and block["line"] == line:
+                return block
     return None
 
 
