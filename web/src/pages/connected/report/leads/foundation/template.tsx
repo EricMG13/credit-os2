@@ -8,6 +8,11 @@ import { LeadFindings } from "../../ModuleFrame";
 import type { BentoSize } from "@/components/kit/Bento";
 import type { LeadProps, ModuleSlot } from "../types";
 import { tableUnder } from "../kit/tables";
+import {
+  capitalStructureLines,
+  CapitalStructureView,
+  hasCapitalStructureView,
+} from "../../CapitalStructureView";
 import { CashLadderTile } from "./CashLadder";
 import { CapitalLadder } from "./DebtStack";
 import { capitalLadder } from "../structureCardData";
@@ -157,10 +162,26 @@ export const foundationSlots: readonly ModuleSlot[] = [
     ...slotCaption("debt-stack", "Capital structure", "chart"),
     read: (lead) => {
       const data = debtStack(lead.entry);
-      return data && capitalLadder(lead.view)
+      const hasView = hasCapitalStructureView(lead.entry);
+      const lines = slotSections(lead.entry, [
+        data?.tableLine,
+        ...capitalStructureLines(lead.entry),
+      ]);
+      if (data && capitalLadder(lead.view)) {
+        return {
+          sectionLines: lines,
+          content: (
+            <div className="grid min-w-0 gap-4">
+              <CapitalLadder lead={lead} />
+              <CapitalStructureView lead={lead} />
+            </div>
+          ),
+        };
+      }
+      return hasView
         ? {
-            sectionLines: slotSections(lead.entry, [data.tableLine]),
-            content: <CapitalLadder lead={lead} />,
+            sectionLines: lines,
+            content: <CapitalStructureView lead={lead} />,
           }
         : null;
     },

@@ -212,7 +212,7 @@
   flex-direction: column;
 }
 .cs-topbar .cs-search {
-  @apply min-w-32 justify-start;
+  @apply max-w-[28rem] min-w-32 justify-start sm:min-w-[20rem];
   margin-inline: auto;
 }
 .cs-search .cs-keycaps {
@@ -367,6 +367,9 @@
 /* --- S01 Library Bento Roster (PR-B1) --- */
 .cs-filter-bar {
   @apply flex flex-wrap items-center gap-2 rounded-[var(--cs-radius-card)] border border-[var(--cs-border)] bg-[var(--cs-surface)] p-2 shadow-[var(--cs-shadow-card)];
+}
+.cs-filter-bar > div {
+  min-width: 11rem;
 }
 .cs-filter-input {
   @apply min-h-[36px] w-full rounded-[var(--cs-radius-control)] border border-[var(--cs-border-control)] bg-[var(--cs-surface-muted)] pr-3 pl-9 text-sm text-[var(--cs-ink)] placeholder:text-[var(--cs-ink-muted)] max-[480px]:min-h-11;

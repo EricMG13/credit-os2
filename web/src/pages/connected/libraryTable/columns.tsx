@@ -12,6 +12,8 @@ export type LibraryCellRender = {
   delta: (figure: FigureCell) => ReactNode;
   /** The report's state. */
   state: (row: LibraryTableRow) => ReactNode;
+  /** Compact 5-chip coverage completeness indicator. */
+  completeness?: (row: LibraryTableRow) => ReactNode;
   /** The disclosure control: a button carrying aria-expanded. Gets the issuer display row. */
   expand: (row: Extract<LibraryDisplayRow, { kind: "issuer" }>) => ReactNode;
   /** The Open link and "View in Coverage" link. */
@@ -144,6 +146,17 @@ export function libraryColumns(render: LibraryCellRender): DataTableColumn<Libra
         );
       }),
     },
+    ...(render.completeness
+      ? [
+          {
+            key: "completeness",
+            header: "Completeness",
+            cell: issuerCell(
+              (display: IssuerDisplay) => render.completeness?.(display.row) ?? null,
+            ),
+          },
+        ]
+      : []),
     {
       key: "totalLev",
       header: "Total lev",

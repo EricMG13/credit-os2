@@ -34,9 +34,16 @@ import {
   CoverageHttpError,
   fetchCoverageMeta,
   issuerWithRevisionRecovery,
+  listViews,
   queryWithRevisionRecovery,
 } from "./workbenchApi";
-import type { CoverageEnvelope, HeatmapCell, LocalTrace, MetaPayload } from "./workbenchTypes";
+import type {
+  CoverageEnvelope,
+  HeatmapCell,
+  LocalTrace,
+  MetaPayload,
+  SavedViewV2,
+} from "./workbenchTypes";
 
 function asHttpError(error: unknown) {
   if (error instanceof CoverageHttpError) return error;
@@ -192,18 +199,24 @@ function MonitorSummary(p: SummaryProps & { checked: CheckedIssuers }) {
   );
 }
 
+type WorkbenchEntry = {
+  readOnly?: boolean;
+  initialIssuerKey?: string | null;
+  initialSearch?: URLSearchParams;
+};
+
 function Monitor({
   initialMeta,
   readOnly = false,
   initialIssuerKey,
-}: {
-  initialMeta: CoverageEnvelope<MetaPayload>;
-  readOnly?: boolean;
-  initialIssuerKey?: string | null;
-}) {
+  initialSearch,
+  initialView,
+}: WorkbenchEntry & { initialMeta: CoverageEnvelope<MetaPayload>; initialView?: SavedViewV2 }) {
   const revision = useRef(initialMeta.snapshotRevision);
   const [meta, setMeta] = useState(initialMeta);
-  const linkedIssuer = initialIssuerKey?.trim();
+  const linkedIssuer = initialView
+    ? undefined
+    : (initialIssuerKey ?? initialSearch?.get("issuer"))?.trim();
   const [inspector, setInspector] = useState(linkedIssuer || null);
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
@@ -214,7 +227,13 @@ function Monitor({
   } | null>(null);
   const checked = useState(() => new Set<string>());
   const preview = meta.data.runStates.includes("Test preview");
-  const view = useSavedViewState(meta.data, linkedIssuer, readOnly || preview);
+  const view = useSavedViewState(
+    meta.data,
+    linkedIssuer,
+    readOnly || preview,
+    initialSearch,
+    initialView,
+  );
   const { selection, setSelection, lens, setLens, screenerMode, unsupported } = view;
   const queryMode = lens === "screener" ? screenerMode : "issuers";
   const activeSort = lens === "screener" ? view.screener.sort : undefined;
@@ -509,16 +528,34 @@ function Monitor({
   );
 }
 
-export function CoverageWorkbench(props: { readOnly?: boolean; initialIssuerKey?: string | null }) {
+export function CoverageWorkbench(props: WorkbenchEntry) {
   const { value, error, retry } = useResource(loadMeta);
+  const meta = value instanceof CoverageHttpError ? undefined : value;
+  const viewId = props.initialSearch?.get("view");
+  const canLoadView = Boolean(
+    viewId && !props.readOnly && meta && !meta.data.runStates.includes("Test preview"),
+  );
+  const loadView = useCallback(
+    async (signal: AbortSignal) =>
+      canLoadView ? ((await listViews(signal))?.find(({ id }) => id === viewId) ?? null) : null,
+    [canLoadView, viewId],
+  );
+  const saved = useResource(loadView);
   return (
     <>
       <PageHeader title="Coverage" />
       <section className="mt-6 grid gap-4" aria-label="Coverage workbench">
-        {value && !(value instanceof CoverageHttpError) ? (
-          <Monitor {...props} initialMeta={value} />
+        {meta && (!canLoadView || saved.value !== undefined || saved.error) ? (
+          <>
+            {viewId && !saved.value && <Alert tone="warning" title="Saved view unavailable" />}
+            <Monitor {...props} initialMeta={meta} initialView={saved.value ?? undefined} />
+          </>
         ) : (
-          <Pending value={value} error={error} retry={retry} />
+          <Pending
+            value={value instanceof CoverageHttpError ? value : undefined}
+            error={error}
+            retry={retry}
+          />
         )}
       </section>
     </>

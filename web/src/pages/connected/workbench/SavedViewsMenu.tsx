@@ -11,7 +11,12 @@ import {
   selectorKey,
   type Selection,
 } from "./ScopeBar";
-import { packColumns, type ScreenerMode } from "./screenerPacks";
+import {
+  availableColumnsForMode,
+  packColumns,
+  SCREENER_PACKS,
+  type ScreenerMode,
+} from "./screenerPacks";
 import { FOCUS } from "./ScreenerControls";
 import { useResource } from "../useResource";
 import { CoverageHttpError, deleteView, listViews, saveView } from "./workbenchApi";
@@ -177,20 +182,52 @@ export function useSavedViewState(
   initialMeta: MetaPayload,
   linkedIssuer?: string,
   disabled = false,
+  search?: URLSearchParams,
+  initialView?: SavedViewV2,
 ) {
   const [watchlists, setWatchlists] = useState<MetaPayload["watchlists"]>();
   const meta = disabled || !watchlists ? initialMeta : { ...initialMeta, watchlists };
-  const [selection, setSelection] = useState<Selection>(() => ({
-    ...DEFAULT_SELECTION,
-    filters: linkedIssuer
-      ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
-      : DEFAULT_SELECTION.filters,
-  }));
+  const [selection, setSelection] = useState<Selection>(() => {
+    if (initialView) return selectionFromSavedView(initialView, initialMeta);
+    const watchlist = disabled
+      ? undefined
+      : initialMeta.watchlists.find(({ id }) => id === search?.get("watchlist"));
+    return {
+      ...DEFAULT_SELECTION,
+      scope: watchlist
+        ? {
+            label: `Watchlist · ${watchlist.name}`,
+            selector: { kind: "watchlist", watchlistId: watchlist.id },
+          }
+        : DEFAULT_SELECTION.scope,
+      filters: linkedIssuer
+        ? { completeness: "and", leaves: [{ op: "eq", field: "issuer.key", value: linkedIssuer }] }
+        : DEFAULT_SELECTION.filters,
+    };
+  });
   const onWatchlists = useCallback((items: MetaPayload["watchlists"]) => {
     setWatchlists(items);
     setSelection((current) => reconcileWatchlists(current, items));
   }, []);
-  const [held, setHeld] = useState<Partial<Snapshot> & { seq?: number; mode?: ScreenerMode }>({});
+  const pack = SCREENER_PACKS.find(({ id }) => id === search?.get("pack"));
+  const metric = availableColumnsForMode("issuers").find(({ id }) => id === search?.get("metric"));
+  const [held, setHeld] = useState<Partial<Snapshot> & { seq?: number; mode?: ScreenerMode }>(
+    () => {
+      if (initialView)
+        return {
+          ...initialView,
+          mode: initialView.subView === "instruments" ? "instruments" : "issuers",
+        };
+      return pack || metric || search?.get("lens") === "screener"
+        ? {
+            lens: "screener",
+            subView: "issuers",
+            columns: metric ? ["issuer.name", metric.id] : undefined,
+          }
+        : {};
+    },
+  );
+  const initialPack = initialView || held.seq !== undefined ? undefined : pack?.id;
   const lens = held.lens ?? "monitor";
   const sort = held.sort ?? DEFAULT_SORT;
   const screenerMode = held.mode ?? "issuers";
@@ -219,7 +256,8 @@ export function useSavedViewState(
     recommendationReference: reference,
     period: savedPeriod(period),
     filter: filterAst(selection.filters) ?? { op: "and", children: [] },
-    columns: held.columns ?? packColumns("credit_overview", screenerMode).map((c) => c.id),
+    columns:
+      held.columns ?? packColumns(initialPack ?? "credit_overview", screenerMode).map((c) => c.id),
   };
   const unsupported =
     (period.kind === "range" || snapshot.instrumentMatchMode === "any_tranche") &&
@@ -238,6 +276,7 @@ export function useSavedViewState(
     screenerMode,
     seq: held.seq,
     screener: {
+      initialPack,
       columns: held.columns?.length ? held.columns : null,
       sort,
       onModeChange: (mode: ScreenerMode) => {

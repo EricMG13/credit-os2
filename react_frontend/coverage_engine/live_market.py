@@ -484,8 +484,9 @@ def portfolio_data(
     runs: Iterator[tuple[str, portfolios.Store]],
     rows: list[Row],
     newest: dict[str, IssuerRun],
-    scorecards: Mapping[str, Scorecard | None],
+    scorecards: Mapping[str, Scorecard | None] | None = None,
 ) -> Row:
+    """Project holdings and limits, adding proposals for callers with Coverage scorecards."""
     entries = [(dict(item, portfolioScope="standing"), portfolio) for item, portfolio in standing]
     for folder, store in runs:
         listing, portfolio, _ = portfolios._listed_set(store, reference_portfolio.KEY, "run")
@@ -501,7 +502,7 @@ def portfolio_data(
         item["ambiguousPositions"] = 0
         if portfolio is None:
             continue
-        if scope == "standing":
+        if scope == "standing" and scorecards is not None:
             _standing_proposals(portfolio, rows, scorecards)
         summary = coverage_portfolios.summarize_portfolio(
             portfolio, issuers, scope=scope, run_folder=folder or None

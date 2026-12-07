@@ -16,6 +16,8 @@ from deploy_workflow.changes import custom_lead_order
 from deploy_workflow.credit_os.handoff_fields import reader_fields, report_fields
 from deploy_workflow.credit_os.source import structured
 from deploy_workflow.credit_os_catalogue import is_reported, mixes_dated_and_fiscal, period_order
+from deploy_workflow.market_file import MarketIssuer
+from deploy_workflow.rv_book import PRICING_HEADERS
 from deploy_workflow.signal.store import StoreError
 from react_frontend import coverage_market, coverage_typed
 from react_frontend import market as market_desk
@@ -589,6 +591,75 @@ def library_sectors(
 _STORE_ERRORS = (sqlite3.Error, OSError, StoreError, market_desk.MarketStoreCorrupt)
 
 
+def _match_details(
+    snapshot: Snapshot, identities: tuple[MarketIssuer, ...]
+) -> tuple[dict[str, Any], dict[str, dict[str, str]], set[str], dict[str, list[dict[str, Any]]]]:
+    matched = None if snapshot.book is None else coverage_market._match(snapshot, identities)
+    sectors = coverage_market._sectors(identities, matched)
+    ratings = coverage_market._index_ratings(identities, matched)
+    if matched is None:
+        return sectors, ratings, set(), {}
+    priced: set[str] = set()
+    tranches: dict[str, list[dict[str, Any]]] = {}
+    for k, m in matched.issuers.items():
+        if m.matched_by is None or not m.rows:
+            continue
+        tranches[k] = [
+            {"key": f"{k}:{r.tab}:{r.line}", "rv": {n: c.value for n, c in r.values.items()}}
+            for r in m.rows
+        ]
+        if any(
+            isinstance(c.value, Decimal)
+            for r in m.rows
+            for h in PRICING_HEADERS
+            if (c := r.values.get(h)) is not None
+        ):
+            priced.add(k)
+    return sectors, ratings, priced, tranches
+
+
+def library_rv_with_pricing(
+    desk: market_desk.Desk | None,
+    publication: dict[str, Any],
+    signal_root: Path | None,
+    *,
+    pinned: tuple[MarketIssuer, ...] = (),
+) -> tuple[dict[str, Any], set[str] | None, dict[str, list[dict[str, Any]]]]:
+    """Read `library_rv`, pricing keys, and matched tranches from one `desk.snapshot()` call."""
+    if desk is None:
+        return library_sectors("not configured", {}, {}), None, {}
+    held = vars(desk)
+    market: FailureStreak = held.setdefault("library_rv_market_failures", FailureStreak(_LOG))
+    signal: FailureStreak = held.setdefault("library_rv_signal_failures", FailureStreak(_LOG))
+    try:
+        snapshot = desk.snapshot()
+    except _STORE_ERRORS as error:
+        market.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {}), None, {}
+    status = library_desk(snapshot)
+    if status == "unreadable":
+        market.succeeded("Library: the market store is readable again")
+        return library_sectors(status, {}, {}), None, {}
+    try:
+        identities = (
+            market_desk.issuer_identities(publication, signal_root, pinned=pinned)
+            if pinned
+            else market_desk.issuer_identities(publication, signal_root)
+        )
+    except _STORE_ERRORS as error:
+        market.succeeded("Library: the market store is readable again")
+        signal.failed(error, "Library: the Signal store could not be read for issuer identities")
+        return library_sectors("unreadable", {}, {}), None, {}
+    signal.succeeded("Library: the Signal store is readable again")
+    try:
+        sectors, ratings, priced, tranches = _match_details(snapshot, identities)
+    except _STORE_ERRORS as error:
+        market.failed(error, "Library: the market store could not be read")
+        return library_sectors("unreadable", {}, {}), None, {}
+    market.succeeded("Library: the market store is readable again")
+    return library_sectors(status, sectors, ratings), priced, tranches
+
+
 def library_rv(
     desk: market_desk.Desk | None,
     publication: dict[str, Any],
@@ -604,33 +675,4 @@ def library_rv(
     per store, the market store and the Signal store each with their own streak (held on the desk as
     `library_rv_market_failures` and `library_rv_signal_failures`), with one INFO per store when
     its reading recovers."""
-    if desk is None:
-        return library_sectors("not configured", {}, {})
-    held = vars(desk)
-    market: FailureStreak = held.setdefault("library_rv_market_failures", FailureStreak(_LOG))
-    signal: FailureStreak = held.setdefault("library_rv_signal_failures", FailureStreak(_LOG))
-    try:
-        snapshot = desk.snapshot()
-    except _STORE_ERRORS as error:
-        market.failed(error, "Library: the market store could not be read")
-        return library_sectors("unreadable", {}, {})
-    status = library_desk(snapshot)
-    if status == "unreadable":
-        market.succeeded("Library: the market store is readable again")
-        return library_sectors(status, {}, {})
-    try:
-        identities = market_desk.issuer_identities(publication, signal_root)
-    except _STORE_ERRORS as error:
-        # The market snapshot was read on this call, so that store's streak recovers here.
-        market.succeeded("Library: the market store is readable again")
-        signal.failed(error, "Library: the Signal store could not be read for issuer identities")
-        return library_sectors("unreadable", {}, {})
-    signal.succeeded("Library: the Signal store is readable again")
-    try:
-        sectors = coverage_market.issuer_sectors(snapshot, identities)
-        ratings = coverage_market.issuer_index_ratings(snapshot, identities)
-    except _STORE_ERRORS as error:
-        market.failed(error, "Library: the market store could not be read")
-        return library_sectors("unreadable", {}, {})
-    market.succeeded("Library: the market store is readable again")
-    return library_sectors(status, sectors, ratings)
+    return library_rv_with_pricing(desk, publication, signal_root)[0]

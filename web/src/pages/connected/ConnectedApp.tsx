@@ -24,6 +24,7 @@ import { sessionEndedStore, watchSessionEnd, type Mode } from "./api";
 import { RunReadOnly } from "./RunReadOnly";
 import { canStartRun, PreviewReport } from "./startAction";
 import { readAccount } from "./account";
+import { useGlobalPaletteItems } from "./paletteBridge";
 
 type PageFile<P> = { default: ComponentType<P> };
 
@@ -364,6 +365,7 @@ export function ConnectedApp({
   );
   // A page showing a retained test preview says so; the bar's action follows the pages' condition.
   const [preview, setPreview] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [signalProfileRevision, setSignalProfileRevision] = useState(0);
   const [accountRestores, setAccountRestores] = useState(0);
   const adminAccess = useAdminAccess(
@@ -398,6 +400,13 @@ export function ConnectedApp({
   }, [title]);
   // The Signal screens fill the page region edge to edge, as they do in the design reference.
   const bleed = route.kind === "signal";
+  const { items: globalItems, notice: paletteNotice } = useGlobalPaletteItems({
+    open: paletteOpen && !(signedIn && sessionEnded),
+    routeKind: route.kind,
+    readOnly,
+    preview: preview || mode === "synthetic",
+    hasSignal,
+  });
   const quickItems: PaletteDestination[] = [
     {
       id: "nav-landing",
@@ -417,6 +426,7 @@ export function ConnectedApp({
           },
         ]
       : []),
+    ...globalItems,
   ];
   return (
     <CleanShell
@@ -425,6 +435,8 @@ export function ConnectedApp({
       sections={sectionsFor(hasSignal, admin)}
       symbol="/symbol.svg"
       quickItems={quickItems}
+      paletteNotice={paletteNotice}
+      onPaletteOpenChange={setPaletteOpen}
       headerExtra={
         !readOnly ? (
           <NotificationsBell readOnly={readOnly} signal={hasSignal} watch={signedIn} />

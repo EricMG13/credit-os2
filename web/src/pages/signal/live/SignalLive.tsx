@@ -1,7 +1,7 @@
 // Signal in the connected app: the Signal screens on the service's snapshot. The page sits at the
 // path /signal, edge to edge in the shell, and moves between its screens on the URL hash. Only the
 // connected app mounts it; the design-reference app has no service and never asks for one.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { useRegisterQuickItems } from "../../../clean-sheet/CleanShell";
 import type { PaletteDestination } from "../../../clean-sheet/CommandPalette";
@@ -9,6 +9,9 @@ import { useHashRoute } from "../../../route";
 import { PageHeader } from "../../../shell/PageHeader";
 import { SourceContext } from "../../source";
 import { SignalActionsContext, SignalAsOfContext } from "../actions";
+import { request, RequestError } from "../../connected/api";
+import { useResource } from "../../connected/useResource";
+import { SignalCompanionsContext, type SignalCompanionsData } from "../companions";
 import { FeedSkeleton } from "../FeedStates";
 import { SignalLogosContext } from "../logos";
 import { TARGET } from "../parts/classes";
@@ -23,6 +26,105 @@ import { useLiveSignal } from "./useLiveSignal";
 
 /** A full-bleed page restores the shell's padding around what is not the Signal frame. */
 const PADDED = "p-4 sm:p-8";
+type Portfolio = {
+  key: string;
+  name: string;
+  portfolioScope: "standing" | "run";
+  runFolder: string | null;
+  asOf: string | null;
+};
+type CompanionReply = Pick<
+  SignalCompanionsData,
+  "runChanges" | "covenantQuickFilters" | "scopeIssuerKeys"
+> & { portfolios: Portfolio[] };
+type Watchlists = { watchlists?: { id: string; name: string }[] };
+const runChangesPath = "/connected/signal/run-changes";
+
+function portfolioOption({ key, name, portfolioScope, runFolder, asOf }: Portfolio) {
+  const query = new URLSearchParams({ portfolioScope, portfolioKey: key });
+  if (runFolder) query.set("runFolder", runFolder);
+  return {
+    value: query.toString(),
+    label: [portfolioScope === "standing" ? "Standing" : "Fund", name, asOf]
+      .filter(Boolean)
+      .join(" · "),
+  };
+}
+
+async function readWatchlists(signal: AbortSignal) {
+  try {
+    return (await request<Watchlists>("/connected/watchlists", { signal })).watchlists ?? [];
+  } catch (error) {
+    if (error instanceof RequestError && [401, 403, 404].includes(error.status)) return [];
+    if (!signal.aborted) console.warn("Signal watchlists could not be loaded.", error);
+    throw error;
+  }
+}
+
+function CompanionsProvider({
+  readOnly,
+  profileRevision,
+  children,
+}: {
+  readOnly: boolean;
+  profileRevision: number;
+  children: React.ReactNode;
+}) {
+  const [selection, select] = useState({ revision: profileRevision, value: "" });
+  const scope =
+    selection.revision !== profileRevision ||
+    (readOnly && selection.value.startsWith("watchlistId="))
+      ? ""
+      : selection.value;
+  const reads = useMemo(
+    () => ({
+      profileRevision,
+      lists: (signal: AbortSignal) => (readOnly ? Promise.resolve([]) : readWatchlists(signal)),
+      base: (signal: AbortSignal) => request<CompanionReply>(runChangesPath, { signal }),
+    }),
+    [readOnly, profileRevision],
+  );
+  const lists = useResource(reads.lists);
+  const base = useResource(reads.base);
+  const scoped = useResource(
+    useCallback(
+      (signal: AbortSignal) =>
+        scope
+          ? request<CompanionReply>(`${runChangesPath}?${scope}`, { signal })
+          : Promise.resolve(null),
+      [scope],
+    ),
+  );
+  const current = scope ? scoped : base;
+  const keys = current.error ? [] : current.value?.scopeIssuerKeys;
+  const options = [
+    { value: "all", label: "All updates" },
+    ...(!readOnly ? (lists.value ?? []) : []).map(({ id, name }) => ({
+      value: new URLSearchParams({ watchlistId: id }).toString(),
+      label: `Watchlist · ${name}`,
+    })),
+    ...(base.value?.portfolios ?? []).map(portfolioOption),
+  ];
+  const value: SignalCompanionsData = {
+    scope,
+    options,
+    onScopeChange: (value) => {
+      select({ revision: reads.profileRevision, value: value === "all" ? "" : value });
+    },
+    scopeIssuerKeys: scope ? (keys ?? (current.value === undefined ? null : [])) : null,
+    runChanges: current.value?.runChanges ?? [],
+    covenantQuickFilters: base.value?.covenantQuickFilters ?? [],
+    status: current.error
+      ? "Recent run changes could not be loaded."
+      : current.value === undefined
+        ? "Loading recent run changes…"
+        : undefined,
+  };
+  const available = base.value?.runChanges || options.length > 1 || base.error;
+  return (
+    <SignalCompanionsContext value={available ? value : null}>{children}</SignalCompanionsContext>
+  );
+}
 
 function NotFound() {
   return (
@@ -84,7 +186,13 @@ function useLogos(): LiveLogos {
   return logos;
 }
 
-export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }) {
+export function SignalLive({
+  profileRevision = 0,
+  readOnly = false,
+}: {
+  profileRevision?: number;
+  readOnly?: boolean;
+}) {
   const route = useHashRoute();
   const logos = useLogos();
   const place = useMemo(() => placeOf(route), [route]);
@@ -155,9 +263,11 @@ export function SignalLive({ profileRevision = 0 }: { profileRevision?: number }
       <SignalAsOfContext value={asOf}>
         <SignalLogosContext value={logos}>
           <SignalLibraryProvider route={route}>
-            <SourceContext value={source}>
-              {place.matched.route.render(place.matched.params)}
-            </SourceContext>
+            <CompanionsProvider readOnly={readOnly} profileRevision={profileRevision}>
+              <SourceContext value={source}>
+                {place.matched.route.render(place.matched.params)}
+              </SourceContext>
+            </CompanionsProvider>
           </SignalLibraryProvider>
         </SignalLogosContext>
       </SignalAsOfContext>

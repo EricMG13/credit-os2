@@ -19,6 +19,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks at `518ae9d1f`:** Coverage, live, projections, answer keys and repo rules with sockets 1,153 passed, perf budget included.
 - **Ledger:** W5 integration agent=mx-feature fix-rounds=6 gates-first-pass=n. Fix 3 followed an `mx-autonomous` plan. Fixes 4–5 were under owner ruling D348 and the coordinator's reading D350, and fix 6 under D351 and D357. The perf and `/code-review` fixes are not counted as rounds.
 
+## 2026-12-06 — Coverage Workbench Redesign Wave 6 companions, global shell `⌘K` search & live browser/Impeccable proof (`feat/cov-w6d-global-shell-search`, base `#559` `e656cbc92`)
+
+- Scope: Persistent `⌘K` header trigger, expanded `CommandPalette` (Issuers on `/` and `/?tab=evidence`, Coverage presets/metrics, Watchlists, Saved Views, Signal headlines via `/signal/api/snapshot?format=2`, Evidence Hub `/?tab=evidence`), degraded-results status banner + `/signal/api/snapshot` `401` session watch, and `.cs-filter-bar > div` `11rem` min-width Impeccable fix (`782` LOC).
+- Reviews: `mx-architect` PASS (`0H/0M`); `mx-precise` Round-1 scoped re-review PASS (`0H/0M/0L/0I`).
+- Live browser & Impeccable: `docs/design/preview/check-render.cjs` 36/36 PASS on `/report/r1`, `/coverage`, `/signal` (`1440`/`1280`/`1024` × `light`/`dim`/`dark` + `--stress light`); live `browser` subagent (`Model: "flash"`, host-verified `http://127.0.0.1:8765`, `final_step_100.png` + `final_step_111.png`) PASS across `/` (6 issuers, 5-chip `R/F/C/M/S`, `11rem` filters, `⌘K`), `/?tab=evidence` (6 PDFs, `176px` `Issuer` dropdown, `⌘K` Issuers), `/report/r1` (Overview 3-col cockpit + `ScopedSignalStrip`, `CapitalStructureView`, `CP-2` Scorecard), `/signal` (`Split pane` + `RunChangesRail`), `/coverage` (`0` `GET /connected/coverage`, `0` `GET /connected/snapshot` on `/`, `/?tab=evidence`, `/coverage`, `0` console/HTTP errors); `npm --prefix web run proof:connected` 2/2 PASS (Chrome + Edge) on final committed HEAD.
+- Gates: targeted Vitest 41/41 (`538/538`), `theme.test.ts` 74/74, `EvidenceHub` + `LibraryIndex` 7/7; `eslint`, `prettier`, `typecheck`, `audit` (`0`), `knip` (`0`), `duplication` (`2.83%`), `build`, `test:scripts` (`120/120`), `test:file:gates`, `classes.test.mjs` + `connected-proof-coverage.test.mjs` `25/25`, `fallow@3.51.0` `0`, `quality_gate` `0`, `test_repo_rules.py` `33/33`. Not verified: populated Signal stories & CP-1 debt-stack/maturities sub-tables in live demo (covered by unit tests); full 4-shard Vitest `--coverage` runs in CI.
+
 ## 2026-12-07 — Signal S1.4–S1.6 integration (#533–#548)
 
 - **Scope:** one integration PR (D276) built by merge commits over main after #568, replacing #533–#548. Carried owner decisions: D-PR-34 (frozen "interrupted" for $0 briefings), D-PR-35 (stable account identity for briefing ownership and quota), D-PR-36 (digest with permitted inputs), D289 (provisional D-PR-17, SEC topics title-only). S1a's D316 and D324 vendor cards and round 8 claim return are unchanged. `StoryCard` draws `displayOnlyUrl` as an external `Vendor login` link only.
@@ -963,20 +970,3 @@ Check: `s1-acceptance.cjs --landing all` on the served synthetic run (`3810aa5c6
 item 6 reads 524.0 px of 6 tracks at 1440 and 448.0 px of 8 tracks at 1024. `node --check` and prettier 0.
 
 - Not verified: 1280 (between the two measured widths, the 6/12 rule applies). CI 46933681400 success.
-
-## 2026-12-02 — Design grill L-S6c1: Coverage credit columns, StaleMark, R16 re-points (`7770890a4`)
-
-`design/base` `54035b8dd` → `7770890a4`. S6 (19 picks, `daa4d2ca1..79e1333f9`), no conflict; the tree equals S6's
-`79e1333f9` plus L-S2f, L-S4b1b and the records, minus S6's report. Keys C1a/C1b (deltaTone secured pin, GridView help heading,
-bento K4-8/9, fixture change 5, K1-1/K1-3 re-key, K2-7, K-SM, K-N-B items 1, 2, 3, 3a) and two key corrections that compare
-exactly; C1r/C1r-2 re-point the R16 tests to the credit columns by heading (PC-Q18, G-24); C2s `components/gap/StaleMark.tsx`
-(PC-Q5 ownership exception); C2 the credit columns Total lev, Secured lev and Composite rating (T4b credit half), Δ Int cover
-by column id (review M1). Keys in their own commits; each removed assertion is re-keyed to the thirteen default columns or
-replaced by an exact one. Gates: web gates 0 (902 files, 12,590 tests); audit, unused, duplication, build, test:scripts,
-test:file:gates 0; `proof:connected` 0 (Chrome and Edge); quality gate `--base 54035b8dd` 0; Fallow 0; gitleaks 0; repo
-rules 0; compare_1_9 0. Browser: check-render Coverage `--stress --fixture` light, dark, dim 0 at 1440/1280/1024; K1-B 0,
-K4-B 0, K-N-B 0 (the served synthetic Northbridge run). S6's task reviews: no open High or Medium.
-
-- S6-C1a: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C1b: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C1r: agent=mx-feature fix-rounds=0 gates-first-pass=y. S6-C2s: agent=mx-scaffold fix-rounds=0 gates-first-pass=y. S6-C2: agent=mx-scaffold fix-rounds=1 gates-first-pass=n.
-- H3: S6's hold on `coverage/model.ts` ends here; T15 may land. Composite rating reads NR on the synthetic run (no desk); B+ and StaleMark's drawn 32 px row are L-S6c2.
-- Not verified: Impeccable (end of run; the 13 default columns scroll sideways in the 8-span card); the cross-page check (after L-S5c). CI 46933134871 success.

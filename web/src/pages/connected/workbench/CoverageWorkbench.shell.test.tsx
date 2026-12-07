@@ -20,7 +20,7 @@ const meta = {
   runStates: [],
   portfolios: [],
   recReferences: [{ kind: "standing", key: "clo", label: "CLO" }],
-  watchlists: [{ id: "desk", name: "Desk" }],
+  watchlists: [{ id: "desk", name: "Desk", kind: "issuers", items: ["a/b"] }],
   periods: ["FY:2024-Q4", "9M:2024-Q3"],
 };
 const metric = "net_debt_to_ebitda";
@@ -64,9 +64,13 @@ beforeEach(() => {
     Promise.resolve(url === COVERAGE_META_ADDRESS ? envelope(meta) : result()),
   );
   vi.stubGlobal("fetch", (url: Parameters<typeof fetch>[0], init?: RequestInit) =>
-    url === "/connected/screens?schema=2" || url === "/connected/watchlists"
-      ? Promise.resolve(new Response(null, { status: 404 }))
-      : fetcher(url, init),
+    url === "/connected/watchlists" && window.location.search === "?watchlist=desk"
+      ? Promise.resolve(Response.json({ watchlists: meta.watchlists }))
+      : url === "/connected/screens?schema=2" ||
+          url === "/connected/watchlists" ||
+          url === "/auth/me"
+        ? Promise.resolve(new Response(null, { status: 404 }))
+        : fetcher(url, init),
   );
 });
 afterEach(() => {
@@ -83,6 +87,26 @@ async function choose(label: RegExp, option: string) {
   fireEvent.click(await screen.findByRole("option", { name: option }));
   await screen.findByRole("rowheader", { name: issuer });
 }
+it.each([
+  ["lens=screener", "Credit score"],
+  ["pack=credit_scorecard", "Valuation score"],
+  ["metric=cp1.ratio.fcf_conversion", "FCF conversion"],
+])("opens the Screener for a palette link with %s", async (target, column) => {
+  window.history.replaceState(null, "", `/coverage?${target}`);
+  render(<Coverage />);
+  const screener = await screen.findByRole("region", { name: "Screener workspace" });
+  expect(within(screener).getByRole("columnheader", { name: column })).toBeVisible();
+  expect(fetcher.mock.calls.map(([address]) => address)).toEqual([
+    COVERAGE_META_ADDRESS,
+    "/connected/coverage/query",
+  ]);
+});
+it("opens an authorized palette watchlist in Monitor", async () => {
+  window.history.replaceState(null, "", "/coverage?watchlist=desk");
+  render(<Coverage />);
+  await screen.findByRole("rowheader", { name: issuer });
+  expect(query().scope).toEqual({ kind: "watchlist", watchlistId: "desk" });
+});
 it("takes the preloaded metadata, highlights the linked issuer and draws reader-facing figures", async () => {
   window.history.replaceState(null, "", "/coverage?issuer=%20a%2Fb%20");
   askAhead(COVERAGE_META_ADDRESS);

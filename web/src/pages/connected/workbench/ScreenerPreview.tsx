@@ -97,6 +97,7 @@ export function ScreenerLens(
     loading?: boolean;
     mode: ScreenerMode;
     columns: string[] | null;
+    initialPack?: ScreenerPackId;
     sort: SortSpec[];
     selectedIssuer?: string | null;
     onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
@@ -106,7 +107,7 @@ export function ScreenerLens(
   },
 ) {
   const bands = useContext(ReportBands);
-  const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
+  const [packId, setPackId] = useState<ScreenerPackId>(p.initialPack ?? "credit_overview");
   const [customIds, setCustomIds] = useState(p.columns);
   const [flags, setFlags] = useState({ spark: false, pastel: false });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());

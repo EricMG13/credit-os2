@@ -93,17 +93,19 @@ export function serve(first: unknown = sample) {
   const READ = "GET /signal/api/snapshot";
   const LIBRARY = "GET /connected/library";
   const LINKED = "GET /connected/signal-linked"; // the bridge's other non-blocking read
+  const RUN_CHANGES = "GET /connected/signal/run-changes";
+  const WATCHLISTS = "GET /connected/watchlists";
+  const isCompanion = (call: string) =>
+    call === LIBRARY || call === LINKED || call === WATCHLISTS || call.startsWith(RUN_CHANGES);
   const service = {
     snapshot: first,
     calls: [] as string[],
     bodies: [] as unknown[],
     replies: new Map<string, Reply>(),
-    /** Signal calls without the non-blocking `/connected/library` and `signal-linked` bridge fetches. */
-    signalCalls: () => service.calls.filter((call) => call !== LIBRARY && call !== LINKED),
+    signalCalls: () => service.calls.filter((call) => !isCompanion(call)),
     /** Snapshot reads, whatever each asked to be carried in full. */
     reads: () => service.calls.filter((call) => call.startsWith(READ)).length,
-    writes: () =>
-      service.calls.filter((call) => !call.startsWith(READ) && call !== LIBRARY && call !== LINKED),
+    writes: () => service.calls.filter((call) => !call.startsWith(READ) && !isCompanion(call)),
   };
   const fetch = vi.fn((path: string, init?: RequestInit) => {
     const call = `${init?.method ?? "GET"} ${path}`;

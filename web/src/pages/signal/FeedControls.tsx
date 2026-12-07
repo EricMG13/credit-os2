@@ -1,5 +1,5 @@
 // The feed's controls: Top or Latest (beside the view title), the kind tabs and the search field.
-// All state lives in FeedPage; these draw it and report changes. Filtering is in memory.
+// All state lives in FeedPage; these draw it and report changes.
 import { useEffect, useRef, type ReactNode } from "react";
 import { SearchLg } from "@untitledui/icons";
 import { Badge } from "@/components/base/badges/badges";
@@ -26,7 +26,7 @@ export const SIGNAL_MARKETS = [
 export type SignalMarketName = (typeof SIGNAL_MARKETS)[number];
 
 export type FeedFilterMeta = {
-  totalMatching: number;
+  totalMatching: number | null;
   truncated: boolean;
   lanesStatus: Record<string, string>;
 };
@@ -236,10 +236,14 @@ export function FeedControls({
               role="status"
               className="flex flex-wrap items-center gap-2 text-caption text-text-tertiary"
             >
-              <span className="font-mono tabular-nums">
-                {String(filterMeta.totalMatching)} matching
-                {filterMeta.truncated ? " (more results available)" : ""}
-              </span>
+              {filterMeta.totalMatching === null ? (
+                filterMeta.truncated && <span>More results available to search</span>
+              ) : (
+                <span className="font-mono tabular-nums">
+                  {String(filterMeta.totalMatching)} matching
+                  {filterMeta.truncated ? " (more results available)" : ""}
+                </span>
+              )}
               {Object.entries(filterMeta.lanesStatus).map(([lane, status]) => (
                 <Badge
                   key={lane}
