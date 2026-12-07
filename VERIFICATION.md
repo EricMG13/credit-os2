@@ -13,6 +13,14 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** `agent=mx-feature fix-rounds=2 gates-first-pass=n`.
 - **Not verified:** CI on the integrated candidate; runtime use of the registry after stacked #481 lands; full test suite; browser behavior (no consumer/UI in this PR); `confidence-review`, `rewrite-tournament` and `/sweep` were not run in the earlier review.
 
+## 2026-12-07 — S1.0a: Credit Intelligence ruling installation and #510 handoff
+
+- **Historical completion:** commit `99c485f2730a6e4c41212e0b72b998f9c00744a6` on `feat/ci-s1-0a-rulings` installed the approved Credit Intelligence rulings/draft and added the seventh delivery exception (one modified `AGENTS.md` line). Primary `.superpowers/dev.sqlite`, run `credit-intelligence-2026-12-05-f9668188`, event `decision:s1-0a-done` linked to `s1-0a-review`: `mx-scaffold` build, `mx-feature` review, zero fix rounds, gates first-pass, 493 changed lines and 82 post-commit tests passed; both attempts settled at zero.
+- **Current policy:** `AGENTS.md` keeps Credit Snapshot as the seventh delivery exception and adds CP-NEWS as the eighth.
+- **Historical integration only:** 16 hosted checks passed on older merge `2efd8fcf` (parents `f427fb37` and `1916729f`). Those checks are not attributed to this current-main integration.
+- **Current integrated candidate:** PR head `1916729f527d258f39d83ae5224a485f7233f918` merged with live main `c00d75676639a373d7c1eae81ba9cfa701fc3498` as `df2fccaa4200b97ada7b7fcd386e4ad95bc5ba02`, tree `a36117237b1c12e9f8a1d03f936e0141a0168a05`. `tests/test_repo_rules.py`: 33 passed.
+- **Not verified:** hosted CI on this integration; full/slow tests, browser proof, and provider execution.
+
 ## 2026-12-06 — PR #475 Lows fixed: unclosed-comment faults, gap words, launcher readers, linear regexes (PR #492)
 
 - **Scope:** all three round-2 Lows of #475 and the four still-live pre-merge Lows (H5 vs launcher readers, gap words, two quadratic parser paths, parity BOM and split), test-first; base main `98841085`, merged with main `7a04db8b` (no overlap), candidate `d8783254`. Owner decisions left open: governance (`fallow` pin 3.8.1 in the audit bundle and ruling vs 3.51.0 in CI; no D-02/D-03 record behind `docs/TODO.md` #17) and H4a scope (`prior_metric` ±7-day fallback applies to every ISO-dated period).
