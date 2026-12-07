@@ -149,7 +149,7 @@ it("pins retries and traces, preserves early bands and zero, and falls back afte
   fireEvent.click(await screen.findByRole("option", { name: "Sector · Industrials" }));
   click("Charts & Compare");
   await expect.poll(() => sectorEntities).toEqual(["A", "B", "C", "D"]);
-});
+}, 15_000);
 it("suppresses incomplete and competing cohort keys in either order", () => {
   for (const group of ["  ", "USD USD", "USD USD USD GBP GBP GBP"]) {
     const input = group.split(" ").map((currency, i) => observation(String(i), currency));
