@@ -32,6 +32,7 @@ SOURCE_KIND_LABELS = {
     "research": "Research",
     "filing": "Filings",
     "market": "Market data",
+    "vendor_email": "Vendor email",
 }  # in the order a list of kinds is drawn
 
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")

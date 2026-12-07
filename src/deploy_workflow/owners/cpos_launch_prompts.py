@@ -419,15 +419,16 @@ PEER_READER_BLOCK = (
 )
 CPDR_TWO_PASS_BLOCK = (
     "Two-pass Deep Research (Copilot host search). "
-    "Pass 1: before any external search, call `write_research_plan` once with `issuer_scope`, "
-    "`bear_case_hypothesis`, 4 to 6 targeted credit questions (at least one `is_bear_case=true`), "
-    "and `peer_targets` when peers are requested. "
-    "Pass 2: search via `web_search`, `sec_efts_search`, and `signal_search` (including explicit "
-    "bear-case/disconfirming queries), fetch every cited URL via `fetch_page`, and read retained "
-    "pages via `read_pages`/`search_source`. Outbound queries carry only public names and terms, "
-    "never private figures or file names. Reference question IDs without brackets (e.g., `Q1`) in "
-    "`## Findings` or `## Gaps`; place read `web-*` IDs in `Basis:` lines or register tables "
-    "(never prose).\n\n"
+    "Pass 1: before any search, call `write_research_plan` once with `issuer_scope`, "
+    "`bear_case_hypothesis`, 4 to 6 targeted credit questions (one or more `is_bear_case=true`), "
+    "and `peer_targets` if peers are requested. "
+    "Pass 2: use `web_search`, `sec_efts_search`, and `signal_search`, including a "
+    "bear-case/disconfirming query. Fetch cited URLs with `fetch_page` and read via "
+    "`read_pages`/`search_source`. Public names and terms only, "
+    "never private figures or file names. "
+    "Cite question IDs without brackets in `## Findings` or `## Gaps`, and read `web-*` IDs in "
+    "`Basis:` or register tables, never prose. On `ERROR: signal_archive_unavailable:`, continue "
+    "with web/SEC and state it in handoff limitations.\n\n"
 )
 # Goes into CP-2G's instructions before METHOD_MARK, never into the method block.
 UNIT_RULE = (

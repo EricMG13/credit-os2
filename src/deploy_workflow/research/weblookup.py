@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
+from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
 from deploy_workflow.prose_checks import LIST_MARKER, _strip_comments
 from deploy_workflow.research import pdf_extract, webfetch
 from deploy_workflow.research.contracts import ResearchError
@@ -113,6 +114,7 @@ _SEC_MESSAGE = (
     "owner sets in the launching environment; it is absent or not a plain printable value"
 )
 _READ_IT = "read it with the paging tools"
+SIGNAL_ARCHIVE_UNAVAILABLE = "signal_archive_unavailable"
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,10 @@ class Refused:
     """A lookup that was not made or not kept; nothing was retained and the budget is unchanged."""
 
     reason: str
+
+
+class SignalArchiveUnavailable(Exception):
+    """The configured Signal archive cannot provide verifiable records to CP-DR."""
 
 
 @dataclass(frozen=True)
@@ -158,6 +164,8 @@ class SignalSearchResult:
     query: str
     summary: str
     urls: tuple[str, ...] = ()
+    admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
+    protected_prose: tuple[str, ...] = ()
 
 
 def _utc_now() -> datetime:
@@ -1177,7 +1185,7 @@ class WebLookup:
         """Search the local read-only Signal archive up to ``self._cutoff``."""
         if self._runtime.signal_search is None:
             return Refused(
-                "signal_archive_unavailable: no local Signal store is configured for this run"
+                f"{SIGNAL_ARCHIVE_UNAVAILABLE}: no local Signal store is configured for this run"
             )
         cleaned = query.strip() if isinstance(query, str) else ""
         if not cleaned or len(cleaned) > _MAX_EFTS_QUERY_CHARS:
@@ -1185,10 +1193,15 @@ class WebLookup:
         if isinstance(limit, bool) or not isinstance(limit, int):
             return Refused("limit must be an integer")
         bounded = max(1, min(limit, MAX_MATCHES))
-        rows = self._runtime.signal_search(cleaned, self._cutoff, bounded)
-        lines, urls = _signal_rows(rows, self._cutoff, bounded)
+        try:
+            rows = self._runtime.signal_search(cleaned, self._cutoff, bounded)
+        except SignalArchiveUnavailable as error:
+            return Refused(f"{SIGNAL_ARCHIVE_UNAVAILABLE}: {error}")
+        lines, urls, admitted, prose = _collect_signal_rows(rows, self._cutoff, bounded)
         self.record_discovered(urls)
-        return SignalSearchResult(cleaned, _signal_frame(cleaned, lines), tuple(urls))
+        return SignalSearchResult(
+            cleaned, _signal_frame(cleaned, lines), tuple(urls), admitted, prose
+        )
 
     def _json(self, item: Retained) -> object:
         raw = (self._folder / _body_name(item.sha256, item.content_type)).read_bytes()
@@ -1350,11 +1363,27 @@ def _signal_field(value: object) -> str:
     return _field(str(value or "")[: MAX_LINE_CHARS * 4])
 
 
-def _signal_rows(
+def _row_fetch_link(row: Mapping[str, Any]) -> tuple[str | None, str]:
+    kind = str(row.get("source_kind") or "").strip().lower()
+    raw_link = row.get("link")
+    link = raw_link.strip() if isinstance(raw_link, str) else ""
+    blocked = row.get("fetch_eligible") in (0, False) or kind == "vendor_email"
+    if not link or blocked or bool(row.get("display_only_url")):
+        return None, ""
+    try:
+        webfetch.check_url(link)
+    except webfetch.UrlRefused:
+        return None, ""
+    return link, neutralise(link)
+
+
+def _collect_signal_rows(
     rows: Sequence[Mapping[str, Any]], cutoff: date, limit: int
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], AdmittedSignalSet, tuple[str, ...]]:
     lines: list[str] = []
     urls: list[str] = []
+    admitted = AdmittedSignalSet()
+    prose: list[str] = []
     for idx, row in enumerate(rows):
         if idx >= MAX_SIGNAL_SCAN or len(lines) >= limit:
             break
@@ -1363,23 +1392,39 @@ def _signal_rows(
         pub_date = _signal_published_date(row.get("published_at"))
         if pub_date is None or pub_date > cutoff:
             continue
-        title = _signal_field(row.get("title"))
-        source = _signal_field(row.get("source"))
-        summary = _signal_field(row.get("summary"))
-        raw_link = row.get("link")
-        link = ""
-        if isinstance(raw_link, str) and raw_link.strip():
-            candidate = raw_link.strip()
-            try:
-                webfetch.check_url(candidate)
-            except webfetch.UrlRefused:
-                candidate = ""
-            if candidate:
-                urls.append(candidate)
-                link = neutralise(candidate)
+        kind = str(row.get("source_kind") or "").strip().lower()
+        no_sum = kind == "filing" or (
+            kind == "vendor_email" and row.get("shared_excerpt_permitted") not in (1, True)
+        )
+        title, source = _signal_field(row.get("title")), _signal_field(row.get("source"))
+        summary = "" if no_sum else _signal_field(row.get("summary"))
+        discovered, link = _row_fetch_link(row)
+        if discovered is not None:
+            urls.append(discovered)
+        if not isinstance(raw_sid := row.get("source_id"), bool) and isinstance(raw_sid, int):
+            used_ex = bool(row["used_excerpt"]) if "used_excerpt" in row else bool(summary)
+            ae, ee = int(row.get("ai_epoch", 1)), int(row.get("excerpt_epoch", 1))
+            item = AdmittedSignalItem(
+                raw_sid, kind, str(row.get("source_url") or ""), used_ex, ae, ee
+            )
+            rs = row.get("signal_store_id")
+            admitted = admitted.add(
+                item, signal_store_id=rs if isinstance(rs, str) and rs else None
+            )
+        if kind == "vendor_email":
+            for raw in (row.get("title"), None if no_sum else row.get("summary")):
+                if isinstance(raw, str) and (cleaned := raw.strip()):
+                    prose.append(cleaned)
         lines.append(
             f"{len(lines) + 1}. ({pub_date.isoformat()} | {source}) {title} | {link} | {summary}"
         )
+    return lines, urls, admitted, tuple(dict.fromkeys(prose))
+
+
+def _signal_rows(
+    rows: Sequence[Mapping[str, Any]], cutoff: date, limit: int
+) -> tuple[list[str], list[str]]:
+    lines, urls, _, _ = _collect_signal_rows(rows, cutoff, limit)
     return lines, urls
 
 

@@ -65,6 +65,16 @@ THEMES: tuple[str, ...] = (
 )
 
 TAGS: frozenset[str] = frozenset(SECTORS + THEMES)
+MARKETS: tuple[str, ...] = (
+    "Leveraged Loans",
+    "High Yield Bonds",
+    "Investment Grade",
+    "CLOs",
+    "Private Credit",
+    "Rates & Macro",
+    "Primary Issuance",
+    "Distressed & LME",
+)
 MAX_TAGS = 3  # per story
 
 if len(TAGS) != len(SECTORS) + len(THEMES):  # a tag listed twice would hide a typo

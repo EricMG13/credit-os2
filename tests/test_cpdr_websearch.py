@@ -8,14 +8,16 @@ from __future__ import annotations
 import io
 import json
 import socket
+import sqlite3
 import unicodedata
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from test_handoff_loop import task
+from test_handoff_loop import GOOD, task
 from test_weblookup import (
     CUTOFF,
     NOW,
@@ -28,8 +30,11 @@ from test_weblookup import (
     ok,
 )
 
+from deploy_workflow.handoff_contract import HandoffTask
+from deploy_workflow.markdown_delivery import gap_limitations
 from deploy_workflow.model.handoff import ModuleTools, check_outgoing_query
 from deploy_workflow.model.redact import Redactor
+from deploy_workflow.owners.cpos import make_signal_story_search
 from deploy_workflow.research import webfetch, weblookup
 from deploy_workflow.research.contracts import ResearchError
 from deploy_workflow.research.weblookup import (
@@ -463,6 +468,49 @@ def test_efts_search_parses_hits_records_urls_and_enforces_ua_and_forms(tmp_path
 
 
 # 6. Read-only Signal archive (signal_search) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_cpdr_handoff_reports_unavailable_signal_with_other_findings(
+    tmp_path: Path, newline: str
+) -> None:
+    signal_dir = tmp_path / "signal"
+    signal_dir.mkdir()
+    with closing(sqlite3.connect(signal_dir / "signal.db")) as conn:
+        conn.executescript(
+            "CREATE TABLE sources (id INTEGER PRIMARY KEY, name TEXT NOT NULL);"
+            "CREATE TABLE stories (id INTEGER PRIMARY KEY, source_id INTEGER, title TEXT,"
+            " link TEXT, published_at TEXT, summary TEXT);"
+        )
+    search = make_signal_story_search(tmp_path, require_authority=True)
+    assert search is not None
+    work = tmp_path / "research"
+    lookup = WebLookup(RunScope(work, date(2024, 9, 30), "CP-DR"), Runtime(signal_search=search))
+    module_dir = tmp_path / "module"
+    module_dir.mkdir()
+    finding = f"## Findings{newline}100{newline}"
+
+    def check_filing(_task: HandoffTask, raw: bytes) -> tuple[str, ...]:
+        if finding.encode() in raw:
+            return ()
+        return ("Retain the filing amount of 100.",)
+
+    tools = ModuleTools(
+        replace(task(), module_id="CP-DR"),
+        module_dir,
+        check_filing,
+        lookup=lookup,
+        lookup_dir=work,
+    )
+    assert tools.signal_search("TransDigm").startswith("ERROR: signal_archive_unavailable:")
+    draft = GOOD.decode().replace("\n", newline).replace("100", "101")
+    assert "Retain the filing amount of 100." in tools.call("write_handoff", {"markdown": draft})
+    assert tools.call("edit_handoff", {"edits": [{"old": "101", "new": "100"}]}) == "ACCEPTED"
+    stored = (module_dir / "2.draft.md").read_bytes().decode()
+    assert finding in stored
+    gaps = gap_limitations(stored)
+    assert "cash unavailable" in gaps
+    assert sum("signal" in gap.casefold() and "unavailable" in gap.casefold() for gap in gaps) == 1
 
 
 def test_signal_search_filters_cutoff_neutralises_and_records_urls(tmp_path: Path) -> None:

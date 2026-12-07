@@ -48,6 +48,9 @@ class Entry:
     published: datetime | None
     summary: str
     category: str | None = None  # an Atom entry's first <category term>, whitespace collapsed
+    item_key: str | None = None  # explicit link_key override for non-URL items (vendor_email)
+    display_only_url: str | None = None
+    fetch_eligible: bool = True
 
 
 _BREAKS = frozenset({"br", "p", "div", "li", "tr", "td", "th", "h1", "h2", "h3", "h4", "hr"})

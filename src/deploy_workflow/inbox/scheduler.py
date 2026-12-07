@@ -37,6 +37,7 @@ from deploy_workflow.accounts.analyst_names import (
 )
 from deploy_workflow.context import load_context
 from deploy_workflow.credit_os_catalogue import summary_fields
+from deploy_workflow.handoff_contract import LegacySignalOrigin
 from deploy_workflow.inbox import activity, filing, layout, runs, startup
 from deploy_workflow.inbox.runs import Record
 from deploy_workflow.inbox.startup import StartupRefused
@@ -544,6 +545,7 @@ class Scheduler:
             newest_document_date=old.newest_document_date,
             resumed_from=old.id,
             retained_modules=tuple(h.module_id for h in plan.accepted),
+            signal_authority_required=True,
         )
 
     def _stage_resume_under_lock(
@@ -761,6 +763,7 @@ class Scheduler:
             cap=cap,
             approved_summary_limits=approval.limits(),
             newest_document_date=answers.get("newest_document_date", ""),
+            signal_authority_required=True,
         )
         submitted = self.now().astimezone(UTC)
         with (
@@ -1006,14 +1009,22 @@ class Scheduler:
             return "This approval predates Copilot routing. Open a new draft and review it."
         return ""
 
-    def _drop_approval_problem(self, record: Record, drop: Path, context: Path) -> str:
+    def _verify_drop_approval(
+        self, record: Record, drop: Path, context: Path
+    ) -> tuple[str, dict[str, LegacySignalOrigin]]:
         if context.is_symlink() or not context.is_file():
-            return _NO_CONTEXT.format(record.id)
-        if (record.config or record.resumed_from) and self._approval_digest(
-            record, drop
-        ) != record.digest:
-            return _CHANGED
-        return ""
+            return _NO_CONTEXT.format(record.id), {}
+        if record.resumed_from:
+            try:
+                approved = submissions.staged_resume_approval(self.layout, record, drop)
+            except (OSError, ValueError, TypeError):
+                return _CHANGED, {}
+            if approved.digest == record.digest:
+                return "", approved.legacy_signal_origins
+            return _CHANGED, {}
+        if record.config and self._submission_approval_digest(record, drop) != record.digest:
+            return _CHANGED, {}
+        return "", {}
 
     def _launch(self, record: Record) -> bool:
         """Start one run. True once it is recorded as started (and so counted for the day)."""
@@ -1024,11 +1035,12 @@ class Scheduler:
         if not os.path.lexists(drop) and record.submission and self._sealed(record).is_dir():
             return False  # its move is not finished yet (a failed rename): _finish_moves retries
         context = drop / "context.json"
-        if refusal := self._drop_approval_problem(record, drop, context):
+        refusal, legacy_origins = self._verify_drop_approval(record, drop, context)
+        if refusal:
             self._fail(record, refusal)
             return False
         try:
-            runs.command(  # a record that cannot become a command fails here, before it is counted
+            command = runs.command(  # reject unusable options before counting the run
                 self.layout,
                 record,
                 context,
@@ -1050,9 +1062,8 @@ class Scheduler:
             child = runs.start(
                 self.layout,
                 running,
-                context,
-                launcher=self.settings.launcher,
-                ruling=startup.STANDING_RULING,  # start-up proved settings.ruling is this file
+                command,
+                legacy_signal_origins=legacy_origins,
             )
         except (OSError, ValueError, TypeError) as error:
             # Documented fail-open: one record that cannot be turned into a command or started (a

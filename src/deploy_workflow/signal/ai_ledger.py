@@ -43,8 +43,10 @@ arbitrary sequences of calls, failures, crashes, two processes and month ends).
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -53,7 +55,8 @@ from typing import Literal
 from deploy_workflow.model.budget import exact_sum
 from deploy_workflow.model.pricing import money_text
 from deploy_workflow.model.transport import OVERALL_S
-from deploy_workflow.signal.store import StoreError, _utc_text, _write_transaction
+from deploy_workflow.signal import store
+from deploy_workflow.signal.store import FILING, MARKET, StoreError, _utc_text, _write_transaction
 
 CURRENCY = "USD"
 STALE_AFTER = timedelta(hours=1)
@@ -75,7 +78,7 @@ _NOT_SENT = "not_sent:%"  # the outcome of a call the adapter established was no
 
 _STORE_ID = re.compile(r"[0-9a-f]{16}", re.ASCII)
 
-Purpose = Literal["stories", "digest"]
+Purpose = Literal["stories", "digest", "briefing"]
 
 
 def is_busy(error: sqlite3.OperationalError) -> bool:
@@ -87,6 +90,83 @@ def is_busy(error: sqlite3.OperationalError) -> bool:
 
 class Refused(Exception):
     """No call is made: no cap is set, the pass is switched off, or the call would pass the cap."""
+
+
+class SourceRevoked(Refused):
+    """No call is made: an admitted source's sharing or AI permission was revoked."""
+
+
+@dataclass(frozen=True)
+class AdmittedSource:
+    """Source entitlement state captured when a prompt is assembled."""
+
+    source_id: int
+    source_kind: str
+    source_url: str
+    used_excerpt: bool
+    ai_epoch: int
+    excerpt_epoch: int
+
+    def vendor_row(self, issue_id: int, store_id: str) -> tuple[object, ...]:
+        row = (issue_id, store_id, self.source_id, self.source_url, int(self.used_excerpt))
+        return (*row, self.ai_epoch, self.excerpt_epoch)
+
+
+def row_ai_ok(row: sqlite3.Row | None) -> bool:
+    """Whether joined story+source `row` is approved and permitted for AI."""
+    if row is None or row["state"] != "approved":
+        return False
+    return row["source_kind"] not in (FILING, MARKET) and int(row["ai_permitted"]) == 1
+
+
+def story_policy_fields(row: sqlite3.Row) -> tuple[int, str, str, bool, int, int]:
+    """Unpack source identity, excerpt policy, and policy epochs from a joined story row."""
+    sid, kind, url = int(row["source_id"]), str(row["source_kind"]), str(row["source_url"])
+    ex = bool(row["shared_excerpt_permitted"])
+    return sid, kind, url, ex, int(row["ai_epoch"]), int(row["excerpt_epoch"])
+
+
+def source_entitled(
+    db: sqlite3.Connection, live: str | None, expected: str | None, src: AdmittedSource
+) -> bool:
+    """Whether `src` matches live store identity, approved AI state and epochs."""
+    if not live or (expected is not None and live != expected):
+        return False
+    sql = (
+        "SELECT state, kind, url, ai_permitted, shared_excerpt_permitted, ai_epoch, excerpt_epoch"
+        " FROM sources WHERE id = ?"
+    )
+    if (row := db.execute(sql, (src.source_id,)).fetchone()) is None or row[1] in (FILING, MARKET):
+        return False
+    base = (row[0], row[1], row[2], int(row[3]), int(row[5]))
+    want = ("approved", src.source_kind, src.source_url, 1, src.ai_epoch)
+    ex_bad = src.used_excerpt and (int(row[4]), int(row[6])) != (1, src.excerpt_epoch)
+    return base == want and not ex_bad
+
+
+def verify_sources(
+    db: sqlite3.Connection, expected: str | None, sources: tuple[AdmittedSource, ...]
+) -> None:
+    """Raise `SourceRevoked` if store identity or any admitted source changed."""
+    live = store.get_meta(db, "store_id")
+    bad_store = expected is not None and (not live or live != expected)
+    if bad_store or any(not source_entitled(db, live, expected, src) for src in sources):
+        raise SourceRevoked("source sharing or AI permission revoked")
+
+
+def live_story_rows(db: sqlite3.Connection, story_ids: Sequence[int]) -> dict[int, sqlite3.Row]:
+    """Return live story + source + AI rows keyed by story id."""
+    sql = (
+        "SELECT s.id, s.title, s.summary, s.link, src.name AS source, src.id AS source_id,"
+        " src.kind AS source_kind, src.url AS source_url, src.state,"
+        " src.shared_excerpt_permitted, src.ai_permitted, src.ai_epoch, src.excerpt_epoch,"
+        " a.why AS ai_why, a.signal AS ai_signal,"
+        " COALESCE(a.used_vendor_excerpt, 0) AS used_vendor_excerpt"
+        " FROM stories s JOIN sources src ON src.id = s.source_id LEFT JOIN story_ai a"
+        " ON a.story_id = s.id AND a.outcome = 'written'"
+        " WHERE s.id IN (SELECT value FROM json_each(?))"
+    )
+    return {int(row["id"]): row for row in db.execute(sql, (json.dumps(list(story_ids)),))}
 
 
 class ClaimLost(Refused):
@@ -357,8 +437,8 @@ def _prune(db: sqlite3.Connection, now: datetime) -> None:
     left while the service runs."""
     cut = now - NOT_SENT_KEPT
     db.execute(
-        "DELETE FROM ai_usage WHERE purpose IN ('stories', 'digest') AND reserved_at >= ?"
-        " AND reserved_at < ? AND status='settled' AND outcome LIKE ?",
+        "DELETE FROM ai_usage WHERE purpose IN ('stories', 'digest', 'briefing')"
+        " AND reserved_at >= ? AND reserved_at < ? AND status='settled' AND outcome LIKE ?",
         (_utc_text(cut - PRUNE_SPAN), _utc_text(cut), _NOT_SENT),
     )
 
@@ -385,6 +465,7 @@ def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold
     ruled_cap: Decimal,
     owner: str | None = None,
     claim: DigestClaim | None = None,
+    verify_entitlements: Callable[[sqlite3.Connection], None] | None = None,
 ) -> int:
     """Hold `usd` for one call and return the call's id; Refused when no call may be made.
 
@@ -397,15 +478,19 @@ def reserve(  # noqa: PLR0913 -- one call's record (purpose, configuration, hold
         raise StoreError("a reservation is a positive Decimal amount")
     if not isinstance(ruled_cap, Decimal) or not ruled_cap.is_finite() or ruled_cap <= 0:
         raise StoreError("the ruled cap is a positive Decimal amount")
-    if (purpose == "digest") != isinstance(owner, str):
-        raise StoreError("a digest call names its digest's owner, and only a digest call does")
+    if (purpose in ("digest", "briefing")) != isinstance(owner, str):
+        raise StoreError("a digest or briefing call names its owner, and only those calls do")
     month = month_of(now)
     with _write_transaction(db):
         _expire(db, now)  # committed whether or not the call is refused
         _prune(db, now)
-        refusal = _claim_refusal(db, owner, claim) or _refusal(
-            db, purpose, usd, now, ruled_cap, owner
-        )
+        refusal: Refused | None = _claim_refusal(db, owner, claim)
+        if refusal is None and verify_entitlements is not None:
+            try:
+                verify_entitlements(db)
+            except SourceRevoked as revoked:
+                refusal = revoked
+        refusal = refusal or _refusal(db, purpose, usd, now, ruled_cap, owner)
         if refusal is None:
             cur = db.execute(
                 "INSERT INTO ai_usage(purpose, owner, config_id, month, reserved_usd, status,"
@@ -492,7 +577,9 @@ __all__ = [
     "STALE_AFTER",
     "Month",
     "NameFull",
+    "Purpose",
     "Refused",
+    "SourceRevoked",
     "cap",
     "clear",
     "day_full",
