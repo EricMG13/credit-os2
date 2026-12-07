@@ -27,13 +27,14 @@ MARKETS_SET = frozenset(MARKETS)
 _ACCOUNT_ROLES = {"reader": "reader", "analyst": "writer", "admin": "owner"}
 WITHHELD_BRIEFING = "Withheld: a source used in this briefing is no longer available or permitted."
 _ATTRIBUTION_PREFIX = "briefing-attribution:"
+# The SQL literal must match _ATTRIBUTION_PREFIX.
 _BRIEFING_ROWS = (
     "SELECT b.*, p.value AS owner_display_name FROM briefings b"
-    f" LEFT JOIN meta p ON p.key = '{_ATTRIBUTION_PREFIX}' || b.owner"
+    " LEFT JOIN meta p ON p.key = 'briefing-attribution:' || b.owner"
 )
 _RUN_ROWS = (
     "SELECT r.*, p.value AS caller_display_name FROM briefing_runs r"
-    f" LEFT JOIN meta p ON p.key = '{_ATTRIBUTION_PREFIX}' || r.triggered_by"
+    " LEFT JOIN meta p ON p.key = 'briefing-attribution:' || r.triggered_by"
 )
 _B_SQL = _BRIEFING_ROWS + " WHERE b.id = ?"
 _RUN_ID = re.compile(r"[0-9A-Za-z._-]{1,80}")
