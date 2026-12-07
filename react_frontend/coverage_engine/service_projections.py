@@ -422,16 +422,27 @@ def csv_cell(row: Row, field: str, period: str | None) -> Any:
     return next((row[key] for key in keys if key in row), None)
 
 
-def unavailable_fields() -> list[dict[str, str]]:
-    """Every registered field live rows do not carry, with the reason, for `/meta`."""
-    return [{"id": s.id, "reason": s.supply} for s in vocab.fields() if s.supply != vocab.LIVE]
+def _available(spec: vocab.FieldSpec, rows: Sequence[Row]) -> bool:
+    return spec.supply == vocab.LIVE or (
+        spec.supply.startswith("gated:")
+        and any(vocab.row_record(row, spec, None) is not None for row in rows)
+    )
 
 
-def require_supplied(fields: Iterable[str]) -> None:
-    """Refuse a request that names a field live rows do not carry, naming the field and its gate."""
-    for field in fields:
+def unavailable_fields(rows: Sequence[Row] = ()) -> list[dict[str, str]]:
+    """The fields unavailable before the caller selects a recommendation reference."""
+    return [
+        {"id": spec.id, "reason": spec.supply}
+        for spec in vocab.fields()
+        if not _available(spec, rows)
+    ]
+
+
+def require_supplied(fields: Iterable[str], rows: Sequence[Row] = ()) -> None:
+    """Refuse fields missing from the authorized projection, naming the field and its gate."""
+    for field in dict.fromkeys(fields):
         spec = vocab.resolve(field)
-        if spec.supply != vocab.LIVE:
+        if not _available(spec, rows):
             raise qe.QueryError("field_not_available", detail=f"{spec.id}: {spec.supply}")
 
 

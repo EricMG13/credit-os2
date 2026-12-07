@@ -4,6 +4,13 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — #481 Coverage vocabulary and D282
+
+- **Candidate** · Uncommitted D282 patch on merge `90337b94bd9c1d83d12ec4f2bf4f3efd13673646` of PR head `bfdde8b1f` and main `8e9d40212bfd1259b325f95fb3932bff7b5e9aff`.
+- **Synthetic service fidelity** · A published 17-factor scorecard at credit 2 and a B loan at 400 bp and price 99 against five CLO names at 300 bp yielded `Modest OW` with `status=proposed`. Issuer detail, the `rec.final` filter, the tenor filter and selected-reference CSV matched their independent expectations. Replacing holdings at the same listing timestamp yielded `MW` on the new revision while the pinned revision still returned `Modest OW`.
+- **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
+- **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
+
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
 - **Scope:** Adds the standard-library-only `coverage_vocabulary` field registry at the bottom import layer and extends `.importlinter`. This is an additive registry with no production callers. Stacked PR #481 is its first consumer. The fixed answer key remains unchanged.

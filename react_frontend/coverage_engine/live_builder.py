@@ -14,7 +14,7 @@ from time import monotonic
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts.watchlists import WatchlistStore
-from deploy_workflow.cp2_scorecard import ScorecardError
+from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
@@ -94,11 +94,23 @@ def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> SignalRead:
     return monotonic(), reader.read(path, enabled=root is not None)
 
 
+def _standing_revision(layout: Layout, root: Path) -> str:
+    if not root.is_dir():
+        return "none"
+    listing = standing_portfolios.listing(layout)
+    content = {
+        key: sha256(raw).hexdigest()
+        for key in (item["key"] for item in listing["portfolios"])
+        if (raw := http_base.read_regular(root / f"{key}.json")) is not None
+    }
+    return _digest((listing, content)) if content else _digest(listing)
+
+
 def _portfolio_revisions(layout: Layout, preview: bool) -> tuple[str, tuple[tuple[str, str], ...]]:
     root = reference_portfolio.standing_root(layout)
     if preview or _has_symlink(root, layout.root):
         return "none", ()
-    standing = _digest(standing_portfolios.listing(layout)) if root.is_dir() else "none"
+    standing = _standing_revision(layout, root)
     filename = f"{reference_portfolio.KEY}.json"
     return standing, tuple(
         (folder, sha256(raw).hexdigest())
@@ -221,17 +233,18 @@ def _risks(handoffs: dict[str, list[Row]], as_of: str | None) -> Row:
     }
 
 
-def _scorecard(sections: list[Row] | None) -> Row:
+def _scorecard(sections: list[Row] | None) -> tuple[Row, Scorecard | None]:
     try:
         score = profiles.extract_scorecard(sections=sections)
     except ScorecardError:
-        return {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
-    return {"factors": score.factors, "assessments": score.assessments}
+        fields = {"factors": {}, "assessments": {}, "scorecardGap": "Malformed CP-2 scorecard."}
+        return fields, None
+    return {"factors": score.factors, "assessments": score.assessments}, score.scorecard
 
 
 def _issuer_row(
     workspace: Row, item: tuple[str, Row, Row], names: tuple[str, str], *, preview: bool
-) -> tuple[Row, Row]:
+) -> tuple[Row, Row, Scorecard | None]:
     key, run, entry = item
     issuer, name = names
     handoffs, sources = _handoffs(workspace, run, key)
@@ -254,6 +267,7 @@ def _issuer_row(
         view = profiles.extract_reader_projection(module_code=code, sections=content)
         passages += [view.bottom_line, *view.key_findings, *view.contrary_evidence]
         passages += [*view.limitations, *view.committee_challenge]
+    scorecard_fields, scorecard = _scorecard(handoffs.get("CP-2"))
     row = dict(
         key=issuer,
         name=name,
@@ -266,19 +280,20 @@ def _issuer_row(
         completeness={"report": bool(handoffs), "forecast": forecast.eligible},
         cp1=cp1,
         ratios=cp1["ratios"],
-        **_scorecard(handoffs.get("CP-2")),
+        **scorecard_fields,
         clearanceStatus=profiles.extract_clearance(sections=handoffs.get("CP-5")),
         postureStatus=profiles.extract_posture(sections=handoffs.get("CP-6")),
         runChanges=profiles.extract_run_changes(sections=handoffs.get("CP-8")),
         qualitativeText="\n".join(text for text in passages if text),
         **_risks(handoffs, as_of),
     )
-    return row, {
+    trace = {
         "formula": "Published handoffs",
         "scope": {"kind": "all"},
         "recommendationReference": {"kind": "none"},
         "operands": sources + [asdict(cell) for cell in data.cells],
     }
+    return row, trace, scorecard
 
 
 def build_live_universe(
@@ -306,9 +321,13 @@ def build_live_universe(
     }
     drawn = profiles.drawn_display_names(list(raw.values()))
     rows, traces = [], {}
+    scorecards = {}
     preview = deps.preview or principal.mode == "preview"
     for key, item in newest.items():
-        row, trace = _issuer_row(workspace, item, (key, drawn[raw[key]]), preview=preview)
+        row, trace, scorecard = _issuer_row(
+            workspace, item, (key, drawn[raw[key]]), preview=preview
+        )
+        scorecards[key] = scorecard
         row["completeness"].update(
             market=key in market_rows,
             signal=bool(stories.get(key)),
@@ -317,6 +336,11 @@ def build_live_universe(
         row.update(traceId=f"issuer-{key}", **market_rows.get(key, {"tranches": []}))
         traces[row["traceId"]] = trace
         rows.append(row)
+    portfolio_data = (
+        {}
+        if preview
+        else live_market.portfolio_data(deps.layout, workspace, rows, newest, scorecards)
+    )
     return {
         "universe": rows,
         "rvLoaded": bool(snap and snap.book),
@@ -325,7 +349,7 @@ def build_live_universe(
         "signalGeneration": projection.generation if projection else 0,
         "periods": sorted({period for row in rows for period in row["ratios"]}, key=chronological),
         "traces": traces,
-        **({} if preview else live_market.portfolio_data(deps.layout, workspace, rows, newest)),
+        **portfolio_data,
     }
 
 

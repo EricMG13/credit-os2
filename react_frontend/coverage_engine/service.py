@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -10,7 +10,7 @@ from functools import partial
 from hashlib import sha256
 from itertools import product
 from threading import Lock
-from typing import Any, cast
+from typing import Any
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -168,10 +168,11 @@ class CoverageService:
         self._authorize(principal, {})
         entry = self._resolve_entry(principal, requested_revision)
         payload = entry.payload
-        data = qe.build_meta(payload.get("universe", ()), rv_loaded=payload.get("rvLoaded", False))
+        rows = payload.get("universe", ())
+        data = qe.build_meta(rows, rv_loaded=payload.get("rvLoaded", False))
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
         data.update(project.metadata(payload, principal, self.authorizer))
-        data["unavailableFields"] = project.unavailable_fields()
+        data["unavailableFields"] = project.unavailable_fields(rows)
         store, account = self.watchlist_store, principal.account
         data["watchlists"] = (
             store.list_for(account) if store and account and principal.mode != "preview" else []
@@ -182,7 +183,7 @@ class CoverageService:
         context = self._authorize(principal, payload)
         scope, ref = context
         instruments = project.instrument_mode(payload)
-        normalized = self._validated(payload)
+        normalized = qe.validate_query_spec(payload)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         owner = entry.payload["_coveragePrincipal"]
         watchlist = self._watchlist(principal, scope) if scope["kind"] == "watchlist" else None
@@ -191,7 +192,9 @@ class CoverageService:
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
         rows = self._rows(principal, entry, scope, watchlist=watchlist)
-        result = qe.evaluate_query(tuple(project.project_rows(rows, ref, instruments)), normalized)
+        projected = tuple(project.project_rows(rows, ref, instruments))
+        project.require_supplied(self._query_fields(normalized), projected)
+        result = qe.evaluate_query(projected, normalized)
         tid = result.cohort_trace_id
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
@@ -307,22 +310,18 @@ class CoverageService:
         return self._envelope(entry, data)
 
     @staticmethod
-    def _validated(payload: Row) -> dict[str, Any]:
-        """The canonical spec, refused if it names a field live rows do not carry."""
-        spec = qe.validate_query_spec(payload)
-        project.require_supplied(qe.spec_fields(spec))
+    def _query_fields(spec: Row) -> list[str]:
+        fields = qe.spec_fields(spec)
         if metric := spec.get("cohortMetric"):
-            project.require_supplied([metric])
-        return spec
+            fields.append(metric)
+        return fields
 
     @staticmethod
     def _export_columns(payload: Row, *, instruments: bool) -> list[str]:
         """The requested columns the export may carry, as requested.
 
-        A malformed id is dropped, as before. A well-formed id the vocabulary does not hold, or one
-        live rows do not carry, is refused by name; a `legacy:` id in either case is dropped, as
-        before. A registered id that is not exportable, or not offered in the request's mode, is
-        dropped."""
+        Drop malformed ids, unavailable legacy ids, and fields that are not exportable in
+        the requested mode. An unknown canonical id is refused by name."""
         columns = []
         for name in project.strings(payload.get("columns", ("issuer.name",)), "columns"):
             if not qe._allowed(name):
@@ -334,7 +333,6 @@ class CoverageService:
                 raise qe.QueryError("unknown_field", detail=name)
             if legacy and spec.supply != vocab.LIVE:
                 continue  # a v1 column live rows do not carry is dropped, as before
-            project.require_supplied([spec.id])
             if spec.export and (instruments or "issuers" in spec.modes):
                 columns.append(name)
         return columns
@@ -345,10 +343,11 @@ class CoverageService:
         columns = self._export_columns(payload, instruments=instruments)
         if not columns:
             raise ValueError("export: at least one permitted column is required")
-        spec = self._validated(dict(payload, page={}))
+        spec = qe.validate_query_spec(dict(payload, page={}))
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
-        rows = project.project_rows(self._rows(principal, entry, scope), ref, instruments)
-        result = qe.evaluate_query(cast(Sequence[Row], rows), spec, unpaged=True)
+        rows = tuple(project.project_rows(self._rows(principal, entry, scope), ref, instruments))
+        project.require_supplied([*self._query_fields(spec), *columns], rows)
+        result = qe.evaluate_query(rows, spec, unpaged=True)
         period = spec.get("periodKey")
         cells = (tuple(project.csv_cell(row, f, period) for f in columns) for row in result.rows)
         numeric = {i for i, f in enumerate(columns) if qe._is_numeric_field(f)}

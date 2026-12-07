@@ -17,11 +17,13 @@ from rv_book_workbook import build_rv_book
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.cp2_scorecard import ASSESSMENTS, FACTORS
 from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
 from react_frontend.coverage_engine import live_builder as live
+from react_frontend.coverage_engine import query_engine as qe
 from react_frontend.coverage_engine import signal_projection as signal
 from react_frontend.coverage_engine.authz import Principal
 from react_frontend.coverage_engine.signal_projection import SignalProjectionPublisher
@@ -36,11 +38,12 @@ def _record(folder: str, **values: Any) -> runs.Record:
     return runs.Record(folder, "credit_snapshot", folder, "finished", NOW.isoformat(), **values)
 
 
-def _publish(layout: Layout) -> bytes:
+def _publish(layout: Layout, scorecard: str = "") -> bytes:
     handoff = (
         "## Findings\n### Bottom line\nCash conversion held up.\nBasis: internal-evidence\n\n"
         "### Key findings\nLiquidity improved.\n\n"
-        "## Next module\nDo not index this handoff instruction.\n"
+        + scorecard
+        + "\n## Next module\nDo not index this handoff instruction.\n"
     )
     digest = hashlib.sha256(handoff.encode()).hexdigest()
     output = {"id": "out", "module": "CP-2", "run": "latest", "sha256": digest}
@@ -161,6 +164,89 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
         runs_root.symlink_to(runs_root.rename(tmp_path / "relocated"))
         assert not live.build_snapshot_key(deps, LOCAL, reader).run_portfolio_revisions
         assert all(p["portfolioScope"] == "standing" for p in svc.meta(LOCAL)["data"]["portfolios"])
+
+
+def test_loaded_standing_reference_proposes_modest_ow(tmp_path: Path) -> None:
+    """Replay the frozen profile example: credit 2, B loan at 400 bp, five names at 300 bp."""
+    layout = Layout(tmp_path)
+    scorecard = (
+        "### T2.13 - Credit scorecard\n"
+        "| Factor | Level | Basis |\n"
+        "| --- | --- | --- |\n"
+        + "".join(f"| {name} | 2 | Synthetic evidence |\n" for name in FACTORS)
+        + "\n### T2.14 - Credit assessment\n"
+        "| Assessment | View | Basis |\n"
+        "| --- | --- | --- |\n"
+        + "".join(
+            f"| {name} | {views[0]} | Synthetic evidence |\n" for name, views in ASSESSMENTS.items()
+        )
+    )
+    _publish(layout, scorecard)
+    positions = tuple(
+        portfolios.Position(
+            i + 1,
+            borrower=f"Borr {i}",
+            asset_type="loan",
+            rating_bucket="B",
+            discount_margin=Decimal(300),
+            mid_price=Decimal(99),
+        )
+        for i in range(5)
+    )
+    store = portfolios.Store(reference_portfolio.standing_root(layout))
+    portfolio = portfolios.Portfolio(
+        "clo", "CLO", "clo", NOW.date(), NOW.astimezone(UTC), (), positions
+    )
+    store.save(portfolio)
+    rv = build_rv_book(
+        tmp_path / "rv.xlsx",
+        extra_columns={"telecoms": {"Mid": {0: 99}}},
+        edits={"telecoms": {(0, "Loan Type"): "TL B", (0, "Mid 3Y DM"): 400}},
+    )
+    desk = Desk(tmp_path, lambda: NOW)
+    desk.configure(Options(str(rv), enabled=True))
+    desk.refresh_due()
+    assert SignalProjectionPublisher(tmp_path).publish_candidate(
+        3, {"identities": [{"library_key": "acme", "name": "Amber Field Lux Sarl"}]}
+    )
+    deps = live.LiveDeps(layout, desk, signal_root=tmp_path, clock=lambda: NOW)
+    svc, reader = live.make_coverage_service(deps)
+    with closing(desk), closing(reader):
+        unselected = svc.issuer(LOCAL, "acme")
+        assert unselected is not None and "finalRecommendation" not in unselected["data"]
+        reference = {"kind": "standing", "key": "clo"}
+        selected = svc.issuer(LOCAL, "acme", rec_ref=reference)
+        assert selected is not None
+        row = selected["data"]
+        assert row["ratingBucket"] == "B" and row["rv"]["mid_3y_dm"] == "400"
+        assert set(row["factors"].values()) == {2}
+        assert (row.get("status"), row.get("finalRecommendation")) == ("proposed", "Modest OW")
+        assert (row["creditScore"], row["valuationScore"], row["capped"]) == (2, 1, False)
+        rec_filter = {"op": "eq", "field": "rec.final", "value": "Modest OW"}
+        matched = svc.query(LOCAL, {"recommendationReference": reference, "filter": rec_filter})
+        assert [item["key"] for item in matched["data"]["rows"]] == ["acme"]
+        with pytest.raises(qe.QueryError, match="^field_not_available$"):
+            svc.query(LOCAL, {"filter": rec_filter})
+        tenor_filter = {"op": "eq", "field": "rv.tenor_bucket", "value": "under 3 years"}
+        tenor = svc.query(LOCAL, {"filter": tenor_filter})
+        assert [item["key"] for item in tenor["data"]["rows"]] == ["acme"]
+        csv, _ = svc.export_csv(
+            LOCAL, {"recommendationReference": reference, "columns": ["issuer.name", "rec.final"]}
+        )
+        assert csv.decode().splitlines() == ["issuer.name,rec.final", "Acme,Modest OW"]
+
+        # Replacing the holdings with the same listing metadata must refresh the valuation.
+        changed = tuple(replace(position, discount_margin=Decimal(400)) for position in positions)
+        store.save(replace(portfolio, positions=changed))
+        updated = svc.issuer(LOCAL, "acme", rec_ref=reference)
+        assert updated is not None
+        assert updated["snapshotRevision"] != selected["snapshotRevision"]
+        assert updated["data"]["finalRecommendation"] == "MW"
+        assert updated["data"]["referenceContentSha256"] != row["referenceContentSha256"]
+        pinned = svc.issuer(
+            LOCAL, "acme", rec_ref=reference, requested_revision=selected["snapshotRevision"]
+        )
+        assert pinned is not None and pinned["data"]["finalRecommendation"] == "Modest OW"
 
 
 def test_stalled_signal_is_read_once_per_request(
