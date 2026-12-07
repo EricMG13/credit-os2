@@ -2,13 +2,20 @@ import type { ReactNode } from "react";
 import { displayNumber } from "@/utils/displayNumber";
 import { periodLabel } from "@/utils/periodLabel";
 import { withoutInstrumentCode } from "../drawnNames";
-import { blocked, evidencePath, type OutputEntry, type Row, type Table } from "../publishedReport";
+import {
+  blocked,
+  classifySections,
+  evidencePath,
+  type OutputEntry,
+  type Row,
+  type Table,
+} from "../publishedReport";
 import { PublishedSource } from "./PublishedTrace";
 import { basisText } from "./leads/foundation/foundationData";
 import { financialCell } from "./leads/foundation/financialSlots";
 import { readCell } from "./leads/kit/numbers";
 import { safeText } from "./leads/kit/reader";
-import { allTables, columnOf, latestReportedItem, tableUnder } from "./leads/kit/tables";
+import { columnOf, latestReportedItem, tableUnder } from "./leads/kit/tables";
 import { registerCandidates, uniqueColumnOf } from "./leads/read";
 import type { LeadProps } from "./leads/types";
 import { scrollRegion } from "./overview/useFrameWidth";
@@ -86,9 +93,18 @@ function spreadText(t: Table, row: Row, pw?: string | null): string {
 
 function capitalGroups(entry: OutputEntry) {
   const register = registerCandidates(entry, "T4.18", (table) => table.rows.length > 0).tables;
-  const chart = allTables(entry)
-    .filter(({ heading, table }) => heading === DEBT_STACK && table.rows.length > 0)
-    .map(({ table }) => table);
+  const firstTopLevel = entry.sections.findIndex(({ level }) => level === 2);
+  const chart = classifySections(entry.sections)
+    .filter(({ role, section }, index) => {
+      // Older handoffs can write standalone chart headings without a Findings parent.
+      const standalone = role === "registers" && (firstTopLevel < 0 || index < firstTopLevel);
+      return section.heading === DEBT_STACK && (role === "drawing" || standalone);
+    })
+    .flatMap(({ section }) =>
+      section.blocks.filter(
+        (block): block is Table => block.type === "table" && block.rows.length > 0,
+      ),
+    );
   return [
     { label: GROUP_REGISTER, tables: register },
     { label: GROUP_CHART, tables: chart },
