@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 import test_changes as seam
+import test_changes_direction as direction
 from library_fixtures import (
     FINDING_ROW,
     make_custom_run,
@@ -25,7 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 from deploy_workflow import http_base, update_library
 from deploy_workflow.changes_check import cp8_issues
+from deploy_workflow.handoff_contract import HandoffTask
+from deploy_workflow.handoff_delivery import MarkdownLayout, MarkdownRoute
 from deploy_workflow.library_index import Refused
+from deploy_workflow.owners.cpos_launch import checker, method_text
 
 PREFIX = "window.CREDIT_OS_DATA="
 HOSTILE = '</script><script>alert(1)</script><!-- & "quoted"  '
@@ -729,6 +733,193 @@ def run_with_cp8(workspace: Path, text: str) -> Path:
     ).parent.parent
     with_changes(run, pack=json.dumps(SEAM_PACK).encode())
     return run
+
+
+# The answer key calls the pathway "full". Publication requires its registered ID.
+SYNTHETIC_FULL_PATHWAY = "credit_snapshot"
+SYNTHETIC_FULL_PATHWAYS = (SYNTHETIC_FULL_PATHWAY, SYNTHETIC_FULL_PATHWAY)
+
+
+def publish_synthetic_direction(workspace: Path, text: str, pack: bytes) -> tuple[dict, dict]:
+    run = current_run(
+        workspace,
+        "acme-full-002",
+        issuer_id="acme",
+        issuer_name="Acme Synthetic",
+        as_of="2025-09-30",
+        pathway=SYNTHETIC_FULL_PATHWAY,
+        modules=("CP-2", "CP-8"),
+        cp8=text,
+        answers={"CP-2": direction.SYNTHETIC_CURRENT_CP2.decode()},
+    )
+    with_changes(run, pack=pack)
+    update_library.update_library(workspace)
+    data = data_of(workspace)
+    assert data["activity"]["excluded"] == []
+    store = data["workspace"]
+    listed = next(run for run in store["runs"].values() if run["folder"] == "acme-full-002")
+    assert listed["changes"]["problem"] is None
+    return listed["changes"]["verdicts"], store
+
+
+@pytest.mark.parametrize(
+    ("earlier", "comparison", "ending"),
+    [
+        (
+            direction.SYNTHETIC_PRIOR_CP2,
+            ("Stable", "Comparable", direction.SYNTHETIC_COMPARABLE_REASON, "comparable"),
+            "\n",
+        ),
+        (
+            direction.SYNTHETIC_PRIOR_CP2,
+            ("Stable", "Comparable", direction.SYNTHETIC_COMPARABLE_REASON, "comparable"),
+            "\r\n",
+        ),
+        (
+            direction.SYNTHETIC_PRIOR_CP2,
+            (
+                "Stable",
+                "Not comparable",
+                "The earlier credit analysis defined direction differently.",
+                "not_comparable",
+            ),
+            "\n",
+        ),
+        (
+            direction.SYNTHETIC_NO_ASSESSMENT,
+            (None, "Not assessed", "The earlier run states no Credit Direction.", "not_assessed"),
+            "\n",
+        ),
+    ],
+    ids=["A-LF", "A-CRLF", "B", "C"],
+)
+def test_synthetic_direction_passes_full_launch_check_and_publishes_the_store_line(
+    tmp_path, earlier, comparison, ending
+):
+    view, comparability, reason, state = comparison
+    sources, pack = direction.synthetic_direction_inputs(
+        earlier=earlier, pathways=SYNTHETIC_FULL_PATHWAYS
+    )
+    text = direction.synthetic_direction_handoff(
+        earlier=earlier,
+        view=view or "Not stated",
+        comparability=comparability,
+        reason=reason,
+        pathways=SYNTHETIC_FULL_PATHWAYS,
+    ).replace("\n", ending)
+    raw = text.encode()
+    task = HandoffTask(
+        run=direction.synthetic_plan(prior=direction.synthetic_prior()).run.model_copy(
+            update={"pathway": SYNTHETIC_FULL_PATHWAY, "case_kind": "public"}
+        ),
+        module_id="CP-8",
+        instructions=method_text("CP-8").encode(),
+        sources={**sources, "changes.json": pack},
+        handoffs=direction.SYNTHETIC_CURRENT_HANDOFFS,
+        attempt=1,
+        feedback=(),
+    )
+    layout = MarkdownLayout(
+        blocks=("credit-view",),
+        routes=(
+            MarkdownRoute(
+                module_id="CP-2", heading="Bottom line", kind="prose", block_id="credit-view"
+            ),
+        ),
+        scope="Synthetic credit direction comparison.",
+    )
+    assert json.loads(pack)["schema"] == "cpos-changes/4"
+    assert checker(layout)(task, raw) == ()
+
+    verdicts, store = publish_synthetic_direction(tmp_path, text, pack)
+    digest = hashlib.sha256(raw).hexdigest()
+    assert verdicts["credit_direction"] == {
+        "state": state,
+        "reason": reason,
+        "earlier": {
+            "run": "acme-full-001",
+            "as_of": "2024-09-30",
+            "assessment": view,
+            "source": {"module": "CP-2", "sha256": hashlib.sha256(earlier).hexdigest()},
+        },
+        "current": {
+            "run": "acme-full-002",
+            "as_of": "2025-09-30",
+            "assessment": "Deteriorating",
+            "source": {
+                "module": "CP-2",
+                "sha256": hashlib.sha256(direction.SYNTHETIC_CURRENT_CP2).hexdigest(),
+            },
+        },
+        "source": {"module": "CP-8", "sha256": digest, "line": 57},
+    }
+    section = next(
+        s for s in store["handoffs"][digest] if s["heading"] == "Credit direction comparison"
+    )
+    assert section["blocks"][0]["rows"][0]["line"] == verdicts["credit_direction"]["source"]["line"]
+    assert store["issues"] == []
+
+
+def test_synthetic_direction_unreadable_register_publishes_a_gap_and_records_one_issue(tmp_path):
+    _, pack = direction.synthetic_direction_inputs(pathways=SYNTHETIC_FULL_PATHWAYS)
+    text = direction.synthetic_direction_handoff(
+        reason="Not stated", pathways=SYNTHETIC_FULL_PATHWAYS
+    )
+    verdicts, store = publish_synthetic_direction(tmp_path, text, pack)
+    comparison = verdicts["credit_direction"]
+    assert comparison["state"] == "not_assessed"
+    assert comparison["reason"] == "CP-8's Credit Direction comparison could not be read."
+    assert comparison["source"]["line"] is None
+    assert comparison["earlier"]["assessment"] == "Stable"
+    assert comparison["current"]["assessment"] == "Deteriorating"
+    assert store["issues"] == [
+        "acme-full-002: CP-8's Credit Direction comparison could not be read."
+    ]
+
+
+def test_synthetic_direction_short_separator_publishes_a_gap_and_records_one_issue(tmp_path):
+    _, pack = direction.synthetic_direction_inputs(pathways=SYNTHETIC_FULL_PATHWAYS)
+    text = direction.synthetic_direction_handoff(pathways=SYNTHETIC_FULL_PATHWAYS)
+    header = direction.SYNTHETIC_DIRECTION_COLUMNS
+    accepted = f"{header}\n| --- | --- | --- | --- | --- |"
+    assert text.count(accepted) == 1
+    refused = text.replace(accepted, f"{header}\n| --- | --- |")
+
+    verdicts, store = publish_synthetic_direction(tmp_path, refused, pack)
+
+    comparison = verdicts["credit_direction"]
+    assert comparison["state"] == "not_assessed"
+    assert comparison["reason"] == "CP-8's Credit Direction comparison could not be read."
+    assert comparison["source"]["line"] is None
+    assert store["issues"] == [
+        "acme-full-002: CP-8's Credit Direction comparison could not be read."
+    ]
+
+
+@pytest.mark.parametrize(
+    "register", ["absent", "legacy", "extra"], ids=["D", "D2", "extra-heading"]
+)
+def test_synthetic_direction_absent_pack_key_has_no_published_record_or_issue(tmp_path, register):
+    _, pack = direction.synthetic_direction_inputs(enabled=False, pathways=SYNTHETIC_FULL_PATHWAYS)
+    text = direction.synthetic_direction_handoff(pathways=SYNTHETIC_FULL_PATHWAYS)
+    if register != "extra":
+        text = re.sub(
+            r"### Credit direction comparison\n.*?(?=### Cross-run trajectory)",
+            "",
+            text,
+            flags=re.DOTALL,
+        )
+    if register == "legacy":
+        text = text.replace(
+            "\n\n### What changed: the analysis",
+            "\n| Credit Direction | Stable | Deteriorating | Unresolved | "
+            "Not comparable: the earlier assessment uses a different direction definition. |"
+            "\n\n### What changed: the analysis",
+        )
+    assert cp8_issues(text, json.loads(pack)) == ()
+    verdicts, store = publish_synthetic_direction(tmp_path, text, pack)
+    assert "credit_direction" not in verdicts
+    assert store["issues"] == []
 
 
 @pytest.mark.parametrize("case", seam.SEAM["measure_rows"], ids=lambda c: c["name"])

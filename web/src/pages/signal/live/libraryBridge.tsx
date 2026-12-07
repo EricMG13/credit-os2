@@ -57,6 +57,7 @@ export type LibraryIssuerSummary = {
 
 type SignalLibraryValue = {
   issuers: ReadonlyMap<string, LibraryIssuerSummary>;
+  linkedKeys: ReadonlyMap<string, string>;
   /** Read the service's links again: an issuer write may have linked or unlinked one. */
   refreshLinks: () => void;
   inboundIssuer: string | null;
@@ -184,25 +185,28 @@ async function readLinks(signal: AbortSignal): Promise<readonly SignalLink[]> {
   return [];
 }
 
+function resolvedLinkKeys(links: readonly SignalLink[]): ReadonlyMap<string, string> {
+  const keyOfName = new Map<string, string | null>();
+  for (const { name, libraryKey } of links) {
+    const key = normalizeKey(name);
+    if (!key) continue;
+    const seen = keyOfName.get(key);
+    keyOfName.set(key, seen === undefined || seen === libraryKey ? libraryKey : null);
+  }
+  return new Map(
+    [...keyOfName].flatMap(([name, key]) => (key === null ? [] : [[name, key] as const])),
+  );
+}
+
 /** Each linked Signal issuer's name pointing at its linked Library issuer's summary; nothing else
  * links a Signal issuer to the Library (the service decides: explicit link, SEC number, ticker, name). */
 export function withLinks(
   byKey: ReadonlyMap<string, LibraryIssuerSummary>,
   links: readonly SignalLink[],
 ): ReadonlyMap<string, LibraryIssuerSummary> {
-  // Each normalised name's one Library key, or null once two alike names disagree: whether the
-  // Library holds a summary for a key does not decide whether the names are ambiguous.
-  const keyOfName = new Map<string, string | null>();
-  for (const { name, libraryKey } of links) {
-    const key = normalizeKey(name);
-    if (!key) continue;
-    const seen = keyOfName.get(key);
-    // Two Signal names that read alike but link to different Library issuers: link neither.
-    keyOfName.set(key, seen === undefined || seen === libraryKey ? libraryKey : null);
-  }
   const map = new Map<string, LibraryIssuerSummary>();
-  for (const [key, libraryKey] of keyOfName) {
-    const hit = libraryKey === null ? undefined : byKey.get(libraryKey);
+  for (const [key, libraryKey] of resolvedLinkKeys(links)) {
+    const hit = byKey.get(libraryKey);
     if (hit) map.set(key, hit);
   }
   return map;
@@ -234,6 +238,7 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
   }, []);
   // A Signal issuer's name reaches its Library issuer only through the service's link (explicit,
   // or automatic by SEC number, ticker or exact name), so Signal and Coverage agree.
+  const linkedKeys = useMemo(() => resolvedLinkKeys(links), [links]);
   const issuers = useMemo(() => withLinks(base, links), [base, links]);
 
   useEffect(() => {
@@ -290,11 +295,17 @@ export function SignalLibraryProvider({ route, children }: { route: string; chil
     setDismissedIssuer(rawInbound);
   }, [rawInbound]);
   const value = useMemo<SignalLibraryValue>(
-    () => ({ issuers, refreshLinks, inboundIssuer, dismissInboundIssuer }),
-    [issuers, refreshLinks, inboundIssuer, dismissInboundIssuer],
+    () => ({ issuers, linkedKeys, refreshLinks, inboundIssuer, dismissInboundIssuer }),
+    [issuers, linkedKeys, refreshLinks, inboundIssuer, dismissInboundIssuer],
   );
 
   return <SignalLibraryContext value={value}>{children}</SignalLibraryContext>;
+}
+
+const EMPTY_KEYS: ReadonlyMap<string, string> = new Map();
+
+export function useLibraryIssuerKeys(): ReadonlyMap<string, string> {
+  return useContext(SignalLibraryContext)?.linkedKeys ?? EMPTY_KEYS;
 }
 
 /** Looks up the Library issuer linked to a Signal name from /connected/signal-linked; returns null when absent or static. */

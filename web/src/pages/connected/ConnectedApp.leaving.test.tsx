@@ -512,7 +512,11 @@ describe("unified CleanShell across connected routes", () => {
       render(<ConnectedApp path={path} mode="synthetic" />);
       expect(await screen.findByText(settledText, {}, { timeout: 10_000 })).toBeVisible();
       const banner = within(screen.getByRole("banner"));
-      expect(banner.getByRole("button", { name: "Search, open command palette" })).toBeVisible();
+      expect(
+        banner.getByRole("button", {
+          name: "Search issuers, watchlists, or metrics…, open command palette",
+        }),
+      ).toBeVisible();
       expect(banner.queryByRole("button", { name: "Compact" })).toBeNull();
       const rail = within(screen.getByRole("navigation", { name: "Areas" }));
       expect(rail.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");

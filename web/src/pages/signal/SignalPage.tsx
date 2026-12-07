@@ -1,3 +1,5 @@
+import { SignalCompanionsContext } from "./companions";
+import { useLibraryIssuerKeys } from "./live/libraryBridge";
 import { RememberFeedThread } from "./threadOrigin";
 // One Signal address: picks the scene, then what the frame holds.
 import { UNLINKED_KEY } from "./settings/IssuerLinks";
@@ -9,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
 } from "react";
 import { Alert } from "@/components/alert/Alert";
@@ -189,6 +192,12 @@ function missing(title: string, back: ReactNode): PageContent {
   };
 }
 
+function SignalFeed(props: ComponentProps<typeof FeedPage>) {
+  const companions = useContext(SignalCompanionsContext);
+  const linkedKeys = useLibraryIssuerKeys();
+  return <FeedPage {...props} companions={companions} linkedKeys={linkedKeys} />;
+}
+
 function feedFor(
   scene: SignalScene,
   params: Record<string, string>,
@@ -202,7 +211,7 @@ function feedFor(
   return {
     current: { kind: "view", id },
     body: (
-      <FeedPage
+      <SignalFeed
         scene={scene}
         key={`${scene.id}/feed/${id}`}
         title={VIEWS[id]}
@@ -234,7 +243,7 @@ function topicFor(
   return {
     current: { kind: "topic", id: topic.id },
     body: (
-      <FeedPage
+      <SignalFeed
         scene={scene}
         key={`${scene.id}/topic/${topic.id}`}
         title={topic.name}
@@ -269,7 +278,7 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
   return {
     current: { kind: "issuer", id: issuer.id },
     body: (
-      <FeedPage
+      <SignalFeed
         scene={scene}
         key={`${scene.id}/issuer/${issuer.id}`}
         title={issuer.name}

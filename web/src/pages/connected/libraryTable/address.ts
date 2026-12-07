@@ -8,6 +8,8 @@ const PARAMS = {
   pathway: "pathway",
   rating: "rating",
   period: "period",
+  portfolio: "portfolio",
+  watchlist: "watchlist",
 } as const satisfies Record<keyof LibraryFilters, string>;
 
 /** A saved address from before G-19 writes "all" for no choice; it reads as none. */
@@ -24,6 +26,8 @@ export function filtersFromAddress(search: string = window.location.search): Lib
     pathway: chosen(query.get(PARAMS.pathway)),
     rating: chosen(query.get(PARAMS.rating)),
     period: chosen(query.get(PARAMS.period)),
+    portfolio: chosen(query.get(PARAMS.portfolio)),
+    watchlist: chosen(query.get(PARAMS.watchlist)),
   };
 }
 

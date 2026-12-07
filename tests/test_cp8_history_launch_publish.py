@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 from canned_r07_tables import current_answer
+from fixtures.canned_provider_launcher import credit_direction_lines
 from library_fixtures import make_custom_run, make_run
 from test_cpos_launch import (
     AS_OF,
@@ -61,9 +62,10 @@ PRIOR_TABLES = (
 LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.MULTILINE)
 
 
-def cp8_answer(context: dict) -> str:
+def cp8_answer(context: dict, out: Path) -> str:
     """CP-8's answer to the pair of runs below, hand-written. The ledger rows are read off the
     handoffs CP-OS supplied (every current limitation is new; the earlier one is not stated)."""
+    pack = json.loads((out / "inputs" / context["sources"]["changes.json"]).read_bytes())
     modules = list(context["handoffs"])
     lines = ["# CP-8", "", "## Request", f"{ISSUER} as of {AS_OF}.", "", "## Sources", ""]
     lines += [f"- {n} {h}" for n, h in context["sources"].items()]
@@ -151,6 +153,7 @@ def cp8_answer(context: dict) -> str:
             number += 1
             lines.append(f"| — | C{number} | {text} | New | — |")
     lines += [
+        *credit_direction_lines(pack),
         "",
         "## Calculations",
         "",
@@ -229,7 +232,14 @@ def result(out: Path) -> tuple[dict, dict]:
     return workflow, json.loads((receipt.parent / "changes.json").read_bytes())
 
 
-def assert_history(workspace: Path, out: Path, priors: list[str], dates: list[tuple[str, str]]):
+def assert_history(
+    workspace: Path,
+    out: Path,
+    priors: list[str],
+    dates: list[tuple[str, str]],
+    *,
+    direction_reason: str = "A Credit Direction view is missing from the earlier run.",
+):
     """`priors`: the admitted run folders, oldest first; `dates`: (as_of, pathway) of every row."""
     workflow, pack = result(out)
     assert pack["schema"] == "cpos-changes/4"
@@ -264,6 +274,16 @@ def assert_history(workspace: Path, out: Path, priors: list[str], dates: list[tu
     published, problem = update_library.pack_of(workspace, listed["cur"], library.deliveries["cur"])
     assert problem is None
     assert published == pack
+    update_library.publish(workspace)
+    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
+    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    direction = data["workspace"]["runs"]["cur"]["changes"]["verdicts"]["credit_direction"]
+    assert (
+        direction["earlier"]["assessment"],
+        direction["current"]["assessment"],
+        direction["state"],
+        direction["reason"],
+    ) == (None, "Stable", "not_assessed", direction_reason)
     return pack
 
 
@@ -306,7 +326,9 @@ def test_two_eligible_earlier_runs_are_pinned_compared_and_published(tmp_path):
         ("2024-12-31", "credit_snapshot"),
         (AS_OF, "credit_snapshot"),
     ]
-    provider.answer = canned(lambda c: covenant_answer(c, routes), cp8_answer, dates)
+    provider.answer = canned(
+        lambda c: covenant_answer(c, routes), lambda c: cp8_answer(c, out), dates
+    )
     assert main([*argv, *LIVE]) == 0
     assert tuple(c[0] for c in provider.calls) == (*SNAPSHOT_MODULES, "CP-8")
     pack = assert_history(workspace, out, ["z-older", "a-newer"], dates)
@@ -324,7 +346,10 @@ def test_a_named_prior_folder_pins_only_that_run(tmp_path):
     workspace, out, argv, routes = snapshot_workspace(tmp_path, matching="z-older")
     dates = [("2024-09-30", "earnings_update"), (AS_OF, "credit_snapshot")]
     provider.answer = canned(
-        lambda c: covenant_answer(c, routes), cp8_answer, dates, longitudinal=across_pathways
+        lambda c: covenant_answer(c, routes),
+        lambda c: cp8_answer(c, out),
+        dates,
+        longitudinal=across_pathways,
     )
     assert main([*argv, "--prior", "z-older", *LIVE]) == 0
     assert_history(workspace, out, ["z-older"], dates)
@@ -358,16 +383,21 @@ def test_prior_none_produces_no_cp8_although_history_is_eligible(tmp_path):
 CUSTOM = ("CP-0", "CP-1", "CP-1A", "CP-2")
 
 
-def custom_cp8(context: dict) -> str:
+def custom_cp8(context: dict, out: Path) -> str:
     """`cp8_answer` for a pair of custom runs with the same modules: no module is new, and the
     four earlier new-format handoffs each state the limitation "Synthetic." (E1 to E4)."""
     lines = []
-    for line in cp8_answer(context).split("\n"):
+    for line in cp8_answer(context, out).split("\n"):
         if line.startswith("| Module ("):
             name = line.split("|")[1].strip()
             line = f"| {name} | Unchanged | None | No material change. |"
         elif line.startswith("| E1, E2 |"):
             line = "| E1, E2, E3, E4 | — | Synthetic. | No longer stated | — |"
+        elif line.startswith("| Credit Direction |"):
+            line = line.replace(
+                "| A Credit Direction view is missing from the earlier run. |",
+                "| The earlier credit analysis has no credit assessment table. |",
+            )
         elif line.startswith("- The earlier run was in the earlier format"):
             line = "- Lead: Synthetic data only\n  Synthetic data only."
         elif line in LEADS:
@@ -447,7 +477,8 @@ def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modul
     out = workspace / "runs/cur"
     dates = [("2024-09-30", "custom"), ("2024-12-31", "custom"), (AS_OF, "custom")]
     calls = canned_copilot(
-        monkeypatch, canned(lambda c: current_answer(c, routes), custom_cp8, dates)
+        monkeypatch,
+        canned(lambda c: current_answer(c, routes), lambda c: custom_cp8(c, out), dates),
     )
     argv = [
         *("--context", str(context), "--sources", str(folder)),
@@ -455,4 +486,10 @@ def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modul
     ]
     assert main([*argv, "--live", "--ruling", str(CUSTOM_RULING)]) == 0
     assert tuple(calls) == (*CUSTOM, "CP-8")
-    assert_history(workspace, out, ["z-older", "a-newer"], dates)
+    assert_history(
+        workspace,
+        out,
+        ["z-older", "a-newer"],
+        dates,
+        direction_reason="The earlier credit analysis has no credit assessment table.",
+    )

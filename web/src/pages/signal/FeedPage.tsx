@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -13,7 +14,14 @@ import {
 import { MessageSquare01, Star01 } from "@untitledui/icons";
 import { Alert } from "@/components/alert/Alert";
 import { Button } from "@/components/base/buttons/button";
+import { SelectMenu } from "@/components/base/select/select-menu";
 import { useSignalActions } from "./actions";
+import {
+  feedScope,
+  scopedEntries,
+  type CovenantQuickFilterId,
+  type SignalCompanionsData,
+} from "./companions";
 import { DigestCard } from "./DigestCard";
 import {
   FeedControls,
@@ -35,7 +43,10 @@ import { FreshnessBadge } from "./parts/FreshnessBadge";
 import { PageTitle } from "./parts/PageTitle";
 import { Pill } from "./parts/Pill";
 import { Tags } from "./parts/Tags";
+import { RunChangesRail } from "./RunChangesRail";
 import { sceneHref } from "./SignalFrame";
+import { useWide } from "./parts/useWide";
+import { entryKey, SignalReadingPane, toggleClass, UpdateList } from "./SignalReadingPane";
 import type { SignalDigestCard, SignalFreshness, SignalScene, SignalStory } from "./slice";
 import { StoryCard, type SignalSave } from "./StoryCard";
 import { writes } from "./writes";
@@ -109,11 +120,11 @@ function FeedHeader({
         )}
         {library === null ? null : (
           <Button
-            color="link-color"
+            color="link-gray"
             size="sm"
             href={library}
             // A text link's own box is 20px tall; a control is 32px.
-            className="min-h-8"
+            className="min-h-8 min-w-8"
           >
             Open in Library
           </Button>
@@ -168,20 +179,30 @@ function matchesOfflineFilters(
   return true;
 }
 
-/** Stories of the chosen kind whose headline, summary, source name, tag or issuer holds the query; a digest card is under All with no query only. */
+type FeedFilters = {
+  kind: FeedKind;
+  needle: string;
+  windowFilter: SignalWindow | null;
+  marketFilter: SignalMarketName | null;
+  issuerId: string | null;
+};
+
+function hasIssuer(entry: FeedEntry, issuerId: string) {
+  return entry.kind === "story" && entry.story.issuers.some((issuer) => issuer.id === issuerId);
+}
+
+/** Stories of the chosen kind matching the selected issuer or search text. */
 function visible(
   entries: FeedEntry[],
-  kind: FeedKind,
-  query: string,
-  windowFilter: SignalWindow | null = null,
-  marketFilter: SignalMarketName | null = null,
+  { kind, needle: query, windowFilter, marketFilter, issuerId }: FeedFilters,
 ): FeedEntry[] {
   const needle = query.toLowerCase();
   return entries.filter((entry) => {
     if (!matchesOfflineFilters(entry, windowFilter, marketFilter)) return false;
-    if (entry.kind === "digest") return kind === "all" && needle === "";
+    if (entry.kind === "digest") return kind === "all" && needle === "" && issuerId === null;
     const { story } = entry;
     if (kind !== "all" && story.kind !== kind) return false;
+    if (issuerId !== null) return hasIssuer(entry, issuerId);
     if (needle === "") return true;
     const issuers = story.issuers.map((issuer) => issuer.name);
     return [story.headline, story.summary ?? "", story.source.name, ...story.tags, ...issuers].some(
@@ -241,7 +262,9 @@ function FeedResult({
   empty,
   loading,
   children,
+  scoped,
 }: {
+  scoped: boolean;
   hasEntries: boolean;
   kind: FeedKind;
   needle: string;
@@ -263,6 +286,7 @@ function FeedResult({
   if (kind !== "all") {
     return <EmptyNote title="No stories of this kind here" hint="Choose All to see every kind." />;
   }
+  if (scoped) return <EmptyNote title="No stories in this scope" hint={null} />;
   if (filtered) {
     return (
       <EmptyNote
@@ -344,29 +368,14 @@ function entriesOnScreen(
   entries: FeedEntries,
   order: FeedOrder,
   revealed: boolean,
-  filter: {
-    kind: FeedKind;
-    needle: string;
-    windowFilter: SignalWindow | null;
-    marketFilter: SignalMarketName | null;
-  },
+  filter: FeedFilters,
 ): { first: FeedEntry[]; rest: FeedEntry[] } {
-  const pass = (list: FeedEntry[]) =>
-    visible(list, filter.kind, filter.needle, filter.windowFilter, filter.marketFilter);
+  const pass = (list: FeedEntry[]) => visible(list, filter);
   const waiting = revealed && entries.waiting !== null ? entries.waiting.entries : [];
   const listed = pass([...waiting, ...entries[order]]);
   // Stories shown from the pill are drawn as well as what was: nothing leaves the foot of the list.
   const count = entries.shown == null ? listed.length : entries.shown + waiting.length;
   return { first: listed.slice(0, count), rest: [...listed.slice(count), ...pass(entries.older)] };
-}
-
-function focusIndex(
-  entries: FeedEntry[],
-  kind: FeedKind,
-  needle: string,
-  fallback: number | "title",
-) {
-  return visible(entries, kind, needle).length > 0 ? fallback : "title";
 }
 
 /**
@@ -383,9 +392,9 @@ function restoreFeedFocus(
   list: HTMLDivElement | null,
 ): void {
   if (focusAt === null) return;
-  const heading =
-    focusAt === "title" ? title : list?.querySelectorAll("article")[focusAt]?.querySelector("h2");
-  (heading ?? title)?.focus();
+  const row = focusAt === "title" ? null : list?.children[focusAt];
+  const target = row instanceof HTMLButtonElement ? row : row?.querySelector("h2");
+  (target ?? title)?.focus();
 }
 
 function useFeedFocus(revealed: boolean, olderShown: boolean, loading: boolean) {
@@ -424,6 +433,17 @@ type FilteredReveal = {
   waitingIds: ReadonlySet<string>;
   earlierCount: number;
 };
+
+function reconcileFilteredEntries(entries: FeedEntry[], freshStories: SignalStory[]): FeedEntry[] {
+  const fresh = new Map(freshStories.map((story) => [story.id, story]));
+  return entries.map((entry) => {
+    if (entry.kind !== "story") return entry;
+    const story = fresh.get(entry.story.id);
+    if (!story) return entry;
+    const issuers = story.ai ? story.issuers : story.issuers.map(({ id, name }) => ({ id, name }));
+    return { kind: "story", story: { ...story, issuers } };
+  });
+}
 
 async function readFilteredListing(
   stop: AbortSignal,
@@ -473,7 +493,12 @@ function useFeedView(
   entries: FeedEntries,
   startOn: FeedOrder,
   issuerRoom: boolean,
-  serverView?: string,
+  serverView: string | undefined,
+  scope: {
+    key: string;
+    pending: boolean;
+    matches: ReturnType<typeof feedScope>;
+  },
 ) {
   const actions = useSignalActions();
   const fold = actions?.reveal;
@@ -491,17 +516,32 @@ function useFeedView(
   const reloadFiltered = () => {
     setFilterRevision((revision) => revision + 1);
   };
+  const [issuerId, setIssuerId] = useState<string | null>(null);
   if (inboundIssuer !== prevInbound) {
     setPrevInbound(inboundIssuer);
+    setIssuerId(null);
     setQuery(inboundIssuer ?? "");
   }
   const [revealed, setRevealed] = useState(false);
   const [olderShown, setOlderShown] = useState(false);
   const { waiting } = entries;
   const needle = query.trim();
+  const filters = { kind, needle, windowFilter, marketFilter, issuerId };
+  const { matches, pending: scopePending } = scope;
+  const matchesServerEntry = useCallback(
+    (entry: FeedEntry) =>
+      (matches === null || matches(entry)) && (issuerId === null || hasIssuer(entry, issuerId)),
+    [matches, issuerId],
+  );
+  // An exact issuer selection uses the stable id on each returned card.
+  const serverQuery = issuerId === null ? needle : "";
 
   const snapshotStories = scene.snapshot.feed.stories;
   const snapshotRef = useRef({ snapshotStories, existingById: new Map<string, SignalStory>() });
+  const matchRef = useRef(matchesServerEntry);
+  useLayoutEffect(() => {
+    matchRef.current = matchesServerEntry;
+  }, [matchesServerEntry]);
   useLayoutEffect(() => {
     const existingById = new Map(snapshotStories.map((story) => [story.id, story]));
     snapshotRef.current = { snapshotStories, existingById };
@@ -516,9 +556,20 @@ function useFeedView(
       .filter(({ kind }) => kind === "Vendor email")
       .map((source) => [source.id, source.aiPermitted, source.sharedExcerptPermitted]);
   const aiAvailable = scene.snapshot.settings.ai.state === "on";
-  const filterKey = serverFiltered
-    ? JSON.stringify([serverView, windowFilter, marketFilter, kind, needle, policy, aiAvailable])
-    : null;
+  const filterKey =
+    serverFiltered && !scopePending
+      ? JSON.stringify([
+          serverView,
+          windowFilter,
+          marketFilter,
+          kind,
+          serverQuery,
+          issuerId,
+          scope.key,
+          policy,
+          aiAvailable,
+        ])
+      : null;
   const requestKey = filterKey === null ? null : JSON.stringify([filterKey, filterRevision]);
   const [serverState, setServerState] = useState<ServerFilterState | null>(null);
   const moreAbort = useRef<AbortController | null>(null);
@@ -529,19 +580,10 @@ function useFeedView(
   if (serverState && serverState.key !== requestKey) {
     setServerState(null);
   } else if (serverState && serverState.snapshotStories !== snapshotStories) {
-    const fresh = new Map(snapshotStories.map((story) => [story.id, story]));
     setServerState({
       ...serverState,
       snapshotStories,
-      entries: serverState.entries.map((entry) => {
-        if (entry.kind !== "story") return entry;
-        const story = fresh.get(entry.story.id);
-        if (!story) return entry;
-        const issuers = story.ai
-          ? story.issuers
-          : story.issuers.map(({ id, name }) => ({ id, name }));
-        return { kind: "story", story: { ...story, issuers } };
-      }),
+      entries: reconcileFilteredEntries(serverState.entries, snapshotStories),
     });
   }
 
@@ -560,17 +602,21 @@ function useFeedView(
         window: windowFilter ?? undefined,
         market: marketFilter ?? undefined,
         kind: kind === "all" ? undefined : kind,
-        q: needle || undefined,
+        q: serverQuery || undefined,
       },
       started.existingById,
       reveal,
     ).then(({ cards, nextBefore, meta, loadedOlder, failure }) => {
       if (controller.signal.aborted) return;
       if (failure?.unauthorized) readUnauthorized?.(failure.text);
+      const loaded: FeedEntry[] = cards.map((story) => ({ kind: "story", story }));
+      const latest = snapshotRef.current.snapshotStories;
+      const entries =
+        latest === started.snapshotStories ? loaded : reconcileFilteredEntries(loaded, latest);
       setServerState({
         key: requestKey,
-        snapshotStories: started.snapshotStories,
-        entries: cards.map((story) => ({ kind: "story", story })),
+        snapshotStories: latest,
+        entries,
         meta,
         nextBefore,
         loadedOlder,
@@ -579,7 +625,9 @@ function useFeedView(
         error: failure?.kind ?? null,
       });
       if (!failure && reveal !== null) {
-        const index = cards.findIndex((story) => reveal.waitingIds.has(story.id));
+        const index = entries
+          .filter(matchRef.current)
+          .findIndex((entry) => entry.kind === "story" && reveal.waitingIds.has(entry.story.id));
         setFocusAt(index < 0 ? "title" : index);
       }
     });
@@ -595,20 +643,15 @@ function useFeedView(
     windowFilter,
     marketFilter,
     kind,
-    needle,
+    serverQuery,
     readUnauthorized,
     setFocusAt,
   ]);
 
-  const { first, rest } = entriesOnScreen(entries, order, revealed, {
-    kind,
-    needle,
-    windowFilter,
-    marketFilter,
-  });
+  const { first, rest } = entriesOnScreen(entries, order, revealed, filters);
   const shown = serverFiltered
     ? serverReady
-      ? serverState.entries
+      ? serverState.entries.filter(matchesServerEntry)
       : []
     : olderShown
       ? [...first, ...rest]
@@ -616,7 +659,7 @@ function useFeedView(
 
   const reveal = () => {
     if (filterKey === null) {
-      setFocusAt(focusIndex(waiting?.entries ?? [], kind, needle, 0));
+      setFocusAt(visible(waiting?.entries ?? [], filters).length > 0 ? 0 : "title");
     } else {
       const waitingIds = new Set(
         waiting?.entries.flatMap((entry) => (entry.kind === "story" ? [entry.story.id] : [])),
@@ -660,6 +703,7 @@ function useFeedView(
     moreAbort.current = controller;
     const activeKey = requestKey;
     const cursor = serverState.nextBefore;
+    const started = snapshotRef.current;
     setServerState((prev) =>
       prev && prev.key === activeKey ? { ...prev, loadingMore: true, error: null } : prev,
     );
@@ -670,13 +714,14 @@ function useFeedView(
         window: windowFilter ?? undefined,
         market: marketFilter ?? undefined,
         kind: kind === "all" ? undefined : kind,
-        q: needle || undefined,
+        q: serverQuery || undefined,
         before: cursor,
       },
-      snapshotRef.current.existingById,
+      started.existingById,
     ).then((result) => {
       if (controller.signal.aborted) return;
       if (!result.ok && result.failure.unauthorized) readUnauthorized?.(result.failure.text);
+      const latest = snapshotRef.current.snapshotStories;
       setServerState((prev) => {
         if (!prev || prev.key !== activeKey) return prev;
         if (!result.ok && result.failure.unauthorized) {
@@ -697,10 +742,16 @@ function useFeedView(
         const added: FeedEntry[] = result.cards
           .filter((story) => !seen.has(story.id))
           .map((story) => ({ kind: "story", story }));
+        const current =
+          prev.snapshotStories === latest
+            ? prev.entries
+            : reconcileFilteredEntries(prev.entries, latest);
+        const next =
+          started.snapshotStories === latest ? added : reconcileFilteredEntries(added, latest);
         return {
           ...prev,
-          snapshotStories,
-          entries: [...prev.entries, ...added],
+          snapshotStories: latest,
+          entries: [...current, ...next],
           meta: {
             totalMatching: result.totalMatching,
             truncated: result.truncated,
@@ -742,6 +793,18 @@ function useFeedView(
       return { ...prev, entries };
     });
   };
+  const changeQuery = (value: string) => {
+    setIssuerId(null);
+    setQuery(value);
+  };
+  const showIssuer = (issuer: SignalStory["issuers"][number]) => {
+    setIssuerId(issuer.id);
+    setQuery(issuer.name);
+  };
+  const meta = serverReady ? serverState.meta : null;
+  const locallyScoped = matches !== null || issuerId !== null;
+  const filterMeta =
+    meta && locallyScoped ? { ...meta, totalMatching: meta.truncated ? null : shown.length } : meta;
   return {
     inboundIssuer,
     header: { order, setOrder },
@@ -749,15 +812,15 @@ function useFeedView(
       kind,
       setKind,
       query,
-      setQuery,
+      setQuery: changeQuery,
       needle,
       windowFilter,
       setWindowFilter,
       marketFilter,
       setMarketFilter,
       serverFiltered,
-      filterMeta: serverFiltered && serverReady ? serverState.meta : null,
-      serverLoading,
+      filterMeta,
+      serverLoading: serverLoading || scopePending,
       serverError: serverFiltered && serverReady ? serverState.error : null,
       loadingMore: serverFiltered && serverReady ? serverState.loadingMore : false,
       hasMoreServer:
@@ -774,7 +837,15 @@ function useFeedView(
       revealed,
       olderShown,
     },
-    actions: { reveal, showOlder, loadMore, retryFiltered, dismissInboundIssuer, saveAccepted },
+    actions: {
+      reveal,
+      showOlder,
+      loadMore,
+      retryFiltered,
+      dismissInboundIssuer,
+      saveAccepted,
+      showIssuer,
+    },
     refs: { list, title },
   };
 }
@@ -893,13 +964,15 @@ export function FeedPage({
   topic,
   issuerRoom = false,
   serverView,
+  companions,
+  linkedKeys,
 }: {
   scene: SignalScene;
   title: string;
   freshness: SignalFreshness;
-  entries: FeedEntries;
   /** The order the view starts on; with `switchable` false it is the only order. */
   startOn: FeedOrder;
+  entries: FeedEntries;
   switchable: boolean;
   writer: boolean;
   /** The saved choice by story id, kept above the list so a filter does not forget it. */
@@ -914,22 +987,66 @@ export function FeedPage({
   issuerRoom?: boolean;
   /** Server-side `/signal/api/feed?view=` identifier for live window/market filtering. */
   serverView?: string;
+  companions?: SignalCompanionsData | null;
+  linkedKeys?: ReadonlyMap<string, string>;
 }) {
   // In the sample Share to group writes nothing and the sentence says so; on a service it says the story was shared.
   // It counts the shares: the live wrapper below stays on the page and each share puts a fresh
   // status node inside it, so each one is announced again.
   const [shared, setShared] = useState(0);
-  const feed = useFeedView(scene, entries, startOn, issuerRoom, serverView);
-  const filteredSave: SignalSave = {
-    ...save,
-    toggle(story) {
-      save.toggle(story, feed.actions.saveAccepted.bind(null, story.id));
-    },
-  };
+  const desktop = useWide("(min-width: 1280px)");
+  const [split, setSplit] = useState(false);
+  const [previews, setPreviews] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [covenant, setCovenant] = useState<CovenantQuickFilterId | null>(null);
+  const listMode = desktop && split;
   const live = useSignalActions() !== null;
+  const data = issuerRoom ? null : companions;
+  const scopeKeys = data?.scopeIssuerKeys ?? null;
+  const scopePending = Boolean(data?.scope && scopeKeys === null);
+  const covenantKeys =
+    data?.covenantQuickFilters.find((item) => item.id === covenant)?.issuerKeys ?? null;
+  const matches = useMemo(
+    () => feedScope(scopeKeys, covenantKeys, linkedKeys),
+    [scopeKeys, covenantKeys, linkedKeys],
+  );
+  const feed = useFeedView(
+    scene,
+    scopedEntries(entries, matches),
+    startOn,
+    issuerRoom,
+    serverView,
+    {
+      key: JSON.stringify([data?.scope, scopeKeys, covenant, covenantKeys]),
+      pending: scopePending,
+      matches,
+    },
+  );
+  const shown = feed.listing.shown;
+  const active = shown.find((item) => entryKey(item) === selectedKey) ?? shown[0];
+  const activeSave: SignalSave = feed.filter.serverFiltered
+    ? {
+        ...save,
+        toggle(story) {
+          save.toggle(story, feed.actions.saveAccepted.bind(null, story.id));
+        },
+      }
+    : save;
   const effectiveLoading = loading || feed.filter.serverLoading;
   const effectiveError = feed.filter.serverError ?? error;
   const filtered = feed.filter.windowFilter !== null || feed.filter.marketFilter !== null;
+  const rail = data && (
+    <RunChangesRail
+      items={data.runChanges.filter(
+        (item) => !covenantKeys || covenantKeys.includes(item.issuerKey),
+      )}
+      filters={data.covenantQuickFilters}
+      selected={covenant}
+      onSelect={setCovenant}
+      status={data.status}
+    />
+  );
+
   return (
     <>
       <FeedHeader
@@ -957,6 +1074,43 @@ export function FeedPage({
         />
       ) : null}
       {writer && !effectiveLoading ? <QuickNoteBar scene={scene} /> : null}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        {data && (data.options.length > 1 || data.scope) && (
+          <SelectMenu
+            label="Scope"
+            labelHidden
+            value={data.scope || "all"}
+            options={data.options}
+            onChange={data.onScopeChange}
+          />
+        )}
+        {desktop && (
+          <div className="ml-auto flex flex-wrap gap-2">
+            {listMode && (
+              <button
+                type="button"
+                className={toggleClass(previews)}
+                aria-pressed={previews}
+                onClick={() => {
+                  setPreviews(!previews);
+                }}
+              >
+                Show article previews
+              </button>
+            )}
+            <button
+              type="button"
+              className={toggleClass(split)}
+              aria-pressed={split}
+              onClick={() => {
+                setSplit(!split);
+              }}
+            >
+              Split pane
+            </button>
+          </div>
+        )}
+      </div>
       <FeedControls
         kind={feed.filter.kind}
         onKind={feed.filter.setKind}
@@ -978,44 +1132,86 @@ export function FeedPage({
           />
         }
       >
-        <FeedResult
-          loading={effectiveLoading}
-          hasEntries={feed.listing.shown.length > 0}
-          kind={feed.filter.kind}
-          needle={feed.filter.needle}
-          filtered={filtered}
-          empty={empty}
+        <div
+          className={
+            listMode
+              ? "grid gap-4 xl:grid-cols-2"
+              : rail
+                ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]"
+                : undefined
+          }
         >
-          <EntryList
-            entries={feed.listing.shown}
-            scene={scene}
-            writer={writer}
-            save={feed.filter.serverFiltered ? filteredSave : save}
-            onShared={() => {
-              setShared(shared + 1);
-            }}
-            listRef={feed.refs.list}
-          />
-        </FeedResult>
-        {feed.listing.olderShown ? null : (
-          <OlderStories
-            loading={effectiveLoading}
-            more={feed.listing.more}
-            onShow={feed.actions.showOlder}
-          />
-        )}
-        {!effectiveLoading && feed.filter.hasMoreServer ? (
-          <div className="mt-4 flex justify-center">
-            <Button
-              color="secondary"
-              size="sm"
-              isDisabled={feed.filter.loadingMore}
-              onPress={feed.actions.loadMore}
+          <div className="min-w-0">
+            <FeedResult
+              loading={effectiveLoading}
+              hasEntries={shown.length > 0}
+              kind={feed.filter.kind}
+              needle={feed.filter.needle}
+              empty={empty}
+              filtered={filtered}
+              scoped={matches !== null}
             >
-              {feed.filter.loadingMore ? "Loading..." : "Load more"}
-            </Button>
+              {listMode ? (
+                <UpdateList
+                  entries={shown}
+                  active={active}
+                  previews={previews}
+                  onSelect={(entry) => {
+                    setSelectedKey(entryKey(entry));
+                  }}
+                  listRef={feed.refs.list}
+                />
+              ) : (
+                <EntryList
+                  entries={shown}
+                  scene={scene}
+                  writer={writer}
+                  save={activeSave}
+                  onShared={() => {
+                    setShared(shared + 1);
+                  }}
+                  listRef={feed.refs.list}
+                />
+              )}
+            </FeedResult>
+            {!feed.listing.olderShown && (
+              <OlderStories
+                loading={effectiveLoading}
+                more={feed.listing.more}
+                onShow={feed.actions.showOlder}
+              />
+            )}
+            {!effectiveLoading && feed.filter.hasMoreServer ? (
+              <div className="mt-4 flex justify-center">
+                <Button
+                  color="secondary"
+                  size="sm"
+                  isDisabled={feed.filter.loadingMore}
+                  onPress={feed.actions.loadMore}
+                >
+                  {feed.filter.loadingMore ? "Loading..." : "Load more"}
+                </Button>
+              </div>
+            ) : null}
           </div>
-        ) : null}
+          {(listMode || rail) && (
+            <div className="mt-4 flex min-w-0 flex-col gap-4">
+              {listMode && !effectiveLoading && active && (
+                <SignalReadingPane
+                  entry={active}
+                  scene={scene}
+                  writer={writer}
+                  save={activeSave}
+                  onShared={() => {
+                    setShared(shared + 1);
+                  }}
+                  onIssuer={feed.actions.showIssuer}
+                />
+              )}
+              {rail}
+            </div>
+          )}
+        </div>
       </FeedControls>
     </>
   );

@@ -48,6 +48,7 @@ const body = (init?: RequestInit): unknown =>
 function setup(
   screens: (url: string, init?: RequestInit) => Response | Promise<Response>,
   readAccount: () => Response | Promise<Response> = account,
+  search?: string,
 ) {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/connected/watchlists")
@@ -56,10 +57,13 @@ function setup(
       });
     if (url === "/auth/me") return readAccount();
     if (url.endsWith("/meta")) return env(meta);
-    if (url.endsWith("/query")) return env({ rows: [], totalCount: 0, excludedCounts: {} });
+    if (url.endsWith("/query")) {
+      const rows = search ? [{ key: "desk-issuer", name: "Desk issuer" }] : [];
+      return env({ rows, totalCount: rows.length, excludedCounts: {} });
+    }
     return screens(url, init);
   });
-  return render(<CoverageWorkbench />);
+  return render(<CoverageWorkbench initialSearch={new URLSearchParams(search)} />);
 }
 const menu = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Saved views (1)" }));
@@ -73,6 +77,11 @@ const saveCopy = (q: Pick<typeof screen, "getByLabelText" | "getByRole">) => {
 };
 afterEach(cleanup);
 afterEach(vi.unstubAllGlobals);
+it("applies the linked saved view before showing its Screener", async () => {
+  setup(() => json({ screens: [{ ...view, scope: { kind: "all" } }] }), account, "view=v1");
+  const screener = await screen.findByRole("region", { name: "Screener workspace" });
+  expect(within(screener).getByRole("columnheader", { name: "Sector" })).toBeVisible();
+});
 it("uses the v2 wire contract for private sharing, revision recovery and deletion", async () => {
   let latest = view;
   const share = "Switch scope and recommendation reference to shared/public before sharing.";

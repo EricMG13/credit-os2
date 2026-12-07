@@ -393,7 +393,11 @@ function isConnectedRead(input: RequestInfo | URL, init?: RequestInit) {
   const href = input instanceof Request ? input.url : String(input);
   const { pathname, origin } = new URL(href, window.location.href);
   if (origin !== window.location.origin) return false;
-  return pathname.startsWith("/connected/") || pathname.startsWith("/api/");
+  return (
+    pathname.startsWith("/connected/") ||
+    pathname.startsWith("/api/") ||
+    pathname === "/signal/api/snapshot"
+  );
 }
 
 async function isLocalRefusal(response: Response) {

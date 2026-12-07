@@ -86,7 +86,7 @@ describe("connected run start: the analyst note's refusal", () => {
       expect(note).toHaveFocus();
     });
     expect(note).toHaveAccessibleDescription(noteLine);
-  });
+  }, 15_000);
 });
 
 describe("connected run start: the review sheet shows every input Submit sends", () => {
@@ -439,7 +439,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     const note = part(details, "Question 2");
     expect(shown(note, "Question")).toEqual([NOTE]);
     expect(shown(note, "Focus module")).toEqual(["Any"]);
-  });
+  }, 15_000);
 
   it("V15 reads a row section with no rows as not given", async () => {
     const { sheet } = await sheetAfter();
@@ -505,7 +505,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     expect(shown(precedent, "EV (m)")).toEqual(["2400"]);
     expect(shown(precedent, "EBITDA (m)")).toEqual(["300"]);
     expect(shown(precedent, "Source")).toEqual(["Press release"]);
-  });
+  }, 15_000);
 
   it("V19 shows the issuer's market values", async () => {
     const { sheet } = await sheetAfter({

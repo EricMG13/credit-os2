@@ -56,7 +56,7 @@ describe("the Signal frame in a narrow window", () => {
   it("asks whether the window is 960px wide and draws the column where it is", () => {
     const width = windowIs(true);
     show("/signal/main/feed/for-you");
-    expect(new Set(width.asked)).toEqual(new Set([WIDE_QUERY]));
+    expect(new Set(width.asked)).toEqual(new Set([WIDE_QUERY, "(min-width: 1280px)"]));
     expect(screen.getByRole("navigation", { name: "Signal" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Channels/ })).toBeNull();
   });

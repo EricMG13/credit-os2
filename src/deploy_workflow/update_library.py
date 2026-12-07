@@ -36,7 +36,7 @@ from deploy_vii.contracts import PathwayId
 from deploy_vii.platform_io import flags, locks
 from deploy_vii.registry import plan
 from deploy_workflow.changes import HISTORY_SCHEMA, MAX_HISTORY_RUNS, PACK_SCHEMAS, lead_module
-from deploy_workflow.changes_check import page_verdicts
+from deploy_workflow.changes_check import direction_verdict, page_verdicts
 from deploy_workflow.changes_publication import evidence_problem
 from deploy_workflow.credit_os.source import UnreadableFile, regular_chunks, strict_loads
 from deploy_workflow.credit_os.store import workspace_store
@@ -423,9 +423,10 @@ def cp8_verdicts(
     workspace: Path, store: dict[str, Any], run: dict[str, Any], pack: dict[str, Any]
 ) -> tuple[dict[str, Any] | None, str | None]:
     """(verdicts, problem) of a run whose pack is readable: what the Changes tab shows of CP-8's
-    handoff, read here by the checker's own rules (`page_verdicts`); the page reads no register for
-    a verdict. None when the run holds no CP-8 output; an output that cannot be read (changed since
-    the build read it, not a plain file, not UTF-8) is a problem the run states."""
+    handoff, read here by the checker's own rules. None when the run holds no CP-8 output; an output
+    that cannot be read (changed since the build read it, not a plain file, not UTF-8) is a problem
+    the run states. An unreadable Credit Direction row in a readable handoff withholds only that
+    comparison and records the reason in the build's issues."""
     default = run["modules"].get("CP-8", {}).get("default")
     if default is None:
         return None, None
@@ -437,11 +438,18 @@ def cp8_verdicts(
         _check_contained_path(workspace / "runs", run_dir, run["folder"])
         _check_contained_path(run_dir, run_dir / output["source"], label)
         raw = checked_bytes(run_dir / output["source"], output["sha256"], label)
-        return page_verdicts(raw.decode("utf-8"), pack), None
+        text = raw.decode("utf-8")
     except Refused as error:
         return None, f"CP-8's handoff {output['source']} could not be read ({error})"
     except UnicodeDecodeError:
         return None, f"CP-8's handoff {output['source']} is not valid UTF-8"
+    verdicts = page_verdicts(text, pack)
+    direction = direction_verdict(text, pack, run=run["folder"], sha256=output["sha256"])
+    if direction is not None:
+        verdicts["credit_direction"] = direction
+        if direction["source"]["line"] is None:
+            store["issues"].append(f"{run['folder']}: {direction['reason']}")
+    return verdicts, None
 
 
 def _without_reader_lead(text: str) -> str:

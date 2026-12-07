@@ -1861,8 +1861,17 @@ async function checkCompactLibrary(page, endpoint, run) {
   assert.equal(response.status(), 200);
   const index = await response.json();
   assert.equal(index.chips, undefined);
-  // L-S5c / C-S4-4: the index's top level is these four; `rv` is the desk's sectors and ratings.
-  assert.deepEqual(Object.keys(index).sort(), ["catalogue", "preview", "rv", "workspace"]);
+  // L-S5c / C-S4-4 / W6A-1: the index's top level keys.
+  assert.deepEqual(Object.keys(index).sort(), [
+    "catalogue",
+    "completeness",
+    "portfolios",
+    "preview",
+    "rv",
+    "signalState",
+    "watchlists",
+    "workspace",
+  ]);
   assert.deepEqual(Object.keys(index.workspace), ["runs"]);
   const found = Object.values(index.workspace.runs).find((item) => item.folder === run);
   assert.ok(found);

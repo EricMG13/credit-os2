@@ -23,6 +23,40 @@ from deploy_workflow.model.turn import ToolCall, Turn, Usage
 from deploy_workflow.owners import cpos_launch
 
 
+def credit_direction_lines(pack: dict) -> list[str]:
+    direction = pack.get("credit_direction")
+    if direction is None:
+        return []
+    earlier = direction["prior"]["view"]
+    current = direction["current"]["view"]
+    state = "Not assessed"
+    if direction["comparable"] == "no":
+        missing = [
+            run
+            for run, view in (("the earlier run", earlier), ("the current run", current))
+            if view is None
+        ]
+        reason = f"A Credit Direction view is missing from {' and '.join(missing)}."
+    elif pack["prior"]["pathway"] != pack["current"]["pathway"]:
+        state = "Not comparable"
+        reason = "The runs used different pathways."
+    else:
+        reason = (
+            "The pack does not say whether the credit analyses formed their views the same way."
+        )
+    return [
+        "",
+        "### Credit direction comparison",
+        "",
+        "| Assessment | Earlier | Current | Comparability | Reason |",
+        "| --- | --- | --- | --- | --- |",
+        (
+            f"| Credit Direction | {earlier or 'Not stated'} | {current or 'Not stated'} "
+            f"| {state} | {reason} |"
+        ),
+    ]
+
+
 def cp8_answer(context: dict, out: Path) -> str:
     """CP-8's canned answer: the registers written from the comparison pack CP-OS pinned (the file
     `inputs/<sha256>` the run folder holds, named by the `changes.json` source's hash), as a model
@@ -108,6 +142,7 @@ def cp8_answer(context: dict, out: Path) -> str:
         "| Earlier ref | Current ref | Limitation | Status | What closed it |",
         "| --- | --- | --- | --- | --- |",
         *ledger,
+        *credit_direction_lines(pack),
         *("", "## Calculations", "", "None.", "", "## Gaps", "", "None.", "", "## Next module"),
         *("", "None.", ""),
     ]

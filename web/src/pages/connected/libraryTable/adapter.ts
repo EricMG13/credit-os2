@@ -32,10 +32,40 @@ type RvIssuer = {
   ratingReason?: string;
 };
 
-/** The Library reply: `LibraryIndex` plus the RV book and, per run, its Calendar payload and secured leverage. */
+export type CompletenessChip = {
+  available: boolean;
+  state: string;
+  pathway?: string;
+  withheld?: boolean;
+  reason?: string;
+  count7d?: number;
+};
+export type CompletenessRecord = Partial<Record<"R" | "F" | "C" | "M" | "S", CompletenessChip>>;
+type LibraryPortfolio = {
+  key: string;
+  name: string;
+  portfolioScope: "standing" | "run";
+  asOf?: string | null;
+  issuerKeys: string[];
+  runFolder?: string;
+  error?: string;
+};
+type LibraryWatchlist = {
+  id: string;
+  name: string;
+  kind: "issuers" | "instruments";
+  items: string[];
+  issuerKeys?: string[];
+};
+
+/** The Library reply: `LibraryIndex` plus the RV book and, per run, its Calendar payload, secured leverage, completeness, and scopes. */
 export type LibraryReply = Omit<LibraryIndex, "workspace"> & {
   workspace: { runs: Record<string, LibraryRun & ReplyRunExtra> };
   rv?: { desk: string; issuers: Record<string, RvIssuer> };
+  completeness?: Record<string, CompletenessRecord>;
+  portfolios?: LibraryPortfolio[];
+  watchlists?: LibraryWatchlist[];
+  signalState?: "ok" | "empty" | "unavailable";
 };
 type ReplyRunExtra = { calendar?: CalendarPayload; securedLeverage?: SecuredLeverage };
 
@@ -195,6 +225,51 @@ function rowOf(index: LibraryReply, group: IssuerGroup): LibraryTableRow {
     runs: runEntries(group),
     ...(gaps.length ? { gaps } : {}),
   };
+}
+
+export type EvidenceDocument = {
+  date: string | null;
+  documentName: string;
+  issuerKey: string;
+  issuerName: string;
+  documentType: string;
+  runAsOf: string | null;
+  runFolder: string;
+  source: string;
+  evidenceUrl: string;
+};
+export type EvidenceReply = {
+  documents: EvidenceDocument[];
+  totalCount: number;
+  facets?: {
+    documentTypes?: string[];
+    sources?: string[];
+    issuers?: { issuerKey: string; issuerName: string }[];
+  };
+};
+type EvidenceFacet = "issuer" | "documentType" | "source";
+export type EvidenceFilters = { query: string } & Record<EvidenceFacet, string | null>;
+
+export function evidenceQuery(f: EvidenceFilters): string {
+  const p = new URLSearchParams();
+  if (f.query.trim()) p.set("q", f.query.trim());
+  if (f.issuer) p.set("issuerKey", f.issuer);
+  if (f.documentType) p.set("documentType", f.documentType);
+  if (f.source) p.set("source", f.source);
+  return p.size ? `?${p.toString()}` : "";
+}
+
+export function matchesEvidenceDoc(d: EvidenceDocument, f: EvidenceFilters): boolean {
+  if (f.issuer && d.issuerKey !== f.issuer) return false;
+  if (f.documentType && d.documentType.toLowerCase() !== f.documentType.toLowerCase()) return false;
+  if (f.source && d.source.toLowerCase() !== f.source.toLowerCase()) return false;
+  const q = f.query.trim().toLowerCase();
+  return (
+    !q ||
+    `${d.documentName}\0${d.issuerName}\0${d.issuerKey}\0${d.documentType}\0${d.source}\0${d.runFolder}`
+      .toLowerCase()
+      .includes(q)
+  );
 }
 
 /** One row per issuer, in the Library's own order, each drawing the run `selectIssuerEntry` selects. */

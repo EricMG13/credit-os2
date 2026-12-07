@@ -299,7 +299,11 @@ describe("report wayfinding", () => {
     open("#overview");
     await screen.findByRole("navigation", { name: "Report sections" });
     expect(document.querySelector(".cs-root")).not.toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     const palette = screen.getByRole("dialog", { name: "Command palette" });
     const options = within(palette).getAllByRole("option");
     for (const name of [

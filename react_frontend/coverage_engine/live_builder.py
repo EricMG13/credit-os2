@@ -144,6 +144,16 @@ def _standing_read(layout: Layout, preview: bool) -> StandingRead:
     return revision, tuple(entries)
 
 
+def read_portfolio_data(
+    layout: Layout, workspace: Row, rows: list[Row], newest: dict[str, live_market.IssuerRun]
+) -> Row:
+    """Read portfolio membership for Library and Signal scope controls."""
+    _, standing = _standing_read(layout, False)
+    return live_market.portfolio_data(
+        standing, live_market.run_stores(layout, workspace), rows, newest
+    )
+
+
 def _run_portfolio_revisions(layout: Layout, preview: bool) -> tuple[tuple[str, str], ...]:
     if preview or _has_symlink(reference_portfolio.standing_root(layout), layout.root):
         return ()

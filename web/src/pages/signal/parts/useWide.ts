@@ -10,18 +10,18 @@ import { useSyncExternalStore } from "react";
  */
 const QUERY = "(min-width: 960px)";
 
-function subscribe(onChange: () => void) {
+function subscribe(query: string, onChange: () => void) {
   if (typeof window.matchMedia !== "function") return () => undefined;
-  const list = window.matchMedia(QUERY);
+  const list = window.matchMedia(query);
   list.addEventListener("change", onChange);
   return () => {
     list.removeEventListener("change", onChange);
   };
 }
 
-/** Where the width cannot be asked (a test's document), the wide layout is drawn. */
-const isWide = () => typeof window.matchMedia !== "function" || window.matchMedia(QUERY).matches;
-
-export function useWide(): boolean {
-  return useSyncExternalStore(subscribe, isWide);
+export function useWide(query = QUERY): boolean {
+  return useSyncExternalStore(
+    (change) => subscribe(query, change),
+    () => typeof window.matchMedia !== "function" || window.matchMedia(query).matches,
+  );
 }

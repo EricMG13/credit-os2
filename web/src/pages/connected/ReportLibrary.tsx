@@ -54,10 +54,12 @@ import { DatesRow } from "./report/overview/DatesRow";
 import { NewsStrip } from "./report/overview/NewsStrip";
 import { OverviewCreditGauges } from "./report/overview/OverviewCreditGauges";
 import { JudgementRow } from "./report/overview/JudgementRow";
+import { ResourcesRail, useIssuerSignal } from "./report/overview/OverviewCockpit";
 import { StressRow } from "./report/overview/StressRow";
 import { StructureRow } from "./report/overview/StructureRow";
 import { Bento } from "./report/overview/Tile";
 import { overviewView, retainedPreviewLead } from "./report/overview/decision";
+import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
 import { ReportExportPreview } from "./export/ReportExportPreview";
@@ -261,30 +263,43 @@ function Overview({
   snapshot,
   run,
   view,
+  exports,
 }: {
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
+  exports: ReportExports;
 }) {
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
   const previewLead = retainedPreviewLead(reading, run, Boolean(snapshot.preview));
   const judgementView = previewLead ? { ...reading, lead: previewLead } : reading;
   const props = { snapshot, run, view: reading };
+  const signal = useIssuerSignal(snapshot.preview ? null : run.issuerKey || run.folder);
+  const workbook =
+    !snapshot.preview && snapshot.reportFolder === run.folder && run.publicationVerified === true;
   return (
     <section aria-labelledby="overview-title" className="min-w-0">
       <h2 id="overview-title" className="sr-only">
         Overview
       </h2>
-      <Bento>
-        <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
-        <OverviewCreditGauges {...props} />
-        <JudgementRow {...props} view={judgementView} />
-        <StructureRow {...props} />
-        <StressRow {...props} />
-        <DatesRow {...props} />
-        <NewsStrip run={run} view={reading} />
-      </Bento>
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
+        <div className="min-w-0">
+          <Bento>
+            <CallRow {...props} retainedPreview={Boolean(snapshot.preview)} />
+            <OverviewCreditGauges {...props} />
+            <JudgementRow {...props} view={judgementView} />
+            <StructureRow {...props} />
+            <StressRow {...props} />
+            <DatesRow {...props} />
+            <NewsStrip run={run} view={reading} />
+          </Bento>
+        </div>
+        <aside aria-label="Resources and Signal" className="grid min-w-0 gap-4 xl:sticky xl:top-4">
+          <ResourcesRail workbookAvailable={workbook} options={exports.options} />
+          <ScopedSignalStrip {...signal} />
+        </aside>
+      </div>
     </section>
   );
 }
@@ -344,8 +359,8 @@ const ReportPage = memo(function ReportPage({
       typeof state.reportDeliverableFocusId !== "string"
     )
       return;
-    [...document.querySelectorAll<HTMLButtonElement>("button[data-deliverable-id]")]
-      .find((button) => button.dataset.deliverableId === state.reportDeliverableFocusId)
+    [...document.querySelectorAll<HTMLElement>("[data-deliverable-id]")]
+      .find((element) => element.dataset.deliverableId === state.reportDeliverableFocusId)
       ?.focus();
   }, [tab]);
   const labels = runLabels(outputEntries(snapshot, run, routeKey), run);
@@ -381,7 +396,9 @@ const ReportPage = memo(function ReportPage({
             utilities={!snapshot.preview && <RunProgressLink id={run.folder} />}
           />
           {tab === "history" && <RunHistory snapshot={snapshot} run={run} issuer={issuer} />}
-          {tab === "overview" && <Overview snapshot={snapshot} run={run} view={view} />}
+          {tab === "overview" && (
+            <Overview snapshot={snapshot} run={run} view={view} exports={exports} />
+          )}
           {tab === "calendar" && calendar && (
             <Calendar
               calendar={calendar}
@@ -473,6 +490,7 @@ function Deliverables({
         {workbookAvailable && (
           <li className="min-w-0">
             <a
+              data-deliverable-id="credit-snapshot"
               className="cs-deliverable-tile group grid min-h-32 w-full content-between gap-3 rounded-ds-lg border border-border-subtle bg-surface-card p-5 shadow-1 outline-focus-ring focus-visible:outline-2 focus-visible:outline-offset-4"
               href={`/connected/deliverables/${encodeURIComponent(folder)}/credit-snapshot.xlsx`}
             >

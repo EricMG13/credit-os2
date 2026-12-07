@@ -59,6 +59,8 @@ const PRESSABLE = [
   /^Earlier digests/,
   /^(Close thread|Dismiss)$/, // closes the thread panel
   /^(Source|State|Health)$/, // sorts the sources table on screen
+  /^(Split pane|Show article previews|More updates on this issuer)$/, // local split-pane controls
+  /^(All issuers|Covenant-flagged|Breached \/ zero headroom|Tight headroom|Waiver \/ amendment)$/,
 ];
 const OTHERS = [
   /^textbox: (Search stories|Write a comment)$/,

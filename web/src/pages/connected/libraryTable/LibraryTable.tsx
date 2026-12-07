@@ -11,6 +11,8 @@ import { useHasSignal } from "../../../clean-sheet/CleanShell";
 import { useScopedSnapshots } from "../libraryRows/rowSnapshot";
 import { changeSign, changeText, tone } from "../signal";
 import { libraryColumns, type LibraryCellRender } from "./columns";
+import { CompletenessChips } from "./CompletenessChips";
+import type { CompletenessRecord } from "./adapter";
 import { FigureTrace } from "./FigureTrace";
 import { qualifierSentences } from "./qualifiers";
 import { openName } from "./openName";
@@ -114,6 +116,8 @@ type RenderContext = {
   groupOf: ReadonlyMap<string, IssuerGroup>;
   /** Signal is hosted: an opened row offers "Discuss in Signal". */
   hasSignal: boolean;
+  completeness?: Readonly<Record<string, CompletenessRecord>>;
+  signalState?: "ok" | "empty" | "unavailable";
   toggleRow: (id: string) => void;
 };
 
@@ -164,6 +168,16 @@ function cellRender(
   return {
     delta: (figure) => <Delta figure={figure} />,
     state: (row) => <StatusChip role={STATE_ROLE[row.state] ?? null}>{row.state}</StatusChip>,
+    ...(context.completeness
+      ? {
+          completeness: (row) => {
+            const rec = row.coverageKey ? context.completeness?.[row.coverageKey] : undefined;
+            return rec ? (
+              <CompletenessChips record={rec} signalState={context.signalState} />
+            ) : null;
+          },
+        }
+      : {}),
     expand: (display) => (
       <button
         type="button"
@@ -312,9 +326,13 @@ const toggled = (set: ReadonlySet<string>, id: string) => {
 export function LibraryTable({
   rows,
   groupOf,
+  completeness,
+  signalState,
 }: {
   rows: readonly LibraryTableRow[];
   groupOf: ReadonlyMap<string, IssuerGroup>;
+  completeness?: Readonly<Record<string, CompletenessRecord>>;
+  signalState?: "ok" | "empty" | "unavailable";
 }): ReactElement {
   const [sort, setSort] = useState<LibrarySort | null>(null);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -410,11 +428,13 @@ export function LibraryTable({
     () => ({
       groupOf,
       hasSignal,
+      completeness,
+      signalState,
       toggleRow: (id) => {
         setExpanded((held) => toggled(held, id));
       },
     }),
-    [groupOf, hasSignal],
+    [groupOf, hasSignal, completeness, signalState],
   );
   const toggleGroup = (l1: string) => {
     setCollapsed((held) => toggled(held, l1));

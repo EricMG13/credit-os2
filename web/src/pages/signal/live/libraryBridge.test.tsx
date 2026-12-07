@@ -374,7 +374,11 @@ describe("Signal <-> Library bridge", () => {
       </CleanShell>,
     );
     await screen.findByRole("heading", { level: 1, name: "Latest" });
-    fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Search issuers, watchlists, or metrics…, open command palette",
+      }),
+    );
     const dialog = within(screen.getByRole("dialog", { name: "Command palette" }));
     expect(dialog.getByRole("option", { name: /#Telecoms/ })).toBeInTheDocument();
     expect(dialog.getByRole("option", { name: /Tessaly Telecom/ })).toBeInTheDocument();

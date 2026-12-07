@@ -202,6 +202,7 @@ class HandoffPlan(Contract):
     selection: Literal["preset", "explicit"] | None = Field(
         default=None, exclude_if=lambda v: v is None
     )
+    direction_comparison: bool = Field(default=False, exclude_if=lambda v: not v)
     # The launcher records the relevant revision of the default analytical scope at submission.
     preset_requested_modules: tuple[str, ...] | None = Field(
         default=None, exclude_if=lambda v: v is None
@@ -217,6 +218,8 @@ class HandoffPlan(Contract):
     def prior_pins(self) -> "HandoffPlan":
         """CP-8 is requested exactly when an earlier run is pinned, and the `prior/` sources are
         exactly that run's handoffs."""
+        if self.direction_comparison and self.prior is None:
+            raise ValueError("cpos_prior: direction_comparison requires a prior")
         held = {name for name in self.sources if name.startswith(PRIOR_PREFIX)}
         wanted = set() if self.prior is None else set(prior_sources(self.prior))
         if held != wanted or ("CP-8" in self.run.requested_modules) != (self.prior is not None):
@@ -252,10 +255,12 @@ class HandoffPlan(Contract):
         return self
 
     def comparison_pack(self, sources: Mapping[str, bytes], supplied: Mapping[str, bytes]) -> bytes:
-        if self.prior is None:
-            raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
         return comparison_builder(
-            self.prior, self.run, self.selection, self.prior_runs, self.overflow_count
+            self.prior,
+            self.run,
+            self.selection,
+            (self.prior_runs, self.overflow_count),
+            self.direction_comparison,
         )(sources, supplied)
 
     @model_validator(mode="after")

@@ -57,6 +57,7 @@ from deploy_workflow.changes import (
     PACK_NAME,
     PRIOR_PREFIX,
     PriorRun,
+    credit_direction_reservation_bytes,
     describe,
     describe_run,
     find_viable_priors,
@@ -1563,26 +1564,32 @@ def _earlier_run(  # noqa: PLR0913 - the identity of the run and the approved ch
 
 def _projected_pack_bytes(  # noqa: PLR0913 - what the pack is built from
     history: cpos_history.EarlierInputs,
-    prior: PriorRun,
     run: Run,
     selection: str | None,
     ordered: Sequence[str],
     frozen: bool,
+    direction_comparison: bool,
 ) -> int:
-    """The size of the pack CP-8 will be sent, projected with the immediate prior's handoffs in
-    place of this run's, which are not written yet. A pack that cannot be built is refused like a
-    CP-8 that does not fit: left out of a new run with the reason in its note, refused when the
-    plan is frozen."""
+    """Size the history pack using the immediate prior's handoffs as proxies. Credit Direction
+    gets its own allowance when CP-2 is planned, including for a legacy pair. If the pack cannot
+    be built, CP-8 is left out of a new run with a note, or the frozen plan is refused."""
     projected = {
         m: history.handoffs[f"{PRIOR_PREFIX}{m}.md"]
         for m in ordered
         if f"{PRIOR_PREFIX}{m}.md" in history.handoffs
     }
-    build = cpos_history.comparison_builder(
-        prior, run, selection, history.runs, history.overflow_count
-    )
     try:
-        return len(build(history.handoffs, projected))
+        direction_bytes = (
+            credit_direction_reservation_bytes(history.handoffs.get(f"{PRIOR_PREFIX}CP-2.md"))
+            if direction_comparison and "CP-2" in ordered
+            else 0
+        )
+        if not history.runs:
+            return direction_bytes
+        build = cpos_history.comparison_builder(
+            history.prior, run, selection, (history.runs, history.overflow_count), False
+        )
+        return len(build(history.handoffs, projected)) + direction_bytes
     except (ValueError, ArithmeticError) as error:
         problem = f"the comparison pack could not be built ({error})"
         log.warning("CP-8 is not planned: %s", problem)
@@ -2323,6 +2330,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     high = sent_at_high(config, high_modules, ordered)
     hold = _first_call_hold(config, run, texts, own_sources, high=high, web_search=web_search)
     frozen = held is not None or approved is not None
+    direction_comparison = prior is not None
     if prior is not None and history.runs:
         # The pack is part of CP-8's first request. Its hold joins the largest one here, before a
         # custom run's cap is computed from it, so the ceiling it is compared with is the pathway's.
@@ -2333,7 +2341,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             ordered,
             earlier,
             frozen,
-            _projected_pack_bytes(history, prior, run, selection, ordered, frozen),
+            _projected_pack_bytes(history, run, selection, ordered, frozen, direction_comparison),
         )
         hold = max(hold, cp8_hold)
     estimate = _custom_estimate(
@@ -2376,6 +2384,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
             workspace, history, held, signal_root
         ),
         selection=selection,
+        direction_comparison=direction_comparison,
         test_adaptations=test_adaptations,
         preset_requested_modules=(
             tuple(m for m in chosen if m != "CP-MODEL")
@@ -2401,7 +2410,9 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
                 ordered,
                 earlier,
                 frozen,
-                0,
+                _projected_pack_bytes(
+                    history, run, selection, ordered, frozen, direction_comparison
+                ),
             ),
         )
     raw = request.model_dump_json(indent=2).encode()

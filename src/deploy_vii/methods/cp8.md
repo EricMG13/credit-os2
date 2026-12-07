@@ -39,6 +39,7 @@ accepted, the run is delivered without it.
   - every module of either run with its earlier and current bottom line;
   - every limitation of either run with a ref: `E1`, `E2` ... for the earlier run and `C1`, `C2` ...
     for the current one.
+  - `credit_direction`, when this run has a credit analysis handoff: the Credit Direction view each run's credit analysis wrote in its credit assessment table (`prior.view` and `current.view`: `Improving`, `Stable` or `Deteriorating`, or null with `gap` saying why it is not stated), and `comparable`: `judge` or `no`. Python copies the two views and compares nothing.
 - Sources `prior/<module>.md`: the earlier run's delivered handoffs, exactly as delivered. Read
   them with search_source and read_pages when you need the reason behind a pack entry.
 - The current run's handoffs, supplied as usual, and the issuer's sources.
@@ -144,7 +145,7 @@ the first sentence, whether the credit picture is better, worse or about the sam
 run and what that means for creditors, and whether the change is the issuer's or the analysis's.
 Key findings lead with the judgement. Say in the limitations when the earlier run was in the
 earlier format or ran earlier methods, if that limits the comparison. Write the three registers
-after `### Limitations`, each as one table under its exact heading, columns exactly as given:
+after `### Limitations`, and the fourth when the pack holds `credit_direction`, each as one table under its exact heading, columns exactly as given:
 
 ### What changed: the issuer
 
@@ -191,6 +192,19 @@ Status is one of `Closed`, `Remaining`, `New`, `No longer stated`, and follows t
 earlier and a current ref is `Remaining`; only a current ref is `New`; only an earlier ref is
 `Closed` (with the evidence, per rule 5) or `No longer stated`. What closed it is the evidence for
 `Closed`, and `—` for the others.
+
+### Credit direction comparison
+
+| Assessment | Earlier | Current | Comparability | Reason |
+| --- | --- | --- | --- | --- |
+
+Write this register only when the pack holds `credit_direction`: exactly one row. Assessment is exactly `Credit Direction`. Earlier and Current are the pack's `prior.view` and `current.view`, copied exactly, or `Not stated` where the pack gives null. Comparability is exactly one of:
+
+- `Not assessed` when the pack says `comparable: no` (a run states no Credit Direction), or when the handoffs of the two runs do not let you tell whether the two views were formed the same way. Say what is missing.
+- `Not comparable` when the two views were not formed the same way: the pathway differs, the pack lists a method change that bears on the credit analysis, or the two credit analyses define or scope direction differently. Runs of different pathways are never `Comparable`.
+- `Comparable` only when both runs are of one pathway and both credit analyses formed the view the same way.
+
+Reason is one sentence in plain words saying why. This row says only whether the two views can be set side by side. It does not say the credit improved or worsened, and it states no view of your own (rule 4).
 
 ### Basis lines
 

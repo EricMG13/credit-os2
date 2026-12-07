@@ -1,5 +1,5 @@
-"""The check of CP-8's handoff against its comparison pack (`deploy_workflow.changes`, schema
-`cpos-changes/3`). Pure: no I/O, no provider.
+"""The check of CP-8's handoff against its comparison pack (`deploy_workflow.changes`, schemas
+`cpos-changes/3` and `cpos-changes/4`). Pure: no I/O, no provider.
 
 CP-8 explains and never calculates (owner, 2026-11-11). The check reads no sentence for its
 meaning: it tests structure, lists and numbers only. Beside the prose checks every handoff meets,
@@ -51,6 +51,9 @@ it refuses, naming the line, a CP-8 handoff in which:
   current value, or one held in no evidence (K11);
 - a pack measure has no row of its own in the issuer register: every pack measure needs exactly
   one, its first cell the pack's label (K14);
+- a pack with `credit_direction` has no single readable Credit Direction row under Findings,
+  the row does not copy both views (or `Not stated`), its Comparability is outside the closed
+  list or contradicts the pack's missing view or pathways, or its Reason is a gap (K15);
 - while a difference is withheld, a number word directly followed by a listed unit word
   (`thirty million`, `two hundred bps`) is written in a checked passage (W). Only that form is
   refused; a size in words with any other wording is not read (see the limit at `_WORDED`).
@@ -76,18 +79,24 @@ from deploy_workflow.changes import (
     number,
     same_period,
 )
+from deploy_workflow.credit_os.source import parse_source
 from deploy_workflow.credit_os_catalogue import definition_key, period_order
 from deploy_workflow.credit_os_chips import (
     BASIS_COMPARISON,
     BASIS_EARLIER_RUN,
     module_names,
 )
+from deploy_workflow.handoff_delivery import hide_comments, hide_fenced, physical_lines
+from deploy_workflow.handoff_delivery import table as read_pipe_table
 from deploy_workflow.method_scripts import currency_of, scale_of
 from deploy_workflow.reader_summary import cells, crlf_lines
 
 ISSUER = "What changed: the issuer"
 ANALYSIS = "What changed: the analysis"
 LEDGER = "Limitations ledger"
+_CREDIT_DIRECTION = "Credit direction comparison"
+_DIRECTION_COLUMNS = ("Assessment", "Earlier", "Current", "Comparability", "Reason")
+_DIRECTION_STATES = ("Comparable", "Not comparable", "Not assessed")
 COLUMNS = {
     ISSUER: ("Measure or fact", "Earlier", "Current", "Cause", "Effect on the credit view"),
     ANALYSIS: ("Module", "Status", "Cause", "Why"),
@@ -326,6 +335,79 @@ def _plain(text: str) -> str:
     """A cell as `page_verdicts` reads it: without bold or code marks, with every run of white space
     (a non-breaking space too) one space."""
     return " ".join(text.replace("**", "").replace("`", "").split())
+
+
+class _CreditDirectionRow(NamedTuple):
+    cells: list[str]
+    line: int
+
+
+def _direction_table(text: str) -> _CreditDirectionRow | str:
+    """Check the launch table shape and keep the store's cells and physical line locator."""
+    try:
+        sections = parse_source(text.removeprefix("\ufeff"))
+    except ValueError as error:
+        return f"K15a: Could not read the `### {_CREDIT_DIRECTION}` heading ({error})."
+    headings = [
+        i
+        for i, section in enumerate(sections)
+        if section["level"] == 3 and section["heading"] == _CREDIT_DIRECTION
+    ]
+    if len(headings) != 1:
+        return f"K15a: The `### {_CREDIT_DIRECTION}` heading must appear exactly once."
+    at = headings[0]
+    parent = next((s for s in reversed(sections[:at]) if s["level"] <= 2), None)
+    if parent is None or (parent["level"], parent["heading"]) != (2, "Findings"):
+        return f"K15a: The `### {_CREDIT_DIRECTION}` heading belongs under `## Findings`."
+    tables = [b for b in sections[at]["blocks"] if b["type"] in ("table", "tableError")]
+    table = tables[0] if len(tables) == 1 and tables[0]["type"] == "table" else None
+    if table is None or tuple(table["headers"]) != _DIRECTION_COLUMNS:
+        columns = " | ".join(_DIRECTION_COLUMNS)
+        return f"K15a: `### {_CREDIT_DIRECTION}` needs one readable table with columns {columns}."
+    if len(table["rows"]) != 1:
+        return "K15b: The Credit direction comparison needs exactly one data row."
+    row = table["rows"][0]
+    start = table["line"]
+    shown = physical_lines(text)
+    result: _CreditDirectionRow | str
+    try:
+        shown = hide_fenced(hide_comments(shown, "handoff"))
+        read_pipe_table(list(enumerate(shown[start - 1 : row["line"]], start)))
+    except ValueError as error:
+        result = f"K15a: {error}"
+    else:
+        result = _CreditDirectionRow([_plain(cell) for cell in row["cells"]], row["line"])
+    return result
+
+
+def _read_credit_direction(
+    text: str, pack: Mapping[str, Any]
+) -> tuple[_CreditDirectionRow | None, list[str]]:
+    """Read and check the one row for both acceptance and publication."""
+    row = _direction_table(text)
+    if isinstance(row, str):
+        return None, [row]
+    assessment, earlier, current, comparability, reason = row.cells
+    entry = pack["credit_direction"]
+    issues = []
+    if assessment != "Credit Direction":
+        issues.append("K15b: Assessment must be `Credit Direction`.")
+    for column, cell, side in (("Earlier", earlier, "prior"), ("Current", current, "current")):
+        view = entry[side]["view"]
+        expected = "Not stated" if view is None else view
+        if cell != expected:
+            issues.append(f"K15c: {column} must copy `{expected}` from the comparison pack.")
+    if comparability not in _DIRECTION_STATES:
+        issues.append(
+            "K15d: Comparability must be `Comparable`, `Not comparable` or `Not assessed`."
+        )
+    if entry["comparable"] == "no" and comparability != "Not assessed":
+        issues.append("K15e: Comparability must be `Not assessed` when a run states no view.")
+    if comparability == "Comparable" and pack["prior"]["pathway"] != pack["current"]["pathway"]:
+        issues.append("K15f: Comparability cannot be `Comparable` across different pathways.")
+    if reason.casefold() in _NOT_EVIDENCE:
+        issues.append("K15g: Reason must state why the two views can or cannot be compared.")
+    return row, issues
 
 
 EFFECT = 4  # the column of an issuer row that holds the verdict (`Effect on the credit view`)
@@ -1731,6 +1813,9 @@ def cp8_issues(
         issues += problems
         if not problems:
             tables[title] = found
+    if "credit_direction" in pack:
+        _, direction_issues = _read_credit_direction(text, pack)
+        issues.extend(direction_issues)
     sizes = _held_sizes(held)
     if ISSUER in tables:
         issues += _issuer_issues(tables[ISSUER][1], pack, sizes)
@@ -1756,6 +1841,45 @@ def cp8_issues(
     issues += _basis_issues(lines, pack)
     issues += _passage_issues(lines, pack, said_nc, sizes)
     return tuple(dict.fromkeys(issues))
+
+
+def direction_verdict(
+    text: str, pack: Mapping[str, Any], *, run: str, sha256: str
+) -> dict[str, Any] | None:
+    """Publish CP-8's decision with the pack's two views and the store's row locator.
+
+    A handoff changed after acceptance may fail the shared reader. Preserve the two views
+    in that case and withhold the comparison, signalled by the absent source line.
+    """
+    if "credit_direction" not in pack:
+        return None
+    row, issues = _read_credit_direction(text, pack)
+    if row is None or issues:
+        state = "not_assessed"
+        reason = "CP-8's Credit Direction comparison could not be read."
+        line = None
+    else:
+        state = row.cells[3].lower().replace(" ", "_")
+        reason = row.cells[4]
+        line = row.line
+    entry = pack["credit_direction"]
+    return {
+        "state": state,
+        "reason": reason,
+        "earlier": {
+            "run": pack["prior"]["run"],
+            "as_of": pack["prior"]["as_of"],
+            "assessment": entry["prior"]["view"],
+            "source": entry["prior"]["source"],
+        },
+        "current": {
+            "run": run,
+            "as_of": pack["current"]["as_of"],
+            "assessment": entry["current"]["view"],
+            "source": entry["current"]["source"],
+        },
+        "source": {"module": "CP-8", "sha256": sha256, "line": line},
+    }
 
 
 def _verdict(

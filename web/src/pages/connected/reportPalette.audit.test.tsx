@@ -64,7 +64,11 @@ async function openPalette(query: string) {
   window.history.replaceState(null, "", "/report/northbridge-2026#overview");
   render(<ConnectedApp path="/report/northbridge-2026" mode="synthetic" />);
   await screen.findByRole("navigation", { name: "Report sections" });
-  fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Search issuers, watchlists, or metrics…, open command palette",
+    }),
+  );
   const palette = screen.getByRole("dialog", { name: "Command palette" });
   if (query) fireEvent.change(within(palette).getByRole("combobox"), { target: { value: query } });
   return palette;

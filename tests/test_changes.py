@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fixtures.canned_provider_launcher import credit_direction_lines
 from library_fixtures import make_custom_run, make_run, method
 from test_cpos_launch import (
     AS_OF,
@@ -31,7 +32,7 @@ from test_cpos_launch import (
     provider,
 )
 
-from deploy_workflow import library_index
+from deploy_workflow import library_index, update_library
 from deploy_workflow.changes import (
     FIRST_RUN,
     _not_a_base,
@@ -661,31 +662,30 @@ def test_a_second_lite_run_runs_cp8_last_and_publishes_the_comparison(tmp_path, 
     folder = issuer_folder(tmp_path)
     preview = prepare(context, folder, tmp_path / "preview", config="sol-medium", cap="15")
     routes = list(preview.plan.layout.routes)
+    out = workspace / "runs/cur"
     argv = [
         *("--context", str(context), "--sources", str(folder)),
-        *("--config", "sol-medium", "--cap", "15", "--out", str(workspace / "runs/cur")),
+        *("--config", "sol-medium", "--cap", "15", "--out", str(out)),
         *("--live", "--ruling", str(RULING)),
     ]
     provider.answer = lambda ctx: (
-        cp8_answer(ctx) if ctx["module_id"] == "CP-8" else answer(ctx, routes)
+        cp8_answer(ctx, out) if ctx["module_id"] == "CP-8" else answer(ctx, routes)
     )
     assert main(argv) == 0
     capsys.readouterr()
     assert tuple(c[0] for c in provider.calls) == (*LITE_MODULES, "CP-8")
-    out = workspace / "runs/cur"
     receipt = next((out / "deliveries").glob("*/delivery.json"))
     assert (receipt.parent / "CP-8.md").is_file() and (receipt.parent / "changes.json").is_file()
     completed = json.loads(next(out.glob("completed-*.json")).read_text())
     assert completed["changes"].startswith(
         "changes: CP-8 compares with the lite_credit_assessment run"
     )
-    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
-    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
-    published = data["workspace"]["runs"]["cur"]
+    published = published_current_run(workspace)
     assert published["pathway"] == "lite_credit_assessment"
     assert published["changes"]["pack"]["prior"]["as_of"] == "2024-12-31"
     assert published["changes"]["problem"] is None
     assert published["changes"]["verdicts"] is not None
+    assert_missing_earlier_direction(published)
 
 
 def two_priors(tmp_path):
@@ -2027,9 +2027,31 @@ PRIOR_TABLES = (
 LIMITATION_LINE = re.compile(r"^(?:- |  )(Synthetic data only in the .*)$", re.MULTILINE)
 
 
-def cp8_answer(context: dict) -> str:
+def published_current_run(workspace: Path) -> dict:
+    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
+    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    return data["workspace"]["runs"]["cur"]
+
+
+def assert_missing_earlier_direction(published: dict) -> None:
+    direction = published["changes"]["verdicts"]["credit_direction"]
+    assert (
+        direction["earlier"]["assessment"],
+        direction["current"]["assessment"],
+        direction["state"],
+        direction["reason"],
+    ) == (
+        None,
+        "Stable",
+        "not_assessed",
+        "A Credit Direction view is missing from the earlier run.",
+    )
+
+
+def cp8_answer(context: dict, out: Path) -> str:
     """CP-8's answer to the pair of runs below, hand-written. The ledger rows are read off the
     handoffs CP-OS supplied (every current limitation is new; the earlier one is not stated)."""
+    pack = json.loads((out / "inputs" / context["sources"]["changes.json"]).read_bytes())
     modules = list(context["handoffs"])
     lines = ["# CP-8", "", "## Request", f"{ISSUER} as of {AS_OF}.", "", "## Sources", ""]
     lines += [f"- {n} {h}" for n, h in context["sources"].items()]
@@ -2129,6 +2151,7 @@ def cp8_answer(context: dict) -> str:
             number += 1
             lines.append(f"| — | C{number} | {text} | New | — |")
     lines += [
+        *credit_direction_lines(pack),
         "",
         "## Calculations",
         "",
@@ -2164,7 +2187,9 @@ def run_with_prior(tmp_path: Path) -> tuple[Path, Path, list[str]]:
         *("--live", "--ruling", str(RULING), "--no-library"),
     ]
     provider.answer = lambda context: (
-        cp8_answer(context) if context["module_id"] == "CP-8" else covenant_answer(context, routes)
+        cp8_answer(context, out)
+        if context["module_id"] == "CP-8"
+        else covenant_answer(context, routes)
     )
     return workspace, out, argv
 
@@ -2238,6 +2263,8 @@ def test_a_run_with_a_prior_run_gives_cp8_alone_the_earlier_handoffs_and_deliver
     listed = {r["id"]: r for r in library.runs}
     assert "cur" in listed, library.excluded
     assert [m["id"] for m in listed["cur"]["modules"]][-1] == "CP-8"
+    update_library.publish(workspace)
+    assert_missing_earlier_direction(published_current_run(workspace))
 
 
 def wrong_cp8():
@@ -2412,6 +2439,8 @@ def test_the_canned_launcher_delivers_the_pack_and_an_accepted_cp8_handoff(tmp_p
     handoff = (receipt.parent / "CP-8.md").read_text()
     assert "| Total debt / EBITDA | 4.20x (FY2023) | 2.80x (FY2024) | New period |" in handoff
     assert "### Limitations ledger" in handoff
+    update_library.publish(workspace)
+    assert_missing_earlier_direction(published_current_run(workspace))
 
 
 # --- round 3: mechanical invariants only; a period is the same by date or fiscal year -------------

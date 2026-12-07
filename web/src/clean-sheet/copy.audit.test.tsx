@@ -48,7 +48,11 @@ const SECTIONS = [
 ] as const;
 
 function openPalette(query: string) {
-  fireEvent.click(screen.getByRole("button", { name: "Search, open command palette" }));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Search issuers, watchlists, or metrics…, open command palette",
+    }),
+  );
   const palette = screen.getByRole("dialog", { name: "Command palette" });
   fireEvent.change(within(palette).getByRole("combobox"), { target: { value: query } });
   return palette;

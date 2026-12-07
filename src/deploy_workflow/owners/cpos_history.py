@@ -419,13 +419,16 @@ def historical_signal_authority(
 
 
 def comparison_builder(
-    prior: PriorRun,
+    prior: PriorRun | None,
     run: Run,
     selection: str | None,
-    pins: Sequence[HistoryPin],
-    overflow_count: int,
+    frozen_history: tuple[Sequence[HistoryPin], int],
+    direction_comparison: bool = False,
 ) -> Callable[[Mapping[str, bytes], Mapping[str, bytes]], bytes]:
     """The same pack specification for reservation, dispatch and resume fingerprinting."""
+    if prior is None:
+        raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
+    pins, overflow_count = frozen_history
     return pack_builder(
         prior,
         run.as_of.isoformat(),
@@ -437,6 +440,7 @@ def comparison_builder(
         issuer_id=run.issuer_id,
         case_kind=run.case_kind,
         phase_selection=run.phase_selection,
+        direction_comparison=direction_comparison,
     )
 
 
