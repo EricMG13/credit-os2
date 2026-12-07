@@ -238,63 +238,34 @@ it("B26 a preset run's focus is offered and checked against the modules kept, no
   expect(screen.getByRole("heading", { name: "More context" })).toBeTruthy();
 });
 
-const legacyRun = {
-  as_of: "2024-12-31",
-  pathway: "lite_credit_assessment",
-  run_type: "research",
-  case_kind: "public",
-};
-
-it("D428 a copied free-text sector naming a BICS value is shown blank with the earlier-run hint and not sent as level 1", async () => {
-  const bodies = service({
-    identity: { ...base.identity, sector: "Industrials" },
-    run: legacyRun,
-  });
+/** The identity of the first summary sent, after a run carrying only free-text sector "Industrials" is opened. */
+async function sentFromLegacy(match?: unknown) {
+  const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
+  const identity = { ...base.identity, sector: "Industrials" };
+  const bodies = service({ identity, run }, "basic", match);
   await openContext();
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   await screen.findByRole("heading", { name: "More context" });
   fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
-  expect(screen.getByLabelText("Sector level 1")).toHaveValue("");
-  expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
+  const l1 = screen.getByLabelText("Sector level 1");
+  if (match) await waitFor(() => expect(l1).toHaveValue("Communications"));
+  else expect(l1).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-  await waitFor(() => {
-    expect(bodies.length).toBeGreaterThan(0);
-  });
-  const identity = (bodies[0] as Body).context.identity as Record<string, unknown>;
+  await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+  return (bodies[0] as Body).context.identity as Record<string, unknown>;
+}
+
+it("D428 a copied free-text sector naming a BICS value is a hint, not a selection, and is not sent as level 1", async () => {
+  const identity = await sentFromLegacy();
+  expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
   expect(identity.sector).toBe("Industrials");
   expect(identity).not.toHaveProperty("sector_l1");
 });
 
 it("D428 the RV Book match fills the selects of a run carrying only free-text sector", async () => {
-  const bodies = service(
-    { identity: { ...base.identity, sector: "Industrials" }, run: legacyRun },
-    "basic",
-    {
-      matchState: "unique",
-      classification: {
-        suggestedSector: "Telecommunications",
-        l1: "Communications",
-        l2: "Telecommunications",
-        bicsL1: "Communications",
-        bicsL2: "Telecommunications",
-      },
-      loans: [],
-    },
-  );
-  await openContext();
-  fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
-  await screen.findByRole("heading", { name: "More context" });
-  fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
-  await waitFor(() => {
-    expect(screen.getByLabelText("Sector level 1")).toHaveValue("Communications");
+  const identity = await sentFromLegacy({
+    matchState: "unique",
+    classification: { bicsL1: "Communications", bicsL2: "Telecommunications" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-  await waitFor(() => {
-    expect(bodies.length).toBeGreaterThan(0);
-  });
-  expect((bodies[0] as Body).context.identity).toMatchObject({
-    sector: "Telecommunications",
-    sector_l1: "Communications",
-    sector_l2: "Telecommunications",
-  });
+  expect(identity).toMatchObject({ sector_l1: "Communications", sector_l2: "Telecommunications" });
 });

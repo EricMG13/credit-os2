@@ -14,11 +14,7 @@ export function pairInList(bics: BicsList, l1: string, l2: string): SectorPair |
   return under === undefined ? undefined : { l1: known, l2: under };
 }
 
-/**
- * The pair the selects show: the stored level 1 and 2 only, so what is shown is what is sent. An
- * earlier run's free-text sector stays in the context as text and is offered as a hint, never as
- * a selection.
- */
+/** The pair the selects show: stored level 1 and 2 only, so what is shown is what is sent. */
 export function shownSector(identity: Context["identity"]): SectorPair {
   return { l1: identity.sector_l1 ?? "", l2: identity.sector_l2 ?? "" };
 }
