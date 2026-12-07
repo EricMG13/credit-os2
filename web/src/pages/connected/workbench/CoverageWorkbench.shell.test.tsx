@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { askAhead } from "../ahead";
 import { Coverage } from "../Coverage";
 import { PreviewReport } from "../startAction";
 import { COVERAGE_META_ADDRESS } from "./workbenchApi";
-import type { QuerySpec } from "./workbenchTypes";
+import type { CoverageEnvelope, QueryPayload, QuerySpec, TracePage } from "./workbenchTypes";
 const meta = {
   totalCount: 8,
   rvLoaded: true,
@@ -206,3 +207,53 @@ it("clears a scope with zero matches", async () => {
   await screen.findByRole("rowheader", { name: issuer });
   expect(query().filter).toBeNull();
 });
+
+// Set by the live-builder integration check when replaying its actual, unmodified wire reply.
+const capturedMonitor = process.env.WORKBENCH_MONITOR_REPLY;
+it.runIf(Boolean(capturedMonitor))(
+  "opens a service-backed Monitor trace at the rendered revision",
+  async () => {
+    const reply = JSON.parse(readFileSync(capturedMonitor ?? "", "utf8")) as {
+      query: CoverageEnvelope<QueryPayload>;
+      trace: CoverageEnvelope<TracePage>;
+      traceId: string;
+      sectorTrace: CoverageEnvelope<TracePage>;
+      sectorTraceId: string;
+    };
+    fetcher.mockImplementation((address) => {
+      if (typeof address !== "string") throw new Error("Expected a string address");
+      if (address === COVERAGE_META_ADDRESS)
+        return Promise.resolve(envelope(meta, reply.query.snapshotRevision));
+      if (address === "/connected/coverage/query")
+        return Promise.resolve(Response.json(reply.query));
+      const url = new URL(address, "https://coverage.test");
+      expect(url.searchParams.get("snapshotRevision")).toBe(reply.query.snapshotRevision);
+      expect(url.searchParams.get("offset")).toBe("0");
+      if (url.pathname.endsWith(reply.traceId)) return Promise.resolve(Response.json(reply.trace));
+      expect(url.pathname).toBe(`/connected/coverage/trace/${reply.sectorTraceId}`);
+      return Promise.resolve(Response.json(reply.sectorTrace));
+    });
+    render(<Coverage />);
+    const scorecard = await screen.findByRole("region", { name: "Fundamental credit" });
+    expect(scorecard).toHaveTextContent(/2\.33\s*computed/);
+    fireEvent.click(within(scorecard).getByRole("button", { name: "Trace for Telecoms Scale" }));
+    const drawer = within(await screen.findByRole("dialog", { name: "Trace" }));
+    expect(await drawer.findByText("Exact fraction 7 / 3")).toBeVisible();
+    expect(drawer.getByText("ROUND_HALF_UP to 2 decimal places")).toBeVisible();
+    for (const [name, score] of [
+      ["Alpha", 2],
+      ["Beta", 2],
+      ["Gamma", 3],
+    ] as const) {
+      expect(drawer.getByText(new RegExp(`${name}.*${String(score)} score`))).toBeVisible();
+    }
+    fireEvent.click(drawer.getByRole("button", { name: "Close" }));
+    const sector = screen.getByRole("region", { name: "Sector fundamentals" });
+    expect(sector).toHaveTextContent(/5\.00x\s*computed/);
+    fireEvent.click(
+      within(sector).getByRole("button", { name: /Trace for Telecoms Median Net Leverage/ }),
+    );
+    const reopened = within(await screen.findByRole("dialog", { name: "Trace" }));
+    expect(await reopened.findByText(/Alpha.*FY:2025-Q4.*4\.00x/)).toBeVisible();
+  },
+);

@@ -1,7 +1,8 @@
 import { serviceText } from "../api";
 import { monitorSector } from "./workbenchApi";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
-import type { QueryRow } from "./workbenchTypes";
+import { MonitorTrace } from "./IssuerInspector";
+import type { MonitorSector, QueryRow, TraceAction } from "./workbenchTypes";
 
 // Factors are keyed by their published names in the coverage projection.
 const factors = [
@@ -42,22 +43,47 @@ export function sectorMeans(rows: readonly QueryRow[], classified: boolean) {
 
 export function MonitorScorecardCard({
   rows,
+  groups,
+  onTrace,
   rvLoaded,
   expanded,
   onToggleExpand,
 }: {
   rows: readonly QueryRow[];
+  groups?: MonitorSector[];
+  onTrace?: TraceAction;
   rvLoaded: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
 }) {
   const sectors = new Map<string, QueryRow[]>();
-  for (const row of rows) {
+  for (const row of groups ? [] : rows) {
     const sector = monitorSector(row, rvLoaded);
     const members = sectors.get(sector);
     if (members) members.push(row);
     else sectors.set(sector, [row]);
   }
+  const displayed = groups
+    ? groups
+        .filter(({ factors }) => factors.length > 0)
+        .map(({ sector, total, factors: values }) => ({
+          sector,
+          total,
+          means: factors.map((label) => {
+            const found = values.find((cell) => cell.label === label);
+            return {
+              label,
+              count: found?.count ?? 0,
+              traceId: found?.traceId,
+              mean: found?.value == null ? null : Number(found.value),
+            };
+          }),
+        }))
+    : [...sectors].map(([sector, members]) => ({
+        sector,
+        total: members.length,
+        means: sectorMeans(members, sector !== "Unclassified"),
+      }));
   return (
     <WorkbenchBentoCard
       title="Fundamental credit"
@@ -67,15 +93,12 @@ export function MonitorScorecardCard({
       onToggleExpand={onToggleExpand}
     >
       <div className="grid gap-3">
-        {[...sectors]
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([sector, members]) => (
+        {displayed
+          .sort((a, b) => a.sector.localeCompare(b.sector))
+          .map(({ sector, means, total }) => (
             <div key={sector}>
               <h4 className="text-small font-semibold">{serviceText(sector)}</h4>
-              <FactorList
-                means={sectorMeans(members, sector !== "Unclassified")}
-                total={members.length}
-              />
+              <FactorList means={means} total={total} sector={sector} onTrace={onTrace} />
             </div>
           ))}
       </div>
@@ -83,10 +106,20 @@ export function MonitorScorecardCard({
   );
 }
 
-function FactorList({ means, total }: { means: ReturnType<typeof sectorMeans>; total: number }) {
+function FactorList({
+  means,
+  total,
+  sector,
+  onTrace,
+}: {
+  means: (ReturnType<typeof sectorMeans>[number] & { traceId?: string })[];
+  total: number;
+  sector: string;
+  onTrace?: TraceAction;
+}) {
   return (
     <ul className="divide-y divide-border-hairline text-small">
-      {means.map(({ label, count, mean }) => (
+      {means.map(({ label, count, mean, traceId }) => (
         <li
           key={label}
           className="grid grid-cols-[minmax(9rem,1.4fr)_minmax(3rem,1fr)_6.5rem_auto] items-center gap-2 py-1"
@@ -106,6 +139,7 @@ function FactorList({ means, total }: { means: ReturnType<typeof sectorMeans>; t
             ) : (
               <>
                 {mean.toFixed(2)} <span className="text-text-secondary">computed</span>
+                <MonitorTrace id={traceId} label={`${sector} ${label}`} onTrace={onTrace} />
               </>
             )}
           </span>

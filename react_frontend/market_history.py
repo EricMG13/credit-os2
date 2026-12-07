@@ -58,6 +58,7 @@ _INDEX_CONFLICT = "Ambiguous index identity — supply unique Index ID"
 type _Observation = tuple[tuple[str | int | None, ...], str | None, tuple[int, ...]]
 type _Days = tuple[date, date, date]
 type _Row = sqlite3.Row
+type RatingObservation = dict[str, Any]
 
 
 class DeltaResult(NamedTuple):
@@ -70,6 +71,10 @@ class DeltaResult(NamedTuple):
     date_badge: str | None = None
     gap_reason: str | None = None
     note: str | None = None
+    latest_quote_date: str | None = None
+    prior_quote_date: str | None = None
+    latest_date_source: str | None = None
+    prior_date_source: str | None = None
 
 
 class IndexPoint(NamedTuple):
@@ -313,7 +318,15 @@ def stored_delta(
     a, ccy = _measure(latest["metrics_json"], measure), latest["currency"]
     if prior is None:
         gap = _INDEX_CONFLICT if conflict else gap
-        return DeltaResult(latest_date=latest_date, latest_value=a, currency=ccy, gap_reason=gap)
+        return DeltaResult(
+            latest_date=latest_date,
+            latest_value=a,
+            currency=ccy,
+            gap_reason=gap,
+            date_badge="Date inferred from read time"
+            if latest["date_source"] == "read_time"
+            else None,
+        )
     b = _measure(prior["metrics_json"], measure)
     prior_day = date.fromisoformat(prior["workbook_as_of_date"])
     inferred = "read_time" in (latest["date_source"], prior["date_source"])
@@ -331,7 +344,21 @@ def stored_delta(
         low = min(int(a.as_tuple().exponent), int(b.as_tuple().exponent))
         value = Context(prec=high - low + 2).subtract(a, b)
     note = same_day if inferred else None
-    return DeltaResult(value, latest_date, prior_day, a, b, ccy, badge, gap or None, note)
+    return DeltaResult(
+        value,
+        latest_date,
+        prior_day,
+        a,
+        b,
+        ccy,
+        badge,
+        gap or None,
+        note,
+        latest["quote_date"],
+        prior["quote_date"],
+        latest["date_source"],
+        prior["date_source"],
+    )
 
 
 def instrument_series(
@@ -371,24 +398,87 @@ def index_series(db: sqlite3.Connection, *, measure: str) -> IndexHistoryResult:
     return IndexHistoryResult(clean, tuple(conflicts))
 
 
-def _issuer_ranks(rows: list[_Row], start: date, end: date) -> tuple[dict[str, int], str | None]:
+def rating_observations(
+    db: sqlite3.Connection, keys: Sequence[str], start: date, end: date
+) -> list[RatingObservation]:
+    if not keys:
+        return []
+    sql = """SELECT i.workbook_as_of_date, i.tranche_key, i.quote_date, i.composite_rank,
+        i.seniority_rank, i.tranche_sig, s.date_source FROM rv_history_instruments i
+        JOIN rv_snapshots s USING (workbook_as_of_date)
+        WHERE i.workbook_as_of_date BETWEEN ? AND ?
+        AND i.tranche_key IN (SELECT value FROM json_each(?))
+        ORDER BY i.workbook_as_of_date DESC, i.tranche_key"""
+    rows = [
+        dict(row) for row in db.execute(sql, (start.isoformat(), end.isoformat(), json.dumps(keys)))
+    ]
+    signatures: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        if (key := row["tranche_key"]).startswith("bbg:"):
+            signatures[key].add(row["tranche_sig"])
+    return [row for row in rows if len(signatures.get(row["tranche_key"], ())) <= 1]
+
+
+def _rating_rows[R: (_Row, RatingObservation)](rows: list[R], start: date, end: date) -> list[R]:
     first, last = start.isoformat(), end.isoformat()
-    selected, gap = _prior(rows, first, last)
+    eligible = [
+        row
+        for row in rows
+        if first <= row["workbook_as_of_date"] <= last and first <= row["quote_date"] <= last
+    ]
+    return [
+        row for row in eligible if row["workbook_as_of_date"] == eligible[0]["workbook_as_of_date"]
+    ]
+
+
+def _senior_ranks[R: (_Row, RatingObservation)](
+    rows: list[R], issuer_of: Mapping[str, str] | None = None
+) -> dict[str, R]:
+    ranks: dict[str, list[R]] = defaultdict(list)
+    for row in rows:
+        issuer = (
+            issuer_of.get(row["tranche_key"])
+            if issuer_of is not None
+            else folded(row["borrower_name"] or "") or folded(row["company"] or "")
+        )
+        rank = row["composite_rank"]
+        if issuer and type(rank) is int and 1 <= rank <= 23:
+            ranks[issuer].append(row)
+    result = {}
+    for issuer, candidates in ranks.items():
+        best = min(row["seniority_rank"] for row in candidates)
+        top = [row for row in candidates if row["seniority_rank"] == best]
+        if len({row["composite_rank"] for row in top}) == 1:
+            result[issuer] = top[0]
+    return result
+
+
+def scoped_ratings(
+    rows: list[RatingObservation],
+    issuer_of: Mapping[str, str],
+    target: date,
+    *,
+    current: bool = False,
+) -> dict[str, RatingObservation]:
+    if current:
+        rows = [row for row in rows if row["workbook_as_of_date"] == target.isoformat()]
+    return _senior_ranks(_rating_rows(rows, target - timedelta(days=7), target), issuer_of)
+
+
+def median_rank(ranks: Sequence[int]) -> int | None:
+    return int(median(ranks) + 0.5) if len(ranks) >= 3 else None
+
+
+def rating_label(rank: int | None) -> str | None:
+    return _LABELS.get(rank or 0)
+
+
+def _issuer_ranks(rows: list[_Row], start: date, end: date) -> tuple[dict[str, int], str | None]:
+    selected, gap = _prior(rows, start.isoformat(), end.isoformat())
     if selected is None:
         return {}, gap
-    ranks: dict[str, list[tuple[int, int]]] = defaultdict(list)
-    day = selected["workbook_as_of_date"]
-    for row in rows:
-        if row["workbook_as_of_date"] == day and first <= row["quote_date"] <= last:
-            issuer = folded(row["borrower_name"] or "") or folded(row["company"] or "")
-            if issuer and row["composite_rank"] is not None:
-                ranks[issuer].append((row["seniority_rank"], row["composite_rank"]))
-    result = {}
-    for issuer, pairs in ranks.items():
-        best, _ = min(pairs)
-        if len(top_ranks := {rank for seniority, rank in pairs if seniority == best}) == 1:
-            result[issuer] = next(iter(top_ranks))
-    return result, None
+    ranked = _senior_ranks(_rating_rows(rows, start, end))
+    return {issuer: row["composite_rank"] for issuer, row in ranked.items()}, None
 
 
 def rating_transitions(
@@ -401,7 +491,7 @@ def rating_transitions(
     latest, latest_gap = _issuer_ranks(current, latest_date - width, latest_date)
     prior, prior_gap = _issuer_ranks(rows, start, target_date)
     moves = [latest[key] - prior[key] for key in latest.keys() & prior.keys()]
-    old, new = (int(median(r.values()) + 0.5) if len(r) >= 3 else None for r in (prior, latest))
+    old, new = (median_rank(list(r.values())) for r in (prior, latest))
     up, down = sum(move < 0 for move in moves), sum(move > 0 for move in moves)
     labels = (_LABELS.get(old or 0), _LABELS.get(new or 0))
     counts = (up, down, moves.count(0), len(moves), len(latest))

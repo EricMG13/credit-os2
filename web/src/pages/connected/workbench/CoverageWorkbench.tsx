@@ -202,7 +202,7 @@ function Monitor({
   const [inspector, setInspector] = useState(linkedIssuer || null);
   const autoRecovered = useRef<string | null>(null);
   const refreshedNotice = useRef(false);
-  const [trace, setTrace] = useState<string | null>(null);
+  const [trace, setTrace] = useState<{ id: string; revision: string } | null>(null);
   const [lens, setLens] = useState<WorkbenchLens>("monitor");
   const [screenerMode, setScreenerMode] = useState<ScreenerMode>("issuers");
   const [screenerSort, setScreenerSort] = useState<SortSpec>({ field: "issuer.name", dir: "asc" });
@@ -337,10 +337,14 @@ function Monitor({
     retry();
     return true;
   };
-  const drawer = trace && snapshotRevision && (
+  const openTrace = (id: string) => {
+    if (snapshotRevision) setTrace({ id, revision: snapshotRevision });
+  };
+  const drawer = trace && (
     <TraceDrawer
-      traceId={trace}
-      snapshotRevision={snapshotRevision}
+      key={`${trace.revision}:${trace.id}`}
+      traceId={trace.id}
+      snapshotRevision={trace.revision}
       peers={rows}
       onClose={setTrace.bind(null, null)}
     />
@@ -362,7 +366,7 @@ function Monitor({
     onPeer: setInspector,
     queryError: failure?.message || error,
     onRetry,
-    onTrace: setTrace,
+    onTrace: openTrace,
     overlay: drawer,
   };
   return (
@@ -436,6 +440,7 @@ function Monitor({
           heatmapRows={result?.heatmapRows ?? []}
           activeCell={heatmap ?? null}
           onSelectCell={toggleHeatmap}
+          onTrace={openTrace}
           onIssuer={(key) => {
             setInspector(key);
           }}
@@ -449,9 +454,7 @@ function Monitor({
               onIssuer={(key) => {
                 setInspector(key);
               }}
-              onTrace={(id) => {
-                setTrace(id);
-              }}
+              onTrace={openTrace}
               onOpenScreener={setLens.bind(null, "screener")}
             />
           )}

@@ -424,6 +424,8 @@ class TracePage:
     offset: int
     limit: int
     operands: tuple[dict[str, Any], ...]
+    rounding: str | None = None
+    result: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -518,7 +520,16 @@ def get_trace_page(
         raise QueryError("trace_not_found", 404)
     operands = trace["operands"]
     page = tuple(operands[offset : offset + limit])
-    return TracePage(trace_id, trace["formula"], len(operands), offset, limit, page)
+    return TracePage(
+        trace_id,
+        trace["formula"],
+        len(operands),
+        offset,
+        limit,
+        page,
+        trace.get("rounding"),
+        trace.get("result"),
+    )
 
 
 def build_meta(universe: Sequence[Row], *, rv_loaded: bool = True) -> dict[str, Any]:

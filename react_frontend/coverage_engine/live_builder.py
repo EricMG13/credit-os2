@@ -28,7 +28,7 @@ from .live_market import Row, _has_symlink
 from .service import CoverageService
 from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
-from .snapshot_store import SnapshotKey, SnapshotRing
+from .snapshot_store import SnapshotExpired, SnapshotKey, SnapshotRing
 
 _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
 
@@ -137,6 +137,7 @@ def build_snapshot_key(
     reader: SignalProjectionReader,
     *,
     signal_inputs: _SignalInputs | None = None,
+    market_inputs: live_market.MarketInputs | None = None,
 ) -> SnapshotKey:
     """Build a key from resolved request inputs, or inspect the current key inputs independently."""
     layout, desk = deps.layout, deps.market_desk
@@ -146,7 +147,8 @@ def build_snapshot_key(
         signal_inputs = _SignalInputs(signal, pins)
     path = _library_file(layout)
     library = http_base.read_regular(path) if path is not None else None
-    snap = desk.snapshot() if desk is not None else None
+    inputs = market_inputs if market_inputs is not None else live_market.market_inputs(desk)
+    snap = inputs.snapshot
     signal_revision = _signal_revision(signal_inputs.read, signal_inputs.pins)
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
@@ -158,7 +160,9 @@ def build_snapshot_key(
         library_revision="none" if library is None else sha256(library).hexdigest(),
         market_read_at=snap.read_at if snap else None,
         market_catalog_version=snap.catalog_version if snap else 0,
-        market_history_revision=desk.history_revision() if desk is not None else 0,
+        market_history_revision=inputs.history_revision,
+        market_history_state=inputs.history_state,
+        market_book_version=inputs.book_version,
         standing_store_revision=standing_revision,
         run_portfolio_revisions=revisions,
         signal_store_revision=signal_revision,
@@ -256,6 +260,7 @@ def _scorecard(sections: list[Row] | None) -> Row:
     credit = recommendation.credit_score(score.scorecard) if score.scorecard is not None else None
     return {
         "factors": score.factors,
+        "_factorBases": score.bases,
         "assessments": score.assessments,
         "creditScore": credit.score if credit else None,
     }
@@ -318,6 +323,7 @@ def _issuer_row(
         key=issuer,
         name=name,
         runFolder=run["folder"],
+        _monitorSources={source["module"]: source["output"] for source in sources},
         runAsOf=as_of,
         pathway=run.get("pathway"),
         runState=eligibility.state,
@@ -346,12 +352,22 @@ def _issuer_row(
     }
 
 
+def _live_market_payload(
+    deps: LiveDeps, inputs: live_market.MarketInputs, rows: list[Row], key: SnapshotKey | None
+) -> Row:
+    try:
+        return live_market.capture_history(deps.market_desk, inputs, rows)
+    except live_market.MarketGenerationChanged:
+        raise SnapshotExpired("", key.revision_id() if key else "") from None
+
+
 def build_live_universe(
     deps: LiveDeps,
     principal: Principal,
     reader: SignalProjectionReader,
     *,
     signal_inputs: _SignalInputs | None = None,
+    market_context: tuple[live_market.MarketInputs, SnapshotKey] | None = None,
 ) -> Row:
     inputs = signal_inputs if signal_inputs is not None else _signal_inputs(deps, reader)
     signal = inputs.read
@@ -366,7 +382,11 @@ def build_live_universe(
         }
         for key, item in news.items()
     }
-    snap = deps.market_desk.snapshot() if deps.market_desk else None
+    market_inputs, snapshot_key = market_context or (
+        live_market.market_inputs(deps.market_desk),
+        None,
+    )
+    snap = market_inputs.snapshot
     market_rows = live_market.market_fields(pub, snap, inputs.pins)
     newest = _latest(pub)
     raw = {
@@ -396,6 +416,7 @@ def build_live_universe(
         "publicationLoaded": pub["publicationLoaded"],
         "rvLoaded": bool(snap and snap.book),
         "indexStatistics": live_market.index_statistics(snap),
+        "marketHistory": _live_market_payload(deps, market_inputs, rows, snapshot_key),
         "signalState": signal.state,
         "signalStories": stories,
         "signalGeneration": projection.generation if projection else 0,
@@ -413,13 +434,22 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
     def key_for(principal: Principal) -> SnapshotKey:
         # This runs even when the snapshot ring already has the universe for these inputs.
         signal_inputs = _signal_inputs(deps, reader)
-        key = build_snapshot_key(deps, principal, reader, signal_inputs=signal_inputs)
-        handoff.signal_inputs = signal_inputs
+        inputs = live_market.market_inputs(desk)
+        key = build_snapshot_key(
+            deps, principal, reader, signal_inputs=signal_inputs, market_inputs=inputs
+        )
+        handoff.inputs = signal_inputs, inputs, key
         return key
 
     def build_for(principal: Principal) -> Row:
-        signal_inputs = vars(handoff).pop("signal_inputs", None)
-        return build_live_universe(deps, principal, reader, signal_inputs=signal_inputs)
+        signal_inputs, inputs, key = vars(handoff).pop("inputs")
+        return build_live_universe(
+            deps,
+            principal,
+            reader,
+            signal_inputs=signal_inputs,
+            market_context=(inputs, key),
+        )
 
     watchlist = None if deps.preview else deps.watchlist_store
     owner = None if deps.preview else run_owner_lookup(deps.layout)

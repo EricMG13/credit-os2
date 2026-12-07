@@ -15,7 +15,7 @@ import { WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import { MonitorKpiRow } from "./MonitorKpiRow";
 import { ScopedSignalStrip } from "./ScopedSignalStrip";
 import { isEligibleRun } from "./workbenchApi";
-import type { HeatmapCell, QueryPayload, QueryRow } from "./workbenchTypes";
+import type { HeatmapCell, QueryPayload, QueryRow, TraceAction } from "./workbenchTypes";
 
 const tones = { compliant: "brand", watch: "warning", breached: "error", unknown: "gray" } as const;
 type ExpandCard = "heatmap" | "scorecard" | "sector" | "rating";
@@ -108,6 +108,7 @@ export function MonitorLens({
   activeCell,
   onSelectCell,
   onIssuer,
+  onTrace,
 }: {
   data: QueryPayload;
   periodKey?: string | null;
@@ -118,6 +119,7 @@ export function MonitorLens({
   activeCell: HeatmapCell | null;
   onSelectCell: (cell: HeatmapCell) => void;
   onIssuer?: (key: string, event: { target: Element }) => void;
+  onTrace?: TraceAction;
 }) {
   const { portfolioSummary: fund, monitor, signalState, signalStories } = data;
   const [expanded, setExpanded] = useState<ExpandCard | null>(null);
@@ -132,10 +134,12 @@ export function MonitorLens({
   };
   const eligibleRows = data.rows.filter(isEligibleRun);
   const eligibleScope = heatmapRows.filter(isEligibleRun);
-  const noFactors = sectorMeans(eligibleScope, false).every(({ count }) => count === 0);
+  const noFactors = monitor?.sectors
+    ? monitor.sectors.every(({ factors }) => factors.length === 0)
+    : sectorMeans(eligibleScope, false).every(({ count }) => count === 0);
   const noPairs = showRec && !eligibleScope.some(hasScorePair);
   const rvLoaded = Boolean(monitor?.rvLoaded);
-  const shared = { rows: data.rows, periodKey, rvLoaded };
+  const shared = { rows: data.rows, periodKey, rvLoaded, onTrace };
   const missing = [
     noFactors && "Fundamental credit",
     noPairs && "Credit Score × Valuation",
@@ -145,7 +149,7 @@ export function MonitorLens({
   ].filter(Boolean);
   return (
     <>
-      <MonitorKpiRow data={data} showRec={showRec} />
+      <MonitorKpiRow data={data} showRec={showRec} onTrace={onTrace} />
       {children}
       {(!noPairs || !noFactors) && (
         <WorkbenchBentoRow>
@@ -162,6 +166,8 @@ export function MonitorLens({
           {!noFactors && (
             <MonitorScorecardCard
               rows={eligibleRows}
+              groups={monitor?.sectors}
+              onTrace={onTrace}
               rvLoaded={rvLoaded}
               expanded={expanded === "scorecard"}
               onToggleExpand={toggleScorecard}
@@ -172,6 +178,7 @@ export function MonitorLens({
       <WorkbenchBentoRow>
         <MonitorSectorChartCard
           {...shared}
+          monitor={monitor}
           expanded={expanded === "sector"}
           onToggleExpand={toggle.bind(null, "sector")}
         />
@@ -233,6 +240,8 @@ export function MonitorLens({
           rvLoaded={rvLoaded}
           fullWidth={signalState == null}
           onIssuer={onIssuer}
+          onTrace={onTrace}
+          history={monitor?.ratingTransitions}
         />
         <ScopedSignalStrip
           className="col-span-12 @[1004px]:col-span-6"

@@ -1,6 +1,7 @@
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
-import type { QueryPayload } from "./workbenchTypes";
+import { MonitorTrace } from "./IssuerInspector";
+import type { QueryPayload, TraceAction } from "./workbenchTypes";
 
 const ratings =
   "AAA AA+ AA AA- A+ A A- BBB+ BBB BBB- BB+ BB BB- B+ B B- CCC+ CCC CCC- CC C SD/RD D".split(" ");
@@ -10,7 +11,15 @@ const states = ["compliant", "watch", "breached", "unknown"];
 const counts = (labels: string[], values: Record<string, number>) =>
   labels.map((l) => `${String(values[l] ?? 0)} ${serviceText(l)}`).join(" · ");
 
-export function MonitorKpiRow({ data, showRec }: { data: QueryPayload; showRec: boolean }) {
+export function MonitorKpiRow({
+  data,
+  showRec,
+  onTrace,
+}: {
+  data: QueryPayload;
+  showRec: boolean;
+  onTrace?: TraceAction;
+}) {
   const { monitor: m, portfolioSummary: fund, totalCount: total } = data;
   if (!m) return null;
   const stated = Object.values(m.outlooks).reduce((s, c) => s + c, 0);
@@ -19,8 +28,22 @@ export function MonitorKpiRow({ data, showRec }: { data: QueryPayload; showRec: 
     ? [`${counts(states, fund.complianceCounts)} (of ${String(fund.limits.length)})`]
     : m.rvLoaded
       ? [
-          `Median Mid 3Y DM ${displayNumber(m.medianDm, "bps")}`,
-          `Median Δ1M Price Change ${displayNumber(m.medianChange, "pts")}`,
+          <>
+            {`Median Mid 3Y DM ${displayNumber(m.medianDm, "bps")}`}
+            {m.medianDm != null && (
+              <MonitorTrace id={m.medianDmTraceId} label="median Mid 3Y DM" onTrace={onTrace} />
+            )}
+          </>,
+          <>
+            {`Median Δ1M Price Change ${displayNumber(m.medianChange, "pts")}`}
+            {m.medianChange != null && (
+              <MonitorTrace
+                id={m.medianChangeTraceId}
+                label="median monthly price change"
+                onTrace={onTrace}
+              />
+            )}
+          </>,
           "computed",
         ]
       : ["RV Book not loaded"];
@@ -41,7 +64,16 @@ export function MonitorKpiRow({ data, showRec }: { data: QueryPayload; showRec: 
     ],
     [
       "Composite Rating & Outlook",
-      `Median ${rating} · computed · ${String(m.rated)} / ${String(total)} rated`,
+      <>
+        {`Median ${rating} · computed · ${String(m.rated)} / ${String(total)} rated`}
+        {m.medianRank != null && (
+          <MonitorTrace
+            id={m.medianRankTraceId}
+            label="median composite rating"
+            onTrace={onTrace}
+          />
+        )}
+      </>,
       counts(Object.keys(m.outlooks).sort(), m.outlooks) || "–",
       `${String(stated)} / ${String(m.rated)} outlook or watch stated`,
     ],

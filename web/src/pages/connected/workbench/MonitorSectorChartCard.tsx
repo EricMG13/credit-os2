@@ -8,7 +8,8 @@ import { useWidth } from "../coverage/useWidth";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { WorkbenchBentoCard } from "./WorkbenchBentoCard";
 import { isEligibleRun, monitorSector } from "./workbenchApi";
-import type { QueryRow } from "./workbenchTypes";
+import { MonitorTrace } from "./IssuerInspector";
+import type { QueryPayload, QueryRow, TraceAction } from "./workbenchTypes";
 
 type ModeId = "net_lev" | "ebitda_margin" | "market_1m";
 type Item = { v: string | null; u: string; c: string; k: string | null };
@@ -55,10 +56,19 @@ export function cohortMedian(xs: readonly Item[], u: string) {
   const m = bad ? null : median(xs.flatMap((x) => (x.v ? [x.v] : [])));
   return { count: xs.length, median: m, display: m ? displayNumber(m, u, "grid") : "–" };
 }
+export function historyAvailability(
+  history?: { historyRetained?: boolean | null; snapshotCount?: number | null } | null,
+) {
+  if (history?.historyRetained === false) return "Retain RV history is off";
+  return history?.historyRetained === true
+    ? "No stored RV history yet"
+    : "Stored RV history is unavailable";
+}
+
 export function WorkbenchTable(p: {
   label: string;
   headers: readonly string[];
-  rows?: readonly (readonly string[])[];
+  rows?: readonly (readonly ReactNode[])[];
   children?: ReactNode;
 }) {
   return (
@@ -75,7 +85,7 @@ export function WorkbenchTable(p: {
         </thead>
         <tbody>
           {p.rows?.map(([h, ...cs], i) => (
-            <tr key={`${h ?? ""}-${String(i)}`}>
+            <tr key={i}>
               <th scope="row">{h}</th>
               {cs.map((v, j) => (
                 <td key={j}>{v}</td>
@@ -129,6 +139,8 @@ export function MonitorSectorChartCard(
   p: Record<"rvLoaded" | "expanded", boolean> & {
     rows: readonly QueryRow[];
     periodKey: string | null;
+    monitor?: QueryPayload["monitor"];
+    onTrace?: TraceAction;
     onToggleExpand: () => void;
   },
 ) {
@@ -139,26 +151,47 @@ export function MonitorSectorChartCard(
   const [, label, unit] = MODES.find((m) => m[0] === active) ?? MODES[0];
   const eligible = p.rows.filter(isEligibleRun);
   const g = new Map<string, Item[]>();
-  for (const r of eligible) {
+  const groups = p.monitor?.sectors;
+  for (const r of groups ? [] : eligible) {
     const k = monitorSector(r, p.rvLoaded);
     const it = readItem(r, p.periodKey, active);
     g.set(k, [...(g.get(k) ?? []), ...(it ? [it] : [])]);
   }
-  const items = [...g.entries()]
-    .sort(([a], [b]) => (a === "Unclassified" ? 1 : b === "Unclassified" ? -1 : a.localeCompare(b)))
-    .map(([sector, values]) => ({ sector, ...cohortMedian(values, unit) }));
+  const items = (
+    groups
+      ? groups.map(({ sector, medians }) => {
+          const cell = medians[active];
+          return {
+            sector,
+            count: cell?.count ?? 0,
+            median: cell?.value == null ? null : String(cell.value),
+            display: fmtGrid(cell?.value, unit),
+            traceId: cell?.traceId,
+          };
+        })
+      : [...g.entries()].map(([sector, values]) => ({
+          sector,
+          ...cohortMedian(values, unit),
+          traceId: undefined,
+        }))
+  ).sort(({ sector: a }, { sector: b }) =>
+    a === "Unclassified" ? 1 : b === "Unclassified" ? -1 : a.localeCompare(b),
+  );
   const noSec = !p.rows.some((r) => r.taxonomy?.l1?.trim() || r.runSector?.trim());
-  const hasId = (id: ModeId) => eligible.some((r) => readItem(r, p.periodKey, id)?.v != null);
+  const hasId = (id: ModeId) =>
+    groups
+      ? groups.some(({ medians }) => (medians[id]?.count ?? 0) > 0)
+      : eligible.some((r) => readItem(r, p.periodKey, id)?.v != null);
   if ((noSec && items.every((i) => !i.median)) || !modes.some(([id]) => hasId(id))) return null;
 
   const nums = items.flatMap((i) => (i.median ? [Number(i.median)] : [])).filter(Number.isFinite);
   const neg = nums.some((v) => v < 0);
   const maxMag = Math.max(1, ...nums.map(Math.abs));
-  const excl = p.rows.length - eligible.length;
+  const excl = p.monitor?.excludedCount ?? p.rows.length - eligible.length;
   const n1 = !p.rvLoaded && "RV Book not loaded — grouped by run sector";
   const n2 = excl > 0 && `${String(excl)} unverified or preview excluded`;
   const note = [n1, n2].filter(Boolean).join(" · ");
-  const lis = items.map(({ sector, count, median: mid, display }) => (
+  const lis = items.map(({ sector, count, median: mid, display, traceId }) => (
     <li key={sector} className={LI}>
       <span className="font-medium text-text-primary">{serviceText(sector)}</span>
       <span aria-hidden="true" className="relative h-2 rounded-full bg-surface-subtle">
@@ -167,6 +200,7 @@ export function MonitorSectorChartCard(
       <span className={`flex items-center justify-end gap-1.5 text-right ${mid ? "" : M}`}>
         {mid ? serviceText(display) : "–"}
         {mid && <Badge size="sm">computed</Badge>}
+        {mid && <MonitorTrace id={traceId} label={`${sector} ${label}`} onTrace={p.onTrace} />}
       </span>
       <span className={`min-w-14 text-right text-caption ${M}`}>
         {`n = ${String(count)}${count < 3 ? " (< 3)" : ""}`}

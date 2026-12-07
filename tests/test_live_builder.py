@@ -2,9 +2,10 @@
 
 import hashlib
 import json
+import os
 from contextlib import closing
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
@@ -17,6 +18,7 @@ import pytest
 from rv_book_workbook import build_rv_book
 
 from deploy_workflow import reference_portfolios as portfolios
+from deploy_workflow import rv_book
 from deploy_workflow.accounts.store import Account
 from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.credit_os.source import sections_of
@@ -157,8 +159,6 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
     svc, reader = live.make_coverage_service(deps)
     with closing(desk), closing(reader):
         key = live.build_snapshot_key(deps, principal, reader)
-        epoch = json.loads(signal.projection_path(tmp_path).read_bytes())["epoch"]
-        no_pins = hashlib.sha256(b"[]").hexdigest()[:16]  # the digest of an empty pin list
         assert key == SnapshotKey(
             library,
             NOW.isoformat(),
@@ -166,9 +166,11 @@ def test_rating_and_history_purge(tmp_path: Path, rating: str, pair: tuple[str, 
             0,
             _hash_json(standing_portfolios.listing(layout)),
             (("latest", hashlib.sha256(run_file.read_bytes()).hexdigest()),),
-            f"empty:{epoch}:3:{no_pins}",
+            f"empty:{json.loads(signal.projection_path(tmp_path).read_bytes())['epoch']}:3:4f53cda18c2baa0c",
             "2026-12-05T12",
             _hash_json(watchlists.list_for(account)),
+            market_history_state=(False, 0, None, None),
+            market_book_version=1,
         )
         rev_1 = svc.meta(principal)["snapshotRevision"]
         detail = svc.issuer(principal, "acme", requested_revision=rev_1)
@@ -421,7 +423,6 @@ def test_financials_report_duplicate_period_keys_as_a_conflict() -> None:
 
 
 def test_tranche_keys_are_durable_identities_not_tab_and_line() -> None:
-    from datetime import date
 
     from deploy_workflow.rv_book import RvRow, RvValue
     from react_frontend.coverage_engine import live_market
@@ -453,7 +454,6 @@ def test_financials_name_the_ungrouped_kind_in_the_exclusion_reason() -> None:
 
 
 def test_tranche_keys_never_share_a_durable_key_within_a_snapshot() -> None:
-    from datetime import date
 
     from deploy_workflow.rv_book import RvRow, RvValue
     from react_frontend.coverage_engine import live_market
@@ -470,3 +470,375 @@ def test_tranche_keys_never_share_a_durable_key_within_a_snapshot() -> None:
     assert first[1] == second[1] == "id_conflict"
     assert first[2] and "SYNFIGI01" in first[2]
     assert other[:2] == ("figi:SYNFIGI02", "figi")
+
+
+def _publish_monitor_issuers(layout: Layout) -> None:
+    publication = json.loads(
+        _publish(layout).decode().removeprefix("window.CREDIT_OS_DATA=").removesuffix(";\n")
+    )
+    entries = ("Alpha", "Beta", "Gamma")
+    publication["catalogue"]["real"] = [
+        {
+            "id": name.lower(),
+            "name": name,
+            "date": "2026-09-30",
+            "ratings": [{"agency": "Moody's", "label": "B2", "scope": "issuer"}],
+        }
+        for name in entries
+    ]
+    publication["workspace"]["runs"] = {
+        name.lower(): {
+            "folder": name.lower(),
+            "issuerKey": name.lower(),
+            "publicationVerified": True,
+            "assessmentScope": "standard",
+            "sector": "Telecoms",
+        }
+        for name in entries
+    }
+    scorecard = (Path(__file__).resolve().parents[1] / "proof/handoffs/CP-2.md").read_text()
+    for i, (key, run) in enumerate(publication["workspace"]["runs"].items()):
+        leverage = ("4.00", "5.00", "6.00")[i]
+        cp1 = f"""### Period table
+| Period | Start | End |
+| --- | --- | --- |
+| FY2025 | 2025-01-01 | 2025-12-31 |
+| FY2024 | 2024-01-01 | 2024-12-31 |
+
+### T4.9 Calculation register
+| Metric Name | Period | Currency | Unit | Calculated Value | Calculation Status | Limitations |
+| --- | --- | --- | --- | --- | --- | --- |
+| Net debt / EBITDA | FY2025 | USD | x | {leverage} | Stated | |
+| Total debt / EBITDA | FY2025 | USD | x | 7.00 | Stated | |
+| EBITDA / Cash Interest | FY2025 | USD | x | 2.00 | Stated | |
+| EBITDA margin | FY2025 | USD | % | 15.00 | Stated | |
+| Net debt / EBITDA | FY2024 | USD | x | 8.00 | Stated | |
+"""
+        cp2 = scorecard.replace("| Scale | 3 |", f"| Scale | {(2, 2, 3)[i]} |", 1)
+        run["modules"] = {}
+        for module, content in (("CP-1", cp1), ("CP-2", cp2)):
+            digest = hashlib.sha256(content.encode()).hexdigest()
+            out = f"{key}:{module}"
+            publication["workspace"]["outputs"][out] = {
+                "id": out,
+                "module": module,
+                "run": key,
+                "sha256": digest,
+            }
+            publication["workspace"]["handoffs"][digest] = sections_of(content)
+            run["modules"][module] = {"default": out, "outputs": [out]}
+    (layout.engine / "library/data.js").write_text(
+        f"window.CREDIT_OS_DATA={json.dumps(publication)};\n"
+    )
+
+
+@pytest.fixture
+def monitor_history_desk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from test_market_history_answer_key import _book, _row
+
+    _publish_monitor_issuers(Layout(tmp_path))
+    figis = ("BBG000ALPHA1", "BBG000BETA01", "BBG000GAMM01")
+    names = ("Alpha", "Beta", "Gamma")
+    # Frozen September/December observations and ranks. September 4 and November 4
+    # additionally exercise the practical calendar cutoffs of the Monitor tabs.
+    old = (("320", "B1"), ("380", "B2"), ("900", "SD"))
+    current = (("368", "B2"), ("405", "B3"), ("950", "D"))
+    points = (
+        ("2026-09-04", old),
+        ("2026-09-30", old),
+        ("2026-11-04", current),
+        ("2026-11-16", (("340", "B1"), ("380", "B2"), ("900", "SD"))),
+        ("2026-12-05", current),
+    )
+    tick = [NOW]
+    book = tmp_path / "rv.xlsx"
+    book.touch()
+    with closing(Desk(tmp_path, lambda: tick[0])) as desk:
+        desk.configure(Options(str(book), interval_minutes=15, enabled=True))
+        desk.set_retain_history(True)
+        for stamp, values in points:
+            day = date.fromisoformat(stamp)
+            tick[0] = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
+            market_rows = tuple(
+                _row(i, name, dm, figi=figi, rating=rating)
+                for i, (name, figi, (dm, rating)) in enumerate(
+                    zip(names, figis, values, strict=True), start=3
+                )
+            )
+            market_rows = tuple(
+                replace(
+                    row,
+                    values=dict(row.values)
+                    | {
+                        "Mid YTM": rv_book.RvValue(Decimal(6 + i)),
+                        "Δ1M": rv_book.RvValue(Decimal(f"0.{i + 2}")),
+                    },
+                )
+                for i, row in enumerate(market_rows)
+            )
+            captured = _book(day, tick[0], market_rows)
+            monkeypatch.setattr(
+                rv_book, "read_rv_book", lambda path, *, read_at, captured=captured: captured
+            )
+            desk.refresh_due()
+        desk.set_aliases([])
+        yield desk
+
+
+def test_monitor_stored_history_windows_scope_retention_and_purge(
+    tmp_path: Path, monitor_history_desk: Desk
+) -> None:
+    desk = monitor_history_desk
+    svc, reader = live.make_coverage_service(
+        live.LiveDeps(Layout(tmp_path), desk, clock=lambda: NOW)
+    )
+    with closing(reader):
+        reply = svc.query(LOCAL, {})
+        rev = reply["snapshotRevision"]
+        model = reply["data"]["monitor"]["ratingTransitions"]
+        assert model["historyRetained"] is True and model["snapshotCount"] == 5
+        three, one = (model["windows"][window] for window in ("3M", "1M"))
+        assert [
+            three[key] for key in ("upgrades", "downgrades", "unchanged", "matched", "total")
+        ] == [0, 3, 0, 3, 3]
+        assert (three["priorMedianLabel"], three["latestMedianLabel"]) == ("B2", "B3")
+        assert (one["unchanged"], one["downgrades"], one["priorMedianLabel"]) == (3, 0, "B3")
+        assert len(one["trendPoints"]) < len(three["trendPoints"])
+        alpha = next(row for row in reply["data"]["rows"] if row["key"] == "alpha")
+        delta = alpha["storedDeltas"]
+        assert (delta["dmSinceAsOf"], delta["dm1M"]) == ("48.0", "0.0")
+        assert delta["details"]["dm1W"]["gapReason"] == "No stored RV snapshot in window"
+        assert delta["details"]["oas1M"]["gapReason"] == "Measure missing from snapshots"
+        trace = delta["details"]["dmSinceAsOf"]["traceId"]
+        page = svc.trace(LOCAL, trace, requested_revision=rev)
+        assert page is not None
+        assert [(op["period"], op["value"], op["unit"]) for op in page["data"]["operands"]] == [
+            ("2026-09-30", "320", "bps"),
+            ("2026-12-05", "368", "bps"),
+        ]
+        narrowed = svc.query(
+            LOCAL,
+            {
+                "filter": {
+                    "op": "not",
+                    "child": {
+                        "op": "eq",
+                        "field": "issuer.key",
+                        "value": "gamma",
+                    },
+                }
+            },
+        )["data"]["monitor"]["ratingTransitions"]["windows"]["3M"]
+        assert (narrowed["downgrades"], narrowed["matched"], narrowed["priorMedianLabel"]) == (
+            2,
+            2,
+            None,
+        )
+        narrow_trace = svc.trace(LOCAL, narrowed["traceId"], requested_revision=rev)
+        assert narrow_trace is not None
+        assert {op["issuerKey"] for op in narrow_trace["data"]["operands"]} == {"alpha", "beta"}
+        desk.set_retain_history(False)
+        off = svc.query(LOCAL, {})
+        assert off["snapshotRevision"] != rev
+        assert off["data"]["monitor"]["ratingTransitions"]["historyRetained"] is False
+        assert off["data"]["monitor"]["ratingTransitions"]["snapshotCount"] == 5
+        assert all("storedDeltas" not in row for row in off["data"]["rows"])
+        assert svc.query(LOCAL, {"snapshotRevision": rev})["data"] == reply["data"]
+        assert svc.trace(LOCAL, trace, requested_revision=rev) == page
+        desk.set_retain_history(True)
+        desk.purge_history()
+        assert svc.query(LOCAL, {})["data"]["monitor"]["ratingTransitions"]["snapshotCount"] == 0
+        with pytest.raises(SnapshotExpired):
+            svc.trace(LOCAL, trace, requested_revision=rev)
+        endpoint = urlsplit(f"/connected/coverage/trace/{trace}?snapshotRevision={rev}")
+        expired = http_routes.reply(S(command="GET", headers={}), endpoint, svc, LOCAL)
+        assert expired is not None and expired.status == 410
+
+
+def test_monitor_aggregate_operands_paged_exact_and_bound(
+    tmp_path: Path, monitor_history_desk: Desk
+) -> None:
+    svc, reader = live.make_coverage_service(
+        live.LiveDeps(Layout(tmp_path), monitor_history_desk, clock=lambda: NOW)
+    )
+    with closing(reader):
+        reply = svc.query(LOCAL, {"periodKey": "FY:2025-Q4", "page": {"limit": 1}})
+        monitor = reply["data"]["monitor"]
+        rev = reply["snapshotRevision"]
+        assert reply["data"]["totalCount"] == 3 and len(reply["data"]["rows"]) == 1
+        (sector,) = monitor["sectors"]
+        factor = next(item for item in sector["factors"] if item["label"] == "Scale")
+        assert factor["value"] == "2.33" and factor["count"] == 3
+        assert {key: cell["value"] for key, cell in sector["medians"].items()} == {
+            "net_lev": "5",
+            "ebitda_margin": "15",
+            "market_1m": "0.3",
+        }
+        (bucket,) = monitor["ratingBuckets"]
+        assert {key: cell["value"] for key, cell in bucket["medians"].items()} == {
+            "netLev": "5",
+            "grossLev": "7",
+            "interestCover": "2",
+            "dm": "405",
+            "ytm": "7",
+        }
+        focus = svc.trace(LOCAL, factor["traceId"], requested_revision=rev)
+        point = svc.trace(LOCAL, factor["traceId"], requested_revision=rev, limit=2)
+        tail = svc.trace(LOCAL, factor["traceId"], requested_revision=rev, offset=2, limit=2)
+        assert point and tail and focus
+        _assert_scorecard_trace(point["data"], tail["data"])
+        tid = sector["medians"]["net_lev"]["traceId"]
+        leverage = svc.trace(LOCAL, tid, requested_revision=rev)
+        assert leverage
+        assert [
+            (op["period"], op["value"], op["unit"], op["source"])
+            for op in leverage["data"]["operands"]
+        ] == [
+            ("FY:2025-Q4", v, "x", f"{issuer} · CP-1 · {issuer}:CP-1")
+            for issuer, v in zip(("alpha", "beta", "gamma"), ("4.00", "5.00", "6.00"), strict=True)
+        ]
+        previous = svc.query(LOCAL, {"periodKey": "FY:2024-Q4"})["data"]["monitor"]["sectors"][0]
+        assert previous["medians"]["net_lev"]["value"] == "8"
+        assert previous["medians"]["net_lev"]["traceId"] != tid
+        with pytest.raises(SnapshotExpired):
+            svc.trace(Principal(None, "preview"), tid, requested_revision=rev)
+        monitor_history_desk.set_retain_history(False)
+        new_revision = svc.meta(LOCAL)["snapshotRevision"]
+        assert new_revision != rev
+        assert svc.trace(LOCAL, tid, requested_revision=new_revision) is None
+        if path := os.environ.get("WORKBENCH_MONITOR_REPLY"):
+            monitor_reply = svc.query(LOCAL, {"snapshotRevision": rev, "periodKey": "FY:2025-Q4"})
+            Path(path).write_text(
+                json.dumps(
+                    {
+                        "query": monitor_reply,
+                        "trace": focus,
+                        "traceId": factor["traceId"],
+                        "sectorTrace": leverage,
+                        "sectorTraceId": tid,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+
+def _assert_scorecard_trace(first: dict[str, Any], last: dict[str, Any]) -> None:
+    assert (first["totalOperands"], len(first["operands"]), len(last["operands"])) == (3, 2, 1)
+    assert first["result"] == {"exactNumerator": "7", "exactDenominator": "3"}
+    assert first["formula"] == "Sum of issuer subfactor scores ÷ number of scored issuers"
+    assert first["rounding"] == "ROUND_HALF_UP to 2 decimal places"
+    assert [
+        (op["issuerKey"], op["value"], op["unit"]) for op in first["operands"] + last["operands"]
+    ] == [
+        ("alpha", "2", "score"),
+        ("beta", "2", "score"),
+        ("gamma", "3", "score"),
+    ]
+
+
+def test_monitor_portfolio_weight_basis_is_shared_with_the_matched_holdings(
+    tmp_path: Path, monitor_history_desk: Desk
+) -> None:
+    layout = Layout(tmp_path)
+    positions = tuple(
+        portfolios.Position(i, borrower=name, weight=weight, currency="USD")
+        for i, (name, weight) in enumerate(
+            [
+                ("Alpha", Decimal(30)),
+                ("Beta", Decimal(20)),
+                ("Gamma", Decimal(50)),
+                ("Uncovered", None),
+            ],
+            start=2,
+        )
+    )
+    portfolio = portfolios.Portfolio(
+        "clo", "Case fund", "clo", NOW.date(), NOW.astimezone(UTC), (), positions
+    )
+    portfolios.Store(reference_portfolio.standing_root(layout)).save(portfolio)
+    scope = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
+    svc, reader = live.make_coverage_service(
+        live.LiveDeps(layout, monitor_history_desk, clock=lambda: NOW)
+    )
+    with closing(reader):
+        reply = svc.query(LOCAL, {"scope": scope})
+        model = reply["data"]["monitor"]["ratingTransitions"]
+        assert model["partialWeight"] is True
+        window = model["windows"]["3M"]
+        assert (window["portfolioWeightedPriorRank"], window["portfolioWeightedLatestRank"]) == (
+            18,
+            19,
+        )
+        page = svc.trace(
+            LOCAL,
+            window["portfolioWeightedLatestTraceId"],
+            requested_revision=reply["snapshotRevision"],
+        )
+        assert page
+        assert [
+            (op["issuerKey"], op["value"], op["weight"], op["weightLabel"])
+            for op in page["data"]["operands"]
+        ] == [
+            ("alpha", 15, "30", "% Stated Weight"),
+            ("beta", 16, "20", "% Stated Weight"),
+            ("gamma", 23, "50", "% Stated Weight"),
+        ]
+
+
+def test_monitor_withholds_incompatible_grouped_cells(
+    tmp_path: Path, monitor_history_desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_row = live._issuer_row
+    real_market = live.live_market.market_fields
+
+    def issuer_row(*args: Any, **kwargs: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        row, trace = real_row(*args, **kwargs)
+        if row["key"] == "gamma":
+            ratios = row["ratios"]["FY:2025-Q4"]
+            ratios["net_debt_to_ebitda"]["cohort_key"] = None
+            gross = ratios["total_debt_to_ebitda"]
+            gross["cohort_key"] = (*gross["cohort_key"][:4], "EUR")
+        return row, trace
+
+    def market_fields(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+        rows = real_market(*args, **kwargs)
+        rows["gamma"]["rv"]["Currency"] = "EUR"
+        return rows
+
+    monkeypatch.setattr(live, "_issuer_row", issuer_row)
+    monkeypatch.setattr(live.live_market, "market_fields", market_fields)
+    svc, reader = live.make_coverage_service(
+        live.LiveDeps(Layout(tmp_path), monitor_history_desk, clock=lambda: NOW)
+    )
+    with closing(reader):
+        monitor = svc.query(LOCAL, {"periodKey": "FY:2025-Q4"})["data"]["monitor"]
+        (sector,) = monitor["sectors"]
+        (bucket,) = monitor["ratingBuckets"]
+        assert sector["medians"]["net_lev"] == {"value": None, "count": 2}
+        assert sector["medians"]["market_1m"] == {"value": None, "count": 3}
+        assert sector["medians"]["ebitda_margin"]["value"] == "15"
+        for field in ("grossLev", "dm", "ytm"):
+            assert bucket["medians"][field] == {"value": None, "count": 3}
+        assert bucket["medians"]["interestCover"]["value"] == "2"
+
+
+def test_monitor_refuses_a_history_policy_race_during_capture(
+    tmp_path: Path, monitor_history_desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = monitor_history_desk
+    capture = live.live_market.capture_history
+
+    def toggle(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        desk.set_retain_history(False)
+        return capture(*args, **kwargs)
+
+    monkeypatch.setattr(live.live_market, "capture_history", toggle)
+    svc, reader = live.make_coverage_service(
+        live.LiveDeps(Layout(tmp_path), desk, clock=lambda: NOW)
+    )
+    with closing(reader):
+        with pytest.raises(SnapshotExpired):
+            svc.query(LOCAL, {})
+        summary = svc.query(LOCAL, {})["data"]["monitor"]["ratingTransitions"]
+        assert summary["historyRetained"] is False and summary["historyAvailable"] is True
+        assert "windows" not in summary

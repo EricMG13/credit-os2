@@ -156,10 +156,10 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   tc(li("TechRun"), "4.00x");
   goTab("Transitions", "No RV snapshot");
   go(rat, "tab", "Index Statistics", "RV Book not loaded");
-  go(mov, "button", /Stored Spread/, /No stored RV history/);
+  go(mov, "button", /Stored Spread/, "Stored RV history is unavailable");
   rerender(lens([{ key: "empty", taxonomy: { l1: "Tech" }, composite: "B" }], { rvLoaded: true }));
   expect(screen.queryByRole("region", { name: "Sector fundamentals" })).toBeNull();
-  go(rat, "tab", "Transitions", "Retain RV history is off — no stored rating history");
+  go(rat, "tab", "Transitions", "Stored RV history is unavailable");
   const [fk, fp] = ["FY,2024-Q4,reported,multiple,USD".split(","), "FY:2024-Q4"];
   const dm = (i: number) => ({ mid_3y_dm: String(330 + i * 10), currency: i < 3 ? "USD" : u });
   const rt = (i: number) => ({ [fp]: { net_debt_to_ebitda: cv("4", "x", i < 3 ? fk : null) } });
@@ -171,4 +171,41 @@ it("renders Row 4 & Row 6 cards in MonitorLens with all Fix Round 1 analytics an
   goTab("Rating Averages");
   rr(/^B\b/, "B3–––––");
   non(rat, /350/);
+});
+
+it("keeps retention availability separate and changes the comparison with the window", () => {
+  const lens = mkLens(vi.fn());
+  const { rerender } = render(
+    lens(rows, { rvLoaded: true, ratingTransitions: { historyRetained: true, snapshotCount: 1 } }),
+  );
+  const ratings = reg("Ratings & index");
+  const movers = reg("Biggest movers");
+  go(ratings, "tab", "Transitions", "No stored RV history yet");
+  go(movers, "button", "Stored Spread Movers", "No stored RV history yet");
+
+  rerender(
+    lens(rows, { rvLoaded: true, ratingTransitions: { historyRetained: false, snapshotCount: 3 } }),
+  );
+  vis(ratings, "Retain RV history is off");
+  vis(movers, "Retain RV history is off");
+
+  const prior = {
+    ...tr(),
+    hasComparison: true,
+    matched: 3,
+    gapReason: null,
+    priorMedianLabel: "B2",
+    latestMedianLabel: "B3",
+  };
+  const history = {
+    historyRetained: true,
+    snapshotCount: 3,
+    windows: {
+      "3M": { ...prior, downgrades: 3 },
+      "1M": { ...prior, downgrades: 0, unchanged: 3, priorMedianLabel: "B3" },
+    },
+  };
+  rerender(lens(rows, { rvLoaded: true, ratingTransitions: history }));
+  vis(ratings, /3 downgrades/, "Median composite rating: B2 → B3");
+  go(ratings, "button", "1M", /3 unchanged/, "Median composite rating: B3 → B3");
 });

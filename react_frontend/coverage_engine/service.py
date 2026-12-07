@@ -218,13 +218,15 @@ class CoverageService:
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
         stats.pop("operands", None)
-        data = {"rows": result.rows[offset : offset + limit], "totalCount": result.total_count}
+        register = partial(self._register, entry, context)
+        page_rows = result.rows[offset : offset + limit]
+        deltas = entry.payload.get("marketHistory", {}).get("deltas", {})
+        if not instruments and deltas:
+            page_rows = tuple(project.stored_mover(row, deltas, register) for row in page_rows)
+        data = {"rows": page_rows, "totalCount": result.total_count}
         data["cohortStats"] = stats or None
-        include_unverified = normalized.get("includeUnverified") is True
         data.update(
-            project.monitor_context(
-                entry, scope, rows, result.rows, include_unverified=include_unverified
-            )
+            project.monitor_context(entry, scope, (rows, result.rows), normalized, register)
         )
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         data["cohortQualifyingCount"] = result.cohort_qualifying_count
@@ -271,7 +273,7 @@ class CoverageService:
             raise AuthzDenied(403, "Trace owner mismatch.")
         self.authorizer.authorize_query_request(principal, scope, ref)
         page = qe.get_trace_page({trace_id: record}, trace_id, offset=offset, limit=limit)
-        data = dict(vars(page))
+        data = {key: value for key, value in vars(page).items() if value is not None}
         data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
         return self._envelope(entry, data)
 

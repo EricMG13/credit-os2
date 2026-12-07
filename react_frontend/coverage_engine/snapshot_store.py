@@ -34,6 +34,8 @@ class SnapshotKey:
     signal_store_revision: str
     utc_hour: str
     caller_watchlist_revision: str
+    market_history_state: tuple[bool, int, str | None, str | None] | None = None
+    market_book_version: int = 0
 
     def revision_id(self) -> str:
         return _digest(asdict(self))

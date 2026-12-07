@@ -87,6 +87,21 @@ type S = string | null;
 type N = number | null;
 type SN = string | number | null;
 type Series = Record<string, { period?: string; value?: string | null }[]>;
+export type StoredMeasure = "dm1W" | "dm1M" | "oas1M" | "dmSinceAsOf";
+type StoredDetail = { traceId?: string; gapReason?: S; note?: S; dateBadge?: S };
+export type MonitorValue = { value: SN; count: number; traceId?: string };
+export type MonitorSector = {
+  sector: string;
+  total: number;
+  factors: (MonitorValue & { label: string })[];
+  medians: Partial<Record<"net_lev" | "ebitda_margin" | "market_1m", MonitorValue>>;
+};
+export type RatingBucket = {
+  bucket: string;
+  total: number;
+  medians: Record<"netLev" | "grossLev" | "interestCover" | "dm" | "ytm", MonitorValue>;
+};
+export type TraceAction = (id: string, event: { target: Element }) => void;
 export type QueryRow = {
   key: string;
   issuerKey?: string;
@@ -116,6 +131,7 @@ export type QueryRow = {
         Record<"dm1W" | "dm1M" | "dmYtd" | "oas1W" | "oas1M" | "oasYtd" | "dmSinceAsOf", SN>
       > & {
         gapReason?: S;
+        details?: Partial<Record<StoredMeasure, StoredDetail>>;
       })
     | null;
   status?: "proposed" | "blank" | "na";
@@ -162,16 +178,40 @@ type TrS = "priorMedianLabel" | "latestMedianLabel" | "gapReason" | "window" | `
 type RatingTransitions = Record<TrN, number> &
   Record<"priorMedianRank" | "latestMedianRank", N> &
   Partial<Record<TrS, S> & Record<`${TrW}Rank`, N>> & {
-    historyRetained?: boolean;
-    trendPoints?: readonly { date: string; medianRank?: N; weightedRank?: N }[];
+    hasComparison?: boolean;
+    traceId?: string;
+    portfolioWeightedPriorTraceId?: S;
+    portfolioWeightedLatestTraceId?: S;
+    trendPoints?: readonly {
+      date: string;
+      medianRank?: N;
+      weightedRank?: N;
+      traceId?: S;
+      weightedTraceId?: S;
+      weightedCount?: number;
+      total?: number;
+    }[];
   };
+type RatingHistory = Partial<RatingTransitions> & {
+  historyRetained?: boolean | null;
+  snapshotCount?: number | null;
+  historyAvailable?: boolean | null;
+  partialWeight?: boolean;
+  windows?: Partial<Record<"1M" | "3M" | "6M" | "1Y", RatingTransitions>>;
+};
 export type IndexStatRow = { indexName: string } & Partial<
   Record<"indexId" | "currency", S> &
     Record<"avgPrice" | "ytm" | "dm3y" | "oas" | "zSpread" | "delta1m", SN>
 >;
 type MonitorSummary = {
   medianRank: number | null;
-  ratingTransitions?: RatingTransitions | null;
+  ratingTransitions?: RatingHistory | null;
+  medianRankTraceId?: string;
+  medianDmTraceId?: string;
+  medianChangeTraceId?: string;
+  sectors?: MonitorSector[];
+  ratingBuckets?: RatingBucket[];
+  excludedCount?: number;
   indexStatistics?: readonly IndexStatRow[] | null;
 } & Record<"rated" | "cappedCount", number> &
   Record<"outlooks" | "runStates" | "recommendations", Record<string, number>> &
@@ -212,8 +252,16 @@ type TraceKey = "metric" | "period_label" | "unit" | "note" | "gap_reason" | "pe
 type TraceMeta = "written_heading" | "raw_text" | "unit_raw" | "unit_kind" | "status" | "notes";
 type TraceRef = "basis" | "qualification" | "value_decimal" | "source" | "statement_kind";
 type TraceWho = "issuerKey" | "issuerName" | "exactNumerator" | "exactDenominator";
+type ExtraOperand = "currency" | "quoteDate" | "weight" | "weightLabel";
 type WrittenOperand = Partial<
-  Pick<TypedCell, "origin"> & Record<TraceKey | TraceMeta | TraceRef | TraceWho, string | null>
+  Pick<TypedCell, "origin"> &
+    Record<TraceKey | TraceMeta | TraceRef | TraceWho | ExtraOperand, string | null>
 > & { value?: string | number | null; physical_line?: number };
 export type TraceOperand = { module: string; output: string; sha256: string } | WrittenOperand;
-export type TracePage = { formula: string; totalOperands: number; operands: TraceOperand[] };
+export type TracePage = {
+  formula: string;
+  totalOperands: number;
+  operands: TraceOperand[];
+  rounding?: string | null;
+  result?: { exactNumerator?: string; exactDenominator?: string } | null;
+};

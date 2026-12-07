@@ -142,6 +142,7 @@ it("keeps the full 5×5 cohort available while applying and clearing the cell co
   await selectRef();
   expect(await screen.findByRole("region", { name: "Fundamental credit" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Expand Credit Score × Valuation" })).toBeVisible();
+  expect(screen.getByText("Valuation score (1–5)")).toBeVisible();
   const table = within(await screen.findByRole("table", { name: "Credit Score × Valuation" }));
   expect(table.getAllByRole("cell")).toHaveLength(25);
   expect(table.getAllByText("0")).toHaveLength(23);

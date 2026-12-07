@@ -1,3 +1,4 @@
+import { FileSearch02 } from "@untitledui/icons";
 import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { SlideoutMenu } from "@/components/application/slideout-menus/slideout-menu";
 import { DataTable, type DataTableColumn } from "@/components/application/table/data-table";
@@ -11,7 +12,13 @@ import { withoutInstrumentCode } from "../drawnNames";
 import { scrollRegion } from "../report/overview/useFrameWidth";
 import { useResource } from "../useResource";
 import { fetchCoverageTracePage } from "./workbenchApi";
-import type { CoverageEnvelope, IssuerDetail, QueryRow, TraceOperand } from "./workbenchTypes";
+import type {
+  CoverageEnvelope,
+  IssuerDetail,
+  QueryRow,
+  TraceAction,
+  TraceOperand,
+} from "./workbenchTypes";
 
 const hCls = "text-small font-semibold text-text-primary";
 const link = { color: "link-gray", className: "min-h-8" } as const;
@@ -102,6 +109,29 @@ function Drawer(p: DP) {
     </SlideoutMenu>
   );
 }
+export function MonitorTrace({
+  id,
+  label,
+  onTrace,
+}: {
+  id?: string | null;
+  label: string;
+  onTrace?: TraceAction;
+}) {
+  return (
+    <Button
+      size="sm"
+      color="link-gray"
+      className="inline-flex min-h-8 min-w-8 items-center justify-center align-middle"
+      aria-label={`Trace for ${label}`}
+      isDisabled={!id || !onTrace}
+      onPress={id && onTrace ? onTrace.bind(null, id) : undefined}
+    >
+      <FileSearch02 aria-hidden="true" className="size-4" />
+    </Button>
+  );
+}
+
 type Op = Exclude<TraceOperand, { sha256: string }>;
 function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
   const { exactNumerator: n, exactDenominator: d, issuerKey: k, unit_kind: uk } = op;
@@ -114,7 +144,16 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
   const val = s(op.raw_text || (op.value ?? op.value_decimal ?? "–"));
   const show = unit && /^[+-]?\(?\.?\d/.test(val) && !val.replace(/×$/, "x").endsWith(unit);
   const disp = show ? `${val}${unit === "x" || unit === "%" ? "" : " "}${unit}` : val;
-  const q = [op.period ?? op.period_label, disp, op.status, op.note ?? op.notes];
+  const q = [
+    op.metric && rawWho ? who(rawWho) : null,
+    op.period ?? op.period_label,
+    disp,
+    op.currency,
+    op.quoteDate ? `Quote date ${op.quoteDate}` : null,
+    op.weight == null ? null : `${op.weight} ${op.weightLabel ?? ""}`,
+    op.status,
+    op.note ?? op.notes,
+  ];
   const meta = [...new Set([...q, op.qualification, op.basis, op.gap_reason].filter(Boolean))];
   const head = clean(op.metric || op.written_heading || (rawWho ? who(rawWho) : "–"));
   const tag = /^(stated|computed)$/.test(origin ?? "") && <Badge size="sm">{origin}</Badge>;
@@ -168,6 +207,13 @@ export function TraceDrawer({ traceId, snapshotRevision, peers, onClose }: TP) {
     >
       {page && (
         <>
+          {page.rounding && <p className="text-small">{clean(page.rounding)}</p>}
+          {page.result?.exactNumerator != null && page.result.exactDenominator != null && (
+            <p className="text-small">
+              Exact fraction{" "}
+              {clean(`${page.result.exactNumerator} / ${page.result.exactDenominator}`)}
+            </p>
+          )}
           {n === 0 && <p>No operands on this page.</p>}
           <ol className="divide-y divide-border-hairline">{rows}</ol>
           {hashes.length > 0 && (
