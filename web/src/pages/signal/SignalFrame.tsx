@@ -9,6 +9,7 @@ import {
   Building07,
   Clock,
   File05,
+  FileSearch02,
   Hash02,
   Sliders04,
   Star01,
@@ -29,6 +30,7 @@ import type { SignalIssuerChannel, SignalScene } from "./slice";
 /** Which channel the page is on; the item with the same key is marked current. */
 export type SignalCurrent =
   | { kind: "view"; id: "for-you" | "latest" | "saved" }
+  | { kind: "briefings" }
   | { kind: "topic" | "issuer" | "group" | "digest"; id: string }
   | { kind: "settings" }
   /** The address names no channel item (an unknown view or topic): nothing is marked current. */
@@ -54,7 +56,7 @@ const VIEWS = [
 
 function isCurrent(current: SignalCurrent, kind: SignalCurrent["kind"], id?: string): boolean {
   if (current.kind !== kind || current.kind === "none") return false;
-  return current.kind === "settings" || current.id === id;
+  return current.kind === "settings" || current.kind === "briefings" || current.id === id;
 }
 
 /** How the list is drawn: a column beside the page, or the content of the panel a narrow window opens. */
@@ -340,7 +342,14 @@ function ChannelList({
           ))}
         </ul>
       )}
-      <ul className="mt-2">
+      <ul className="mt-2 flex flex-col gap-px">
+        <Row
+          href={sceneHref(scene, "briefings")}
+          icon={FileSearch02}
+          on={isCurrent(current, "briefings")}
+        >
+          Briefings
+        </Row>
         <Row
           href={sceneHref(scene, "settings/topics")}
           icon={Sliders04}
@@ -407,6 +416,8 @@ function placeOf(scene: SignalScene, current: SignalCurrent): string | null {
       return channels.issuers?.find((item) => item.id === current.id)?.name ?? null;
     case "settings":
       return "Settings";
+    case "briefings":
+      return "Briefings";
     case "none":
       return null;
   }

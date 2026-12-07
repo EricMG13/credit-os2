@@ -28,11 +28,13 @@ _SW = "a|an|and|are|as|at|be|by|for|from|in|into|is|it|of|on|or|that|the|to|was|
 PULSE_ALLOWED_LABELS: frozenset[str] = frozenset(_PULSE_RAW.split("|"))
 CPNEWS_ALLOWED_PILLARS: frozenset[str] = frozenset(_PILLARS_RAW.split("|"))
 _STOPWORDS: frozenset[str] = frozenset(_SW.split("|"))
-_BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl\d{7}(?![a-z0-9])")
+_BL_RE = re.compile(r"(?i)(?<![a-z0-9])bl[\s_-]?\d{7}(?![a-z0-9])")
 _NA_RE, _WS_RE = re.compile(r"[\W_]+"), re.compile(r"\s+")
 _EMAIL_RE = re.compile(r"[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
 _PRIV_RE = re.compile(
-    r"(?i:\b(?:MNPI|Debtdomain|Private\s+investor|desk\s+is\s+private)\b)|\bLOR\b"
+    r"(?<![A-Za-z0-9])"
+    r"(?:(?i:MNPI|Debtdomain|Private[\s_-]+investor|desk[\s_-]+is[\s_-]+private)|LOR)"
+    r"(?![A-Za-z0-9])"
 )
 
 
@@ -108,6 +110,19 @@ def _has_prose(nvs: list[str], prose: Iterable[str], allowed_terms: Iterable[str
     return bool(ps) and any(_match_pair(uncov(nv), p) for nv in nvs for p in ps)
 
 
+def _portal_host_in(views: Iterable[str], portal_hosts: Iterable[str]) -> bool:
+    hosts = [re.escape(h.strip().casefold()) for h in portal_hosts if h.strip()]
+    if not hosts:
+        return False
+    pattern = re.compile(rf"(?<![a-z0-9-])(?:{'|'.join(hosts)})(?![a-z0-9-]|\.[a-z0-9])")
+    return any(pattern.search(view.casefold()) for view in views)
+
+
+def contains_portal_host(text: str) -> bool:
+    """Apply the outbound guard's approved portal host boundary to a result field."""
+    return _portal_host_in(_views(text), APPROVED_PORTAL_HOSTS)
+
+
 def check_outbound_text(
     text: str,
     *,
@@ -119,9 +134,6 @@ def check_outbound_text(
     """Return an explicit non-secret refusal reason if outbound text leaks protected data."""
     views = _views(text)
     nvs = list(dict.fromkeys(_pnorm(v) for v in views if _pnorm(v)))
-    hosts = [re.escape(h.strip().casefold()) for h in portal_hosts if h.strip()]
-    h_pat = rf"(?<![a-z0-9-])(?:{'|'.join(hosts)})(?![a-z0-9-]|\.[a-z0-9])"
-    h_re = re.compile(h_pat) if hosts else None
     pn_hit = any(
         f" {pn} " in f" {nv} " for name in private_names for pn in _pnorm_views(name) for nv in nvs
     )
@@ -129,7 +141,7 @@ def check_outbound_text(
         (any(_BL_RE.search(v) for v in views), "blocked_bloomberg_loan_id"),
         (any(_EMAIL_RE.search(v) for v in views), "blocked_email_address"),
         (any(_PRIV_RE.search(v) for v in views), "blocked_private_marker"),
-        (h_re is not None and any(h_re.search(v.casefold()) for v in views), "blocked_portal_host"),
+        (_portal_host_in(views, portal_hosts), "blocked_portal_host"),
         (pn_hit, "blocked_private_name"),
         (_has_prose(nvs, protected_prose, allowed_terms), "blocked_protected_prose"),
     )

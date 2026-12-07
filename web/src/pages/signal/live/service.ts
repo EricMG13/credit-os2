@@ -4,7 +4,7 @@ import { postJson, request, RequestError } from "../../connected/api";
 import { errorText, isUnreachable } from "../../connected/useResource";
 import type { SignalAnswer, SignalWrite } from "../actions";
 import { LOGO_BYTES, LOGO_TYPES } from "../logo-data";
-import { readSlice, type SignalSlice } from "../slice";
+import { readSlice, readStoryDetail, type SignalSlice, type SignalStory } from "../slice";
 import type { FeedError } from "./hold";
 
 const API = "/signal/api";
@@ -94,6 +94,234 @@ export async function readSnapshot(stop: AbortSignal, query: string): Promise<Re
     if (got.kind === "ok") return { ok: true, slice: got.data, asOf: asOfOf(reply) };
     const reason = got.kind === "invalid" ? got.reason : null;
     return { ok: false, failure: { kind: "unreadable", text: UNREADABLE, reason } };
+  } catch (failure) {
+    return {
+      ok: false,
+      failure: {
+        kind: kindOf(failure),
+        text: sentence(failure),
+        reason: null,
+        ...(failure instanceof RequestError && failure.status === 401
+          ? { unauthorized: true }
+          : {}),
+      },
+    };
+  }
+}
+
+const KIND_LABELS: Record<SignalStory["kind"], string> = {
+  regulator: "Regulatory case",
+  news: "News",
+  ratings: "Rating action",
+  research: "Research",
+  filing: "Filing",
+  market: "Market",
+  vendor_email: "Vendor email",
+};
+
+function monogramOf(name: string): string {
+  const letters = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+  return letters || "?";
+}
+
+function isStoryKind(value: unknown): value is SignalStory["kind"] {
+  return typeof value === "string" && Object.hasOwn(KIND_LABELS, value);
+}
+
+function storyTags(
+  raw: Record<string, unknown>,
+  kind: SignalStory["kind"],
+  rawTopics: string[],
+  prior: SignalStory | undefined,
+): string[] {
+  if (Array.isArray(raw["tags"])) {
+    return raw["tags"].filter((t): t is string => typeof t === "string");
+  }
+  if (kind === "market") return ["Market"];
+  if (kind === "filing" && typeof raw["category"] === "string" && raw["category"].trim() !== "") {
+    const category = raw["category"];
+    return [category, ...rawTopics.filter((t) => t !== category)];
+  }
+  if (Array.isArray(raw["topics"])) return rawTopics;
+  return kind === "vendor_email" ? [] : (prior?.tags ?? []);
+}
+
+function toSignalStory(
+  raw: Record<string, unknown>,
+  existingById?: ReadonlyMap<string, SignalStory>,
+): SignalStory | null {
+  if (
+    (typeof raw["id"] !== "number" && typeof raw["id"] !== "string") ||
+    typeof raw["title"] !== "string" ||
+    typeof raw["source"] !== "string" ||
+    !isStoryKind(raw["kind"])
+  ) {
+    return null;
+  }
+  const id = String(raw["id"]);
+  const kind = raw["kind"];
+  const prior = existingById?.get(id);
+  const sourceId = raw["source_id"];
+  const rawLink = typeof raw["link"] === "string" ? raw["link"] : "";
+  const url = kind === "vendor_email" ? null : /^https?:\/\//i.test(rawLink) ? rawLink : null;
+  const rawDisplayUrl = raw["display_only_url"];
+  const displayOnlyUrl =
+    typeof rawDisplayUrl === "string" && /^https:\/\//i.test(rawDisplayUrl) ? rawDisplayUrl : null;
+  const rawSummary = raw["summary"];
+  const summary = typeof rawSummary === "string" && rawSummary.trim() !== "" ? rawSummary : null;
+  const rawTopics = Array.isArray(raw["topics"])
+    ? raw["topics"].filter((t): t is string => typeof t === "string")
+    : [];
+  const otherSources = typeof raw["other_sources"] === "number" ? raw["other_sources"] : 0;
+  const publishedAt = typeof raw["published_at"] === "string" ? raw["published_at"] : "";
+  const time = prior?.time ?? (publishedAt.length >= 10 ? publishedAt.slice(0, 10) : null);
+  const market = Object.hasOwn(raw, "market")
+    ? readStoryDetail("market", raw["market"])
+    : prior?.market;
+  const aiAllowed = kind !== "filing" && kind !== "market";
+  const ai = aiAllowed ? (readStoryDetail("ai", raw["ai"]) ?? null) : null;
+  const issuers =
+    (Object.hasOwn(raw, "issuers") ? readStoryDetail("issuers", raw["issuers"]) : prior?.issuers) ??
+    [];
+  const preserveThread = kind !== "vendor_email";
+  return {
+    id,
+    kind,
+    kindLabel: KIND_LABELS[kind],
+    headline: raw["title"],
+    url,
+    isVendorEmail: kind === "vendor_email",
+    source: {
+      name: raw["source"],
+      monogram: prior?.source.monogram ?? monogramOf(raw["source"]),
+      id: typeof sourceId === "number" ? String(sourceId) : (prior?.source.id ?? null),
+      logo: prior?.source.logo ?? false,
+    },
+    time,
+    summary,
+    tags: storyTags(raw, kind, rawTopics, prior),
+    alsoIn:
+      prior?.alsoIn ??
+      (otherSources > 0
+        ? {
+            label: `Also in ${String(otherSources)} other ${otherSources === 1 ? "source" : "sources"}`,
+            monograms: [],
+            more: null,
+            sources: null,
+          }
+        : null),
+    sharedBy: preserveThread ? (prior?.sharedBy ?? null) : null,
+    ai,
+    strength: aiAllowed ? (readStoryDetail("strength", raw["strength"]) ?? null) : null,
+    saved: typeof raw["saved"] === "boolean" ? raw["saved"] : false,
+    commentCount: preserveThread ? (prior?.commentCount ?? null) : null,
+    threadRef: preserveThread ? (prior?.threadRef ?? null) : null,
+    stage: aiAllowed ? (readStoryDetail("stage", raw["stage"]) ?? null) : null,
+    ratingMoves: aiAllowed ? (readStoryDetail("ratingMoves", raw["ratingMoves"]) ?? []) : [],
+    issuers: ai === null ? issuers.map(({ id, name }) => ({ id, name })) : issuers,
+    market: kind === "market" ? (market ?? null) : null,
+    displayOnlyUrl,
+  };
+}
+
+export type FeedFilterParams = {
+  view: string;
+  window?: string;
+  market?: string;
+  kind?: string;
+  q?: string;
+  before?: string;
+};
+
+export type FilteredFeedResult =
+  | {
+      ok: true;
+      cards: SignalStory[];
+      nextBefore: string | null;
+      newest: number;
+      totalMatching: number;
+      truncated: boolean;
+      lanesStatus: Record<string, string>;
+    }
+  | { ok: false; failure: Failure };
+
+/** Queries `GET /signal/api/feed` with server-side window, market, kind, and search filters. */
+export async function readFilteredFeed(
+  stop: AbortSignal,
+  params: FeedFilterParams,
+  existingById?: ReadonlyMap<string, SignalStory>,
+): Promise<FilteredFeedResult> {
+  if (params.view.trim() === "") {
+    return {
+      ok: false,
+      failure: { kind: "request", text: "A feed view is required.", reason: null },
+    };
+  }
+  const search = new URLSearchParams({ view: params.view });
+  if (params.window) search.set("window", params.window);
+  if (params.market) search.set("market", params.market);
+  if (params.kind && params.kind !== "all") search.set("kind", params.kind);
+  if (params.q && params.q.trim() !== "") search.set("q", params.q.trim());
+  if (params.before) search.set("before", params.before);
+  try {
+    const reply = await ask(`/feed?${search.toString()}`, {}, stop);
+    if (
+      typeof reply !== "object" ||
+      reply === null ||
+      !Array.isArray((reply as { cards?: unknown }).cards)
+    ) {
+      return {
+        ok: false,
+        failure: { kind: "unreadable", text: UNREADABLE, reason: "cards: expected a list" },
+      };
+    }
+    const body = reply as Record<string, unknown>;
+    const rawCards = body["cards"] as unknown[];
+    const cards: SignalStory[] = [];
+    for (const item of rawCards) {
+      if (typeof item !== "object" || item === null) {
+        return {
+          ok: false,
+          failure: { kind: "unreadable", text: UNREADABLE, reason: "card: expected an object" },
+        };
+      }
+      const adapted = toSignalStory(item as Record<string, unknown>, existingById);
+      if (adapted === null) {
+        return {
+          ok: false,
+          failure: {
+            kind: "unreadable",
+            text: UNREADABLE,
+            reason: "card: missing required fields",
+          },
+        };
+      }
+      cards.push(adapted);
+    }
+    const rawLanes = body["lanes_status"];
+    const lanesStatus: Record<string, string> =
+      typeof rawLanes === "object" && rawLanes !== null && !Array.isArray(rawLanes)
+        ? Object.fromEntries(
+            Object.entries(rawLanes).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          )
+        : {};
+    return {
+      ok: true,
+      cards,
+      nextBefore: typeof body["next_before"] === "string" ? body["next_before"] : null,
+      newest: typeof body["newest"] === "number" ? body["newest"] : 0,
+      totalMatching:
+        typeof body["total_matching"] === "number" ? body["total_matching"] : cards.length,
+      truncated: body["truncated"] === true,
+      lanesStatus,
+    };
   } catch (failure) {
     return {
       ok: false,

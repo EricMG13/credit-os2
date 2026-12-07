@@ -46,23 +46,30 @@ import sqlite3
 import threading
 import urllib.parse
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
 from deploy_workflow.http_base import Reply as _Reply
 from deploy_workflow.http_base import refuse as _refuse
 from deploy_workflow.signal import (
+    ai_briefing,
     ai_gate,
     ai_run,
+    ai_view,
     api_admin,
+    api_briefings,
     api_groups,
     api_issuers,
     api_logos,
     api_settings,
+    briefings,
     feedview,
     fetch,
     identity,
     ingest,
+    issuer_ai,
+    issuers,
     logos,
     market,
     snapshot,
@@ -89,6 +96,13 @@ def _fetch_logo(url: str) -> fetch.Fetched:
     return fetch.fetch(url, None, None, limit=logos.MAX_BYTES, accept=logos.ACCEPT)
 
 
+class LoopOptions(TypedDict, total=False):
+    principal_lookup: ai_briefing.PrincipalLookup | None
+    scope_provider: briefings.ScopeProvider | None
+    web_search: Any | None
+    web_search_factory: Callable[[date], Any] | None
+
+
 class Loop:
     """The background loop: one pass per tick, the ingest of the approved sources that are due,
     then the approved sources' logos that are due (``logos.run_due``), then the AI pass over the
@@ -106,6 +120,7 @@ class Loop:
         fetch_fn: FetchFn | None = None,
         ai: ai_run.Setup | None = None,
         logo_fetch: logos.LogoFetch | None = None,
+        **options: Unpack[LoopOptions],
     ) -> None:
         self.root = root
         self.fetch_fn = fetch_fn
@@ -115,8 +130,13 @@ class Loop:
         self.last_error: str | None = None  # the ingest job's
         self.ai_error: str | None = None
         self.digest_error: str | None = None
+        self.briefing_error: str | None = None
         self.market_error: str | None = None
         self.on_pass: Callable[[], object] | None = None
+        self.principal_lookup = options.get("principal_lookup")
+        self.scope_provider = options.get("scope_provider")
+        self.web_search = options.get("web_search")
+        self.web_search_factory = options.get("web_search_factory")
 
     def run_once(self, now: datetime) -> None:
         """One pass: each job on its own connection; a failing job is logged and recorded."""
@@ -124,6 +144,22 @@ class Loop:
         self.logo_error = self._job("logos", lambda db: logos.run_due(db, now, self.logo_fetch))
         self.ai_error = self._job("AI", lambda db: ai_run.story_pass(db, now, self.ai))
         self.digest_error = self._job("digest", lambda db: ai_run.digest_pass(db, now, self.ai))
+        self.briefing_error = (
+            None
+            if self.principal_lookup is None
+            else self._job(
+                "briefing",
+                lambda db: ai_run.briefing_pass(
+                    db,
+                    now,
+                    self.ai,
+                    principal_lookup=self.principal_lookup,
+                    scope_provider=self.scope_provider,
+                    web_search=self.web_search,
+                    web_search_factory=self.web_search_factory,
+                ),
+            )
+        )
         self.market_error = self._job("market", lambda db: market.run_due(db, now, self._fetch))
 
     def _fetch(self, url: str, etag: str | None, modified: str | None) -> fetch.Fetched:
@@ -184,6 +220,23 @@ _FEED_CARD_EXCLUDED = frozenset(
 )
 
 
+def _add_feed_ai(row: dict[str, object], card: feedview.Card, found: ai_view.StoryAi) -> None:
+    if not card.ai_permitted or card.kind not in (*store.KINDS, store.VENDOR_EMAIL):
+        return
+    if (
+        card.kind == store.VENDOR_EMAIL
+        and found.used_vendor_excerpt
+        and not card.shared_excerpt_permitted
+    ):
+        return
+    fields = ai_view.story_fields(found, card.kind, "", card.topics)
+    # The feed's kind is the stored source kind, including the vendor link boundary.
+    fields.pop("kind")
+    fields.pop("kindLabel")
+    fields["ai"]["kind"] = False
+    row.update(fields)
+
+
 def _feed_card(card: feedview.Card) -> dict[str, object]:
     row = {k: v for k, v in dataclasses.asdict(card).items() if k not in _FEED_CARD_EXCLUDED}
     if card.kind == store.VENDOR_EMAIL:
@@ -191,7 +244,45 @@ def _feed_card(card: feedview.Card) -> dict[str, object]:
     return row
 
 
+def _enrich_cards(req: _Req, page: feedview.Page, now: datetime) -> list[dict[str, object]]:
+    ids = [card.id for card in page.cards]
+    if not ids:
+        return []
+    tables = market.tables(req.db, [card.id for card in page.cards if card.kind == store.MARKET])
+    matched = issuers.of_stories(req.db, ids)
+    status = None if req.loop is None else req.loop.shown_ai_status(req.db, now)
+    ai_rows = ai_view.load(req.db, ids) if status is not None and status.state == "on" else {}
+    doubted = (
+        issuer_ai.doubts(req.db, ids)
+        if status is not None and status.state == "on" and status.gate.issuer_scope
+        else set()
+    )
+    cards = []
+    for card in page.cards:
+        row = _feed_card(card)
+        if page.total_matching is not None:
+            row["source_id"] = card.source_id
+        if (found := ai_rows.get(card.id)) is not None:
+            _add_feed_ai(row, card, found)
+        named = matched.get(card.id, [])[: snapshot.MAX_STORY_ISSUERS]
+        if named or page.total_matching is not None:
+            row["issuers"] = [
+                {
+                    "id": str(ident),
+                    "name": name,
+                    **({"doubt": True} if "ai" in row and (card.id, ident) in doubted else {}),
+                }
+                for ident, name in named
+            ]
+        if card.kind == store.MARKET:
+            table = tables.get(card.id)
+            row["market"] = None if table is None else market.delivered(*table, now)
+        cards.append(row)
+    return cards
+
+
 def _feed(req: _Req) -> _Reply:
+    now = datetime.now(UTC)
     filters: feedview.Filters = {}
     if "kind" in req.params:
         filters["kind"] = req.params["kind"]
@@ -199,12 +290,30 @@ def _feed(req: _Req) -> _Reply:
         filters["query"] = req.params["q"]
     if "before" in req.params:
         filters["before"] = req.params["before"]
-    try:
-        page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
-    except feedview.ViewError as error:
-        raise _refuse(400, str(error)) from None
-    cards = [_feed_card(card) for card in page.cards]
-    return _Reply(200, {"cards": cards, "next_before": page.next_before, "newest": page.newest})
+    if "window" in req.params:
+        filters["window"] = req.params["window"]
+    if "from" in req.params:
+        filters["date_from"] = req.params["from"]
+    if "to" in req.params:
+        filters["date_to"] = req.params["to"]
+    if "market" in req.params:
+        filters["market"] = req.params["market"]
+    with feedview.read_transaction(req.db):
+        try:
+            page = feedview.feed(req.db, req.person.name, req.param("view"), **filters)
+        except feedview.ViewError as error:
+            raise _refuse(400, str(error)) from None
+        cards = _enrich_cards(req, page, now)
+    body: dict[str, object] = {
+        "cards": cards,
+        "next_before": page.next_before,
+        "newest": page.newest,
+    }
+    if page.total_matching is not None:
+        body["total_matching"] = page.total_matching
+        body["truncated"] = page.truncated
+        body["lanes_status"] = page.lanes_status
+    return _Reply(200, body)
 
 
 MAX_AFTER_DIGITS = len(str(feedview.MAX_ID))
@@ -284,6 +393,7 @@ def _loop_error(loop: LoopState | None) -> str | None:
         loop.last_error
         or loop.ai_error
         or loop.digest_error
+        or getattr(loop, "briefing_error", None)
         or loop.market_error
         or loop.logo_error
     )
@@ -349,6 +459,7 @@ _ROUTES: tuple[_Route, ...] = (
     *api_settings.ROUTES,
     *api_issuers.ROUTES,
     *api_logos.ROUTES,
+    *api_briefings.ROUTES,
 )
 
 
@@ -406,6 +517,9 @@ def answer(root: Path, loop: LoopState | None, request: _Incoming) -> _Reply:
                 loop=loop,
                 optional_body=request.optional_body,
                 raw_body=request.raw_body,
+                account=request.account,
+                scope_provider=request.scope_provider,
+                principal_mode=request.principal_mode,
             )
         )
     finally:

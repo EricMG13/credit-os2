@@ -3873,6 +3873,7 @@
       { "scene": "issuers", "view": "for-you" },
       { "scene": "issuers", "view": "latest" }
     ],
+    "/signal/:scene/briefings": [{ "scene": "main" }],
     "/signal/:scene/topic/:topic": [
       { "scene": "main", "topic": "shipping" },
       { "scene": "main", "topic": "telecoms" },

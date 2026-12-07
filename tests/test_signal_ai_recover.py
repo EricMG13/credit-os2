@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 
 import pytest
 from signal_ai_fakes import LUNA_HOLD, FakeModel, guard, ok, setup
+from test_signal_s1_5a_gate_websearch_recover import _insert_briefing_run, _seed_briefing
 
 from deploy_workflow.model.turn import TurnRequest
 from deploy_workflow.signal import ai_digest, ai_ledger, ai_run, digests, service, store
@@ -41,6 +43,38 @@ def _world(root: Path) -> Any:
 
 def _reserve(db: Any, at: datetime) -> int:
     return ai_ledger.reserve(db, "stories", CONFIG, LUNA_HOLD, at, ruled_cap=Decimal(15))
+
+
+def test_recovery_waits_for_a_recently_reserved_briefing_result(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    cutoff = NOW - ai_ledger.CALL_BOUND
+    claimed = cutoff - timedelta(minutes=2)
+    reserved = cutoff + timedelta(minutes=1)
+    with closing(_world(root)) as worker, closing(store.open_db(root)) as other:
+        run = _insert_briefing_run(
+            worker, _seed_briefing(worker), claimed_at=claimed, ai_usage_id=None
+        )
+        worker.commit()
+        claim = ai_ledger.BriefingClaim(run, "Mara L", store._utc_text(claimed))
+        usage = ai_ledger.reserve(
+            worker,
+            "briefing",
+            CONFIG,
+            LUNA_HOLD,
+            reserved,
+            ruled_cap=Decimal(15),
+            owner="Mara L",
+            claim=claim,
+        )
+        assert ai_run.recover(other, setup(tmp_path, clock=NOW)) == (0, 0)
+        ai_ledger.settle(worker, usage, Decimal("0.011"), "ok", NOW - timedelta(seconds=1))
+        assert ai_run.recover(other, setup(tmp_path, clock=NOW)) == (0, 0)
+        query = "SELECT status, ai_usage_id FROM briefing_runs WHERE id = ?"
+        assert tuple(worker.execute(query, (run,)).fetchone()) == ("claimed", usage)
+
+        after_bound = reserved + ai_ledger.CALL_BOUND + timedelta(seconds=1)
+        assert ai_run.recover(other, setup(tmp_path, clock=after_bound)) == (0, 1)
+        assert tuple(worker.execute(query, (run,)).fetchone()) == ("failed_unrecorded", usage)
 
 
 def test_at_start_up_a_hold_older_than_the_adapters_bound_is_an_unknown_cost(tmp_path):

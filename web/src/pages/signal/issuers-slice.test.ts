@@ -401,28 +401,28 @@ describe("the new kinds' rules", () => {
       (s) => {
         row(s, 0).changes.pop();
       },
-      `${AT}.feed.stories[0].market.rows[0].changes: expected exactly three changes`,
+      `${AT}.feed.stories[0].market.rows[0].changes: expected three or seven changes`,
     ],
     [
       "a series with four changes",
       (s) => {
         row(s, 0).changes.push({ label: "Year", since: "24 Nov", value: "+1 bp" });
       },
-      `${AT}.feed.stories[0].market.rows[0].changes: expected exactly three changes`,
+      `${AT}.feed.stories[0].market.rows[0].changes: expected three or seven changes`,
     ],
     [
       "a series with a value and no changes",
       (s) => {
         row(s, 0).changes = [];
       },
-      `${AT}.feed.stories[0].market.rows[0].changes: expected exactly three changes`,
+      `${AT}.feed.stories[0].market.rows[0].changes: expected three or seven changes`,
     ],
     [
       "a series with a note and one change",
       (s) => {
         row(s, 1).changes = [{ label: "Previous", since: null, value: null }];
       },
-      `${AT}.feed.stories[0].market.rows[1].changes: expected three changes or none on a series with a note`,
+      `${AT}.feed.stories[0].market.rows[1].changes: expected three or seven changes, or none with a note`,
     ],
     [
       "a value with no date of its own",

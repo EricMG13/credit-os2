@@ -54,6 +54,7 @@ function skippedLevels(): string[] {
 
 function expectedTitle(pattern: string, params: Record<string, string>): string | undefined {
   if (pattern.includes("/feed/")) return VIEW_TITLES[params["view"] ?? ""];
+  if (pattern.includes("/briefings")) return "Briefings";
   if (pattern.includes("/topic/")) return TOPIC_TITLES[params["topic"] ?? ""];
   if (pattern.includes("/issuer/")) return ISSUER_TITLES[params["issuer"] ?? ""];
   if (pattern.includes("/group/")) return GROUP_TITLES[params["group"] ?? ""];
@@ -337,7 +338,7 @@ describe("the Signal frame", () => {
 
   it("renders every declared path with every fixture parameter set", { timeout: 30000 }, () => {
     const declared = declaredPaths(import.meta.dirname);
-    expect(declared).toHaveLength(7);
+    expect(declared).toHaveLength(8);
     const params = fixture.params as Record<string, Record<string, string>[]>;
     let visits = 0;
     for (const pattern of declared) {
@@ -346,6 +347,6 @@ describe("the Signal frame", () => {
         visits += 1;
       }
     }
-    expect(visits).toBe(51);
+    expect(visits).toBe(52);
   });
 });

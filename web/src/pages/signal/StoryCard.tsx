@@ -29,6 +29,7 @@ import { writes } from "./writes";
 
 /** The predecessor's safe-link test: only an http or https address is drawn as a link. */
 export const isWebLink = (url: string) => /^https?:\/\//i.test(url);
+const isHttpsLink = (url: string) => /^https:\/\//i.test(url);
 const ROW = "mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-small text-text-tertiary";
 
 /** The kind, source and time line above a headline. */
@@ -49,7 +50,7 @@ function openerIn(card: HTMLElement | null, label: string) {
 /** The saved choice by story id, kept above every list so a filter or a page change does not forget it; in memory only. */
 export type SignalSave = {
   on: (story: { id: string; saved: boolean }) => boolean;
-  toggle: (story: { id: string; saved: boolean }) => void;
+  toggle: (story: { id: string; saved: boolean }, onAccepted?: (saved: boolean) => void) => void;
 };
 
 /** `inGroup`: the card sits in a group view, where "Open thread" is the way in, so a writer's Comment and Share to group are left out. */
@@ -66,7 +67,7 @@ const commentLabelOf = (story: SignalStory) =>
 const shareLabelOf = (story: SignalStory) => `Share to group: ${story.headline}`;
 
 /** The kind, source and time line above the headline. */
-function Byline({ story }: { story: SignalStory }) {
+function Byline({ story, vendorLogin }: { story: SignalStory; vendorLogin: boolean }) {
   const gap = story.kind === "market" || story.kind === "vendor_email" ? "" : DOTTED;
   return (
     <div className={BYLINE}>
@@ -85,6 +86,11 @@ function Byline({ story }: { story: SignalStory }) {
           {story.kindLabel}
         </Badge>
       )}
+      {vendorLogin ? (
+        <Badge size="sm" color="brand">
+          Vendor login
+        </Badge>
+      ) : null}
       <span>{story.source.name}</span>
       {story.time === null ? null : <span className="tabular-nums">{story.time}</span>}
     </div>
@@ -110,7 +116,7 @@ function HeadlineBlock({ story, link }: { story: SignalStory; link: string | nul
       </h2>
       {story.market !== null ? (
         <MarketTable market={story.market} headline={headline} />
-      ) : story.summary === null ? null : (
+      ) : story.summary === null || story.summary.trim() === "" ? null : (
         <p className="max-w-[72ch] text-text-secondary">{story.summary}</p>
       )}
     </>
@@ -356,7 +362,16 @@ export function StoryCard(props: Props) {
   const { story, scene, writer, save } = props;
   const inGroup = props.inGroup === true;
   const onShared = props.inGroup === true ? null : props.onShared;
-  const link = story.url !== null && isWebLink(story.url) ? story.url : null;
+  const vendorLoginUrl =
+    typeof story.displayOnlyUrl === "string" && isHttpsLink(story.displayOnlyUrl)
+      ? story.displayOnlyUrl
+      : null;
+  const link =
+    story.url !== null && isWebLink(story.url)
+      ? story.url
+      : story.isVendorEmail === true || story.kind === "vendor_email"
+        ? vendorLoginUrl
+        : null;
   const { headline } = story;
   // Save is in memory only: nothing is written; a reload shows the slice's own state again.
   const saved = save.on(story);
@@ -388,7 +403,7 @@ export function StoryCard(props: Props) {
   return (
     <article ref={card} className="cs-sig-card py-6">
       <MediaObject tile={story.source.monogram} source={story.source}>
-        <Byline story={story} />
+        <Byline story={story} vendorLogin={vendorLoginUrl !== null} />
         <HeadlineBlock story={story} link={link} />
         <SignalRows story={story} />
         <AboutRow story={story} scene={scene} />

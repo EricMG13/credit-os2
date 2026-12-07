@@ -15,6 +15,7 @@
  {"kind": "http", "file": "src/deploy_workflow/run_start/service.py"},
  {"kind": "http", "file": "src/deploy_workflow/signal/service.py", "prefix": "/signal"},
  {"kind": "http", "file": "src/deploy_workflow/signal/api_admin.py", "prefix": "/signal"},
+ {"kind": "http", "file": "src/deploy_workflow/signal/api_briefings.py", "prefix": "/signal"},
  {"kind": "http", "file": "src/deploy_workflow/signal/api_groups.py", "prefix": "/signal"},
  {"kind": "http", "file": "src/deploy_workflow/signal/api_issuers.py", "prefix": "/signal"},
  {"kind": "http", "file": "src/deploy_workflow/signal/api_logos.py", "prefix": "/signal"},
