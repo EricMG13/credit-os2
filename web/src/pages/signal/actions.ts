@@ -9,6 +9,8 @@ export type SignalWrite = {
   body?: Record<string, unknown>;
   rawBody?: Blob | ArrayBuffer | Uint8Array<ArrayBuffer>;
   contentType?: string;
+  /** Client callback after the write succeeds, before the snapshot reread. */
+  onAccepted?: () => void;
   /** The write changes who is reading, so nothing drawn before it is held across the re-read. */
   fresh?: true;
 };
@@ -41,6 +43,8 @@ export type SignalActions = {
   reveal: () => void;
   /** Read the service again now (the feed alert's Retry). */
   refresh: () => void;
+  /** Clear the live page after a separate Signal read loses its session. */
+  readUnauthorized?: (text: string) => void;
 };
 
 export const SignalActionsContext = createContext<SignalActions | null>(null);

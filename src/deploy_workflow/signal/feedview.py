@@ -8,13 +8,16 @@ A view of the stories of one issuer is ``issuer:<id>``, as one of a topic is ``t
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime
 from typing import NotRequired, TypedDict, Unpack
 
+from deploy_workflow.intel import windows
+from deploy_workflow.intel.email_parsers import MARKETS
 from deploy_workflow.signal.store import (
     FILING,
     KINDS,
@@ -76,6 +79,9 @@ class Page:
     cards: tuple[Card, ...]
     next_before: str | None
     newest: int  # highest story id in the whole store when the page was read; 0 if empty
+    total_matching: int | None = None
+    truncated: bool | None = None
+    lanes_status: dict[str, str] | None = None
 
 
 class Filters(TypedDict):
@@ -84,6 +90,16 @@ class Filters(TypedDict):
     kind: NotRequired[str | None]
     query: NotRequired[str]
     before: NotRequired[str | None]
+    window: NotRequired[str | None]
+    date_from: NotRequired[str | None]
+    date_to: NotRequired[str | None]
+    market: NotRequired[str | None]
+    now: NotRequired[datetime | None]
+
+
+_WINDOW_PRESETS = frozenset({"1W", "1M", "3M", "6M", "YTD", "1Y"})
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
+_NORM_PUB = "replace(s.published_at, 'Z', '+00:00')"
 
 
 _FOLLOWED = (
@@ -147,6 +163,9 @@ def _after(after: object) -> int:
 @contextmanager
 def read_transaction(db: sqlite3.Connection) -> Iterator[None]:
     """One read transaction, so every read inside it sees the same committed state."""
+    if db.in_transaction:
+        yield
+        return
     db.execute("BEGIN")
     try:
         yield
@@ -290,15 +309,64 @@ def feed(
         return _read_page(db, user_name, view, filters)
 
 
-def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filters) -> Page:
-    kind = filters.get("kind")
-    before = filters.get("before")
-    conditions: list[str] = []
+def _anchor_date(now: datetime | None) -> date:
+    if now is None:
+        return datetime.now(UTC).date()
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ViewError("now must be timezone-aware")
+    return now.astimezone(UTC).date()
+
+
+def _parse_iso_date(text: str, what: str) -> date:
+    if _DATE_RE.fullmatch(text) is None:
+        raise ViewError(f"invalid {what} date {text!r}; expected YYYY-MM-DD")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise ViewError(f"invalid {what} date {text!r}") from exc
+
+
+def _window_bounds(filters: Filters) -> tuple[str, str] | None:
+    window = filters.get("window")
+    date_from = filters.get("date_from")
+    date_to = filters.get("date_to")
+    has_window = window is not None and window != ""
+    has_from = date_from is not None and date_from != ""
+    has_to = date_to is not None and date_to != ""
+    if not (has_window or has_from or has_to):
+        return None
+    anchor = _anchor_date(filters.get("now"))
+    if has_from or has_to:
+        if date_from is None or date_from == "" or date_to is None or date_to == "":
+            raise ViewError("both from and to dates are required")
+        if window not in (None, "", "custom"):
+            raise ViewError(f"cannot combine window {window!r} with from/to dates")
+        parsed_from = _parse_iso_date(date_from, "from")
+        parsed_to = _parse_iso_date(date_to, "to")
+        try:
+            resolved = windows.resolve_window(
+                "custom", anchor, from_date=parsed_from, to_date=parsed_to
+            )
+        except ValueError as exc:
+            raise ViewError(str(exc)) from exc
+    else:
+        if not isinstance(window, str) or window not in _WINDOW_PRESETS:
+            raise ViewError(f"unknown window {window!r}")
+        resolved = windows.resolve_window(window, anchor)
+    start_utc, next_day_utc = windows.utc_bounds(resolved)
+    return start_utc.isoformat(), next_day_utc.isoformat()
+
+
+def _filter_clauses(
+    db: sqlite3.Connection, user_name: str, view: str, filters: Filters
+) -> tuple[list[str], list[object], bool]:
+    conditions: list[str] = ["src.state = 'approved'"]
     params: list[object] = []
     clause, clause_params = _view_clause(db, user_name, view)
     if clause is not None:
         conditions.append(clause)
         params += clause_params
+    kind = filters.get("kind")
     if kind is not None:
         if kind not in SOURCE_KINDS:
             raise ViewError(f"unknown kind {kind!r}")
@@ -311,20 +379,69 @@ def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filte
         t = f"(src.kind='{FILING}' OR {v_off})"
         conditions.append(f"((NOT {t} AND {sub}) OR ({t} AND {sub}))")
         params += [match, f"{{title}} : ({match})"]
+    bounds = _window_bounds(filters)
+    if bounds is not None:
+        conditions.append(f"({_NORM_PUB} >= ? AND {_NORM_PUB} < ?)")
+        params += [bounds[0], bounds[1]]
+    market = filters.get("market")
+    has_market = market is not None and market != ""
+    if has_market:
+        if market not in MARKETS:
+            raise ViewError(f"unknown market {market!r}")
+        conditions.append("s.id IN (SELECT story_id FROM story_markets WHERE market = ?)")
+        params.append(market)
+    return conditions, params, (bounds is not None or has_market)
+
+
+_COUNT_SELECT = "SELECT COUNT(*) FROM stories s JOIN sources src ON src.id = s.source_id"
+
+
+def _count_matching(db: sqlite3.Connection, conditions: list[str], params: list[object]) -> int:
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
+    return int(db.execute(_COUNT_SELECT + where, params).fetchone()[0])
+
+
+def _lanes_status(db: sqlite3.Connection) -> dict[str, str]:
+    has_vendor = bool(
+        db.execute(
+            "SELECT EXISTS(SELECT 1 FROM stories s JOIN sources src ON src.id = s.source_id"
+            " WHERE src.kind = ? AND src.state = 'approved')",
+            (VENDOR_EMAIL,),
+        ).fetchone()[0]
+    )
+    return {
+        "archive": "searched",
+        "vendor_email": "active" if has_vendor else "empty",
+    }
+
+
+def _read_page(db: sqlite3.Connection, user_name: str, view: str, filters: Filters) -> Page:
+    conditions, params, is_filtered = _filter_clauses(db, user_name, view, filters)
+    total_matching = _count_matching(db, conditions, params) if is_filtered else None
+    before = filters.get("before")
     if before is not None:
         stamp, story_id = _cursor(before)
-        conditions.append("(s.published_at < ? OR (s.published_at = ? AND s.id < ?))")
+        conditions.append(f"({_NORM_PUB} < ? OR ({_NORM_PUB} = ? AND s.id < ?))")
         params += [stamp, stamp, story_id]
     where = " WHERE " + " AND ".join(conditions) if conditions else ""
     rows = db.execute(
-        _CARD_SELECT + where + " ORDER BY s.published_at DESC, s.id DESC LIMIT ?",
+        _CARD_SELECT + where + f" ORDER BY {_NORM_PUB} DESC, s.id DESC LIMIT ?",
         [user_name, *params, PAGE + 1],
     ).fetchall()
     names = _topic_names_many(db, [int(row["id"]) for row in rows[:PAGE]], user_name)
     cards = tuple(_card(row, names[int(row["id"])]) for row in rows[:PAGE])
     more = len(rows) > PAGE
     last = cards[-1] if more else None
-    return Page(cards, f"{last.published_at}|{last.id}" if last else None, _newest(db))
+    lanes = _lanes_status(db) if is_filtered else None
+    truncated = more if is_filtered else None
+    return Page(
+        cards,
+        f"{last.published_at}|{last.id}" if last else None,
+        _newest(db),
+        total_matching=total_matching,
+        truncated=truncated,
+        lanes_status=lanes,
+    )
 
 
 # The story ids of a view, read from the rows that put a story in it; the parameters are the

@@ -34,11 +34,11 @@ AAA = "ECB:YC/B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y"
 SONIA = "BOE:IUDSOIA"
 ESTR_URL = (
     "https://data-api.ecb.europa.eu/service/data/EST/B.EU000A2X2A25.WT"
-    "?format=csvdata&startPeriod=2026-10-17"
+    "?format=csvdata&startPeriod=2025-10-27"
 )
 SONIA_URL = (
     "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp"
-    "?csv.x=yes&Datefrom=17/Oct/2026&Dateto=now&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y"
+    "?csv.x=yes&Datefrom=27/Oct/2025&Dateto=now&SeriesCodes=IUDSOIA&CSVF=TN&UsingCodes=Y"
 )
 REFUSAL = "Not a series id: {id}. Use a FRED id (DGS10), ECB:<FLOW>/<KEY> or BOE:<CODE>."
 
@@ -105,12 +105,17 @@ def test_the_retained_answers_read_to_the_answer_key(ident, name, count, first, 
     row = market.row_of(_series(ident), _body(name), TODAY)
     assert row.problem is None and row.note is None
     assert _numbers(row)[0] == table[0]
-    for held, (since, change), earlier in zip(row.changes, table[1:], EARLIER[ident], strict=True):
+    for held, (since, change), earlier in zip(
+        row.changes[:3], table[1:], EARLIER[ident], strict=True
+    ):
         assert (held.since.isoformat(), str(held.change)) == (since, change)
         assert since == earlier[0]
         kept = {one.day.isoformat(): one.text for one in observed}
         assert kept[since] == earlier[1]  # the publisher's text, as written
-    assert all(isinstance(c.change, Decimal) for c in row.changes)
+    assert all(isinstance(c.change, Decimal) for c in row.changes[:3])
+    assert [(c.label, c.since, c.change) for c in row.changes[3:]] == [
+        (lbl, None, None) for lbl in ("3M", "6M", "YTD", "1Y")
+    ]
 
 
 def test_the_publishers_text_is_kept():
@@ -245,19 +250,21 @@ def test_the_defaults_after_the_fred_ones():
         (ESTR, "€STR", "Percent", "European Central Bank (ECB Data Portal)"),
         (AAA, "EUR AAA 10y", "Percent", "European Central Bank (ECB Data Portal)"),
         (SONIA, "SONIA", "Percent", "Bank of England"),
+        ("T10Y2Y", "UST 10y-2y", "Percent", "Federal Reserve Bank of St. Louis, via FRED"),
     ]
     assert [s.title for s in held] == [
         "Euro short-term rate (€STR)",
         "Euro area AAA government bond yield, 10-year spot rate",
         "Sterling Overnight Index Average (SONIA)",
+        "10-Year Treasury Constant Maturity Minus 2-Year Treasury Constant Maturity",
     ]
-    assert len(market.DEFAULTS) == 11
+    assert len(market.DEFAULTS) == 12
 
 
 def test_a_new_source_stores_the_defaults_and_an_existing_store_is_not_changed(db):
     market.propose(db, "Ida Owner")
     held = market.series(db)
-    assert [s.id for s in held][8:] == [ESTR, AAA, SONIA]
+    assert [s.id for s in held][8:] == [ESTR, AAA, SONIA, "T10Y2Y"]
     with pytest.raises(Conflict):
         market.propose(db, "Ida Owner", series=(_series("DGS5"),))
     assert market.series(db) == held

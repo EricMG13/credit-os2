@@ -31,6 +31,7 @@ import {
   type SignalFollow,
   type SignalFollows,
 } from "./SignalFrame";
+import { BriefingsPage } from "./BriefingsPage";
 import { DigestPage } from "./DigestPage";
 import { GroupPage } from "./GroupPage";
 import { SettingsPage } from "./SettingsPage";
@@ -44,7 +45,7 @@ import { readSlice, type SignalFeedView, type SignalScene } from "./slice";
 import { writes } from "./writes";
 
 export type SignalPageKind =
-  "feed" | "topic" | "issuer" | "group" | "thread" | "digest" | "settings";
+  "feed" | "briefings" | "topic" | "issuer" | "group" | "thread" | "digest" | "settings";
 
 /**
  * Where "Open in Library" goes when the service has no report to send it to. The Library has no
@@ -215,6 +216,7 @@ function feedFor(
         error={scene.snapshot.feed.error}
         empty={emptyContext(scene, id, follow, writer)}
         topic={null}
+        serverView={id === "for-you" ? "foryou" : id}
       />
     ),
   };
@@ -252,6 +254,7 @@ function topicFor(
           },
           keywords: topic.keywords,
         }}
+        serverView={`topic:${topic.id}`}
       />
     ),
   };
@@ -292,6 +295,7 @@ function issuerFor({ scene, params, follow, save, writer }: FeedFor, live: boole
               : LIBRARY[live ? "live" : "sample"],
         }}
         issuerRoom
+        serverView={`issuer:${issuer.id}`}
       />
     ),
   };
@@ -371,6 +375,11 @@ function pageFor({ scene, kind, params, follows, save, live }: PageFor): PageCon
   switch (kind) {
     case "feed":
       return feedFor(scene, params, follows.topics, save, writer);
+    case "briefings":
+      return {
+        current: { kind: "briefings" },
+        body: <BriefingsPage scene={scene} />,
+      };
     case "topic":
       return topicFor(scene, params, follows.topics, save, writer);
     case "issuer":
@@ -507,7 +516,10 @@ function SceneView({
     [actions, clear],
   );
   const sent = (request: (id: string, on: boolean) => SignalWrite) =>
-    actions === null ? null : (id: string, on: boolean) => actions.write(request(id, on));
+    actions === null
+      ? null
+      : (id: string, on: boolean, onAccepted?: () => void) =>
+          actions.write({ ...request(id, on), onAccepted });
   const topics = useChoices(sent(writes.follow), notice.refuse);
   const issuers = useChoices(sent(writes.followIssuer), notice.refuse);
   const saves = useChoices(sent(writes.save), notice.refuse);
@@ -521,9 +533,9 @@ function SceneView({
   const follows: SignalFollows = { topics: followOf(topics), issuers: followOf(issuers) };
   const save: SignalSave = {
     on: (story) => saves.on(story.id, story.saved),
-    toggle: (story) => {
+    toggle: (story, onAccepted) => {
       notice.clear();
-      saves.toggle(story.id, story.saved);
+      saves.toggle(story.id, story.saved, onAccepted);
     },
   };
   const [origin, setOrigin] = useState<{

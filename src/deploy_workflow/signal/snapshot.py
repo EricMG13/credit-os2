@@ -237,6 +237,8 @@ def build(  # noqa: PLR0913 -- the store, viewer and time; keyword-only focus, s
             "digests": [],
             "settings": settings,
         }
+        if fmt == 2:
+            snapshot["policyEpoch"] = int(store.get_meta(db, "policy_epoch") or 0)
         key = held.rank.key if held.rank is not None else _unranked
         digestview.place(db, drawn, snapshot, (SHOWN + OLDER, 0), key)  # For you: all in latest
         if user is not None and not notif.switches(db, user.name)["digest"][0]:
@@ -488,17 +490,21 @@ def _story(cards: _Cards, card: feedview.Card, threaded: Json) -> Json:
     if cards.read.fmt == 2:
         story["source"].update(id=str(card.source_id), logo=card.source_id in cards.logos)
         named = cards.issuers.get(card.id, [])[:MAX_STORY_ISSUERS]
-        story["issuers"] = [_issuer_match(cards, card.id, n, name) for n, name in named]
+        story["issuers"] = [
+            _issuer_match(n, name, found is not None and (card.id, n) in cards.doubted)
+            for n, name in named
+        ]
         table = cards.tables.get(card.id) if card.kind == MARKET else None
         story["market"] = None if table is None else market.delivered(*table, cards.now)
         if card.kind == VENDOR_EMAIL:
+            story["isVendorEmail"] = True
             story["displayOnlyUrl"] = card.display_only_url
     return story
 
 
-def _issuer_match(cards: _Cards, story_id: int, issuer_id: int, name: str) -> Json:
+def _issuer_match(issuer_id: int, name: str, doubted: bool) -> Json:
     row: Json = {"id": str(issuer_id), "name": name}
-    if (story_id, issuer_id) in cards.doubted:
+    if doubted:
         row["doubt"] = True
     return row
 
@@ -774,6 +780,14 @@ def _source(
         "id": str(row["id"]),
         "name": row["name"],
         "kind": _KINDS[row["kind"]],
+        **(
+            {
+                "aiPermitted": bool(row["ai_permitted"]),
+                "sharedExcerptPermitted": bool(row["shared_excerpt_permitted"]),
+            }
+            if row["kind"] == VENDOR_EMAIL
+            else {}
+        ),
         "state": state,
         "health": shown,
         "reason": reason,

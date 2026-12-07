@@ -9,7 +9,7 @@ approves like any other. Each series is fetched through the fetch function the i
 ``series_url`` builds from its stored id: a bare id is a FRED series (``SERIES_URL``),
 ``ECB:<FLOW>/<KEY>`` an ECB series, ``BOE:<CODE>`` a Bank of England one. An id is checked against
 its provider's pattern before any address is built (``_check_series``, ``series_url``); ECB and
-BoE ask for the 45 days before today (UTC). A 0-byte or header-only answer of the ECB or the Bank
+BoE ask for the 400 days before today (UTC). A 0-byte or header-only answer of the ECB or the Bank
 of England is a series with no observation (its row says so), never zero.
 
 When. Once a UTC day, at or after the stored hour (``hour``, default ``DEFAULT_HOUR``; a stored
@@ -24,8 +24,9 @@ The arithmetic. Every value is a ``Decimal`` read from the CSV's text, never a f
 an empty cell is a missing observation, never zero, and is passed over; an observation dated after
 today (UTC) is left out, with a note in its row. Per series: the latest observation and its own
 date; the previous one (the latest before it); the latest on or before seven days earlier
-("Week"); the latest on or before the same day of the month before, clamped to that month's last
-day ("Month"). A change is latest minus earlier, exact; it is shown in basis points for a series in
+("1W"); the latest on or before 1, 3, 6, and 12 calendar months earlier, clamped to each month's
+last day ("1M", "3M", "6M", "1Y"); and the latest on or before Dec 31 of the prior year ("YTD"). A
+change is latest minus earlier, exact; it is shown in basis points for a series in
 Percent and as the plain difference with the unit otherwise, with its sign only, no word judging
 it.
 
@@ -44,7 +45,6 @@ matched to a topic or an issuer, or given to the AI pass, and no digest takes it
 
 from __future__ import annotations
 
-import calendar
 import csv
 import io
 import json
@@ -58,6 +58,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlsplit
 
+from deploy_workflow.intel.windows import subtract_calendar_months
 from deploy_workflow.signal import fetch, texts
 from deploy_workflow.signal.feeds import SUMMARY_LIMIT
 from deploy_workflow.signal.fetch import Fetched, FetchRefused
@@ -93,7 +94,7 @@ HOUR_KEY = "market_hour"
 MAX_SERIES = 20
 RETRY_AFTER = timedelta(hours=1)
 PERCENT = "Percent"
-LABELS = ("Previous", "Week", "Month")
+LABELS = ("Previous", "1W", "1M", "3M", "6M", "YTD", "1Y")
 NOTHING_READ = "no series could be read"
 NO_SERIES = "the market post reads no series; add one with: signal market series add"
 FRED_ID = re.compile(r"[A-Z0-9_]{1,40}")
@@ -107,7 +108,7 @@ BOE_URL = (
     "https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp"
     "?csv.x=yes&Datefrom={start}&Dateto=now&SeriesCodes={code}&CSVF=TN&UsingCodes=Y"
 )
-LOOKBACK = timedelta(days=45)
+LOOKBACK = timedelta(days=400)
 NOT_AN_ID = "Not a series id: {id}. Use a FRED id (DGS10), ECB:<FLOW>/<KEY> or BOE:<CODE>."
 BOE_SONIA_ID = "BOE:IUDSOIA"
 # The attribution texts, byte for byte from docs/rulings/2026-12-02-free-market-sources.md.
@@ -174,6 +175,13 @@ DEFAULTS = (
            ECB_SOURCE),
     Series("BOE:IUDSOIA", "Sterling Overnight Index Average (SONIA)", "SONIA", PERCENT,
            BOE_SOURCE),
+    Series(
+        "T10Y2Y",
+        "10-Year Treasury Constant Maturity Minus 2-Year Treasury Constant Maturity",
+        "UST 10y-2y",
+        PERCENT,
+        "Federal Reserve Bank of St. Louis, via FRED",
+    ),
 )  # fmt: skip
 
 
@@ -340,8 +348,7 @@ def parse_csv(body: bytes, series_id: str) -> list[Observation]:
 
 def month_before(day: date) -> date:
     """The same day of the month before, clamped to that month's last day."""
-    year, month = (day.year, day.month - 1) if day.month > 1 else (day.year - 1, 12)
-    return date(year, month, min(day.day, calendar.monthrange(year, month)[1]))
+    return subtract_calendar_months(day, 1)
 
 
 def _on_or_before(observed: Sequence[Observation], limit: date) -> Observation | None:
@@ -357,7 +364,11 @@ def table_row(series: Series, observed: Sequence[Observation]) -> Row:
     limits = (
         latest.day - timedelta(days=1),
         latest.day - timedelta(days=7),
-        month_before(latest.day),
+        subtract_calendar_months(latest.day, 1),
+        subtract_calendar_months(latest.day, 3),
+        subtract_calendar_months(latest.day, 6),
+        date(latest.day.year - 1, 12, 31),
+        subtract_calendar_months(latest.day, 12),
     )
     changes = []
     for label, limit in zip(LABELS, limits, strict=True):
@@ -632,7 +643,7 @@ def publisher(given: str) -> str:
 
 def series_url(series_id: str, today: date) -> str:
     """The address of a series' CSV (the id is checked here again): FRED's ``SERIES_URL``; for ECB
-    and BoE the 45 days up to `today`."""
+    and BoE the 400 days up to `today`."""
     ident = checked_id(series_id)
     if ident.startswith("ECB:"):
         flow, key = ident[4:].split("/", 1)

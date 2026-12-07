@@ -45,7 +45,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
 - **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
 
-
 ## 2026-12-07 — Intel email sanitizer (#513)
 
 - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
@@ -54,7 +53,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
 - **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
 
-
 ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
 
 - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
@@ -62,7 +60,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks:** store/builder/market/admin/screens suites with sockets 1,011 passed; vitest `MarketFileSettings` 74 passed; real-browser check of pending, alert-after-3-failures and cleared states against the real store (screenshots kept outside the repo); quality gate 0 findings; lint-imports 5 kept.
 - **Ledger:** #493 agent=mx-feature fix-rounds=4 gates-first-pass=y (owner accepted, D295).
 - **Not verified:** Windows work-PC path; real disk-full behaviour (failure induced with a read-only folder); the worker's 15-minute automatic retry; `tsc` in the candidate (shared node_modules lacks `fast-check`; CI runs it); formal Impeccable skill run.
-
 
 ## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
 
@@ -450,6 +447,13 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
   `test_cpos_launch.py:4584` (`CPOS_RETAINED_DIRECT_RUN` unset), Windows-native NTFS junction/`PureWindowsPath` execution,
   live provider/OpenFIGI calls, browser visual rendering of preview HTML, and desktop Excel/LibreOffice recalculation of
   generated `.xlsx` files.
+
+## 2026-12-06 — Credit Intelligence Slice 1 Milestone (`S1.0a`–`S1.6c`, `feat/ci-s1-6c-milestone-polish`, candidate `a5b0ee797`, base `origin/main` `f96681886`)
+
+- Scope: Offline synthetic verification (USD 0 live provider spend; `BAMLC0A0CM` OFF by default). Covers Signal v12 schema, vendor-email entitlement/revocation (`Vendor login`), 7-column `MarketTable`, server-backed feed window/market filters, watchlists/Coverage authz, Briefings (`Pulse`, `Focused Research`, withheld revocation), CP-OS provenance purge, and live `policyEpoch`/AI-on pagination reconciliation.
+- Real-browser Chrome & Impeccable proof (`http://127.0.0.1:8742/signal` on candidate `a5b0ee797`, browser subagent `2aff2a1a`): **EX-1 PASS** (CreditSights summary + `Vendor login` + `target="_blank" rel="noopener noreferrer"`; S&P excerpt-OFF headline + `Vendor login` + no summary paragraph), **EX-2 PASS** (7-col `MarketTable` sticky `Series` at `1024px`, `US HY OAS`/`EUR HY OAS`/`US 10Y`/`US 10Y-2Y`, verbatim ICE notices; `GET /signal/api/feed?view=latest&window=1Y&market=CLOs` returns HTTP 200 `total_matching=1` with 9-month CLO story), **EX-3 PASS** (`Weekly Credit Pulse` with CreditSights `Vendor login` + SEC EDGAR + Market Backdrop link + `0` tables; `Private Credit Covenants Focus` `"Nothing material"` + `lanes_status`; `Revoked Vendor Audit Briefing` withheld with `0` withdrawn bytes; Focused Research public-search warning + private scope disabling `"Shared"`). `0` console errors, `0` HTTP `>=400`, `0px` horizontal overflow across `1024x768`, `1280x800`, and `1440x900` in Light, Dim, and Dark themes.
+- Gates & reviews: `quality_gate --base origin/main` 0, `--checks security` 0, `lint-imports` 5/5, `gitleaks` 0, `82/82` Signal Vitest (`1,405` tests) + `173` targeted R3 Signal UI tests, `fallow@3.51.0` 0, `npm run build` 0. Final scoped milestone re-review (Codex B `gpt-6.2-astra @ high`, standard speed): **PASS** (`0H/0M/0L/0I`).
+- Not verified: Paid live provider calls, real vendor inbox polling, and full weekly CI suite (`--slow`). Shell left-rail pin/hover dismissal after Account menu noted as minor non-blocking UX item.
 
 ## 2026-12-04 — Audit S6: the pinned portfolio template is read from its holdings sheet (#417, `fix/audit-s6-portfolio-template`, merged `9ce8865e1`)
 
@@ -963,24 +967,3 @@ at 1024 dark looked at: every Hedge dates label whole, no sideways scroll.
 
 - S2-OI1: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n. S2-OI3: agent=mx-feature fix-rounds=0 gates-first-pass=y.
 - Not verified: a quarterly CP-1 on a real run (no proof handoff has one; fixtures only); the "below" label against the as-of line (end batch). CI 46928125006 success.
-
-## 2026-12-02 — Design grill L-S5b: the Library is one table (G-19) (`23253bba3`)
-
-`design/base` `89e2e54c6` → `23253bba3`. S5 (19 picks in S5's order, keys first: K6a `07fba22c2` and three amendments in their own
-commits, none removing an assertion), no conflict; S5's files equal its `f4ef04ee8`; `connected-proof.mjs` keeps L-S6b's
-Coverage check and S5's Library check (G-19 names). Delivers the Library as one table: reply-to-row adapter, columns and parts,
-row windowing, the shelf rows removed (T7), the RowHeight-36 override dropped after L-S2e (C-S5-RH); `CleanShell.tsx` net
-unchanged (T7's removal of `useHasSignal` reverted by its fix round), `CleanShell.test.tsx` waits on the table rowheader.
-Reads no L-S4b1b field (without `rv` it draws "Sector not known" and the notice). Gates: `npm --prefix web run gates` 1 on
-one load-sensitive test (`start/loading.test.tsx`, "Loading run options" not found under load; 1/1 alone), the rest of the
-suite 894 files and 12,529 tests passed; `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 89e2e54c6` 0; Fallow 0; gitleaks 0; repo rules 0;
-`compare_1_9` 0; check-render `/library` on the synthetic run (`--stress`) and with `library-300.fixture.cjs`, 1440/1280/1024:
-light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, three themes) 0.
-
-- S5-T6a agent=mx-feature fix-rounds=1 gates-first-pass=n
-- S5-T6b agent=mx-feature fix-rounds=2 gates-first-pass=n
-- S5-T7 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
-- S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
-- Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.

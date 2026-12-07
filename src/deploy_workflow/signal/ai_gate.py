@@ -76,6 +76,9 @@ NO_RULING = (
 NO_CAP = "The owner has not set a monthly cap."
 # The ruled monthly cap: one header line, as the other header lines of a ruling are written.
 CAP_LINE = re.compile(r"[ \t]*cap_usd:[ \t]*(.*?)[ \t]*")
+PURPOSES_LINE = re.compile(r"[ \t]*purposes:[ \t]*(.*?)[ \t]*")
+LEGACY_PURPOSES: frozenset[str] = frozenset({"stories", "digest"})
+ALL_PURPOSES: frozenset[str] = frozenset({"stories", "digest", "briefing"})
 _LIFTS = re.compile(r"[ \t]*lifts:")
 _AMOUNT = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.[0-9]{1,2})?")
 NO_KEY = (
@@ -110,10 +113,15 @@ class Gate:
     missing: tuple[str, ...]
     ruled_cap: Decimal | None = None  # the ruling's cap_usd:, when the ruling holds
     issuer_scope: issuer_ai.Scope = ()
+    purposes: frozenset[str] = frozenset()
 
     @property
     def on(self) -> bool:
         return not self.missing
+
+    def allows(self, purpose: str) -> bool:
+        """Whether the pass is on and the ruling authorizes `purpose`."""
+        return self.on and purpose in self.purposes
 
     @property
     def reasons(self) -> tuple[str, ...]:
@@ -186,6 +194,38 @@ def ruled_cap(text: str) -> Decimal | None:
     return amount if amount > 0 else None
 
 
+def _parse_purposes(raw: str) -> tuple[frozenset[str] | None, str | None]:
+    if not raw.strip(" \t"):
+        return None, INVALID_PURPOSES
+    tokens = [part.strip(" \t") for part in raw.split(",")]
+    if any(not tok or not tok.isascii() or tok not in ALL_PURPOSES for tok in tokens):
+        return None, INVALID_PURPOSES
+    purposes = frozenset(tokens)
+    if len(purposes) != len(tokens):
+        return None, INVALID_PURPOSES
+    return purposes, None
+
+
+def ruled_purposes(text: str) -> tuple[frozenset[str] | None, str | None]:
+    """The AI purposes authorized by a ruling's header block, or a refusal sentence."""
+    header = header_lines(text)
+    hits = [
+        (idx, m.group(1)) for idx, line in enumerate(header) if (m := PURPOSES_LINE.fullmatch(line))
+    ]
+    if not hits:
+        lines = (line.rstrip("\r") for line in text.split("\n"))
+        if any(PURPOSES_LINE.fullmatch(line) for line in lines):
+            return None, MISPLACED_PURPOSES
+        return LEGACY_PURPOSES, None
+    if len(hits) != 1:
+        return None, INVALID_PURPOSES
+    purposes_idx, raw = hits[0]
+    cap_hits = [idx for idx, line in enumerate(header) if CAP_LINE.fullmatch(line)]
+    if len(cap_hits) != 1 or cap_hits[0] + 1 != purposes_idx:
+        return None, MISPLACED_PURPOSES
+    return _parse_purposes(raw)
+
+
 @dataclass(frozen=True)
 class _Ruled:
     """The newest Signal ruling as checked: the file, its configuration and its cap when it holds,
@@ -196,6 +236,7 @@ class _Ruled:
     cap: Decimal | None = None
     problem: str | None = None
     issuer_scope: issuer_ai.Scope = ()
+    purposes: frozenset[str] = frozenset()
 
 
 def _refused(name: str, why: str) -> _Ruled:
@@ -249,6 +290,14 @@ MISPLACED_CAP = (
     "its cap_usd: line is not among its header lines: it goes directly below the configs: line,"
     " with no blank line between them."
 )
+MISPLACED_PURPOSES = (
+    "its purposes: line must sit directly below the cap_usd: line in its header lines,"
+    " with no blank line between them."
+)
+INVALID_PURPOSES = (
+    "its purposes: line must list one or more distinct purposes from"
+    " stories, digest, briefing (comma-separated)."
+)
 BLANKS = "it still holds a blank of the draft (____)."
 NO_RULED_CAP = (
     f"it needs exactly one cap_usd: line among its header lines, holding the ruled monthly cap in"
@@ -294,7 +343,16 @@ def _accepted(rulings_root: Path, name: str, day: date, text: str) -> _Ruled:
         if checked.date != day or cap is None:
             why = "its date: line is not the date in its name." if checked.date != day else None
             return _refused(name, why or _cap_problem(text))
-        return _Ruled(found, config_id, cap, issuer_scope=issuer_ai.scope(header_lines(text)))
+        purposes, purposes_problem = ruled_purposes(text)
+        if purposes is None:
+            return _refused(name, purposes_problem or MISPLACED_PURPOSES)
+        return _Ruled(
+            found,
+            config_id,
+            cap,
+            issuer_scope=issuer_ai.scope(header_lines(text)),
+            purposes=purposes,
+        )
     return _refused(name, f"{problem}.")
 
 
@@ -359,7 +417,8 @@ def check(
             " (signal ai clear)."
         )
     scope = ruled.issuer_scope if not missing and environ.get(issuer_ai.SWITCH) == "1" else ()
-    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap, scope)
+    purposes = ruled.purposes if not missing else frozenset()
+    return Gate(ruled.ruling, ruled.config_id, limit, tuple(missing), ruled.cap, scope, purposes)
 
 
 @dataclass(frozen=True)
@@ -414,7 +473,12 @@ def shown_status(
 
 
 def status(
-    db: sqlite3.Connection, now: datetime, environ: Mapping[str, str], rulings_root: Path
+    db: sqlite3.Connection,
+    now: datetime,
+    environ: Mapping[str, str],
+    rulings_root: Path,
+    *,
+    purpose: str | None = None,
 ) -> Status:
     """Everything about the pass at `now`, read without writing (the caller's transaction)."""
     gate = check(db, environ, rulings_root, now)
@@ -431,6 +495,7 @@ def status(
     if row is not None:
         at = datetime.fromisoformat(row["reserved_at"]).astimezone(UTC)
         problem = (f"{at:%Y-%m-%d %H:%M}", str(row["outcome"]))
-    state: State = "off" if not gate.on else "capped" if _capped(gate, month) else "on"
+    gate_ok = gate.on if purpose is None else gate.allows(purpose)
+    state: State = "off" if not gate_ok else "capped" if _capped(gate, month) else "on"
     today, per_day = ai_ledger.digest_calls_on(db, now), ai_ledger.digests_per_day(db)
     return Status(gate, month, int(invalid), problem, state, today, per_day)

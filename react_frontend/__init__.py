@@ -17,7 +17,7 @@ from typing import Any, Literal, NamedTuple, Unpack
 from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
 
 from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
-from deploy_workflow import http_base, reference_fetch, sector_rv_refresh
+from deploy_workflow import http_base, reference_fetch, reference_portfolios, sector_rv_refresh
 from deploy_workflow.accounts import screens as screen_store
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.accounts.entra import (
@@ -37,8 +37,14 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
-from deploy_workflow.run_start import public_sources, service, standing_portfolios
+from deploy_workflow.run_start import (
+    public_sources,
+    reference_portfolio,
+    service,
+    standing_portfolios,
+)
 from deploy_workflow.run_start.submissions import RunActor
+from deploy_workflow.signal import ai_briefing, briefings
 from deploy_workflow.signal import fetch as signal_fetch
 
 from . import (
@@ -1059,17 +1065,75 @@ def _account_lookup(accounts: Path | None, account_id: int) -> account_store.Acc
 def _coverage_resources(
     resources: ExitStack,
     layout: Layout,
-    hosted: signal_host.SignalHost | None,
     accounts: Path | None,
     preview: bool,
 ) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
     desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
     watchlists = WatchlistStore(accounts) if accounts is not None else None
-    root = hosted.loop.root if hosted else None
+    root = None if preview else layout.root
     deps = live_builder.LiveDeps(layout, desk, root, watchlists, preview)
     cov, reader = live_builder.make_coverage_service(deps)
     resources.callback(reader.close)
     return desk, watchlists, cov, resources.enter_context(closing(http_base.AdmissionGate()))
+
+
+_BRIEFING_ROLES = {"reader": "reader", "analyst": "writer", "admin": "owner"}
+
+
+def _principal_lookup(
+    accounts: Path | None, local_account: account_store.Account | None
+) -> ai_briefing.PrincipalLookup | None:
+    if accounts is None:
+        return None
+
+    def lookup(reference: str) -> briefings.ScopePrincipal | None:
+        with closing(account_store.open_db(accounts, create=False)) as db:
+            matches = [
+                account
+                for account in account_store.list_accounts(db)
+                if reference in (account.display_name, briefings.account_key(account))
+            ]
+            if len(matches) != 1:
+                return None
+            acct = matches[0]
+            if acct.disabled or acct.profile_type not in account_store.PROFILE_TYPES:
+                return None
+            mode: Literal["account", "local_user"] = (
+                "local_user"
+                if local_account is not None and acct.id == local_account.id
+                else "account"
+            )
+            return briefings.ScopePrincipal(
+                acct.display_name, _BRIEFING_ROLES[acct.profile_type], account=acct, mode=mode
+            )
+
+    return lookup
+
+
+@contextmanager
+def _hosted_signal(
+    environment: Mapping[str, str],
+    accounts: Path | None,
+    scheduler: Scheduler,
+    local_account: account_store.Account | None,
+    coverage_service: CoverageService,
+) -> Iterator[signal_host.SignalHost]:
+    portfolio_store = reference_portfolios.Store(
+        reference_portfolio.standing_root(scheduler.layout)
+    )
+    host = signal_host.SignalHost(
+        scheduler.layout.root,
+        environ=environment,
+        library=lambda: _library_issuers(scheduler.layout),
+        watchlist_store=coverage_service.watchlist_store,
+        watchlist_issuers=coverage_service.watchlist_issuers,
+        portfolio_store=portfolio_store,
+        run_owner_lookup=scheduler.run_account_id,
+        principal_lookup=_principal_lookup(accounts, local_account),
+        local_user_id=local_account.id if local_account is not None else None,
+    )
+    with closing(host):
+        yield host
 
 
 @contextmanager
@@ -1135,17 +1199,10 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
-    hosted = (
-        None
-        if preview
-        else signal_host.SignalHost(
-            root, environ=environment, library=lambda: _library_issuers(scheduler.layout)
-        )
-    )
     page = _read_page(
         dist,
         synthetic=synthetic,
-        signal=hosted is not None,
+        signal=not preview,
         read_only=read_only,
         sign_in=accounts is not None,
     )
@@ -1159,7 +1216,14 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     )
     with closing(scheduler), ExitStack() as resources:
         market_desk, watchlist_store, cov_service, gate = _coverage_resources(
-            resources, scheduler.layout, hosted, accounts, preview
+            resources, scheduler.layout, accounts, preview
+        )
+        hosted = (
+            None
+            if preview
+            else resources.enter_context(
+                _hosted_signal(environment, accounts, scheduler, local_account, cov_service)
+            )
         )
         handler = _handler(
             _AppRoutes(

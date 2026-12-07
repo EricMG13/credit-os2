@@ -165,6 +165,12 @@ class CoverageService:
                 return self.watchlist_store.get(principal.account, scope["watchlistId"])
         raise AuthzDenied(404, "Watchlist not found.")
 
+    def watchlist_issuers(self, principal: Principal, watchlist: Row) -> tuple[str, ...]:
+        """Resolve an authorized watchlist against the caller's Coverage universe."""
+        entry = self._resolve_entry(principal, None)
+        rows = project.watchlist_rows(entry.payload.get("universe", ()), watchlist)
+        return tuple(dict.fromkeys(str(row.get("name") or row["key"]) for row in rows))
+
     def _rows(
         self, p: Principal, entry: SnapshotEntry, scope: Row, watchlist: Row | None = None
     ) -> Iterable[Row]:

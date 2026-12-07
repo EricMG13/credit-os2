@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useSignalAsOf, type SignalAnswer } from "./actions";
 
 /** What the service answered: `refusal` null once it has accepted the choice, else the sentence to show. */
-type Write = (id: string, on: boolean) => Promise<Pick<SignalAnswer, "refusal" | "stale">>;
+type ChoiceAnswer = Pick<SignalAnswer, "refusal" | "stale">;
+type Write = (id: string, on: boolean, onAccepted?: () => void) => Promise<ChoiceAnswer>;
 
 /**
  * `keep` is set when the service accepted a choice but the re-read failed: the value stays until a
@@ -44,12 +45,12 @@ export function useChoices(write: Write | null, onRefused: (sentence: string) =>
   };
   return {
     on: current,
-    toggle: (id: string, delivered: boolean) => {
+    toggle: (id: string, delivered: boolean, onAccepted?: (on: boolean) => void) => {
       const next = !current(id, delivered);
       setChosen((held) => new Map(held).set(id, { value: next, keep: null }));
       if (write === null) return;
       count(id, 1);
-      void write(id, next).then((answer) => {
+      void write(id, next, onAccepted?.bind(null, next)).then((answer) => {
         if (answer.refusal !== null) onRefused(answer.refusal);
         if (count(id, -1) !== 0) return;
         if (answer.refusal === null && answer.stale === true) {

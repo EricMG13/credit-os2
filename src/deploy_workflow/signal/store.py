@@ -1413,7 +1413,7 @@ def set_source_policy(
                 " excerpt_epoch=?, ai_epoch=? WHERE id=?",
                 (new_ex, new_ai, ex_ep, ai_ep, source_id),
             )
-            bump_signal_generation(db, policy=policy_bumped)
+            bump_signal_generation(db, policy=policy_bumped or kind == VENDOR_EMAIL)
         updated: sqlite3.Row | None = db.execute(
             "SELECT * FROM sources WHERE id=?", (source_id,)
         ).fetchone()

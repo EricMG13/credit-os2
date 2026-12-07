@@ -41,7 +41,7 @@ const SENTENCES: Record<FeedError, string> = {
  * Retry has no service to call in the sample, so it is drawn disabled with its reason in view. On a
  * service it reads the snapshot again.
  */
-export function FeedAlert({ error }: { error: FeedError }) {
+export function FeedAlert({ error, retry }: { error: FeedError; retry?: () => void }) {
   const actions = useSignalActions();
   return (
     <div className="mt-4">
@@ -59,7 +59,7 @@ export function FeedAlert({ error }: { error: FeedError }) {
               </span>
             </div>
           ) : (
-            <Button color="secondary" size="sm" onPress={actions.refresh}>
+            <Button color="secondary" size="sm" onPress={retry ?? actions.refresh}>
               Retry
             </Button>
           )

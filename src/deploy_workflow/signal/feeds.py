@@ -1,4 +1,4 @@
-"""Parse RSS 2.0 and Atom feed bytes into entries. Standard library only.
+"""Parse RSS 2.0, RSS 1.0 (RDF), and Atom feed bytes into entries. Standard library only.
 
 Feed bytes are untrusted: a DTD or entity declaration is refused before parsing, and
 no article body is fetched; only the feed's own title, link, date and summary are read, of an
@@ -20,6 +20,10 @@ from deploy_workflow.signal.texts import short_error
 
 SUMMARY_LIMIT = 300
 _ATOM = "{http://www.w3.org/2005/Atom}"
+_RDF = "{http://www.w3.org/1999/02/22-rdf-syntax-ns#}"
+_RSS1 = "{http://purl.org/rss/1.0/}"
+_DC = "{http://purl.org/dc/elements/1.1/}"
+_DESC_DATE_CHARS = 240
 # A DTD or entity declaration in the prolog: after the whitespace, processing instructions (the XML
 # declaration included) and comments (possessive, so it never backtracks into a comment) that
 # precede the root element. A DOCTYPE in an item's CDATA or a comment is text, not a declaration.
@@ -128,6 +132,15 @@ _FCA_MONTHS = {
     "January": 1, "February": 2, "March": 3, "April": 4, "May": 5, "June": 6,
     "July": 7, "August": 8, "September": 9, "October": 10, "November": 11, "December": 12,
 }  # fmt: skip
+_MONTH_NAMES = {
+    **{k.lower(): v for k, v in _FCA_MONTHS.items()},
+    **{k[:3].lower(): v for k, v in _FCA_MONTHS.items()},
+}
+_DESC_ISO = re.compile(r"(?<![0-9-])([0-9]{4})-([0-9]{2})-([0-9]{2})(?![0-9-])")
+_DESC_DOT = re.compile(r"(?<![0-9.])([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})(?![0-9.])")
+_DESC_DMY = re.compile(r"\b([0-9]{1,2})\s+([A-Za-z]{3,9})\s+([0-9]{4})\b", re.ASCII)
+_DESC_MDY = re.compile(r"\b([A-Za-z]{3,9})\s+([0-9]{1,2}),\s*([0-9]{4})\b", re.ASCII)
+_DATELINE_SEPARATOR = re.compile(r"(?: [-–—]|:)(?: |$)")
 _FCA_DATE = re.compile(
     r"\s*(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s+"
     r"([A-Za-z]+)\s+([0-9]{1,2}),\s+([0-9]{4})\s+-\s+([0-9]{1,2}):([0-9]{2})(?::([0-9]{2}))?\s*",
@@ -215,14 +228,92 @@ def _make(
     return Entry(title, link, date, _summary(summary), category)
 
 
+def _build_utc_date(year: int, month: int, day: int) -> datetime | None:
+    if not 1900 <= year <= 2100:
+        return None
+    try:
+        return datetime(year, month, day, tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _parse_desc_match(kind: str, match: re.Match[str]) -> datetime | None:
+    g1, g2, g3 = match.groups()
+    if kind == "iso":
+        return _build_utc_date(int(g1), int(g2), int(g3))
+    if kind == "dot":
+        return _build_utc_date(int(g3), int(g2), int(g1))
+    if kind == "dmy":
+        month = _MONTH_NAMES.get(g2.lower())
+        return None if month is None else _build_utc_date(int(g3), month, int(g1))
+    month = _MONTH_NAMES.get(g1.lower())
+    return None if month is None else _build_utc_date(int(g3), month, int(g2))
+
+
+def _leading_description_date(text: str) -> tuple[datetime, int] | None:
+    for kind, pattern in (
+        ("iso", _DESC_ISO),
+        ("dot", _DESC_DOT),
+        ("dmy", _DESC_DMY),
+        ("mdy", _DESC_MDY),
+    ):
+        match = pattern.match(text)
+        if match is not None:
+            date = _parse_desc_match(kind, match)
+            if date is not None:
+                return date, match.end()
+    return None
+
+
+def _description_date(description_text: str, *, bis: bool = False) -> datetime | None:
+    """Read a leading dateline. BIS RDF also uses a date followed by bare summary text."""
+    head = " ".join(plain_html(description_text[:2000]).split())[:_DESC_DATE_CHARS]
+    leading = _leading_description_date(head)
+    if leading is None:
+        return None
+    date, end = leading
+    tail = head[end:]
+    separator = _DATELINE_SEPARATOR.match(tail)
+    if separator is not None:
+        summary = tail[separator.end() :]
+    elif bis and tail.startswith(" "):
+        summary = tail.lstrip()
+    else:
+        return date if not tail else None
+    # Adjacent dates form a range. Dates embedded later in the summary do not affect the dateline.
+    return date if _leading_description_date(summary) is None else None
+
+
 def _rss_entry(item: ET.Element) -> Entry | None:
     pub = _text(item, "pubDate")
     date = _rss_date(pub) if pub else None
+    if date is None:
+        dc = _text(item, f"{_DC}date")
+        date = (_iso_date(dc) or _rss_date(dc)) if dc else None
+    desc = _text(item, "description")
+    if date is None and desc:
+        date = _description_date(desc)
     return _make(
         " ".join(_text(item, "title").split()),
         _text(item, "link"),
         date,
-        _text(item, "description"),
+        desc,
+    )
+
+
+def _rss1_entry(item: ET.Element) -> Entry | None:
+    stamp = _text(item, f"{_DC}date")
+    date = (_iso_date(stamp) or _rss_date(stamp)) if stamp else None
+    desc = _text(item, f"{_RSS1}description")
+    link = _text(item, f"{_RSS1}link") or (item.get(f"{_RDF}about") or "").strip()
+    if date is None and desc:
+        bis = _usable_link(link) and urlsplit(link).hostname in {"bis.org", "www.bis.org"}
+        date = _description_date(desc, bis=bis)
+    return _make(
+        " ".join(_text(item, f"{_RSS1}title").split()),
+        link,
+        date,
+        desc,
     )
 
 
@@ -271,6 +362,8 @@ _IMAGE_TEXT = re.compile(r"[\x21-\x7e]{1,512}")
 def _image(root: ET.Element) -> str | None:
     if root.tag == "rss":
         candidates = [root.findtext("channel/image/url")]
+    elif root.tag == f"{_RDF}RDF":
+        candidates = [root.findtext(f"{_RSS1}image/{_RSS1}url")]
     else:
         candidates = [root.findtext(f"{_ATOM}logo"), root.findtext(f"{_ATOM}icon")]
     for text in candidates:
@@ -281,7 +374,7 @@ def _image(root: ET.Element) -> str | None:
 
 
 def parse(body: bytes) -> Parsed:
-    """The readable entries of an RSS 2.0 or Atom feed, in feed order, and its declared image."""
+    """The readable entries of an RSS 2.0, RSS 1.0, or Atom feed, in feed order, and its image."""
     # A server template's line break before `<?xml` is not part of the document (expat refuses a
     # declaration that is not at byte 0); a UTF-8 BOM and whitespace are dropped, a UTF-16 one kept.
     body = body.removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
@@ -301,13 +394,15 @@ def parse(body: bytes) -> Parsed:
         raise FeedError(f"feed uses an unsupported text encoding ({short_error(exc)})") from exc
     if root.tag == "rss":
         found = (_rss_entry(item) for item in root.findall("channel/item"))
+    elif root.tag == f"{_RDF}RDF":
+        found = (_rss1_entry(item) for item in root.findall(f"{_RSS1}item"))
     elif root.tag == f"{_ATOM}feed":
         found = (_atom_entry(entry) for entry in root.findall(f"{_ATOM}entry"))
     else:
-        raise FeedError("document is neither an RSS 2.0 nor an Atom feed")
+        raise FeedError("document is not an RSS 2.0, RSS 1.0, or Atom feed")
     return Parsed([entry for entry in found if entry is not None], _image(root))
 
 
 def parse_feed(body: bytes) -> list[Entry]:
-    """Return the readable entries of an RSS 2.0 or Atom feed, in feed order."""
+    """Return the readable entries of an RSS 2.0, RSS 1.0, or Atom feed, in feed order."""
     return parse(body).entries
