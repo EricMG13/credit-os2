@@ -72,6 +72,9 @@ _BLK_TAGS = _ws(
 )
 _HTML_ASCII_WHITESPACE = " \t\f\r\n"
 _HTML_WHITESPACE_RUN_RE = re.compile(f"[{_HTML_ASCII_WHITESPACE}]+")
+_UNICODE_SPACE_RE = re.compile("[\xa0\u1680\u2000-\u200a\u202f\u205f\u3000]")
+_STUB_BODY_CHARS = 40
+_STUB_BODY_RATIO = 4
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _BOIL_RE = re.compile(
     r"(?im)(?:\[EXTERNAL CONTENT(?:[^\[\]]|\[(?!EXTERNAL CONTENT))*+\]|"
@@ -252,6 +255,13 @@ def _verify_domains(raw_msg: Message, msg: Message, expected: str | None, run_lo
     return f_doms[0]
 
 
+def _collapse_source_wrap(data: str) -> str:
+    """Source wrapping is whitespace within a rendered line: a run holding CR or LF is one space."""
+    return _HTML_WHITESPACE_RUN_RE.sub(
+        lambda run: " " if "\r" in run[0] or "\n" in run[0] else run[0], data
+    )
+
+
 class _HTML(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -312,7 +322,7 @@ class _HTML(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self.skip:
-            self.out.append(data)
+            self.out.append(data if self._forward_pre else _collapse_source_wrap(data))
             self._forward_fragments.append(data)
 
     def _flush_forward_fragments(self) -> None:
@@ -322,9 +332,7 @@ class _HTML(HTMLParser):
         self._forward_fragments.clear()
         if not self._forward_pre:
             # Source wrapping is whitespace within a rendered line.
-            data = _HTML_WHITESPACE_RUN_RE.sub(
-                lambda run: " " if "\r" in run[0] or "\n" in run[0] else run[0], data
-            )
+            data = _collapse_source_wrap(data)
             if self._forward_out and self._forward_out[-1] == "\n":
                 data = data.lstrip(_HTML_ASCII_WHITESPACE)
                 if not data:
@@ -508,7 +516,8 @@ def _clean_content_line(line: str, *, is_subject: bool) -> str:
 def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
-    cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", raw_text)))
+    spaced = _UNICODE_SPACE_RE.sub(" ", raw_text)
+    cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", spaced)))
     for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
         if in_footer:
             continue
@@ -529,6 +538,23 @@ def _clean_body(raw_text: str, *, is_subject: bool = False) -> str:
             if content := _clean_content_line(ln, is_subject=is_subject):
                 kept.append(content)
     return _NL_RE.sub("\n\n", "\n".join(kept)).strip()
+
+
+def _choose_body(plain_t: str, html_t: str) -> str:
+    """Use the cleaned plain body unless it is empty or a stub beside a much longer HTML body."""
+    plain = _clean_body(plain_t)
+    if not plain_t or not plain:
+        return _clean_body(html_t)
+    html = _clean_body(html_t) if html_t else ""
+    if len(_ws_free(plain)) < _STUB_BODY_CHARS and len(_ws_free(html)) >= _STUB_BODY_RATIO * len(
+        _ws_free(plain)
+    ):
+        return html
+    return plain
+
+
+def _ws_free(text: str) -> str:
+    return "".join(text.split())
 
 
 def _clean_subject(raw_text: str) -> str:
@@ -621,7 +647,7 @@ def sanitize_eml_bytes(
     if not run_local:
         forward_screen = "\n".join(x for x in (raw_subj, plain_t, html_forward_t) if x)
         _check_inline_fwd(sender, raw_subj, forward_screen)
-    body = _clean_body(plain_t or html_t)
+    body = _choose_body(plain_t, html_t)
     text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
     cands = links + text_urls
     urls = tuple(dict.fromkeys(u for u in map(unwrap_and_validate_portal_url, cands) if u))

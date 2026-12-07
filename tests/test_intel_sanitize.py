@@ -594,7 +594,7 @@ def test_sanitize_accepts_wrapped_html_special_sits_with_separate_paragraph_addr
 def test_sanitize_html_article_keeps_source_wrapped_sentence_text() -> None:
     body = "<p>Revenue grew\nby 5%.</p><p>Net leverage is 4.1x.</p>"
     assert s.sanitize_eml_bytes(_html_eml(body)).body_text == (
-        "Revenue grew\nby 5%.\n\nNet leverage is 4.1x."
+        "Revenue grew by 5%.\n\nNet leverage is 4.1x."
     )
 
 
