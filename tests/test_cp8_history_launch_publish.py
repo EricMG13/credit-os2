@@ -152,6 +152,15 @@ def cp8_answer(context: dict) -> str:
             lines.append(f"| — | C{number} | {text} | New | — |")
     lines += [
         "",
+        "### Credit direction comparison",
+        "",
+        "| Assessment | Earlier | Current | Comparability | Reason |",
+        "| --- | --- | --- | --- | --- |",
+        (
+            "| Credit Direction | Not stated | Stable | Not assessed "
+            "| A Credit Direction view is missing from the earlier run. |"
+        ),
+        "",
         "## Calculations",
         "",
         "None.",
@@ -229,7 +238,14 @@ def result(out: Path) -> tuple[dict, dict]:
     return workflow, json.loads((receipt.parent / "changes.json").read_bytes())
 
 
-def assert_history(workspace: Path, out: Path, priors: list[str], dates: list[tuple[str, str]]):
+def assert_history(
+    workspace: Path,
+    out: Path,
+    priors: list[str],
+    dates: list[tuple[str, str]],
+    *,
+    direction_reason: str = "A Credit Direction view is missing from the earlier run.",
+):
     """`priors`: the admitted run folders, oldest first; `dates`: (as_of, pathway) of every row."""
     workflow, pack = result(out)
     assert pack["schema"] == "cpos-changes/4"
@@ -264,6 +280,16 @@ def assert_history(workspace: Path, out: Path, priors: list[str], dates: list[tu
     published, problem = update_library.pack_of(workspace, listed["cur"], library.deliveries["cur"])
     assert problem is None
     assert published == pack
+    update_library.publish(workspace)
+    raw = (workspace / "library/data.js").read_text(encoding="utf-8")
+    data = json.loads(raw.removeprefix("window.CREDIT_OS_DATA=").rstrip().removesuffix(";"))
+    direction = data["workspace"]["runs"]["cur"]["changes"]["verdicts"]["credit_direction"]
+    assert (
+        direction["earlier"]["assessment"],
+        direction["current"]["assessment"],
+        direction["state"],
+        direction["reason"],
+    ) == (None, "Stable", "not_assessed", direction_reason)
     return pack
 
 
@@ -368,6 +394,11 @@ def custom_cp8(context: dict) -> str:
             line = f"| {name} | Unchanged | None | No material change. |"
         elif line.startswith("| E1, E2 |"):
             line = "| E1, E2, E3, E4 | — | Synthetic. | No longer stated | — |"
+        elif line.startswith("| Credit Direction |"):
+            line = (
+                "| Credit Direction | Not stated | Stable | Not assessed "
+                "| The earlier credit analysis has no credit assessment table. |"
+            )
         elif line.startswith("- The earlier run was in the earlier format"):
             line = "- Lead: Synthetic data only\n  Synthetic data only."
         elif line in LEADS:
@@ -455,4 +486,10 @@ def test_a_custom_run_takes_only_earlier_custom_runs_of_the_same_completed_modul
     ]
     assert main([*argv, "--live", "--ruling", str(CUSTOM_RULING)]) == 0
     assert tuple(calls) == (*CUSTOM, "CP-8")
-    assert_history(workspace, out, ["z-older", "a-newer"], dates)
+    assert_history(
+        workspace,
+        out,
+        ["z-older", "a-newer"],
+        dates,
+        direction_reason="The earlier credit analysis has no credit assessment table.",
+    )
