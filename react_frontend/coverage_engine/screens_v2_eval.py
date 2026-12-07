@@ -149,44 +149,57 @@ def _advances_in_period_kind(previous: str | None, current: str | None) -> bool:
     return old_kind == new_kind and old_end < new_end
 
 
-def _crossing(level: Row, key: str, state: Row, before: Row, *, latest: bool) -> str | None:
+def _leg_crossing(level: Row, key: str, state: Row, before: Row) -> Pair | None:
     field, op, line = level["field"], level["op"], Decimal(level["level"])
+    cur = state["legValues"].get(field, {}).get(key, {})
+    old = before.get("legValues", {}).get(field, {}).get(key, {})
+    legs = set(before.get("matchedLegs", {}).get(key, ())) | set(state["matchedLegs"].get(key, ()))
+    if field.startswith("rv."):
+        # Unresolved or conflicting identifiers distinguish rows only within one read.
+        legs = {leg for leg in legs if leg.startswith(("figi:", "bbg:"))}
+    hits = [
+        h for x in sorted(legs) if (h := _crossed(op, line, cur.get(x), old.get(x))) is not None
+    ]
+    return (min if op == "below" else max)(hits, key=lambda x: Decimal(x[0])) if hits else None
+
+
+def _issuer_crossing(
+    level: Row, key: str, state: Row, before: Row, *, advancing_ratio: bool
+) -> Pair | None:
+    field, op, line = level["field"], level["op"], Decimal(level["level"])
+    if field.startswith("rv."):
+        tranche = state.get("rvTranches", {}).get(key)
+        if tranche is None or tranche != before.get("rvTranches", {}).get(key):
+            return None
+    alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
+    values, units = before.get("values", {}), before.get("units", {})
+    prior = values.get(field, values.get(alias, {})).get(key)
+    if isinstance(prior, str):
+        prior = [prior.replace(",", ""), units.get(field, units.get(alias, {})).get(key)]
+    return _crossed(
+        op, line, state["values"][field].get(key), prior, require_ratio_basis=advancing_ratio
+    )
+
+
+def _crossing(level: Row, key: str, state: Row, before: Row, *, latest: bool) -> str | None:
+    field, op = level["field"], level["op"]
     current, group = state.get("periods", {}).get(key), before.get("group")
     default_prev = group.replace("/", ":", 1) if group else current
     previous = before.get("periods", {}).get(key, default_prev)
-    advancing_ratio = field.startswith("cp1.ratio.") and current != previous
+    issuer_ratio = field.startswith("cp1.ratio.")
+    advancing_ratio = issuer_ratio and current != previous
     if advancing_ratio and not (latest and _advances_in_period_kind(previous, current)):
         return None
     if qe.legacy_field(field) and state.get("group") != group:
         return None
-    require_durable_leg = field.startswith("rv.")
-    if "legValues" in state and ("legValues" in before or require_durable_leg):
-        cur = state["legValues"].get(field, {}).get(key, {})
-        old = before.get("legValues", {}).get(field, {}).get(key, {})
-        legs = set(before.get("matchedLegs", {}).get(key, ())) | set(
-            state["matchedLegs"].get(key, ())
-        )
-        if require_durable_leg:
-            # Unresolved or conflicting identifiers distinguish rows only within one read.
-            legs = {leg for leg in legs if leg.startswith(("figi:", "bbg:"))}
-        hits = [
-            h
-            for x in sorted(legs)
-            if (
-                h := _crossed(op, line, cur.get(x), old.get(x), require_ratio_basis=advancing_ratio)
-            )
-            is not None
-        ]
-        hit = (min if op == "below" else max)(hits, key=lambda x: Decimal(x[0])) if hits else None
+    if (
+        not issuer_ratio
+        and "legValues" in state
+        and ("legValues" in before or field.startswith("rv."))
+    ):
+        hit = _leg_crossing(level, key, state, before)
     else:
-        alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
-        values, units = before.get("values", {}), before.get("units", {})
-        prior = values.get(field, values.get(alias, {})).get(key)
-        if isinstance(prior, str):
-            prior = [prior.replace(",", ""), units.get(field, units.get(alias, {})).get(key)]
-        hit = _crossed(
-            op, line, state["values"][field].get(key), prior, require_ratio_basis=advancing_ratio
-        )
+        hit = _issuer_crossing(level, key, state, before, advancing_ratio=advancing_ratio)
     if hit is None:
         return None
     suffix = screens._unit_suffix(hit[1])
@@ -221,6 +234,13 @@ def _key(row: Row) -> str:
     return cast(str, row.get("issuerKey", row["key"]))
 
 
+def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str]) -> Iterator[Row]:
+    for row in rows:
+        if tranche := row.get("_representativeTranche"):
+            tranches[row["key"]] = tranche
+        yield row
+
+
 def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply | None) -> Row:
     node, group = screen["filter"], screen["period"].get("groupId", "").replace("/", ":", 1)
     legacy_fields = set()
@@ -234,6 +254,9 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
     matched_legs: dict[str, set[str]] = {}
     names, periods = {}, {}
     instruments = screen.get("subView") == "instruments"
+    rv_tranches: dict[str, str] = {}
+    if not instruments and any(metric.startswith("rv.") for metric in matched_vals):
+        rows = _issuer_tranches(rows, rv_tranches)
     for row in project_rows(rows, screen["recommendationReference"], instruments):
         key, leg = _key(row), cast(str, row["key"])
         ratios = row.get("ratios") or (row.get("cp1") or {}).get("ratios") or {}
@@ -267,6 +290,8 @@ def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply |
     if instruments and matched_vals:
         state["matchedLegs"] = {k: sorted(v) for k, v in matched_legs.items()}
         state["legValues"] = leg_vals
+    if rv_tranches:
+        state["rvTranches"] = rv_tranches
     return state
 
 

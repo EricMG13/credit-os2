@@ -129,6 +129,8 @@ def market_fields(
             representative = coverage_market._senior(rated) or legs[0]
             excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
+            if representative["identity"] in _IDENTITY_PREFIX:
+                fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
     return fields
 

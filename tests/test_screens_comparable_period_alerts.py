@@ -20,9 +20,15 @@ SCREEN = _v2_screen(
 
 
 def _publication(
-    period: str, value: str, basis: str | None, currency: str = "USD", *, screen: dict = SCREEN
+    period: str,
+    value: str,
+    cohort: tuple[str | None, str] = ("consolidated", "USD"),
+    *,
+    screen: dict = SCREEN,
+    tranche: str = "figi:NB-01",
 ) -> dict:
     kind, _, quarter = period.partition(":")
+    basis, currency = cohort
     ratio = {
         "value": value,
         "unit": "x",
@@ -33,7 +39,7 @@ def _publication(
         "name": "Northbridge Holdings",
         "runState": "Delivered",
         "ratios": {period: {"net_debt_to_ebitda": ratio}},
-        "tranches": [{"key": "figi:NB-01"}],
+        "tranches": [{"key": tranche}],
     }
     # Exercise the same JSON boundary as a persisted evaluation baseline.
     return json.loads(json.dumps(_state(screen, (row,), {}, None)))
@@ -48,8 +54,24 @@ def test_comparable_latest_period_crossing_notifies_once(
     earlier: str, later: str, sub_view: str
 ) -> None:
     screen = {**SCREEN, "subView": sub_view}
-    first = _publication(earlier, "4.8", "consolidated", screen=screen)
-    next_run = _publication(later, "5.4", "consolidated", screen=screen)
+    first = _publication(earlier, "4.8", screen=screen)
+    next_run = _publication(later, "5.4", screen=screen)
+
+    assert list(_notes(screen, next_run, first, {})) == [
+        {
+            "kind": "level",
+            "issuer": ISSUER,
+            "issuerName": "Northbridge Holdings",
+            "message": f"{FIELD} 5.4x, crossed above 5.0x",
+        }
+    ]
+    assert list(_notes(screen, next_run, next_run, {})) == []
+
+
+def test_issuer_ratio_crossing_survives_instrument_replacement() -> None:
+    screen = {**SCREEN, "subView": "instruments"}
+    first = _publication("FY:2024-Q4", "4.8", screen=screen)
+    next_run = _publication("FY:2025-Q4", "5.4", screen=screen, tranche="figi:NB-02")
 
     assert list(_notes(screen, next_run, first, {})) == [
         {
@@ -75,16 +97,16 @@ def test_comparable_latest_period_crossing_notifies_once(
 def test_crossings_across_incomparable_periods_are_suppressed(
     later: str, basis: str | None, currency: str
 ) -> None:
-    first = _publication("FY:2024-Q4", "4.8", "consolidated")
-    next_run = _publication(later, "5.4", basis, currency)
+    first = _publication("FY:2024-Q4", "4.8")
+    next_run = _publication(later, "5.4", (basis, currency))
 
     assert list(_notes(SCREEN, next_run, first, {})) == []
 
 
 def test_earlier_baseline_without_basis_still_alerts_within_its_period() -> None:
-    first = _publication("FY:2024-Q4", "4.8", None)
-    later_same = _publication("FY:2024-Q4", "5.4", "consolidated")
-    later_new = _publication("FY:2025-Q4", "5.4", "consolidated")
+    first = _publication("FY:2024-Q4", "4.8", (None, "USD"))
+    later_same = _publication("FY:2024-Q4", "5.4")
+    later_new = _publication("FY:2025-Q4", "5.4")
 
     assert len(list(_notes(SCREEN, later_same, first, {}))) == 1
     assert list(_notes(SCREEN, later_new, first, {})) == []
