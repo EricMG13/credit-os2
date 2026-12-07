@@ -146,6 +146,47 @@ def test_email_ingest_policy_quarantine_isolation_dates_and_toctou(
         )
 
 
+@pytest.mark.parametrize("permitted", [False, True])
+def test_bloomberg_commentary_import_uses_subject_and_obeys_excerpt_policy(
+    tmp_path: Path, permitted: bool
+) -> None:
+    domain, subject = "bloomberg.net", "EU LEVFIN DAILY"
+    body = (
+        "The session was quiet.\r\n\r\n"
+        "BONDS IN MARKET\r\n"
+        "The primary calendar looks lighter heading into the holidays.\r\n\r\n"
+        "Trading was orderly throughout the session."
+    )
+    excerpt = (
+        "The session was quiet. BONDS IN MARKET "
+        "The primary calendar looks lighter heading into the holidays. "
+        "Trading was orderly throughout the session."
+    )
+    body_phrase = "calendar looks lighter"
+    with closing(store.open_db(tmp_path)) as db:
+        source_id = store.create_vendor_email_source(db, "Bloomberg", domain, "Ida")
+        if permitted:
+            store.set_source_policy(db, source_id, shared_excerpt_permitted=True)
+        subject_topic = topics.add_topic(db, "Levfin", [subject], [], "Ida")
+        body_topic = topics.add_topic(db, "Calendar", [body_phrase], [], "Ida")
+        email_ingest.import_email_bytes(db, source_id, _env(domain, subject, body), NOW)
+
+        rows = db.execute("SELECT title, summary FROM stories WHERE source_id=?", (source_id,))
+        expected = [(subject, excerpt[:300] if permitted else "")]
+        assert [(row["title"], row["summary"]) for row in rows] == expected
+        cards = feedview.feed(db, "Ida", "latest").cards
+        assert [(card.title, card.summary) for card in cards] == expected
+        assert [card.title for card in feedview.feed(db, "Ida", "latest", query=subject).cards] == [
+            subject
+        ]
+        body_hits = feedview.feed(db, "Ida", "latest", query=body_phrase).cards
+        assert [card.title for card in body_hits] == ([subject] if permitted else [])
+        links = db.execute("SELECT topic_id FROM topic_stories ORDER BY topic_id")
+        assert [row["topic_id"] for row in links] == (
+            [subject_topic, body_topic] if permitted else [subject_topic]
+        )
+
+
 def test_email_policy_toctou_and_quarantine(tmp_path: Path, monkeypatch: Any) -> None:
     with closing(store.open_db(tmp_path)) as db:
         sid = store.create_vendor_email_source(db, "S&P", "spglobal.com", "Ida")

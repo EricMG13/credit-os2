@@ -74,6 +74,14 @@ _DATE_LBL_RE = _rc(
     rf"(?i)\b({_DATE_LABELS})\b\s*[:\-]\s*([^\n;)]+?)"
     rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
 )
+_BBG_NAME = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
+_BBG_DEAL = rf"(?P<issuer>{_BBG_NAME}(?:\s+{_BBG_NAME})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
+_BBG_DATE_VALUE = "|".join(pat.pattern for pat in (_ISO_RE, _DMY_RE, _MDY_RE))
+_BBG_DATE_FIELD = rf"(?:\s+\(\s*(?P<date>(?i:{_DATE_LABELS})\s*[:-]\s*(?:{_BBG_DATE_VALUE}))\s*\))?"
+_BBG_SECTIONS = {
+    "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
+    "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
+}
 _AXE_RE = _rc(
     r"(?i)(?:\b(?:bid\s*/\s*ask(?:\s*/\s*size)?|bid\s*\|\s*ask|axe\s*:|axe\s+sheet|"
     r"bid\s*:\s*\d|ask\s*:\s*\d)|\b\d{2,3}\.\d{1,4}\s*/\s*\d{2,3}\.\d{1,4}\b|"
@@ -430,22 +438,30 @@ def _parse_fitch_rat(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft,
 
 
 def _parse_bbg(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
-    listing_markets = {"LOANS IN MARKET": (_LL, _PI), "BONDS IN MARKET": (_HY, _PI)}
-    mkts: tuple[str, ...] = ()
+    section = None
     out: list[_Draft] = []
-    for s in filter(None, map(str.strip, _lines(body))):
-        if section := listing_markets.get(s.upper()):
-            mkts = section
-        elif mkts:
-            iss = _nws(
-                re.split(r"[:(]|(?<=\s)[\-\u2013](?=\s)|\b(?:EUR|USD|GBP)\b", s, maxsplit=1)[0]
-            )
-            m: _Meta = ((iss,) if iss else (), _cdates(s), "", None)
-            out.append(_d(s[:140], s, mkts, "primary_issuance", m))
+    for line in filter(None, map(str.strip, _lines(body))):
+        heading_text = line.removesuffix(":").rstrip().upper()
+        heading = _BBG_SECTIONS.get(heading_text)
+        if heading is not None:
+            section = heading
+            continue
+        if section is None:
+            continue
+        markets, row_pattern = section
+        row = row_pattern.fullmatch(line)
+        if row is None:
+            continue
+        date_field = row["date"]
+        dates = _cdates(date_field or "")
+        if date_field and not dates:
+            continue
+        meta: _Meta = ((_nws(row["issuer"]),), dates, "", None)
+        out.append(_d(line[:140], line, markets, "primary_issuance", meta))
     if out:
         return tuple(out)
     text = body or subj
-    meta: _Meta = (tuple(dict.fromkeys(_BL_RE.findall(text))), _cdates(text), "", None)
+    meta = (tuple(dict.fromkeys(_BL_RE.findall(text))), _cdates(text), "", None)
     return (_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta),)
 
 

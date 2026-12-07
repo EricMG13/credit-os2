@@ -91,7 +91,10 @@ def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
         "Macro\nUK · Macro · 01 Dec 2026 · Fitch · Commentary\nRates.\n\n"
         "HY\nDE · Credit · 01 Dec 2026 · Fitch · Rating\nDowngrade."
     )
-    bb_b = "LOANS IN MARKET\nNorthbridge EUR 500m TLB (Deadline: 12 Dec 2026)\nBONDS IN MARKET\nA"
+    bb_b = (
+        "LOANS IN MARKET\nNorthbridge EUR 500m TLB (Deadline: 12 Dec 2026)\n"
+        "BONDS IN MARKET\nSouthbank USD 300m senior notes"
+    )
     rb_b = "€ Corps: Tighter 2 bps.\nHybrids: Subordinated bid.\n£ Fins: Senior steady."
     mg_b = "CLO +15 bps BL1234567.\nBid / Ask / Size\n98.50 / 99.00 | 10mm\nAXE: Secret grid"
     ub_b = "Market KPIs: +20 bps.\nBid / Ask: 99.00/99.50\nRating Actions: Up.\nPrimary: Launch."
@@ -131,6 +134,8 @@ def test_all_11_hostnames_and_vendor_specific_parsers() -> None:
     bb_s = _p("bloomberg.net", "EU LEVFIN PIPELINE", bb_b)
     assert len(bb_s) == 2 and bb_s[0].issuer_hints == ("Northbridge",)
     assert bb_s[0].calendar_dates == (("2026-12-12", "Deadline"),)
+    assert bb_s[1].title == "Southbank USD 300m senior notes"
+    assert bb_s[1].markets == ("High Yield Bonds", "Primary Issuance")
     moody = _p("moodys.com", ms_j, ms_b, perm=False)[0]
     assert moody.issuer_hints == ("Northbridge Holdings",) and moody.summary == ""
     assert "HIDDEN" not in moody.title and (moody.display_only_url or "").endswith("doc?id=7")
@@ -275,6 +280,55 @@ def test_bloomberg_pipeline_uses_listing_headlines_without_the_intro() -> None:
         ("Rolls-Royce EUR 500m TLB", ""),
         ("Northbridge USD 300m notes", ""),
     ]
+
+
+@pytest.mark.parametrize("permitted", [False, True])
+def test_bloomberg_pipeline_requires_complete_rows_in_each_section(permitted: bool) -> None:
+    stories = _p(
+        "bloomberg.net",
+        "EU LEVFIN PIPELINE",
+        "LOANS IN MARKET\n"
+        "Northbridge EUR 500m TLB\n"
+        "The desk will publish commentary later.\n"
+        "BONDS IN MARKET:\n"
+        "A\n"
+        "The desk expects EUR 500m senior notes\n"
+        "Eastbank GBP 100m TLB\n"
+        "Southbank USD 300m senior notes",
+        perm=permitted,
+    )
+    assert [(story.title, story.markets) for story in stories] == [
+        ("Northbridge EUR 500m TLB", ("Leveraged Loans", "Primary Issuance")),
+        ("Southbank USD 300m senior notes", ("High Yield Bonds", "Primary Issuance")),
+    ]
+    assert [story.calendar_dates for story in stories] == [(), ()]
+    assert [story.summary for story in stories] == (
+        ["Northbridge EUR 500m TLB", "Southbank USD 300m senior notes"] if permitted else ["", ""]
+    )
+
+
+@pytest.mark.parametrize("permitted", [False, True])
+def test_bloomberg_pipeline_accepts_only_a_complete_labelled_date(permitted: bool) -> None:
+    loan = "Northbridge EUR 500m TLB (Deadline: 12 Dec 2026)"
+    bond = "Southbank USD 300.5m SENIOR NOTES (Pricing Date: Dec 14, 2026)"
+    stories = _p(
+        "bloomberg.net",
+        "EU LEVFIN PIPELINE",
+        "LOANS IN MARKET\n"
+        "Northbridge EUR 500m TLB (Deadline: 12 Dec 2026 tentative)\n"
+        "Northbridge EUR 500m TLB (Deadline: 31 Nov 2026)\n"
+        f"{loan}\n"
+        "bonds in market :\n"
+        "Southbank USD 300m notes are expected\n"
+        "Southbank USD 300m notes (Market view: 2026-12-14)\n"
+        f"{bond}",
+        perm=permitted,
+    )
+    assert [(story.title, story.markets, story.calendar_dates) for story in stories] == [
+        (loan, ("Leveraged Loans", "Primary Issuance"), (("2026-12-12", "Deadline"),)),
+        (bond, ("High Yield Bonds", "Primary Issuance"), (("2026-12-14", "Pricing Date"),)),
+    ]
+    assert [story.summary for story in stories] == ([loan, bond] if permitted else ["", ""])
 
 
 def test_sp_research_update_fields_do_not_turn_narrative_into_rating_card() -> None:
