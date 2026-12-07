@@ -108,7 +108,7 @@ def _northbridge_book() -> rvb.RvBookRead:
         values = {
             "Borrower Name": rvb.RvValue(name),
             "Company": rvb.RvValue(name),
-            "Bloomberg ID": rvb.RvValue(loan_id),
+            "Bloomberg": rvb.RvValue(loan_id),
             "FIGI": rvb.RvValue(figi),
             "Loan Type": rvb.RvValue("TLB"),
             "Ranking": rvb.RvValue("1st Lien"),

@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import pytest
 
+from deploy_vii.bics import BICS
 from deploy_workflow.bics_sectors import (
-    BICS,
     UNCLASSIFIED,
     Sector,
     SectorNote,

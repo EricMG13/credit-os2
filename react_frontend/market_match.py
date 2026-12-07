@@ -50,13 +50,11 @@ _ABSENT = RvValue(None)
 
 
 def _loans(rows: Sequence[RvRow]) -> list[dict[str, Any]]:
-    """One entry per matched RV Book row, each cell as written; the Bloomberg loan id sits under
-    `Bloomberg ID` in the two-tab layout and `Bloomberg` in the legacy one (D352)."""
+    """One entry per matched RV Book row, each cell as written; the parser stores the
+    "Bloomberg ID" header under the `Bloomberg` key (D352)."""
     return [
         {
-            "bloombergId": value_token(
-                row.values.get("Bloomberg ID") or row.values.get("Bloomberg") or _ABSENT
-            ),
+            "bloombergId": value_token(row.values.get("Bloomberg", _ABSENT)),
             "figi": value_token(row.values.get("FIGI", _ABSENT)),
             "loanType": value_token(row.values.get("Loan Type", _ABSENT)),
             "ranking": value_token(row.values.get("Ranking", _ABSENT)),
