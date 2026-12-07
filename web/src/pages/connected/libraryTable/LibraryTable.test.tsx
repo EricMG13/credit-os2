@@ -276,6 +276,12 @@ describe("fix round 1", () => {
           "Full credit assessment",
           "2026-11-30",
         ),
+        entryOf(
+          "northbridge-2026-12-05-full",
+          "Northbridge Holdings",
+          "Full credit assessment",
+          "2026-12-05",
+        ),
         entryOf("quiet-full", "Quiet Issuer", "Full credit assessment", "2026-11-30"),
       ],
     },
@@ -285,11 +291,14 @@ describe("fix round 1", () => {
   it("AK-X1: the issuer name links to the latest completed report", async () => {
     serve(northbridge("northbridge-2026-11-30-full"));
     render(<ReportLibrary />);
-    const row = within(await screen.findByRole("row", { name: /Northbridge Holdings/ }));
-    expect(row.getByRole("link", { name: "Northbridge Holdings" })).toHaveAttribute(
-      "href",
-      "/report/northbridge-2026-11-30-full",
+    // A newer catalogue entry has no completed run, so the link still targets the 2026-11-30 run.
+    const rows = await screen.findAllByRole("row", { name: /Northbridge Holdings/ });
+    const links = rows.flatMap((r) =>
+      within(r).queryAllByRole("link", { name: "Northbridge Holdings" }),
     );
+    expect(links.map((l) => l.getAttribute("href"))).toEqual([
+      "/report/northbridge-2026-11-30-full",
+    ]);
   });
 
   it("AK-X2: an issuer with no completed report is text with No report yet", async () => {

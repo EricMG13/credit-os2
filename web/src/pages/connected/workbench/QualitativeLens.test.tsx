@@ -103,7 +103,7 @@ it("scrubs CP-* methodology labels while keeping CP-10 and zero AI chrome", asyn
   ])
     expect(within(grid).getByText(new RegExp(s))).toBeVisible();
   expect(container.textContent).not.toMatch(/\bCP-[0-8][A-Z]?\b/);
-  expect(screen.queryByRole("button", { name: /ai|ask/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /\b(ai|ask)\b/i })).toBeNull();
   expect(container.querySelectorAll("button[disabled]")).toHaveLength(0);
 });
 
@@ -145,7 +145,7 @@ it("opens WorkbenchTraceDrawer from Trace button and IssuerInspector from issuer
   expect(await within(trace).findByText("Published handoffs")).toBeVisible();
   fireEvent.click(within(trace).getByRole("button", { name: "Close" }));
   const grid = screen.getByRole("region", { name: "Structured research grid" });
-  fireEvent.click(within(grid).getByRole("button", { name: "CP-10 Holdings" }));
+  fireEvent.click(within(grid).getByRole("button", { name: "Open details for CP-10 Holdings" }));
   const dlg = await screen.findByRole("dialog", { name: "Issuer inspector" });
   expect(await within(dlg).findByRole("heading", { name: "CP-10 Holdings" })).toBeVisible();
 });

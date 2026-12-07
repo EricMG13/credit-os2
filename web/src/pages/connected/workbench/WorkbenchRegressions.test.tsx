@@ -35,16 +35,20 @@ it("shows each instrument's currency and its best available identifier in the na
     onIssuer: () => {},
   };
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);
-  const nameCells = screen.getAllByRole("button", { name }).map((button) => button.closest("td"));
+  const nameCells = screen
+    .getAllByRole("button", { name: `Open details for ${name}` })
+    .map((button) => button.closest("td"));
   expect(nameCells.map((cell) => cell?.textContent)).toEqual([
     expect.stringMatching(/EUR.*alder-eur/),
-    expect.stringMatching(/^Alder Fabrication Inc\s*GBP · BBG000ALDGBP$/),
+    expect.stringMatching(/^Alder Fabrication Inc\s*No report yet\s*GBP · BBG000ALDGBP$/),
     expect.stringMatching(/USD.*ALDER USD/),
   ]);
   view.rerender(
     <ScreenerLens {...props} mode="issuers" rows={[{ ...rows[0], key: "alder" }]} totalCount={1} />,
   );
-  expect(screen.getByRole("cell", { name })).toHaveTextContent(/^Alder Fabrication Inc$/);
+  expect(screen.getByRole("cell", { name: new RegExp(`^${name}`) })).toHaveTextContent(
+    /^Alder Fabrication Inc\s*No report yet\s*$/,
+  );
 });
 
 it("shows each sector's own score and sample count in Fundamental credit", () => {

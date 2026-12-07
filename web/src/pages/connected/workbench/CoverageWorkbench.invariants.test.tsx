@@ -210,7 +210,7 @@ it("closes Trace before Inspector, then dismisses Filters without moving the Scr
   const table = await screener();
   const scroll = screen.getByRole("region", { name: "Screener table" });
   scroll.scrollTop = 80;
-  const issuer = table.getByRole("button", { name: "Acme" });
+  const issuer = table.getByRole("button", { name: "Open details for Acme" });
   const inspector = await open(issuer, "Issuer inspector");
   const traceTrigger = await within(inspector).findByRole("button", { name: "Trace" });
   const trace = await open(traceTrigger, "Trace");

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { textLinkClass } from "@/pages/run/TextLink";
 import { reportPath } from "./publishedReport";
 
@@ -9,28 +10,29 @@ import { reportPath } from "./publishedReport";
 export function IssuerNameLink({
   name,
   folder,
+  children,
 }: {
   name: string;
   folder: string | null | undefined;
+  /** The label when it is more than the plain name (a search highlight); defaults to the name. */
+  children?: ReactNode;
 }) {
   const usable = folder && folder !== "." && folder !== "..";
   if (!usable) {
     return (
       <span className="inline-flex items-baseline gap-2">
         <span title={name} className="max-w-[14rem] truncate">
-          {name}
+          {children ?? name}
         </span>
         <span className="text-text-tertiary">No report yet</span>
       </span>
     );
   }
   return (
-    <a
-      href={reportPath(folder)}
-      title={name}
-      className={`${textLinkClass()} max-w-[14rem] truncate`}
-    >
-      {name}
+    <a href={reportPath(folder)} title={name} className={textLinkClass()}>
+      <span data-text className="max-w-[14rem] truncate">
+        {children ?? name}
+      </span>
     </a>
   );
 }
