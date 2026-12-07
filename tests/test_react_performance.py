@@ -8,9 +8,10 @@ import json
 import os
 import shutil
 import threading
+import tracemalloc
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, Self
 from urllib.parse import quote, urlsplit
 
 import pytest
@@ -480,3 +481,311 @@ def test_http_source_download_only_checks_requested_file_and_rechecks_hash(
             finally:
                 server.shutdown()
                 thread.join()
+
+
+def _counting_reader_opener(real_open_reader: Any, read_sizes: list[int]) -> Any:
+    class _CountingReader:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __enter__(self) -> Self:
+            self._inner.__enter__()
+            return self
+
+        def __exit__(self, *args: object) -> Any:
+            return self._inner.__exit__(*args)
+
+        def read(self, size: int = -1) -> bytes:
+            data = self._inner.read(size)
+            read_sizes.append(len(data))
+            return data
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            return self._inner.seek(offset, whence)
+
+    def spy_reader(path: Path) -> Any:
+        reader = real_open_reader(path)
+        return None if reader is None else _CountingReader(reader)
+
+    return spy_reader
+
+
+def _large_chip_snapshot(run_count: int = 50, chips_per_run: int = 100) -> dict[str, Any]:
+    runs_map: dict[str, Any] = {}
+    outputs_map: dict[str, Any] = {}
+    handoffs_map: dict[str, Any] = {}
+    chips_map: dict[str, Any] = {}
+    catalogue_real: list[dict[str, Any]] = []
+    for run_idx in range(run_count):
+        folder = f"run-{run_idx:02d}"
+        run_key = f"{folder}-key"
+        out_id = f"{folder}/CP-1.md"
+        sha = f"{run_idx:064x}"
+        runs_map[run_key] = {
+            "folder": folder,
+            "issuerKey": f"issuer-{run_idx}",
+            "pathway": "credit_snapshot",
+            "modules": {"CP-1": {"outputs": [out_id], "default": out_id}},
+        }
+        outputs_map[out_id] = {"run": run_key, "module": "CP-1", "sha256": sha}
+        handoffs_map[sha] = [{"heading": "Bottom line", "level": 2, "line": 1, "blocks": []}]
+        catalogue_real.append({"id": folder, "name": f"Issuer {run_idx}", "date": "2026-11-16"})
+        for chip_idx in range(chips_per_run):
+            chips_map[f"{out_id}:{chip_idx}"] = [{"file": f"f-{chip_idx}.txt"}]
+    return {
+        "catalogue": {"real": catalogue_real},
+        "workspace": {
+            "runs": runs_map,
+            "outputs": outputs_map,
+            "handoffs": handoffs_map,
+            "models": [],
+        },
+        "chips": chips_map,
+        "activity": {},
+    }
+
+
+def test_published_cache_hit_streams_without_full_allocation_and_handles_toctou(
+    publication: tuple[Layout, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout, snapshot = publication
+    snapshot["activity"] = {"padding": "A" * (9 * 1024 * 1024)}
+    monkeypatch.setattr(admission, "_kept", None)
+    _publish(layout, snapshot)
+    data_path = layout.engine / "library" / "data.js"
+    assert data_path.stat().st_size >= 8 * 1024 * 1024
+
+    first = admission.published(layout)
+    assert first is not None
+
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        hit = admission.published(layout)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert hit is first
+    assert peak < 2 * 1024 * 1024
+
+    # Limit overflow aborts immediately during streaming without reading past limit + 1 bytes.
+    read_sizes: list[int] = []
+    with monkeypatch.context() as scoped_mp:
+        scoped_mp.setattr(
+            admission,
+            "_open_regular_reader",
+            _counting_reader_opener(admission._open_regular_reader, read_sizes),
+        )
+        with pytest.raises(ValueError, match="size limit"):
+            admission.published(layout, limit=128)
+    assert sum(read_sizes) == 129
+
+    # Anti-TOCTOU on cache miss: if bytes change in place between digest stream and seek(0) read,
+    # the decoded snapshot and _kept digest match the exact decoded bytes.
+    monkeypatch.setattr(admission, "_kept", None)
+    updated_snapshot = json.loads(json.dumps(snapshot))
+    updated_snapshot["catalogue"]["real"][0]["name"] = "RewrittenMidRead"
+    updated_snapshot["activity"] = {"padding": "B" * 32}
+    updated_bytes = f"window.CREDIT_OS_DATA={json.dumps(updated_snapshot)};".encode()
+    real_stream_digest = admission._stream_digest
+
+    def rewrite_after_digest(handle: Any, limit: int | None) -> str:
+        old_digest = real_stream_digest(handle, limit)
+        data_path.write_bytes(updated_bytes)
+        return old_digest
+
+    monkeypatch.setattr(admission, "_stream_digest", rewrite_after_digest)
+    reread = admission.published(layout)
+    assert reread is not None
+    assert reread["catalogue"]["real"][0]["name"] == "RewrittenMidRead"
+    assert admission._kept is not None
+    assert admission._kept[0] == hashlib.sha256(updated_bytes).hexdigest()
+    assert admission._kept[1] is reread
+
+    # Symlink publication is refused (returns None).
+    target = layout.root / "outside.js"
+    target.write_bytes(updated_bytes)
+    data_path.unlink()
+    data_path.symlink_to(target)
+    assert admission.published(layout) is None
+
+
+def _spy_chip_scoping(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    counts = [0, 0]
+    real_build = sources._build_chip_index
+    real_linear = sources._linear_scoped_chips
+
+    def spy_build(chips: Any) -> Any:
+        counts[0] += 1
+        return real_build(chips)
+
+    def spy_linear(chips: Any, outputs: Any) -> dict[str, Any]:
+        counts[1] += 1
+        return real_linear(chips, outputs)
+
+    monkeypatch.setattr(sources, "_build_chip_index", spy_build)
+    monkeypatch.setattr(sources, "_linear_scoped_chips", spy_linear)
+    return counts
+
+
+def test_scoped_reuses_read_only_chip_index_for_active_publication_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    snapshot = _large_chip_snapshot()
+    monkeypatch.setattr(admission, "_kept", None)
+    monkeypatch.setattr(admission, "_kept_chip_index", None)
+    _publish(layout, snapshot)
+
+    published = admission.published(layout)
+    assert published is not None
+    admitted = admission.admitted(published, layout)
+    assert admitted["chips"] is published["chips"]
+    counts = _spy_chip_scoping(monkeypatch)
+
+    for folder in ("run-00", "run-01", "run-02"):
+        scoped = sources.scoped(admitted, folder)
+        assert scoped is not None
+        assert scoped["chips"] == {
+            f"{folder}/CP-1.md:{idx}": [{"file": f"f-{idx}.txt"}] for idx in range(100)
+        }
+    scoped_raw = sources.scoped(published, "run-03")
+    assert scoped_raw is not None and len(scoped_raw["chips"]) == 100
+    assert counts == [1, 0]
+
+    # Cached index is read-only and shared published chips were not mutated.
+    assert admission._kept_chip_index is not None
+    readonly_index: Any = admission._kept_chip_index[1]
+    with pytest.raises(TypeError):
+        readonly_index["run-00/CP-1.md"] = {}
+    with pytest.raises(TypeError):
+        readonly_index["run-00/CP-1.md"]["x"] = []
+    assert len(published["chips"]) == 5000
+
+    # Arbitrary/mutated ad-hoc dict falls back to linear scan without using or poisoning the cache.
+    adhoc = {
+        **admitted,
+        "chips": {**admitted["chips"], "run-00/CP-1.md:extra": [{"file": "extra.txt"}]},
+    }
+    adhoc_scoped = sources.scoped(adhoc, "run-00")
+    assert adhoc_scoped is not None and "run-00/CP-1.md:extra" in adhoc_scoped["chips"]
+    assert counts == [1, 1]
+
+    # Republishing invalidates the previous publication's identity and rebuilds for the new one.
+    snapshot["chips"]["run-00/CP-1.md:0"] = [{"file": "republished.txt"}]
+    _publish(layout, snapshot)
+    new_published = admission.published(layout)
+    assert new_published is not None and new_published is not published
+    stale_scoped = sources.scoped(published, "run-00")
+    assert stale_scoped is not None
+    assert stale_scoped["chips"]["run-00/CP-1.md:0"] == [{"file": "f-0.txt"}]
+    fresh_scoped = sources.scoped(new_published, "run-00")
+    assert fresh_scoped is not None
+    assert fresh_scoped["chips"]["run-00/CP-1.md:0"] == [{"file": "republished.txt"}]
+    assert counts == [2, 2]
+
+
+def test_chip_index_concurrent_republish_never_clobbers_active_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    snap1 = _large_chip_snapshot(run_count=4, chips_per_run=5)
+    monkeypatch.setattr(admission, "_kept", None)
+    monkeypatch.setattr(admission, "_kept_chip_index", None)
+    _publish(layout, snap1)
+    p1 = admission.published(layout)
+    assert p1 is not None
+
+    entered_p1 = threading.Event()
+    release_p1 = threading.Event()
+    real_build = sources._build_chip_index
+    build_calls: list[bool] = []
+
+    def paused_build(chips: Any) -> Any:
+        is_p1 = chips is p1["chips"]
+        build_calls.append(is_p1)
+        if is_p1:
+            entered_p1.set()
+            assert release_p1.wait(timeout=5.0)
+        return real_build(chips)
+
+    monkeypatch.setattr(sources, "_build_chip_index", paused_build)
+
+    results: list[dict[str, Any] | None] = []
+    thread_a = threading.Thread(target=lambda: results.append(sources.scoped(p1, "run-00")))
+    thread_a.start()
+    assert entered_p1.wait(timeout=5.0)
+
+    # Thread B republishes p2 and caches p2's chip index while Thread A is paused in p1 build.
+    snap2 = _large_chip_snapshot(run_count=4, chips_per_run=5)
+    snap2["chips"]["run-00/CP-1.md:0"] = [{"file": "p2.txt"}]
+    _publish(layout, snap2)
+    p2 = admission.published(layout)
+    assert p2 is not None and p2 is not p1
+    scoped_p2 = sources.scoped(p2, "run-00")
+    assert scoped_p2 is not None
+    assert scoped_p2["chips"]["run-00/CP-1.md:0"] == [{"file": "p2.txt"}]
+
+    release_p1.set()
+    thread_a.join(timeout=5.0)
+    assert not thread_a.is_alive()
+    assert len(results) == 1 and results[0] is not None
+    assert results[0]["chips"]["run-00/CP-1.md:0"] == [{"file": "f-0.txt"}]
+
+    assert admission._kept_chip_index is not None
+    assert admission._kept_chip_index[0] is p2["chips"]
+    assert admission._kept_chip_index[0] is not p1["chips"]
+
+    again_p2 = sources.scoped(p2, "run-01")
+    assert again_p2 is not None and len(again_p2["chips"]) == 5
+    assert build_calls == [True, False]
+
+
+def test_chip_index_evicts_stale_publication_and_ignores_inflight_admitted_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    layout = Layout(tmp_path)
+    layout.state.mkdir(parents=True)
+    snap1 = _large_chip_snapshot(run_count=4, chips_per_run=5)
+    monkeypatch.setattr(admission, "_kept", None)
+    monkeypatch.setattr(admission, "_kept_chip_index", None)
+    _publish(layout, snap1)
+    p1 = admission.published(layout)
+    assert p1 is not None
+
+    assert sources.scoped(p1, "run-00") is not None
+    assert admission._kept_chip_index is not None
+    assert admission._kept_chip_index[0] is p1["chips"]
+
+    snap2 = _large_chip_snapshot(run_count=4, chips_per_run=5)
+    snap2["chips"]["run-00/CP-1.md:0"] = [{"file": "p2.txt"}]
+    _publish(layout, snap2)
+    p2 = admission.published(layout)
+    assert p2 is not None and p2 is not p1
+    assert admission._kept_chip_index is None
+
+    assert sources.scoped(p2, "run-00") is not None
+    assert admission._kept_chip_index is not None
+    assert admission._kept_chip_index[0] is p2["chips"]
+
+    # An in-flight running record makes admission.admitted() return a filtered chips dict;
+    # sources.scoped must bypass caching for it while keeping _kept_chip_index pinned to p2 only.
+    runs.save(
+        layout,
+        runs.Record(
+            id="run-01", pathway="credit_snapshot", folder="run-01", status="running", claimed_at=""
+        ),
+    )
+    admitted_inflight = admission.admitted(p2, layout)
+    assert admitted_inflight["chips"] is not p2["chips"]
+    counts = _spy_chip_scoping(monkeypatch)
+    scoped_inflight = sources.scoped(admitted_inflight, "run-00")
+    assert scoped_inflight is not None
+    assert scoped_inflight["chips"]["run-00/CP-1.md:0"] == [{"file": "p2.txt"}]
+    assert counts == [0, 1]
+    assert admission._kept_chip_index is not None
+    assert admission._kept_chip_index[0] is p2["chips"]
+    assert admission._kept_chip_index[0] is not admitted_inflight["chips"]
+    assert admission._kept_chip_index[0] is not p1["chips"]
