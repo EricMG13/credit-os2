@@ -1,0 +1,400 @@
+import { createElement as h } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CoverageWorkbench } from "./CoverageWorkbench";
+import * as P from "./screenerPacks";
+import { useVirtualRows } from "./useVirtualRows";
+import type { QueryRow } from "./workbenchTypes";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals().restoreAllMocks();
+});
+const e: never[] = [];
+const f = (ks: string, v: unknown) => Object.fromEntries(ks.split(",").map((k) => [k, v]));
+const h0 = { schemaVersion: 2, snapshotRevision: "r1", generatedAt: "2026-12-06", warnings: e };
+const env = (data: unknown, rev = "r1") => Response.json({ ...h0, snapshotRevision: rev, data });
+const col = (id: string) => {
+  const c = P.availableColumnsForMode("issuers").find((x) => x.id === id);
+  if (!c) throw new Error(id);
+  return c;
+};
+const cell = (row: QueryRow, id: string) => P.screenerCell(row, col(id), null).text;
+const clk = (n: string) => fireEvent.click(screen.getByRole("button", { name: n }));
+const settle = (name: string) => act(() => Promise.resolve(clk(name)));
+const hdr = (re: RegExp) => screen.getByRole("columnheader", { name: re });
+const t = (applies: boolean | null, unit: string, headroom: string | null) => ({
+  applies,
+  unit,
+  headroom,
+});
+const sort = (vals: (string | number | null)[], id: string, d: P.SortDirection = "asc") => {
+  const rows: QueryRow[] = vals.map((v, i) => ({
+    key: String(i),
+    ratingRank: typeof v === "number" ? v : null,
+    ...f("composite,maturity,runSector,creditScore", typeof v === "string" ? v : null),
+  }));
+  return P.sortScreenerRows(rows, col(id), d, null)
+    .map((r) => vals[Number(r.key)] ?? "")
+    .join(",");
+};
+
+describe("screenerPacks", () => {
+  it("packs, instrumentsOnly, >=1 col, rv.Size/covenants/ratings, and sorts", () => {
+    const { SCREENER_PACKS: pks, packColumns: pack, availableColumnsForMode: avail } = P;
+    const tog = P.toggleCustomColumn;
+    const san = (ids: string[], m: P.ScreenerMode) =>
+      P.resolveColumns(ids, "credit_overview", m).map((c) => c.id);
+    const b = ["issuer.name", "rating.rank"];
+    const o = ["issuer.name"];
+    const both = tog(tog(b, "rv.Bloomberg", "instruments"), "rv.FIGI", "instruments");
+    const sc = pack("credit_scorecard", "issuers").filter((c) => c.field.startsWith("cp2.factor."));
+    const iIds = avail("instruments").flatMap((c) => (c.instrumentsOnly ? [c.id] : []));
+    const sz = (["USD", "EUR", "CHF", null] as const).map((ccy, i) =>
+      cell(
+        {
+          key: "x",
+          currency: ccy,
+          sizeUnit: ccy && `${ccy} millions`,
+          rv: { Size: i ? 500 : 1055 },
+        },
+        "rv.Size",
+      ),
+    );
+    const cov: QueryRow = {
+      key: "c",
+      covenants: {
+        tests: [
+          t(null, "×", "9.9"),
+          t(true, "×", null),
+          t(true, "×", "0.45"),
+          t(false, "pp", "10"),
+          t(true, "pp", "12.3"),
+        ],
+      },
+    };
+    const r = ["NR", "D", "B2*+", "SD/RD", "C", "AAA", null];
+    const dt = [null, "2029-06-15", "–", "2026-03-01", "2027-11-30"];
+    const tx = ["Unclassified", "Not supplied", "Not stated", "Zeta", "alpha", ""];
+    const bad = (s: string) => /\bCP-/.test(s);
+    expect(
+      pks.some(
+        (p) => bad(p.label) || pack(p.id, "issuers").some((c) => bad(c.label) || c.instrumentsOnly),
+      ),
+    ).toBe(false);
+    expect(pks.map((p) => p.label).join("|")).toBe(
+      "Credit Overview|Full Financials|Market & RV|Credit Scorecard|Risk, Covenants & Posture",
+    );
+    expect(sc).toHaveLength(17);
+    expect(avail("issuers").some((c) => c.instrumentsOnly)).toBe(false);
+    expect(iIds).toEqual(["rv.Bloomberg", "rv.FIGI"]);
+    expect(tog(b, "rv.FIGI", "issuers")).toEqual(b);
+    expect(san(both, "issuers")).toEqual(b);
+    expect(tog(o, "issuer.name", "issuers")).toEqual(o);
+    expect(san(["rv.FIGI"], "issuers")).toEqual(o);
+    expect(sz).toEqual(["$1,055m", "€500m", "CHF 500m", "500"]);
+    const s1: QueryRow = {
+      key: "a",
+      sizeUnit: "USD millions",
+      currency: "EUR",
+      rv: { Size: "40" },
+    };
+    const s2: QueryRow = {
+      key: "b",
+      sizeUnit: "EUR millions",
+      currency: null,
+      rv: { Size: "500" },
+    };
+    expect([cell(s1, "rv.Size"), cell(s2, "rv.Size")]).toEqual(["$40m", "€500m"]);
+    expect(cell(cov, "covenant.headroom_x")).toBe("0.45x");
+    expect(cell(cov, "covenant.headroom_pct")).toBe("12.3%");
+    expect(cell({ key: "1", composite: null, ratingRank: 23 }, "rating.rank")).toBe("–");
+    expect(cell({ key: "2", composite: "NR", ratingRank: 23 }, "rating.rank")).toBe("–");
+    expect(sort(r, "rating.rank", "asc")).toBe("AAA,B2*+,C,SD/RD,D,NR,");
+    expect(sort(r, "rating.rank", "desc")).toBe("D,SD/RD,C,B2*+,AAA,NR,");
+    expect(sort([15, 21, 22, 23, "NR"], "rating.rank")).toBe("15,21,22,23,NR");
+    expect(sort(dt, "rv.Maturity")).toBe("2026-03-01,2027-11-30,2029-06-15,,–");
+    expect(sort(tx, "run.sector")).toMatch(/^alpha,Zeta,/);
+    expect(sort(["10.5", null, "2.1"], "rec.credit_score", "desc")).toBe("10.5,2.1,");
+  });
+});
+
+function Probe({ count }: { count: number }) {
+  const w = useVirtualRows({ count, rowHeight: 36, overscan: 8, defaultVisible: 20 });
+  const s = [w.visibleStart, w.visibleEnd, w.paddingTop, w.paddingBottom, w.totalHeight].join(",");
+  const jump = () => {
+    w.scrollToIndex(95);
+  };
+  return h(
+    "div",
+    null,
+    h("div", { ref: w.containerRef, "data-testid": "box" }),
+    h("output", { "data-testid": "s" }, s),
+    h("button", { type: "button", onClick: jump }, "Jump 95"),
+  );
+}
+
+describe("useVirtualRows & Screener live lens", () => {
+  it.each([false, true])(
+    "exports only supplied recommendation columns (supplied=%s)",
+    async (supplied) => {
+      const meta = {
+        totalCount: 1,
+        rvLoaded: true,
+        taxonomy: f("l1,l2,deskGroup", e),
+        signalState: null,
+        ...f(
+          "runSectors,runStates,portfolios,recReferences,watchlists,periods,ratingBuckets,pathways,currencies",
+          e,
+        ),
+      };
+      const row = {
+        key: "a",
+        name: "Alpha Corp",
+        creditScore: 2,
+        ...(supplied ? { status: "proposed", finalRecommendation: "Modest OW" } : {}),
+      };
+      let proposalAvailable = supplied;
+      const gatedProposal = [{ id: "rec.final", reason: "gated:W-02" }];
+      const exported: { columns?: string[] }[] = [];
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        if (url.endsWith("/meta")) return Promise.resolve(env(meta));
+        const body = typeof init?.body === "string" ? init.body : "";
+        if (url.endsWith("/export")) {
+          exported.push(JSON.parse(body) as { columns?: string[] });
+          return Promise.resolve(new Response("CSV"));
+        }
+        if (!proposalAvailable && body.includes('"sort":[{"field":"rec.final"')) {
+          return Promise.resolve(
+            Response.json(
+              { error: "invalid_request", message: "field_not_available" },
+              { status: 400 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          env({
+            rows: [proposalAvailable ? row : { ...row, finalRecommendation: null }],
+            totalCount: 1,
+            excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+            unavailableFields: proposalAvailable ? [] : gatedProposal,
+          }),
+        );
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      render(h(CoverageWorkbench));
+      fireEvent.click(await screen.findByRole("button", { name: "Screener" }));
+      const heading = await screen.findByRole("button", { name: "Proposed rec" });
+      expect(heading).toHaveProperty("disabled", !supplied);
+      await settle("Export CSV");
+      expect(exported[0]?.columns).toContain("rec.credit_score");
+      expect(exported[0]?.columns?.includes("rec.final")).toBe(supplied);
+      if (supplied) {
+        proposalAvailable = false;
+        fireEvent.click(heading);
+        await waitFor(() => expect(heading).toBeDisabled());
+        expect(screen.getByRole("table", { name: "Screener table" })).toBeVisible();
+      }
+    },
+  );
+
+  it("falls back in jsdom, clamps visibleStart, and computes scroll window", () => {
+    const out = () => screen.getByTestId("s").textContent;
+    const { rerender } = render(h(Probe, { count: 100 }));
+    expect(out()).toBe("0,20,0,2880,3600");
+    clk("Jump 95");
+    expect(out()).toBe("80,100,2880,0,3600");
+    const box = screen.getByTestId("box");
+    Object.defineProperty(box, "clientHeight", { configurable: true, value: 360 });
+    Object.defineProperty(box, "scrollTop", { configurable: true, writable: true, value: 1800 });
+    fireEvent.scroll(box);
+    expect(out()).toBe("42,68,1512,1152,3600");
+    rerender(h(Probe, { count: 5 }));
+    expect(out()).toBe("0,5,0,0,180");
+  });
+
+  it("keeps Screener in sync", { timeout: 30_000 }, async () => {
+    const m = {
+      totalCount: 2,
+      rvLoaded: true,
+      taxonomy: f("l1,l2,deskGroup", e),
+      signalState: null,
+      ...f(
+        "runSectors,runStates,portfolios,recReferences,watchlists,periods,ratingBuckets,pathways,currencies",
+        e,
+      ),
+    };
+    const n = f("portfolioSummary,cohortStats,cohortTraceId,cohort_key,note,gap_reason", null);
+    const z = f("unverified,preview,missing", 0);
+    const stats = { count: 3, median: "5.5", cohort_key: ["k"] };
+    const rat = { ...n, unit: "x", origin: "computed", value: "6.53", cohort_key: ["k"] };
+    const rv = { FIGI: "BBG0B" };
+    const covenants = (headroom: string) => ({ tests: [t(true, "×", headroom)] });
+    const cp1 = {
+      ratio: { net_debt_to_ebitda: rat },
+      ratios: {},
+      series: { net_debt_to_ebitda: ["5.2", null, "6.53"].map((value) => ({ value })) },
+    };
+    const issuer = { key: "b", name: "Beta Corp", composite: "B2", ratingRank: 15, rv, cp1 };
+    const rec = { status: "proposed", finalRecommendation: "Modest OW" };
+    const ratings = [{ agency: "Moody's", symbol: "B2", date: "2024-09-30", watch: null }];
+    const iRow = { ...issuer, ...rec, ratings, covenants: covenants("0E-8") };
+    const tranche = (name: string) => ({ ...iRow, key: name, issuerKey: "b", name });
+    const trRows = ["Beta Tranche", "Beta Senior"].map(tranche);
+    const moreIssuers = [
+      iRow,
+      { key: "a", name: "Alpha Corp", covenants: covenants("0.45") },
+      { key: "z", name: "Zeta Corp", composite: "NR" },
+    ];
+    let release!: (r: Response) => void;
+    let hold = false;
+    let rev = "r1";
+    let inspectedIssuer = "";
+    const [queries, exports]: [string[], string[]] = [[], []];
+    const exportReplies: (string | number)[] = ["r2", "", "", 413, 500, "r3", "r4", "r5"];
+    const queryData = { ...n, excludedCounts: z, cohortExcluded: e };
+    const result = (rows: unknown[]) => {
+      const cohortStats = rev === "r1" ? null : stats;
+      const cohort = { cohortStats, cohortQualifyingCount: cohortStats?.count ?? 0 };
+      return env({ ...queryData, ...cohort, rows, totalCount: rows.length }, rev);
+    };
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("fetch", (u: string, init?: RequestInit) => {
+      if (u.endsWith("/meta")) return Promise.resolve(env(m));
+      if (u.includes("/issuer/")) {
+        inspectedIssuer = u;
+        return Promise.resolve(env(iRow));
+      }
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (u.endsWith("/export")) {
+        exports.push(body);
+        const next = exportReplies.shift();
+        if (!next) return Promise.resolve(new Response("CSV"));
+        if (typeof next === "number") {
+          const error = next === 413 ? "export_too_large" : "internal";
+          return Promise.resolve(Response.json({ error }, { status: next }));
+        }
+        rev = next;
+        const error = { error: "snapshot_expired", currentRevision: rev };
+        return Promise.resolve(Response.json(error, { status: 410 }));
+      }
+      queries.push(body);
+      if (hold)
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      const issuers = rev === "r1" ? [iRow] : moreIssuers;
+      return Promise.resolve(result(body.includes('"mode":"instruments"') ? trRows : issuers));
+    });
+    const box = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` });
+    const select = (name: string) => fireEvent.click(box(name));
+    const alert = (m: RegExp | string) => expect(screen.getByRole("alert")).toHaveTextContent(m);
+    const { container } = render(h(CoverageWorkbench, { initialIssuerKey: "b" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    clk("Screener");
+    const tbl = await screen.findByRole("table", { name: "Screener table" });
+    expect(tbl).toHaveAttribute("aria-rowcount", "2");
+    const ch = screen.getByText(/^Columns \(/).closest("details");
+    if (!ch) throw new Error("missing chooser");
+    expect(within(ch).queryByLabelText("FIGI")).toBeNull();
+    clk("Instruments");
+    const tr = await screen.findByRole("row", { name: /Beta Tranche/ });
+    expect(tr).toHaveAttribute("aria-current", "true");
+    expect(tr.className).toContain("bg-surface-selected");
+    expect(within(tr).getAllByText("computed")).toHaveLength(2);
+    expect(screen.queryByLabelText("Above cohort median, computed")).toBeNull();
+    fireEvent.click(await within(ch).findByLabelText("FIGI"));
+    clk("FIGI");
+    expect(hdr(/FIGI/)).toHaveAttribute("aria-sort", "ascending");
+    hold = true;
+    clk("Monitor");
+    expect(screen.getByText("Updating view…")).toBeVisible();
+    expect(screen.queryByText("Beta Tranche")).toBeNull();
+    release(result([iRow]));
+    expect(await screen.findByRole("table", { name: "Monitor Summary Table" })).toBeVisible();
+    clk("Screener");
+    expect(screen.getByRole("table", { name: "Screener table" })).toBeVisible();
+    expect(queries.at(-1)).toContain('"field":"issuer.name"');
+    release(result([]));
+    expect(await screen.findByText("No instruments match current filters")).toBeVisible();
+    hold = false;
+    clk("Issuers");
+    const liveTbl = await screen.findByRole("table", { name: "Screener table" });
+    expect(within(liveTbl).queryByRole("columnheader", { name: "FIGI" })).toBeNull();
+    expect(hdr(/Issuer/)).toHaveAttribute("aria-sort", "ascending");
+    clk("Instruments");
+    const trBox = await screen.findByRole("checkbox", { name: "Select Beta Tranche" });
+    fireEvent.click(trBox);
+    hold = true;
+    clk("Composite rating");
+    for (const name of ["Export CSV", "Inspect first", "Clear selection", "Export selected CSV"])
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    await act(() => {
+      release(result(trRows));
+      return Promise.resolve();
+    });
+    hold = false;
+    await settle("Export CSV");
+    expect(trBox).not.toBeChecked();
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r2"');
+    expect(click).toHaveBeenCalledTimes(1);
+    await settle("Issuers");
+    for (const text of ["30 Sep 2024", "Proposed", "Moody's"])
+      expect(screen.getByText(text)).toBeVisible();
+    expect(screen.getByLabelText("Above cohort median, computed")).toBeVisible();
+    expect(container.querySelector('[data-temperature="warm"]')).toHaveAttribute(
+      "data-band",
+      "5.5x–7.0x warm band",
+    );
+    clk("Pastel Shading");
+    expect(container.querySelectorAll(".bg-pastel-amber-fill,.bg-pastel-green-fill")).toHaveLength(
+      2,
+    );
+    clk("Sparklines");
+    const spark = screen.getByRole("img", { name: "Net leverage trend" });
+    expect(spark.querySelector("path")?.getAttribute("d")).toMatch(/^M[^L]+M/);
+    expect(spark.querySelectorAll("circle")).toHaveLength(2);
+    clk("Risk, Covenants & Posture");
+    await settle("Covenant headroom (×)");
+    expect(hdr(/headroom \(×\)/)).toHaveAttribute("aria-sort", "ascending");
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("Beta Corp");
+    expect(screen.getByText("0.00x")).toBeVisible();
+    await settle("Credit Overview");
+    await act(() => Promise.resolve(fireEvent.click(screen.getByLabelText("Issuer"))));
+    select("Zeta Corp");
+    await settle("Export selected CSV");
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(exports.at(-1) ?? "{}") as unknown).toMatchObject({
+      sort: [{ field: "run.sector", dir: "asc" }],
+    });
+    expect(exports.at(-1)).toContain('"values":["z"]');
+    await settle("Export CSV");
+    alert("Export exceeds size or row limit — narrow filters and retry.");
+    await settle("Export CSV");
+    alert("CSV export failed — retry shortly.");
+    await settle("Export CSV");
+    alert(/snapshot expired/);
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r3"');
+    expect(box("Zeta Corp")).not.toBeChecked();
+    select("Beta Corp");
+    await settle("Instruments");
+    expect(screen.getByText("Selected 2 tranches for 1 issuer")).toBeVisible();
+    expect(box("Beta Tranche")).toBeChecked();
+    inspectedIssuer = "";
+    await settle("Inspect first");
+    expect(inspectedIssuer).toContain("/issuer/b?");
+    expect(screen.getByRole("button", { name: "Close" })).toBeVisible();
+    clk("Close");
+    await settle("Export selected CSV");
+    expect(exports.at(-1)).toContain('"field":"tranche.key"');
+    alert(/re-select instruments/);
+    expect(queries.at(-1)).toContain('"snapshotRevision":"r5"');
+    expect(exports).toHaveLength(8);
+    expect(screen.queryByText(/^\d+ selected$/)).toBeNull();
+    select("Beta Tranche");
+    select("Beta Senior");
+    await settle("Issuers");
+    expect(screen.getByText("Mapped 2 selected instruments to 1 issuer")).toBeVisible();
+    expect(box("Beta Corp")).toBeChecked();
+  });
+});

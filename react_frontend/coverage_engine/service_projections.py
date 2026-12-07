@@ -1,16 +1,21 @@
 """Project authorized Coverage rows and retain the arithmetic behind the display."""
 
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from math import isfinite
+from statistics import median
 from typing import Any
 
 from deploy_workflow import coverage_vocabulary as vocab
+from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.http_base import check_deadline
+from react_frontend import market_history
 
 from . import analytics, statements
 from . import query_engine as qe
@@ -23,11 +28,24 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp", "_representativeTranche"}
+_HIDDEN = (
+    _PROPOSAL
+    | set(_REC_MAPS)
+    | {
+        "rec",
+        "_recommendationLevelBp",
+        "_representativeTranche",
+        "_monitorSources",
+        "_factorBases",
+        "_marketSource",
+    }
+)
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
+_RV_UNITS = {"rv.mid_3y_dm": "bps", "rv.Δ1M": "pts"}
 
 type PortfolioKey = tuple[str, str, str]
+type Register = Callable[[Row], str]
 type Points = Mapping[tuple[str, str], Mapping[str, Decimal | None]]
 
 
@@ -88,6 +106,601 @@ def _reference(container: object, identity: PortfolioKey) -> Any:
         )
         return None if {"run", "watchlist"}.intersection(namespaces) else values.get(key)
     return None
+
+
+def _outlook(row: Row) -> str | None:
+    marks = {mark.strip().capitalize() for mark in row.get("ratingOutlookWatch") or ()}
+    watches = {mark for mark in marks if mark == "Watch" or mark.startswith("Watch ")}
+    chosen = watches or marks.intersection({"Positive", "Stable", "Negative", "Developing"})
+    if len(chosen) > 1:
+        return "Mixed watch" if watches else "Mixed outlook"
+    return next(iter(chosen), None)
+
+
+def _market_measure(row: Row, field: str) -> tuple[str, str, str] | None:
+    expected = _RV_UNITS.get(field)
+    unit = (qe.field_unit(row, field, None) or "").strip() or (expected or "")
+    if not unit or (expected and unit.casefold() != expected):
+        return None
+    if unit.casefold() == "pts":
+        return ("pts", "", "")
+    raw_ccy = (
+        _currency(row, field, qe._field_record(row, field, None), unit)
+        or row.get("size_currency")
+        or ""
+    )
+    ccy = raw_ccy.strip().upper() if isinstance(raw_ccy, str) else ""
+    kind, code, scale = statements._unit(unit, ccy)
+    return None if kind == "incompatible" else (kind, code or "", scale or "")
+
+
+def _issuer_key(row: Row) -> str:
+    return str(row.get("issuerKey") or row["key"])
+
+
+def _operand(row: Row, field: str, value: Decimal, unit: str, period: str | None) -> Row:
+    record = _mapping(qe._field_record(row, field, period))
+    rv = _mapping(row.get("rv"))
+    source = record.get("source") or record.get("basis")
+    if not source and field.startswith(("cp1.", "cp2.")) and row.get("runFolder"):
+        module = field.split(".", 1)[0].upper().replace("CP", "CP-")
+        identifier = _mapping(row.get("_monitorSources")).get(module)
+        source = " · ".join(str(part) for part in (row["runFolder"], module, identifier) if part)
+    market = _mapping(row.get("_marketSource"))
+    is_market = field.startswith("rv.") or (field == "rating.rank" and market.get("rated"))
+    if is_market:
+        tab, line = row.get("tab") or market.get("tab"), row.get("line") or market.get("line")
+        if tab and line:
+            source = f"RV Book · {tab} · row {line}"
+    elif field == "rating.rank" and row.get("runFolder"):
+        source = f"{row['runFolder']} · Run start"
+    return {
+        "issuerKey": _issuer_key(row),
+        "issuerName": row.get("name"),
+        "metric": field.rsplit(".", 1)[-1],
+        "period": period
+        or record.get("period_label")
+        or ((rv.get("quoteDate") or market.get("day")) if is_market else row.get("runAsOf")),
+        "unit": unit,
+        "value": value,
+        "source": source,
+        "note": record.get("note")
+        or _mapping(row.get("_factorBases")).get(field.removeprefix("cp2.factor.")),
+    }
+
+
+def _median_cell(items: Sequence[tuple[Row, object]], unit: str, register: Register | None) -> Row:
+    count = len(items)
+    grains = {grain for _, grain in items}
+    if count < 3 or len(grains) != 1 or None in grains:
+        return {"count": count, "value": None}
+    operands = [op for op, _ in items]
+    mid = median(Fraction(op["value"]) for op in operands)
+    cell = {"count": count, "value": analytics._decimal(mid)}
+    if register is None:
+        return cell
+    rounding = {
+        "rank": "ROUND_HALF_UP to nearest notch",
+        "bps": "ROUND_HALF_UP to whole basis points",
+        "%": "ROUND_HALF_UP to 0.1 percentage points",
+        "x": "ROUND_HALF_UP to 0.01x",
+        "pts": "Exact price points",
+    }[unit]
+    trace_id = register(
+        {
+            "formula": "Median of one observation per issuer",
+            "rounding": rounding,
+            "operands": operands,
+        }
+    )
+    return dict(cell, traceId=trace_id)
+
+
+def _market_items(
+    rows: Sequence[Row], field: str, unit: str, *, kpi: bool = False
+) -> list[tuple[Row, object]]:
+    out = []
+    for row in rows:
+        value = qe._field(row, field, None)
+        if unit == "%" and isinstance(value, str):
+            value = value.strip().removesuffix("%")
+        if (number := qe._number(value)) is not None:
+            measure: object = (
+                _market_measure(row, field) if kpi else _market_group(row, field, unit)
+            )
+            out.append((_operand(row, field, number, unit, None), measure))
+    return out
+
+
+def _market_group(row: Row, field: str, unit: str) -> object:
+    written = qe.field_unit(row, field, None) or unit
+    if written.strip().casefold() != unit:
+        return None
+    return (unit, _currency(row, field, None, unit))
+
+
+def _market_median(rows: Sequence[Row], field: str) -> Decimal | None:
+    unit = _RV_UNITS[field]
+    items = _market_items(rows, field, unit, kpi=True)
+    value: Decimal | None = _median_cell(items, unit, None)["value"]
+    return value
+
+
+def _ratio_items(
+    rows: Sequence[Row], fields: tuple[str, ...], unit: str, period: str | None
+) -> list[tuple[Row, object]]:
+    out: list[tuple[Row, object]] = []
+    for row in rows:
+        for field in fields:
+            record = _mapping(qe._field_record(row, field, period))
+            grain = tuple(record.get("cohort_key") or ())
+            if not grain or record.get("value") is None:
+                continue
+            validated = qe._period_grain(grain, tuple(period.split(":")) if period else grain[:2])
+            if validated is None:
+                continue
+            stated = str(record.get("unit") or unit).strip().lower()
+            raw = record["value"]
+            if unit == "%" and isinstance(raw, str):
+                raw = raw.strip().removesuffix("%")
+            number = qe._number(raw)
+            if number is not None and stated == "fraction" and unit == "%":
+                number = analytics._decimal(Fraction(number) * 100)
+                stated = "%"
+            if number is not None:
+                op = _operand(row, field, number, unit, period)
+                out.append((op, validated if stated == unit else None))
+            break
+    return out
+
+
+_NET = ("cp1.ratio.net_debt_to_ebitda", "cp1.ratio.net_leverage")
+_SECTOR_METRICS = (
+    ("net_lev", _NET, "x"),
+    ("ebitda_margin", ("cp1.ratio.ebitda_margin",), "%"),
+    ("market_1m", ("rv.Δ1M",), "pts"),
+)
+_BUCKET_METRICS = (
+    ("netLev", _NET, "x"),
+    ("grossLev", ("cp1.ratio.total_debt_to_ebitda", "cp1.ratio.gross_leverage"), "x"),
+    ("interestCover", ("cp1.ratio.ebitda_to_cash_interest",), "x"),
+    ("dm", ("rv.mid_3y_dm",), "bps"),
+    ("ytm", ("rv.mid_ytm",), "%"),
+)
+_BUCKETS = ("BBB and above", "BB", "B", "CCC and below", "NR")
+
+
+def _sector(row: Row, rv_loaded: bool) -> str:
+    written = str(_mapping(row.get("taxonomy")).get("l1") or "").strip()
+    return (written if rv_loaded and written != "Unclassified" else "") or (
+        str(row.get("runSector") or "").strip() or "Unclassified"
+    )
+
+
+def _bucket(row: Row) -> str:
+    written = str(row.get("ratingBucket") or "").strip()
+    rank = row.get("ratingRank")
+    index = (
+        sum(rank > bound for bound in (10, 13, 16)) if type(rank) is int and 1 <= rank <= 23 else 4
+    )
+    return written if written in _BUCKETS else _BUCKETS[index]
+
+
+def _medians(
+    members: Sequence[Row],
+    fields: Sequence[tuple[str, tuple[str, ...], str]],
+    period: str | None,
+    register: Register,
+) -> Row:
+    return {
+        key: _median_cell(
+            _market_items(members, names[0], unit)
+            if names[0].startswith("rv.")
+            else _ratio_items(members, names, unit, period),
+            unit,
+            register,
+        )
+        for key, names, unit in fields
+    }
+
+
+def _factor_means(members: Sequence[Row], register: Register, classified: bool) -> list[Row]:
+    scores = [(_issuer_key(row), _mapping(row.get("factors"))) for row in members]
+    means = analytics.scorecard_factor_means(scores, factor_keys=FACTORS)
+    result: list[Row] = []
+    for key, mean in means.items():
+        if not mean.scored:
+            continue
+        value = mean.value if classified else None
+        cell = {"label": key, "count": mean.scored, "value": value}
+        if value is not None:
+            operands = [
+                _operand(row, f"cp2.factor.{key}", Decimal(score), "score", None)
+                for row, (_, factors) in zip(members, scores, strict=True)
+                if type(score := factors.get(key)) is int and 1 <= score <= 5
+            ]
+            cell["traceId"] = register(
+                {
+                    "formula": "Sum of issuer subfactor scores ÷ number of scored issuers",
+                    "rounding": "ROUND_HALF_UP to 2 decimal places",
+                    "result": mean.exact_fraction,
+                    "operands": operands,
+                }
+            )
+        result.append(cell)
+    return result
+
+
+def _grouped_monitor(
+    rows: Sequence[Row], rv_loaded: bool, period: str | None, register: Register
+) -> Row:
+    sectors: dict[str, list[Row]] = {}
+    buckets: dict[str, list[Row]] = {}
+    for row in rows:
+        sectors.setdefault(_sector(row, rv_loaded), []).append(row)
+        buckets.setdefault(_bucket(row), []).append(row)
+    return {
+        "sectors": [
+            {
+                "sector": sector,
+                "total": len(group),
+                "factors": _factor_means(group, register, sector != "Unclassified"),
+                "medians": _medians(
+                    group, _SECTOR_METRICS if rv_loaded else _SECTOR_METRICS[:2], period, register
+                ),
+            }
+            for sector, group in sorted(sectors.items())
+        ],
+        "ratingBuckets": [
+            {
+                "bucket": bucket,
+                "total": len(buckets[bucket]),
+                "medians": _medians(buckets[bucket], _BUCKET_METRICS, period, register),
+            }
+            for bucket in _BUCKETS
+            if bucket in buckets
+        ],
+    }
+
+
+def _kpi_medians(rows: Sequence[Row], rated: Sequence[Row], register: Register) -> Row:
+    values: list[tuple[str, list[tuple[Row, object]], str]] = [
+        ("medianDm", _market_items(rows, "rv.mid_3y_dm", "bps", kpi=True), "bps"),
+        ("medianChange", _market_items(rows, "rv.Δ1M", "pts", kpi=True), "pts"),
+        (
+            "medianRank",
+            [
+                (_operand(row, "rating.rank", Decimal(row["ratingRank"]), "rank", None), "rank")
+                for row in rated
+            ],
+            "rank",
+        ),
+    ]
+    result: dict[str, Any] = {}
+    for name, items, unit in values:
+        cell = _median_cell(items, unit, register)
+        value = cell["value"]
+        result[name] = (
+            int(value + Decimal("0.5")) if value is not None and unit == "rank" else value
+        )
+        if trace_id := cell.get("traceId"):
+            result[f"{name}TraceId"] = trace_id
+    return result
+
+
+def _monitor_summary(
+    rows: Sequence[Row], eligible: Sequence[Row], rv_loaded: bool, register: Register
+) -> Row:
+    rated = [r for r in eligible if type(rank := r.get("ratingRank")) is int and 1 <= rank <= 23]
+    return {
+        **_kpi_medians(eligible, rated, register),
+        "rated": len(rated),
+        "outlooks": Counter(mark for r in rated if (mark := _outlook(r))),
+        "runStates": Counter(r["runState"] for r in rows if "runState" in r),
+        "recommendations": Counter(
+            "N/A" if r.get("status") == "na" else r.get("finalRecommendation") or "Blank"
+            for r in rows
+        ),
+        "cappedCount": sum(r.get("capped") is True for r in rows),
+        "rvLoaded": rv_loaded,
+        "hasCovenants": any(r.get("covenants", {}).get("tests") for r in rows),
+        "hasDownside": any(r.get("downside", {}).get("dumbbells") for r in rows),
+    }
+
+
+_HISTORY_MEASURES = {
+    "dm1W": "Mid 3Y DM",
+    "dm1M": "Mid 3Y DM",
+    "oas1M": "OAS",
+    "dmSinceAsOf": "Mid 3Y DM",
+}
+
+
+def stored_mover(row: dict[str, Any], deltas: Row, register: Register) -> dict[str, Any]:
+    results = deltas.get(_issuer_key(row))
+    if results is None:
+        return row
+    if not any(leg.get("key") == results["tranche"] for leg in row.get("tranches", ())):
+        return row
+    wire: dict[str, Any] = {}
+    details: dict[str, Any] = {}
+    for field, delta in results["values"].items():
+        detail = {"gapReason": delta.gap_reason, "note": delta.note, "dateBadge": delta.date_badge}
+        if delta.value is not None:
+            operands = [
+                {
+                    "issuerKey": _issuer_key(row),
+                    "issuerName": row.get("name"),
+                    "metric": _HISTORY_MEASURES[field],
+                    "period": day,
+                    "value": value,
+                    "unit": "bps",
+                    "currency": delta.currency,
+                    "source": f"Stored RV Book · {results['tranche']} · {day}",
+                    "note": "Date inferred from read time" if source == "read_time" else None,
+                    "quoteDate": quote,
+                }
+                for day, value, quote, source in (
+                    (
+                        delta.prior_date,
+                        delta.prior_value,
+                        delta.prior_quote_date,
+                        delta.prior_date_source,
+                    ),
+                    (
+                        delta.latest_date,
+                        delta.latest_value,
+                        delta.latest_quote_date,
+                        delta.latest_date_source,
+                    ),
+                )
+            ]
+            wire[field] = analytics._rounded(Fraction(delta.value), 1)
+            detail["traceId"] = register(
+                {
+                    "formula": "Latest stored spread − prior stored spread",
+                    "rounding": "ROUND_HALF_UP to 0.1 bps",
+                    "operands": operands,
+                }
+            )
+        details[field] = detail
+    return dict(row, storedDeltas=dict(wire, details=details))
+
+
+def _rating_operands(ranks: Mapping[str, Row], rows: Mapping[str, Row]) -> list[Row]:
+    return [
+        {
+            "issuerKey": issuer,
+            "issuerName": rows[issuer].get("name"),
+            "metric": "Composite rating",
+            "period": point["workbook_as_of_date"],
+            "value": point["composite_rank"],
+            "unit": "rank",
+            "source": f"Stored RV Book · {point['tranche_key']}",
+            "note": "Date inferred from read time" if point["date_source"] == "read_time" else None,
+            "quoteDate": point["quote_date"],
+        }
+        for issuer, point in sorted(ranks.items())
+    ]
+
+
+@dataclass(frozen=True)
+class _RatingContext:
+    rows: Mapping[str, Row]
+    weights: Row
+    portfolio: Row
+    register: Register
+
+
+def _weighted_rank(
+    operands: Sequence[Row], context: _RatingContext
+) -> tuple[int | None, str | None]:
+    label = context.portfolio.get("weightLabel")
+    if not label:
+        return None, None
+    weighted = [
+        dict(op, weight=context.weights[op["issuerKey"]], weightLabel=label)
+        for op in operands
+        if op["issuerKey"] in context.weights
+    ]
+    if len(weighted) < 3:
+        return None, None
+    denominator = sum(Fraction(op["weight"]) for op in weighted)
+    value = sum(Fraction(op["weight"]) * op["value"] for op in weighted) / denominator
+    trace = context.register(
+        {
+            "formula": f"Sum of rank × weight ÷ sum of weights ({label})",
+            "rounding": "ROUND_HALF_UP to nearest notch",
+            "result": analytics._fraction_trace(value),
+            "operands": weighted,
+        }
+    )
+    return int(analytics._rounded(value, 0)), trace
+
+
+def _trend_point(
+    day: str,
+    ranks: Mapping[str, Row],
+    context: _RatingContext,
+) -> Row:
+    ops = _rating_operands(ranks, context.rows)
+    rank = market_history.median_rank([op["value"] for op in ops])
+    weighted, weighted_trace = _weighted_rank(ops, context)
+    result: dict[str, Any] = {
+        "date": day,
+        "medianRank": rank,
+        "weightedRank": weighted,
+        "weightedTraceId": weighted_trace,
+        "weightedCount": sum(op["issuerKey"] in context.weights for op in ops),
+        "total": len(context.rows),
+    }
+    if rank is not None:
+        result["traceId"] = context.register(
+            {
+                "formula": "Median of one composite rating per issuer",
+                "rounding": "ROUND_HALF_UP to nearest notch",
+                "operands": ops,
+            }
+        )
+    return result
+
+
+def _transition_window(
+    prior: Mapping[str, Row],
+    latest: Mapping[str, Row],
+    context: _RatingContext,
+    cutoff_gap: str | None,
+) -> Row:
+    matched = prior.keys() & latest.keys()
+    moves = [latest[k]["composite_rank"] - prior[k]["composite_rank"] for k in matched]
+    old, new = (
+        market_history.median_rank([p["composite_rank"] for p in ranks.values()])
+        for ranks in (prior, latest)
+    )
+    output: dict[str, Any] = {
+        "upgrades": sum(x < 0 for x in moves),
+        "downgrades": sum(x > 0 for x in moves),
+        "unchanged": moves.count(0),
+        "matched": len(matched),
+        "total": len(latest),
+        "priorMedianRank": old,
+        "priorMedianLabel": market_history.rating_label(old),
+        "latestMedianRank": new,
+        "latestMedianLabel": market_history.rating_label(new),
+        "gapReason": None if matched else cutoff_gap or "No eligible rating comparison in window",
+        "hasComparison": bool(matched),
+    }
+    if not matched:
+        return output
+    before, after = (_rating_operands(points, context.rows) for points in (prior, latest))
+    output["traceId"] = context.register(
+        {
+            "formula": "Compare matched issuer ranks; take the median rank on each date",
+            "rounding": "ROUND_HALF_UP to nearest notch for medians; transition counts are exact",
+            "operands": before + after,
+        }
+    )
+    for key, operands in (("Prior", before), ("Latest", after)):
+        rank, trace = _weighted_rank(operands, context)
+        output[f"portfolioWeighted{key}Rank"] = rank
+        output[f"portfolioWeighted{key}Label"] = market_history.rating_label(rank)
+        output[f"portfolioWeighted{key}TraceId"] = trace
+    return output
+
+
+def _history_context(history: Row, eligible: Sequence[Row], context: _RatingContext) -> Row:
+    ready = history.get("historyRetained")
+    count = history.get("snapshotCount")
+    state = {
+        "historyRetained": ready,
+        "snapshotCount": count,
+        "historyAvailable": None if count is None else count >= 2,
+        "window": "3M",
+    }
+    if (day := history.get("latestDate")) is None:
+        return state
+    allowed = {
+        key
+        for row in eligible
+        for key in (
+            [row["key"]]
+            if row.get("issuerKey")
+            else [leg["key"] for leg in row.get("tranches", ())]
+        )
+    }
+    identities = {
+        key: issuer
+        for key, issuer in history["identities"].items()
+        if issuer in context.rows and key in allowed
+    }
+    observations = [r for r in history["ratings"] if r["tranche_key"] in identities]
+    by_date: dict[str, list[market_history.RatingObservation]] = {}
+    for obs in observations:
+        by_date.setdefault(obs["workbook_as_of_date"], []).append(obs)
+    latest, latest_gap = market_history.scoped_ratings(
+        by_date.get(day.isoformat(), []), identities, day, current=True
+    )
+    trend = [
+        _trend_point(
+            stamp,
+            market_history.scoped_ratings(
+                points, identities, date.fromisoformat(stamp), current=True
+            )[0],
+            context,
+        )
+        for stamp, points in sorted(by_date.items())
+    ]
+    windows = {}
+    for label, target in history["targets"].items():
+        prior, prior_gap = market_history.scoped_ratings(observations, identities, target)
+        windows[label] = dict(
+            _transition_window(prior, latest, context, latest_gap or prior_gap),
+            window=label,
+            trendPoints=[pt for pt in trend if pt["date"] >= target.isoformat()],
+        )
+    return dict(
+        state,
+        **{k: v for k, v in windows["3M"].items() if k not in {"window", "trendPoints"}},
+        windows=windows,
+        partialWeight=context.portfolio.get("partialWeight", False),
+    )
+
+
+def monitor_context(
+    entry: SnapshotEntry,
+    scope: Row,
+    cohorts: tuple[Sequence[Row], Sequence[Row]],
+    spec: Row,
+    register: Register,
+) -> Row:
+    payload = entry.payload
+    scope_rows, matches = cohorts
+    include_unverified = spec.get("includeUnverified") is True
+    scoped = {row["key"]: row for row in scope_rows}
+    seen: dict[str, Row] = {}
+    for row in matches:
+        key = _issuer_key(row)
+        if key not in seen:
+            source = scoped.get(key, {})
+            seen[key] = dict(
+                row,
+                _monitorSources=source.get("_monitorSources"),
+                _factorBases=source.get("_factorBases"),
+                _marketSource=source.get("_marketSource"),
+            )
+    issuers = list(seen.values())
+    eligible = (
+        issuers
+        if include_unverified
+        else [row for row in issuers if row.get("runState") not in {"Unverified", "Test preview"}]
+    )
+    stories, kind = payload.get("signalStories", {}), scope["kind"]
+    rv_loaded = payload.get("rvLoaded", False)
+    portfolio_key = _identity(scope, scope["portfolioScope"]) if kind == "portfolio" else None
+    portfolio = (
+        _reference(payload.get("portfolioSummaries"), portfolio_key) if portfolio_key else None
+    )
+    weights = _reference(payload.get("portfolioWeights"), portfolio_key) if portfolio_key else None
+    history = payload.get("marketHistory", {})
+    rating_rows = {_issuer_key(row): row for row in eligible}
+    rating_matches = [row for row in matches if _issuer_key(row) in rating_rows]
+    rating_context = _RatingContext(rating_rows, weights or {}, portfolio or {}, register)
+    return {
+        "portfolioSummary": portfolio,
+        "signalState": payload.get("signalState"),
+        "signalStories": {
+            key: dict(stories[key], name=scoped.get(key, {}).get("name", row.get("name")))
+            for key, row in seen.items()
+            if key in stories
+        },
+        "monitor": dict(
+            _monitor_summary(issuers, eligible, rv_loaded, register),
+            **_grouped_monitor(eligible, rv_loaded, spec.get("periodKey"), register),
+            indexStatistics=payload.get("indexStatistics", ()),
+            excludedCount=len(issuers) - len(eligible),
+            ratingTransitions=_history_context(history, rating_matches, rating_context),
+        ),
+    }
 
 
 def portfolio_rows(rows: Iterable[Row], entry: SnapshotEntry, scope: Row) -> Iterator[Row]:
@@ -163,8 +776,23 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
             # No legs: the issuer's own row, so its key is the issuer's (row_record stays strict).
             yield {"issuerKey": row["key"]} | row
         else:
-            market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
-            market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
+            market = _MARKET | {
+                "rv",
+                "size_currency",
+                "sizecurrency",
+                "sizeunit",
+                "quote_date",
+                "quotedate",
+            }
+            market |= {
+                "tranchekey",
+                "tab",
+                "line",
+                "tabkind",
+                "ratingoutlookwatch",
+                *_IDENTIFIERS,
+                *_LEGS,
+            }
             parent = {
                 k: v
                 for k, v in row.items()
@@ -293,8 +921,8 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
     """Each comparable field the row carries: matching id -> (result key, field as spelt).
 
     The row's own keys are enumerated, so a ratio the vocabulary does not list is still compared.
-    Rows are matched on the registry id, so `rv.zSpread` and `rv.z_spread` are one field. A
-    cp1 ratio keeps the row's own spelling as its result key (`cp1.ratio.net_leverage`)."""
+    Rows are matched on the registry id, so `rv.zSpread` and `rv.z_spread` are one field.
+    CP-1 ratio results use the stated metric key used in the Workbench rows."""
     cp1 = _mapping(row.get("cp1"))
     dated = _mapping(cp1.get("ratios")).get(period) if period else cp1.get("ratio")
     cells = _mapping(_mapping(row.get("ratios")).get(period, dated))
@@ -305,7 +933,11 @@ def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
             spec = qe._spec_of(field)
             matching = spec.id if spec is not None else field
-            shown = field if spec is not None and spec.row_path == "cp1.ratio" else matching
+            shown = (
+                f"cp1.ratio.{spec.row_keys[0]}"
+                if spec is not None and spec.row_path == "cp1.ratio"
+                else matching
+            )
             result.setdefault(matching, (shown, field))
     return result
 
@@ -421,12 +1053,22 @@ def csv_cell(row: Row, field: str, period: str | None) -> Any:
     value = qe._field(row, field, period)
     if field == "rec.final" and value is not None and row.get("status") == "proposed":
         return f"{value} (Proposed)"
-    if value is not None or issuer_field(field):
+    if value is None and not issuer_field(field):
+        spec = qe._spec_of(field)
+        keys = spec.row_keys if spec is not None else (field[3:],)
+        return next((row[key] for key in keys if key in row), None)
+    if field not in qe._RV_SIZE_FIELDS or qe._number(value) is None:
         return value
-    # An identifier a projected tranche carries on the leg itself, under any key the field reads.
-    spec = qe._spec_of(field)
-    keys = spec.row_keys if spec is not None else (field[3:],)
-    return next((row[key] for key in keys if key in row), None)
+    if size_unit := row.get("sizeUnit"):
+        return f"{value} {size_unit}"
+    units = _mapping(row.get("units"))
+    extra = str(units.get(field) or units.get("rv.Size") or units.get("rv.size") or "").strip()
+    if not extra:
+        return value
+    ccy = (qe.field_unit(row, field, period) or "").strip().upper()
+    kind, code, scale = statements._unit(extra, ccy)
+    unit = f"{code} {scale or ''}".strip() if kind == "money" and code else extra
+    return f"{value} {unit}"
 
 
 def _available(spec: vocab.FieldSpec, rows: Sequence[Row]) -> bool:

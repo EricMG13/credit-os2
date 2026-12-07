@@ -14,6 +14,7 @@ from deploy_workflow.rv_book import PRICING_HEADERS, RvBookRead, RvRow, TabRead
 from deploy_workflow.sector_taxonomy import MatchState, classify_row
 
 from . import analytics as an
+from .risk_extractors import _unit as _risk_unit
 
 type Row = Mapping[str, Any]
 
@@ -25,6 +26,7 @@ MAX_PAGE_LIMIT = 200
 DEFAULT_PAGE_LIMIT = 50
 MAX_TRACE_LIMIT = 50
 
+_HEADROOM = {"covenant.headroom_x": "x", "covenant.headroom_pct": "%"}
 _NUMERIC_PREFIXES = ("cp1.ratio.", "cp2.factor.")
 _PREFIXES = (*_NUMERIC_PREFIXES, "taxonomy.", "rv.", "completeness.")
 _RV_PRICING = {name: name.lower().replace(" ", "_").replace("-", "_") for name in PRICING_HEADERS}
@@ -35,6 +37,7 @@ _RV_NUMERIC = (
     "Margin",
     "Coupon",
     "Mid",
+    "maturity_year",
     "Δ1D",
     "Δ1W",
     "Δ1M",
@@ -44,6 +47,8 @@ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
 _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
 _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
+_OUTLOOK_WATCH = "rating.outlook_watch"
+_OUTLOOK_NEGATIONS = {"neq": "eq", "not_in": "in"}
 _MISSING = (None, "", "Unclassified", "NR", "–")
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
 _ALERT_UNITS = {
@@ -167,9 +172,11 @@ def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
 def _check_leaf(
     node: Mapping[str, Any], op: str, scope: _Scope, *, legacy: bool = False
 ) -> dict[str, Any]:
+    field = node.get("field")
+    if field == _OUTLOOK_WATCH:
+        op = _OUTLOOK_NEGATIONS.get(op, op)
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator", detail=op)
-    field = node.get("field")
     if legacy and isinstance(field, str) and legacy_field(field):
         field_id, is_numeric = field, True
         unit_only = field.startswith(vocab.LEGACY)
@@ -332,6 +339,19 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _headroom_values(row: Row, unit: str) -> list[Decimal]:
+    tests = (row.get("covenants") or {}).get("tests") or ()
+    return [
+        headroom
+        for test in tests
+        if isinstance(test, Mapping)
+        and test.get("applies") is True
+        and isinstance(raw := test.get("unit"), str)
+        and _risk_unit(raw) == (unit, "")
+        and (headroom := _number(test.get("headroom"))) is not None
+    ]
+
+
 def _node_fields(node: Mapping[str, Any]) -> Iterator[str]:
     op = node["op"]
     if op == "not":
@@ -351,6 +371,8 @@ def spec_fields(spec: Mapping[str, Any]) -> list[str]:
 
 
 def _field_record(row: Row, field: str, period: object, *, instruments: bool = False) -> Any:
+    if unit := _HEADROOM.get(field):
+        return min(_headroom_values(row, unit), default=None)
     if (spec := _spec_of(field)) is None:
         return None
     return vocab.row_record(row, spec, period, instruments=instruments)
@@ -365,6 +387,8 @@ def _unit_names(field: str, spec: vocab.FieldSpec | None) -> tuple[str, ...]:
 
 
 def _field_unit(row: Row, field: str, period: object) -> str | None:
+    if unit := _HEADROOM.get(field):
+        return unit if _headroom_values(row, unit) else None
     spec = _spec_of(field)
     units = row.get("units") or {}
     if spec is not None and spec.id == "rv.Size":
@@ -375,6 +399,7 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
             or rv.get("size_currency")
             or rv.get("sizeCurrency")
             or row.get("size_currency")
+            or row.get("sizeCurrency")
             or row.get("currency")
         )
         return currency if isinstance(currency, str) and currency else None
@@ -438,6 +463,8 @@ def _matches(
     if op == "not":
         return not _matches(row, node["child"], period, instruments, legacy_cells=legacy_cells)
     field = node["field"]
+    if field in _HEADROOM:
+        return _matches_headroom(row, node, _HEADROOM[field])
     cell = legacy_cells.get(field, {}) if legacy_cells is not None and legacy_field(field) else None
     numeric = op != "contains_literal" and (cell is not None or _is_numeric_field(field))
     value = cell.get("value") if cell is not None else _field(row, field, period, instruments)
@@ -451,7 +478,22 @@ def _matches(
         != (cell.get("unit") if cell is not None else _field_unit(row, field, period))
     ):
         return False
+    if field == _OUTLOOK_WATCH:
+        marks = value if isinstance(value, (list, tuple)) else (value,)
+        positive = _OUTLOOK_NEGATIONS.get(op, op)
+        matched = any(
+            _eval_leaf(node, positive, mark, numeric=numeric) for mark in marks or (None,)
+        )
+        return not matched if op in _OUTLOOK_NEGATIONS else matched
     return _eval_leaf(node, op, value, numeric=numeric)
+
+
+def _matches_headroom(row: Row, node: Row, unit: str) -> bool:
+    if node.get("unit", unit) != unit:
+        return False
+    op = node["op"]
+    values = _headroom_values(row, unit)
+    return any(_eval_leaf(node, op, value, numeric=True) for value in values or (None,))
 
 
 def _is_missing(value: object) -> bool:
@@ -504,6 +546,8 @@ class TracePage:
     offset: int
     limit: int
     operands: tuple[dict[str, Any], ...]
+    rounding: str | None = None
+    result: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -532,10 +576,14 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
     parts = tuple(period.split(":"))
     metric_keys = vocab.resolve_metric(metric).row_keys  # the stated key first
     observations = []
+    excluded_issuers: set[str] = set()
     for row in rows:
+        key = row.get("issuerKey") or row["key"]
         state = {"Unverified": "unverified", "Test preview": "preview"}.get(row.get("runState", ""))
         if state and spec.get("includeUnverified") is not True:
-            counts[state] += 1
+            if key not in excluded_issuers:
+                counts[state] += 1
+                excluded_issuers.add(key)
             continue
         ratios = row.get("ratios")
         values = (ratios.get(period) if isinstance(ratios, Mapping) else None) or {}
@@ -544,7 +592,7 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
         if isinstance(value, Mapping):
             grain, value = value.get("cohort_key", grain), value.get("value")
         # One observation per issuer: an instrument row carries its issuer's key as `issuerKey`.
-        observations.append((row.get("issuerKey", row["key"]), value, _period_grain(grain, parts)))
+        observations.append((key, value, _period_grain(grain, parts)))
     if (requested := spec.get("cohortKey")) is None:
         grains = {key for _, _, key in observations if key}
         keys = {key for _, value, key in observations if key and an.finite(value)} or grains
@@ -554,7 +602,7 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
     return result
 
 
-def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False) -> QueryResult:
+def evaluate_query(universe: Iterable[Row], spec: Row, *, unpaged: bool = False) -> QueryResult:
     spec = validate_query_spec(spec)
     node, period = spec.get("filter"), spec.get("periodKey")
     instruments = spec.get("mode") == "instruments"
@@ -571,8 +619,13 @@ def evaluate_query(universe: Sequence[Row], spec: Row, *, unpaged: bool = False)
     stats, n, excluded = _cohort(rows, spec, counts)
     trace_id, traces = None, {}
     if stats:
+        names = {row.get("issuerKey") or row["key"]: row["name"] for row in rows if row.get("name")}
+        operands = tuple(
+            {**op, "issuerName": names[op["issuerKey"]]} if op.get("issuerKey") in names else op
+            for op in stats.operands
+        )
         trace_id = sha256(repr((period, spec.get("cohortMetric"), stats)).encode()).hexdigest()
-        traces[trace_id] = {"formula": "Tukey quartiles", "operands": stats.operands}
+        traces[trace_id] = {"formula": "Tukey quartiles", "operands": operands}
     rows.sort(key=lambda row: row["key"])
     for item in reversed(spec.get("sort", ())):
         desc, field = item.get("dir") == "desc", item["field"]
@@ -597,7 +650,16 @@ def get_trace_page(
         raise QueryError("trace_not_found", 404)
     operands = trace["operands"]
     page = tuple(operands[offset : offset + limit])
-    return TracePage(trace_id, trace["formula"], len(operands), offset, limit, page)
+    return TracePage(
+        trace_id,
+        trace["formula"],
+        len(operands),
+        offset,
+        limit,
+        page,
+        trace.get("rounding"),
+        trace.get("result"),
+    )
 
 
 def build_meta(universe: Sequence[Row], *, rv_loaded: bool = True) -> dict[str, Any]:

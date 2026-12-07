@@ -4,6 +4,37 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Coverage W4 integration
+
+- **Scope.** Resolved Workbench W4 head `58c3f7b70` into W2–W3 head `531a085de` against `origin/main` at `8e9d40212`. D-W4-03 preserves issuer outlook and representative bond watch as separate filter matches. The slash-key issuer route keeps its 400 response for invalid input, and the field registry includes stated revenue growth.
+- **Offline fidelity.** The carried D-W4-03 case failed before the fix and passed on the integrated worktree. Two RV fixtures verified the Negative and Watch positive filters, no-watch fallback, and Monitor watch precedence. Coverage, Screens, and Watchlists passed 1,165 tests that run in the sandbox. Repository rules passed 33 tests. Import and scoped quality gates passed.
+- **Fix-round fidelity.** On the uncommitted M1–M8 patch over `91a1c15f5` with local `origin/main` at `3fbcf7279`, component tests checked the per-sector counts and means, withholding for missing ratio currency, and written Size notation. Live offline fixtures checked RV index values, tranche filters, selected CSV rows, and a 150-issuer query under the response cap. Loopback, real-browser, and Impeccable evidence for this patch remain pending.
+- **Currency filter fidelity.** On the uncommitted follow-up over `f8b5bdd3d` against local `origin/main` at `3fbcf7279`, the Screener menu probe replayed HTTP responses captured from the RV workbook fixture. Instruments offered GBP and USD. The HTTP metadata kept EUR for issuers, and each instrument currency selected its written tranche.
+- **Round 3 Monitor fidelity.** Uncommitted patch `47d8a335ce62` on `2ce4bdec7`, integrated base `50dffe947`. Frozen failures reproduced before the fix and passed after it. Retained fixtures checked the neutral valuation label, history availability, window and scope changes, weighted rating, and 410 for newly registered traces after purge. The Workbench replay opened exact service operands for Scale 2, 2, 3 and leverage 4.00x, 5.00x, 6.00x. The 150-issuer HTTP-handler fixture paged within 4 MiB. The changed-code gate passed against local `origin/main` `7741511c2`.
+- **Round 3 browser scope.** The Impeccable source detector reported zero Workbench findings. Loopback binding returned EPERM and local browsers could not start. Rendered fidelity and Impeccable inspection remain pending on this candidate.
+- **Round 4 Monitor fidelity.** Code patch `2f8fb80fd158` on `1137af94d` against `b3129a75a`. The frozen service probe confirmed zero matched ratings and the exact “Quote date after cutoff” gap. The Workbench component replay rendered the stored spread gap from the captured service response. Both probes reproduced the defect before the repair and passed afterward. Real-browser and rendered Impeccable evidence remain pending.
+- **Main merge and code-review rounds.** Main with #481 merged at `60a5656e4` (31 hunks; every modified file committed). PR code review (Claude): negated outlook/watch filters on list-valued marks, blank display name, headroom unit check for every operator; plus browser Medium D320 (GBP and USD instruments of one issuer indistinguishable) and the CI knip failure, fixed at `af4f61f74`. Re-review: whitespace-only names still blank (Medium); round 6 (owner D323, `mx-autonomous` plan, fresh `mx-feature`) made every drawn name the first non-blank candidate else the issuer key, including Inspector, Monitor and recommendation labels, at `7de26d1ae`; re-review found keyless instruments tied in the recommendation; round 7 (owner D326) appended the instrument name to `_tie_key` at `1d1356793`; re-review 7 PASS, 200 parent/candidate recommendation readings identical. Pre-existing on main and parked (D325): `coverage.py` and `market.py` raw name selection.
+- **Browser (Chrome headless, 1440x900, captured service replies) at `1d1356793`:** Instruments rows read `Alder Fabrication Inc USD · ALDER 30` and `… GBP · ALDER 31`; Issuers grain shows the issuer only; a run named with spaces shows its key `bolt`; computed labels and trace operands, "Quote date after cutoff" and the GBP/USD currency filter unchanged; `proof:connected` exit 0 on Chrome and Edge; no console errors; Impeccable on the name cells: nothing at Medium or above. Not exercised: heatmap legend in the page (fixtures carry no scores), `neq` through the drawer (the drawer emits `in` only).
+- **PRs replaced:** #473, #474, #484, #485, #486, #487, #488, #489, #491, #494 (D276 integration; branches kept).
+- **Reviews:** Codex adversary review M1–M8, fixed; re-review 1 found a Currency-filter regression, fixed (round 2) and passed; pre-merge `mx-architect` (Fable 5.2) FAIL with 3 Medium (banned valuation words, retention notice, computed-figure operands); round 3 (mx-autonomous plan, fresh mx-feature) fixed M1 and M3; round 4 (owner D313) carried the quote-cutoff reason and strengthened `test_snapshot_revision_changes_for_each_input` for the two new key fields. Mixed-scope cutoff wording parked for the end batch (owner D317).
+- **Checks:** at `1d1356793` (main `f72d73cc9`): scoped Coverage, screens, market, recommendation and repo-rules suite with sockets 1,947 passed; web typecheck, knip and lint 0; Workbench vitest 62 passed; all frozen probes pass; quality gate 0 findings.
+- **Ledger:** W4 integration agent=mx-feature fix-rounds=7 gates-first-pass=n (owner exceptions D313, D323 and D326; round 5 acted on PR code-review Mediums; rounds 3 and 6 via `mx-autonomous` plans).
+- **Not verified:** mixed-scope "Quote date after cutoff" wording (D317, parked); Windows CI; full suite (weekly CI).
+
+## 2026-12-07 — #473 and #474 Coverage Workbench with issuer outlook and bond watch (D-W4-03)
+
+- **Scope:** Workbench baseline `1c0c7f62d2117af3e6db01c97a57f0e598642984` to `7265d6695000f398616c62d701e73d34f7df1c2c`; D-W4-03 follow-up `7b4b89a430aab8acae0f7a88a397d571c5f02eaa`. The frozen comparison failed when Watch positive removed an issuer from Negative. The repaired issuer matches both, and a bond with no watch leaves only the entered outlook.
+- **Checks:** Baseline 109 Python and 14 web cases. Follow-up 103 Python cases, scoped quality and clean build. Fable 5.2 Medium re-reviewed the follow-up with zero High or Medium findings.
+- **Browser fidelity:** Signed-in offline Chrome 158 at 1280×900 returned one Northbridge fixture for each separately applied filter, Negative and Watch positive. The authored 2.25x remained visible. Zero scoped Impeccable findings. Follow-up receipt SHA-256 `88f73e27c96b2cbe58e7343a294432bd0cec03911a52f615b9884de5132a7ede`.
+- **Not verified:** other browser profiles, hosted CI, and merge.
+
+## 2026-12-06 — Coverage Workbench Redesign Wave 4 live browser & Impeccable proof (`feat/cov-w4d-browser-proof`, base `#491` `7592b6d10`)
+
+- Scope: Wave 4 Monitor & Screener live acceptance (`PR 4A-1`..`PR 4C-2`, `#473`–`#491`) on `/coverage?workbench=1`, plus 5 Impeccable visual/UX polish fixes (`WorkbenchBentoCard` single-visible-child full 12-col span hiding no-op `Expand`, opaque `bg-surface-card` `IssuerInspector`/`TraceDrawer`, `whitespace-nowrap` tranche maturity + stacked `Peers` heading, `ScopeBar` `items-end` baseline alignment, grouped `MonitorSummary` header actions).
+- Live browser & Impeccable: `npm --prefix web run proof:connected` 2/2 PASS on candidate code commit `ba10d2dd4` (`proof-artifacts/run-zL7fTn`, Google Chrome 158.0.8127.108 + Microsoft Edge 158.0.4370.61; exercises connected upload/submit/report + `/coverage`); `docs/design/preview/check-render.cjs` 9/9 PASS on `/coverage?workbench=1` (`1440`/`1280`/`1024` × `light`/`dim`/`dark`, plus 3/3 `--stress light`); live `browser` subagent (`Model: "flash"`) PASS on `/coverage?workbench=1` across 6 seeded issuers (`Industrials` & `Telecoms` + RV book), KPI Ribbon, Summary Table (no Expand), Filter Drawer (4 tabs + chip + Clear all), Issuer Inspector (opaque surface in Light/Dark, single-line dates, stacked Peers) + Trace Drawer (layered `Escape`), Expand/`Escape`, Screener (`Issuers`/`Instruments`, 5 Column Packs, sort, checkboxes, Export CSV), `1440`/`1280`/`1024` pinned auto-stacking, Light/Dim/Dark, `0` console/network errors, `0` raw `CP-*` leaks outside Trace.
+- Gates: workbench + `linkStyle` Vitest 45/45; `typecheck`, `eslint`, `prettier`, `knip`, `duplication`, `build`, `classes.test.mjs` 23/23, `fallow@3.51.0` 0, `quality_gate --checks all` & `--checks security` 0, `tests/test_repo_rules.py` 33/33 PASS.
+- Not verified: `prefers-reduced-motion: reduce` media emulation (`page.emulateMedia` unavailable in browser sandbox); populated `Credit Score × Valuation` cell click (seeded demo had no reference-linked coordinates); `browser` / `check-render.cjs` were run on the pre-R1 polish build (`4e268f7e0`, whose lone-card `Expand` suppression in `ba10d2dd4` is verified by `MonitorBentoRow3.test.tsx`); full weekly CI suite.
+
 ## 2026-12-07 — Signal S1.1c–S1.3 integration (#514–#532)
 
 - **Scope:** one integration PR (D276) built by merge commits over main (#513, #566 and #481 landed), replacing #514–#532. Carried owner decisions: D-PR-15, D-PR-16, D-PR-31, D-PR-33, D289 (provisional D-PR-17, SEC topic matching title-only), D281 (D-PR-18: a refused launch keeps completed run folders; CP-8 reopens the workspace it verified), #531's three Mediums (CLI storage modes, watcher staging claim, drop-directory privacy), D314 (frozen probe judged by intent) and D316 (non-Bloomberg vendor mail publishes one subject-only card with an empty excerpt; a display-only portal link only when exactly one approved URL; no headline, date or classification from body text; Bloomberg per-deal cards unchanged).
@@ -45,7 +76,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
 - **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
 
-
 ## 2026-12-07 — Intel email sanitizer (#513)
 
 - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
@@ -54,7 +84,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
 - **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
 
-
 ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
 
 - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
@@ -62,7 +91,6 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks:** store/builder/market/admin/screens suites with sockets 1,011 passed; vitest `MarketFileSettings` 74 passed; real-browser check of pending, alert-after-3-failures and cleared states against the real store (screenshots kept outside the repo); quality gate 0 findings; lint-imports 5 kept.
 - **Ledger:** #493 agent=mx-feature fix-rounds=4 gates-first-pass=y (owner accepted, D295).
 - **Not verified:** Windows work-PC path; real disk-full behaviour (failure induced with a read-only folder); the worker's 15-minute automatic retry; `tsc` in the candidate (shared node_modules lacks `fast-check`; CI runs it); formal Impeccable skill run.
-
 
 ## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
 
@@ -943,44 +971,3 @@ mx-adversary on T5b and clear_binding; mx-invariants on T5b rounds 1–3; no ope
 - S4-T6: agent=mx-feature fix-rounds=0 gates-first-pass=n. S4-T5b: agent=mx-feature+mx-autonomous fix-rounds=3 gates-first-pass=y (round 3 mx-autonomous then a fresh mx-feature). S4-CB: agent=mx-feature fix-rounds=0 gates-first-pass=y. S4-T9: agent=mx-feature fix-rounds=2 gates-first-pass=y.
 - Open for L-S4b2: `validate-input rv` reports a cell-count refusal as "not a readable .xlsx file" (`tests/test_preparation_caps.py` edit not confirmed); the clause comes through `refusal_reason`, test first.
 - Known limits (final PR): (d)–(h). Not verified: the grid drawing `market.sectors` (L-S6c2) and the Library sector column (L-S5c); a browser run on this tip (S4's ran on T5b's `6a43c979`); the weekly full suite. CI 46931206694 success.
-
-## 2026-12-02 — Design grill L-S2f: QoQ changes on consecutive quarters; whole EventAxis labels (`3c5de2fdb`)
-
-`design/base` `3f704f65b` → `3c5de2fdb`. S2 (14, picked in S2's order; each patch id equals S2's). OI-1 (C-S2-OI1, an additive
-amendment to the frozen `leads/kit/changes.ts`): key `a3289ad6f` in its own commit; `changeBetween` and `comparisonOf`
-also pair two consecutive actual quarters (same form, same unit, both labels fiscal-prefixed or neither), labelled QoQ by
-G-28's badge key; a fast-check property test against an independent exact decimal difference over three label forms; every
-caller pinned in `quarterCallers.test.tsx` (Earnings and debt, `gaugeChange`, `earningsDeltaData`, the CP-1 cover, the periods
-strip, cash ladder, net debt and segments now compare quarters; `shortSnapshotData` stays year-only); comment-only edits in
-S3's three files. OI-3 (C-S2-EA, C-S2-OI3, C-S2-OI3b): controller key change `5c686bac4` (the lane has no 720 px floor);
-`EventAxis` gains `minPlotPx` (default 720, Calendar's F5e pins unchanged), the CP-2E lane passes 0; a period label that
-fits neither inside nor beside its bar is drawn whole on its own row (Calendar too); `leads/parts.tsx` one prop and its
-comment (S3 informed). Removed assertions are import or reflow lines only. Gates: `npm --prefix web run gates` 0 (899
-files, 12,571 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 3f704f65b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0;
-render check (CP-2E, CP-2D, CP-0, CP-3C, CP-1, Overview, Calendar; 1440/1280/1024 `--stress`) light 0, dark 0, dim 0; CP-2E
-at 1024 dark looked at: every Hedge dates label whole, no sideways scroll.
-
-- S2-OI1: agent=mx-scaffold+mx-feature fix-rounds=1 gates-first-pass=n. S2-OI3: agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- Not verified: a quarterly CP-1 on a real run (no proof handoff has one; fixtures only); the "below" label against the as-of line (end batch). CI 46928125006 success.
-
-## 2026-12-02 — Design grill L-S5b: the Library is one table (G-19) (`23253bba3`)
-
-`design/base` `89e2e54c6` → `23253bba3`. S5 (19 picks in S5's order, keys first: K6a `07fba22c2` and three amendments in their own
-commits, none removing an assertion), no conflict; S5's files equal its `f4ef04ee8`; `connected-proof.mjs` keeps L-S6b's
-Coverage check and S5's Library check (G-19 names). Delivers the Library as one table: reply-to-row adapter, columns and parts,
-row windowing, the shelf rows removed (T7), the RowHeight-36 override dropped after L-S2e (C-S5-RH); `CleanShell.tsx` net
-unchanged (T7's removal of `useHasSignal` reverted by its fix round), `CleanShell.test.tsx` waits on the table rowheader.
-Reads no L-S4b1b field (without `rv` it draws "Sector not known" and the notice). Gates: `npm --prefix web run gates` 1 on
-one load-sensitive test (`start/loading.test.tsx`, "Loading run options" not found under load; 1/1 alone), the rest of the
-suite 894 files and 12,529 tests passed; `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 89e2e54c6` 0; Fallow 0; gitleaks 0; repo rules 0;
-`compare_1_9` 0; check-render `/library` on the synthetic run (`--stress`) and with `library-300.fixture.cjs`, 1440/1280/1024:
-light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, three themes) 0.
-
-- S5-T6a agent=mx-feature fix-rounds=1 gates-first-pass=n
-- S5-T6b agent=mx-feature fix-rounds=2 gates-first-pass=n
-- S5-T7 agent=mx-scaffold fix-rounds=2 gates-first-pass=y
-- S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
-- Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.

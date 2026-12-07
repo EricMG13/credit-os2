@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from fractions import Fraction
 from itertools import chain
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, TypeGuard, Unpack
 
 from deploy_workflow import cp2_scorecard, recommendation
 from deploy_workflow.credit_os.handoff_fields import STATED_GAP
@@ -327,7 +327,18 @@ def is_rating_at_or_below_b2(rank: int | None) -> bool:
     return rank is not None and 15 <= rank <= 23
 
 
-def drawn_display_names(raw_names: Sequence[str]) -> dict[str, str]:
+def has_display_name(value: object) -> TypeGuard[str]:
+    """Qualify a written name before any display suffix can make an empty base look non-blank."""
+    if not isinstance(value, str):
+        return False
+    base = Names({}).draw(value.strip()).replace("**", "")
+    ticker = _TICKER.fullmatch(base)
+    return bool((ticker[1] if ticker else base).strip())
+
+
+def drawn_display_names(
+    raw_names: Sequence[str], *, reserved: Collection[str] = ()
+) -> dict[str, str]:
     names = Names({"coverage": [raw.strip() for raw in raw_names]})
     identities = {raw: names.draw(raw.strip()).replace("**", "") for raw in raw_names}
     assigned: dict[str, str] = {}
@@ -341,7 +352,7 @@ def drawn_display_names(raw_names: Sequence[str]) -> dict[str, str]:
                 base = match[1]
             name, number = base, 1
             spelling = raw.strip().replace("**", "")
-            while name in taken and name != spelling:
+            while name in reserved or (name in taken and name != spelling):
                 number += 1
                 name = f"{base} · {number}"
             assigned[identity] = name

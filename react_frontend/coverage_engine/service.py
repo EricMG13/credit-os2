@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -10,7 +10,7 @@ from functools import partial
 from hashlib import sha256
 from itertools import product
 from threading import Lock
-from typing import Any, cast
+from typing import Any
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
@@ -194,6 +194,10 @@ class CoverageService:
         payload = entry.payload
         rows = payload.get("universe", ())
         data = qe.build_meta(rows, rv_loaded=payload.get("rvLoaded", False))
+        instruments = project.project_rows(_checked(rows), {"kind": "none"}, instruments=True)
+        data["instrumentCurrencies"] = qe._strings(
+            row.get("currency") for row in _checked(instruments)
+        )
         data.update(signalState=payload.get("signalState"), periods=payload.get("periods", []))
         data.update(project.metadata(payload, principal, self.authorizer))
         data["unavailableFields"] = project.unavailable_fields(rows)
@@ -215,16 +219,28 @@ class CoverageService:
         key = json.dumps(cache_input, sort_keys=True, default=lambda v: {"decimal": str(v)})
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
-        rows = self._rows(principal, entry, scope, watchlist=watchlist)
+        rows = tuple(self._rows(principal, entry, scope, watchlist=watchlist))
         projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
         project.require_supplied(self._query_fields(normalized), projected)
-        result = qe.evaluate_query(cast(Sequence[Row], _checked(projected)), normalized)
+        result = qe.evaluate_query(_checked(projected), normalized, unpaged=True)
         check_deadline()
+        page = normalized.get("page", {})
+        offset, limit = page.get("offset", 0), page.get("limit", qe.DEFAULT_PAGE_LIMIT)
         tid = result.cohort_trace_id
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
         stats.pop("operands", None)
-        data = {"rows": result.rows, "totalCount": result.total_count, "cohortStats": stats or None}
+        register = partial(self._register, entry, context)
+        page_rows = result.rows[offset : offset + limit]
+        deltas = entry.payload.get("marketHistory", {}).get("deltas", {})
+        if not instruments and deltas:
+            page_rows = tuple(project.stored_mover(row, deltas, register) for row in page_rows)
+        data = {"rows": page_rows, "totalCount": result.total_count}
+        data["cohortStats"] = stats or None
+        data["unavailableFields"] = project.unavailable_fields(projected)
+        data.update(
+            project.monitor_context(entry, scope, (rows, result.rows), normalized, register)
+        )
         data.update(excludedCounts=result.excluded_counts, cohortTraceId=trace_id)
         # Issuer rows read the representative tranche (coverage_market._senior); say so.
         data["instrumentBasis"] = None if instruments else "representative_tranche"
@@ -272,7 +288,7 @@ class CoverageService:
             raise AuthzDenied(403, "Trace owner mismatch.")
         self.authorizer.authorize_query_request(principal, scope, ref)
         page = qe.get_trace_page({trace_id: record}, trace_id, offset=offset, limit=limit)
-        data = dict(vars(page))
+        data = {key: value for key, value in vars(page).items() if value is not None}
         data["traceId"], data["totalOperands"] = data.pop("trace_id"), data.pop("total_operands")
         return self._envelope(entry, data)
 

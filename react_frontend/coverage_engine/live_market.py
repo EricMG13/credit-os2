@@ -1,28 +1,176 @@
 """Connect admitted issuer identities to local market and portfolio data."""
 
+import sqlite3
+from calendar import monthrange
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, timedelta
 from decimal import Decimal
-from itertools import zip_longest
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from deploy_vii.inputs.portfolio_export import EXACT
-from deploy_workflow import recommendation, rv_book
+from deploy_vii.inputs.portfolio_export import EXACT, Cell, read_date
+from deploy_workflow import http_base, recommendation, rv_book
 from deploy_workflow import reference_portfolios as portfolios
 from deploy_workflow.cp2_scorecard import Scorecard
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, submissions
-from react_frontend import coverage_market, coverage_portfolios, market
+from react_frontend import coverage_market, coverage_portfolios, market, market_history
 
 from . import profiles, query_engine
 from .signal_projection import ProjectionReadResult
+from .snapshot_store import SnapshotExpired
 
 type Row = dict[str, Any]
 type IssuerRun = tuple[str, Row, Row]
 type ListedPortfolio = tuple[Row, portfolios.Portfolio | None]
+
+
+type HistoryState = tuple[bool, int, str | None, str | None]
+type MarketHeader = tuple[str | None, int, int, int, HistoryState]
+
+
+class MarketGenerationChanged(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class MarketInputs:
+    snapshot: market.Snapshot | None
+    header: MarketHeader | None
+
+    @property
+    def book_version(self) -> int:
+        return self.header[2] if self.header else 0
+
+    @property
+    def history_revision(self) -> int:
+        return self.header[3] if self.header else 0
+
+    @property
+    def history_state(self) -> HistoryState | None:
+        return self.header[4] if self.header else None
+
+
+def _history_header(db: sqlite3.Connection) -> MarketHeader:
+    # The connection is read-only. Keep subsequent history reads in this same transaction.
+    db.execute("BEGIN")
+    active = db.execute(
+        "SELECT book_read_at, catalog_version, book_version FROM state WHERE id=1"
+    ).fetchone()
+    if active is None:
+        raise sqlite3.DatabaseError("The market store active generation is missing.")
+    status = market_history.history_status(db)
+    state: HistoryState = (
+        status["retain"],
+        status["snapshot_count"],
+        status["earliest_date"],
+        status["latest_date"],
+    )
+    return active[0], active[1], active[2], status["revision"], state
+
+
+def market_inputs(desk: market.Desk | None) -> MarketInputs:
+    if desk is None:
+        return MarketInputs(None, None)
+    for _ in range(3):
+        http_base.check_deadline()
+        before = desk.query_history(_history_header, timeout=0.25)
+        snapshot = desk.snapshot()
+        after = desk.query_history(_history_header, timeout=0.25)
+        if before == after and (
+            not after or after[:2] == (snapshot.read_at, snapshot.catalog_version)
+        ):
+            return MarketInputs(snapshot, after)
+    raise SnapshotExpired("", "")
+
+
+def _previous_month(day: date, months: int) -> date:
+    year, month = divmod(day.year * 12 + day.month - 1 - months, 12)
+    return date(year, month + 1, min(day.day, monthrange(year, month + 1)[1]))
+
+
+def _stored_deltas(db: sqlite3.Connection, day: date, key: str, as_of: date | None) -> Row:
+    options: tuple[tuple[str, str, date | None, int, Literal["rolling", "run_as_of"]], ...] = (
+        ("dm1W", "Mid 3Y DM", day - timedelta(days=7), 4, "rolling"),
+        ("dm1M", "Mid 3Y DM", _previous_month(day, 1), 7, "rolling"),
+        ("oas1M", "OAS", _previous_month(day, 1), 7, "rolling"),
+        ("dmSinceAsOf", "Mid 3Y DM", as_of, 7, "run_as_of"),
+    )
+    return {
+        name: market_history.stored_delta(
+            db,
+            tranche_key=key,
+            measure=measure,
+            latest_date=day,
+            target_date=target,
+            window_days=width,
+            purpose=purpose,
+        )
+        for name, measure, target, width, purpose in options
+        if target is not None and target <= day
+    }
+
+
+def _history_rows(db: sqlite3.Connection, rows: list[Row], day: date) -> Row:
+    claims: dict[str, set[str]] = {}
+    for row in rows:
+        for leg in row.get("tranches", ()):
+            if leg.get("identity") in _IDENTITY_PREFIX:
+                claims.setdefault(leg["key"], set()).add(row["key"])
+    identities = {key: next(iter(owners)) for key, owners in claims.items() if len(owners) == 1}
+    deltas = {}
+    for row in rows:
+        http_base.check_deadline()
+        key = row.get("_representativeTranche")
+        if key and identities.get(key) == row["key"]:
+            raw = row.get("runAsOf")
+            try:
+                as_of = date.fromisoformat(raw) if isinstance(raw, str) else None
+            except ValueError:
+                as_of = None
+            deltas[row["key"]] = {"tranche": key, "values": _stored_deltas(db, day, key, as_of)}
+    targets = {
+        label: _previous_month(day, months)
+        for label, months in (("1M", 1), ("3M", 3), ("6M", 6), ("1Y", 12))
+    }
+    earliest = targets["1Y"] - timedelta(days=7)
+    return {
+        "latestDate": day,
+        "targets": targets,
+        "identities": identities,
+        "deltas": deltas,
+        "ratings": market_history.rating_observations(db, tuple(identities), earliest, day),
+    }
+
+
+def capture_history(desk: market.Desk | None, inputs: MarketInputs, rows: list[Row]) -> Row:
+    if desk is None:
+        return {}
+    state, snap = inputs.history_state, inputs.snapshot
+
+    def read(db: sqlite3.Connection) -> Row:
+        if _history_header(db) != inputs.header:
+            raise MarketGenerationChanged
+        if state is None:
+            return {}
+        retain, count, _, _ = state
+        day = (
+            (snap.book.workbook_as_of_date or snap.book.read_at.astimezone(UTC).date())
+            if snap and snap.book
+            else None
+        )
+        result = {"historyRetained": retain, "snapshotCount": count}
+        if retain and count >= 2 and day is not None:
+            result.update(_history_rows(db, rows, day))
+        return result
+
+    data = desk.query_history(read, timeout=0.25)
+    if data is None and state is not None:
+        raise MarketGenerationChanged
+    return data or {}
 
 
 def _has_symlink(path: Path, stop_at: Path) -> bool:
@@ -65,6 +213,35 @@ def run_stores(layout: Layout, workspace: Row) -> Iterator[tuple[str, portfolios
 
 
 _IDENTITY_PREFIX = {rv_book.IDENTITY_FIGI: "figi", rv_book.IDENTITY_BLOOMBERG_ID: "bbg"}
+_INDEX_FIELDS = {
+    "Index": "indexName",
+    "Index ID": "indexId",
+    "Currency": "currency",
+    "Avg Price": "avgPrice",
+    "YTM": "ytm",
+    "3Y DM": "dm3y",
+    "OAS": "oas",
+    "Z-Spread": "zSpread",
+    "Δ1M": "delta1m",
+}
+
+
+def index_statistics(snapshot: market.Snapshot | None) -> list[Row]:
+    if snapshot is None or snapshot.book is None:
+        return []
+    return [
+        {
+            field: cell.value
+            for header, field in _INDEX_FIELDS.items()
+            if (cell := row.get(header)) is not None and isinstance(cell.value, (str, Decimal))
+        }
+        for tab in snapshot.book.tabs
+        for block in tab.index_statistics
+        for row in block.rows
+        if (name := row.get("Index")) is not None
+        and isinstance(name.value, str)
+        and name.value.strip()
+    ]
 
 
 def tranche_keys(
@@ -101,6 +278,13 @@ def tranche_keys(
     return result
 
 
+def agency_ratings(items: list[Row]) -> list[Row]:
+    out = [{**r, "watch": r.get("watch")} for r in items]
+    for r in out:
+        r["symbol"] = r.pop("rating").strip().removesuffix(r["watch"] or "").strip()
+    return out
+
+
 def market_fields(
     pub: Row, snap: market.Snapshot | None, pins: tuple[MarketIssuer, ...]
 ) -> dict[str, Row]:
@@ -129,34 +313,54 @@ def market_fields(
                 leg["_recommendationLevelBp"] = dm.value
             if instrument["tenor"] is not None:
                 leg["rv"]["tenor_bucket"] = instrument["tenor"]
-            for field in ("maturity", "assetClass"):
-                if field in instrument:
-                    leg[field] = instrument[field]
+            if (text := instrument["maturity"]["text"]) and (due := read_date(Cell(text.strip()))):
+                leg["rv"]["maturity_year"] = due.year
+            watches = {"*+": "Watch positive", "*-": "Watch negative", "*": "Watch"}
+            if marks := tuple(
+                watches[a["watch"]] for a in instrument["ratings"] if a.get("watch") in watches
+            ):
+                leg["ratingOutlookWatch"] = marks
+            leg["maturity"] = instrument["maturity"]
+            leg["currency"] = coverage_market._text_of(raw, "Currency").upper() or None
+            leg["assetClass"] = coverage_market._text_of(raw, "Asset Class") or None
+            leg["sizeUnit"] = (
+                "USD millions" if instrument["size"].get("unit", "").casefold() == "$mn" else None
+            )
+            leg.update(composite=rating, ratings=agency_ratings(instrument["ratings"]))
             legs.append(leg)
-            rated.append((dict(leg, composite=rating), order))
+            rated.append((leg, order))
         if legs:
             representative = coverage_market._senior(rated) or legs[0]
             excluded = {
                 "key",
-                "composite",
                 "tab",
                 "line",
                 "tabKind",
                 "identity",
                 "identityReason",
+                "currency",
+                "assetClass",
                 "_recommendationLevelBp",
             }
+            if representative["ratingRank"] is None:
+                excluded.update(("ratingBucket", "ratingRank", "composite", "ratings"))
             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
+            fields[key]["_marketSource"] = {
+                "tab": representative["tab"],
+                "line": representative["line"],
+                "day": (snap.book.workbook_as_of_date or snap.book.read_at.astimezone(UTC).date()),
+                "rated": representative["ratingRank"] is not None,
+            }
             if representative["identity"] in _IDENTITY_PREFIX:
                 fields[key]["_representativeTranche"] = representative["key"]
             fields[key]["tranches"] = legs
     return fields
 
 
-def _claims(
-    positions: tuple[portfolios.Position, ...], rows: list[Row], newest: dict[str, IssuerRun]
-) -> dict[int, set[str]]:
-    claims: dict[int, set[str]] = {}
+def _portfolio_issuers(
+    rows: list[Row], newest: dict[str, IssuerRun]
+) -> list[tuple[str, list[str], list[str]]]:
+    issuers = []
     for row in rows:
         key = row["key"]
         _, run, entry = newest[key]
@@ -168,15 +372,32 @@ def _claims(
         codes = ("FIGI", "CUSIP", "ISIN", "SEDOL", "Identifier", "Bloomberg")
         ids = {leg["rv"].get(code) for leg in row["tranches"] for code in codes}
         ids.add(entry.get("ticker"))
-        pairs = zip_longest(
-            (v for v in names if isinstance(v, str)),
-            (v for v in ids if isinstance(v, str)),
-            fillvalue="",
-        )
-        for name, identifier in pairs:
-            for match in portfolios._matches(positions, name, identifier)[0]:
-                claims.setdefault(match.row, set()).add(key)
-    return claims
+        issuers.append((key, sorted(names), sorted(v for v in ids if isinstance(v, str))))
+    return issuers
+
+
+_LIMIT_WIRE_KEYS = {"current_exposure": "currentExposure", "observed_status": "observedStatus"}
+
+
+def _summary_wire(summary: coverage_portfolios.PortfolioSummary) -> Row:
+    return {
+        "heldPositions": summary.held_positions,
+        "matchedPositions": summary.matched_positions,
+        "pricedPositions": summary.priced_positions,
+        "weightedPositions": summary.weighted_positions,
+        "partialWeight": summary.partial_weight,
+        "mixedCurrency": summary.mixed_currency,
+        "weightLabel": summary.weight_label,
+        "complianceCounts": summary.compliance_counts,
+        "limits": [
+            {_LIMIT_WIRE_KEYS.get(key, key): value for key, value in asdict(limit).items()}
+            for limit in summary.limits
+        ],
+        "uncoveredHoldings": [
+            {"row": p.row, "borrower": p.borrower, "identifiers": p.identifiers, "weight": p.weight}
+            for p in summary.uncovered_positions
+        ],
+    }
 
 
 def _price(values: Row) -> Decimal | None:
@@ -203,13 +424,19 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
     # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
     level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
+    borrower = values.get("Borrower Name")
+    name = next(
+        (value for value in (loan_type, borrower) if profiles.has_display_name(value)), leg["key"]
+    )
+    ranking_name = str(loan_type or borrower or leg["key"])
     return recommendation.Instrument(
-        str(loan_type or values.get("Borrower Name") or leg["key"]),
+        name,
         kind,
         bucket,
         level,
         _price(values),
         key=leg["key"],
+        ranking_name=ranking_name if ranking_name != name else None,
     )
 
 
@@ -244,21 +471,37 @@ def portfolio_data(
 ) -> Row:
     entries = [(dict(item, portfolioScope="standing"), portfolio) for item, portfolio in standing]
     for folder, store in runs:
-        summary, portfolio, _ = portfolios._listed_set(store, reference_portfolio.KEY, "run")
-        entries.append((dict(asdict(summary), portfolioScope="run", runFolder=folder), portfolio))
+        listing, portfolio, _ = portfolios._listed_set(store, reference_portfolio.KEY, "run")
+        entries.append((dict(asdict(listing), portfolioScope="run", runFolder=folder), portfolio))
     members: dict[tuple[str, str, str], list[str]] = {}
+    summaries: dict[tuple[str, str, str], Row] = {}
+    weights: dict[tuple[str, str, str], Row] = {}
+    issuers = _portfolio_issuers(rows, newest)
     for item, portfolio in entries:
         key, scope, folder = item["key"], item["portfolioScope"], item.get("runFolder", "")
-        claims: dict[int, set[str]] = {}
-        if portfolio is not None:
-            claims = _claims(portfolio.positions, rows, newest)
-            if scope == "standing":
-                _standing_proposals(portfolio, rows, scorecards)
-        item["ambiguousPositions"] = sum(len(owners) > 1 for owners in claims.values())
-        unique = {issuer for owners in claims.values() if len(owners) == 1 for issuer in owners}
-        members[scope, folder, key] = sorted(unique)
+        identity = scope, folder, key
+        members[identity] = []
+        item["ambiguousPositions"] = 0
+        if portfolio is None:
+            continue
+        if scope == "standing":
+            _standing_proposals(portfolio, rows, scorecards)
+        summary = coverage_portfolios.summarize_portfolio(
+            portfolio, issuers, scope=scope, run_folder=folder or None
+        )
+        item["ambiguousPositions"] = len(summary.ambiguous_positions)
+        members[identity] = sorted(summary.holdings)
+        summaries[identity] = _summary_wire(summary)
+        if summary.weight_label and not summary.mixed_currency:
+            weights[identity] = {
+                k: holding.weight
+                for k, holding in summary.holdings.items()
+                if holding.weight is not None and holding.weight > 0
+            }
     return {
         "portfolios": [item for item, _ in entries],
         "recReferences": [dict(item, kind=item["portfolioScope"]) for item, _ in entries],
         "portfolioMembers": members,
+        "portfolioSummaries": summaries,
+        "portfolioWeights": weights,
     }
