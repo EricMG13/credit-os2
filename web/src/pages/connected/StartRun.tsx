@@ -31,7 +31,14 @@ import {
 import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
-import { dropKeys, loanIdsOf, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
+import {
+  dropKeys,
+  loanIdsOf,
+  loanKey,
+  NO_BICS,
+  sectorFields,
+  type SectorPair,
+} from "./start/sector";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
@@ -639,6 +646,8 @@ function IntakeForm({
     run.as_of,
   );
   const hasNewsPack = runModules(run.pathway, requested, modules).includes("CP-NEWS");
+  const carriedLoans = (copy?.prior.context ?? template).identity.loan_ids ?? [];
+  const carriedKeys = new Set(carriedLoans.map(loanKey));
   const manualSectorRef = useRef(Boolean(initial?.prior.context?.identity.sector_l1));
   const { rvMatch, clearRvMatch, markSectorOverridden } = useRvMatchPrefill(
     mode === "live" && step === "context" && review === undefined && busy === undefined,
@@ -649,7 +658,7 @@ function IntakeForm({
       const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
       // Every loan of a unique match starts ticked only when the context carries none; carried
       // loans stay as carried and the matched ones are listed unticked. A stale match ticks none.
-      const carried = Boolean(identity.loan_ids?.length);
+      const carried = carriedLoans.length > 0;
       const loans = match.matchState === "unique" && !carried ? loanIdsOf(match.loans) : [];
       if (!Object.keys(sector).length && !loans.length) return;
       invalidateReview();
@@ -745,20 +754,24 @@ function IntakeForm({
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }
-    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
+    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector_l1);
     setContext((previous) => {
-      // The loans belong to the issuer the name matched, and a chosen sector to the name it was
-      // chosen for unless the analyst set it: neither follows a changed name.
+      // A name change clears only what the old name's RV Book match supplied: a sector it filled
+      // and loans ticked from its list. Loans the context was opened with stay.
       const kept = issuerChanged
         ? dropKeys(previous.identity, [
             "loan_ids",
             ...(clearSector ? (["sector_l1", "sector_l2"] as const) : []),
           ])
         : previous.identity;
+      const carriedKept = issuerChanged
+        ? (previous.identity.loan_ids ?? []).filter((loan) => carriedKeys.has(loanKey(loan)))
+        : [];
       return {
         ...previous,
         identity: {
           ...kept,
+          ...(carriedKept.length ? { loan_ids: carriedKept } : {}),
           [key]: value,
           ...(clearSector ? { sector: "" } : {}),
           // Names replace an earlier run's single sponsor: the legacy field stays empty.
