@@ -8,7 +8,7 @@ import type { SpecialistOverview } from "../frontPage";
 import { CallRow } from "./CallRow";
 
 const overview = vi.hoisted(() => ({ value: null as SpecialistOverview | null }));
-vi.mock("../../export/reportExport", () => ({
+vi.mock("../../export/reportExportMeta", () => ({
   reportSpecialistOverview: () => overview.value,
 }));
 

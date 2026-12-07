@@ -42,7 +42,8 @@ import { reportDate } from "./issuerEntry";
 import { Calendar, buildCalendar } from "./report/Calendar";
 import { ReportChanges, ComparisonTable } from "./report/Changes";
 import { Forecast } from "./report/Forecast";
-import { RunHistory, RunSwitcher } from "./report/History";
+import { RunHistory } from "./report/History";
+import { RunSwitcher } from "./report/RunSwitcher";
 import { DifferingRating, RatingChip, reportIdentity } from "./report/IdentityBand";
 import { ANCHOR } from "./report/ModuleFrame";
 import { Modules } from "./report/Modules";
@@ -63,12 +64,14 @@ import { ScopedSignalStrip } from "./workbench/ScopedSignalStrip";
 import { useResource } from "./useResource";
 import { useCanStart } from "./startAction";
 import { ReportExportPreview } from "./export/ReportExportPreview";
+import { reportExports } from "./export/reportExport";
 import {
   exportHref,
   exportRoute,
   previewQualification,
-  reportExports,
-} from "./export/reportExport";
+  reportExportsMeta,
+  type ReportExportsMeta,
+} from "./export/reportExportMeta";
 
 /**
  * The report's sections in the section control's order. History is reached from the run switcher. */
@@ -111,7 +114,7 @@ const REPORT_QUICK_ITEMS: readonly PaletteDestination[] = [
   },
 ];
 
-function openPurposePrint(id: ReportExports["options"][number]["id"]) {
+function openPurposePrint(id: ReportExportsMeta["options"][number]["id"]) {
   const currentState: unknown = window.history.state;
   const state =
     typeof currentState === "object" && currentState !== null && !Array.isArray(currentState)
@@ -268,7 +271,7 @@ function Overview({
   snapshot: Snapshot;
   run: PublishedRun;
   view: ReportView;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
 }) {
   // The Overview's lead is the run's published credit view, never a decision module's passage.
   const reading = useMemo(() => overviewView(view, run), [view, run]);
@@ -346,7 +349,7 @@ const ReportPage = memo(function ReportPage({
   tab: Tab;
   mode: Mode;
   issuer: string;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
 }) {
   const view = useMemo(() => buildReportView(snapshot, routeKey, run), [snapshot, routeKey, run]);
   useEffect(() => {
@@ -463,7 +466,7 @@ function Deliverables({
   workbookAvailable,
 }: {
   folder: string;
-  exports: ReportExports;
+  exports: ReportExportsMeta;
   workbookAvailable: boolean;
 }) {
   const printOptions = exports.options;
@@ -1015,16 +1018,14 @@ export function useReportTitle(issuer: string | null, page: string) {
   );
 }
 
-type ReportExports = ReturnType<typeof reportExports>;
-
 function useReportExport(value: Snapshot | null | undefined, id: string, mode: Mode, hash: string) {
   const exportId = exportRoute(hash);
-  const exports = useMemo(() => reportExports(value, id, mode), [value, id, mode]);
+  const exports = useMemo(() => reportExportsMeta(value, id, mode), [value, id, mode]);
   const preview =
     exportId === null
       ? ({ state: "unavailable", reason: "This PDF format is unavailable." } as const)
       : exportId && value !== undefined
-        ? exports.resolve(exportId)
+        ? reportExports(value, id, mode).resolve(exportId)
         : undefined;
   return { exportId, exports, preview };
 }

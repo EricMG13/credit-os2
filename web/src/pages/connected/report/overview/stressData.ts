@@ -1,6 +1,6 @@
 import { orderPeriods } from "@/utils/periodOrder";
 import { containsReference, type OutputEntry } from "../../publishedReport";
-import { gridOf } from "../../visuals/LegacyForecast";
+import { gridOf } from "../../visuals/legacyForecastGrid";
 import { isForecastPeriod } from "../../visuals/scenarioPeriods";
 import {
   amount,
