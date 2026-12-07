@@ -23,7 +23,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp"}
+_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp", "_representativeTranche"}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 
@@ -320,7 +320,8 @@ def _currency(row: Row, field: str, record: Any, unit: str) -> str:
 
 
 def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
-    unit = (qe.field_unit(row, field, period) or "").strip()
+    source = dict(row, units={}) if field in qe._RV_SIZE_FIELDS else row
+    unit = (qe.field_unit(source, field, period) or "").strip()
     if not unit:
         return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
     stated = _currency(row, field, qe._field_record(row, field, period), unit)

@@ -46,6 +46,13 @@ _NUMERIC_OPS = {*_ORDERED, "between"}
 _EQUALITY_OPS = ("eq", "in")
 _MISSING = (None, "", "Unclassified", "NR", "–")
 _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
+_ALERT_UNITS = {
+    "rv.Coupon": "%",
+    "rv.Margin": "%",
+    **dict.fromkeys(_RV_SIZE_FIELDS, "$m"),
+    "rating.rank": "rank",
+    **dict.fromkeys(("rec.credit_score", "rec.valuation_score"), "score"),
+}
 
 
 def _shown(value: object) -> str:
@@ -123,6 +130,11 @@ def _is_numeric_field(field: str) -> bool:
     return spec is not None and spec.kind in (vocab.NUMBER, vocab.INTEGER)
 
 
+def legacy_field(field: str) -> bool:
+    """Whether a stored screen takes this field from the legacy Coverage reply."""
+    return field.startswith(vocab.LEGACY) or ("/" in field and not _allowed(field))
+
+
 def _number(value: object) -> Decimal | None:
     if not isinstance(value, (str, int, Decimal)) or isinstance(value, bool):
         return None
@@ -152,31 +164,39 @@ def _resolved(field: object, scope: _Scope, malformed: str) -> vocab.FieldSpec:
     return spec
 
 
-def _check_leaf(node: Mapping[str, Any], op: str, scope: _Scope) -> dict[str, Any]:
+def _check_leaf(
+    node: Mapping[str, Any], op: str, scope: _Scope, *, legacy: bool = False
+) -> dict[str, Any]:
     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
         raise QueryError("unknown_operator", detail=op)
-    spec = _resolved(node.get("field"), scope, "invalid_field")
-    if spec.tranche_bound and not scope.tranche_bound:
-        scope.tranche_bound = spec.id
-    if op == "between" and "unit" in node and not isinstance(node["unit"], str):
-        raise QueryError("invalid_predicate")
+    field = node.get("field")
+    if legacy and isinstance(field, str) and legacy_field(field):
+        field_id, is_numeric = field, True
+        unit_only = field.startswith(vocab.LEGACY)
+    else:
+        spec = _resolved(field, scope, "invalid_field")
+        if spec.tranche_bound and not scope.tranche_bound:
+            scope.tranche_bound = spec.id
+        field_id, is_numeric = spec.id, spec.kind in (vocab.NUMBER, vocab.INTEGER)
+        unit_only = False
     equality = op in _EQUALITY_OPS
-    flags = equality and spec.id.startswith("completeness.")
-    numeric = (equality or op in _NUMERIC_OPS) and spec.kind in (vocab.NUMBER, vocab.INTEGER)
-    for arg in _predicate_args(node, op):
+    flags = equality and field_id.startswith("completeness.")
+    numeric = (equality or op in _NUMERIC_OPS) and is_numeric
+    for arg in _predicate_args(node, op, unit_only=unit_only):
         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
             _check_bound(arg, flags=flags, numeric=numeric)
-    return {**node, "field": spec.id}
+    return {**node, "field": field_id}
 
 
-def _predicate_args(node: Row, op: str) -> Sequence[object]:
+def _predicate_args(node: Row, op: str, *, unit_only: bool) -> Sequence[object]:
     if op == "in":
         if not isinstance(values := node.get("values"), list):
             raise QueryError("invalid_predicate")
         return values
     if op == "between":
         lo, hi = node.get("min"), node.get("max")
-        if lo is None and hi is None:
+        unit = node.get("unit", "")
+        if not isinstance(unit, str) or (lo is hi is None and not (unit_only and unit.strip())):
             raise QueryError("invalid_predicate")
         return lo, hi
     if op == "is_missing":
@@ -346,10 +366,13 @@ def _unit_names(field: str, spec: vocab.FieldSpec | None) -> tuple[str, ...]:
 
 def _field_unit(row: Row, field: str, period: object) -> str | None:
     spec = _spec_of(field)
+    units = row.get("units") or {}
     if spec is not None and spec.id == "rv.Size":
         rv = row.get("rv") or {}
+        explicit = units.get(field) or units.get("rv.Size") or units.get("rv.size")
         currency = (
-            rv.get("size_currency")
+            explicit
+            or rv.get("size_currency")
             or rv.get("sizeCurrency")
             or row.get("size_currency")
             or row.get("currency")
@@ -358,8 +381,9 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
     record = _field_record(row, field, period)
     if record is None and spec is not None and spec.periodic and period not in (None, ""):
         return None
-    units = row.get("units") or {}
-    stated = next((units[name] for name in _unit_names(field, spec) if name in units), None)
+    stated = next(
+        (units[name] for name in _unit_names(field, spec) if units.get(name) is not None), None
+    )
     fallback = stated if stated is not None else row.get(f"{field}.unit", row.get("unit"))
     unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
     if not (isinstance(unit, str) and unit) and spec is not None and spec.row_path == "rv":
@@ -370,6 +394,14 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
 def field_unit(row: Row, field: str, period: object = None) -> str | None:
     """Return the unit for a Coverage query field, if available."""
     return _field_unit(row, field, period)
+
+
+def alert_unit(row: Row, field: str, period: str | None) -> str | None:
+    """Unit for a level alert, including the level's implicit units."""
+    if field in _RV_SIZE_FIELDS:
+        row = dict(row, currency=None)  # trading currency alone does not state the size unit
+    default = "" if field.startswith("cp2.factor.") else _ALERT_UNITS.get(field)
+    return field_unit(row, field, period) or default
 
 
 def _field(row: Row, field: str, period: object, instruments: bool = False) -> Any:
@@ -388,23 +420,35 @@ def _compare(op: str, value: Any, bound: Any) -> bool:
     return bool(value == bound) if op == "eq" else bool(_ORDERED[op](value, bound))
 
 
-def _matches(row: Row, node: Mapping[str, Any], period: object, instruments: bool) -> bool:
+def _matches(
+    row: Row,
+    node: Mapping[str, Any],
+    period: object,
+    instruments: bool,
+    *,
+    legacy_cells: Row | None = None,
+) -> bool:
     op = node["op"]
     if op in ("and", "or"):
-        matches = (_matches(row, child, period, instruments) for child in node["children"])
+        matches = (
+            _matches(row, child, period, instruments, legacy_cells=legacy_cells)
+            for child in node["children"]
+        )
         return all(matches) if op == "and" else any(matches)
     if op == "not":
-        return not _matches(row, node["child"], period, instruments)
+        return not _matches(row, node["child"], period, instruments, legacy_cells=legacy_cells)
     field = node["field"]
-    numeric = _is_numeric_field(field) and op != "contains_literal"
-    value = _field(row, field, period, instruments)
+    cell = legacy_cells.get(field, {}) if legacy_cells is not None and legacy_field(field) else None
+    numeric = op != "contains_literal" and (cell is not None or _is_numeric_field(field))
+    value = cell.get("value") if cell is not None else _field(row, field, period, instruments)
     if numeric:
         value = _number(value)
     if (
         op == "between"
         and "unit" in node
         and not _is_missing(value)
-        and node["unit"] != _field_unit(row, field, period)
+        and node["unit"]
+        != (cell.get("unit") if cell is not None else _field_unit(row, field, period))
     ):
         return False
     return _eval_leaf(node, op, value, numeric=numeric)

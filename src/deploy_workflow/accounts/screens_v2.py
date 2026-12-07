@@ -137,6 +137,8 @@ def _variant(value: object, tag: str, variants: Mapping[str, tuple[str, ...]]) -
     keys = variants[variant]
     if variant == "portfolio" and _choice(value.get("portfolioScope"), "standing", "run") == "run":
         keys = (*keys, "runFolder")
+    if variant == "sector" and value.keys() == {"kind", "value"}:
+        value = {"kind": "sector", "sector": value["value"]}
     obj = _object(value, (tag, *keys))
     for key in keys:
         _text(obj[key])
@@ -217,7 +219,7 @@ def validate_v2(record: object, *, stored_period: object = None) -> dict[str, An
             raise ScreenError(f"{key} must be a safe integer")
     _choice(one["lens"], "monitor", "screener", "charts_compare", "credit_risk", "qualitative")
     _text(one["subView"])
-    _variant(one["scope"], "kind", _SCOPES)
+    _variant(scope := one["scope"], "kind", _SCOPES)
     _variant(one["recommendationReference"], "kind", _REFERENCES)
     _variant(one["period"], "mode", _PERIODS)
     _choice(one["instrumentMatchMode"], "same_tranche", "any_tranche")
@@ -233,6 +235,8 @@ def validate_v2(record: object, *, stored_period: object = None) -> dict[str, An
         raise ScreenError("a desk default must be a shared screen")
     body = {key: one[key] for key in _REQUIRED} | flags
     body["period"] = _period(one["period"], stored_period)
+    if scope["kind"] == "sector" and "value" in scope:
+        body["scope"] = {"kind": "sector", "sector": scope["value"]}
     body["name"] = _text(_text(one["name"]).strip(), 80)
     body["notify"] = screens._notify(screens._kind(one.get("notify", {}), dict, "notify"), 207)
     if one.get("trend") is not None:

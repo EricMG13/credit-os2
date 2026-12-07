@@ -18,25 +18,31 @@ import json
 import logging
 import re
 import sqlite3
+import stat
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict, Unpack
+from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypedDict, Unpack, cast
 from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
 from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
+from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.coverage_vocabulary import fields
+from deploy_workflow.cp2_scorecard import FACTORS
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
 from deploy_workflow.signal import store as signal_store
 from deploy_workflow.signal.store import StoreError
 
 from . import coverage_typed
+from .coverage_engine import screens_v2_eval, statements
+from .coverage_engine.authz import AuthzDenied, Principal
 from .failure_streak import FailureStreak
 from .market import MarketStoreCorrupt
 from .screen_periods import change_label
@@ -52,7 +58,23 @@ READ = "/connected/notifications/read"
 LINKS = "/connected/signal-links"
 LINKED = "/connected/signal-linked"
 _Links = TypedDict("_Links", {"on_link_change": Callable[[], object] | None}, total=False)
+
+
+class _ScreenRequest(NamedTuple):
+    account: account_store.Account
+    v2: bool
+
+
 _MAX_BODY = 64 * 1024
+_V2_LEVEL_FIELDS = {
+    "rating.rank",
+    "rec.credit_score",
+    "rec.valuation_score",
+    "cp1.ratio.net_leverage",
+    *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
+    *(spec.id for spec in fields() if spec.periodic and spec.v1_column),
+    *(f"cp2.factor.{name}" for name in FACTORS),
+}
 MARKET_MEASURES = ("dm", "spread", "yield")
 _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
 
@@ -182,6 +204,13 @@ class _Reply:
         if cash is None or undrawn is None or cash[1] != undrawn[1]:
             return None
         return cash[0] + undrawn[0], cash[1]
+
+    def alert_cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
+        if (field := field.removeprefix("legacy:")) in MARKET_MEASURES:
+            measure = (self.three_year(issuer) or {}).get(field) or {}
+            value = _market_number(measure)
+            return (value, str(measure.get("unit") or "")) if value is not None else None
+        return self.liquidity(issuer) if field == LIQUIDITY else self.cell(field, issuer)
 
     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
@@ -852,6 +881,29 @@ def _log_skip(
     _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
 
 
+def _evaluate_legacy_item(
+    item: Mapping[str, Any],
+    tick: screens_v2_eval._Tick,
+    told: dict[str, str],
+    projection: Mapping[str, Any] | None = None,
+) -> screens_v2_eval.Result | None:
+    screen = screens_v2.project_v1(item["screen"])
+    if group := screen.get("periodGroup"):
+        screen["periodGroup"] = group.replace(":", "/", 1)
+    reply, news = tick.legacy()
+    if reply is None:
+        return None
+    if projection is not None:
+        news = {k: dict(v, recent=screens_v2_eval._stories(v)) for k, v in projection.items()}
+    found = evaluate(screen, reply, news, item["baseline"], tick.now, tick.marks)
+    if found is None:
+        _log_skip(screen["id"], screen, reply, news, told)
+        return None
+    names = {str(i["key"]) for i in reply.get("issuers", [])}
+    pending = frozenset(names) if tick.marks.pending is None and not _no_market(reply) else None
+    return *found, store_mod.MarketMarks(pending, frozenset(_matched(reply, names)))
+
+
 class Evaluator:
     """Evaluates after the inputs change: after a market read, a publication or a new Signal
     story. `probe` is a cheap fingerprint of those three; `build` makes the reply and the News.
@@ -863,6 +915,7 @@ class Evaluator:
         probe: Callable[[], str],
         build: Callable[[], tuple[dict[str, Any] | None, dict[str, Any] | None]],
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        **options: Unpack[screens_v2_eval.Options],
     ) -> None:
         self._store, self._probe, self._build, self._clock = store, probe, build, clock
         self._seen: str | None = None
@@ -872,6 +925,11 @@ class Evaluator:
         self._failures = FailureStreak(_LOGGER)  # the loop's passes
         self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
         self._skips: dict[str, str] = {}  # each screen's last logged skip reason
+        self._v2 = None
+        if (service := options.get("v2_service")) is not None:
+            if (lookup := options.get("account_lookup")) is None:
+                raise ValueError("v2_service requires account_lookup")
+            self._v2 = screens_v2_eval.EvaluationPass(service, lookup, options.get("local_user_id"))
 
     def tick(self) -> int:
         """Evaluate when the fingerprint changed since the last clean pass; the notifications
@@ -884,6 +942,13 @@ class Evaluator:
         (no notification changes)."""
         with self._lock:
             fingerprint = self._probe()
+            if (v2 := self._v2) is not None:
+                if fingerprint != self._seen:
+                    v2._v2_checked.clear()
+                    v2.attempts.clear()
+                self._seen = fingerprint
+                args = self._store, self._build, self._clock(), self._screen_failures, self._skips
+                return v2.run(*args)
             if fingerprint == self._seen:
                 if all(
                     item["baseline"] is not None or "filters" not in item["screen"]
@@ -969,6 +1034,9 @@ class Sources:
     read_at: Callable[[], str | None]
     signal_root: Path | None
     publication: Path
+    watchlists: WatchlistStore | None = None
+    portfolios: Callable[[], object] | None = None
+    signal_projection_path: Path | None = None
 
 
 def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -1059,21 +1127,36 @@ def probe(sources: Sources) -> str:
             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
             stories, links = SIGNAL_UNREADABLE, []
     library = [dataclasses.astuple(one) for one in sources.library()]
+    projection: str | tuple[int, int, int] = "missing"
+    if (path := sources.signal_projection_path) is not None:
+        try:
+            info = path.lstat()
+            if not stat.S_ISLNK(info.st_mode):
+                projection = info.st_mtime_ns, info.st_size, info.st_ino
+        except OSError as error:
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
+                _LOGGER.debug("The Signal projection could not be stated: %r", error)
+                projection = "unreadable"
     return fingerprint(
         digest,
         published,
         _market_read_at(sources),
         _catalog_version(sources),
         stories,
+        sources.watchlists.revision() if sources.watchlists is not None else None,
+        sources.portfolios() if sources.portfolios is not None else None,
+        projection,
         links=[links, library],
         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
     )
 
 
 @contextmanager
-def notifications(store: store_mod.Store, sources: Sources) -> Iterator[Evaluator]:
+def notifications(
+    store: store_mod.Store, sources: Sources, **options: Unpack[screens_v2_eval.Options]
+) -> Iterator[Evaluator]:
     """Run the evaluator on its own thread for the length of the block."""
-    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources))
+    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources), **options)
     evaluator.start()
     try:
         yield evaluator
@@ -1124,6 +1207,16 @@ def level_fields() -> frozenset[str]:
     )
 
 
+def _project_v1(screen: Mapping[str, Any]) -> dict[str, Any]:
+    projected = screens_v2.project_v1(screen)
+    if screen.get("schemaVersion") == 2:
+        notify = projected.get("notify")
+        levels = notify.get("levels", []) if isinstance(notify, Mapping) else []
+        if any(level.get("field") not in level_fields() for level in levels):
+            raise store_mod.ScreenError("v2_screen_requires_schema_2")
+    return projected
+
+
 def _check_levels(body: Any) -> None:
     """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
     levels = _guard(lambda: store_mod.validate(body), "validate screen")["notify"]["levels"]
@@ -1138,9 +1231,24 @@ def _spec_error(status: int, code: str, message: str) -> http_base.Reply:
     return http_base.Reply(status, {"error": code, "message": message})
 
 
+def _authorize_query(
+    store: store_mod.Store,
+    account: account_store.Account,
+    selectors: tuple[Mapping[str, Any], Mapping[str, Any]],
+) -> None:
+    scope, reference = selectors
+    try:
+        store.authorize_query(account.id, scope, reference)
+    except store_mod.AccessUnavailable:
+        _LOGGER.warning("screen query access check unavailable for account %s", account.id)
+        raise http_base.refuse(503, "Screen access could not be checked; try again.") from None
+    except AuthzDenied as error:
+        message = "no such screen" if error.status == 404 else error.message
+        raise http_base.refuse(error.status, message) from None
+
+
 def _spec_guard(call: Callable[[], Any], context: str) -> Any:
-    """`_guard` for the v2 PUT: the same faults, as the spec envelope. A schema-2 call cannot raise
-    V2SchemaRequired, so it has no branch here."""
+    """Translate schema-2 validation and Store failures to the workbench error envelope."""
     try:
         return call()
     except store_mod.AccessUnavailable:
@@ -1148,6 +1256,9 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
         raise _spec_error(
             503, "access_unavailable", "Screen access could not be checked; try again."
         ) from None
+    except AuthzDenied as error:
+        code = "not_found" if error.status == 404 else "forbidden"
+        raise _spec_error(error.status, code, error.message) from None
     except store_mod.ScreenError as error:
         raise _spec_error(400, "invalid_screen", str(error)) from None
     except store_mod.Forbidden as error:
@@ -1162,8 +1273,7 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
 
 
 def _check_v2_levels(body: Mapping[str, Any]) -> None:
-    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
-    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
+    """Accept native alert measures and numeric legacy ids; the store checks the shape."""
     notify = body.get("notify")
     levels = notify.get("levels") if isinstance(notify, Mapping) else None
     if not isinstance(levels, list):
@@ -1171,7 +1281,7 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
     allowed = level_fields()
     for level in levels:
         field = level.get("field") if isinstance(level, Mapping) else None
-        if not isinstance(field, str):
+        if not isinstance(field, str) or field in _V2_LEVEL_FIELDS:
             continue
         try:
             valid = screens_v2.legacy_field(field) in allowed
@@ -1213,62 +1323,179 @@ def _put_v2(
 
 
 def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
-    """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
-    (both, if present, agree). Any other query or header value, or a repeated header, is a 400;
-    only that PUT may carry either."""
-    if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
+    """Negotiate v2 for collection GET/POST and individual GET/PUT routes."""
+    screen_route = url.path == PREFIX or url.path.startswith(PREFIX + "/")
+    if not screen_route:
         if url.query or url.fragment:
             raise http_base.refuse(400, "Invalid request.")
         return False
-    headers = handler.headers.get_all("X-Coverage-Schema") or []
+    raw_headers = getattr(handler, "headers", None)
+    get_all = getattr(raw_headers, "get_all", None)
+    if callable(get_all):
+        headers = get_all("X-Coverage-Schema") or []
+    elif isinstance(raw_headers, Mapping):
+        headers = [
+            value for key, value in raw_headers.items() if key.lower() == "x-coverage-schema"
+        ]
+    else:
+        headers = []
     if url.fragment or url.query not in ("", "schema=2") or headers not in ([], ["2"]):
         raise http_base.refuse(400, "Invalid request.")
-    return bool(url.query) or bool(headers)
+    negotiated = bool(url.query) or bool(headers)
+    allowed = {"GET", "POST"} if url.path == PREFIX else {"GET", "PUT", "DELETE"}
+    if negotiated and handler.command not in allowed:
+        raise http_base.refuse(400, "Invalid request.")
+    return negotiated
+
+
+def _selectors(screen: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+    if screen.get("schemaVersion") == 2:
+        return screen["scope"], screen["recommendationReference"]
+    return {"kind": "all"}, {"kind": "none"}
+
+
+def _v1_listing(
+    store: store_mod.Store,
+    account: account_store.Account,
+) -> tuple[list[dict[str, Any]], int]:
+    return store.listing_v1_with_omitted(account.id, project_v1=_project_v1)
+
+
+def _collection_reply(
+    handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
+) -> http_base.Reply:
+    if handler.command == "GET":
+        if request.v2:
+            listed = []
+            for screen in store.listing_v2(request.account.id):
+                try:
+                    _authorize_query(store, request.account, _selectors(screen))
+                except http_base.Reply as error:
+                    if error.status in (403, 404):
+                        continue
+                    if error.status == 503:
+                        raise _spec_error(
+                            503,
+                            "access_unavailable",
+                            "Screen access could not be checked; try again.",
+                        ) from None
+                    raise
+                listed.append(screen)
+            return http_base.Reply(200, {"screens": listed})
+        screens, omitted = _v1_listing(store, request.account)
+        body: dict[str, Any] = {"screens": screens}
+        if omitted:
+            body["omittedV2Only"] = omitted
+        return http_base.Reply(200, body)
+    if handler.command == "POST":
+        return _create_screen(handler, store, request)
+    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+
+
+def _create_screen(
+    handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
+) -> http_base.Reply:
+    account = request.account
+    body = handler.json_body(_MAX_BODY)
+    if request.v2:
+        if not isinstance(body, dict):
+            raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+        _spec_guard(lambda: _check_v2_levels(body), "check levels")
+        created = _spec_guard(
+            lambda: store.create(
+                account.id, admin=account.profile_type == "admin", record=body, now=_now(), schema=2
+            ),
+            "POST screens (schema 2)",
+        )
+        return http_base.Reply(200, created)
+    _check_levels(body)
+    created = _guard(
+        lambda: store.create(
+            account.id, admin=account.profile_type == "admin", record=body, now=_now()
+        ),
+        "POST screens",
+    )
+    return http_base.Reply(200, created)
+
+
+def _individual_reply(
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    request: _ScreenRequest,
+    screen_id: str,
+) -> http_base.Reply:
+    account = request.account
+    admin = account.profile_type == "admin"
+    if not screen_id.isalnum() or len(screen_id) > 64:
+        raise http_base.refuse(404, "no such screen")
+    if handler.command == "GET":
+        found = _get_screen(store, request, screen_id)
+        return http_base.Reply(200, found)
+    if handler.command == "PUT":
+        updated = _update_screen(handler, store, request, screen_id, admin)
+        return http_base.Reply(200, updated)
+    if handler.command == "DELETE":
+        _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
+        return http_base.Reply(200, {"deleted": screen_id})
+    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, PUT, DELETE"})
+
+
+def _get_screen(store: store_mod.Store, request: _ScreenRequest, screen_id: str) -> dict[str, Any]:
+    account = request.account
+    if request.v2:
+        found = _guard(
+            lambda: store.get(account.id, screen_id, schema=2),
+            f"GET screens/{screen_id} (schema 2)",
+        )
+        _authorize_query(store, account, _selectors(found))
+        return cast(dict[str, Any], found)
+    return cast(
+        dict[str, Any],
+        _guard(
+            lambda: store.get(account.id, screen_id, project_v1=_project_v1),
+            f"GET screens/{screen_id}",
+        ),
+    )
+
+
+def _update_screen(
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    request: _ScreenRequest,
+    screen_id: str,
+    admin: bool,
+) -> dict[str, Any]:
+    account = request.account
+    if request.v2:
+        return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
+    body = handler.json_body(_MAX_BODY)
+    _check_levels(body)
+    return cast(
+        dict[str, Any],
+        _guard(
+            lambda: store.update(
+                account.id,
+                admin=admin,
+                screen_id=screen_id,
+                record=body,
+                now=_now(),
+                project_v1=_project_v1,
+            ),
+            f"PUT screens/{screen_id}",
+        ),
+    )
 
 
 def _screens_reply(
     handler: http_base.Handler,
     path: str,
     store: store_mod.Store,
-    account: account_store.Account,
-    v2: bool = False,
+    request: _ScreenRequest,
 ) -> http_base.Reply:
-    admin = account.profile_type == "admin"
     if path == PREFIX:
-        if handler.command == "GET":
-            # Spec 4.4: v1 lists only v1-representable screens and counts the rest. The count is
-            # sent when non-zero, so a store without v2-only screens keeps its v1 reply exactly.
-            screens, omitted = store.listing_v1_with_omitted(account.id)
-            listed: dict[str, Any] = {"screens": screens}
-            return http_base.Reply(200, listed | ({"omittedV2Only": omitted} if omitted else {}))
-        if handler.command == "POST":
-            body = handler.json_body(_MAX_BODY)
-            _check_levels(body)
-            made = _guard(
-                lambda: store.create(account.id, admin=admin, record=body, now=_now()),
-                "POST screens",
-            )
-            return http_base.Reply(200, made)
-        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+        return _collection_reply(handler, store, request)
     screen_id = path[len(PREFIX) + 1 :]
-    if not screen_id.isalnum() or len(screen_id) > 64:
-        raise http_base.refuse(404, "no such screen")
-    if handler.command == "PUT" and v2:
-        return _put_v2(handler, store, account, screen_id)
-    if handler.command == "PUT":
-        body = handler.json_body(_MAX_BODY)
-        _check_levels(body)
-        done = _guard(
-            lambda: store.update(
-                account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
-            ),
-            f"PUT screens/{screen_id}",
-        )
-        return http_base.Reply(200, done)
-    if handler.command == "DELETE":
-        _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
-        return http_base.Reply(200, {"deleted": screen_id})
-    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
+    return _individual_reply(handler, store, request, screen_id)
 
 
 def _read_ids(body: Any) -> list[int] | None:
@@ -1288,8 +1515,7 @@ def reply(
     handler: http_base.Handler,
     url: SplitResult,
     store: store_mod.Store | None,
-    account: account_store.Account | None,
-    signal_links: Callable[[], Mapping[str, Any]] | None = None,
+    account: account_store.Account | Principal | None,
 ) -> http_base.Reply | None:
     """The saved-screen and notification routes; None for any other path."""
     path = url.path
@@ -1298,7 +1524,14 @@ def reply(
         return None
     if store is None:
         raise http_base.refuse(404, "Saved screens are unavailable here.")
-    person = _signed_in(account)
+    principal = account if isinstance(account, Principal) else None
+    person = _signed_in(
+        principal.account
+        if principal
+        else account
+        if isinstance(account, account_store.Account)
+        else None
+    )
     v2 = _schema_2(handler, url)
     if path == NOTIFICATIONS:
         if handler.command != "GET":
@@ -1312,7 +1545,8 @@ def reply(
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
-    return _screens_reply(handler, path, store, person, v2)
+    request = _ScreenRequest(person, v2)
+    return _screens_reply(handler, path, store, request)
 
 
 # ---------------------------------------------------------------- Signal links (admin)

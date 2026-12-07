@@ -29,6 +29,15 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
 - **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
 
+## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
+
+- **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
+- **Reviews:** Codex adversary review 2 Medium (CP-1 crossing suppressed on tranche replacement; false crossing on RV row swap), fixed and re-reviewed pass; pre-merge `mx-architect` (Fable 5.2) pass, 0 High/Medium. Lows L1 (owner's screen hidden under schema 2 after its watchlist is unshared), L2, L3 parked for the end batch.
+- **Checks:** scoped Coverage/screens/HTTP suite with sockets 1,507 passed on `0904a4a70`; frozen evaluator key sha256 `9f1ff3da…` unchanged; lint-imports 5 kept; quality gate 0 findings.
+- **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
+- **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
+
+
 ## 2026-12-07 — Intel email sanitizer (#513)
 
 - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).

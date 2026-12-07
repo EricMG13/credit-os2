@@ -55,6 +55,7 @@ _RATIOS = {
     metric: (numerator, denominator, unit, names)
     for metric, numerator, denominator, unit, *names in (row.split("|") for row in _RATIO_ROWS)
 }
+RATIO_METRICS = tuple(_RATIOS)
 # Owner ruling 2026-12-06: leverage and coverage multiples are read only as stated in T4.9;
 # when unstated they are an explicit gap, never computed from statement lines.
 _STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_to_cash_interest"})
