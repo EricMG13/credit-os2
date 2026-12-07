@@ -50,9 +50,11 @@ search was run for the schedule, the holiday calendar, the write-back or the sta
 1. Revision 3's questions are answered (D406, D408–D411) and revision 4's seven readings are
    settled (ruling §5). Assign IDs to the schedule ruling, the history ruling and the B4.1
    review ruling; the documents name them in words until then.
-2. Record from `799803503` into brief A1: the `content_hash()` of every context JSON under
-   `tests/` and of the 21 web request goldens (AK-L1). Any hash recorded at `024cdd970` is void:
-   #571 changed all 21 goldens. No context JSON under `tests/` and no request golden is in
+2. Record from `799803503` into brief A1: the `content_hash()` of every context JSON (they live
+   under `cases/`: `cases/context/primary-full.json`, `cases/context/research-minimal.json`,
+   `cases/cpdr-context-cutoff/context.json`, not under `tests/`) and of the 21 web request
+   goldens (AK-L1; the expected values are recorded here). Any hash recorded at `024cdd970` is
+   void: #571 changed all 21 goldens. No context JSON and no request golden is in
    `git diff --name-only 8bd79fb4c 799803503`, so a hash recorded at `8bd79fb4c` still holds.
 3. No PR is open at `799803503` (the coordinator, 2026-12-07). #508, #509, #557, #558, #559 and
    #562 landed inside #572 (merge `672528e3b`); #570 and #571 were merged before it. Closed:
@@ -132,10 +134,11 @@ search was run for the schedule, the holiday calendar, the write-back or the sta
    Evidence page and the trace drawer showing a pinned `.csv` source's rows. Read at
    `799803503`, not run (spec F19): the run's Evidence page and the Evidence Hub
    (`/connected/library/evidence`, now on the base) list such a source as a file and do not draw
-   its rows, and the trace drawer shows a citation's quote or excerpt. So, under this step's
-   rule, the coordinator reports that to the owner before B3d is briefed and builds nothing for
-   it; a run with a pinned `.csv` source, opened in a browser, confirms the reading first if one
-   can be made offline.
+   its rows, and the trace drawer shows a citation's quote or excerpt. The owner answered with
+   D421: the run's Evidence page gains a download link for the pinned extract (the file as
+   saved; rows not drawn in the app), built in B3.2 (PR B3b), answer key AK-F16. A run with a
+   pinned `.csv` source, opened in a browser, confirms the F19 reading first if one can be made
+   offline.
 10. Size (L4). C-b, B3a, B4c and B4d were estimated at 780 to 800 lines, each out by up to
     half, so they take their named split by default (§4). Before briefing each, re-estimate it
     from the brief's file list at the then-current base; the halves ship as one PR only when the
@@ -174,7 +177,7 @@ writes tests asserting them and does not edit the expected values or weaken the 
 code fix starts with a test that fails for the reported cause. No test exhausts an OS limit.
 Every report ends with `Not verified:`. Targeted tests only, each run within five minutes (the
 Bash tool's timeout; this Mac has no `timeout` binary). Gate: `uv run python tools/quality_gate.py`.
-A task that edits a file under `web/` (A3, B2.3, B3.6, B4.2, C1, C2, C4a, C4b, C4c) also runs
+A task that edits a file under `web/` (A3, B2.3, B3.2, B3.6, B4.2, C1, C2, C4a, C4b, C4c) also runs
 `npm --prefix web run lint`, `npm --prefix web run typecheck` and vitest on the test files its
 row names (`npm --prefix web exec vitest run <files>`), and reports each exit code
 (`docs/QUALITY-GATE.md:178-194`). A PR lands green: a task that turns an existing test red
@@ -186,7 +189,7 @@ Reviewer legend: P = `mx-precise` task review; A = `mx-adversary` (sensitive cod
 F = `mx-feature` scoped re-review or docs batch.
 
 Size. Each PR is at most 800 changed lines (lock files excluded), measured with the gate command
-before it is opened. The figures below are the architect's estimates of source plus tests; none
+before it is opened. PR 0 is docs only (about 1,574 added lines) and is exempt from the cap. The figures below are the architect's estimates of source plus tests; none
 was measured and each may be out by half. There are twenty slices and PR 0. Two adjacent slices
 may ship as one PR when their measured total is at most 800; a slice that measures over 800
 takes its named split, and the six of pre-flight step 10 take theirs by default.
@@ -219,7 +222,7 @@ takes its named split, and the six of pre-flight step 10 take theirs by default.
 
 | Task | Files | Agent | Review | Notes |
 |---|---|---|---|---|
-| 0.1 | `docs/rulings/2026-12-07-last-items.md` (section 5 as the owner settled it: D412, D413, five defaults standing; D414, D415) | controller | F (batched) | Lands first. Each amendment of ruling §3 to `AGENTS.md` or to an earlier ruling travels with the PR that makes it true (B1a, B3b, B3d, B4c, C-b1, D), each adding no line to `AGENTS.md` (spec F18). |
+| 0.1 | `docs/rulings/2026-12-07-last-items.md` (section 5 as the owner settled it: D412, D413, five defaults standing; D414, D415) | controller | F (batched) | Lands first. Each amendment of ruling §3 to `AGENTS.md` or to an earlier ruling travels with the PR that makes it true (B1a, B3b, B3c, B3d, B4c, C-b1, D), each adding no line to `AGENTS.md` (spec F18). |
 
 ### PRs A-a, A-b — launcher fields (spec §1)
 
@@ -309,7 +312,7 @@ pinned method hash. Same-file sequencing inside this plan: B3.2 and B3.6 edit
 | Task | Files | Agent | Review | Tests | Key | Depends |
 |---|---|---|---|---|---|---|
 | B3.1 Row-list contract, `scope`, reply rule, verification, receipt `/2` | `src/deploy_workflow/sector_rv_refresh.py`; `tests/test_sector_rv_refresh.py`, new `tests/test_sector_rv_selective_answer_key.py` | mx-feature | P + A (D383) | those files; `mutmut` on the row-list and command-line builders | AK-F1..F7, F10, F11 | B1b, D414 |
-| B3.2 Run selection, extract pinning and resume | new `src/deploy_workflow/rv_run_selection.py`; `owners/cpos_launch.py` (`_resume_sector_rv`, `_sector_rv_check`, `_apply_sector_rv`, `:860-996`; receipt write `:2025-2026`) | mx-feature | P | launch RV tests | AK-F8, F13, F14, spec §3.4 | B2b, B3.1 |
+| B3.2 Run selection, extract pinning and resume | new `src/deploy_workflow/rv_run_selection.py`; `owners/cpos_launch.py` (`_resume_sector_rv`, `_sector_rv_check`, `_apply_sector_rv`, `:860-996`; receipt write `:2025-2026`); D421's download link: `web/src/pages/connected/report/EvidenceSources.tsx`, `src/deploy_workflow/credit_os/evidence.py` (`:705-757`) | mx-feature | P | launch RV tests; the Evidence page tests (`web/src/pages/connected/report/EvidenceSources.test.tsx`) | AK-F8, F13, F14, F16, spec §3.4 | B2b, B3.1 |
 | B2.4 Rule text (from B2b; revision 7, N3) | `docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md` (dated pointer at §1.5 to ruling §3) | controller | F | — | ruling §3 | B3.2, same PR |
 | B3.3 Rule test: Coverage starts no refresh; workbook-writer scan extended to `react_frontend/` (spec §3.5) | `tests/test_repo_rules.py` (`:305-314`) or a new test beside it | mx-scaffold | P | that file | AK-F12 | — |
 | B3.4 `docs/TODO.md` item 26 text, Work PC acceptance steps | `docs/TODO.md:90` | controller | F | — | spec §3.6 | B3.1 |
@@ -478,8 +481,9 @@ C-a   (normal PR, not a sub-session: D422)        D   (own sub-session)
 ```
 
 B1a waits for A-a; B2c for A-b and C-b1; B3b for C-b2; B3a and everything after it for D414.
-Only C-a and D share no source file with another step, so only they may run as sub-sessions,
-each in its own worktree and branch with its own test database. C-a was re-checked at
+Only D shares no source file with another step, so only D runs as a sub-session, in its own
+worktree and branch with its own test database. C-a is a normal PR in the owning session (D422).
+C-a was re-checked at
 `799803503`, with the Workbench re-host (M7) and #572's Library and Workbench changes on the
 base: its files are `IssuerNameLink.tsx`, `libraryTable/columns.tsx`,
 `LibraryTable.tsx`, `workbench/ScreenerPreview.tsx`, `CoverageWorkbench.tsx`,
@@ -487,24 +491,21 @@ base: its files are `IssuerNameLink.tsx`, `libraryTable/columns.tsx`,
 `MarketFileSettings.tsx`, `workbench/ScopeBar.tsx`, `workbenchTypes.ts` and the new
 `RvBookStatus.tsx`. Those source files are disjoint as long as B4.2 stays out of
 `CoverageWorkbench.tsx` and C2 reads `runFolder` (`workbenchTypes.ts:161`) without editing
-`workbenchTypes.ts`; a brief that breaks either condition ends C-a's sub-session.
+`workbenchTypes.ts`; a brief that breaks either condition is returned to the coordinator.
 
 One test file is not disjoint: `workbench/CoverageWorkbench.shell.test.tsx`. C2 changes the
 Monitor summary's row header (`CoverageWorkbench.tsx:168-170`), which that test finds by its
 exact name (`:88`, `:107`; its fixture row has no report, so the header gains "No report yet"),
-and B4.2 replaces the text it asserts at `:120`. Each task ports its own lines (§3). The
-sub-session rule is "shares no file with another step", so read strictly C-a no longer
-qualifies, although the two edits are to different lines and B4d is the chain's last PR, behind
-D414. The coordinator rules before C-a is dispatched: either C-a runs as a sub-session that
-must be merged before B4d is briefed, or it runs in the owning session. Until that ruling C-a
-is not started as a sub-session. D is unaffected. A, B and C-b/C-c share
+and B4.2 replaces the text it asserts at `:120`. Each task ports its own lines (§3). D422: C-a
+is a normal PR in the owning session, and whichever of C-a and B4.2 lands second ports the
+shell test. D is unaffected. A, B and C-b/C-c share
 `react_frontend/__init__.py`, `market_match.py`,
 `context.py`, `run_start/submissions.py`, `api.ts` and files under `start/`, so they stay in
 the owning session.
 
 ## 6. Fix rounds, finish and merge
 
-- At most two Sonnet fix rounds per task; a third goes to `mx-autonomous` then a fresh
+- At most two `mx-feature` fix rounds per task; a third goes to `mx-autonomous` then a fresh
   `mx-feature`; no fourth: the open findings go to the owner. Only a round fixing a High or
   Medium finding counts. Low and Info findings ride with the next fix or one batch at the end.
 - Per PR, in order: quality gate, and for a PR with a file under `web/` the lint, typecheck and
@@ -517,7 +518,7 @@ the owning session.
   (B2.2); the rows-file and command-line builders (B3.1, B4.4); the Mid function (B3.5);
   `market_writeback.py` (B4.5); the day's-snapshot function (B4.6); the due rule (B4.1); the
   gate module (C3a).
-- Analyst-visible PRs (A-b, B2c, B3c, B3d, B4d, C-a, C-b1, C-c) complete only with the app
+- Analyst-visible PRs (A-b, B2c, B3b, B3c, B3d, B4d, C-a, C-b1, C-c) complete only with the app
   running in a real browser on the candidate, the `AK-*` examples asserted there and Impeccable
   applied.
 - Each PR description carries the scoped pre-merge checklist derived from its diff, the review
@@ -535,11 +536,11 @@ the owning session.
 | Excel requests every BDP cell on open, so neither the row list nor the market-only scope bounds usage | B3, B4 | Gate D414 (§2A): asked before B3 and B4 are briefed; the whole-book fallback then goes to the owner. If it is found only at acceptance, the outside-the-request check fails every `market` slot and says why |
 | The Work PC command cannot restrict a refresh to columns | B4.4 | Gate D414; D386 is then not deliverable as written and the B4 half of the fallback goes to the owner |
 | No PR is open at `799803503`, but `origin/main` moves again before a dispatch and shifts a cited line or a shared file | every task | Pre-flight step 3 is repeated before each PR's first dispatch; the brief cites the then-current lines |
-| C2 and B4.2 both port `CoverageWorkbench.shell.test.tsx`, so C-a is not file-disjoint from B4d | C-a, B4d | §5: the coordinator rules before C-a is dispatched; each task ports only its own lines |
+| C2 and B4.2 both port `CoverageWorkbench.shell.test.tsx` | C-a, B4.2 | D422 (§5): C-a is a normal PR; the second of C-a and B4.2 to land ports the shell test; each task ports only its own lines |
 | A run started before B1.2 with a Loans-layout workbook is refused on resume | B1.2 | Stated in spec §3.2; the message tells the analyst to start a new run |
 | The extract's CSV pages read differently from the workbook's sheet page for CP-0, CP-3, CP-6 | B3.2 | Offline proof is deterministic only; a live run is the owner's paid action |
 | The Credit Snapshot gains a Valuation peers block and a computed Mid, so the sheet's layout below the peers table changes | B3.5 | Pre-flight step 9 fixes the cells; fidelity check on the rendered workbook; ruling Q-V2, Q-S4 |
-| The full peer set is reachable only through Evidence and the trace drawer (D413); read at `799803503` they list a pinned extract as a file and do not draw its rows (spec F19), so the Snapshot's "Shown" line points at a file name | B3.5 | Pre-flight step 9: the coordinator reports it to the owner before B3d is briefed; nothing is built for it |
+| The full peer set is reachable only through Evidence and the trace drawer (D413); read at `799803503` they list a pinned extract as a file and do not draw its rows (spec F19), so the Snapshot's "Shown" line points at a file name | B3.2, B3.5 | Owner answered with D421: the run's Evidence page gets a download link for the extract (B3.2, AK-F16); rows are not drawn; no new exception |
 | Analysts can no longer see the cap they approve | C3a | Owner-approved (D379) |
 | A merge between the service gate and its page leaves analysts unable to Submit | C3a, C4a | Both ship in C-b1; AK-C15 is asserted in a browser on that PR |
 | A merge between the run-detail gate and the run page tells analysts the budget journal could not be read | C3a, C4c | Both ship in C-b1, in the same half if it splits; AK-C16 is asserted in a browser on that PR |
@@ -587,5 +588,3 @@ AK-R13's test belongs; whether the desk can be read while a meta request is answ
 the Workbench names a `snapshotRevision` in its meta requests, and what a rebuild per account
 costs (the fallback of §2 step 4); that no B2 task calls the selector from production code
 (read from the file lists only); no test or gate was run for this document.
-
-Revision 8a (coordinator, 2026-12-07): D421 adds to B3.2 (B3b) a download link for the pinned peer extract on the run's Evidence page (`report/EvidenceSources.tsx`, `credit_os/evidence.py`), answer key: a run with an extract offers one link whose bytes equal the pinned file's sha256. D422: C-a is a normal PR; the second of C-a/B4.2 to land ports the shell test.

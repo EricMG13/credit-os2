@@ -235,7 +235,8 @@ recorded as the owner's on the coordinator's relay; that the full peer set can b
 Evidence page and in the trace drawer (D413) is not confirmed: read at `origin/main`
 `799803503`, not run, the run's Evidence page and the Evidence Hub list a pinned source as a
 file and do not draw its rows, and the trace drawer shows a citation's quote or excerpt (spec
-F19), which the coordinator takes to the owner before plan B3d is briefed; the "stale" word on the Workbench status is the
+F19); the owner answered with D421 (a download link for the pinned extract on the run's
+Evidence page, built in plan B3.2), and the link itself was not run; the "stale" word on the Workbench status is the
 architect's reading of the re-host, not an owner decision; the amended rulings' wording at the
 places section 3 points to was located, not re-read in full; `AGENTS.md`'s line count was read, its test was not run; the real workbook, where it lives
 and SIFMA's dates were not available; no code was run.

@@ -62,7 +62,7 @@ Facts that differ from the coordinator's inputs:
 | F16 | History is keyed by the workbook's stated date. An undated read is stored under its UTC read date as `read_time`, which no point-in-time cutoff accepts. Under D400 a v3 book states no date, so the schedule needs a dated source of its own. | `react_frontend/market_history.py:58`, `:222-227` |
 | F17 | No module of `src/` or `react_frontend/` uses `zoneinfo`. `tzdata` is locked only through `python-dateutil` and is not a declared dependency; Windows has no zone database of its own. | `uv.lock:896-901`, `:1045`; `pyproject.toml:6-12` |
 | F18 | `AGENTS.md` is 200 lines and a repo test caps its length, so an amendment to it must add no line. | `tests/test_repo_rules.py:214-216` |
-| F19 | Read at `799803503`, not run: the run's Evidence page lists each pinned source as a file (name, type, the citations that name it, the modules that read it, hash) and offers no control to open one; the Evidence Hub (on the base since #572) lists the same files across runs, each linking to its run's Evidence page; the trace drawer shows a citation's quote or excerpt and its cited pages as text. None draws a file's rows. So a pinned selection extract would be listed as a `.csv` file, and D413's "available on the run's Evidence page and in the trace drawer" holds for the file, not for its up to 30 rows (§3.4A; plan §2 step 9). | `credit_os/evidence.py:705-757`; `react_frontend/library_evidence.py:59-102`; `report/EvidenceSources.tsx:438-455`; `sourceFiles.ts:24-27`, `:66-73`; `report/traceCitations.ts:174-180`; `report/Evidence.t21.test.tsx:58-77` |
+| F19 | Read at `799803503`, not run: the run's Evidence page lists each pinned source as a file (name, type, the citations that name it, the modules that read it, hash) and offers no control to open one; the Evidence Hub (on the base since #572) lists the same files across runs, each linking to its run's Evidence page; the trace drawer shows a citation's quote or excerpt and its cited pages as text. None draws a file's rows. So a pinned selection extract would be listed as a `.csv` file, and D413's "available on the run's Evidence page and in the trace drawer" holds for the file, not for its up to 30 rows. The owner answered with D421: the run's Evidence page gains a download link for the pinned extract, the file as saved; its rows are still not drawn in the app (§3.4A, AK-F16; plan B3.2). | `credit_os/evidence.py:705-757`; `react_frontend/library_evidence.py:59-102`; `report/EvidenceSources.tsx:438-455`; `sourceFiles.ts:24-27`, `:66-73`; `report/traceCitations.ts:174-180`; `report/Evidence.t21.test.tsx:58-77` |
 
 ## 1. Launcher fields (D352–D355, D381) — PRs A-a, A-b
 
@@ -128,7 +128,7 @@ Invariant: every new field is inside the context bytes the summary digest covers
 
 | ID | Example | Expected |
 |---|---|---|
-| AK-L1 | Every context JSON under `tests/` and the web goldens, as on `799803503`, loaded and dumped | Bytes identical; `content_hash()` equal to the value the coordinator records in the brief |
+| AK-L1 | Every context JSON under `cases/` (`cases/context/primary-full.json`, `cases/context/research-minimal.json`, `cases/cpdr-context-cutoff/context.json`) and the 21 web request goldens, as on `799803503`, loaded and dumped | Bytes identical; `content_hash()` equal to the value the coordinator records in plan pre-flight step 2 and so in brief A1 (the expected values are recorded there, not here) |
 | AK-L2 | `sector_l1="Industrials"`, `sector_l2="Industrial Services"`, `sector="Industrial Services"` | Valid. With `sector="Industrials"`: refused at `identity.sector` |
 | AK-L3 | `sector_l1="Industrials"`, `sector_l2="Media"` | Refused at `identity.sector_l2` |
 | AK-L4 | `sector_l1=""`, `sector_l2="Media"` | Refused at `identity.sector_l2` |
@@ -302,12 +302,15 @@ D384 replaces D380. The peer rows of "Peers and relative value" are the run's RV
 first ten in selection order (D410), not CP-1C's or CP-DR's named peers (F12), which move to a
 block of their own. This amends CS-R10, for these rows CS-R11, and for the peer Mid the "nothing
 is computed on the Snapshot" lines (`docs/rulings/2026-12-03-credit-snapshot-redesign.md:197`,
-`:300`, `:319`; ruling §3, the ninth exception). The full selected set, up to 30 loans, is drawn
+`:300`; ruling §3, the ninth exception). The full selected set, up to 30 loans, is drawn
 on no report page: it is available only on the run's Evidence page and in the trace drawer,
-which already draw source material (D413). Nothing is built for it and no delivery exception is
-added. Read at `799803503` (F19), those two surfaces list the extract as a file and do not draw
-its rows: the coordinator takes that to the owner before B3d is briefed (plan §2 step 9), and
-this section stands as written until the owner answers.
+which already draw source material (D413). No delivery exception is added. Read at
+`799803503` (F19), those two surfaces list the extract as a file and do not draw its rows. The
+owner answered with D421: the run's Evidence page gains a download link for the pinned extract
+(the file as saved; its rows are not drawn in the app), implemented in B3.2 (PR B3b) in
+`web/src/pages/connected/report/EvidenceSources.tsx` and
+`src/deploy_workflow/credit_os/evidence.py`. The trace drawer is unchanged. Answer key AK-F16
+(§3.4 table).
 
 | Part | Rule |
 |---|---|
@@ -377,6 +380,7 @@ with 11. Issuer loans rows 6–7; peers rows 10, 14, 21.
 | AK-F13 | Resume of AK-F8's folder; then with one byte of the selection CSV changed | First: the same two keys pinned, the refresher not called, selection equal to the receipt's. Second: launch refused naming the extract |
 | AK-F14 | Static v3 workbook (no formulas) | Receipt `replay_fixture`; the two CSVs pinned as in AK-F8; the refresher not called |
 | AK-F15 | Run expectations for AK-F3 | Item `sector-rv-refreshed` states "2 issuer loans; 3 peer loans" and the step |
+| AK-F16 | The run of AK-F8 with a pinned extract; the same run's Evidence page; a run with no extract | The run's Evidence page offers exactly one download link for the extract; the downloaded bytes' sha256 equals the sha256 the receipt and the pin record for the file; the rows are not drawn. A run with no extract offers none (D421) |
 
 ## 3A. Scheduled whole-book refresh (schedule ruling, D386, D388, D389, D399, D406, D408, D411, D412) — PRs B4a–B4d
 
@@ -424,7 +428,7 @@ a `book` refresh was written at 09:00 that day, unless the row says otherwise.
 | AK-D3 | App started 2026-12-08 08:00, the 21:00 slot of 2026-12-07 never ran; app started 2026-12-08 23:30 with no 21:00 row; 2026-12-09 00:00:00 with that slot never started | Nothing runs before 09:00 and there is no row for (`2026-12-07`, `21:00`); the 21:00 slot runs once (D411), its attempt and stamp dated `2026-12-08` even if it finishes after midnight; nothing due |
 | AK-D4 | 09:00 on Saturday 2026-12-12; on 2026-12-25; on Monday 2026-12-28, a UK bank holiday | Not due; not due, state `skipped: Christmas Day`; due |
 | AK-D5 | Two `Desk` objects on one store at 09:00:05; a restart at 09:20 with the row still `started`; a row for 13:00 of any status and the clock set back to 13:05 | The fake is invoked exactly once; after the restart it is not invoked and the slot shows `interrupted`; not due |
-| AK-D6 | 13:00 slot; `~$Desk RV.xlsx` exists until 13:35; on another day it is still there at 16:50 | The checks at 13:00, 13:10, 13:20 and 13:30 write no row and invoke nothing, `waiting_reason` beginning "RV Book is open in Excel"; one invocation at 13:40, with write-back. Other day: nothing before 16:50; then one invocation, attempt `refreshed` with no `written_sha256` and `desk_file == "open"`, the desk's file byte-identical, the stored book holding the refreshed values dated that day with `refresh_time`, slot state `stored only`; the 17:00 slot is due at 17:00 |
+| AK-D6 | 13:00 slot; `~$Desk RV.xlsx` exists until 13:35; on another day it is still there at 16:50 | The checks at 13:00, 13:10, 13:20 and 13:30 write no row and invoke nothing, `waiting_reason` beginning "RV Book is open in Excel"; one invocation at 13:40, with write-back. Other day: nothing before 16:50; then one invocation, attempt `refreshed` with no `written_sha256` and `desk_file == "open"`, the desk's file byte-identical, the stored book holding the refreshed values dated that day with `refresh_time`, slot state `stored only`; the 17:00 slot is due at 17:00. If that 13:00 refresh is still running at 17:00 (T-7 and S-D2 allow up to 1,800 s), the 17:00 slot waits until the running refresh ends, then runs once; it never runs concurrently with it (coordinator reading, not an owner ruling) |
 | AK-D7 | The fake succeeds at 17:00 and replies `bdp_cells_refreshed: 484` | Attempt `refreshed`; the desk file's sha256 equals the output's; `previous.xlsx` holds the earlier bytes; the stored book is dated 2026-12-08 with `date_source == "refresh_time"` |
 | AK-D8 | In a `market` slot the fake changes a `Size ($Mn)` Bloomberg cell; in another its output holds a typed value where the input has a formula | `failed`, "refresher changed Bloomberg cells outside the request"; `failed` at T-9 step 1. The desk's file is byte-identical in both |
 | AK-D9 | The desk's file is rewritten with other bytes while the fake runs | `failed`, "RV Book was saved during the refresh; the desk's save is kept"; the file holds the desk's bytes |
@@ -639,7 +643,7 @@ also stands for Reader on every read route.
 | AK-C5 | Analyst Submit of an approved Full summary with no `X-Shown-Cap` | 200; the run record's `cap` equals the Full cap; the reply has no `cap` |
 | AK-C6 | Admin Submit with no `X-Shown-Cap` | 400, as on main |
 | AK-C7 | The fixture run ends capped | Analyst: "Stopped at run limit". Admin: main's wording |
-| AK-C8 | Leak scan: as Analyst and as Reader, call every JSON route in the route table against the fixture, the routes #572 put on the base included: the Library reply and the Evidence Hub route `/connected/library/evidence` (`react_frontend/__init__.py:700-724`; `library_evidence.py:17`) and the Signal companion routes under `/connected/signal` (`signal_companions.py:26`) | No body contains `7.31`, `1.07`, `8.38`, `USD`, `cap_usd`, `submission_caps_usd`, or a key named `cap`, `spent`, `settled_spent`, `estimate` or `hold` |
+| AK-C8 | Leak scan: as Analyst and as Reader, call every JSON route in the route table against the fixture, the routes #572 put on the base included: the Library reply and the Evidence Hub route `/connected/library/evidence` (`react_frontend/__init__.py:700-724`; `library_evidence.py:17`) and the Signal companion routes under `/connected/signal` (`signal_companions.py:26`) | No body contains `7.31`, `1.07`, `8.38`, `cap_usd`, `submission_caps_usd`, or a key named `cap`, `spent`, `settled_spent`, `estimate` or `hold`. The string `USD` is scanned for only in cost fields and free text (reasons, events, messages); currency fields such as `Currency: USD` on Coverage rows (R10) and the size currency (`query_engine.py:54`) are exempt, so they do not fail the scan |
 | AK-C9 | Reason stored as "the run's cap is now USD 25, not the one the summary showed; review the run again" | Analyst sees "The run limit changed since this summary. Review the run again." |
 | AK-C10 | Navigation rail | Admin: Admin link. Analyst, Reader: none |
 | AK-C11 | An admin route called by an Analyst | 403 |
@@ -702,8 +706,8 @@ seven readings are settled too (ruling §5): Q-D7 is replaced by D412 (§3A T-5,
 D413 (no report peer list, no tenth exception); Q-D8 (store-only at the window's last mark),
 Q-D9 (the Admin notice is in the app only), Q-D10 (a book opened during a refresh), Q-V2 (the
 Valuation peers block holds names only) and Q-S4 (no computed Mid on the issuer's own rows)
-stand as applied (owner, 2026-12-07). One finding of this revision goes back to the owner
-through the coordinator, as a report and not a new question: F19, on what D413 rests on.
+stand as applied (owner, 2026-12-07). F19, on what D413 rests on, was taken to the owner
+and answered with D421 (a download link for the pinned extract on the run's Evidence page; plan B3.2).
 
 Assumptions stated, not asked: those of ruling §5, with S-D5 (§3A T-5), S-D6 (§3A T-10), S-V2
 (§3.4A), S-P1 (§4.6) and S-X1 (§5).
