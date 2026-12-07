@@ -709,9 +709,14 @@ def _check_regular_file(path: Path) -> None:
 
 def _retain_bytes(path: Path, raw: bytes) -> None:
     if not path.is_symlink() and path.is_file():
-        with path.open("rb") as handle:
-            if handle.read(len(raw) + 1) == raw:
-                return
+        try:
+            with path.open("rb") as handle:
+                if handle.read(len(raw) + 1) == raw:
+                    return
+        except OSError as error:
+            log.warning(
+                "could not read retained file %s (%s); replacing", path.name, type(error).__name__
+            )
     write_bytes_atomic(path, raw)
 
 
