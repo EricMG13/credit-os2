@@ -35,6 +35,7 @@ from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+from deploy_workflow.intel.leak_guard import BLOCKED_PORTAL_HOST, contains_portal_host
 from deploy_workflow.platform_io import fsync_directory
 from deploy_workflow.prose_checks import LIST_MARKER, _strip_comments
 from deploy_workflow.research import pdf_extract, webfetch
@@ -706,6 +707,18 @@ def _check_regular_file(path: Path) -> None:
         raise _IndexDamaged(_INDEX_DAMAGED_MSG)
 
 
+def _retain_bytes(path: Path, raw: bytes) -> None:
+    if not path.is_symlink() and path.is_file():
+        with path.open("rb") as handle:
+            if handle.read(len(raw) + 1) == raw:
+                return
+    write_bytes_atomic(path, raw)
+
+
+def _portal_refusal(url: str) -> str | None:
+    return BLOCKED_PORTAL_HOST if contains_portal_host(url) else None
+
+
 def _read_index_bytes(path: Path) -> bytes:
     _check_web_dir(path.parent)
     _check_regular_file(path)
@@ -938,9 +951,9 @@ class RunWebBudget:
             self._check_commit_capacity(len(body))
         _check_web_dir(self._web_dir)
         self._web_dir.mkdir(parents=True, exist_ok=True)
-        write_bytes_atomic(self._web_dir / body_name, body)
+        _retain_bytes(self._web_dir / body_name, body)
         if pdf_text is not None:
-            write_bytes_atomic(self._web_dir / f"{item.sha256}.pdf.txt", pdf_text.encode("utf-8"))
+            _retain_bytes(self._web_dir / f"{item.sha256}.pdf.txt", pdf_text.encode("utf-8"))
         with self._lock:
             self._check_commit_capacity(len(body))
             _append_index_row(self._web_dir, item)
@@ -1311,6 +1324,8 @@ class WebLookup:
     def _checked_url(self, url: str) -> webfetch.SplitUrl | Refused:
         if len(url) > MAX_URL_CHARS:
             return Refused(f"the url is longer than {MAX_URL_CHARS} characters")
+        if (reason := _portal_refusal(url)) is not None:
+            return Refused(reason)
         try:
             split = webfetch.check_url(url)
         except webfetch.UrlRefused as refusal:
@@ -1407,6 +1422,7 @@ class WebLookup:
             clock=self._runtime.clock,
             host_allowed=self._allowed if is_primary else _is_public_domain_host,
             host_denied=self._denied,
+            redirect_refusal=_portal_refusal,
             headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": ACCEPT},
         )
         if record.reason is not None or body is None or record.sha256 is None:

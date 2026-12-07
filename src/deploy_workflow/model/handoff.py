@@ -66,6 +66,7 @@ from deploy_workflow.handoff_contract import (
     verify_admitted_signal,
 )
 from deploy_workflow.intel.leak_guard import (
+    BLOCKED_PORTAL_HOST,
     CPNEWS_ALLOWED_PILLARS,
     check_outbound_text,
     contains_portal_host,
@@ -1485,11 +1486,7 @@ class ModuleTools:
         return self._web_result(result, "sec_efts_search")
 
     def signal_search(self, query: str, limit: int = 10) -> str:
-        if (
-            self.lookup is None
-            or not self.allow_signal_search
-            or self.lookup.runtime.signal_search is None
-        ):
+        if self.lookup is None or not self.allow_signal_search:
             return "ERROR: signal_search is not offered to this module"
         if not isinstance(query, str):
             return "ERROR: query must be text"
@@ -1761,6 +1758,8 @@ class ModuleTools:
         A page already retained (a cache hit) made no request, so it records nothing."""
         host = _SEC_HOSTS.get(tool, "data.sec.gov") if tool != "fetch_page" else _host_of(url)
         if isinstance(result, Refused):
+            if result.reason == BLOCKED_PORTAL_HOST:
+                return self._blocked_leak_reply(tool, url, result.reason)
             self._web_event(host, refused=result.reason[:300])
             return f"ERROR: {result.reason}"
         if self.lookup_dir is None:
