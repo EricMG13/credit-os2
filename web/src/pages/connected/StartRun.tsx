@@ -739,10 +739,9 @@ function IntakeForm({
       if (!identity.sector?.trim()) manualSectorRef.current = false;
       clearRvMatch();
     }
-    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
+    const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector_l1);
     setContext((previous) => {
-      // A chosen sector belongs to the name it was chosen for unless the analyst set it: it does
-      // not follow a changed name.
+      // A name change clears only a sector the old name's RV Book match filled.
       const kept = issuerChanged
         ? dropKeys(previous.identity, clearSector ? ["sector_l1", "sector_l2"] : [])
         : previous.identity;

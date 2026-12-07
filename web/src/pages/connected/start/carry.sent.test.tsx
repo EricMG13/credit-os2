@@ -84,11 +84,12 @@ const base = {
   identity: { issuer_name: "Northbridge", issuer_id: "northbridge" },
 };
 
-async function openContext() {
+async function openContext(rename = "") {
   render(<StartRun mode="live" navigate={vi.fn()} from="earlier" />);
   expect(await screen.findByText("a.txt")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ana L" } });
   fireEvent.change(screen.getByLabelText("As-of date"), { target: { value: "2025-03-31" } });
+  if (rename) fireEvent.change(screen.getByLabelText("Issuer name"), { target: { value: rename } });
   fireEvent.click(screen.getByRole("button", { name: "Continue to purpose" }));
   await screen.findByRole("heading", { name: "Purpose" });
 }
@@ -239,11 +240,11 @@ it("B26 a preset run's focus is offered and checked against the modules kept, no
 });
 
 /** The identity of the first summary sent, after a run carrying only free-text sector "Industrials" is opened. */
-async function sentFromLegacy(match?: unknown) {
+async function sentFromLegacy(match?: unknown, rename = "") {
   const run = { as_of: "2024-12-31", pathway: "lite_credit_assessment", case_kind: "public" };
   const identity = { ...base.identity, sector: "Industrials" };
   const bodies = service({ identity, run }, "basic", match);
-  await openContext();
+  await openContext(rename);
   fireEvent.click(screen.getByRole("button", { name: "Continue to context" }));
   await screen.findByRole("heading", { name: "More context" });
   fireEvent.click(screen.getByRole("heading", { name: "Issuer details" }));
@@ -257,8 +258,8 @@ async function sentFromLegacy(match?: unknown) {
   return (bodies[0] as Body).context.identity as Record<string, unknown>;
 }
 
-it("D428 a copied free-text sector naming a BICS value is a hint, not a selection, and is not sent as level 1", async () => {
-  const identity = await sentFromLegacy();
+it("D428 a copied free-text sector naming a BICS value is a hint, not a selection, not sent as level 1, and survives a name change", async () => {
+  const identity = await sentFromLegacy(undefined, "Northbridge Holdings");
   expect(screen.getByText("Earlier run: Industrials. Choose a sector.")).toBeTruthy();
   expect(identity.sector).toBe("Industrials");
   expect(identity).not.toHaveProperty("sector_l1");
