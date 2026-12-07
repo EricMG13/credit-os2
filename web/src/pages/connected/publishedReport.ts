@@ -10,9 +10,19 @@ import { withUnit } from "./moneyUnits";
 export { unitLabel, withUnit, writtenUnit } from "./moneyUnits";
 
 export type Row = { line: number; cells: string[] };
-export type Table = { type: "table"; line: number; headers: string[]; rows: Row[] };
+export type Table = {
+  type: "table";
+  line: number;
+  headers: string[];
+  rows: Row[];
+  tableId?: string;
+};
 type Paragraph = { type: "text"; line: number; end: number; text: string };
-export type Block = Table | Paragraph | { type: "equity"; line: number; text?: string };
+export type Block =
+  | Table
+  | Paragraph
+  | { type: "equity"; line: number; text?: string }
+  | { type: "tableError"; line: number; message: string; raw: string };
 export type Section = {
   heading: string;
   level: number;
@@ -72,6 +82,7 @@ type Output = {
   sha256: string;
   issue?: string | null;
   parseError?: string;
+  tableWarnings?: string[];
   summary?: { bottomLine: string; confidence: string; limitation: string; line: number } | null;
   state?: { established: boolean | null; declared: string | null };
   charts?: FigureRef[];
@@ -184,7 +195,16 @@ type Model = {
   runFolder: string | null;
   sources: { run?: string; output?: string; role: string; sha256?: string | null; path?: string }[];
   cashflow: { limits: string[] } | null;
-  register?: { heading: string; intro: string | null; headers: string[]; rows: string[][] } | null;
+  register?: {
+    heading: string;
+    intro: string | null;
+    headers: string[];
+    rows: string[][];
+    /** The parser's fault message when the register may be truncated by an unclosed comment. */
+    warning?: string;
+  } | null;
+  /** The parser's fault message when an unclosed comment may have hidden the register (none was read). */
+  registerFault?: string;
   mode?: string;
   scope?: string | null;
   href: string;

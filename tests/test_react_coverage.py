@@ -886,3 +886,18 @@ def test_a_leading_lead_field_line_is_not_part_of_the_drawn_passage() -> None:
     key = "cp-2/reader-summary/bottomline"
     texts = [f["text"] for f in page["facts"] if f["field"] == key]
     assert texts == ["Net leverage fell to 4.8x."]
+
+
+@pytest.mark.parametrize(
+    "cell", ["Not calculable: negative EBITDA", "not supplied: cash not stated"]
+)
+def test_stated_gaps_counts_every_reader_stated_gap_wording(cell: str) -> None:
+    """A leverage cell the reader accepts as a stated gap counts on Coverage in any wording."""
+    snapshot = _snapshot()
+    cp1 = snapshot["workspace"]["outputs"]["a1/CP-1.md"]
+    table = snapshot["workspace"]["handoffs"][cp1["sha256"]][0]["blocks"][0]
+    table["rows"][1]["cells"][2] = cell
+    page = coverage.coverage(snapshot)
+    assert page is not None
+    # One chart gap entry plus the one stated cell.
+    assert page["issuers"][0]["runs"][0]["cells"]["CP-1"] == {"state": "assessed", "gaps": 2}

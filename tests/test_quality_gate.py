@@ -272,6 +272,16 @@ def test_both_contracts_name_the_same_owners_modules():
     assert "cpos_launch" in in_layers and "pins" in in_layers
 
 
+def test_layer5_handoff_schemas_importing_higher_layer_breaks_the_gate(tmp_path, monkeypatch):
+    root = _tree(tmp_path, monkeypatch)
+    low = root / "src/deploy_workflow/handoff_schemas.py"
+    low.write_text(
+        low.read_text(encoding="utf-8") + "\nimport deploy_workflow.credit_os.handoff_fields\n",
+        encoding="utf-8",
+    )
+    assert _broken(root) == [("imports", ".importlinter", "BROKEN", f"name = {LAYERS_CONTRACT}")]
+
+
 def test_code_gate_uses_merge_base_when_base_branch_advances(tmp_path):
     repo = _repo(tmp_path)
     (repo / "shared.py").write_text("import os\ny = 1\n", encoding="utf-8")

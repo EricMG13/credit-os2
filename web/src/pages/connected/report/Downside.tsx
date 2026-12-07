@@ -17,7 +17,7 @@ import { Bento } from "./overview/Tile";
 import { PublishedSource } from "./PublishedTrace";
 import { BarRow, caseStyle, CompactGap, LeadFigure, LeadTile, Trace } from "./leads/parts";
 import { Legend, MarkSwatch } from "./leads/kit/marks/Legend";
-import { closed, readerCell } from "./leads/read";
+import { closed, readerCell, registerCandidates } from "./leads/read";
 import { sourceOf, writtenTable } from "./leads/written";
 import {
   referencesFor,
@@ -75,12 +75,10 @@ type Scenario = {
   scopeLabel?: string;
 };
 
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /**
- * A register table by its id, in front of its exact title: the one table holding every named header
- * (as written) under a heading that opens with the id ("T2DS.6 — Breakpoints with unchanged cash
- * interest"); when none or several do, the one under the exact `title`.
+ * A register table by its id (`tableId` first, then heading prefix or exact `title`): the one
+ * non-hidden table holding every named header (as written); returns undefined if `tableId` matches
+ * multiple tables, and falls back to `title` only when heading lookup does not uniquely match.
  */
 export function registerOrTitled(
   entry: OutputEntry,
@@ -88,31 +86,34 @@ export function registerOrTitled(
   title: string,
   headers: readonly string[],
 ) {
-  const opens = new RegExp(`^[*\`]*${escaped(id)}(?![\\w.])`, "i");
-  const tables = entry.sections
-    .filter((section) => opens.test(section.heading.trim()))
-    .flatMap(({ blocks }) => blocks)
-    .filter((block): block is Table => block.type === "table")
-    .filter((table) => headers.every((name) => table.headers.includes(name)));
-  return tables.length === 1 ? tables[0] : namedTable(entry, title, headers);
+  const { source, tables } = registerCandidates(entry, id, (table) =>
+    headers.every((name) => table.headers.includes(name)),
+  );
+  if (tables.length === 1) return tables[0];
+  return source === "id" ? undefined : namedTable(entry, title, headers);
 }
 
-function scenario({ line, cells }: Row): Scenario {
-  const [
-    id = "",
-    name = "",
-    decline = "",
-    interest = "",
-    anchor = "",
-    scope = "",
-    category = "",
-    confidence = "",
-  ] = cells;
-  return { line, id, name, decline, interest, anchor, scope, category, confidence };
+/**
+ * One T2DS.1 row read by header name, so an optional column (`Designation`, written after `Name`
+ * since the CP-2A designation contract) leaves every case as it was.
+ */
+function scenario(headers: readonly string[], { line, cells }: Row): Scenario {
+  const at = (name: string) => cells[headers.indexOf(name)] ?? "";
+  return {
+    line,
+    id: at("Scenario ID"),
+    name: at("Name"),
+    decline: at("EBITDA decline s"),
+    interest: at("Cash-interest increase k"),
+    anchor: at("Anchor"),
+    scope: at("What the assumption leaves out"),
+    category: at("Category"),
+    confidence: at("Confidence"),
+  };
 }
 
 function typedScenarioCases(entry: OutputEntry, register: Table): Scenario[] {
-  if (register.headers.join("|") !== TYPED_SCENARIOS.join("|")) return [];
+  if (!TYPED_SCENARIOS.every((header) => register.headers.includes(header))) return [];
   const summary = namedTable(entry, "Downside stress", [
     "Case",
     "EBITDA fall / cash-interest increase",
@@ -251,8 +252,8 @@ export function downsideView(entry: OutputEntry) {
     ? registerOrTitled(entry, "T2DS.1", "T2DS.1 Scenarios", TYPED_SCENARIOS)
     : undefined;
   const cases: Scenario[] =
-    register?.headers.join("|") === SCENARIOS.join("|")
-      ? register.rows.map(scenario)
+    register && SCENARIOS.every((name) => register.headers.includes(name))
+      ? register.rows.map((row) => scenario(register.headers, row))
       : written
         ? writtenCases(written)
         : typedRegister

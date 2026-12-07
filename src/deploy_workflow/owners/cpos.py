@@ -42,6 +42,7 @@ from deploy_workflow import (
     method_scripts,
     method_scripts_completeness,
     platform_io,
+    rv_history_pin,
 )
 from deploy_workflow.changes import (
     DELIVERED_WHOLE,
@@ -89,6 +90,7 @@ from deploy_workflow.owners.cpos_history import comparison_builder
 from deploy_workflow.owners.cpos_launch_tables import CASH_BRIDGE_PIN, cash_bridge_flags
 from deploy_workflow.run_events import ResponseRefused, append_event, stop_fields
 from deploy_workflow.run_scopes import PUBLIC_S1A_MODULES
+from deploy_workflow.rv_history_pin import RvSnapshotPin
 from deploy_workflow.workflow import _put
 
 if TYPE_CHECKING:
@@ -140,6 +142,7 @@ class HandoffPlan(Contract):
     prior_runs: tuple[cpos_history.HistoryPin, ...] = Field(
         default=(), max_length=25, exclude_if=lambda v: not v
     )
+    rv_snapshot_pins: tuple[RvSnapshotPin, ...] = Field(default=(), exclude_if=lambda v: not v)
     overflow_count: int = Field(default=0, ge=0, exclude_if=lambda v: not v)
     changes_note: str | None = Field(default=None, exclude_if=lambda v: v is None)
     # How the run's modules were chosen: the pathway's preset or an explicit `--modules` list.
@@ -205,6 +208,23 @@ class HandoffPlan(Contract):
         return comparison_builder(
             self.prior, self.run, self.selection, self.prior_runs, self.overflow_count
         )(sources, supplied)
+
+    @model_validator(mode="after")
+    def rv_pins_match_history(self) -> "HandoffPlan":
+        if not self.rv_snapshot_pins:
+            return self
+        current = [pin for pin in self.rv_snapshot_pins if pin.role == "current"]
+        cutoff = self.run.as_of.isoformat()
+        if len(current) != 1 or current[0].requested_as_of != cutoff:
+            raise ValueError("rv_snapshot: expected one current pin matching the run cutoff")
+        priors = [pin for pin in self.rv_snapshot_pins if pin.role == "prior"]
+        folders = {pin.folder for pin in priors}
+        admitted = self.prior_runs or ((self.prior,) if self.prior is not None else ())
+        allowed = {(prior.folder, prior.as_of) for prior in admitted}
+        actual = {(pin.folder, pin.requested_as_of) for pin in priors}
+        if len(priors) != len(admitted) or len(folders) != len(priors) or actual != allowed:
+            raise ValueError("rv_snapshot: prior pins must cover every admitted prior and cutoff")
+        return self
 
     @model_validator(mode="after")
     def execution_budget(self) -> "HandoffPlan":
@@ -1100,6 +1120,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
         raise ValueError(f"cpos_width: between 1 and {MAX_MODULE_WIDTH} modules at once")
     workflow_raw = manifest.read_bytes()
     request = HandoffPlan.model_validate_json(workflow_raw)
+    if request.rv_snapshot_pins:
+        rv_history_pin.verify_pinned_rv_snapshots(manifest.parent, request.rv_snapshot_pins)
     live = _live_binding(request, execute, directory, check)
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")

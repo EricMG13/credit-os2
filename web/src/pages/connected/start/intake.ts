@@ -260,6 +260,15 @@ export function missingAtLastReview(
   return groupLimits(last.items).groups;
 }
 
+export type RvMatchView = {
+  matchState: "unique" | "stale" | "ambiguous" | "unmatched" | "unavailable";
+  suggestedSector: string;
+  /** The RV Book's Level 1 for the match; the run's sector carries Level 2 only. */
+  suggestedL1: string;
+  overridden: boolean;
+  catalog: { l1: string[]; l2ByL1: Record<string, string[]> };
+};
+
 export type IntakeView = {
   step: FormStep;
   /**
@@ -317,6 +326,7 @@ export type IntakeView = {
   effort: string;
   caps: Record<string, string>;
   synthetic: boolean;
+  rvMatch?: RvMatchView;
   addFiles: (selected: Iterable<File> | null) => void;
   /** The optional comparison portfolio: not a document of the run, and not in the answers. */
   comparison: ComparisonView;
@@ -706,7 +716,11 @@ function newestPeriod(reading?: Reading) {
   );
 }
 
-export function startingContext(template: Context, prior?: PriorInputs): Context {
+export function startingContext(
+  template: Context,
+  prior?: PriorInputs,
+  initialIssuer?: string,
+): Context {
   const source = prior?.context ?? template;
   const safeSource = { ...source };
   delete safeSource.copilot_models;
@@ -717,6 +731,7 @@ export function startingContext(template: Context, prior?: PriorInputs): Context
   const pathway = Object.hasOwn(PATHWAYS, safeSource.run.pathway)
     ? safeSource.run.pathway
     : "credit_snapshot";
+  const draftName = !prior && initialIssuer ? initialIssuer.trim() : "";
   return {
     ...safeSource,
     run: {
@@ -732,7 +747,7 @@ export function startingContext(template: Context, prior?: PriorInputs): Context
     },
     identity: {
       ...safeSource.identity,
-      issuer_name: prior?.issuer_name ?? safeSource.identity.issuer_name,
+      issuer_name: prior?.issuer_name ?? (draftName || safeSource.identity.issuer_name),
       issuer_id: prior?.issuer_id ?? safeSource.identity.issuer_id,
     },
   };

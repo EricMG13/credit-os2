@@ -3030,3 +3030,530 @@ def test_update_library_cli_shim_publishes_workspace_data_js(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert (workspace / "library/data.js").is_file()
+
+
+def test_table_id_extraction_heading_then_tag_and_tag_then_heading():
+    heading_then_tag = (
+        "## Findings\n\n### T2DS.1 Scenarios\n<!-- table-id: T2DS.1 -->\n\n"
+        "| Scenario | Name |\n| --- | --- |\n| s01 | Base |\n"
+    )
+    tag_then_heading = (
+        "## Findings\n\n  <!-- TABLE-ID:  T2DS.1  -->  \n\n#### Scenarios\n\n"
+        "| Scenario | Name |\n| --- | --- |\n| s01 | Downside |\n"
+    )
+    leading_tag = (
+        "<!-- table-id:cp2.T2.13 -->\n### Credit scorecard\n"
+        "| Factor | Score |\n| --- | --- |\n| Scale | High |\n"
+    )
+    for text, expected_id in (
+        (heading_then_tag, "T2DS.1"),
+        (tag_then_heading, "T2DS.1"),
+        (leading_tag, "cp2.T2.13"),
+    ):
+        sections = store.parse_source(text)
+        tables = [b for s in sections for b in s["blocks"] if b["type"] == "table"]
+        prose = [b["text"] for s in sections for b in s["blocks"] if b["type"] == "text"]
+        assert len(tables) == 1
+        assert tables[0].get("tableId") == expected_id
+        assert not any("table-id" in p.lower() for p in prose)
+
+
+def test_table_id_scoping_never_bleeds_across_prose_tables_headings_or_fences():
+    # Tag before heading attaches ONLY to first table under that heading.
+    two_tables = (
+        "## Findings\n\n<!-- table-id: T2DS.1 -->\n#### Scenarios\n\n"
+        "| Scenario | Name |\n| --- | --- |\n| s01 | A |\n\n"
+        "| Extra | Note |\n| --- | --- |\n| x | y |\n"
+    )
+    sections = store.parse_source(two_tables)
+    tables = [b for s in sections for b in s["blocks"] if b["type"] == "table"]
+    assert tables[0].get("tableId") == "T2DS.1"
+    assert "tableId" not in tables[1]
+
+    # Clears on prose between tag and heading, or between heading and table.
+    prose_after_tag = (
+        "## Findings\n\n<!-- table-id: T2.1 -->\nIntervening prose.\n"
+        "### Section\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    )
+    prose_after_heading = (
+        "## Findings\n\n<!-- table-id: T2.1 -->\n### Section\nIntervening prose.\n"
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    )
+    # Clears on a subsequent heading when the tagged heading held no table.
+    subsequent_heading = (
+        "## Findings\n\n<!-- table-id: T2.1 -->\n### Empty heading\n"
+        "### Later heading\n| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    )
+    # Tag inside a fenced code block is ignored (and kept in code block).
+    fenced_tag = (
+        "## Findings\n\n### Code\n```md\n<!-- table-id: FAKE -->\n```\n"
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n"
+    )
+    for text in (prose_after_tag, prose_after_heading, subsequent_heading, fenced_tag):
+        parsed = store.parse_source(text)
+        tables = [b for s in parsed for b in s["blocks"] if b["type"] == "table"]
+        assert len(tables) == 1
+        assert "tableId" not in tables[0]
+    code_blocks = [
+        b["text"]
+        for s in store.parse_source(fenced_tag)
+        for b in s["blocks"]
+        if b["type"] == "text"
+    ]
+    assert "<!-- table-id: FAKE -->" in code_blocks[0]
+
+
+def test_html_comments_stripped_outside_fences_and_h5_h6_headings_supported():
+    text = (
+        "<!-- leading comment -->\n"
+        "## Findings\n\n"
+        "##### Deep level five\n"
+        "Visible <!-- inline hidden --> line.\n"
+        "<!--\n| Hidden | Table |\n| --- | --- |\nHidden line\n-->\n"
+        "###### Deep level six\n"
+        "```md\n<!-- kept inside fence -->\n```\n"
+        "Inline code `<!-- kept inline -->` stays.\n"
+        "<!-- comment before table -->\n"
+        "| Col | Val |\n| --- | --- |\n| a | 1 |\n"
+        "####### Seven hashes stay prose.\n"
+    )
+    sections = store.parse_source(text)
+    assert [(s["heading"], s["level"]) for s in sections] == [
+        ("Findings", 2),
+        ("Deep level five", 5),
+        ("Deep level six", 6),
+    ]
+    h5_text = [b["text"] for b in sections[1]["blocks"] if b["type"] == "text"]
+    assert h5_text == ["Visible  line."]
+    h6_blocks = sections[2]["blocks"]
+    h6_texts = [b["text"] for b in h6_blocks if b["type"] == "text"]
+    assert "<!-- kept inside fence -->" in h6_texts[0]
+    assert "`<!-- kept inline -->`" in h6_texts[1]
+    assert "####### Seven hashes stay prose." in h6_texts[2]
+    tables = [b for b in h6_blocks if b["type"] == "table"]
+    assert len(tables) == 1 and "tableId" not in tables[0]
+    # Exact line number preserved on table after multiline comment.
+    assert tables[0]["line"] == 17
+    # Placements under Findings handle H5/H6 cleanly.
+    assert store.placements(sections) == ["view", "view", "reference"]
+
+
+def test_escaped_pipes_split_and_unescape_without_breaking_outer_pipes():
+    text = (
+        "## Findings\n\n### Debt\n\n"
+        "| Facility | Note |\n| --- | --- |\n"
+        "| Senior Secured \\| 1L | Active \\| RCF |\n"
+    )
+    sections = store.parse_source(text)
+    (table,) = [b for s in sections for b in s["blocks"] if b["type"] == "table"]
+    assert table["rows"] == [{"line": 7, "cells": ["Senior Secured | 1L", "Active | RCF"]}]
+    assert source.source_table_cells("| a | b \\|") == ["a", "b |"]
+    assert source.source_table_cells("| \\| | x |") == ["|", "x"]
+    assert source.source_table_cells(r"| a\\| b |") == ["a\\", "b"]
+    assert source.source_table_cells(r"| a\\|") == ["a\\"]
+    assert source.source_table_cells(r"| a\\\| b |") == ["a\\| b"]
+    assert source.source_table_cells(r"| a\\b | c |") == [r"a\\b", "c"]
+    assert source.source_table_cells(r"| a | b\\\|") == ["a", "b\\|"]
+
+
+def test_leading_inline_and_multiline_comments_before_headings_parse_as_headings():
+    inline = store.parse_source("<!-- lead --> ### Heading\nBody\n")
+    assert inline == [
+        {
+            "heading": "Heading",
+            "level": 3,
+            "line": 1,
+            "blocks": [{"type": "text", "line": 2, "end": 2, "text": "Body"}],
+        }
+    ]
+    multiline = store.parse_source("<!-- multi\nline --> ### Heading   \nBody\n")
+    assert multiline == [
+        {
+            "heading": "Heading",
+            "level": 3,
+            "line": 2,
+            "blocks": [{"type": "text", "line": 3, "end": 3, "text": "Body"}],
+        }
+    ]
+
+
+def test_per_table_fault_isolation_preserves_healthy_sections_and_populates_table_warnings(
+    tmp_path, monkeypatch
+):
+    text = (
+        "## Findings\n\n"
+        "### Healthy one\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
+        "### Broken row table\n\n| Claim | Value |\n| --- | --- |\n| Only one cell |\n\n"
+        "### Broken separator table\n\n| X | Y |\n| --- | ---\n| 1 | 2 |\n\n"
+        "### Healthy prose\n\nSurvives intact.\n"
+    )
+    sections, problem, fields = store.handoff_parts(text.encode(), strict=False)
+    assert problem is None
+    assert [s["heading"] for s in sections] == [
+        "Findings",
+        "Healthy one",
+        "Broken row table",
+        "Broken separator table",
+        "Healthy prose",
+    ]
+    assert sections[1]["blocks"][0]["type"] == "table"
+    err1 = sections[2]["blocks"][0]
+    err2 = sections[3]["blocks"][0]
+    assert err1["type"] == "tableError"
+    assert err1["line"] == 11
+    assert "Malformed table at line 13" in err1["message"]
+    assert "| Only one cell |" in err1["raw"]
+    assert err2["type"] == "tableError"
+    assert err2["line"] == 17
+    assert "line 18" in err2["message"]
+    assert sections[4]["blocks"][0]["text"] == "Survives intact."
+    assert fields["tableWarnings"] == [err1["message"], err2["message"]]
+
+    # Healthy handoff omits tableWarnings.
+    _, _, clean_fields = store.handoff_parts(
+        b"## Findings\n\n### Healthy\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n", strict=False
+    )
+    assert not clean_fields.get("tableWarnings")
+
+    # Placements classify tableError as reference and exclude it from view word counts.
+    assert store.placements(sections) == ["view", "reference", "reference", "reference", "view"]
+    report = store.report_fields(sections, None)
+    assert report["words"]["view"] == 2
+    assert report["words"]["reference"] == 2
+
+    # Credit OS chips skip tableError without crashing.
+    from deploy_workflow import credit_os_chips
+
+    pages = credit_os_chips.Pages(tmp_path, {})
+    assert isinstance(credit_os_chips.chips_with(pages, "run-a/CP-1.md", "CP-1", sections), dict)
+
+    # Store cache key uses version 2 and copies tableWarnings onto output.
+    keys = []
+    orig_derived = store.derived
+
+    def spy_derived(key, make, *args, **kwargs):
+        keys.append(key)
+        return orig_derived(key, make, *args, **kwargs)
+
+    monkeypatch.setattr(store, "derived", spy_derived)
+    handoffs = store.Handoffs(strict=False)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    handoffs.read(digest, text.encode())
+    assert keys == [("handoff", 2, False, digest)]
+    assert handoffs.fields[digest]["tableWarnings"] == [err1["message"], err2["message"]]
+
+
+def test_malformed_chart_table_preserves_exact_issue_message_and_sets_table_warnings():
+    text = (
+        "## Findings\n\n### Chart data: leverage\n\n"
+        "| Period | Total debt / EBITDA | Reporting unit | Basis and limitation |\n"
+        "| --- | --- | --- | --- |\n"
+        "| FY2024 |\n"
+    )
+    _, problem, fields = store.handoff_parts(text.encode(), strict=False)
+    assert problem is None
+    assert fields["issue"] == "Chart data: leverage is not in its fixed table"
+    assert fields["tableWarnings"] == ["Malformed table at line 7"]
+
+
+def test_separator_tolerance_and_malformed_separator_cases():
+    # Mismatched separator column count with valid separator cells and matching body rows succeeds.
+    for sep in ("| --- |", "| --- | --- | --- |"):
+        sections, problem, fields = store.handoff_parts(
+            f"## Findings\n\n### T\n\n| X | Y |\n{sep}\n| 1 | 2 |\n".encode(),
+            strict=False,
+        )
+        assert problem is None
+        assert not fields.get("tableWarnings")
+        assert sections[1]["blocks"][0]["type"] == "table"
+        assert sections[1]["blocks"][0]["rows"] == [{"line": 7, "cells": ["1", "2"]}]
+
+    # Non-SEPARATOR_CELL or missing closing unescaped pipe emits tableError.
+    non_sep = store.parse_source("## Findings\n\n### T\n\n| X | Y |\n| --- | --:-- |\n| 1 | 2 |\n")
+    assert non_sep[1]["blocks"][0]["type"] == "tableError"
+    no_close = store.parse_source("## Findings\n\n### T\n\n| X | Y |\n| --- | ---\n| 1 | 2 |\n")
+    assert no_close[1]["blocks"][0]["type"] == "tableError"
+    escaped_close, _ = source.table_block(["| X | Y |", r"| --- | ---\|", "| 1 | 2 |"], 0)
+    assert escaped_close["type"] == "tableError"
+
+
+def test_handoff_fields_accepts_not_calculable_and_not_applicable_and_non_usdm_step_tables():
+    # READER_STATED_GAP accepts Not calculable: and Not applicable: alongside Not supplied:
+    period_text = (
+        "## Findings\n\n### Chart data: revenue and EBITDA\n\n"
+        "| Period | Revenue | Adjusted EBITDA | Reporting unit | Basis and limitation |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| FY2023 | 100 | Not calculable: negative EBITDA | EURm | Reported. |\n"
+        "| FY2024 | 120 | Not applicable: pre-acquisition | EURm | Reported. |\n"
+    )
+    fields = store.reader_fields(store.sections_of(period_text))
+    assert fields["issue"] is None
+    assert len(fields["charts"]) == 1 and fields["charts"][0]["unit"] == "EURm"
+
+    # Fixed Step table outside MONEY_HEADINGS accepts non-US$m money units like EURm.
+    step_text = (
+        "## Findings\n\n### Chart data: cash bridge\n\n"
+        "| Step | Amount | Reporting unit | Basis and limitation |\n"
+        "| --- | --- | --- | --- |\n"
+        "| Opening | 100 | EURm | Reported. |\n"
+        "| Flow | 25 | EURm | Reported. |\n"
+        "| Closing | 125 | EURm | Reported. |\n"
+    )
+    step_fields = store.reader_fields(store.sections_of(step_text))
+    assert step_fields["issue"] is None
+    assert step_fields["charts"][0]["kind"] == "waterfall"
+    assert step_fields["charts"][0]["unit"] == "EURm"
+
+    # Mixed units in fixed Step table outside MONEY_HEADINGS are still rejected.
+    mixed_step = step_text.replace("| Flow | 25 | EURm |", "| Flow | 25 | US$m |")
+    mixed_fields = store.reader_fields(store.sections_of(mixed_step))
+    assert mixed_fields["charts"] == []
+    assert mixed_fields["issue"] == "Chart data: cash bridge is not in its fixed table"
+
+
+def test_coverage_cell_marks_issue_true_when_table_warnings_present():
+    from react_frontend import coverage
+
+    workspace = {
+        "outputs": {
+            "run-a/CP-1.md": {
+                "id": "run-a/CP-1.md",
+                "run": "run-a",
+                "module": "CP-1",
+                "sha256": "a" * 64,
+                "issue": None,
+                "tableWarnings": ["Malformed table at line 5"],
+            }
+        },
+        "handoffs": {"a" * 64: []},
+    }
+    record = {
+        "folder": "run-a",
+        "requested": ["CP-1"],
+        "modules": {"CP-1": {"outputs": ["run-a/CP-1.md"], "default": "run-a/CP-1.md"}},
+    }
+    cell, _ = coverage._cell(workspace, record, "run-a", "CP-1")
+    assert cell["state"] == "assessed"
+    assert cell["issue"] is True
+
+
+def test_stated_gap_stays_not_supplied_while_reader_stated_gap_expands():
+    from deploy_workflow.owners import cpos_security_tables
+
+    assert store.STATED_GAP.match("Not supplied: missing")
+    assert not store.STATED_GAP.match("not supplied: missing")
+    assert not store.STATED_GAP.match("Not calculable: negative EBITDA")
+    assert not store.STATED_GAP.match("Not applicable: pre-acquisition")
+    assert store.READER_STATED_GAP.match("not calculable: negative EBITDA")
+    assert store.READER_STATED_GAP.match("not applicable: pre-acquisition")
+
+    assert cpos_security_tables._missing("Not calculable: x") is False
+    assert cpos_security_tables._reasoned_gap("Not calculable: x") is False
+    assert cpos_security_tables._missing("not supplied: x") is True
+    assert cpos_security_tables._reasoned_gap("not supplied: x") is False
+    assert cpos_security_tables._reasoned_gap("Not supplied: <reason>") is False
+
+
+UNCLOSED_COMMENT = (
+    "## A\n\nBefore.\n\n<!-- note\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+    "## Sources\n\nReal text.\n"
+)
+
+
+def test_text_cell_saying_not_applicable_counts_as_stated_in_an_event_row_and_an_edge_map():
+    from deploy_workflow.credit_os import handoff_fields as fields
+
+    headers = ["Event date", "Date precision", "Published", "Event"]
+    headers += ["Status", "Source", "Credit relevance"]
+    row = ["2026-01-05", "day", "2026-01-06", "Call", "Historical \u2014 done", "Notice"]
+    row.append("Not applicable: no direct creditor impact")
+    section = {
+        "heading": "Events: Lane",
+        "blocks": [{"type": "table", "line": 3, "headers": headers, "rows": [{"cells": row}]}],
+    }
+    assert fields._event_lane(section) == {"lane": "Lane", "table": 3, "gap": None}
+    assert fields._row_cell_ok("Not applicable: reason", 0, (), {}) is True
+    edge = {
+        "heading": "Map: ownership and control",
+        "blocks": [
+            {
+                "type": "table",
+                "line": 2,
+                "headers": fields.MAP_HEADERS,
+                "rows": [{"cells": ["A", "Not applicable: none", "Ownership", "B", "Doc"]}],
+            }
+        ],
+    }
+    assert fields._edge_map(edge) == {"name": "ownership and control", "table": 2, "gap": None}
+
+
+def test_unclosed_html_comment_is_a_flagged_tail_block_not_a_silent_drop():
+    sections = store.parse_source(UNCLOSED_COMMENT)
+    assert [s["heading"] for s in sections] == ["A"]
+    blocks = sections[0]["blocks"]
+    assert blocks[0]["text"] == "Before."
+    fault = blocks[-1]
+    assert fault["type"] == "tableError" and fault["line"] == 5
+    assert "line 5" in fault["message"] and "never closed" in fault["message"]
+    assert fault["raw"].startswith("<!-- note") and "Real text." in fault["raw"]
+    parsed, problem = source.structured(UNCLOSED_COMMENT.encode(), True)
+    assert problem is None and parsed == sections
+
+
+@pytest.mark.parametrize(
+    ("body", "line", "first"),
+    [
+        ("<!-- one <!-- two\n\nTail.\n", 3, "<!-- one <!-- two"),
+        ("a <!-- x --> b <!-- y\n\nTail.\n", 3, "<!-- y"),
+        ("a <!-- x `<!--`\n\nTail.\n", 3, "<!-- x `<!--`"),
+        ("<!-- x\n--> c <!-- z\nTail.\n", 4, "<!-- z"),
+    ],
+)
+def test_unclosed_comment_raw_starts_at_the_comment_the_scan_left_open(body, line, first):
+    fault = store.parse_source("## A\n\n" + body)[0]["blocks"][-1]
+    assert fault["type"] == "tableError" and fault["line"] == line
+    assert fault["raw"].split("\n")[0] == first
+
+
+REGISTER = "## T2H.3 — Assumption register\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "present", "warned", "consequence"),
+    [
+        (
+            REGISTER + "<!-- open\n\nTail.\n",
+            True,
+            True,
+            "; the assumption register may be incomplete",
+        ),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False, ""),
+        (
+            "## A\n\n<!-- open\n\n" + REGISTER,
+            False,
+            False,
+            "; the assumption register could not be read",
+        ),
+        (REGISTER + "## Other\n\nText.\n", True, False, None),
+    ],
+    ids=["inside", "after", "before", "no-fault"],
+)
+def test_forecast_register_reports_an_unclosed_comment(text, present, warned, consequence):
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert (register is not None) is present
+    assert ("warning" in (register or {})) is warned
+    if "<!-- open" not in text:
+        assert issues == []
+        return
+    (issue,) = issues
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    assert issue == (
+        "runs/r/deliveries/d: forecast.md has an HTML comment never closed, opened at line "
+        f"{line}{consequence}"
+    )
+    if warned:
+        assert register["warning"] == store.unclosed_comment_message(
+            next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        )
+
+
+LATER_UNCLOSED = (
+    "## A\n\nBefore.\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+    "## Sources\n\nReal text.\n<!-- never closed\n\nTail text.\n"
+)
+
+
+def test_unclosed_html_comment_in_a_later_section_keeps_earlier_sections_parsed():
+    sections = store.parse_source(LATER_UNCLOSED)
+    assert [s["heading"] for s in sections] == ["A", "Findings", "Sources"]
+    table = sections[1]["blocks"][0]
+    assert table["type"] == "table" and table["rows"][0]["cells"] == ["1", "2"]
+    kinds = [b["type"] for b in sections[2]["blocks"]]
+    assert kinds == ["text", "tableError"]
+    assert "Tail text." in sections[2]["blocks"][1]["raw"]
+    _, problem, out = store.handoff_parts(LATER_UNCLOSED.encode(), False)
+    assert problem is None
+    assert any("never closed" in w for w in out["tableWarnings"])
+
+
+def test_a_forecast_with_a_byte_order_mark_still_yields_its_register(tmp_path):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = b"\xef\xbb\xbf" + REGISTER.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    issues: list[str] = []
+    model = store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        issues,
+    )
+    assert model is not None and not any("could not be read" in i for i in issues)
+    assert model["register"]["rows"] == [["1", "2"]]
+
+
+def _model_of_forecast(tmp_path, text):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = text.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    return store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        [],
+    )
+
+
+def test_read_model_passes_the_register_fault_through_for_a_comment_lost_before_it(tmp_path):
+    text = "## A\n\n<!-- open\n\n" + REGISTER
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    model = _model_of_forecast(tmp_path, text)
+    assert model is not None
+    assert model["register"] is None
+    assert model["registerFault"] == store.unclosed_comment_message(line)
+
+
+def test_read_model_omits_the_register_fault_for_a_sound_forecast(tmp_path):
+    model = _model_of_forecast(tmp_path, REGISTER)
+    assert model is not None and "registerFault" not in model
+
+
+def test_two_register_sections_warn_only_the_one_holding_the_fault():
+    text = (
+        "## Assumption register\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n"
+        "## Assumption register\n\nx\n<!-- open\n\nTail.\n"
+    )
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert len(issues) == 1
+    assert register is not None and register["rows"] == [["1", "2"]]
+    assert "warning" not in register
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        ("## A\n\n<!-- open\n\n" + REGISTER, True),
+        (REGISTER + "<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n", False),
+    ],
+    ids=["before", "inside", "after", "no-fault"],
+)
+def test_a_register_lost_before_its_heading_carries_a_page_visible_fault(text, flagged):
+    register, fault = store.forecast_register_read("runs/r/deliveries/d", text, [])
+    if flagged:
+        line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        assert register is None and fault == store.unclosed_comment_message(line)
+    else:
+        assert fault is None

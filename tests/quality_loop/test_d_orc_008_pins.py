@@ -217,13 +217,17 @@ def _page_list(path: str, name: str) -> list[str]:
 
 def test_the_pinned_table_is_headed_as_the_library_pages_read_it(tmp_path: Path) -> None:
     """The Overview reads `SHOCKS` (overview/stressData.ts) and the Downside page the whole of
-    `SCENARIOS` (Downside.tsx) by exact header; the block and the pages are held together here."""
+    `SCENARIOS` (Downside.tsx) by header; the block and the pages are held together here."""
     prepared, context = _prepared(tmp_path, PINS)
     block = _instructions(prepared, "CP-2A").partition(METHOD_MARK)[0].partition(MARKER)[2]
     shocks = _page_list("web/src/pages/connected/report/overview/stressData.ts", "SHOCKS")
     columns = _page_list("web/src/pages/connected/report/Downside.tsx", "SCENARIOS")
     assert len(shocks) == 2 and set(shocks) <= set(columns)
+    columns.insert(columns.index("Name") + 1, "Designation")  # the page reads it as optional
     assert f"`{' | '.join(columns)}`" in block
     assert "heading `T2DS.1 Scenarios`" in block
-    rows = ("s01 | n | 0.20 | 0.10 | a | b | c | d", "s02 | n | 0.35 | 0.125 | a | b | c | d")
+    rows = (
+        "s01 | n | Sensitivity | 0.20 | 0.10 | a | b | c | d",
+        "s02 | n | Downside | 0.35 | 0.125 | a | b | c | d",
+    )
     assert _pin_issues(prepared, context, _answer(*rows, header=" | ".join(columns))) == []

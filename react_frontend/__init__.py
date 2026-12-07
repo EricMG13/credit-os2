@@ -33,6 +33,7 @@ from deploy_workflow.accounts.entra import (
     configured_https_origin,
     microsoft_provider,
 )
+from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -48,12 +49,16 @@ from . import (
     coverage,
     deliverables,
     market,
+    market_match,
     portfolio,
     run_activity,
     screens,
     signal_host,
     sources,
 )
+from .coverage_engine import watchlist_routes
+from .coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
+from .coverage_engine.live_builder import run_owner_lookup
 from .library_cards import (
     calendar_payload,
     lead_summary,
@@ -581,6 +586,7 @@ class _AppRoutes(NamedTuple):
     rv_configured: bool | None
     market_desk: market.Desk | None
     screens: screen_store.Store | None = None
+    watchlists: WatchlistStore | None = None
 
 
 def _library_issuers(layout: Layout) -> list[Any]:
@@ -606,6 +612,7 @@ def _screens_request(handler: _SignalReplies, url: SplitResult, routes: _AppRout
             handler.account,
             signal_root,
             lambda: _library_issuers(handler._layout),
+            on_link_change=routes.signal.publish_projection if routes.signal is not None else None,
         )
     if reply is not None:
         raise reply
@@ -622,6 +629,16 @@ def _market_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoute
             routes.signal.loop.root if routes.signal is not None else None,
         ),
     )
+    if reply is None:
+        reply = market_match.match_reply(
+            handler, url, routes.market_desk, handler.accounts, handler.account
+        )
+    if reply is not None:
+        raise reply
+
+
+def _watchlists_request(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
+    reply = watchlist_routes.reply(handler, url, routes.watchlists, handler.account)
     if reply is not None:
         raise reply
 
@@ -648,17 +665,30 @@ def _is_browser_address(path: str, accept: str) -> bool:
 def _other_method(
     handler: _SignalReplies, signal: signal_host.SignalHost | None, routes: _AppRoutes
 ) -> None:
-    """PATCH, PUT, HEAD, OPTIONS: the market route answers its own 405 (JSON, with Allow); every
-    other path is Signal's (or the 501)."""
-    if urlsplit(handler.path).path == market.ADMIN_PATH:
+    """Run the gate for watchlist and market requests before their method checks."""
+    path = urlsplit(handler.path).path
+    if watchlist_routes.is_watchlist_path(path):
+        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif path in {market.ADMIN_PATH, market_match.MATCH_PATH}:
         handler.serve_request(lambda url: _market_request(handler, url, routes))
     else:
         signal_host.other_method(handler, signal)
 
 
+def _app_put(handler: _SignalReplies, routes: _AppRoutes) -> None:
+    path = urlsplit(handler.path).path
+    if watchlist_routes.is_watchlist_path(path):
+        handler.serve_request(lambda url: _watchlists_request(handler, url, routes))
+    elif path.startswith(screens.PREFIX + "/"):
+        handler.serve_request(lambda url: _screens_request(handler, url, routes))
+    else:
+        _other_method(handler, routes.signal, routes)
+
+
 def _app_get(handler: _SignalReplies, url: SplitResult, routes: _AppRoutes) -> None:
     path = url.path
     handler._auth_get(url)
+    _watchlists_request(handler, url, routes)
     _market_request(handler, url, routes)
     _screens_request(handler, url, routes)
     if path == "/connected/sector-rv/status":
@@ -734,6 +764,7 @@ def _handler(
 
         def _post(self, url: SplitResult) -> None:
             self._auth_post(url)
+            _watchlists_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -743,6 +774,7 @@ def _handler(
             super()._post(url)
 
         def _delete(self, url: SplitResult) -> None:
+            _watchlists_request(self, url, routes)
             _market_request(self, url, routes)
             _screens_request(self, url, routes)
             _only_get(self.accounts, url.path)
@@ -757,14 +789,7 @@ def _handler(
         do_PATCH = do_HEAD = do_OPTIONS = _other_method
 
         def do_PUT(self) -> None:
-            # A saved screen is updated by PUT; every other PUT is Signal's (or the 501).
-            if urlsplit(self.path).path.startswith(screens.PREFIX + "/"):
-                self.serve_request(self._put_screen)
-            else:
-                self._other_method()
-
-        def _put_screen(self, url: SplitResult) -> None:
-            _screens_request(self, url, routes)
+            _app_put(self, routes)
 
         def _get(self, url: SplitResult) -> None:
             _app_get(self, url, routes)
@@ -909,6 +934,24 @@ def _unnamed(account: account_store.Account | None) -> str | None:
     return account.display_name
 
 
+def _screen_store(
+    accounts: Path, layout: Layout, local: account_store.Account | None, *, preview: bool
+) -> screen_store.Store:
+    """The saved-screen store, judging sharing and background alerts with the Coverage access
+    matrix under each screen owner's principal (spec 4.2). Preview reads no watchlist or run."""
+
+    def account(account_id: int) -> account_store.Account | None:
+        with closing(account_store.open_db(accounts, create=False)) as db:
+            return account_store.account_by_id(db, account_id)
+
+    authorizer = CoverageAuthorizer(
+        None if preview else WatchlistStore(accounts),
+        None if preview else run_owner_lookup(layout),
+    )
+    local_id = local.id if local is not None else None
+    return screen_store.Store(accounts, ScreenAccessPolicy(authorizer, account, local_id))
+
+
 def _ensure_local_account(accounts: Path, local_user: str) -> account_store.Account:
     db = account_store.open_db(accounts)
     try:
@@ -1032,7 +1075,13 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     auth_config = _entra_runtime_config(entra_ids, provider_factory, accounts, https_origin)
     dist = (web or PROJECT / "web" / "dist").resolve()
     # A proof run and the read-only preview open no feed store and run no background loop.
-    hosted = None if preview else signal_host.SignalHost(root, environ=environment)
+    hosted = (
+        None
+        if preview
+        else signal_host.SignalHost(
+            root, environ=environment, library=lambda: _library_issuers(scheduler.layout)
+        )
+    )
     page = _read_page(
         dist,
         synthetic=synthetic,
@@ -1045,10 +1094,24 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
     context["copilot_models"] = scheduler.model_choices
     caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
     rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
-    screen_db = screen_store.Store(accounts) if accounts is not None else None
+    screen_db = (
+        _screen_store(accounts, scheduler.layout, local_account, preview=preview)
+        if accounts is not None
+        else None
+    )
     with closing(scheduler), market.running_desk(root, live=not preview) as market_desk:
         handler = _handler(
-            _AppRoutes(dist, page, context, caps, hosted, rv_configured, market_desk, screen_db),
+            _AppRoutes(
+                dist,
+                page,
+                context,
+                caps,
+                hosted,
+                rv_configured,
+                market_desk,
+                screen_db,
+                WatchlistStore(accounts) if accounts is not None else None,
+            ),
             read_only=read_only,
         )
         handler.accounts = accounts

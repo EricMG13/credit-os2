@@ -535,11 +535,11 @@ def test_forward_credit_coverage_refuses_a_ratio_the_calculation_contradicts():
     for stated in ("1.232", "1.2317", "Not supplied: not assessed"):
         changed = text.replace(row, row.replace("1.23", stated))
         assert coverage_issues("CP-2G", changed, money="US$m") == (), stated
-    # FY+2 downside cover, 270.816 / 36.3 = 7.4605...: the second year is bound too.
-    row = "| interest cover (Downside) | FY2027E | 7.46 | x |"
-    changed = text.replace(row, row.replace("7.46", "10.26"))
+    # FY+2 downside cover, 270.816 / 34.65 = 7.8158...: the second year is bound too.
+    row = "| interest cover (Downside) | FY2027E | 7.82 | x |"
+    changed = text.replace(row, row.replace("7.82", "10.26"))
     (issue,) = coverage_issues("CP-2G", changed, money="US$m")
-    assert "DOWNSIDE" in issue and "write `7.46`" in issue
+    assert "DOWNSIDE" in issue and "write `7.82`" in issue
 
 
 def _ratio_handoff(values: dict[str, str], *, cash: str = "0", **changes: object) -> str:

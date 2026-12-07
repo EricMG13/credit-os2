@@ -9,6 +9,8 @@ import { TrendChart } from "@/components/chart/TrendChart";
 import { WaterfallChart, type WaterfallStep } from "@/components/chart/WaterfallChart";
 import { atPositions, periodPositions } from "@/components/chart/seriesData";
 import { writtenUnit } from "../publishedReport";
+import { STATED_GAP_CELL, statedGapWords } from "../statedGap";
+import { CELL_IN_EVIDENCE, readerCell } from "../report/leads/read";
 import {
   amount,
   bounds,
@@ -78,7 +80,7 @@ function chartCells(table: SourceTable, columns: number[]) {
   return columns.every((index) =>
     table.rows.every((row) => {
       const cell = row[index] ?? "";
-      return amount(cell, row.at(-2)) !== null || /^Not supplied:\s*\S/.test(cell);
+      return amount(cell, row.at(-2)) !== null || STATED_GAP_CELL.test(cell);
     }),
   );
 }
@@ -247,7 +249,7 @@ function sharedPeriods(table: SourceTable, priorPeriod: number, currentPeriod: n
   const later = table.rows[0]?.[currentPeriod] ?? "";
   const valid =
     earlier !== later &&
-    [earlier, later].every((item) => item && !item.startsWith("Not supplied:")) &&
+    [earlier, later].every((item) => item && !STATED_GAP_CELL.test(item)) &&
     table.rows.every((row) => row[priorPeriod] === earlier && row[currentPeriod] === later);
   return { names: valid ? ([earlier, later] as [string, string]) : null, labels: [earlier, later] };
 }
@@ -494,6 +496,38 @@ function stack(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse:
   );
 }
 
+/** The module's own words for a threshold it stated as a gap; undefined for `Not supplied:` (the default label) and for a figure. */
+function thresholdGap(target: number | null, cell: string) {
+  const gap = target === null ? statedGapWords(cell) : null;
+  if (!gap || /^not supplied$/i.test(gap.words)) return undefined;
+  // The reader rule as the bridge applies it: a citation stays in Evidence, only readable words stay.
+  const reason = readerCell(gap.reason);
+  const words = gap.words.toLowerCase();
+  return reason === CELL_IN_EVIDENCE
+    ? `Threshold ${words}; the reason is recorded in Evidence.`
+    : `Threshold ${words}: ${reason}`;
+}
+
+function screenBulletThresholds(
+  table: SourceTable,
+  threshold: number,
+  rows: { target: number | null }[],
+) {
+  if (table.evidenceInDrawer !== true) return table.rows;
+  return table.rows.map((sourceRow, index) => {
+    const row = [...sourceRow];
+    const gap = rows[index]?.target === null ? statedGapWords(row[threshold] ?? "") : null;
+    if (gap) {
+      const reason = readerCell(gap.reason);
+      row[threshold] =
+        reason === CELL_IN_EVIDENCE
+          ? `${gap.words}; the reason is recorded in Evidence.`
+          : `${gap.words}: ${reason}`;
+    }
+    return row;
+  });
+}
+
 function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse: Refuse) {
   const labels = indices(table, items(descriptor.label));
   const slots = indices(table, [descriptor.current, descriptor.threshold, descriptor.direction]);
@@ -508,15 +542,21 @@ function bullet(table: SourceTable, descriptor: Descriptor, frame: Frame, refuse
       label,
       value,
       target,
+      targetGap: thresholdGap(target, row[threshold] ?? ""),
       axisMin: Math.min(0, value ?? 0, target ?? 0),
       axisMax: Math.max(0, value ?? 0, target ?? 0) || 1,
-      sub: `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
+      // A stated gap has no figure to carry a unit; its words and reason are drawn in the Threshold sentence.
+      sub:
+        target === null && statedGapWords(row[threshold] ?? "")
+          ? (row[direction] ?? "")
+          : `${row[direction] ?? ""} ${writtenUnit(row[threshold] ?? "", unit)}`,
       text: value === null ? null : (row[current] ?? null),
     };
   });
   if (rows.every((row) => row.target === null)) return refuse("its table states no threshold");
   if (!distinct(rows.map((row) => row.label))) return refuse(REPEATED_LABEL);
-  const source = chartTable(table);
+  const tableRows = screenBulletThresholds(table, threshold, rows);
+  const source = chartTable({ ...table, rows: tableRows });
   return (
     <BulletChart
       {...frame}

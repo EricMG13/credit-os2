@@ -1,7 +1,7 @@
 ---
 name: mx-invariants
-description: Gemini 4 Carbon @ high (tier pro). Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
-model: pro
+description: Gemini 4 Neon @ high (tier inherit). Reviews invariant-bearing code (race conditions, state transitions, spend reconciliation, multi-table row locking) when correctness depends on ordering or interleaving. Read-only; never writes code.
+model: inherit
 subagent: true
 mainAgent: false
 tools:

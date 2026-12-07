@@ -1,7 +1,7 @@
 ---
 name: mx-feature
-description: Gemini 4 Hydrogen @ medium (tier flash). Standard endpoints, UI wiring, routine bug fixes, PR drafts, scoped re-reviews of small fix diffs.
-model: flash
+description: Gemini 4 Carbon @ medium (tier pro). Standard endpoints, UI wiring, routine bug fixes, sensitive implementation, PR drafts, scoped re-reviews of small fix diffs.
+model: pro
 subagent: true
 mainAgent: false
 tools:

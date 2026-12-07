@@ -1,0 +1,30 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index 55da73f18..9584ae68c 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,25 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-06 — Coverage downside extractor reads CP-2A's Designation column (#476, `592e09e65`)
++
++- **Scope:** `react_frontend/coverage_engine/risk_extractors.py` (`extract_downside_stress`, `_pick_designated`,
++  `_designated_column`, `DownsideScenario.designation`) and appended tests in `tests/test_coverage_risk_extractors.py`.
++  Owner ruling M6 (2026-12-06): with a `Designation` column in T2DS.1, `Control` is the base and the single `Downside`
++  row the downside; zero/several of either, a designated scenario without a T2DS.4 column, or Control and Downside on
++  one column is an explicit gap. Without the column the legacy name-regex path is unchanged. Owner 2026-12-06: a
++  missing or duplicated `Control` stays a gap (no s00 fallback). Candidate `57515c1d5` on base `10730439`; merged on
++  the owner's word naming PR, candidate and base.
++- **Evidence:** 13 new tests written from a fixed answer key, red on their base for the stated cause; legacy test on
++  `tests/fixtures/tdg_sol_high_2026_11_13/CP-2A-T2DS.1.md` green before and after. Four targeted files: 86 passed.
++  Quality gate: 0 findings. CI on `57515c1d5`: 16/16 success.
++- **Reviews:** `/advisor` on the plan; `mx-precise` (1 Medium, fixed); `mx-architect` pre-merge (manual, no
++  `adversarial-reviewer` skill: no High/Medium); `/code-review` (1 important, fixed). Deferred Lows are listed in #476.
++- **Ledger:** agent=mx-feature fix-rounds=2 gates-first-pass=n.
++- **Not verified:** a real CP-2A handoff carrying the column (producer PR not yet on the remote); agreement between
++  `cpos_launch.py`'s pinned downside shock (any T2DS.1 row) and the designated downside; browser check N/A (no page
++  reads these fields); `confidence-review`, `rewrite-tournament`, `/sweep` (absent in cloud); weekly full suite.
++
+ ## 2026-12-06 — #478 Lows 1–5 and the v2 screen PUT route (PR #490)
+ 
+ - **Scope:** five Lows left by #478's reviews, plus `PUT /connected/screens/<id>` with `?schema=2` or
