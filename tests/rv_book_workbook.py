@@ -253,3 +253,89 @@ def _swap(patches: Mapping[str, Formula | Num], match: re.Match[str]) -> str:
     if isinstance(patch, Num):
         return re.sub(r"<v>[^<]*</v>", f"<v>{patch.text}</v>", match.group(0))
     return _formula_cell(match.group(1), match.group(2), patch)
+
+
+# The v3 ("Loans") layout, synthetic: built from literals, since the owner's real header rows are
+# not available (plan pre-flight S-D2). Header texts are the aliases of spec 2.1.
+LOANS_HEADERS = [
+    *("Company", "Borrower Name", "Industry", "Sector", "Desk Sector", "Bloomberg", "FIGI"),
+    *("BBG Key", "Loan Type", "Ranking", "Ratings", "Moody's Bucket", "Size ($Mn)", "Margin"),
+    *("Base Rate", "OID", "Maturity", "Bid", "Ask", "Mid YTM", "Mid 3Y DM"),
+]
+INDEX_HEADERS = ["Index", "Index ID", "Bucket", "Market Value $bn", "Avg Price", "YTM", "3Y DM"]
+GROUP_HEADERS = ["Desk Sector", "Rating", "# Issuers", "Size ($Mn)", "Margin", "Bid", "Ask"]
+
+
+def loan_row(i: int, **changes: Any) -> list[Any]:
+    """Loan `i`; `changes` overwrite cells by header text."""
+    cells: dict[str, Any] = {
+        "Company": f"Synth {i}",
+        "Borrower Name": f"Synth {i} Holdco LLC",
+        "Industry": "Software",
+        "Sector": "Technology",
+        "Desk Sector": "Industrials",
+        "Bloomberg": f"SYNBBG{i:04d}",
+        "FIGI": f"SYNFIGI{i:05d}",
+        "BBG Key": f"BL{4471234 + i}",
+        "Loan Type": "TLB",
+        "Ranking": "1L Sr. Secd",
+        "Ratings": "B2 / B",
+        "Moody's Bucket": "B",
+        "Size ($Mn)": 1000,
+        "Margin": 350,
+        "Base Rate": "SOFR",
+        "OID": 99.5,
+        "Maturity": date(2030, 6, 15),
+        "Bid": 99.25,
+        "Ask": 99.75,
+        "Mid YTM": 7.1,
+        "Mid 3Y DM": 410,
+        **changes,
+    }
+    return [cells.get(header) for header in LOANS_HEADERS]
+
+
+def write_sheets(path: Path, sheets: Mapping[str, Sequence[Sequence[Any]]]) -> Path:
+    """Plain sheets from rows of literals; a date gets a date format, an int of 1,000 or more
+    gets a thousands separator."""
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for title, rows in sheets.items():
+        sheet = workbook.create_sheet(title)
+        for r, row in enumerate(rows, 1):
+            for c, value in enumerate(row, 1):
+                if value is not None:
+                    cell = sheet.cell(row=r, column=c, value=value)
+                    if isinstance(value, date):
+                        cell.number_format = "yyyy-mm-dd"
+                    elif isinstance(value, int) and value >= 1000:
+                        cell.number_format = "#,##0"
+    workbook.save(str(path))
+    return path
+
+
+def loans_sheet(
+    loans: Sequence[Sequence[Any]], *, header_row: int = 5, label: Any = date(2026, 12, 4)
+) -> list[list[Any]]:
+    """`Loans`: `Date` in A2 and the label in B2, the header on `header_row`, the loans under it."""
+    rows: list[list[Any]] = [[] for _ in range(header_row - 1)]
+    rows[1] = ["Date", label]
+    return [*rows, list(LOANS_HEADERS), *map(list, loans)]
+
+
+def index_sheet() -> list[list[Any]]:
+    """`Index & Sector RV`: a 4-row Index Statistics block, then a Group table below it."""
+    index = [
+        ["US Loans Ba", "I38940US", "Ba", 412.6, 99.2, 6.0, 318],
+        ["US Loans Ba/B", "I38941US", "Ba/B", 301.2, 98.1, 6.9, 352],
+        ["US Loans B", "I38942US", "B", 288.4, 96.4, 8.0, 455],
+        ["US Loans Caa", "I38943US", "Caa", 61.9, 88.7, 12.5, 910],
+    ]
+    return [INDEX_HEADERS, *index, [], GROUP_HEADERS, ["Industrials", "B2", 12, 900, 340, 98, 99]]
+
+
+def v3_book(path: Path, loans: Sequence[Sequence[Any]] | None = None, **loans_options: Any) -> Path:
+    """The `rv_v3_min` fixture of spec 2.3 (three loans on rows 6-8) unless `loans` is given."""
+    found = loans if loans is not None else [loan_row(i) for i in range(3)]
+    sheets = {"Loans": loans_sheet(found, **loans_options), "Index & Sector RV": index_sheet()}
+    return write_sheets(path, sheets)
