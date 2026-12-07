@@ -123,7 +123,8 @@ def market_fields(
                 leg["identityReason"] = reason
             leg["ratingBucket"] = instrument["compositeBucket"]
             leg["ratingRank"] = profiles.rating_rank("S&P", rating)
-            if (dm := raw.values.get("Mid 3Y DM")) is not None and dm.unit == "bp":
+            dm = raw.values.get("Mid 3Y DM")
+            if raw.mid_3y_dm_non_percent and dm is not None:
                 leg["_recommendationLevelBp"] = dm.value
             if instrument["tenor"] is not None:
                 leg["rv"]["tenor_bucket"] = instrument["tenor"]
@@ -197,7 +198,7 @@ def _recommendation_instrument(leg: Row) -> recommendation.Instrument | None:
     if asset not in ("loan", "bond") or bucket not in portfolios.BUCKET_NAMES:
         return None
     kind: portfolios.AssetType = "loan" if asset == "loan" else "bond"
-    # The RV book states Mid 3Y DM in bp. Its generic Margin has no comparable measure/unit.
+    # A supported, non-percent Mid 3Y DM gives the loan's comparable spread in bp.
     level = query_engine._number(leg.get("_recommendationLevelBp")) if kind == "loan" else None
     return recommendation.Instrument(
         str(loan_type or values.get("Borrower Name") or leg["key"]),

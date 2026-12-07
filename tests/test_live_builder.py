@@ -26,6 +26,7 @@ from deploy_workflow.credit_os.source import sections_of
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios
+from deploy_workflow.rv_book import RvValue
 from react_frontend.coverage_engine import live_builder as live
 from react_frontend.coverage_engine import query_engine as qe
 from react_frontend.coverage_engine import signal_projection as signal
@@ -301,6 +302,41 @@ def test_standing_valuation_withholds_a_non_bp_margin(
     )
 
 
+@pytest.mark.parametrize("round_one_wire", [False, True])
+def test_standing_discount_margin_round_trips_as_a_neutral_value(
+    standing_case: StandingCase, round_one_wire: bool
+) -> None:
+    layout, _, _ = standing_case
+    with closing(_standing_desk(layout)) as desk, closing(sqlite3.connect(desk._store)) as db, db:
+        (saved,) = db.execute("SELECT rows_json FROM tabs WHERE tab = 'telecoms'").fetchone()
+        rows = json.loads(saved)
+        if round_one_wire:
+            rows[0].pop("mid_3y_dm_non_percent", None)
+            rows[0]["values"]["Mid 3Y DM"] = ["bp", "400"]
+            db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
+
+    with closing(Desk(layout.root, lambda: NOW)) as desk:
+        book = desk.snapshot().book
+        assert book is not None
+        row = book.tab("telecoms").rows[0]
+        assert row.values["Mid 3Y DM"] == RvValue(Decimal(400))
+        if not round_one_wire:
+            assert rows[0]["values"]["Mid 3Y DM"] == ["n", "400"]
+            assert rows[0]["mid_3y_dm_non_percent"] is True
+        svc, reader = live.make_coverage_service(_standing_deps(layout, desk))
+        with closing(reader):
+            result = svc.issuer(LOCAL, "acme", rec_ref=_CLO)
+
+    assert result is not None
+    proposal = result["data"]
+    assert proposal["rv"]["mid_3y_dm"] == "400"
+    assert (proposal["status"], proposal["valuationScore"], proposal["finalRecommendation"]) == (
+        "proposed",
+        1,
+        "Modest OW",
+    )
+
+
 def test_standing_valuation_withholds_an_untyped_retained_dm(standing_case: StandingCase) -> None:
     layout, _, _ = standing_case
     with closing(_standing_desk(layout)) as desk:
@@ -309,6 +345,7 @@ def test_standing_valuation_withholds_an_untyped_retained_dm(standing_case: Stan
             rows = json.loads(saved)
             # The old storage format could encode either 4 bp or 4% in exactly this way.
             rows[0]["values"]["Mid 3Y DM"] = ["n", "4"]
+            rows[0].pop("mid_3y_dm_non_percent", None)
             db.execute("UPDATE tabs SET rows_json = ? WHERE tab = 'telecoms'", (json.dumps(rows),))
             db.execute("UPDATE state SET book_version = book_version + 1 WHERE id = 1")
         svc, reader = live.make_coverage_service(_standing_deps(layout, desk))

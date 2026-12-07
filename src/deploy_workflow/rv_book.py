@@ -21,7 +21,6 @@ from hashlib import sha256
 from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal
 from zipfile import BadZipFile
 from zlib import error as CompressionError
 
@@ -204,7 +203,6 @@ _NO_LIMIT = sys.maxsize
 class RvValue:
     value: str | Decimal | date | None  # None: not supplied
     token: str | None = None  # the cell's text when it was an error token or unreadable
-    unit: Literal["bp"] | None = None
 
     @property
     def supplied(self) -> bool:
@@ -216,6 +214,7 @@ class RvRow:
     tab: str
     line: int  # sheet row number, 1-based
     values: Mapping[str, RvValue]
+    mid_3y_dm_non_percent: bool = False  # a supported number from a non-percent workbook cell
 
 
 @dataclass(frozen=True)
@@ -420,15 +419,9 @@ def _value(name: str, cell: workbook.Cell) -> RvValue:
     if is_error(cell.text):
         return RvValue(None, token=cell.text)
     if name in _NUMERIC:
-        discount_margin = name == "Mid 3Y DM"
-        if discount_margin and cell.percent_format:
+        if name == "Mid 3Y DM" and cell.percent_format:
             return RvValue(None, token=_shown(cell))
-        value = _number(cell)
-        return (
-            replace(value, unit="bp")
-            if discount_margin and isinstance(value.value, Decimal)
-            else value
-        )
+        return _number(cell)
     if name in {"Maturity", "Next Call Date", "Quote Date"}:
         bounded = len(cell.text) <= _MAX_LEXEME and (not cell.date_format or _bounded(cell.text))
         day = workbook.read_date(cell) if bounded else None
@@ -604,14 +597,14 @@ def _header_problem(header: _Header) -> str | None:
 def _issuer_rows(title: str, rows: workbook.Rows, header: _Header) -> tuple[RvRow, ...]:
     names = _TABLE_NAMES if header.kind == TAB_KIND_LEGACY_ISSUER else _ROW_COLUMNS
     columns = _first_columns(header, names)
-    return tuple(
-        RvRow(
-            title,
-            number,
-            MappingProxyType({name: _value(name, _at(cells, pos)) for pos, name, _ in columns}),
-        )
-        for number, cells in _body(rows, header)
-    )
+    found = []
+    for number, cells in _body(rows, header):
+        values = {name: _value(name, _at(cells, pos)) for pos, name, _ in columns}
+        dm = values.get("Mid 3Y DM")
+        # _value keeps percentage-formatted DM as a token and refuses dates as numbers.
+        non_percent = dm is not None and isinstance(dm.value, Decimal) and dm.token is None
+        found.append(RvRow(title, number, MappingProxyType(values), non_percent))
+    return tuple(found)
 
 
 def _tab(
