@@ -81,16 +81,16 @@ _NAME_RE = re.compile(
 _DROP_LN_RE = re.compile(
     r"(?i)^(?:this (?:communication|message|e-?mail) is (?:intended|confidential)|"
     r"market abuse regulation|\bmar disclosure\b|please do not reply|unsubscribe|copyright|"
-    r"(?:salesperson|analyst|contact|credit\s+sales|desk\s+roster|trading\s+desk)\s*:)|"
-    r"\bdesk\s+roster\b"
+    r"desk\s+roster\b|(?:credit\s+sales|trading\s+desk)\s*:)"
 )
 _CONTACT_LABEL_RE = re.compile(
     r"(?i)\b(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
 )
-_FOOTER_START_RE = re.compile(
-    r"(?i)^(?:this (?:communication|message|e-?mail) is (?:intended|confidential)|"
-    r"market abuse regulation|mar disclosure|unsubscribe)\b"
+_LEAD_CONTACT_RE = re.compile(
+    r"(?i)^(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
 )
+_CONTACT_CLAUSE_END_RE = re.compile(r"[;|]")
+_FOOTER_START_RE = re.compile(r"(?i)^(?:market abuse regulation|mar disclosure)\b")
 _PHONE_RE = re.compile(
     r"(?i)(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*"
     r"[+\d(][\d\s().-]{6,}"
@@ -359,6 +359,38 @@ def _is_roster_name(line: str) -> bool:
     return has_name
 
 
+def _is_contact_residue(text: str) -> bool:
+    residual = _EMAIL_RE.sub("", _strip_phone_tokens(text, True)).strip(" \t,;:<>.-—–|")
+    return not residual or (len(residual) <= 65 and _is_roster_name(residual))
+
+
+def _strip_contact_clauses(line: str) -> str:
+    kept: list[str] = []
+    cursor = 0
+    for label in _CONTACT_LABEL_RE.finditer(line):
+        if label.start() < cursor:
+            continue
+        separator = _CONTACT_CLAUSE_END_RE.search(line, label.end())
+        end = separator.start() if separator else len(line)
+        if _is_contact_residue(line[label.end() : end]):
+            kept.append(line[cursor : label.start()])
+            cursor = separator.end() if separator else end
+    kept.append(line[cursor:])
+    return "".join(kept)
+
+
+def _clean_content_line(line: str) -> str:
+    if _DROP_LN_RE.match(line) or _LEAD_CONTACT_RE.match(line):
+        return ""
+    phone_stripped = _strip_phone_tokens(_strip_contact_clauses(line))
+    email_stripped = _EMAIL_RE.sub("", phone_stripped)
+    if email_stripped != phone_stripped:
+        residual = email_stripped.strip(" \t,;:<>.-—–")
+        if not residual or _is_roster_name(residual):
+            return ""
+    return _WS_RE.sub(" ", email_stripped).strip()
+
+
 def _clean_body(raw_text: str) -> str:
     kept: list[str] = []
     in_roster, in_footer, blanks = False, False, 0
@@ -377,20 +409,11 @@ def _clean_body(raw_text: str) -> str:
                 in_footer = True
         else:
             blanks = 0
-            phone_stripped = _strip_phone_tokens(ln, in_roster)
-            email_stripped = _EMAIL_RE.sub("", phone_stripped)
-            has_email = email_stripped != phone_stripped
-            residual = email_stripped.strip(" \t,;:<>.-—–")
-            is_name = in_roster and len(residual) <= 65 and _is_roster_name(residual)
-            if _DROP_LN_RE.search(ln) or _CONTACT_LABEL_RE.search(ln) or is_name:
-                continue
-            if has_email and (in_roster or not residual or _is_roster_name(residual)):
-                continue
-            ln = _WS_RE.sub(" ", email_stripped).strip()
-            if not ln:
+            if in_roster and _is_contact_residue(ln):
                 continue
             in_roster = False
-            kept.append(ln)
+            if content := _clean_content_line(ln):
+                kept.append(content)
     return _NL_RE.sub("\n\n", "\n".join(kept)).strip()
 
 
