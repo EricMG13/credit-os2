@@ -4,8 +4,8 @@
 them. Section 5 holds a coordinator assumption the owner may revisit and the previous
 revision's seven readings as the owner settled them (D412, D413, five defaults standing).
 **Date:** 2026-12-07. **By:** owner (D352–D366, D377–D379, D386, D388, D389, D399–D401, D406,
-D408–D410, D412, D413, D421, the schedule ruling, the history ruling), coordinator (D381–D384, D411,
-D414, D415, D422, the B4.1 review ruling); drafted by the coordinator's architect.
+D408–D410, D412, D413, D421, D424, the schedule ruling, the history ruling), coordinator (D381–D384, D411,
+D414, D415, D422, D425, the B4.1 review ruling); drafted by the coordinator's architect.
 **Spec:** `docs/superpowers/specs/2026-12-07-last-items.md`.
 **Plan:** `docs/superpowers/plans/2026-12-07-last-items.md`.
 
@@ -61,6 +61,8 @@ also puts Excel's own refreshed save of the desk's RV Book back in the desk's fi
 | D415 | coordinator | The write-back task (plan B4.5) is reviewed by `mx-adversary` as well as `mx-precise`, with mutation testing: it replaces a file the app does not own. |
 | D421 | owner | Spec F19: the run's Evidence page lists a pinned `.csv` by file name only and draws no rows. The run's Evidence page gains a download link for the pinned relative-value peer extract (the file as saved; its rows are not drawn in the app). No new delivery exception. Implemented with B3.2 (plan B3b). |
 | D422 | coordinator | C-a runs as a normal PR in the coordinator's sequence, not a sub-session; whichever of C-a and B4.2 lands second ports `CoverageWorkbench.shell.test.tsx`. |
+| D424 | owner | On the launcher, where analysts no longer see USD caps (D363), each pathway card shows its typical run time (the median wall-clock duration of past completed runs of that pathway, e.g. "~25 min") and a 1–5 depth bar placed relative to the other pathways by module count. With too few runs the card shows the module count instead of a time. Cost stays recorded; admins still see USD. Implemented with C4a (plan C-b1). |
+| D425 | coordinator | A median is shown only from 5 or more completed runs of that pathway (else the module count). Custom shows the depth bar from its selected module count and the words "time varies". Admins see the time and depth indicator and the USD figure. The reply carries no cost for non-admins (AK-C8 unaffected). |
 | D390–D393 | — | The earlier draft's questions on the refresh output, cell B2, currency and the Credit Snapshot. Settled by D399, D400, D401 and D384. |
 
 Coordinator's assumptions, stated to the owner and not objected to: the app does not read the

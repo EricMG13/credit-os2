@@ -593,6 +593,15 @@ instruction and can only be proved with a retained live response. Its contract w
 
 With sign-in off there are no roles and figures are shown as today (**S-C1**, ruling Q-C1).
 
+### 6.1A Launcher run time and depth (D424, D425) — PR C-b1, task C4a
+
+Where the launcher no longer shows a cap to an analyst, each pathway card shows how long the pathway usually takes and how deep it is.
+
+- **Source of durations.** `Record.started_at` and `Record.ended_at` (`inbox/runs.py:66-67`, ISO text, read by `runs.load_all`, `:255`), as `inbox/activity.py:123-127` already parses them. A run counts when its `status` is `finished` (`runs.Status`, `:32`; `capped`, `failed`, `rejected`, `interrupted` and `queued` runs do not) and both stamps parse; its duration is `ended_at - started_at`. Runs are grouped by `Record.pathway`. No new recording is needed: `run_start/service.py:253-254` already returns both stamps. The context reply (`GET /connected/context`, `react_frontend/__init__.py`) gains, per pathway, `typical_minutes` (integer or null) and `depth` (1–5); it carries no cost field.
+- **Typical time.** Median of the pathway's durations, the mean of the two middle values for an even count, rounded to the nearest minute; shown as "~N min" under 60 minutes and "~H h M min" from 60. Shown only from 5 or more completed runs of that pathway (D425); otherwise `typical_minutes` is null and the card shows its module count ("9 modules").
+- **Depth bar.** Over the pathways other than Custom, with N the number of pathways and `fewer` the number of pathways with strictly fewer modules (`deploy_vii.contracts.PATHWAY_MODULES`): `level = 1 + floor(5 * fewer / N)`. Pathways with equal module counts share a level. Custom uses the same rule with `fewer` counted among the N pathways' module counts against its selected module count, and shows the words "time varies" in place of a time.
+- **Roles.** Every role sees the time, the module count and the depth bar; only an Admin also sees the USD figure (§6.1). Page: `start/PurposeStep.tsx` (`:32-33`, `:148-162`).
+
 ### 6.2 Inventory of cost surfaces
 
 | # | Where (service; each carries figures to every signed-in role today) | Fields |
@@ -652,6 +661,9 @@ also stands for Reader on every read route.
 | AK-C14 | Analyst Submit of an approved custom summary whose issued cap is 37 | 200; the run record's `cap` is 37 |
 | AK-C15 | Run start in a browser as Analyst, on the PR that lands the service gate: checks complete, summary approved | Submit is enabled; the request carries no `X-Shown-Cap` and returns 200; the review step shows no "USD", no cap tile and no "Unavailable" |
 | AK-C16 | Run page and report record of the fixture run in a browser as Analyst, on the PR that lands the run-detail gate; then as Admin; then as Admin on a run whose `spent` is null | Analyst: no spend block and no "Cap usage" item; neither page holds "Spend against the cap", "Cap usage is unavailable", "Cap is unavailable", "Recorded cap", `7.31`, `1.07` or `8.38`; module progress and elapsed time are shown. Admin: both as on main. Admin, `spent` null: "Cap usage is unavailable; the budget journal could not be read", as on main |
+| AK-C17 | Fixture: 5 finished Lite runs lasting 20, 22, 25, 30 and 41 minutes (plus a capped and a failed Lite run of 90 minutes, not counted); context reply as Analyst, then as Admin | Lite `typical_minutes` 25 and the card reads "~25 min"; Admin the same plus the USD figure; the Analyst reply holds no cost key (AK-C8 still passes) |
+| AK-C18 | The same fixture with 4 finished Lite runs (20, 22, 25, 30) | `typical_minutes` null; the card reads "9 modules" and no time |
+| AK-C19 | Pathways with 4, 9, 9, 20 and 24 modules (N = 5), and Custom with 12 selected modules | Depth levels 1, 2, 2, 4, 5 (`fewer` 0, 1, 1, 3, 4); Custom: `fewer` 3, level 4, the words "time varies" and no time |
 
 ## 7. Teams cards (D364) — PR D
 
