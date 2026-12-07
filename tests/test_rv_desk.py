@@ -1191,7 +1191,9 @@ def test_a_read_writes_everything_in_one_immediate_transaction(tmp_path: Path) -
     writes = [
         place
         for place, text in enumerate(statements)
-        if text.startswith(("INSERT", "UPDATE", "DELETE")) and "attempt_seq" not in text
+        if text.startswith(("INSERT", "UPDATE", "DELETE"))
+        and "attempt_seq" not in text
+        and "store_compaction" not in text
     ]
     assert len(writes) >= 4
     assert all(begin < place for place in writes)

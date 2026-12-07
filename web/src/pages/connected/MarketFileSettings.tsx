@@ -80,6 +80,8 @@ type Status = {
   bindings: Binding[];
   compactionPending?: boolean;
   compactionNote?: string;
+  compactionFailed?: boolean;
+  compactionFailures?: number;
   rv_history?: {
     retain: boolean;
     snapshot_count: number;
@@ -1002,7 +1004,14 @@ function RvHistorySection({ status, sync }: { status: Status; sync: Sync }) {
       </ModalOverlay>
       {(message || error) && <Feedback message={message} error={error} />}
       {status.compactionPending && status.compactionNote && (
-        <p role="status" className="text-small text-text-secondary">
+        <p
+          role={status.compactionFailed ? "alert" : "status"}
+          className={
+            status.compactionFailed
+              ? "text-small text-error-text"
+              : "text-small text-text-secondary"
+          }
+        >
           {status.compactionNote}
         </p>
       )}
