@@ -2,6 +2,7 @@ import { cx } from "@/utils/cx";
 import { periodLabel } from "@/utils/periodLabel";
 import { TemperatureDot } from "../coverage/TemperatureDot";
 import {
+  blocked,
   comparisonForRun,
   evidencePath,
   type OutputEntry,
@@ -9,6 +10,7 @@ import {
   type Table,
 } from "../publishedReport";
 import { PublishedSource } from "./PublishedTrace";
+import { issuerFacts } from "./changes/model";
 import { basisText } from "./leads/foundation/foundationData";
 import { IN_EVIDENCE, safeText } from "./leads/kit/reader";
 import { columnOf } from "./leads/kit/tables";
@@ -65,6 +67,30 @@ const dotFor = (s: number | null) =>
       ? ({ level: "warm", band: "4 · Weak (1–5 scale)" } as const)
       : null;
 
+function directionComparison(lead: LeadProps, direction: ScoreRow | undefined) {
+  const runs = (lead.snapshot as Partial<Snapshot>).workspace?.runs;
+  const change = runs && comparisonForRun(lead.run, runs);
+  const date = change && !change.problem ? change.pack?.prior?.as_of : undefined;
+  if (!date || !direction) return;
+
+  const entry = lead.view.entries.find((item) => item.selected && item.output.module === "CP-8");
+  if (!entry || entry.output.parseError || blocked(entry)) return;
+  const { facts } = issuerFacts(entry, lead.run.folder, new Set(), lead.run.pathway);
+  const rows = facts.filter(
+    ({ label }) => label.kind === "written" && label.text.toLowerCase() === "credit direction",
+  );
+  const [row] = rows;
+  if (rows.length !== 1 || row?.before.kind !== "written" || row.after.kind !== "written") return;
+  const missing = /^(?:∅|n\/?a|n\.a\.|not\b.*|unavailable|unknown)$/i;
+  if (
+    missing.test(row.before.text) ||
+    missing.test(row.after.text) ||
+    row.after.text.toLowerCase() !== direction.val.toLowerCase()
+  )
+    return;
+  return { date, href: row.href };
+}
+
 export const riskScoreSectionLines = (e: OutputEntry): number[] =>
   tables(e).flatMap((t) => (t.line !== undefined ? [t.line] : []));
 export const hasRiskScores = (e: OutputEntry): boolean => tables(e).some((t) => t.rows.length > 0);
@@ -72,9 +98,8 @@ export const hasRiskScores = (e: OutputEntry): boolean => tables(e).some((t) => 
 export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
   const [sc, as] = tables(lead.entry, lead.run.pathway);
   if (!sc.rows.length && !as.rows.length) return null;
-  const runs = (lead.snapshot as Partial<Snapshot>).workspace?.runs;
-  const change = runs ? comparisonForRun(lead.run, runs) : undefined;
-  const priorDate = change?.pack && !change.problem ? change.pack.prior?.as_of : undefined;
+  const direction = as.rows.find(({ key }) => key.toLowerCase() === "credit direction");
+  const comparison = directionComparison(lead, direction);
   const src = (line: number, name: string) => (
     <PublishedSource href={evidencePath(lead.run.folder, lead.entry, line)} name={name}>
       Source
@@ -95,11 +120,16 @@ export function RiskScoreGauges({ lead }: { lead: LeadProps }) {
               <div className="flex items-start justify-between gap-2">
                 <span className="text-caption font-medium text-text-secondary">{item.key}</span>
                 {src(item.line, item.key)}
+                {item === direction && comparison && (
+                  <PublishedSource href={comparison.href} name="Credit Direction comparison">
+                    Source
+                  </PublishedSource>
+                )}
               </div>
               <span className="text-small font-semibold text-text-primary">
                 {item.val}
-                {item.key === "Credit Direction" && priorDate
-                  ? ` · vs ${periodLabel(priorDate, { kind: "as-of" })}`
+                {item === direction && comparison
+                  ? ` · vs ${periodLabel(comparison.date, { kind: "as-of" })}`
                   : ""}
               </span>
               {item.basis && <span className="text-caption text-text-secondary">{item.basis}</span>}
