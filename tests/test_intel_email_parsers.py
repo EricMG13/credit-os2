@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+from email.message import EmailMessage
 
 import pytest
 
@@ -279,6 +280,76 @@ def test_bloomberg_pipeline_uses_listing_headlines_without_the_intro() -> None:
     assert [(story.title, story.summary) for story in stories] == [
         ("Rolls-Royce EUR 500m TLB", ""),
         ("Northbridge USD 300m notes", ""),
+    ]
+
+
+@pytest.mark.parametrize("as_html", [False, True], ids=["plain", "html"])
+def test_bloomberg_pipeline_does_not_lend_links_to_linkless_deals(as_html: bool) -> None:
+    loan = "Northbridge EUR 500m TLB"
+    bond = "Southbank USD 300m senior notes"
+    outlook_url = "https://www.bloomberg.com/news/articles/levfin-outlook"
+    bond_url = "https://www.bloomberg.com/news/articles/southbank"
+    body = (
+        "LOANS IN MARKET\n"
+        f"{loan}\n"
+        f"The desk expects a lighter calendar. {outlook_url}\n"
+        "BONDS IN MARKET:\n"
+        f"{bond} {bond_url}?utm_source=mail"
+    )
+    mime = b"text/plain"
+    if as_html:
+        body = (
+            f"<p>LOANS IN MARKET</p><p>{loan}</p>"
+            f'<p><a href="{outlook_url}">The desk expects a lighter calendar.</a></p>'
+            f'<p>BONDS IN MARKET:</p><p><a href="{bond_url}?utm_source=mail">Southbank</a>'
+            " USD 300m senior notes</p>"
+        )
+        mime = b"text/html"
+    raw = _env(_eml("a@bloomberg.net", "EU LEVFIN PIPELINE", body).replace(b"text/plain", mime, 1))
+    stories = ep.parse_vendor_envelope(raw, shared_excerpt_permitted=True)
+    assert [(story.title, story.display_only_url, story.summary) for story in stories] == [
+        (loan, None, loan),
+        (bond, bond_url, bond),
+    ]
+
+
+@pytest.mark.parametrize("heading", ["", "LOANS IN MARKET\n"])
+def test_bloomberg_subject_story_only_links_its_own_body(heading: str) -> None:
+    url = "https://www.bloomberg.com/news/articles/levfin-outlook"
+    stories = _p(
+        "bloomberg.net", "EU LEVFIN DAILY", f"{heading}The desk expects a lighter calendar. {url}"
+    )
+    assert [(story.title, story.display_only_url) for story in stories] == [
+        ("EU LEVFIN DAILY", None if heading else url)
+    ]
+
+
+def test_bloomberg_repeated_deal_text_keeps_each_rows_link() -> None:
+    title = "Northbridge EUR 500m TLB"
+    url = "https://www.bloomberg.com/news/articles/northbridge"
+    stories = _p("bloomberg.net", "Pipeline", f"LOANS IN MARKET\n{title}\n{title} {url}")
+    assert [(story.title, story.display_only_url) for story in stories] == [
+        (title, None),
+        (title, url),
+    ]
+
+
+def test_bloomberg_equivalent_html_alternative_can_supply_the_row_link() -> None:
+    loan = "Northbridge EUR 500m TLB"
+    other = "Eastbank GBP 100m TLB"
+    url = "https://www.bloomberg.com/news/articles/northbridge"
+    msg = EmailMessage()
+    msg["From"] = "a@bloomberg.net"
+    msg["Subject"] = "Pipeline"
+    msg.set_content(f"LOANS IN MARKET\n{loan}\n{other}")
+    msg.add_alternative(
+        f'<p>LOANS IN MARKET</p><p><a href="{url}">{loan}</a></p><p>{other}</p>',
+        subtype="html",
+    )
+    stories = ep.parse_vendor_envelope(_env(msg.as_bytes()))
+    assert [(story.title, story.display_only_url) for story in stories] == [
+        (loan, url),
+        (other, None),
     ]
 
 

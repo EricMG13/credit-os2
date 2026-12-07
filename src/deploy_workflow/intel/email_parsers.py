@@ -8,12 +8,15 @@ import email.policy
 import hashlib
 import json
 import re
+from bisect import bisect_right
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from email.parser import BytesHeaderParser
 from email.utils import getaddresses
+from itertools import accumulate
 from types import MappingProxyType
 
 from . import sanitize
@@ -78,6 +81,7 @@ _BBG_NAME = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
 _BBG_DEAL = rf"(?P<issuer>{_BBG_NAME}(?:\s+{_BBG_NAME})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
 _BBG_DATE_VALUE = "|".join(pat.pattern for pat in (_ISO_RE, _DMY_RE, _MDY_RE))
 _BBG_DATE_FIELD = rf"(?:\s+\(\s*(?P<date>(?i:{_DATE_LABELS})\s*[:-]\s*(?:{_BBG_DATE_VALUE}))\s*\))?"
+_BBG_DOMAIN = "bloomberg.net"
 _BBG_SECTIONS = {
     "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
     "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
@@ -437,10 +441,105 @@ def _parse_fitch_rat(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft,
     return tuple(out)
 
 
-def _parse_bbg(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
+class _BloombergHTML(sanitize._HTML):
+    """Record which visible text each href covers in the sanitizer's HTML view."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.anchor: tuple[int, str] | None = None
+        self.spans: list[tuple[int, int, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        before = len(self.links)
+        super().handle_starttag(tag, attrs)
+        if tag == "a" and not self.skip:
+            self.anchor = (len(self.out), self.links[-1]) if len(self.links) == before + 1 else None
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and not self.skip and self.anchor is not None:
+            start, url = self.anchor
+            self.spans.append((start, len(self.out), url))
+            self.anchor = None
+        super().handle_endtag(tag)
+
+
+def _bloomberg_html(parts: list[str]) -> tuple[str, list[tuple[int, str]]]:
+    texts: list[str] = []
+    links: list[tuple[int, str]] = []
+    offset = 0
+    for part in parts:
+        parser = _BloombergHTML()
+        parser.feed(part)
+        parser.close()
+        text = "".join(parser.out)
+        positions = list(accumulate(map(len, parser.out), initial=0))
+        for start, end, url in parser.spans:
+            label = text[positions[start] : positions[end]]
+            if len(label.strip().splitlines()) == 1:
+                links.append((offset + positions[start] + len(label) - len(label.lstrip()), url))
+        texts.append(text)
+        offset += len(text) + 1
+    return "\n".join(texts), links
+
+
+def _bloomberg_line_links(
+    body: str, source: str, anchors: list[tuple[int, str]], approved: set[str]
+) -> dict[int, str]:
+    body_lines = _lines(body)
+    source_lines = _lines(sanitize._clean_body(source))
+    if list(filter(None, source_lines)) != list(filter(None, body_lines)) or any(
+        len(m[0].splitlines()) > 1 for m in sanitize._BOIL_RE.finditer(source)
+    ):
+        return {}
+    raw_lines = source.splitlines(keepends=True)
+    line_ends = list(accumulate(map(len, raw_lines)))
+    anchor_urls: dict[int, list[str]] = defaultdict(list)
+    for offset, url in anchors:
+        anchor_urls[bisect_right(line_ends, offset)].append(url)
+
+    body_rows: dict[str, list[int]] = defaultdict(list)
+    for index, line in enumerate(body_lines):
+        if line:
+            body_rows[line].append(index)
+    source_urls: dict[str, list[str | None]] = defaultdict(list)
+    for index, raw_line in enumerate(raw_lines):
+        if (line := sanitize._clean_body(raw_line)) in body_rows:
+            text_urls = [url.rstrip(".,!?") for url in sanitize._URL_RE.findall(raw_line)]
+            candidates = anchor_urls.get(index, []) + text_urls
+            urls = map(sanitize.unwrap_and_validate_portal_url, candidates)
+            source_urls[line].append(next((url for url in urls if url and url in approved), None))
+
+    # When cleanup removed a duplicate, its surviving occurrence is ambiguous.
+    return {
+        index: url
+        for line, indexes in body_rows.items()
+        if len(urls_at_line := source_urls.get(line, [])) == len(indexes)
+        for index, url in zip(indexes, urls_at_line, strict=True)
+        if url is not None
+    }
+
+
+def _bloomberg_links(eml: bytes, san: sanitize.SanitizedEmail) -> dict[int, str]:
+    parts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
+    for part in email.message_from_bytes(eml, policy=email.policy.compat32).walk():
+        kind = part.get_content_type()
+        if kind in parts and part.get_content_disposition() != "attachment":
+            parts[kind].append(sanitize._decode_part(part))
+    approved = set(san.portal_urls)
+    html, anchors = _bloomberg_html(parts["text/html"])
+    plain = "\n".join(chunk.strip() for chunk in parts["text/plain"] if chunk.strip())
+    # Only an equivalent HTML body can supply hyperlinks for plain-text rows.
+    return _bloomberg_line_links(san.body_text, html, anchors, approved) | _bloomberg_line_links(
+        san.body_text, plain, [], approved
+    )
+
+
+def _parse_bbg(
+    subj: str, body: str, links: Mapping[int, str]
+) -> tuple[tuple[_Draft, str | None], ...]:
     section = None
-    out: list[_Draft] = []
-    for line in filter(None, map(str.strip, _lines(body))):
+    out: list[tuple[_Draft, str | None]] = []
+    for index, line in enumerate(map(str.strip, _lines(body))):
         heading_text = line.removesuffix(":").rstrip().upper()
         heading = _BBG_SECTIONS.get(heading_text)
         if heading is not None:
@@ -457,12 +556,13 @@ def _parse_bbg(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
         if date_field and not dates:
             continue
         meta: _Meta = ((_nws(row["issuer"]),), dates, "", None)
-        out.append(_d(line[:140], line, markets, "primary_issuance", meta))
+        out.append((_d(line[:140], line, markets, "primary_issuance", meta), links.get(index)))
     if out:
         return tuple(out)
     text = body or subj
     meta = (tuple(dict.fromkeys(_BL_RE.findall(text))), _cdates(text), "", None)
-    return (_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta),)
+    url = links[min(links)] if section is None and links else None
+    return ((_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta), url),)
 
 
 def _parse_rbc(subj: str, body: str, _dn: str, _pub: str) -> tuple[_Draft, ...]:
@@ -538,7 +638,6 @@ _HANDLERS: Mapping[str, Callable[[str, str, str, str], tuple[_Draft, ...]]] = {
     "moodys.com": _parse_moodys,
     "fitchsolutions.com": _parse_fitch_sol,
     "fitchratings.com": _parse_fitch_rat,
-    "bloomberg.net": _parse_bbg,
     "rbccm.com": _parse_rbc,
     "morganstanley.com": _parse_ms,
     "ubs.com": _parse_ubs,
@@ -554,14 +653,30 @@ def parse_vendor_email(
     display_name: str = "",
 ) -> tuple[ParsedVendorStory, ...]:
     """Parse a SanitizedEmail into deterministic atomic ParsedVendorStory records."""
-    if (handler := _HANDLERS.get(dom := email.sender_domain.strip().lower())) is None:
+    return _parse_vendor_email(email, shared_excerpt_permitted, display_name, {})
+
+
+def _parse_vendor_email(
+    email: sanitize.SanitizedEmail,
+    shared_excerpt_permitted: bool,
+    display_name: str,
+    bloomberg_links: Mapping[int, str],
+) -> tuple[ParsedVendorStory, ...]:
+    dom = email.sender_domain.strip().lower()
+    if dom not in VENDOR_FAMILY_BY_DOMAIN:
         raise ValueError("Unknown vendor domain")
     fam, pub = VENDOR_FAMILY_BY_DOMAIN[dom], _utc_sec(email.date_utc)
     sha16 = compute_msg_sha16(email.message_id, dom, pub, email.subject, email.body_text.encode())
-    drafts = handler(email.subject, email.body_text, display_name, pub)
     urls, ao, out = email.portal_urls, email.attachments_omitted, list[ParsedVendorStory]()
-    for idx, (ttl, bdy, mk, ec, (h, cd, dp, kidx)) in enumerate(drafts):
-        u = urls[idx] if idx < len(urls) else (urls[0] if len(urls) == 1 else None)
+    if dom == _BBG_DOMAIN:
+        linked_drafts = _parse_bbg(email.subject, email.body_text, bloomberg_links)
+    else:
+        drafts = _HANDLERS[dom](email.subject, email.body_text, display_name, pub)
+        linked_drafts = tuple(
+            (draft, urls[idx] if idx < len(urls) else (urls[0] if len(urls) == 1 else None))
+            for idx, draft in enumerate(drafts)
+        )
+    for idx, ((ttl, bdy, mk, ec, (h, cd, dp, kidx)), u) in enumerate(linked_drafts):
         s = _nws(bdy)[: sanitize.SUMMARY_LIMIT] if shared_excerpt_permitted else ""
         k = make_item_key(sha16, kidx if kidx is not None else idx)
         t, p = _nws(ttl) or f"{fam} update", dp or pub
@@ -579,6 +694,7 @@ def parse_vendor_envelope(
     """Sanitize an import_envelope/1 payload and parse its vendor stories."""
     san = sanitize.parse_import_envelope(raw, expected_domain=expected_domain, filename=filename)
     d = ""
+    eml = b""
     with suppress(ValueError, LookupError, UnicodeError):
         # Optional display-name lookup; sanitize already validated payload.
         obj: object = json.loads(raw.decode("utf-8"))
@@ -587,6 +703,7 @@ def parse_vendor_envelope(
             hdr = BytesHeaderParser(policy=email.policy.default).parsebytes(eml).get("From")
             if pairs := getaddresses([str(hdr or "")]):
                 d = _nws(pairs[0][0])
-    return parse_vendor_email(
-        san, shared_excerpt_permitted=shared_excerpt_permitted, display_name=d
+    links = (
+        _bloomberg_links(eml, san) if san.sender_domain == _BBG_DOMAIN and san.portal_urls else {}
     )
+    return _parse_vendor_email(san, shared_excerpt_permitted, d, links)
