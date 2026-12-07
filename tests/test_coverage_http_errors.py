@@ -24,7 +24,7 @@ def preview(tmp_path: Path) -> Iterator[Server]:
 @pytest.mark.parametrize(
     ("endpoint_and_method", "payload"),
     (
-        (("query", "query"), {}),
+        (("query", "_query_impl"), {}),
         (("export", "export_csv"), {"columns": ["issuer.name"]}),
     ),
 )

@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { Badge } from "@/components/base/badges/badges";
 import { Button } from "@/components/base/buttons/button";
-import { temperatureMark } from "@/utils/creditColour";
+import { temperatureMark, type CreditBands } from "@/utils/creditColour";
 import { compareDecimal, readDecimal } from "@/utils/decimalText";
 import { displayNumber } from "@/utils/displayNumber";
 import { serviceText } from "../api";
@@ -31,6 +31,7 @@ export type SummaryProps = {
   onIssuer: (k: string, e: { target: Element }) => void;
   onTrace: (id: string, e: { target: Element }) => void;
   onOpenScreener?: () => void;
+  bands?: CreditBands;
 };
 export const SUMMARY_GROUPS = [
   ["Issuer", 3],
@@ -46,7 +47,7 @@ export const LinkBtn = ({
   onPress: (e: { target: Element }) => void;
   children: string;
 }) => (
-  <Button size="sm" color="link-gray" className="min-h-8" onPress={onPress}>
+  <Button size="sm" color="link-gray" className="min-h-8 min-w-8" onPress={onPress}>
     {children}
   </Button>
 );
@@ -79,6 +80,7 @@ export function ratio(
   row: QueryRow,
   period: string | null,
   metric: "netLeverage" | "interestCover",
+  bands?: CreditBands,
   stats?: QueryPayload["cohortStats"],
 ) {
   const ratios = period ? (row.ratios?.[period] ?? row.cp1?.ratios?.[period]) : row.cp1?.ratio;
@@ -88,7 +90,8 @@ export function ratio(
       : ratios?.ebitda_to_cash_interest;
   const ok = isEligibleRun(row);
   const text = displayNumber(cell?.value, cell?.unit, "grid");
-  const mark = cell?.unit?.toLowerCase() === "x" ? temperatureMark(metric, cell.value) : null;
+  const mark =
+    cell?.unit?.toLowerCase() === "x" ? temperatureMark(metric, cell.value, bands) : null;
   return (
     <span className="inline-flex items-center gap-1">
       {serviceText(text !== "–" && cell?.origin === "computed" ? `${text} · computed` : text)}
@@ -250,7 +253,7 @@ export function MonitorLens({
         />
       </WorkbenchBentoRow>
       {missing.length > 0 && (
-        <details className="justify-self-start text-small text-text-secondary">
+        <details className="justify-self-start text-small text-text-small-strong">
           <summary className="cs-cov-flag inline-flex min-h-8 cursor-pointer items-center">
             What's missing · {missing.length}
           </summary>

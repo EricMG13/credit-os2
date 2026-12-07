@@ -4,7 +4,7 @@ import { MonitorLens } from "./MonitorLens";
 import { MonitorSectorChartCard } from "./MonitorSectorChartCard";
 import { ScreenerLens } from "./ScreenerLens";
 import { resolveColumns, screenerCell } from "./screenerPacks";
-import type { QueryPayload, QueryRow } from "./workbenchTypes";
+import type { QueryPayload, QueryRow, SortSpec } from "./workbenchTypes";
 
 afterEach(cleanup);
 
@@ -28,9 +28,10 @@ it("shows each instrument's currency and its best available identifier in the na
     { key: "alder-eur", issuerKey: "alder", name, currency: "EUR" },
   ];
   const props = {
-    sort: { field: "issuer.name", dir: "asc" } as const,
+    sort: [{ field: "issuer.name", dir: "asc" }] satisfies SortSpec[],
+    columns: null,
     onModeChange: () => {},
-    onSortChange: () => {},
+    onViewStateChange: () => {},
     onIssuer: () => {},
   };
   const view = render(<ScreenerLens {...props} mode="instruments" rows={rows} totalCount={3} />);

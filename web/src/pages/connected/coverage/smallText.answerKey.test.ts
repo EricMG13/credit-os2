@@ -1,8 +1,7 @@
 // S6-B0 K5: small text on Coverage reads text-text-small-strong (plan §6 K5, §5.7; the lead widened the scan).
 // Only `text-text-small-strong` or `var(--color-text-small-strong)` count: the bare utility
 // `text-small-strong` is not a class the build generates (theme.css:359 lists text-text-small-strong).
-// Selectors and sources: styles/clean-sheet-coverage.css (the rules() reader is copied from
-// coverage/coverageCss.test.ts:11-20); `--color-text-small-strong` is defined at styles/theme.css:19.
+// Selectors live in styles/clean-sheet-coverage.css. The colour token is defined in styles/theme.css.
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
@@ -20,14 +19,7 @@ function rules(selector: string): string {
   return found.join(";");
 }
 
-const SIX = [
-  ".cs-cov-asof",
-  ".cs-cov-field",
-  ".cs-cov-table thead th",
-  ".cs-cov-position",
-  ".cs-cov-tick",
-  ".cs-cov-axis",
-];
+const SELECTORS = [".cs-cov-field", ".cs-cov-table thead th", ".cs-cov-position", ".cs-cov-axis"];
 const FORBIDDEN_IN_CSS =
   /text-text-secondary|text-text-tertiary|--cs-ink-secondary|--color-text-secondary|--color-text-tertiary/u;
 const STRONG = /text-text-small-strong|var\(--color-text-small-strong\)/u;
@@ -37,7 +29,7 @@ const BARE_STRONG = /(?<![\w-])text-small-strong(?![\w-])/u;
 /** Every non-test source of Coverage's page, panels and bento cards, as `path` relative to `connected/`. */
 function sources(): { file: string; lines: string[] }[] {
   const list = ["Coverage.tsx"];
-  for (const dir of ["coverage", "coverageBento"]) {
+  for (const dir of ["coverage", "workbench"]) {
     for (const name of readdirSync(path.join(here, dir)).sort()) {
       if (name.endsWith(".tsx") && !name.endsWith(".test.tsx")) list.push(`${dir}/${name}`);
     }
@@ -120,30 +112,36 @@ function offences(): string[] {
 }
 
 describe("small text answer key", () => {
-  it("(a) the six selectors have a rule and none uses a weak text colour", () => {
-    for (const selector of SIX) {
+  it("(a) the active selectors have a rule and none uses a weak text colour", () => {
+    for (const selector of SELECTORS) {
       const body = rules(selector);
       expect(body, `${selector} has a rule`).not.toBe("");
       expect(body, selector).not.toMatch(FORBIDDEN_IN_CSS);
     }
   });
 
-  it("(a) the first four resolve to text-text-small-strong", () => {
-    for (const selector of SIX.slice(0, 4)) expect(rules(selector), selector).toMatch(STRONG);
+  it("(a) the first three resolve to text-text-small-strong", () => {
+    for (const selector of SELECTORS.slice(0, 3)) expect(rules(selector), selector).toMatch(STRONG);
   });
 
-  it("(a) the two SVG selectors fill with small-strong at 12 px or more", () => {
-    for (const selector of [".cs-cov-tick", ".cs-cov-axis"]) {
-      const body = rules(selector);
-      expect(body, selector).toMatch(/fill:\s*var\(--color-text-small-strong\)/u);
-      const size = /font-size:\s*(\d+(?:\.\d+)?)px/u.exec(body);
-      expect(size, `${selector} has a px font-size`).not.toBeNull();
-      expect(Number(size?.[1]), selector).toBeGreaterThanOrEqual(12);
-    }
+  it("(a) the SVG axis labels fill with small-strong at 12 px or more", () => {
+    const selector = ".cs-cov-axis";
+    const body = rules(selector);
+    expect(body, selector).toMatch(/fill:\s*var\(--color-text-small-strong\)/u);
+    const size = /font-size:\s*(\d+(?:\.\d+)?)px/u.exec(body);
+    expect(size, `${selector} has a px font-size`).not.toBeNull();
+    expect(Number(size?.[1]), selector).toBeGreaterThanOrEqual(12);
   });
 
-  it("(b) the three G-24 selectors have no rule", () => {
-    for (const selector of [".cs-cov-rail-group legend", ".cs-cov-range span", ".cs-cov-legend"]) {
+  it("(b) retired small-text selectors have no rule", () => {
+    const retired = [
+      ".cs-cov-rail-group legend",
+      ".cs-cov-range span",
+      ".cs-cov-legend",
+      ".cs-cov-asof",
+      ".cs-cov-tick",
+    ];
+    for (const selector of retired) {
       expect(rules(selector), selector).toBe("");
     }
   });

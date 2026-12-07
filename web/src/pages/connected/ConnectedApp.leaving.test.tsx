@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectedApp } from "./ConnectedApp";
+import { envelope, workbenchMeta } from "./workbench/invariantFixture";
 import {
   context,
   submissionCaps,
@@ -480,12 +481,7 @@ describe("T08: run options, Submit failures and required periods", () => {
 
 describe("unified CleanShell across connected routes", () => {
   it.each([
-    [
-      "/coverage",
-      { columns: [], issuers: [], fields: [], facts: [] },
-      "No published runs yet",
-      "Coverage",
-    ],
+    ["/coverage", null, "No published runs yet", "Coverage"],
     [
       "/report/northbridge-2026",
       { catalogue: { real: [] }, workspace: { runs: {}, outputs: {}, handoffs: {}, models: [] } },
@@ -497,7 +493,21 @@ describe("unified CleanShell across connected routes", () => {
     async (path, response, settledText, area) => {
       vi.stubGlobal(
         "fetch",
-        vi.fn(() => Promise.resolve(Response.json(response))),
+        vi.fn((address: string) => {
+          if (address === "/connected/coverage/meta")
+            return Promise.resolve(envelope(workbenchMeta));
+          if (address === "/connected/coverage/query")
+            return Promise.resolve(
+              envelope({
+                rows: [],
+                totalCount: 0,
+                excludedCounts: { unverified: 0, preview: 0, missing: 0 },
+              }),
+            );
+          if (address === "/connected/snapshot?run=northbridge-2026")
+            return Promise.resolve(Response.json(response));
+          return Promise.resolve(new Response(null, { status: 404 }));
+        }),
       );
       render(<ConnectedApp path={path} mode="synthetic" />);
       expect(await screen.findByText(settledText, {}, { timeout: 10_000 })).toBeVisible();
@@ -510,5 +520,6 @@ describe("unified CleanShell across connected routes", () => {
       fireEvent.click(rail.getByRole("button", { name: "Account menu" }));
       expect(screen.getByRole("button", { name: "Compact" })).toBeVisible();
     },
+    12_000,
   );
 });

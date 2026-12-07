@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Alert } from "@/components/alert/Alert";
+import { ReportBands } from "@/utils/creditColour";
 import { serviceText } from "../api";
 import { AgencyMark } from "../coverage/AgencyMark";
 import { TemperatureDot } from "../coverage/TemperatureDot";
@@ -19,7 +20,7 @@ const ACT = `${BTN} border-border-control bg-surface-card text-text-primary hove
 const BAR = "flex items-center justify-between gap-2 rounded-ds-sm border px-3 text-small";
 const TOAST = `${BAR} border-border-hairline bg-surface-subtle py-1.5 text-text-primary`;
 const SEL = `${BAR} sticky bottom-2 z-20 flex-wrap border-border-strong bg-surface-card py-2 shadow-2`;
-const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-secondary hover:bg-surface-card ${FOCUS}`;
+const DIS = `min-h-8 min-w-8 rounded-ds-xs px-2 text-caption text-text-small-strong hover:bg-surface-card ${FOCUS}`;
 const clean = (s?: string | null) => (s ? serviceText(s) : null);
 function instrumentLabel(row: QueryRow) {
   const id = [row.rv?.FIGI, row.rv?.Bloomberg].find(
@@ -95,16 +96,18 @@ export function ScreenerLens(
     unavailableFields?: QueryPayload["unavailableFields"];
     loading?: boolean;
     mode: ScreenerMode;
-    sort: SortSpec;
+    columns: string[] | null;
+    sort: SortSpec[];
     selectedIssuer?: string | null;
     onRevisionRefresh?: Parameters<typeof A.exportCoverageCsv>[2];
     onModeChange: (m: ScreenerMode) => void;
-    onSortChange: (s: SortSpec) => void;
+    onViewStateChange: (columns: string[], sort: SortSpec[]) => void;
     onIssuer: (k: string, e: { target: Element }) => void;
   },
 ) {
+  const bands = useContext(ReportBands);
   const [packId, setPackId] = useState<ScreenerPackId>("credit_overview");
-  const [customIds, setCustomIds] = useState<string[] | null>(null);
+  const [customIds, setCustomIds] = useState(p.columns);
   const [flags, setFlags] = useState({ spark: false, pastel: false });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [pending, setPending] = useState<Pending | null>(null);
@@ -112,7 +115,7 @@ export function ScreenerLens(
   const [prevRev, setPrevRev] = useState(p.snapshotRevision);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ReturnType<typeof A.exportAlertInfo> | null>(null);
-  const { onSortChange, sort } = p;
+  const { sort, onViewStateChange } = p;
   if (p.snapshotRevision !== prevRev) {
     setPrevRev(p.snapshotRevision);
     setSelectedIds(new Set());
@@ -130,21 +133,23 @@ export function ScreenerLens(
   const unavailable = new Set(p.unavailableFields?.map((field) => field.id));
   const exportColumns = activeIds.filter((id) => !unavailable.has(id));
   const exportDisabled = off || busy || exportColumns.length === 0;
-  const sortCol =
-    cols.find((c) => c.id === sort.field && !unavailable.has(c.id)) ??
-    cols.find((c) => !unavailable.has(c.id));
-  const sId = sortCol?.id ?? "issuer.name";
-  const sDir = sId === sort.field ? sort.dir : "asc";
+  const usableSort = sort.filter(({ field }) => !unavailable.has(field));
+  const { field: sId, dir: sDir } = usableSort[0] ?? {
+    field: exportColumns[0] ?? "issuer.name",
+    dir: "asc",
+  };
   const periodKey = p.periodKey ?? null;
-  const sorted = P.sortScreenerRows(p.rows, sortCol, sDir, periodKey);
+  const sorted = P.sortScreenerRows(p.rows, usableSort, periodKey);
   const { containerRef, visibleStart, visibleEnd, paddingTop, paddingBottom, scrollToIndex } =
     useVirtualRows({ count: sorted.length, rowHeight: 46 });
   const sync = (custom: string[] | null, ids: readonly string[], pack = packId) => {
     setPackId(pack);
     setCustomIds(custom);
-    if (!ids.includes(sort.field)) {
-      onSortChange({ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" });
-    }
+    const kept = usableSort.filter(({ field }) => ids.includes(field));
+    onViewStateChange(
+      [...ids],
+      kept.length ? kept : [{ field: ids.find((id) => !unavailable.has(id)) ?? "issuer.name", dir: "asc" }],
+    );
     scrollToIndex(0);
   };
   const switchMode = (m: ScreenerMode) => {
@@ -199,7 +204,7 @@ export function ScreenerLens(
       periodKey,
       filter,
       mode: p.mode,
-      sort: [{ field: sId, dir: sDir }],
+      sort: usableSort.length ? usableSort : [{ field: sId, dir: sDir }],
       columns: exportColumns,
     };
     void A.exportCoverageCsv(spec, undefined, p.onRevisionRefresh, sub)
@@ -231,7 +236,7 @@ export function ScreenerLens(
     );
   const al = (c: ScreenerColumn) => (c.align === "right" ? "text-right" : undefined);
   const cell = (r: QueryRow, c: ScreenerColumn) => {
-    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey);
+    const { text, computed, mark, shade, ratioCell } = P.screenerCell(r, c, periodKey, bands);
     const series = flags.spark ? P.screenerSeries(r, c) : [];
     const comparable =
       c.id === "cp1.ratio.net_lev" && A.isEligibleRun(r) && (p.cohortStats?.count ?? 0) >= 3;
@@ -249,7 +254,7 @@ export function ScreenerLens(
               {text}
             </button>
             {p.mode === "instruments" && (
-              <span className="ml-2 text-caption whitespace-nowrap text-text-secondary">
+              <span className="ml-2 text-caption whitespace-nowrap text-text-small-strong">
                 {instrumentLabel(r)}
               </span>
             )}
@@ -260,7 +265,7 @@ export function ScreenerLens(
             {text !== "–" && <span className="cs-cov-computed">computed</span>}
             {r.ratings?.map((a, i) => (
               <span key={`${a.agency}-${String(i)}`} className="inline-flex items-baseline gap-1">
-                <span className="text-caption text-text-secondary">{serviceText(a.agency)}</span>
+                <span className="text-caption text-text-small-strong">{serviceText(a.agency)}</span>
                 <AgencyMark item={ag(a)} />
               </span>
             ))}
@@ -332,7 +337,7 @@ export function ScreenerLens(
         </div>
       )}
       {!p.loading && sorted.length === 0 ? (
-        <p role="status" className="mt-1 py-6 text-center text-small text-text-secondary">
+        <p role="status" className="mt-1 py-6 text-center text-small text-text-small-strong">
           No {p.mode} match current filters
         </p>
       ) : (
@@ -352,11 +357,14 @@ export function ScreenerLens(
                   {chk("Select all visible rows", allChecked, rowKeys)}
                 </th>
                 {cols.map((c) => {
-                  const on = sortCol?.id === c.id;
+                  const on = sId === c.id;
                   const dir = on ? (sDir === "asc" ? "ascending" : "descending") : "none";
+                  const help = P.screenerColumnHelp(c, bands);
                   const cls = `${TH} ${c.align === "right" ? "justify-end" : "justify-start"}`;
                   const flip = () => {
-                    p.onSortChange({ field: c.id, dir: on && sDir === "asc" ? "desc" : "asc" });
+                    onViewStateChange(activeIds, [
+                      { field: c.id, dir: on && sDir === "asc" ? "desc" : "asc" },
+                    ]);
                     scrollToIndex(0);
                   };
                   return (
@@ -365,6 +373,7 @@ export function ScreenerLens(
                         type="button"
                         onClick={flip}
                         className={cls}
+                        title={help}
                         disabled={unavailable.has(c.id)}
                       >
                         {c.label}
@@ -388,7 +397,7 @@ export function ScreenerLens(
                     className={sel ? "bg-surface-selected" : undefined}
                   >
                     <td>
-                      {chk(`Select ${serviceText(r.name || r.key)}`, selectedIds.has(r.key), r.key)}
+                      {chk(`Select ${serviceText(r.name?.trim() || r.key)}`, selectedIds.has(r.key), r.key)}
                     </td>
                     {cols.map((c) => cell(r, c))}
                   </tr>

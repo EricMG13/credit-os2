@@ -138,7 +138,7 @@ export function band(value: string, of: Stats): 0 | 1 | 2 | 3 {
 }
 
 /** Round num/den (den > 0) to `places` decimals, half away from zero, and write it as a trimmed `Dec`. */
-function roundedRatio(num: bigint, den: bigint, places: number): Dec {
+export function roundedRatio(num: bigint, den: bigint, places: number): Dec {
   const scaled = (num < 0n ? -num : num) * 10n ** BigInt(places);
   const magnitude = (2n * scaled + den) / (2n * den);
   return render(num < 0n ? -magnitude : magnitude, places);
@@ -219,13 +219,14 @@ export function drawnCoefficient(rounded: Dec, exact: string): string {
   return exact.startsWith("-") ? "–<0.01" : "<0.01";
 }
 
+type FitUnit = "bps" | "percent";
 /**
  * Least-squares line of y on x over five or more points, in exact integer arithmetic; rounding
  * happens once, at the end. `yUnit` says what y is written in: "bps" gives distances as they are,
  * "percent" gives them times 100 (as bps) and reads a y written with one trailing "%". Null under five
  * points, any non-figure, or every x equal.
  */
-export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): Fit | null {
+export function fitLine(points: readonly FitPoint[], yUnit: FitUnit, trace = false): Fit | null {
   if (points.length < 5) return null;
   const xs = parseAll(points.map((p) => p.x));
   const ys = parseAll(
@@ -252,7 +253,7 @@ export function fitLine(points: readonly FitPoint[], yUnit: "bps" | "percent"): 
     const num = ((Y[i] as bigint) * n * b - a * (X[i] as bigint) * n - sy * b + a * sx) * times;
     const den = n * b * unit;
     const distance = roundedRatio(num, den, 0);
-    const exact = distance === "0" ? fractionText(num, den) : undefined;
+    const exact = trace || distance === "0" ? fractionText(num, den) : undefined;
     return {
       key: p.key,
       distance,
@@ -293,7 +294,7 @@ export type MarketGroup = {
 };
 
 /** True where a currency is stated: not null, not empty, not blank (3.10). */
-export const statesCurrency = (currency: string | null): currency is string =>
+const statesCurrency = (currency: string | null): currency is string =>
   currency !== null && currency.trim() !== "";
 
 /**

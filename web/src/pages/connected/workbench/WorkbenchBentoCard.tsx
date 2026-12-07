@@ -84,7 +84,7 @@ export function WorkbenchBentoCard({
           <h3 id={heading} className="text-base font-semibold">
             {serviceText(title)}
           </h3>
-          {subtitle && <p className="text-small text-text-secondary">{serviceText(subtitle)}</p>}
+          {subtitle && <p className="text-small text-text-small-strong">{serviceText(subtitle)}</p>}
         </div>
         {headerActions}
         {canExpand && (

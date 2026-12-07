@@ -85,6 +85,19 @@ export function deskBands(sent: DeskBands | undefined): CreditBands {
 /** The open report's bands, for a drawing that is not handed its snapshot. */
 export const ReportBands = createContext<CreditBands | undefined>(undefined);
 
+export function temperatureBandLabels(
+  metric: keyof typeof DEFAULT_BANDS,
+  bands: CreditBands = DEFAULT_BANDS,
+) {
+  const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
+  const unit = BAND_UNIT[metric];
+  const [low, high] = risk === "higher" ? [warm, hot] : [hot, warm];
+  return {
+    warm: `${low}${unit}–${high}${unit}`,
+    hot: risk === "higher" ? `${hot}${unit} and above` : `below ${hot}${unit}`,
+  };
+}
+
 /** The warm or hot mark for a metric, with the band text shown as its tooltip; `null` when no band is crossed or no value is read. */
 export function temperatureMark(
   metric: keyof typeof DEFAULT_BANDS,
@@ -93,15 +106,6 @@ export function temperatureMark(
 ): { level: "warm" | "hot"; band: string } | null {
   const level = creditTemperature(metric, value, bands);
   if (level === "none") return null;
-  const { risk, warm, hot } = bands[metric] ?? DEFAULT_BANDS[metric];
-  const unit = BAND_UNIT[metric];
-  if (level === "hot") {
-    return {
-      level,
-      band:
-        risk === "higher" ? `${hot}${unit} and above: hot band` : `below ${hot}${unit}: hot band`,
-    };
-  }
-  const [low, high] = risk === "higher" ? [warm, hot] : [hot, warm];
-  return { level, band: `${low}${unit}–${high}${unit} warm band` };
+  const labels = temperatureBandLabels(metric, bands);
+  return { level, band: level === "hot" ? `${labels.hot}: hot band` : `${labels.warm} warm band` };
 }

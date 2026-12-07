@@ -1,0 +1,138 @@
+import { dec, roundedRatio, stats } from "../coverage/coverageMath";
+import { plainDecimal } from "../report/forecastDrivers";
+import type { QueryRow, SeriesPayload } from "./workbenchTypes";
+
+export const periodLabel = (period: string) => period.split(":")[1] ?? period;
+const quarter = (period: string) =>
+  Number(periodLabel(period).slice(0, 4)) * 4 + Number(periodLabel(period)[6]);
+export const forecastPoint = (period: string) => period.startsWith("FY:") && period.endsWith("E");
+
+export function missingForecast(
+  metrics: string[],
+  periods: string[],
+  series: SeriesPayload["series"],
+) {
+  const supplied = new Set(
+    series
+      .filter((line) =>
+        periods.some((period, i) => forecastPoint(period) && line.rawValues[i] != null),
+      )
+      .map((line) => line.metric),
+  );
+  return metrics.filter((metric) => !supplied.has(metric));
+}
+
+export function forecastBoundary(
+  periods: string[],
+  lines: { values: (string | null)[] }[],
+  bands: ReadonlyMap<string, unknown>,
+) {
+  const starts = new Set<number>();
+  let lastActual = -1;
+  for (const { values } of lines) {
+    const start = periods.findIndex((period, i) => forecastPoint(period) && values[i] != null);
+    if (start >= 0) starts.add(start);
+    for (const [i, period] of periods.entries()) {
+      if (!forecastPoint(period) && (values[i] != null || bands.has(period))) {
+        lastActual = Math.max(lastActual, i);
+      }
+    }
+  }
+  const [start = -1] = starts;
+  return starts.size === 1 && start > lastActual ? start : -1;
+}
+
+function adjacent(prev: string, curr: string) {
+  const step = curr.startsWith("FY:") ? 4 : 1;
+  return quarter(curr) - quarter(prev) === step;
+}
+
+type Scale = (value: number) => number;
+export function trendPaths(
+  periods: string[],
+  values: (string | null)[],
+  x: Scale,
+  y: Scale,
+  showForecast: boolean,
+) {
+  const actual: string[] = [];
+  const projected: string[] = [];
+  let previous: { period: string; i: number; coords: string; forecast: boolean } | undefined;
+  for (const [i, period] of periods.entries()) {
+    const value = values[i];
+    if (value == null) continue;
+    const forecast = showForecast && forecastPoint(period);
+    const coords = `${String(x(i))} ${String(y(Number(value)))}`;
+    const path = forecast ? projected : actual;
+    let connected = false;
+    if (previous && adjacent(previous.period, period)) {
+      // An adjacent FY may also have an unused actual/forecast slot in the shared domain.
+      connected = previous.forecast === forecast && (showForecast || previous.i === i - 1);
+      if (forecast && !previous.forecast) {
+        projected.push("M " + previous.coords);
+        connected = true;
+      }
+    }
+    path.push((connected ? "L " : "M ") + coords);
+    previous = { period, i, coords, forecast };
+  }
+  return { actual: actual.join(" "), projected: projected.join(" ") };
+}
+
+export const datedRatios = (row: QueryRow) => row.ratios ?? row.cp1?.ratios ?? {};
+export function seriesDecimal(text: string) {
+  const n = Number(text.replaceAll(",", ""));
+  if (!Number.isFinite(n)) return null;
+  if (n === 0 && /^[+-]?0*(?:\.0*)?e[+-]?\d+$/i.test(text)) return "0";
+  const sign = text.startsWith("-") ? "-" : "";
+  const mantissa = text
+    .replace(/^[+-]/, "")
+    .replace(/^\./, "0.")
+    .replace(/\.(?=e)/i, "");
+  return dec(plainDecimal(sign + mantissa));
+}
+function observation(row: QueryRow, metric: string, period: string) {
+  const cell = datedRatios(row)[period]?.[metric];
+  if (!cell?.unit || cell.value === null) return;
+  const key = cell.cohort_key;
+  if (key?.length !== 5 || !key.every((part) => part?.trim())) return;
+  if (key.slice(0, 2).join(":") !== period) return;
+  const value = seriesDecimal(cell.value);
+  if (value === null) return;
+  const operand = { ...cell, period, metric, issuerKey: row.key };
+  return { row, key: JSON.stringify(key.slice(2)), value, operand };
+}
+
+// Calculate the index at the same two-place precision as the series service.
+function scaled(value: string, anchor: string, percent: boolean) {
+  const places = Math.max(...[value, anchor].map((v) => v.split(".")[1]?.length ?? 0));
+  const integer = (v: string) =>
+    BigInt(v.replace(".", "") + "0".repeat(places - (v.split(".")[1]?.length ?? 0)));
+  const denominator = integer(anchor);
+  const numerator = integer(value) - (percent ? denominator : 0n);
+  return roundedRatio(100n * numerator, denominator, 2);
+}
+
+export function trendCohort(
+  rows: readonly QueryRow[],
+  metric: string,
+  period: string,
+  anchor?: string | null,
+  percent = false,
+) {
+  const cells = rows
+    .map((row) => observation(row, metric, period))
+    .filter((cell) => cell !== undefined);
+  if (new Set(cells.map((cell) => cell.key)).size !== 1) return;
+  const eligible = cells.flatMap((cell) => {
+    if (!anchor) return [{ value: cell.value, operands: [cell.operand] }];
+    const base = observation(cell.row, metric, anchor);
+    if (!base || base.key !== cell.key || base.value === "0" || base.value.startsWith("-"))
+      return [];
+    const value = scaled(cell.value, base.value, percent);
+    return [{ value, operands: [cell.operand, base.operand] }];
+  });
+  const bucket = stats(eligible.map((e) => e.value));
+  const operands = eligible.flatMap((e) => e.operands);
+  return { bucket, operands, count: eligible.length, unit: cells[0]?.operand.unit };
+}

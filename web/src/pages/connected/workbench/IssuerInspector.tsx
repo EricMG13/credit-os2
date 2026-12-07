@@ -18,10 +18,11 @@ import type {
   QueryRow,
   TraceAction,
   TraceOperand,
+  TracePage,
 } from "./workbenchTypes";
 
 const hCls = "text-small font-semibold text-text-primary";
-const link = { color: "link-gray", className: "min-h-8" } as const;
+const link = { color: "link-gray", className: "min-h-8 min-w-8" } as const;
 const s = (v?: string | number | null) => String(v ?? "");
 const w = (v?: string | number | null) => serviceText(s(v) || "–");
 const rtg = (v?: string | null) => w(v === "NR" ? null : v);
@@ -94,7 +95,7 @@ function Drawer(p: DP) {
       isKeyboardDismissDisabled={Boolean(overlay)}
       onOpenChange={close}
       dialogRef={dialog}
-      className="max-w-[520px] motion-reduce:animate-none"
+      className="max-w-[580px] motion-reduce:animate-none"
       overlayClassName="max-w-none"
       dialogClassName="gap-0 overflow-hidden bg-surface-card tabular-nums"
     >
@@ -102,7 +103,7 @@ function Drawer(p: DP) {
         <h2 className="mr-8 text-h4 font-semibold wrap-anywhere text-text-primary">
           {serviceText(title || label)}
         </h2>
-        {subtitle && <p className="text-small text-text-secondary">{serviceText(subtitle)}</p>}
+        {subtitle && <p className="text-small text-text-small-strong">{serviceText(subtitle)}</p>}
       </Header>
       <Content className="min-h-0 flex-1 overscroll-contain py-4">{children ?? fallback}</Content>
       <Footer className={footer ? "flex shrink-0 items-center gap-3" : "hidden"}>{footer}</Footer>
@@ -134,7 +135,15 @@ export function MonitorTrace({
 }
 
 type Op = Exclude<TraceOperand, { sha256: string }>;
-function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
+function Operand({
+  op,
+  peers,
+  issuerInHeading,
+}: {
+  op: Op;
+  peers: readonly QueryRow[];
+  issuerInHeading: boolean;
+}) {
   const { exactNumerator: n, exactDenominator: d, issuerKey: k, unit_kind: uk } = op;
   const frac = n != null && d != null;
   const origin = op.origin ?? (frac ? "computed" : op.statement_kind ? "stated" : undefined);
@@ -146,8 +155,9 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
   const val = s(op.raw_text || (op.value ?? op.value_decimal ?? "–"));
   const show = unit && /^[+-]?\(?\.?\d/.test(val) && !val.replace(/×$/, "x").endsWith(unit);
   const disp = show ? `${val}${unit === "x" || unit === "%" ? "" : " "}${unit}` : val;
+  const namedMetric = issuerInHeading && issuer && op.metric;
   const q = [
-    op.metric && issuer,
+    !namedMetric && op.metric && issuer,
     op.period ?? op.period_label,
     disp,
     op.currency,
@@ -157,25 +167,45 @@ function Operand({ op, peers }: { op: Op; peers: QueryRow[] }) {
     op.note ?? op.notes,
   ];
   const meta = [...new Set([...q, op.qualification, op.basis, op.gap_reason].filter(Boolean))];
-  const head = clean(op.metric || op.written_heading || issuer || "–");
+  const head = namedMetric
+    ? issuer + " · " + namedMetric
+    : op.metric || op.written_heading || issuer || "–";
   const tag = /^(stated|computed)$/.test(origin ?? "") && <Badge size="sm">{origin}</Badge>;
   return (
     <li className="grid gap-1 py-2 text-small wrap-anywhere">
       <p className="flex flex-wrap items-center gap-2 font-medium">
-        {head} {tag}
+        {clean(head)} {tag}
       </p>
       <p>{clean(meta.join(" · "))}</p>
       {frac && <p>Exact fraction {clean(`${n} / ${d}`)}</p>}
-      {cite && <p className="text-caption text-text-secondary">{clean(cite)}</p>}
+      {cite && <p className="text-caption text-text-small-strong">{clean(cite)}</p>}
     </li>
   );
 }
-type TP = { traceId: string; snapshotRevision: string; peers: QueryRow[]; onClose: () => void };
-export function TraceDrawer({ traceId, snapshotRevision, peers, onClose }: TP) {
+type TP = Record<"traceId" | "snapshotRevision", string> & {
+  peers: readonly QueryRow[];
+  onClose: () => void;
+  cohort?: TraceOperand[];
+  issuerInHeading?: boolean;
+};
+export function TraceDrawer({
+  traceId,
+  snapshotRevision,
+  peers,
+  onClose,
+  cohort,
+  issuerInHeading = false,
+}: TP) {
   const [offset, setOffset] = useState(0);
   const load = useCallback(
-    (sig: AbortSignal) => fetchCoverageTracePage(traceId, snapshotRevision, offset, sig),
-    [traceId, snapshotRevision, offset],
+    (sig: AbortSignal) => {
+      if (!cohort) return fetchCoverageTracePage(traceId, snapshotRevision, offset, sig);
+      const formula = "Cohort median and interquartile range · computed";
+      const operands = cohort.slice(offset, offset + 50);
+      const data: TracePage = { formula, operands, totalOperands: cohort.length };
+      return Promise.resolve({ data });
+    },
+    [traceId, snapshotRevision, offset, cohort],
   );
   const { value, error, retry } = useResource(load);
   const page = value?.data;
@@ -190,14 +220,18 @@ export function TraceDrawer({ traceId, snapshotRevision, peers, onClose }: TP) {
   );
   const footer = (
     <>
-      <span aria-live="polite" className="mr-auto text-small text-text-secondary">
+      <span aria-live="polite" className="mr-auto text-small text-text-small-strong">
         {span}
       </span>
       {pg("Previous", offset - 50, !page || !offset)}
       {pg("Next", offset + 50, !page || offset + n >= page.totalOperands)}
     </>
   );
-  const rows = ops.map((o, i) => ("sha256" in o ? null : <Operand key={i} op={o} peers={peers} />));
+  const rows = ops.map((o, i) =>
+    "sha256" in o ? null : (
+      <Operand key={i} op={o} peers={peers} issuerInHeading={issuerInHeading} />
+    ),
+  );
   return (
     <Drawer
       label="Trace"

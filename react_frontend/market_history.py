@@ -36,9 +36,11 @@ HISTORY_TABLES = (
 )
 _INS_INSTR = "INSERT INTO rv_history_instruments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 _INS_INDEX = "INSERT INTO rv_history_indices VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+_INSTRUMENT_CONFLICT = "conflicting_observations"
 _OBS_INSTR = """SELECT i.*, s.date_source FROM rv_history_instruments i JOIN rv_snapshots s
     USING (workbook_as_of_date) WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ?
-    AND ?) AND (? IS NULL OR tranche_key = ?) ORDER BY workbook_as_of_date DESC"""
+    AND ?) AND (? IS NULL OR tranche_key = ?) AND identity_kind != 'conflicting_observations'
+    ORDER BY workbook_as_of_date DESC"""
 _OBS_INDEX = """SELECT i.*, s.date_source FROM rv_history_indices i JOIN rv_snapshots s
     USING (workbook_as_of_date) WHERE (workbook_as_of_date = ? OR workbook_as_of_date BETWEEN ?
     AND ?) AND (? IS NULL OR series_key = ? OR conflict_reason IS NOT NULL)
@@ -162,7 +164,12 @@ def _instruments(book: RvBookRead) -> list[_Observation]:
         terms = (*_rating(values), _metrics(values, _INSTRUMENT_METRICS))
         fields = (key, kind, *names, ccy, *terms, json.dumps(rv_book._signature(row)))
         observations[key].add((fields, _quote(values), (seniority_rank(_text(values, "Ranking")),)))
-    return [next(iter(group)) for _, group in sorted(observations.items()) if len(group) == 1]
+    return [
+        next(iter(group))
+        if len(group) == 1
+        else ((key, _INSTRUMENT_CONFLICT, None, None, None, None, None, "{}", ""), "", (99,))
+        for key, group in sorted(observations.items())
+    ]
 
 
 def _pair(name: str, currency: str) -> str:
@@ -364,25 +371,39 @@ def stored_delta(
 
 
 def instrument_series(
-    db: sqlite3.Connection, *, measure: str, tranche_keys: Sequence[str] | None = None
+    db: sqlite3.Connection,
+    *,
+    measure: str,
+    tranche_keys: Sequence[str] | None = None,
+    conflicts: set[str] | None = None,
 ) -> dict[str, tuple[IndexPoint, ...]]:
     keys = None if tranche_keys is None else set(tranche_keys)
     durable = {rv_book.IDENTITY_FIGI, rv_book.IDENTITY_BLOOMBERG_ID}
     series: dict[str, list[IndexPoint]] = defaultdict(list)
     sigs: dict[str, set[str]] = defaultdict(set)
+    withheld: set[str] = set()
     sql = """SELECT i.workbook_as_of_date, i.tranche_key, i.identity_kind, i.currency,
         i.metrics_json, i.tranche_sig, i.quote_date, s.date_source
         FROM rv_history_instruments i JOIN rv_snapshots s USING (workbook_as_of_date)
         ORDER BY i.workbook_as_of_date, i.tranche_key"""
     for day, key, kind, ccy, metrics, sig, quote, source in db.execute(sql):
-        if kind not in durable or (keys is not None and key not in keys):
+        if keys is not None and key not in keys:
+            continue
+        if kind == _INSTRUMENT_CONFLICT:
+            if conflicts is not None:
+                conflicts.add(key)
+            continue
+        if kind not in durable:
             continue
         if key.startswith("bbg:"):
             sigs[key].add(sig)
         value = _measure(metrics, measure) if quote and quote <= day else None
         if value is not None and value.is_finite():
             series[key].append(IndexPoint(date.fromisoformat(day), value, source, ccy))
-    return {k: tuple(v) for k, v in series.items() if len(sigs.get(k, ())) <= 1}
+    withheld.update(key for key, signatures in sigs.items() if len(signatures) > 1)
+    if conflicts is not None:
+        conflicts.update(withheld)
+    return {k: tuple(v) for k, v in series.items() if k not in withheld}
 
 
 def index_series(db: sqlite3.Connection, *, measure: str) -> IndexHistoryResult:
@@ -410,6 +431,7 @@ def rating_observations(
         JOIN rv_snapshots s USING (workbook_as_of_date)
         WHERE i.workbook_as_of_date BETWEEN ? AND ?
         AND i.tranche_key IN (SELECT value FROM json_each(?))
+        AND i.identity_kind != 'conflicting_observations'
         ORDER BY i.workbook_as_of_date DESC, i.tranche_key"""
     rows = [
         dict(row) for row in db.execute(sql, (start.isoformat(), end.isoformat(), json.dumps(keys)))
@@ -429,11 +451,11 @@ def _rating_rows[R: (_Row, RatingObservation)](
     if selected is None:
         return [], gap
     day = selected["workbook_as_of_date"]
-    return [
-        row
-        for row in rows
-        if row["workbook_as_of_date"] == day and first <= row["quote_date"] <= last
-    ], gap
+    dated = [row for row in rows if row["workbook_as_of_date"] == day]
+    eligible = [row for row in dated if first <= row["quote_date"] <= last]
+    if any(row["quote_date"] > last for row in dated):
+        gap = _LOOKAHEAD
+    return eligible, gap
 
 
 def _senior_ranks[R: (_Row, RatingObservation)](

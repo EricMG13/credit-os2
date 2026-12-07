@@ -34,7 +34,8 @@ SCREEN = _v2_screen(
 def _read(rows: tuple[RvRow, ...], *, screen: dict = SCREEN) -> dict:
     tab = TabRead("Universe", "read", rows, {}, False, NOW, (), ())
     snapshot = Snapshot(NOW.isoformat(), False, book=RvBookRead(NOW, (tab,)))
-    fields = live_market.market_fields(PUBLICATION, snapshot, ())[ISSUER]
+    rows, _ = live_market.market_fields(PUBLICATION, snapshot, ())
+    fields = rows[ISSUER]
     issuer = dict(fields, key=ISSUER, name=NAME, runState="Delivered")
     return json.loads(json.dumps(_state(screen, (issuer,), {}, None)))
 

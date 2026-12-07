@@ -293,12 +293,22 @@ def _check_period(period: object) -> str | None:
         raise QueryError("unknown_period", detail=period) from None
 
 
+_STATEMENT_METRICS = {
+    "revenue": "revenue",
+    "ebitda": "ebitda",
+    "fcf": "fcf",
+    "free_cash_flow": "fcf",
+}
+
+
 def _check_metric(metric: object) -> object:
     """The canonical ratio id for a cohort metric in any spelling; None and "" are absent."""
     if metric is None or metric == "":
         return metric
     if not isinstance(metric, str):
         raise QueryError("unknown_field", detail=_shown(metric))
+    if field := _STATEMENT_METRICS.get(metric.removeprefix("cp1.ratio.")):
+        return f"cp1.ratio.{field}"
     try:
         return vocab.resolve_metric(metric).id
     except vocab.UnknownField:
@@ -574,7 +584,8 @@ def _cohort(rows: Sequence[Row], spec: Row, counts: dict[str, int]) -> an.Cohort
     if not isinstance(period, str) or not isinstance(metric, str) or not metric:
         return None, 0, ()
     parts = tuple(period.split(":"))
-    metric_keys = vocab.resolve_metric(metric).row_keys  # the stated key first
+    statement = _STATEMENT_METRICS.get(metric.removeprefix("cp1.ratio."))
+    metric_keys = (statement,) if statement else vocab.resolve_metric(metric).row_keys
     observations = []
     excluded_issuers: set[str] = set()
     for row in rows:
