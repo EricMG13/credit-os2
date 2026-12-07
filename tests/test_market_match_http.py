@@ -225,3 +225,35 @@ def test_match_reply_reads_the_bloomberg_id_header_through_the_parser(
     body = _loans(monkeypatch, tmp_path, "?name=Zenith+Corp", book=book)
     loans = body["loans"]
     assert isinstance(loans, list) and [x["bloombergId"]["text"] for x in loans] == ["BL5550001"]
+
+
+def _book_with_extra_northbridge_row(**override: rvb.RvValue) -> rvb.RvBookRead:
+    book = _northbridge_book()
+    tab = book.tabs[0]
+    extra = replace(tab.rows[0], line=6, values={**tab.rows[0].values, **override})
+    return replace(book, tabs=(replace(tab, rows=(*tab.rows, extra)), *book.tabs[1:]))
+
+
+def _pairs(body: dict[str, object]) -> list[tuple[str, str]]:
+    loans = body["loans"]
+    assert isinstance(loans, list)
+    return [(x["bloombergId"]["text"], x["figi"]["text"]) for x in loans]
+
+
+_TWO_LOANS = [("BL4471234", "BBG00NB1TLB1"), ("BL4471235", "BBG00NB1TLB2")]
+
+
+def test_match_reply_skips_a_row_with_no_loan_id_and_no_figi(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    book = _book_with_extra_northbridge_row(Bloomberg=rvb.RvValue(" "), FIGI=rvb.RvValue(None))
+    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", book=book)
+    assert _pairs(body) == _TWO_LOANS
+
+
+def test_match_reply_lists_a_repeated_loan_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    book = _book_with_extra_northbridge_row()
+    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings", book=book)
+    assert _pairs(body) == _TWO_LOANS
