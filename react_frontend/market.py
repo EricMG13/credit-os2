@@ -2063,19 +2063,24 @@ class Desk:
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
         t0 = monotonic()
+        expires = None if deadline_s is None else t0 + deadline_s
+        if deadline_s is None:
+            _refuse_links(self._store)
+            exists = self._store.exists()
+        else:
+            exists = False
         with self._pin_lock:
             warm = self._pinned_loaded
             if warm and deadline_s is not None:
                 return self._pinned_snapshot
-        # Store I/O stays outside the lock; the re-check under it settles any race.
-        if warm and self._store.exists():
-            _refuse_links(self._store)
+        # Link refusal and existence checks stay outside the lock; the re-check settles the race.
+        if warm and exists:
             with self._pin_lock:
                 if self._pinned_loaded:
                     return self._pinned_snapshot
         with self._pin_lock:
             epoch = self._pin_epoch
-            if self._pinned_loaded and deadline_s is not None:
+            if self._pinned_loaded and (deadline_s is not None or exists):
                 return self._pinned_snapshot
             if deadline_s is None:
                 done = None
@@ -2088,8 +2093,9 @@ class Desk:
                 )
                 worker.start()
                 self._pin_inflight, self._pin_thread = done, worker
-        if done is not None and deadline_s is not None:
-            done.wait(max(0.0, deadline_s - (monotonic() - t0)))
+        if done is not None:
+            remaining = 0.0 if expires is None else max(0.0, expires - monotonic())
+            done.wait(remaining)
             with self._pin_lock:
                 return self._pinned_snapshot
         return self._refresh_pins(epoch, timeout=5.0)
@@ -2124,6 +2130,7 @@ class Desk:
             return None if deadline_s is None else max(0.0, deadline_s - (monotonic() - t0))
 
         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
+        _refuse_links(self._store)
         exists = self._store.exists()
         if generation is None and not pins and not exists:
             return

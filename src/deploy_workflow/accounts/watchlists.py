@@ -368,3 +368,8 @@ class WatchlistStore:
                 (account.id,),
             )
             return _revision(rows)
+
+    def revision(self) -> str:
+        """Change token for background screens across all owners."""
+        with self._db() as db:
+            return _revision(db.execute("SELECT id, revision, shared FROM watchlists ORDER BY id"))

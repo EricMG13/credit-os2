@@ -18,7 +18,7 @@ import sqlite3
 import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -104,12 +104,17 @@ class ScreenAccess(Protocol):
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
     ) -> bool: ...
 
+    def authorize_query(
+        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> None: ...
+
     def alert_pass(self) -> AlertCheck:
         """`alert_allowed` for one evaluator pass, reading each owner's account once."""
         ...
 
 
 AlertCheck = Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]
+V1Projection = Callable[[Mapping[str, Any]], dict[str, Any]]
 
 
 def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
@@ -121,6 +126,15 @@ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[st
 class _UpdateOptions(TypedDict, total=False):
     schema: int
     expected_revision: int | None
+    project_v1: V1Projection | None
+
+
+@dataclass(frozen=True)
+class _UpdateContext:
+    admin: bool
+    record: object
+    schema: int
+    expected: int | None
 
 
 # ---------------------------------------------------------------- validation
@@ -367,6 +381,7 @@ class MarketMarks:
 class _EvaluationOptions(TypedDict, total=False):
     marks: MarketMarks | None
     expected_baseline: str | None
+    commit_guard: Callable[[], AbstractContextManager[bool]] | None
 
 
 def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -379,7 +394,11 @@ def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _public(
-    row: sqlite3.Row, viewer: int | None = None, *, schema: int | None = None
+    row: sqlite3.Row,
+    viewer: int | None = None,
+    *,
+    schema: int | None = None,
+    project_v1: V1Projection | None = None,
 ) -> dict[str, Any]:
     """Read a screen, disclosing alerts only to the owner or evaluator."""
     from deploy_workflow.accounts import screens_v2
@@ -392,15 +411,15 @@ def _public(
         "shared": bool(row["shared"]),
         "deskDefault": bool(row["desk_default"]),
     }
+    if viewer is not None and viewer != row["owner"]:
+        result.pop("notify", None)
     if schema == 2:
         result = screens_v2.project_v2({**result, "revision": row["revision"]})
     elif schema == 1:
         try:
-            result = screens_v2.project_v1(result)
+            result = (project_v1 or screens_v2.project_v1)(result)
         except ScreenError as error:
             raise V2SchemaRequired("v2_screen_requires_schema_2") from error
-    if viewer is not None and viewer != row["owner"]:
-        result.pop("notify", None)
     return result
 
 
@@ -446,25 +465,38 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             try:
                 yield db
-                db.execute("COMMIT")
+                if db.in_transaction:
+                    db.execute("COMMIT")
             except BaseException:
-                db.execute("ROLLBACK")
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
                 raise
 
     # -- screens
+
+    def authorize_query(
+        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> None:
+        """Authorize a requested screen's selectors through the configured access policy."""
+        if (authorize := getattr(self._access, "authorize_query", None)) is not None:
+            authorize(viewer, scope, reference)
 
     def listing(self, account: int) -> list[dict[str, Any]]:
         """The account's own screens, then every other account's shared screens (desk defaults
         among them, each marked by ``deskDefault``); never another account's personal screen."""
         return self.listing_v1_with_omitted(account)[0]
 
-    def listing_v1_with_omitted(self, account: int) -> tuple[list[dict[str, Any]], int]:
-        return self._listing(account, 1)
+    def listing_v1_with_omitted(
+        self, account: int, *, project_v1: V1Projection | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
+        return self._listing(account, 1, project_v1)
 
     def listing_v2(self, account: int) -> list[dict[str, Any]]:
         return self._listing(account, 2)[0]
 
-    def _listing(self, account: int, schema: int) -> tuple[list[dict[str, Any]], int]:
+    def _listing(
+        self, account: int, schema: int, project_v1: V1Projection | None = None
+    ) -> tuple[list[dict[str, Any]], int]:
         """Omit projections the requested schema cannot express."""
         with self._db() as db:
             rows = db.execute(
@@ -477,7 +509,7 @@ class Store:
         omitted = 0
         for row in rows:
             try:
-                screens.append(_public(row, account, schema=schema))
+                screens.append(_public(row, account, schema=schema, project_v1=project_v1))
             except V2SchemaRequired:
                 omitted += 1
             except ScreenError as error:
@@ -517,13 +549,20 @@ class Store:
             _LOG.error("screen access policy returned an unknown share verdict: %r", verdict)
         raise AccessUnavailable("The access check could not be completed (503).")
 
-    def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
+    def get(
+        self,
+        account: int,
+        screen_id: str,
+        *,
+        schema: int = 1,
+        project_v1: V1Projection | None = None,
+    ) -> dict[str, Any]:
         _check_schema(schema)
         with self._db() as db:
             row = self._visible(db, account, screen_id)
         if not self._may_see(row, account):
             raise Missing("no such screen")
-        return _public(row, account, schema=schema)
+        return _public(row, account, schema=schema, project_v1=project_v1)
 
     @staticmethod
     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
@@ -540,6 +579,8 @@ class Store:
     ) -> dict[str, Any]:
         _check_schema(schema)
         clean = _validate(record, schema)
+        if schema == 2 and not clean["shared"]:
+            self.authorize_query(account, *_selectors(clean))
         _desk(clean, admin=admin, stored=False)
         self._check_share(account, clean)
         with self._write() as db:
@@ -577,24 +618,22 @@ class Store:
         """Read the stored screen, judge access and the change outside the write transaction (the
         policy reads other stores), then write under the lock only if the screen is the revision
         and owner that was judged; `RevisionConflict` otherwise."""
-        if unknown := options.keys() - {"schema", "expected_revision"}:
+        if unknown := options.keys() - {"schema", "expected_revision", "project_v1"}:
             raise TypeError(f"unexpected update options: {sorted(unknown)}")
         schema, expected = options.get("schema", 1), options.get("expected_revision")
         _check_schema(schema)
-        with self._db() as db:
-            row = self._visible(db, account, screen_id)
-        state = self._seen_state(row, account)
-        if state != "shareable":
-            # Only a definite denial opens the hidden path; a failed check is not a verdict.
-            if not (admin and row["desk_default"]) or state != "denied":
-                raise Missing("no such screen")
-            return self._clear_hidden_desk(account, row, record, schema, expected)
+        context = _UpdateContext(admin, record, schema, expected)
+        row = self._update_row(account, screen_id, context)
+        if isinstance(row, dict):
+            return row
         owns_screen = row["owner"] == account
+        if not owns_screen and not admin and schema == 1:
+            raise Forbidden("only the owner may change a shared screen")
         if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
             raise Forbidden("only the owner may change a shared screen")
         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
             raise RevisionConflict("screen revision changed", current=row["revision"])
-        stored = _public(row, schema=schema)
+        stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
         clean = _validate(record, schema)
         if owns_screen:
             self._check_share(account, clean)
@@ -614,6 +653,21 @@ class Store:
             else:
                 self._replace(db, screen_id, clean, desk, now)
             return _public(self._visible(db, account, screen_id), account, schema=schema)
+
+    def _update_row(
+        self, account: int, screen_id: str, context: _UpdateContext
+    ) -> sqlite3.Row | dict[str, Any]:
+        """Return the visible row or the result of an Admin desk-default cleanup."""
+        with self._db() as db:
+            row = self._visible(db, account, screen_id)
+        state = self._seen_state(row, account)
+        if state == "shareable":
+            return row
+        if context.admin and row["desk_default"] and state == "denied":
+            return self._clear_hidden_desk(
+                account, row, context.record, context.schema, context.expected
+            )
+        raise Missing("no such screen")
 
     @staticmethod
     def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
@@ -697,7 +751,9 @@ class Store:
         """Every screen with a notification switched on: the record, its revision and baseline."""
         return self.evaluation_inputs()[0]
 
-    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
+    def evaluation_inputs(
+        self, *, native_v2: bool = False
+    ) -> tuple[list[dict[str, Any]], MarketMarks]:
         """`to_evaluate`'s list and the market marks, read in one read transaction."""
         from deploy_workflow.accounts import screens_v2
 
@@ -724,7 +780,7 @@ class Store:
                 continue
             if self._paused(allowed, row["owner"], record):
                 continue
-            if screens_v2.is_v1_representable(record):
+            if not native_v2 and screens_v2.is_v1_representable(record):
                 record = screens_v2.project_v1(record)
             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
             self._read[record["id"]] = row["baseline"] if current else None
@@ -735,6 +791,8 @@ class Store:
                     "baseline": json.loads(row["baseline"]) if current else None,
                 }
             )
+            if native_v2:
+                found[-1].update(owner=row["owner"], raw_baseline=self._read[record["id"]])
         return found, marks
 
     def record_evaluation(
@@ -753,13 +811,14 @@ class Store:
         another evaluator on the same file has recorded the change already."""
         if type(revision) is not int:
             return False
+        commit_guard = options.pop("commit_guard", None)
         if unknown := options.keys() - {"marks", "expected_baseline"}:
             raise TypeError(f"unexpected evaluation options: {sorted(unknown)}")
         if len(market_marks) > 1 or (market_marks and "marks" in options):
             raise TypeError("expected at most one marks argument")
         marks = market_marks[0] if market_marks else options.get("marks")
         read = options.get("expected_baseline", self._read.get(screen_id, _UNREAD))
-        with self._write() as db:
+        with self._write() as db, ExitStack() as stack:
             row = db.execute(
                 "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
             ).fetchone()
@@ -773,6 +832,8 @@ class Store:
                 if (stored["state"] if stored else None) != read:
                     return False
             name = json.loads(row["record"])["name"]
+            if commit_guard is not None and not stack.enter_context(commit_guard()):
+                return False
             if marks is not None:
                 self._add_marks(db, marks, now)
             db.execute(
@@ -797,6 +858,7 @@ class Store:
                 ],
             )
             self._trim(db, row["owner"])
+            db.execute("COMMIT")
         self._read.pop(screen_id, None)
         return True
 

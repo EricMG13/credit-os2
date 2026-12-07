@@ -215,10 +215,15 @@ def test_any_other_selector_is_400(
 
 # 6
 @pytest.mark.parametrize("command", ["GET", "POST"])
-def test_get_and_post_with_a_schema_query_stay_400(
+def test_schema_query_allows_get_and_rejects_legacy_post(
     tmp_path: Path, lists: watchlists.WatchlistStore, command: str
 ) -> None:
     store = _store(tmp_path, lists, _World())
+    # D-W3-04 (owner): schema-2 GET supersedes #490's 400.
+    if command == "GET":
+        reply = _call(store, OWNER, command, f"{http_screens.PREFIX}?schema=2", LEGACY)
+        assert (reply.status, reply.body) == (200, {"screens": []})
+        return
     refused = _refusal(
         lambda: _call(store, OWNER, command, f"{http_screens.PREFIX}?schema=2", LEGACY)
     )
