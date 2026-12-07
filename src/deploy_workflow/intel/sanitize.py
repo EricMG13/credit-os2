@@ -58,7 +58,10 @@ _FW_RE = re.compile(
 _FW_HDR_RE = re.compile(r"(?im)^[ \t]*(From|Sender|Reply-To|To|Cc|Bcc):[ \t]*([^\r\n]*)\r?$")
 _FW_SUBJ_RE = re.compile(r"(?i)\b(?:fw|fwd)\s*:")
 _SPECIAL_SITS_RE = re.compile(r"(?i)\bspecial\s+(?:sits|situations)\b")
-_DOM_RE = re.compile(r"@([A-Za-z0-9.-]+\.(?:[A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9-]+))")
+_DOM_RE = re.compile(
+    r"(?i)@((?:[A-Za-z0-9-]+\.)+(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,}))"
+    r"(?![A-Za-z0-9-])"
+)
 _URL_RE = re.compile(r"(?i)(?:https?://|www\.)[^\s<>\"')\]]+")
 _BLK_TAGS = _ws(
     "br p div tr td th li h1 h2 h3 h4 h5 h6 hr blockquote section article header footer "
@@ -66,7 +69,8 @@ _BLK_TAGS = _ws(
 )
 _ZW_RE = re.compile(r"[\u200b-\u200d\u2060\ufeff]")
 _BOIL_RE = re.compile(
-    r"(?i)(?:\[EXTERNAL CONTENT[^\]]*\]|real time alert set for [^\n]+|Alert:[^\n]*NEWS)"
+    r"(?im)(?:\[EXTERNAL CONTENT[^\]]*\]|real time alert set for [^\n]+|"
+    r"^[ \t]*Alert:[^\n]*?\bNEWS\b[ \t]*[-–—|:]?[ \t]*)"
 )
 _ROSTER_RE = re.compile(
     r"(?i)^[ \t]*(?:desk\s+roster|sales\s+contacts?|credit\s+sales|trading\s+desk)\s*:?\s*$"
@@ -78,11 +82,27 @@ _DROP_LN_RE = re.compile(
     r"(?i)^(?:this (?:communication|message|e-?mail) is (?:intended|confidential)|"
     r"market abuse regulation|\bmar disclosure\b|please do not reply|unsubscribe|copyright|"
     r"(?:salesperson|analyst|contact|credit\s+sales|desk\s+roster|trading\s+desk)\s*:)|"
-    r"\b(?:desk\s+roster\b|(?:tel|telephone|phone|direct|mobile|cell|fax)\s*[:.]?\s*"
-    r"[+\d(][\d\s().-]{6,})|(?<!\d)(?:\+\d{1,3}[\s.-])?(?:\(\d{2,4}\)[\s.-]?|"
-    r"\d{2,4}[\s.-])\d{3,4}[\s.-]\d{3,4}(?!\d)"
+    r"\bdesk\s+roster\b"
 )
-_EMAIL_RE = re.compile(r"(?<![^\s@<>])[^\s@<>]+@[^\s@<>]+\.[A-Za-z0-9-]{2,}")
+_CONTACT_LABEL_RE = re.compile(
+    r"(?i)\b(?:primary\s+)?(?:credit\s+)?(?:analyst|salesperson|contact)\s*:"
+)
+_FOOTER_START_RE = re.compile(
+    r"(?i)^(?:this (?:communication|message|e-?mail) is (?:intended|confidential)|"
+    r"market abuse regulation|mar disclosure|unsubscribe)\b"
+)
+_PHONE_RE = re.compile(
+    r"(?i)(?<![\w-])(?:tel|telephone|phone|direct|mobile|cell|fax)\s*:\s*"
+    r"[+\d(][\d\s().-]{6,}"
+)
+_ROSTER_PHONE_RE = re.compile(
+    r"(?i)(?<!\d)(?:\+\d{1,3}[\s.-])?(?:\(\d{2,4}\)[\s.-]?|"
+    r"\d{2,4}[\s.-])[\d\s().-]{6,}(?!\d)"
+)
+_EMAIL_RE = re.compile(
+    r"(?<![^\s@<>])[^\s@<>]+@(?:[A-Za-z0-9-]+\.)+"
+    r"(?:[A-Za-z]{2,}|xn--[A-Za-z0-9-]{2,})(?![A-Za-z0-9-])"
+)
 _NORM_WS_RE = re.compile(r"[\s\xa0\u200b-\u200d\u2060\ufeff]+")
 _FOLD_RE = re.compile(r"\r?\n([ \t])")
 _WS_RE, _NL_RE = re.compile(r"[ \t]+"), re.compile(r"\n{3,}")
@@ -283,31 +303,100 @@ def _extract_mime(msg: Message) -> tuple[str, str, list[str], int]:
     return plain, "\n".join(html_out), links, omitted
 
 
-def _has_email(ln: str) -> bool:
-    if "@" not in ln:
+def _strip_phone_tokens(line: str, in_roster: bool = False) -> str:
+    matches = list(_PHONE_RE.finditer(line))
+    if in_roster:
+        matches.extend(_ROSTER_PHONE_RE.finditer(line))
+    matches.sort(key=lambda match: (match.start(), -match.end()))
+    kept: list[str] = []
+    cursor = 0
+    for match in matches:
+        if match.start() < cursor:
+            continue
+        kept.append(line[cursor : match.start()])
+        cursor = match.end()
+    if not kept:
+        return line
+    kept.append(line[cursor:])
+    return "".join(kept)
+
+
+def _is_roster_name(line: str) -> bool:
+    if _NAME_RE.fullmatch(line):
+        return True
+    particles = {
+        "and",
+        "at",
+        "da",
+        "de",
+        "del",
+        "della",
+        "der",
+        "di",
+        "du",
+        "for",
+        "in",
+        "la",
+        "le",
+        "of",
+        "st",
+        "ten",
+        "ter",
+        "van",
+        "von",
+    }
+    tokens = [token for token in re.split(r"[\s,|/()]+", line.strip()) if token]
+    if len(tokens) < 2 or len(tokens) > 8:
         return False
-    return any(_EMAIL_RE.search(t.strip("<>()[].,;:\"'")) for t in ln.split() if "@" in t)
+    has_name = False
+    for token in tokens:
+        if token.casefold() in particles:
+            continue
+        pieces = re.split(r"[-'’.]+", token)
+        if not all(piece and piece.isalpha() and piece[0].isupper() for piece in pieces):
+            return False
+        has_name = True
+    return has_name
 
 
 def _clean_body(raw_text: str) -> str:
     kept: list[str] = []
-    in_roster, blanks = False, 0
+    in_roster, in_footer, blanks = False, False, 0
     cleaned = _ZW_RE.sub("", _URL_RE.sub("", _BOIL_RE.sub("", raw_text)))
     for raw_ln in _NL_RAW_RE.sub("\n\n", cleaned).splitlines():
+        if in_footer:
+            continue
         if not (ln := _WS_RE.sub(" ", raw_ln).strip()):
             blanks = blanks + 1 if in_roster else 0
             in_roster = in_roster and blanks <= 1
             kept.append("")
         elif _ROSTER_RE.match(ln):
             in_roster, blanks = True, 0
+        elif _FOOTER_START_RE.match(ln):
+            if any(kept):
+                in_footer = True
         else:
             blanks = 0
-            is_name = in_roster and len(ln) <= 65 and ln[-1] not in ".!?" and _NAME_RE.match(ln)
-            if _DROP_LN_RE.search(ln) or _has_email(ln) or is_name:
+            phone_stripped = _strip_phone_tokens(ln, in_roster)
+            email_stripped = _EMAIL_RE.sub("", phone_stripped)
+            has_email = email_stripped != phone_stripped
+            residual = email_stripped.strip(" \t,;:<>.-—–")
+            is_name = in_roster and len(residual) <= 65 and _is_roster_name(residual)
+            if _DROP_LN_RE.search(ln) or _CONTACT_LABEL_RE.search(ln) or is_name:
+                continue
+            if has_email and (in_roster or not residual or _is_roster_name(residual)):
+                continue
+            ln = _WS_RE.sub(" ", email_stripped).strip()
+            if not ln:
                 continue
             in_roster = False
             kept.append(ln)
     return _NL_RE.sub("\n\n", "\n".join(kept)).strip()
+
+
+def _clean_subject(raw_text: str) -> str:
+    """Apply the body stripping rules to a subject while removing contact tokens in place."""
+    return _clean_body(_EMAIL_RE.sub("", raw_text))
 
 
 def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
@@ -315,13 +404,14 @@ def _check_inline_fwd_view(sender: str, subject: str, screen: str) -> None:
     if not (_FW_SUBJ_RE.search(subject) or fw_m is not None):
         return
     tail, ms = screen[fw_m.start() :] if fw_m else screen, "morganstanley.com"
+    provenance = subject if fw_m is None else screen[: fw_m.start()]
     pairs = _FW_HDR_RE.findall(tail)
     ff = [v for h, v in pairs if h.lower() == "from"]
     bm = re.search(r"(?ims)^[ \t]*From:.*?(?=\r?\n[ \t]*\r?\n|\Z)", tail)
     srcs = ([bm.group(0)] if bm else []) + [v for _, v in pairs]
     ok_f = bool(ff) and all({d.lower() for d in _DOM_RE.findall(ln)} == {ms} for ln in ff)
     hd = {d.lower() for s in srcs for d in _DOM_RE.findall(s)}
-    if sender != ms or not _SPECIAL_SITS_RE.search(screen) or not ok_f or not (hd <= {ms}):
+    if sender != ms or not _SPECIAL_SITS_RE.search(provenance) or not ok_f or not (hd <= {ms}):
         raise QuarantineError("QUARANTINE_INLINE_FORWARD")
 
 
@@ -356,7 +446,7 @@ def sanitize_eml_bytes(
     sender = _verify_domains(raw_msg, msg, expected_domain, run_local)
     plain_t, html_t, links, omitted = _extract_mime(raw_msg)
     raw_subj = str(msg.get("Subject") or "")
-    subject = _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_subj)).strip()
+    subject = _clean_subject(raw_subj)
     raw_screen = "\n".join(x for x in (raw_subj, plain_t, html_t) if x)
     views = (_NORM_WS_RE.sub(" ", raw_screen), _NORM_WS_RE.sub(" ", _ZW_RE.sub("", raw_screen)))
     if any(_PRIV_RE.search(v) for v in views):
@@ -364,7 +454,8 @@ def sanitize_eml_bytes(
     if not run_local:
         _check_inline_fwd(sender, raw_subj, raw_screen)
     body = _clean_body(plain_t or html_t)
-    cands = links + _URL_RE.findall(f"{plain_t}\n{html_t}")
+    text_urls = [url.rstrip(".,!?") for url in _URL_RE.findall(f"{plain_t}\n{html_t}")]
+    cands = links + text_urls
     urls = tuple(dict.fromkeys(u for u in map(unwrap_and_validate_portal_url, cands) if u))
     date_utc = ""
     if raw_date := msg.get("Date"):

@@ -277,6 +277,16 @@ def test_sanitize_crlf_ms_special_sits_forward() -> None:
         s.sanitize_eml_bytes(empty_from)
 
 
+def test_ms_special_sits_forward_accepts_quoted_address_and_financial_at_value() -> None:
+    raw = (
+        b"From: a@morganstanley.com\r\nSubject: FW: Special Sits - 10mm@98.50\r\n\r\n"
+        b"-----Original Message-----\nFrom: 'Jane Doe' <jane@morganstanley.com>\n"
+        b"Sent: Mon\nSubject: Northbridge trade quote 10mm@98.50\n\nCredit note."
+    )
+    result = s.sanitize_eml_bytes(raw)
+    assert result.sender_domain == "morganstanley.com"
+
+
 def test_sanitize_html_selfclosing_br_inline_forward() -> None:
     ht = b"From: a@spglobal.com\r\nContent-Type: text/html\r\n\r\n"
     for body in (
@@ -287,3 +297,181 @@ def test_sanitize_html_selfclosing_br_inline_forward() -> None:
             s.sanitize_eml_bytes(ht + body)
     scr = ht + b"<script/><span>North</span><br/><span>bridge</span>"
     assert s.sanitize_eml_bytes(scr).body_text == "North\nbridge"
+
+
+def test_credit_numeric_rows_survive_phone_stripping() -> None:
+    spreads = s.sanitize_eml_bytes(_eml(b="325 350 375")).body_text
+    maturities = s.sanitize_eml_bytes(_eml(b="2027 2028 2029")).body_text
+    assert spreads == "325 350 375"
+    assert maturities == "2027 2028 2029"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Revenues 950 1025 1100 1180",
+        "Net income 85 120 140",
+        "Trade quote 99.875 100.125",
+        "T-Mobile 2029 2031 notes",
+    ],
+)
+def test_unframed_numeric_text_and_issuer_names_are_preserved(line: str) -> None:
+    assert s.sanitize_eml_bytes(_eml(b=line)).body_text == line
+
+
+def test_rating_alert_sentence_survives_without_bloomberg_banner() -> None:
+    sentence = (
+        "S&P Rating Alert: Northbridge was lowered from BB- to B+ on 2026-02-10, "
+        "with the news citing weaker free cash flow."
+    )
+    assert s.sanitize_eml_bytes(_eml(b=sentence)).body_text == sentence
+
+
+def test_portal_document_id_survives_sentence_period() -> None:
+    url = "https://www.spglobal.com/ratings/en/research/articles/261118?docid=RATING-2026-0042."
+    result = s.sanitize_eml_bytes(_eml(b=f"Read the rating action notice: {url}"))
+    assert result.portal_urls == (
+        "https://www.spglobal.com/ratings/en/research/articles/261118?docid=RATING-2026-0042",
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        (
+            "[EXTERNAL CONTENT] Northbridge rating BBB; spreads 325 350 375",
+            "Northbridge rating BBB; spreads 325 350 375",
+        ),
+        (
+            "Northbridge rating BBB; contact analyst@spglobal.com; spreads 325 350 375",
+            "Northbridge rating BBB; contact ; spreads 325 350 375",
+        ),
+        (
+            "Northbridge rating BBB; spreads 325 350 375",
+            "Northbridge rating BBB; spreads 325 350 375",
+        ),
+    ],
+)
+def test_subject_stripping_preserves_credit_content(subject: str, expected: str) -> None:
+    result = s.sanitize_eml_bytes(_eml(subj=subject))
+    assert result.subject == expected
+
+
+def test_body_removes_incidental_contact_email_from_financial_sentence() -> None:
+    body = "Northbridge debt is EUR 500m; analyst@spglobal.com confirmed the 2027 maturity."
+    result = s.sanitize_eml_bytes(_eml(b=body))
+    assert result.body_text == "Northbridge debt is EUR 500m; confirmed the 2027 maturity."
+
+
+def test_contact_footer_line_with_name_location_phone_and_email_is_removed() -> None:
+    body = (
+        "Northbridge debt is EUR 500m.\n"
+        "Primary Credit Analyst: Jane Doe, London +44 20 7176 0000; jane.doe@spglobal.com\n"
+        "The term loan matures in 2029."
+    )
+    result = s.sanitize_eml_bytes(_eml(b=body))
+    assert result.body_text.splitlines() == [
+        "Northbridge debt is EUR 500m.",
+        "The term loan matures in 2029.",
+    ]
+
+
+def test_unicode_names_are_removed_inside_a_desk_roster_only() -> None:
+    body = "Desk roster:\nJürgen Müller\nSpreads moved +125 bps."
+    result = s.sanitize_eml_bytes(_eml(b=body))
+    assert result.body_text == "Spreads moved +125 bps."
+
+
+@pytest.mark.parametrize(
+    ("phone", "expected"),
+    [
+        (
+            "+44 7700 900123",
+            "Northbridge rating affirmed. Revenue target is EUR 12.5m.",
+        ),
+        (
+            "+33 1 42 98 12 34",
+            "Northbridge rating affirmed. Revenue target is EUR 12.5m.",
+        ),
+    ],
+)
+def test_labeled_international_phone_is_removed_without_losing_financial_prose(
+    phone: str, expected: str
+) -> None:
+    body = f"Northbridge rating affirmed. Phone: {phone}. Revenue target is EUR 12.5m."
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == expected
+
+
+def test_terminal_mar_disclaimer_block_is_removed_after_financial_content() -> None:
+    body = (
+        "Northbridge debt is EUR 500m.\n\n"
+        "Market Abuse Regulation disclosure:\n"
+        "This communication is intended for the named recipient only.\n"
+        "Unauthorised distribution is prohibited."
+    )
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge debt is EUR 500m."
+
+
+def test_standalone_intended_for_notice_keeps_following_credit_sentence() -> None:
+    sentence = "Northbridge refinanced the term loan."
+    body = f"This message is intended for institutional investors only.\n{sentence}"
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == sentence
+
+
+def test_financial_amounts_and_operating_values_survive() -> None:
+    body = "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\nTrade quote 10mm@98.50"
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == body
+
+
+def test_external_notice_preserves_following_financial_lines() -> None:
+    body = (
+        "[EXTERNAL CONTENT: This message came from outside the organisation]\n"
+        "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\n"
+        "Trade quote 10mm@98.50"
+    )
+    result = s.sanitize_eml_bytes(_eml(b=body))
+    assert "EXTERNAL CONTENT" not in result.body_text
+    assert "Revenue 950 1025 1100 1180" in result.body_text
+    assert "EUR 12 500 000" in result.body_text
+    assert "10mm@98.50" in result.body_text
+
+
+def test_early_copyright_line_preserves_following_financial_lines() -> None:
+    body = (
+        "Copyright 2026 Synthetic Market Service. All rights reserved.\n"
+        "Revenue 950 1025 1100 1180\nFinancing amount EUR 12 500 000\n"
+        "Trade quote 10mm@98.50"
+    )
+    result = s.sanitize_eml_bytes(_eml(b=body))
+    assert "Revenue 950 1025 1100 1180" in result.body_text
+    assert "EUR 12 500 000" in result.body_text
+    assert "10mm@98.50" in result.body_text
+
+
+def test_bloomberg_banner_prefix_keeps_same_line_headline() -> None:
+    body = "Alert: NBH NEWS — Northbridge priced EUR 500m TLB."
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge priced EUR 500m TLB."
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "  Alert: NBH NEWS Northbridge priced EUR 500m TLB.",
+        "Alert: NBH NEWS — Northbridge priced EUR 500m TLB.",
+    ],
+)
+def test_indented_or_plain_space_bloomberg_prefix_keeps_headline(body: str) -> None:
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge priced EUR 500m TLB."
+
+
+def test_roster_contact_with_inline_details_does_not_drop_following_financial_prose() -> None:
+    body = (
+        "Desk roster:\nJürgen Müller — analyst@spglobal.com; Phone: +44 7700 900123\n"
+        "Northbridge spreads moved +125 bps."
+    )
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge spreads moved +125 bps."
+
+
+def test_roster_name_with_parenthetical_location_and_phone_is_removed() -> None:
+    body = "Desk roster:\nJane Doe (London) 212-555-0100\nNorthbridge term loan refinanced."
+    assert s.sanitize_eml_bytes(_eml(b=body)).body_text == "Northbridge term loan refinanced."
