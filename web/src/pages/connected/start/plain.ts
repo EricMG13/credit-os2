@@ -132,8 +132,8 @@ export function comparisonLine(portfolio: ReferencePortfolio) {
   return `${portfolio.name} · ${dated} · ${counted(portfolio.positions, "position", "positions")}`;
 }
 
-export const LISTED_EQUITY = "Listed equity";
-export const TICKER = "Ticker";
+export const SECTOR_L1 = "Sector level 1";
+export const SECTOR_L2 = "Sector level 2";
 export const CONTEXT_DETAILS = "Context details";
 /** The Focus module choice that names no module. */
 export const ANY_FOCUS = "Any";
@@ -242,11 +242,12 @@ export const ISSUER_DETAILS = "Issuer details";
 export const ISSUER_TEXT_BOXES = [
   ["borrower_name", "Borrower (legal entity)", "Northbridge Holdings LLC"],
   ["parent_name", "Parent", "Northbridge Group plc"],
-  ["sector", "Sector", "Industrials"],
   ["country", "Country", "United States"],
-  ["sponsor", "Sponsor", "Harbour Peak Capital"],
+  ["ticker", "Equity ticker", "NBH"],
+  ["bloomberg_ticker", "Bloomberg ticker", "NBRG US Equity"],
 ] as const;
 export const ISSUER_LIST_BOXES = [
+  ["sponsors", "Sponsors"],
   ["aliases", "Other names in the filings"],
   ["guarantors", "Guarantors"],
 ] as const;
@@ -270,7 +271,10 @@ const PLAIN_BOXES: Readonly<Record<string, readonly [section: string, label: str
       [ISSUER_DETAILS, title],
     ]),
   ),
-  "identity.ticker": [ISSUER_DETAILS, TICKER],
+  "identity.sector": [ISSUER_DETAILS, SECTOR_L2],
+  "identity.sector_l1": [ISSUER_DETAILS, SECTOR_L1],
+  "identity.sector_l2": [ISSUER_DETAILS, SECTOR_L2],
+  "identity.sponsor": [ISSUER_DETAILS, "Sponsors"],
   "attachments.legal_documents": ["", LEGAL_DOCUMENTS],
   "module_options.cp6_deep_debate": [MODULE_OPTIONS_TITLE, DEEP_DEBATE],
 };
@@ -289,7 +293,7 @@ function pathParts(path: string): Resolved | null {
     token?.startsWith("[") ? Number(token.slice(1, -1)) : undefined;
   const plain = PLAIN_BOXES[path];
   if (plain) return { parts: plain[0] ? [plain[0], plain[1]] : [plain[1]] };
-  const item = /^identity\.(aliases|guarantors)\[(\d+)\]$/.exec(path);
+  const item = /^identity\.(sponsors|aliases|guarantors)\[(\d+)\]$/.exec(path);
   const list = ISSUER_LIST_BOXES.find(([key]) => key === item?.[1]);
   if (list && item?.[2])
     return { parts: [ISSUER_DETAILS, list[1], `entry ${String(Number(item[2]) + 1)}`] };

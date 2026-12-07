@@ -85,8 +85,43 @@ export function standingApart(
 export const issuerReads = (log: readonly Recorded[]) =>
   log.filter(({ path }) => path.startsWith("/api/issuers/")).length;
 
+/** The BICS list as `/connected/context` serves it (`bics_sectors.BICS`), for the launcher's selects. */
+export const BICS_FIXTURE = {
+  l1: [
+    "Communications",
+    "Consumer Discretionary",
+    "Consumer Staples",
+    "Energy",
+    "Financials",
+    "Health Care",
+    "Industrials",
+    "Materials",
+    "Real Estate",
+    "Technology",
+    "Utilities",
+  ],
+  l2ByL1: {
+    Communications: ["Media", "Telecommunications"],
+    "Consumer Discretionary": [
+      "Consumer Discretionary Products",
+      "Consumer Discretionary Services",
+      "Retail & Wholesale - Discretionary",
+    ],
+    "Consumer Staples": ["Consumer Staple Products", "Retail & Wholesale - Staples"],
+    Energy: ["Oil & Gas", "Renewable Energy"],
+    Financials: ["Banking", "Financial Services", "Insurance"],
+    "Health Care": ["Health Care", "Pharmaceuticals & Biotechnology"],
+    Industrials: ["Industrial Products", "Industrial Services", "Transportation & Logistics"],
+    Materials: ["Materials"],
+    "Real Estate": ["Real Estate"],
+    Technology: ["Software & Tech Services", "Tech Hardware & Semiconductors"],
+    Utilities: ["Utilities"],
+  },
+};
+
 /** The context of a synthetic Credit Snapshot run, with its cap. */
 export const SNAPSHOT_CONTEXT = {
+  bics: BICS_FIXTURE,
   run: { as_of: "", pathway: "credit_snapshot", case_kind: "synthetic" },
   identity: { issuer_name: "", issuer_id: "" },
   submission_caps_usd: { credit_snapshot: "30" },

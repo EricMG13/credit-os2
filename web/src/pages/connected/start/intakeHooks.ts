@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { getLatestIssuerRun } from "../api";
+import { getLatestIssuerRun, type BicsList } from "../api";
+import { pairInList } from "./sector";
 import { type Place, type IntakeView, type RvMatchView, accessibleText, placeOf } from "./intake";
 import { focusField } from "./fields";
 
@@ -128,25 +129,29 @@ export function useIntakeFocus(
   }, [busy, focusedBeforeRef]);
 }
 
-function parseRvMatch(raw: unknown): RvMatchView | undefined {
+function parseRvMatch(raw: unknown, bics: BicsList): RvMatchView | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const d = raw as {
     matchState?: unknown;
-    classification?: { suggestedSector?: unknown; l1?: unknown } | null;
-    catalog?: { l1?: unknown; l2ByL1?: Record<string, unknown> } | null;
+    classification?: Record<string, unknown> | null;
   };
   if (!["unique", "stale", "ambiguous", "unmatched", "unavailable"].includes(String(d.matchState)))
     return undefined;
-  const strs = (v: unknown) =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  const l1 = strs(d.catalog?.l1);
+  const text = (v: unknown) => (typeof v === "string" ? v : "");
+  // The BICS columns first, else the RV Book's own level 1 and 2 (D354).
+  const c = d.classification;
+  const pair = c
+    ? text(c.bicsL1) && text(c.bicsL2)
+      ? { l1: text(c.bicsL1), l2: text(c.bicsL2) }
+      : text(c.l1)
+        ? { l1: text(c.l1), l2: text(c.l2) }
+        : undefined
+    : undefined;
   return {
     matchState: d.matchState as RvMatchView["matchState"],
-    suggestedSector:
-      typeof d.classification?.suggestedSector === "string" ? d.classification.suggestedSector : "",
-    suggestedL1: typeof d.classification?.l1 === "string" ? d.classification.l1 : "",
+    rvPair: pair,
+    suggested: pair && pairInList(bics, pair.l1, pair.l2),
     overridden: false,
-    catalog: { l1, l2ByL1: Object.fromEntries(l1.map((k) => [k, strs(d.catalog?.l2ByL1?.[k])])) },
   };
 }
 
@@ -154,12 +159,13 @@ export function useRvMatchPrefill(
   enabled: boolean,
   issuerName: string,
   manualSectorRef: RefObject<boolean>,
-  onPrefillSector: (sector: string) => void,
+  bics: BicsList,
+  onPrefill: (match: RvMatchView) => void,
 ) {
   const [rvMatch, setRvMatch] = useState<RvMatchView>();
   const inFlight = useRef<AbortController>(null);
   const lastQueriedRef = useRef<string>(null);
-  const applySector = useEffectEvent(onPrefillSector);
+  const applyMatch = useEffectEvent(onPrefill);
   useEffect(() => {
     const trimmed = issuerName.trim();
     if (!enabled || !trimmed || lastQueriedRef.current === trimmed) return;
@@ -175,13 +181,13 @@ export function useRvMatchPrefill(
           console.warn("RV Book sector lookup failed", res.status);
           return;
         }
-        const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json()) : undefined;
+        const parsed = res.ok && !signal.aborted ? parseRvMatch(await res.json(), bics) : undefined;
         if (!parsed || signal.aborted) return;
         lastQueriedRef.current = trimmed;
         const overridden = manualSectorRef.current;
-        setRvMatch({ ...parsed, overridden });
-        if (parsed.matchState === "unique" && parsed.suggestedSector && !overridden)
-          applySector(parsed.suggestedSector);
+        const match = { ...parsed, overridden };
+        setRvMatch(match);
+        applyMatch(match);
       } catch (failure: unknown) {
         // Lookup failure is logged and leaves the form usable.
         if (!signal.aborted) console.warn("RV Book sector lookup failed", failure);
@@ -192,7 +198,7 @@ export function useRvMatchPrefill(
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, issuerName, manualSectorRef]);
+  }, [enabled, issuerName, manualSectorRef, bics]);
   return {
     rvMatch,
     clearRvMatch: () => {
