@@ -16,6 +16,7 @@ from deploy_workflow.accounts.watchlists import WatchlistStore
 from deploy_workflow.cp2_scorecard import Scorecard, ScorecardError
 from deploy_workflow.inbox import runs
 from deploy_workflow.inbox.layout import Layout
+from deploy_workflow.market_file import MarketIssuer
 from deploy_workflow.run_start import reference_portfolio, standing_portfolios, submissions
 from react_frontend import admission, coverage, library_cards, market
 from react_frontend.coverage_periods import NOT_GROUPED
@@ -28,7 +29,6 @@ from .service_projections import chronological
 from .signal_projection import ProjectionReadResult, SignalProjectionReader, projection_path
 from .snapshot_store import SnapshotKey, SnapshotRing
 
-type SignalRead = tuple[float, ProjectionReadResult]
 type StandingRead = tuple[str, tuple[ListedPortfolio, ...]]
 
 _PRO_FORMA = re.compile(r"(?<![A-Za-z])PF(?![A-Za-z])|pro[\s-]?forma", re.IGNORECASE)
@@ -42,6 +42,12 @@ class LiveDeps:
     watchlist_store: WatchlistStore | None = None
     preview: bool = False
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class _SignalInputs:
+    read: ProjectionReadResult
+    pins: tuple[MarketIssuer, ...]
 
 
 def run_owner_lookup(layout: Layout) -> Callable[[str], int | None]:
@@ -88,10 +94,29 @@ def _digest(value: object) -> str:
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> SignalRead:
+def _signal(deps: LiveDeps, reader: SignalProjectionReader) -> ProjectionReadResult:
     root = deps.signal_root
     path = root if root and root.suffix == ".json" else projection_path(root or deps.layout.root)
-    return monotonic(), reader.read(path, enabled=root is not None)
+    return reader.read(path, enabled=root is not None)
+
+
+def _signal_inputs(deps: LiveDeps, reader: SignalProjectionReader) -> _SignalInputs:
+    started = monotonic()
+    signal = _signal(deps, reader)
+    budget = max(0.01, 0.22 - (monotonic() - started))
+    pins = (
+        live_market.pinned_identities(signal, deps.market_desk, budget) if deps.signal_root else ()
+    )
+    return _SignalInputs(signal, pins)
+
+
+def _signal_revision(signal: ProjectionReadResult, pins: tuple[MarketIssuer, ...]) -> str:
+    if signal.state == "disabled":
+        return "disabled"
+    projection = signal.projection
+    epoch, generation = (projection.epoch, projection.generation) if projection else ("", 0)
+    digest = _digest(sorted((p.key, p.name, p.cik, sorted(p.aliases)) for p in pins))[:16]
+    return f"{signal.state}:{epoch}:{generation}:{digest}"
 
 
 def _standing_read(layout: Layout, preview: bool) -> StandingRead:
@@ -125,16 +150,19 @@ def build_snapshot_key(
     principal: Principal,
     reader: SignalProjectionReader,
     *,
-    signal_read: SignalRead | None = None,
+    signal_inputs: _SignalInputs | None = None,
     standing_read: StandingRead | None = None,
 ) -> SnapshotKey:
+    """Build a key from resolved request inputs, or inspect the current key inputs independently."""
     layout, desk = deps.layout, deps.market_desk
-    _, signal = signal_read if signal_read is not None else _signal(deps, reader)
+    if signal_inputs is None:
+        signal = _signal(deps, reader)
+        pins = desk.pinned_signal_identities(deadline_s=0.0) if desk and deps.signal_root else ()
+        signal_inputs = _SignalInputs(signal, pins)
     path = _library_file(layout)
     library = http_base.read_regular(path) if path is not None else None
     snap = desk.snapshot() if desk is not None else None
-    generation = signal.projection.generation if signal.projection else 0
-    signal_revision = "disabled" if deps.signal_root is None else f"{signal.state}:{generation}"
+    signal_revision = _signal_revision(signal_inputs.read, signal_inputs.pins)
     store, account = deps.watchlist_store, principal.account
     watchlist = "none"
     preview = deps.preview or principal.mode == "preview"
@@ -305,20 +333,17 @@ def build_live_universe(
     principal: Principal,
     reader: SignalProjectionReader,
     *,
-    signal_read: SignalRead | None = None,
+    signal_inputs: _SignalInputs | None = None,
     standing_read: StandingRead | None = None,
 ) -> Row:
-    started, signal = signal_read if signal_read is not None else _signal(deps, reader)
+    inputs = signal_inputs if signal_inputs is not None else _signal_inputs(deps, reader)
+    signal = inputs.read
     pub = _publication(deps.layout)
     workspace = pub["workspace"]
     projection = signal.projection
     stories = dict(projection.news_by_library_key) if projection else {}
     snap = deps.market_desk.snapshot() if deps.market_desk else None
-    budget = max(0.01, 0.22 - (monotonic() - started))
-    pins = (
-        live_market.pinned_identities(signal, deps.market_desk, budget) if deps.signal_root else ()
-    )
-    market_rows = live_market.market_fields(pub, snap, pins)
+    market_rows = live_market.market_fields(pub, snap, inputs.pins)
     newest = _latest(pub)
     raw = {
         k: entry.get("name") or run.get("issuerName") or run.get("issuer") or k
@@ -366,17 +391,18 @@ def make_coverage_service(deps: LiveDeps) -> tuple[CoverageService, SignalProjec
     desk = deps.market_desk
 
     def prepare(principal: Principal) -> SnapshotBuild:
-        signal_read = _signal(deps, reader)
+        # This runs even when the snapshot ring already has the universe for these inputs.
+        signal_inputs = _signal_inputs(deps, reader)
         standing_read = _standing_read(deps.layout, deps.preview or principal.mode == "preview")
         key = build_snapshot_key(
-            deps, principal, reader, signal_read=signal_read, standing_read=standing_read
+            deps, principal, reader, signal_inputs=signal_inputs, standing_read=standing_read
         )
         return key, partial(
             build_live_universe,
             deps,
             principal,
             reader,
-            signal_read=signal_read,
+            signal_inputs=signal_inputs,
             standing_read=standing_read,
         )
 

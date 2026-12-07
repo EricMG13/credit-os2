@@ -134,6 +134,8 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
     svc, reader = live.make_coverage_service(deps)
     with closing(desk), closing(reader):
         key = live.build_snapshot_key(deps, principal, reader)
+        epoch = json.loads(signal.projection_path(tmp_path).read_bytes())["epoch"]
+        no_pins = hashlib.sha256(b"[]").hexdigest()[:16]  # the digest of an empty pin list
         assert key == SnapshotKey(
             library,
             NOW.isoformat(),
@@ -141,7 +143,7 @@ def test_snapshot_key_and_synchronous_history_purge(tmp_path: Path) -> None:
             0,
             _hash_json(standing_portfolios.listing(layout)),
             (("latest", hashlib.sha256(run_file.read_bytes()).hexdigest()),),
-            "empty:3",
+            f"empty:{epoch}:3:{no_pins}",
             "2026-12-05T12",
             _hash_json(watchlists.list_for(account)),
         )

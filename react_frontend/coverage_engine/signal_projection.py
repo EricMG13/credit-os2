@@ -59,6 +59,7 @@ class SignalProjection:
     linked_identities: tuple[PinnedSignalIdentity, ...]
     story_count: int
     epoch: str = ""
+    file_stamp: tuple[int, int] = (0, 0)  # (stamp time ns, inode); see market.stamp_time_ns
 
 
 @dataclass(frozen=True)
@@ -70,14 +71,31 @@ class ProjectionReadResult:
 
 
 def _read_json(path: Path) -> _Payload:
+    return _read_stamped(path)[0]
+
+
+def _read_stamped(path: Path) -> tuple[_Payload, tuple[int, int]]:
+    """Read and stamp the same open file, using a zero stamp if the path has replaced it."""
     _refuse_links(path)
     try:
-        raw = json.loads(path.read_bytes())
+        with path.open("rb") as handle:
+            status = os.fstat(handle.fileno())
+            raw = json.loads(handle.read())
+            current = _still_names(path, status)
     except FileNotFoundError:
-        return {}
+        return {}, (0, 0)
     if not isinstance(raw, dict) or type(raw.get("generation")) is not int:
         raise ValueError("Invalid Signal projection generation")
-    return raw
+    return raw, (market.stamp_time_ns(status), status.st_ino) if current else (0, 0)
+
+
+def _still_names(path: Path, opened: os.stat_result) -> bool:
+    """Whether `path` still names the file that was opened (same device and inode)."""
+    try:
+        now = os.stat(path)
+    except FileNotFoundError:
+        return False
+    return (now.st_dev, now.st_ino) == (opened.st_dev, opened.st_ino)
 
 
 def _refuse_links(path: Path) -> None:
@@ -86,7 +104,13 @@ def _refuse_links(path: Path) -> None:
 
 
 def _load_projection(path: Path) -> SignalProjection | None:
-    if not (raw := _read_json(path)):
+    raw, stamp = _read_stamped(path)
+    if raw and stamp == (0, 0):
+        # This file was replaced during the read. Only a fresh read can supply a projection.
+        raw, stamp = _read_stamped(path)
+        if raw and stamp == (0, 0):
+            raise OSError("Signal projection was replaced during both read attempts")
+    if not raw:
         return None
     news = raw["news"]
     links = tuple(
@@ -97,7 +121,7 @@ def _load_projection(path: Path) -> SignalProjection | None:
     epoch = raw.get("epoch", "")
     if not isinstance(epoch, str):
         raise TypeError("Invalid Signal projection epoch")
-    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch)
+    return SignalProjection(raw["generation"], raw["publishedAt"], news, links, count, epoch, stamp)
 
 
 class SignalProjectionPublisher:
@@ -175,6 +199,7 @@ class SignalProjectionReader:
         self._last_good: SignalProjection | None = None
         self._tickets = 0  # one per read, taken when it starts
         self._accepted_ticket = 0  # the ticket of the read `_last_good` came from
+        self._restored = False  # `_last_good` came from a restore (`market.stale_same_epoch`)
         self._closed = False
         self._waiting: set[threading.Event] = set()
         # Thread startup can block in submit. Pay that cost before serving requests.
@@ -229,13 +254,28 @@ class SignalProjectionReader:
             if proj is not None:
                 last = self._last_good
                 # A read that started before the accepted one may have opened an older file.
+                # One epoch: ordered by generation; a lower generation from a fresher file is a
+                # restore, and while restored a higher one from an older file is refused.
                 if last is not None and (
                     ticket < self._accepted_ticket
-                    or (proj.generation < last.generation and proj.epoch == last.epoch)
+                    or (
+                        proj.epoch == last.epoch
+                        and market.stale_same_epoch(
+                            proj.generation,
+                            proj.file_stamp,
+                            last.generation,
+                            last.file_stamp,
+                            self._restored,
+                        )
+                    )
                 ):
                     proj = last
                 else:
                     self._accepted_ticket = ticket
+                    if last is None or proj.epoch != last.epoch:
+                        self._restored = False
+                    elif proj.generation != last.generation:
+                        self._restored = proj.generation < last.generation
                 self._last_good = proj
                 state = "ok" if proj.story_count or proj.news_by_library_key else "empty"
             return _result(state, self._last_good, t0)
@@ -282,7 +322,11 @@ def issuer_identities_with_pin(
             if desk is not None:
                 left = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
                 desk.update_pinned_signal_identities(
-                    pinned, generation=proj.generation, epoch=proj.epoch, deadline_s=left
+                    pinned,
+                    generation=proj.generation,
+                    epoch=proj.epoch,
+                    file_stamp=proj.file_stamp,
+                    deadline_s=left,
                 )
     if desk is not None:
         remaining = max(0.0, CALLER_DEADLINE_SECONDS - (monotonic() - t0) - 0.025)
