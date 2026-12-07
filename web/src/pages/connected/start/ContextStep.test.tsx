@@ -143,6 +143,7 @@ describe("the More context step sections", () => {
       "Guarantors",
     ])
       expect(issuer.getByLabelText(name)).toBeInTheDocument();
+    expect(issuer.getByText("Issuer's loans in the RV Book")).toBeInTheDocument();
     expect(issuer.queryByLabelText("Sector")).toBeNull();
     expect(issuer.queryByRole("checkbox", { name: "Listed equity" })).toBeNull();
   });

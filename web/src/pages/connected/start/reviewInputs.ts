@@ -10,6 +10,7 @@ import {
   ISSUER_TEXT_BOXES,
   LEGAL_CHOICES,
   LEGAL_DOCUMENTS,
+  LOANS_TITLE,
   SECTOR_L1,
   SECTOR_L2,
 } from "./plain";
@@ -111,7 +112,7 @@ export function attachmentFacts(
   ];
 }
 
-/** The Issuer details boxes, the sector as its two levels. */
+/** The Issuer details boxes, the sector as its two levels, the loans as their id pairs. */
 export function issuerDetails({ identity }: Context): InputGroup {
   // A ticker is drawn only when given, as the equity ticker was before the checkbox went.
   const tickers = ["ticker", "bloomberg_ticker"];
@@ -132,6 +133,10 @@ export function issuerDetails({ identity }: Context): InputGroup {
         title,
         given(key === "sponsors" ? sponsorNames(identity) : identity[key]),
       ]),
+      [
+        LOANS_TITLE,
+        given((identity.loan_ids ?? []).map((loan) => [loan.bloomberg_id, loan.figi].join(" / "))),
+      ],
     ],
     groups: [],
   };

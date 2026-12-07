@@ -134,6 +134,7 @@ export function comparisonLine(portfolio: ReferencePortfolio) {
 
 export const SECTOR_L1 = "Sector level 1";
 export const SECTOR_L2 = "Sector level 2";
+export const LOANS_TITLE = "Issuer's loans in the RV Book";
 export const CONTEXT_DETAILS = "Context details";
 /** The Focus module choice that names no module. */
 export const ANY_FOCUS = "Any";
@@ -275,6 +276,7 @@ const PLAIN_BOXES: Readonly<Record<string, readonly [section: string, label: str
   "identity.sector_l1": [ISSUER_DETAILS, SECTOR_L1],
   "identity.sector_l2": [ISSUER_DETAILS, SECTOR_L2],
   "identity.sponsor": [ISSUER_DETAILS, "Sponsors"],
+  "identity.loan_ids": [ISSUER_DETAILS, LOANS_TITLE],
   "attachments.legal_documents": ["", LEGAL_DOCUMENTS],
   "module_options.cp6_deep_debate": [MODULE_OPTIONS_TITLE, DEEP_DEBATE],
 };

@@ -42,6 +42,7 @@ import {
   SECTOR_L2,
 } from "./plain";
 import type { IntakeView } from "./intake";
+import { LoanChecklist } from "./LoanChecklist";
 import { shownSector, sponsorNames } from "./sector";
 import { problemAttrs, FieldMessage, SelectField } from "./fields";
 
@@ -367,6 +368,11 @@ function IssuerDetailsFields({ view }: { view: IntakeView }) {
           />
         </label>
       ))}
+      <LoanChecklist
+        loans={rvMatch?.loans ?? []}
+        ticked={identity.loan_ids ?? []}
+        onChange={view.changeLoanIds}
+      />
     </>
   );
 }

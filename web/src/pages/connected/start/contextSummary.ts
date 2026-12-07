@@ -239,8 +239,13 @@ export function issuerSummary(view: Pick<IntakeView, "identity">) {
   )
     .filter(([, n]) => n > 0)
     .map(([key, n]) => count(n, ...LIST_WORDS[key]));
-  if (!named.length && !lists.length) return NOT_GIVEN;
-  return line([named.length > 0 && `${wordList(named)} given`, ...lists]);
+  const loans = count(identity.loan_ids?.length ?? 0, "loan", "loans");
+  if (!named.length && !lists.length && !identity.loan_ids?.length) return NOT_GIVEN;
+  return line([
+    named.length > 0 && `${wordList(named)} given`,
+    ...lists,
+    Boolean(identity.loan_ids?.length) && loans,
+  ]);
 }
 
 function optionLabel(item: RowField, value: string) {

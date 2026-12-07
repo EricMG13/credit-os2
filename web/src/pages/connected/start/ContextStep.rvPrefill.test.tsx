@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ConnectedApp } from "../ConnectedApp";
 import {
@@ -99,6 +99,7 @@ const level1 = () => screen.getByLabelText("Sector level 1");
 const level2 = () => screen.getByLabelText("Sector level 2");
 const optionsOf = (select: HTMLElement) =>
   [...select.querySelectorAll("option")].map((node) => node.textContent);
+const loan = (id: string) => screen.getByRole("checkbox", { name: new RegExp(id) });
 
 it(
   "prefills unique match, syncs L1/L2, preserves manual edit & invalidates review",
@@ -156,6 +157,8 @@ it("discards superseded responses and fills the sector of a stale match, with it
     await screen.findByText("RV Book is stale — confirm or enter sector manually"),
   ).toBeVisible();
   await waitFor(() => expect(level2()).toHaveValue(software));
+  // A stale match lists its loans, none ticked: the analyst confirms.
+  expect(loan("BL4471234")).not.toBeChecked();
 }, 15_000);
 
 it("says so when the RV Book sector is not in the BICS list, and leaves the selects blank", async () => {
@@ -175,6 +178,7 @@ it("says so when the RV Book sector is not in the BICS list, and leaves the sele
     ),
   ).toBeVisible();
   expect(level1()).toHaveValue("");
+  expect(screen.getByText("No RV Book match. No loans to pick.")).toBeVisible();
 });
 
 it("AK-L8: level 1 lists the eleven BICS names when the match is unavailable", async () => {
@@ -210,6 +214,44 @@ it("AK-L9: level 2 lists the names under Technology", async () => {
     "Software & Tech Services",
     "Tech Hardware & Semiconductors",
   ]);
+});
+
+it("AK-L10: the request carries only the ticked loan, ids as written", async () => {
+  const urls = mockFetch(() => reply(telecom));
+  render(<ConnectedApp path="/start" mode="live" />);
+  await enterContext("Acme");
+  openDetails();
+  await waitFor(() => expect(loan("BL4471234")).toBeChecked());
+  expect(loan("BL4471235")).toBeChecked();
+  fireEvent.click(loan("BL4471235"));
+  click("Review run");
+  await screen.findByRole("checkbox", { name: /Approve:/ });
+  expect(urls.summaries.at(-1)).toMatchObject({
+    identity: { loan_ids: [{ bloomberg_id: "BL4471234", figi: "BBG00NB1TLB1" }] },
+  });
+});
+
+it("lists only loans with an id, once each, and no free-text entry", async () => {
+  mockFetch(() =>
+    json({
+      matchState: "unique",
+      classification: null,
+      loans: [
+        LOANS[0],
+        LOANS[0],
+        { bloombergId: { missing: true }, figi: { missing: true }, loanType: cell("Term Loan A") },
+        { bloombergId: { missing: true }, figi: cell(" BBG00NB1TLB9 ") },
+      ],
+    }),
+  );
+  render(<ConnectedApp path="/start" mode="live" />);
+  await enterContext("Acme");
+  openDetails();
+  await waitFor(() => expect(loan("BL4471234")).toBeChecked());
+  const group = screen.getByRole("group", { name: "Issuer's loans in the RV Book" });
+  expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
+  expect(within(group).queryByRole("textbox")).toBeNull();
+  expect(loan("BBG00NB1TLB9")).toBeChecked();
 });
 
 it("AK-L11: the equity ticker box is there for a private case and no checkbox is", async () => {

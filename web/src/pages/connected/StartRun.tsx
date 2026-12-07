@@ -22,6 +22,7 @@ import {
   type Answers,
   type BicsList,
   type Context,
+  type LoanId,
   type RunAccess,
   type PriorInputs,
   type Reading,
@@ -30,7 +31,7 @@ import {
 import { fileRoles, selectedRunPair } from "./start/contextSummary";
 import { PINS, readAssumptions, sendableAssumptions } from "./start/assumptions";
 import { checkQuestionFocus, runModules } from "./start/focus";
-import { dropKeys, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
+import { dropKeys, loanIdsOf, NO_BICS, sectorFields, type SectorPair } from "./start/sector";
 import { CONTEXT_ROW_KINDS, sendableRows, type Row, type RowKind } from "./start/rows";
 import { sendableModuleOptions, sendableValuation } from "./start/valuation";
 import { Breadcrumb } from "./layout";
@@ -646,13 +647,16 @@ function IntakeForm({
     bics,
     (match) => {
       const sector = match.suggested && !match.overridden ? sectorFields(match.suggested) : {};
-      if (!Object.keys(sector).length) return;
+      // Every loan of a unique match starts ticked; a stale match lists them unticked.
+      const loans = match.matchState === "unique" ? loanIdsOf(match.loans) : [];
+      if (!Object.keys(sector).length && !loans.length) return;
       invalidateReview();
       setContext((previous) => ({
         ...previous,
         identity: {
           ...previous.identity,
           ...(match.matchState === "unique" || match.matchState === "stale" ? sector : {}),
+          ...(loans.length ? { loan_ids: loans } : {}),
         },
       }));
     },
@@ -741,10 +745,13 @@ function IntakeForm({
     }
     const clearSector = issuerChanged && !manualSectorRef.current && Boolean(identity.sector);
     setContext((previous) => {
-      // A chosen sector belongs to the name it was chosen for unless the analyst set it: it does
-      // not follow a changed name.
+      // The loans belong to the issuer the name matched, and a chosen sector to the name it was
+      // chosen for unless the analyst set it: neither follows a changed name.
       const kept = issuerChanged
-        ? dropKeys(previous.identity, clearSector ? ["sector_l1", "sector_l2"] : [])
+        ? dropKeys(previous.identity, [
+            "loan_ids",
+            ...(clearSector ? (["sector_l1", "sector_l2"] as const) : []),
+          ])
         : previous.identity;
       return {
         ...previous,
@@ -768,6 +775,14 @@ function IntakeForm({
       ...previous,
       identity: { ...previous.identity, ...sectorFields(pair) },
     }));
+  }
+
+  function changeLoanIds(ids: LoanId[]) {
+    invalidateReview();
+    setContext((previous) => {
+      const rest = dropKeys(previous.identity, ["loan_ids"]);
+      return { ...previous, identity: { ...rest, ...(ids.length ? { loan_ids: ids } : {}) } };
+    });
   }
 
   async function withDraft(
@@ -1725,6 +1740,7 @@ function IntakeForm({
     changeIdentity,
     bics,
     changeSector,
+    changeLoanIds,
     changeRun: (key, value) => {
       if (key === "cutoff" || key === "as_of") clearProblem("cutoff");
       changeRun(key, value);
