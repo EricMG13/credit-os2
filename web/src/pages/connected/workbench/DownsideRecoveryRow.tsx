@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { serviceText } from "../api";
+import { IssuerNameLink } from "../IssuerNameLink";
+import { IssuerDetailsButton } from "./IssuerDetailsButton";
 import { badge, fmtNum, numOf, safeUnit, traceBtn } from "./MaturityCovenantsCards";
 import type { OnIss, OnTrc, Val } from "./MaturityCovenantsCards";
-import { LinkBtn, written } from "./MonitorLens";
+import { written } from "./MonitorLens";
 import { FOCUS } from "./ScreenerControls";
 import { WorkbenchBentoCard, WorkbenchBentoRow } from "./WorkbenchBentoCard";
 import type { QueryRow } from "./workbenchTypes";
@@ -91,7 +93,13 @@ function renderRecClass(c: RecS["classes"][number], idx: number) {
 const rowHead = (r: QueryRow, onIssuer: OnIss, right: ReactNode, extra?: ReactNode) => (
   <div className="flex flex-wrap items-center justify-between gap-2">
     <div className="flex flex-wrap items-center gap-2">
-      <LinkBtn onPress={onIssuer.bind(null, r.issuerKey ?? r.key)}>{written(r.name)}</LinkBtn>
+      <IssuerNameLink name={written(r.name)} folder={r.runFolder} />
+      <IssuerDetailsButton
+        name={written(r.name)}
+        onOpen={(e) => {
+          onIssuer(r.issuerKey ?? r.key, { target: e.currentTarget });
+        }}
+      />
       {extra}
     </div>
     {right}

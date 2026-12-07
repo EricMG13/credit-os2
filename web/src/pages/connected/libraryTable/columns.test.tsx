@@ -47,6 +47,36 @@ const issuerRow = (row: LibraryTableRow): LibraryDisplayRow => ({
 
 const text = (node: unknown) => render(<>{node as never}</>).container.textContent;
 
+describe("issuer name link", () => {
+  const issuerCellText = (folder: string | null) => {
+    const delta = vi.fn<LibraryCellRender["delta"]>(() => <i>D</i>);
+    const state = vi.fn<LibraryCellRender["state"]>(() => <i>S</i>);
+    const expand = vi.fn<LibraryCellRender["expand"]>(() => <i>E</i>);
+    const open = vi.fn<LibraryCellRender["open"]>(() => <i>O</i>);
+    const columns = libraryColumns({ delta, state, expand, open, reportFolder: () => folder });
+    const issuer = columns.find((c) => c.key === "issuer");
+    if (!issuer) throw new Error("no issuer column");
+    return render(<>{issuer.cell(issuerRow(full)) as never}</>).container;
+  };
+
+  it("AK-X1: a folder makes the name a link to its report", () => {
+    const link = issuerCellText("northbridge-2026-11-30-full").querySelector("a");
+    expect(link?.getAttribute("href")).toBe("/report/northbridge-2026-11-30-full");
+    expect(link?.textContent).toBe("Acme");
+  });
+
+  it("AK-X2: no folder is text with No report yet", () => {
+    const cell = issuerCellText(null);
+    expect(cell.querySelector("a")).toBeNull();
+    expect(cell.textContent).toBe("EAcmeNo report yet");
+  });
+
+  it("AK-X7: the folder .. draws no link", () => {
+    expect(issuerCellText("..").querySelector("a")).toBeNull();
+    expect(issuerCellText(".").querySelector("a")).toBeNull();
+  });
+});
+
 describe("libraryColumns cells", () => {
   it("draws every column of a full issuer row", () => {
     const { columns, delta, state, expand, open } = setup();
