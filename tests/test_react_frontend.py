@@ -157,6 +157,41 @@ def _form_template() -> dict[str, Any]:
     return template
 
 
+BICS_L1 = [  # AK-L8, the owner's list in its order
+    "Communications",
+    "Consumer Discretionary",
+    "Consumer Staples",
+    "Energy",
+    "Financials",
+    "Health Care",
+    "Industrials",
+    "Materials",
+    "Real Estate",
+    "Technology",
+    "Utilities",
+]
+BICS_SERVED = {
+    "l1": BICS_L1,
+    "l2ByL1": {
+        "Communications": ["Media", "Telecommunications"],
+        "Consumer Discretionary": [
+            "Consumer Discretionary Products",
+            "Consumer Discretionary Services",
+            "Retail & Wholesale - Discretionary",
+        ],
+        "Consumer Staples": ["Consumer Staple Products", "Retail & Wholesale - Staples"],
+        "Energy": ["Oil & Gas", "Renewable Energy"],
+        "Financials": ["Banking", "Financial Services", "Insurance"],
+        "Health Care": ["Health Care", "Pharmaceuticals & Biotechnology"],
+        "Industrials": ["Industrial Products", "Industrial Services", "Transportation & Logistics"],
+        "Materials": ["Materials"],
+        "Real Estate": ["Real Estate"],
+        "Technology": ["Software & Tech Services", "Tech Hardware & Semiconductors"],  # AK-L9
+        "Utilities": ["Utilities"],
+    },
+}
+
+
 def test_start_form_template_names_no_issuer(hosted: _Server) -> None:
     sent = json.loads(request(hosted, "/connected/context")[1])
     assert sent["identity"]["issuer_name"] == ""
@@ -174,6 +209,7 @@ def test_same_origin_service_and_submit_gate(hosted: _Server) -> None:
         **_form_template(),
         "copilot_models": {},
         "submission_caps_usd": {pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()},
+        "bics": BICS_SERVED,
     }
     assert request(hosted, "/connected/context", headers={"Origin": "http://other.test"})[0] == 403
     assert request(hosted, "/connected/snapshot", headers={"Host": "other.test"})[0] == 403
@@ -673,6 +709,7 @@ def test_synthetic_mode_uses_the_explicit_launcher(root: Path, web: Path) -> Non
             expected["submission_caps_usd"] = {
                 pathway: str(cap) for pathway, cap in PATHWAY_CAP_USD.items()
             }
+            expected["bics"] = BICS_SERVED
             assert json.loads(request(server, "/connected/context")[1]) == expected
         finally:
             server.shutdown()

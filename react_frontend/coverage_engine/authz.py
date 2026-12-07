@@ -205,6 +205,7 @@ class CoverageAuthorizer:
         ids = {s["watchlistId"] for s in (scope, ref) if s["kind"] == "watchlist"}
         return {key: store.get(account, key) for key in ids} if store and account else {}
 
+
 def _standing(selector: Mapping[str, Any], kind: str) -> bool:
     key = selector.get("key")
     return selector.get("kind") == kind and isinstance(key, str) and bool(key)

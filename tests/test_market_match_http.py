@@ -2,6 +2,8 @@
 
 import json
 from dataclasses import replace
+from datetime import date
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -96,3 +98,75 @@ def test_match_http_auth_roles(tmp_path: Path, method: str) -> None:
     status, response_headers, _ = _call(desk, method, accounts=accounts, headers=headers)
     assert status == (200 if method == "GET" else 405)
     assert response_headers.get("Allow") == (None if method == "GET" else "GET")
+
+
+def _northbridge_book() -> rvb.RvBookRead:
+    """Two loans of one issuer, plus a second issuer, written as the two-tab Universe layout."""
+
+    def row(line: int, name: str, loan_id: str, figi: str, kind: str, day: date) -> rvb.RvRow:
+        values = {
+            "Borrower Name": rvb.RvValue(name),
+            "Company": rvb.RvValue(name),
+            "Bloomberg ID": rvb.RvValue(loan_id),
+            "FIGI": rvb.RvValue(figi),
+            "Loan Type": rvb.RvValue(kind),
+            "Ranking": rvb.RvValue("1st Lien"),
+            "Maturity": rvb.RvValue(day),
+            "Size": rvb.RvValue(Decimal("750.5")),
+            "BICS_LEVEL_1_SECTOR_NAME": rvb.RvValue("Technology"),
+            "BICS_LEVEL_2_INDUSTRY_GROUP_NAME": rvb.RvValue("Software & Tech Services"),
+        }
+        return rvb.RvRow("Universe", line, values)
+
+    rows = (
+        row(3, "Northbridge Holdings", "BL4471234", "BBG00NB1TLB1", "TLB", date(2031, 3, 31)),
+        row(4, "Northbridge Holdings", "BL4471235", "BBG00NB1TLB2", "TLB", date(2029, 6, 30)),
+        row(5, "Other Issuer", "BL9", "BBG000OTHER1", "TLB", date(2030, 1, 1)),
+    )
+    book = _v2_book()
+    return replace(book, tabs=(replace(book.tabs[0], rows=rows), *book.tabs[1:]))
+
+
+def _loans(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, query: str) -> dict[str, object]:
+    desk, book = Desk(tmp_path), _northbridge_book()
+    snap = Snapshot(book.read_at.isoformat(), False, book=book, mapping={})
+    monkeypatch.setattr(desk, "snapshot", lambda: snap)
+    status, _, raw = _call(desk, query=query)
+    assert status == 200
+    body: dict[str, object] = json.loads(raw)
+    return body
+
+
+def test_ak_l10_match_reply_lists_each_matched_loan_as_written(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    body = _loans(monkeypatch, tmp_path, "?name=Northbridge+Holdings")
+    assert body["matchState"] == "unique"
+    loans = body["loans"]
+    assert isinstance(loans, list)
+    assert [(x["bloombergId"]["text"], x["figi"]["text"]) for x in loans] == [
+        ("BL4471234", "BBG00NB1TLB1"),
+        ("BL4471235", "BBG00NB1TLB2"),
+    ]
+    assert loans[0] == {
+        "bloombergId": {"text": "BL4471234", "kind": "text"},
+        "figi": {"text": "BBG00NB1TLB1", "kind": "text"},
+        "loanType": {"text": "TLB", "kind": "text"},
+        "ranking": {"text": "1st Lien", "kind": "text"},
+        "maturity": {"text": "2031-03-31", "kind": "date"},
+        "size": {"text": "750.5", "kind": "number"},
+    }
+
+
+@pytest.mark.parametrize("query", ("?name=No+Such+Issuer", "?name=", "?name=Northbridge+Hold"))
+def test_match_reply_has_no_loans_without_a_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, query: str
+) -> None:
+    body = _loans(monkeypatch, tmp_path, query)
+    assert body["matchState"] != "unique" and body["loans"] == []
+
+
+def test_match_reply_has_no_loans_when_the_book_is_unavailable(tmp_path: Path) -> None:
+    desk = Desk(tmp_path)
+    status, _, raw = _call(desk, query="?name=Northbridge+Holdings")
+    assert status == 200 and json.loads(raw)["loans"] == []

@@ -34,6 +34,7 @@ from deploy_workflow.accounts.entra import (
     microsoft_provider,
 )
 from deploy_workflow.accounts.watchlists import WatchlistStore
+from deploy_workflow.bics_sectors import BICS
 from deploy_workflow.inbox import teams
 from deploy_workflow.inbox.layout import Layout
 from deploy_workflow.inbox.scheduler import Scheduler, Settings
@@ -395,7 +396,12 @@ def _connected_reply(  # noqa: PLR0913 - the market inputs are keyword-only addi
 ) -> http_base.Reply | None:
     path = url.path
     if path == "/connected/context":
-        answer = {"copilot_models": {}, **context, "submission_caps_usd": caps}
+        answer = {
+            "copilot_models": {},
+            **context,
+            "submission_caps_usd": caps,
+            "bics": {"l1": list(BICS), "l2ByL1": {k: list(v) for k, v in BICS.items()}},
+        }
         if run_access is not None:
             answer["run_access"] = run_access
         return http_base.Reply(200, answer)
