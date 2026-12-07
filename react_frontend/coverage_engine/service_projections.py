@@ -10,6 +10,7 @@ from math import isfinite
 from typing import Any
 
 from deploy_workflow import coverage_vocabulary as vocab
+from deploy_workflow.http_base import check_deadline
 
 from . import analytics, statements
 from . import query_engine as qe
@@ -48,7 +49,7 @@ def strings(value: object, key: str) -> Sequence[str]:
     scalar = isinstance(value, (str, bytes, bytearray, Mapping))
     if not scalar and isinstance(value, Sequence) and all(isinstance(v, str) for v in value):
         return value
-    raise ValueError(f"invalid {key}")
+    raise qe.QueryError(f"invalid {key}")
 
 
 def _identity(spec: Row, kind: str) -> PortfolioKey:
@@ -129,10 +130,13 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
                 break
     for key in _LEGS:
         if isinstance(legs := projected.get(key), (list, tuple)):
-            projected[key] = [
-                recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
-                for leg in legs
-            ]
+            projected[key] = []
+            for leg in legs:
+                if instruments:
+                    check_deadline()
+                projected[key].append(
+                    recommended(leg, ref, instruments) if isinstance(leg, Mapping) else leg
+                )
     if not instruments and isinstance(rv := projected.get("rv"), Mapping):
         projected["rv"] = {k: v for k, v in rv.items() if issuer_field(k)}
     return projected if instruments else {k: v for k, v in projected.items() if issuer_field(k)}
@@ -141,7 +145,7 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
 def instrument_mode(payload: Row) -> bool:
     mode: object = payload.get("mode", "issuers")
     if mode not in ("issuers", "instruments"):
-        raise ValueError("invalid mode")
+        raise qe.QueryError("invalid mode")
     return mode == "instruments"
 
 
@@ -224,7 +228,7 @@ def default_periods(observed: Iterable[str]) -> list[str]:
     unique = list(dict.fromkeys(observed))
     unparsed = [p for p in unique if _PERIOD_KEY.fullmatch(p) is None]
     if unparsed and len(unparsed) < len(unique):
-        raise ValueError("series: period keys without a kind and end quarter cannot be ordered")
+        raise qe.QueryError("series: period keys without a kind and end quarter cannot be ordered")
     return unique if unparsed else sorted(unique, key=chronological)
 
 

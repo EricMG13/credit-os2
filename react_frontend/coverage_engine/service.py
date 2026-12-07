@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -10,10 +10,11 @@ from functools import partial
 from hashlib import sha256
 from itertools import product
 from threading import Lock
-from typing import Any
+from typing import Any, cast
 
 from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.accounts.watchlists import Missing, WatchlistStore
+from deploy_workflow.http_base import check_deadline
 
 from . import csv_export
 from . import query_engine as qe
@@ -25,6 +26,14 @@ from .snapshot_store import SnapshotEntry, SnapshotExpired, SnapshotKey, Snapsho
 type Envelope = dict[str, Any]
 type Context = tuple[Row, Row]
 type Trace = tuple[str, Row, Row, Row]
+
+
+def _checked[T](items: Iterable[T]) -> Iterable[T]:
+    check_deadline()
+    for item in items:
+        check_deadline()
+        yield item
+        check_deadline()
 
 
 def _principal_key(principal: Principal) -> str:
@@ -87,7 +96,7 @@ class CoverageService:
         owner = _principal_key(principal)
         if revision is not None:
             if not isinstance(revision, str) or not revision:
-                raise ValueError("invalid snapshotRevision")
+                raise qe.QueryError("invalid snapshotRevision")
             if (entry := self._live(revision)) and entry.payload.get("_coveragePrincipal") == owner:
                 return entry
             raise self._expired(owner, revision)
@@ -96,6 +105,7 @@ class CoverageService:
         resident: dict[str, Trace] = {}
 
         def build() -> Row:
+            check_deadline()
             payload = dict(self.universe_builder(principal), _coveragePrincipal=owner)
             traces = payload.pop("traces", None) or {}
             resident.update((tid, _resident(owner, rec)) for tid, rec in traces.items())
@@ -114,14 +124,18 @@ class CoverageService:
                 self._latest_by_principal[owner] = entry.revision
         except SnapshotExpired as error:
             raise self._expired(owner, error.requested_revision) from None
+        # Publish the completed snapshot with its traces before refusing a late caller.
+        check_deadline()
         return entry
 
     def _check_live(self, entry: SnapshotEntry) -> None:
+        check_deadline()
         live = self._live(entry.revision)
         if live is None or live.created_at != entry.created_at:
             raise self._expired(entry.payload["_coveragePrincipal"], entry.revision)
 
     def _envelope(self, entry: SnapshotEntry, data: Any) -> Envelope:
+        check_deadline()
         header = {"schemaVersion": 2, "snapshotRevision": entry.revision, "warnings": []}
         result = dict(header, generatedAt=self.clock().isoformat(), data=project.json_safe(data))
         self._check_live(entry)
@@ -134,7 +148,7 @@ class CoverageService:
             ref = {"kind": "none"} if ref is None else ref
             self.authorizer.authorize_query_request(principal, scope, ref)
             return dict(scope), dict(ref)
-        raise ValueError("invalid request payload")
+        raise qe.QueryError("invalid request payload")
 
     def _watchlist(self, principal: Principal, scope: Row) -> Row:
         if self.watchlist_store is not None and principal.account is not None:
@@ -145,7 +159,7 @@ class CoverageService:
     def _rows(
         self, p: Principal, entry: SnapshotEntry, scope: Row, watchlist: Row | None = None
     ) -> Iterable[Row]:
-        rows: Iterable[Row] = entry.payload.get("universe", ())
+        rows: Iterable[Row] = _checked(entry.payload.get("universe", ()))
         kind = scope["kind"]
         if kind == "sector":
             project.sector_matches({}, scope)
@@ -155,6 +169,7 @@ class CoverageService:
         return project.portfolio_rows(rows, entry, scope) if kind == "portfolio" else rows
 
     def _register(self, entry: SnapshotEntry, context: Context, record: Row) -> str:
+        check_deadline()
         auth = json.dumps(context, sort_keys=True, default=str)
         generation = entry.revision, entry.created_at
         owner = entry.payload["_coveragePrincipal"]
@@ -192,9 +207,10 @@ class CoverageService:
         if (cached := self.ring.get_response(entry.revision, owner, "query", key)) is not None:
             return self._envelope(entry, cached)
         rows = self._rows(principal, entry, scope, watchlist=watchlist)
-        projected = tuple(project.project_rows(rows, ref, instruments))
+        projected = tuple(_checked(project.project_rows(rows, ref, instruments)))
         project.require_supplied(self._query_fields(normalized), projected)
-        result = qe.evaluate_query(projected, normalized)
+        result = qe.evaluate_query(cast(Sequence[Row], _checked(projected)), normalized)
+        check_deadline()
         tid = result.cohort_trace_id
         trace_id = self._register(entry, context, result.traces[tid]) if tid else None
         stats = dict(vars(result.cohort_stats)) if result.cohort_stats else {}
@@ -257,7 +273,7 @@ class CoverageService:
             project.strings(payload.get(k, ()), k) for k in ("entities", "metrics", "periods")
         )
         if len(entities) > 20 or len(metrics) > 6:
-            raise ValueError("series: at most 20 entities and 6 metrics")
+            raise qe.QueryError("series: at most 20 entities and 6 metrics")
         for metric in metrics:
             project.require_supplied([project.metric_spec(metric).id])
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
@@ -272,7 +288,7 @@ class CoverageService:
         else:
             periods = list(dict.fromkeys(project.series_period(p, carried) for p in periods))
         if len(periods) > 40:
-            raise ValueError("series: at most 40 periods")
+            raise qe.QueryError("series: at most 40 periods")
         if not isinstance(anchor := payload.get("anchorPeriod"), (str, type(None))):
             raise qe.QueryError("invalid_period")
         if anchor:  # empty means absent, as `periodKey` does
@@ -285,10 +301,10 @@ class CoverageService:
         instruments = project.instrument_mode(payload)
         ids = project.strings(payload.get("ids", ()), "ids")
         if not 1 <= len(ids) <= 6:
-            raise ValueError("compare: expected 1 to 6 columns")
+            raise qe.QueryError("compare: expected 1 to 6 columns")
         period, benchmark_id = payload.get("periodKey"), payload.get("benchmarkId")
         if any(v is not None and not isinstance(v, str) for v in (benchmark_id, period)):
-            raise ValueError("invalid benchmarkId or periodKey")
+            raise qe.QueryError("invalid benchmarkId or periodKey")
         period = qe._check_period(period)
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         projected = list(
@@ -297,7 +313,7 @@ class CoverageService:
         wanted = {*ids, benchmark_id}
         counts = Counter(row["key"] for row in projected if row["key"] in wanted)
         if repeated := sorted(key for key, count in counts.items() if count > 1):
-            raise ValueError(f"compare: key {repeated[0]} is not unique in this snapshot")
+            raise qe.QueryError(f"compare: key {repeated[0]} is not unique in this snapshot")
         rows = {row["key"]: row for row in projected}
         benchmark = rows.get(benchmark_id)
         columns = []
@@ -342,7 +358,7 @@ class CoverageService:
         instruments = project.instrument_mode(payload)
         columns = self._export_columns(payload, instruments=instruments)
         if not columns:
-            raise ValueError("export: at least one permitted column is required")
+            raise qe.QueryError("export: at least one permitted column is required")
         spec = qe.validate_query_spec(dict(payload, page={}))
         entry = self._resolve_entry(principal, payload.get("snapshotRevision"))
         rows = tuple(project.project_rows(self._rows(principal, entry, scope), ref, instruments))

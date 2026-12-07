@@ -4,12 +4,26 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — #481 and #461 integration
+
+- **Scope** · Working tree from candidate `169b1af80` and target `3fbcf7279`, the docs-only successor to #461 merge `4eb4e653d`. The Coverage service retains D282’s scoped proposed recommendation and #461’s request validation and deadlines.
+- **Checks** · 1,483 targeted tests passed, including all 18 frozen #481 cases and the synthetic `Modest OW` to `MW` refresh. The deadline probe confirmed that an expired query stops after the first evaluated row and leaves the response cache empty. All five import contracts passed and the quality gate found zero issues.
+- **Not verified:** 91 socket cases stopped at loopback bind with EPERM. Browser fidelity, Impeccable, HTTP performance, hosted CI and real issuer data remain open.
+
 ## 2026-12-07 — #481 Coverage vocabulary and D282
 
 - **Candidate** · Uncommitted D282 patch on merge `90337b94bd9c1d83d12ec4f2bf4f3efd13673646` of PR head `bfdde8b1f` and main `8e9d40212bfd1259b325f95fb3932bff7b5e9aff`.
 - **Synthetic service fidelity** · A published 17-factor scorecard at credit 2 and a B loan at 400 bp and price 99 against five CLO names at 300 bp yielded `Modest OW` with `status=proposed`. Issuer detail, the `rec.final` filter, the tenor filter and selected-reference CSV matched their independent expectations. Replacing holdings at the same listing timestamp yielded `MW` on the new revision while the pinned revision still returned `Modest OW`.
 - **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
 - **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
+
+## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
+
+- **Scope:** #461 adds the Coverage v2 HTTP routes, admission gate and cooperative deadline; #505 (merged into it) adds reservation cleanup and per-instrument deadline checks. Candidate `b6e0ea8ad` on main `8e9d40212`; D-W2-06 separates Coverage validation (400) from accidental failures (fixed 500 and a service log); D287 publishes a cold build that finishes past the deadline before refusing the late caller.
+- **Reviews:** Codex adversary pass; pre-merge `mx-architect` (Claude Opus 5.5 xhigh while Fable was limited) 1 Medium (D287), fixed and re-reviewed pass; `/code-review` 0 findings; `/security-review` 0 findings. Lows L1–L3 and I1 parked for the end batch.
+- **Checks:** scoped suite with sockets 1,402 passed; lint-imports 5 kept; quality gate 0 findings; CI on `b6e0ea8ad`.
+- **Ledger:** #461 three earlier rounds (`mx-autonomous` then `mx-feature`; first gate result unknown). #505 agent=mx-feature fix-rounds=2 gates-first-pass=y. D-W2-06 agent=mx-feature fix-rounds=1 gates-first-pass=y. D287 agent=mx-feature fix-rounds=1 gates-first-pass=y.
+- **Not verified:** browser proof of the Coverage journey (no UI in this PR); full suite (weekly CI).
 
 ## 2026-12-06 — #477 coverage vocabulary registry (T1)
 
@@ -977,20 +991,3 @@ fails (the "Debt maturities" tile spans its row, an L-S1b key) because L-S3b's G
 - S1-T14: agent=mx-feature fix-rounds=0 gates-first-pass=n (the duplicate launcher fix). S1-T15: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
 - CI: `checks.yml` run 46911050469 on `4cb73ceed`: success.
 - Not verified: the account-menu-open overlay in a browser (same `data-expanded` path as hover); Impeccable on the overlay (end of run).
-
-## 2026-12-02 — Design grill L-S2e: S2's Lows, C-S2-Q5 help descriptions and C-S5-RH row heights (`21debe23b`)
-
-`design/base` `1a626f20b` → `21debe23b`. S2 (8, picked in S2's order): `0e484d8b` (an empty Tile label draws no
-`aria-label`), `11c1d879` and `e6cb003d` (the pinned-focus correction window ends on the user's own wheel, pointer or
-touch; comment), C-S2-Q5 (`2e199d90` controller key amendment in its own commit: a sortable helped heading's description is
-"sortable column " then the help, exact; `bc362ee2`; `54cca28c` review High fixed, a note had landed as header-row text),
-C-S5-RH (`bd787778` test first: body-cell padding per `rowHeight`, 40 none, 36 `py-0.5`, 32 `py-1`; `559e2fab`). Each
-landed commit's patch id equals S2's; the tree equals S2's own replay on `1a626f20b` (`9db8680d6`). S2's measured rows in
-Chromium with the built CSS: 36 with a ~32 px control 40 → 36, others unchanged; no `rowHeight` caller on `design/base`
-(Library and Coverage pick it up at L-S5b and L-S6b, each measured there). Gates: `npm --prefix web run gates` 0 (866
-files, 12,239 tests, 10 todo); `audit`, `unused`, `duplication`, `build`, `test:scripts`, `test:file:gates` 0;
-`proof:connected` 0 (Chrome and Edge); quality gate `--base 1a626f20b` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0.
-
-- S2-L-S2e-lows (Tile label, wheel window, comment): agent=mx-feature fix-rounds=0 gates-first-pass=y. S2-Q5: agent=mx-feature fix-rounds=1 gates-first-pass=n (review High). S2-RH (C-S5-RH): agent=mx-feature fix-rounds=0 gates-first-pass=y.
-- CI: `checks.yml` run 46905381072 on `f7a401aef`: success.
-- Not verified: no page on `design/base` sets `rowHeight`, so no rendered change here; S6's `GridView` 32 px row (S6 measured 32 px at L-S6b).
