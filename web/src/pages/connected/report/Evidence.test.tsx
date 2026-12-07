@@ -572,3 +572,52 @@ it("renders a tableError block diagnostic with its message and line number in Ev
   renderEvidence([forecastEntry], `out-2g~${"a".repeat(64)}-6`);
   expect(screen.getByText(/Line 6: Malformed table at line 7/)).toBeVisible();
 });
+
+describe("a text block and a fault block on one line", () => {
+  const sha = "a".repeat(64);
+  const entry = () => {
+    const item = evidenceEntry("CP-1B", "out", true, []);
+    item.sections = [
+      {
+        heading: "Findings",
+        level: 2,
+        line: 4,
+        blocks: [
+          { type: "text", line: 5, end: 5, text: "Some text\nBasis: Original filing, page 1." },
+          { type: "tableError", line: 5, message: "Unclosed comment at line 5", raw: "<!-- note" },
+        ],
+      },
+    ];
+    return item;
+  };
+  const chips = {
+    "out:5": [{ source: "Original filing", excerpt: "Exact retained excerpt." }],
+  } as unknown as Snapshot["chips"];
+
+  it("draws with no duplicate React key", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
+    const keyWarnings = error.mock.calls.filter((call) =>
+      call.some((part) => String(part).includes("same key")),
+    );
+    error.mockRestore();
+    expect(keyWarnings).toEqual([]);
+  });
+
+  it("gives the anchor id to the first block only", () => {
+    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
+    expect(document.querySelectorAll(`[id="evidence-out~${sha}-5"]`)).toHaveLength(1);
+  });
+
+  it("draws the diagnostic straight after the paragraph, with no chips of its own", () => {
+    renderEvidence([entry()], `out~${sha}-5`, emptyEvidence, chips);
+    const note = screen.getByRole("note", { name: "Table parse diagnostic at line 5" });
+    const diagnostic = note.parentElement;
+    const paragraph = diagnostic?.previousElementSibling;
+    expect(paragraph).toHaveAttribute("id", `evidence-out~${sha}-5`);
+    expect(paragraph).toHaveTextContent("Some text");
+    expect(diagnostic).not.toHaveAttribute("id");
+    expect(diagnostic).not.toHaveTextContent("Exact retained excerpt.");
+    expect(diagnostic?.querySelector("ul")).toBeNull();
+  });
+});

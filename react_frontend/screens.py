@@ -29,6 +29,7 @@ from urllib.parse import SplitResult
 
 from deploy_workflow import http_base
 from deploy_workflow.accounts import screens as store_mod
+from deploy_workflow.accounts import screens_v2
 from deploy_workflow.accounts import store as account_store
 from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
 from deploy_workflow.signal import issuer_view, issuers
@@ -1089,9 +1090,12 @@ def _signed_in(account: account_store.Account | None) -> account_store.Account:
     return account
 
 
-def _guard(call: Callable[[], Any]) -> Any:
+def _guard(call: Callable[[], Any], context: str) -> Any:
     try:
         return call()
+    except store_mod.AccessUnavailable:
+        _LOGGER.warning("screen access check unavailable: %s", context)
+        raise http_base.refuse(503, "Screen access could not be checked; try again.") from None
     except store_mod.ScreenError as error:
         raise http_base.refuse(400, str(error)) from None
     except store_mod.Forbidden as error:
@@ -1122,15 +1126,106 @@ def level_fields() -> frozenset[str]:
 
 def _check_levels(body: Any) -> None:
     """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
-    levels = _guard(lambda: store_mod.validate(body))["notify"]["levels"]
+    levels = _guard(lambda: store_mod.validate(body), "validate screen")["notify"]["levels"]
     allowed = level_fields()
     for level in levels:
         if level["field"] not in allowed:
             raise http_base.refuse(400, "a level takes a numeric Coverage data field id")
 
 
+def _spec_error(status: int, code: str, message: str) -> http_base.Reply:
+    """The Coverage workbench error envelope (spec 2026-12-05-coverage-workbench.md)."""
+    return http_base.Reply(status, {"error": code, "message": message})
+
+
+def _spec_guard(call: Callable[[], Any], context: str) -> Any:
+    """`_guard` for the v2 PUT: the same faults, as the spec envelope. A schema-2 call cannot raise
+    V2SchemaRequired, so it has no branch here."""
+    try:
+        return call()
+    except store_mod.AccessUnavailable:
+        _LOGGER.warning("screen access check unavailable: %s", context)
+        raise _spec_error(
+            503, "access_unavailable", "Screen access could not be checked; try again."
+        ) from None
+    except store_mod.ScreenError as error:
+        raise _spec_error(400, "invalid_screen", str(error)) from None
+    except store_mod.Forbidden as error:
+        raise _spec_error(403, "forbidden", str(error)) from None
+    except store_mod.Missing as error:
+        raise _spec_error(404, "not_found", str(error)) from None
+    except store_mod.RevisionConflict as error:
+        reply = _spec_error(409, "revision_conflict", str(error))
+        if error.current is not None:
+            reply.body["currentRevision"] = error.current
+        raise reply from None
+
+
+def _check_v2_levels(body: Mapping[str, Any]) -> None:
+    """The v1 level rule on a v2 body: each string `notify.levels[].field`, read back to its
+    legacy id, must be a numeric Coverage data field. Other shapes are the store's to refuse."""
+    notify = body.get("notify")
+    levels = notify.get("levels") if isinstance(notify, Mapping) else None
+    if not isinstance(levels, list):
+        return
+    allowed = level_fields()
+    for level in levels:
+        field = level.get("field") if isinstance(level, Mapping) else None
+        if isinstance(field, str) and screens_v2.legacy_field(field) not in allowed:
+            raise _spec_error(
+                400, "invalid_screen", "a level takes a numeric Coverage data field id"
+            )
+
+
+def _put_v2(
+    handler: http_base.Handler,
+    store: store_mod.Store,
+    account: account_store.Account,
+    screen_id: str,
+) -> http_base.Reply:
+    """A v2 write. `revision` leaves the body and is the store's `expected_revision` as sent (a
+    missing or non-int one is the store's 409). Notify levels face the v1 field rule; every
+    refusal is the spec envelope."""
+    body = handler.json_body(_MAX_BODY)
+    if not isinstance(body, dict):
+        raise _spec_error(400, "invalid_screen", "Send a JSON object.")
+    _spec_guard(lambda: _check_v2_levels(body), "check levels")
+    record = {key: value for key, value in body.items() if key != "revision"}
+    done = _spec_guard(
+        lambda: store.update(
+            account.id,
+            admin=account.profile_type == "admin",
+            screen_id=screen_id,
+            record=record,
+            now=_now(),
+            schema=2,
+            expected_revision=body.get("revision"),
+        ),
+        f"PUT screens/{screen_id} (schema 2)",
+    )
+    return http_base.Reply(200, done)
+
+
+def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
+    """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
+    (both, if present, agree). Any other query or header value, or a repeated header, is a 400;
+    only that PUT may carry either."""
+    if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
+        if url.query or url.fragment:
+            raise http_base.refuse(400, "Invalid request.")
+        return False
+    headers = handler.headers.get_all("X-Coverage-Schema") or []
+    if url.fragment or url.query not in ("", "schema=2") or headers not in ([], ["2"]):
+        raise http_base.refuse(400, "Invalid request.")
+    return bool(url.query) or bool(headers)
+
+
 def _screens_reply(
-    handler: http_base.Handler, path: str, store: store_mod.Store, account: account_store.Account
+    handler: http_base.Handler,
+    path: str,
+    store: store_mod.Store,
+    account: account_store.Account,
+    v2: bool = False,
 ) -> http_base.Reply:
     admin = account.profile_type == "admin"
     if path == PREFIX:
@@ -1143,23 +1238,29 @@ def _screens_reply(
         if handler.command == "POST":
             body = handler.json_body(_MAX_BODY)
             _check_levels(body)
-            made = _guard(lambda: store.create(account.id, admin=admin, record=body, now=_now()))
+            made = _guard(
+                lambda: store.create(account.id, admin=admin, record=body, now=_now()),
+                "POST screens",
+            )
             return http_base.Reply(200, made)
         raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
     screen_id = path[len(PREFIX) + 1 :]
     if not screen_id.isalnum() or len(screen_id) > 64:
         raise http_base.refuse(404, "no such screen")
+    if handler.command == "PUT" and v2:
+        return _put_v2(handler, store, account, screen_id)
     if handler.command == "PUT":
         body = handler.json_body(_MAX_BODY)
         _check_levels(body)
         done = _guard(
             lambda: store.update(
                 account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
-            )
+            ),
+            f"PUT screens/{screen_id}",
         )
         return http_base.Reply(200, done)
     if handler.command == "DELETE":
-        _guard(lambda: store.delete(account.id, screen_id))
+        _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
         return http_base.Reply(200, {"deleted": screen_id})
     raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
 
@@ -1192,8 +1293,7 @@ def reply(
     if store is None:
         raise http_base.refuse(404, "Saved screens are unavailable here.")
     person = _signed_in(account)
-    if url.query or url.fragment:
-        raise http_base.refuse(400, "Invalid request.")
+    v2 = _schema_2(handler, url)
     if path == NOTIFICATIONS:
         if handler.command != "GET":
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET"})
@@ -1206,7 +1306,7 @@ def reply(
             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
         return http_base.Reply(200, {"marked": changed})
-    return _screens_reply(handler, path, store, person)
+    return _screens_reply(handler, path, store, person, v2)
 
 
 # ---------------------------------------------------------------- Signal links (admin)

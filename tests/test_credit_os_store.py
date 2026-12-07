@@ -3400,6 +3400,64 @@ def test_unclosed_html_comment_is_a_flagged_tail_block_not_a_silent_drop():
     assert problem is None and parsed == sections
 
 
+@pytest.mark.parametrize(
+    ("body", "line", "first"),
+    [
+        ("<!-- one <!-- two\n\nTail.\n", 3, "<!-- one <!-- two"),
+        ("a <!-- x --> b <!-- y\n\nTail.\n", 3, "<!-- y"),
+        ("a <!-- x `<!--`\n\nTail.\n", 3, "<!-- x `<!--`"),
+        ("<!-- x\n--> c <!-- z\nTail.\n", 4, "<!-- z"),
+    ],
+)
+def test_unclosed_comment_raw_starts_at_the_comment_the_scan_left_open(body, line, first):
+    fault = store.parse_source("## A\n\n" + body)[0]["blocks"][-1]
+    assert fault["type"] == "tableError" and fault["line"] == line
+    assert fault["raw"].split("\n")[0] == first
+
+
+REGISTER = "## T2H.3 — Assumption register\n\nIntro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "present", "warned", "consequence"),
+    [
+        (
+            REGISTER + "<!-- open\n\nTail.\n",
+            True,
+            True,
+            "; the assumption register may be incomplete",
+        ),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", True, False, ""),
+        (
+            "## A\n\n<!-- open\n\n" + REGISTER,
+            False,
+            False,
+            "; the assumption register could not be read",
+        ),
+        (REGISTER + "## Other\n\nText.\n", True, False, None),
+    ],
+    ids=["inside", "after", "before", "no-fault"],
+)
+def test_forecast_register_reports_an_unclosed_comment(text, present, warned, consequence):
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert (register is not None) is present
+    assert ("warning" in (register or {})) is warned
+    if "<!-- open" not in text:
+        assert issues == []
+        return
+    (issue,) = issues
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    assert issue == (
+        "runs/r/deliveries/d: forecast.md has an HTML comment never closed, opened at line "
+        f"{line}{consequence}"
+    )
+    if warned:
+        assert register["warning"] == store.unclosed_comment_message(
+            next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        )
+
+
 LATER_UNCLOSED = (
     "## A\n\nBefore.\n\n## Findings\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
     "## Sources\n\nReal text.\n<!-- never closed\n\nTail text.\n"
@@ -3417,3 +3475,85 @@ def test_unclosed_html_comment_in_a_later_section_keeps_earlier_sections_parsed(
     _, problem, out = store.handoff_parts(LATER_UNCLOSED.encode(), False)
     assert problem is None
     assert any("never closed" in w for w in out["tableWarnings"])
+
+
+def test_a_forecast_with_a_byte_order_mark_still_yields_its_register(tmp_path):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = b"\xef\xbb\xbf" + REGISTER.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    issues: list[str] = []
+    model = store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        issues,
+    )
+    assert model is not None and not any("could not be read" in i for i in issues)
+    assert model["register"]["rows"] == [["1", "2"]]
+
+
+def _model_of_forecast(tmp_path, text):
+    import hashlib
+
+    folder = tmp_path / "runs" / "r" / "deliveries" / "d"
+    folder.mkdir(parents=True)
+    data = text.encode()
+    (folder / "forecast.md").write_bytes(data)
+    delivery = {"files": {"forecast.md": hashlib.sha256(data).hexdigest()}}
+    reads = store.ModelReads(tmp_path, {}, lambda _folder, _delivery: ([], []))
+    return store.read_model(
+        reads,
+        {"folder": "runs/r/deliveries/d", "href": "/x?a=1"},
+        (delivery, {"run": {"run_id": "r", "issuer_id": None}}),
+        [],
+    )
+
+
+def test_read_model_passes_the_register_fault_through_for_a_comment_lost_before_it(tmp_path):
+    text = "## A\n\n<!-- open\n\n" + REGISTER
+    line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+    model = _model_of_forecast(tmp_path, text)
+    assert model is not None
+    assert model["register"] is None
+    assert model["registerFault"] == store.unclosed_comment_message(line)
+
+
+def test_read_model_omits_the_register_fault_for_a_sound_forecast(tmp_path):
+    model = _model_of_forecast(tmp_path, REGISTER)
+    assert model is not None and "registerFault" not in model
+
+
+def test_two_register_sections_warn_only_the_one_holding_the_fault():
+    text = (
+        "## Assumption register\n\n| a | b |\n|-|-|\n| 1 | 2 |\n\n"
+        "## Assumption register\n\nx\n<!-- open\n\nTail.\n"
+    )
+    issues: list[str] = []
+    register = store.forecast_register("runs/r/deliveries/d", text, issues)
+    assert len(issues) == 1
+    assert register is not None and register["rows"] == [["1", "2"]]
+    assert "warning" not in register
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        ("## A\n\n<!-- open\n\n" + REGISTER, True),
+        (REGISTER + "<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n<!-- open\n\nTail.\n", False),
+        (REGISTER + "## Other\n\nText.\n", False),
+    ],
+    ids=["before", "inside", "after", "no-fault"],
+)
+def test_a_register_lost_before_its_heading_carries_a_page_visible_fault(text, flagged):
+    register, fault = store.forecast_register_read("runs/r/deliveries/d", text, [])
+    if flagged:
+        line = next(n for n, row in enumerate(text.split("\n"), 1) if row == "<!-- open")
+        assert register is None and fault == store.unclosed_comment_message(line)
+    else:
+        assert fault is None

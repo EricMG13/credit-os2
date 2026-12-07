@@ -243,6 +243,7 @@ from deploy_workflow.credit_os.source import (
     describe,
     display_date,
     equity_block,
+    is_unclosed_comment_fault,
     parse_source,
     physical_lines,
     regular_chunks,
@@ -254,6 +255,7 @@ from deploy_workflow.credit_os.source import (
     table_block,
     text_block,
     text_or_none,
+    unclosed_comment_message,
     valid_date,
 )
 from deploy_workflow.derived import derived
@@ -487,6 +489,7 @@ __all__ = [
     "total_kind",
     "twelve_months",
     "unavailable_cell",
+    "unclosed_comment_message",
     "units_caption",
     "valid_date",
 ]
@@ -1080,25 +1083,72 @@ def curated_builds(catalogue: dict[str, Any], manifests: Manifests) -> set[str]:
     return builds
 
 
-def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+def register_section(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The section whose heading names an assumption register, or CP-2G's register id T2H.3
-    (the method fixes the id, not the wording): heading, intro, table rows."""
+    (the method fixes the id, not the wording)."""
     for section in sections:
         heading = section["heading"].casefold()
-        if "assumption register" not in heading and not heading.startswith("t2h.3"):
-            continue
-        text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
-        if text is not None:
-            written = list(enumerate(text.split("\n"), 1))
-            text = "\n".join(line for _, line in without_lead_lines(written))
-        table = next((b for b in section["blocks"] if b["type"] == "table"), None)
-        return {
-            "heading": section["heading"],
-            "intro": text,
-            "headers": table["headers"] if table else [],
-            "rows": [row["cells"] for row in table["rows"]] if table else [],
-        }
+        if "assumption register" in heading or heading.startswith("t2h.3"):
+            return section
     return None
+
+
+def register_of(sections: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The assumption register of the section register_section finds: heading, intro, table rows."""
+    section = register_section(sections)
+    if section is None:
+        return None
+    text = next((b["text"] for b in section["blocks"] if b["type"] == "text"), None)
+    if text is not None:
+        written = list(enumerate(text.split("\n"), 1))
+        text = "\n".join(line for _, line in without_lead_lines(written))
+    table = next((b for b in section["blocks"] if b["type"] == "table"), None)
+    return {
+        "heading": section["heading"],
+        "intro": text,
+        "headers": table["headers"] if table else [],
+        "rows": [row["cells"] for row in table["rows"]] if table else [],
+    }
+
+
+def forecast_register(folder: str, text: str, issues: list[str]) -> dict[str, Any] | None:
+    """The assumption register of forecast.md (see forecast_register_read)."""
+    return forecast_register_read(folder, text, issues)[0]
+
+
+def forecast_register_read(
+    folder: str, text: str, issues: list[str]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The assumption register of forecast.md and the register fault. An unclosed `<!--` blanks
+    every later line, so the fault is named in `issues`; the register carries `warning` (the
+    parser's fault message) only when the fault block sits in the register's own section, the one
+    place it can be truncated. When the fault comes before any register section was found, the
+    register is None and the fault is the parser's message (the page cannot tell whether a
+    register existed under the blanked text); otherwise the fault is None."""
+    sections = sections_of(text)
+    register = register_of(sections)
+    own = register_section(sections)
+    for section in sections:
+        fault = next((b for b in section["blocks"] if is_unclosed_comment_fault(b)), None)
+        if fault is None:
+            continue
+        # Before the register section it blanks the section (absent); inside it truncates it;
+        # after it the register is whole.
+        consequence = (
+            "; the assumption register could not be read"
+            if own is None
+            else "; the assumption register may be incomplete"
+            if section is own
+            else ""
+        )
+        issues.append(
+            f"{folder}: forecast.md has an HTML comment never closed, opened at line "
+            f"{fault['line']}{consequence}"
+        )
+        if register is not None and section is own:
+            register["warning"] = fault["message"]
+        return register, fault["message"] if own is None else None
+    return register, None
 
 
 def source_location(root: Path, path: Any) -> Path | None:
@@ -1309,15 +1359,15 @@ def read_model(
         issuer_key = report_issuer_key(keys, identity.get("issuer_id"))
         sources, source_issues = sources_of(folder, delivery)
         issues.extend(source_issues)
-        register = handoff_text = None
+        register = handoff_text = register_fault = None
         files = delivery["files"]
         if "forecast.md" in files:
             handoff = listed_bytes(root / folder, delivery, "forecast.md")
             if handoff is None:
                 issues.append(f"{folder}: forecast.md does not match its delivery record")
             else:
-                handoff_text = handoff.decode("utf-8")
-                register = register_of(sections_of(handoff_text))
+                handoff_text = handoff.decode("utf-8-sig")
+                register, register_fault = forecast_register_read(folder, handoff_text, issues)
         inputs = {
             name: listed_bytes(root / folder, delivery, name) if name in files else None
             for name in CASHFLOW_FILES
@@ -1347,6 +1397,8 @@ def read_model(
         ],
         "sources": sources,
         "register": register,
+        # Only when the register was lost before its own heading: the page names the gap.
+        **({"registerFault": register_fault} if register_fault else {}),
         "cashflow": cashflow,
     }
 
