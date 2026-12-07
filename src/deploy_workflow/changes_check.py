@@ -86,6 +86,8 @@ from deploy_workflow.credit_os_chips import (
     BASIS_EARLIER_RUN,
     module_names,
 )
+from deploy_workflow.handoff_delivery import hide_comments, hide_fenced, physical_lines
+from deploy_workflow.handoff_delivery import table as read_pipe_table
 from deploy_workflow.method_scripts import currency_of, scale_of
 from deploy_workflow.reader_summary import cells, crlf_lines
 
@@ -341,7 +343,7 @@ class _CreditDirectionRow(NamedTuple):
 
 
 def _direction_table(text: str) -> _CreditDirectionRow | str:
-    """Read the table as the store does, including its physical line locator."""
+    """Check the launch table shape and keep the store's cells and physical line locator."""
     try:
         sections = parse_source(text.removeprefix("\ufeff"))
     except ValueError as error:
@@ -365,7 +367,17 @@ def _direction_table(text: str) -> _CreditDirectionRow | str:
     if len(table["rows"]) != 1:
         return "K15b: The Credit direction comparison needs exactly one data row."
     row = table["rows"][0]
-    return _CreditDirectionRow([_plain(cell) for cell in row["cells"]], row["line"])
+    start = table["line"]
+    shown = physical_lines(text)
+    result: _CreditDirectionRow | str
+    try:
+        shown = hide_fenced(hide_comments(shown, "handoff"))
+        read_pipe_table(list(enumerate(shown[start - 1 : row["line"]], start)))
+    except ValueError as error:
+        result = f"K15a: {error}"
+    else:
+        result = _CreditDirectionRow([_plain(cell) for cell in row["cells"]], row["line"])
+    return result
 
 
 def _read_credit_direction(

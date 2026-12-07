@@ -14,6 +14,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fixtures.canned_provider_launcher import credit_direction_lines
 from library_fixtures import make_custom_run, make_run, method
 from test_cpos_launch import (
     AS_OF,
@@ -661,18 +662,18 @@ def test_a_second_lite_run_runs_cp8_last_and_publishes_the_comparison(tmp_path, 
     folder = issuer_folder(tmp_path)
     preview = prepare(context, folder, tmp_path / "preview", config="sol-medium", cap="15")
     routes = list(preview.plan.layout.routes)
+    out = workspace / "runs/cur"
     argv = [
         *("--context", str(context), "--sources", str(folder)),
-        *("--config", "sol-medium", "--cap", "15", "--out", str(workspace / "runs/cur")),
+        *("--config", "sol-medium", "--cap", "15", "--out", str(out)),
         *("--live", "--ruling", str(RULING)),
     ]
     provider.answer = lambda ctx: (
-        cp8_answer(ctx) if ctx["module_id"] == "CP-8" else answer(ctx, routes)
+        cp8_answer(ctx, out) if ctx["module_id"] == "CP-8" else answer(ctx, routes)
     )
     assert main(argv) == 0
     capsys.readouterr()
     assert tuple(c[0] for c in provider.calls) == (*LITE_MODULES, "CP-8")
-    out = workspace / "runs/cur"
     receipt = next((out / "deliveries").glob("*/delivery.json"))
     assert (receipt.parent / "CP-8.md").is_file() and (receipt.parent / "changes.json").is_file()
     completed = json.loads(next(out.glob("completed-*.json")).read_text())
@@ -2047,9 +2048,10 @@ def assert_missing_earlier_direction(published: dict) -> None:
     )
 
 
-def cp8_answer(context: dict) -> str:
+def cp8_answer(context: dict, out: Path) -> str:
     """CP-8's answer to the pair of runs below, hand-written. The ledger rows are read off the
     handoffs CP-OS supplied (every current limitation is new; the earlier one is not stated)."""
+    pack = json.loads((out / "inputs" / context["sources"]["changes.json"]).read_bytes())
     modules = list(context["handoffs"])
     lines = ["# CP-8", "", "## Request", f"{ISSUER} as of {AS_OF}.", "", "## Sources", ""]
     lines += [f"- {n} {h}" for n, h in context["sources"].items()]
@@ -2149,15 +2151,7 @@ def cp8_answer(context: dict) -> str:
             number += 1
             lines.append(f"| — | C{number} | {text} | New | — |")
     lines += [
-        "",
-        "### Credit direction comparison",
-        "",
-        "| Assessment | Earlier | Current | Comparability | Reason |",
-        "| --- | --- | --- | --- | --- |",
-        (
-            "| Credit Direction | Not stated | Stable | Not assessed "
-            "| A Credit Direction view is missing from the earlier run. |"
-        ),
+        *credit_direction_lines(pack),
         "",
         "## Calculations",
         "",
@@ -2193,7 +2187,9 @@ def run_with_prior(tmp_path: Path) -> tuple[Path, Path, list[str]]:
         *("--live", "--ruling", str(RULING), "--no-library"),
     ]
     provider.answer = lambda context: (
-        cp8_answer(context) if context["module_id"] == "CP-8" else covenant_answer(context, routes)
+        cp8_answer(context, out)
+        if context["module_id"] == "CP-8"
+        else covenant_answer(context, routes)
     )
     return workspace, out, argv
 

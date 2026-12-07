@@ -877,6 +877,25 @@ def test_synthetic_direction_unreadable_register_publishes_a_gap_and_records_one
     ]
 
 
+def test_synthetic_direction_short_separator_publishes_a_gap_and_records_one_issue(tmp_path):
+    _, pack = direction.synthetic_direction_inputs(pathways=SYNTHETIC_FULL_PATHWAYS)
+    text = direction.synthetic_direction_handoff(pathways=SYNTHETIC_FULL_PATHWAYS)
+    header = direction.SYNTHETIC_DIRECTION_COLUMNS
+    accepted = f"{header}\n| --- | --- | --- | --- | --- |"
+    assert text.count(accepted) == 1
+    refused = text.replace(accepted, f"{header}\n| --- | --- |")
+
+    verdicts, store = publish_synthetic_direction(tmp_path, refused, pack)
+
+    comparison = verdicts["credit_direction"]
+    assert comparison["state"] == "not_assessed"
+    assert comparison["reason"] == "CP-8's Credit Direction comparison could not be read."
+    assert comparison["source"]["line"] is None
+    assert store["issues"] == [
+        "acme-full-002: CP-8's Credit Direction comparison could not be read."
+    ]
+
+
 @pytest.mark.parametrize(
     "register", ["absent", "legacy", "extra"], ids=["D", "D2", "extra-heading"]
 )

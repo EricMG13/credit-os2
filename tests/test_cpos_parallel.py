@@ -926,7 +926,10 @@ def test_cp8_runs_last_and_alone_at_width_two(tmp_path):
                 for m, raw in task.handoffs.items()
             },
         }
-        text = cp8_answer(context) if task.module_id == "CP-8" else current_answer(context, routes)
+        if task.module_id == "CP-8":
+            text = cp8_answer(context, out)
+        else:
+            text = current_answer(context, routes)
         with lock:
             flying.discard(task.module_id)
         return text.encode()
