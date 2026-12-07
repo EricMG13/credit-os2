@@ -251,7 +251,9 @@ async function sentFromLegacy(match?: unknown) {
   if (match) await waitFor(() => expect(l1).toHaveValue("Communications"));
   else expect(l1).toHaveValue("");
   fireEvent.click(screen.getByRole("button", { name: "Review run" }));
-  await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+  await waitFor(() => {
+    expect(bodies.length).toBeGreaterThan(0);
+  });
   return (bodies[0] as Body).context.identity as Record<string, unknown>;
 }
 
