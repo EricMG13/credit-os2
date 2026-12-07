@@ -117,9 +117,9 @@ def test_long_heading_text_is_bounded_but_keeps_its_full_text_readable() -> None
 
 def test_read_tool_is_offered_only_for_compact_transport(tmp_path) -> None:
     raw = ("a" * (MAX_CHUNK_BYTES - 1) + "€tail").encode()
-    task = SimpleNamespace(sources={}, handoffs={"CP-1": raw}, draft=None)
-    compact = ModuleTools(task, tmp_path, lambda *_: (), compact_handoffs=True)
-    legacy = ModuleTools(task, tmp_path, lambda *_: ())
+    module_task = replace(task(), sources={}, handoffs={"CP-1": raw}, draft=None)
+    compact = ModuleTools(module_task, tmp_path, lambda *_: (), compact_handoffs=True)
+    legacy = ModuleTools(module_task, tmp_path, lambda *_: ())
     answer = compact.call("read_handoff", {"producer": "CP-1", "cursor": 0})
     assert answer.split("\n\n", 1)[1].encode() == raw[: MAX_CHUNK_BYTES - 1]
     assert "next_cursor: 10239" in answer

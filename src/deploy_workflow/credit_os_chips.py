@@ -69,6 +69,7 @@ MODULE_NAMES = {
     "CP-0": "Source readiness",
     "CP-1A": "Business & governance",
     "CP-DR": "Research questions",
+    "CP-NEWS": "Issuer news",
     "CP-1": "Financial foundation",
     "CP-1B": "Earnings changes",
     "CP-L10": "Short credit snapshot",
@@ -321,12 +322,16 @@ def basis_file_locators(
 
 
 def basis_locators(
-    line: str, files: dict[str, str | None], writer: str | None = None
+    line: str,
+    files: dict[str, str | None],
+    writer: str | None = None,
+    *,
+    news_pack_ids: frozenset[str] = frozenset(),
 ) -> list[Locator]:
     """The locators of one ``Basis: `` line (H3): items split on ``; `` and read by their form.
     ``files`` maps an inventory file name to its key, or None when two keys hold different bytes.
     ``writer`` is the module whose handoff holds the line; only CP-8 may write the two items
-    `_cp8_item` reads."""
+    `_cp8_item` reads. Only CP-NEWS may cite `news_pack_ids` resolved by Evidence."""
     result: list[Locator] = []
     for item in (i.strip() for i in line.removeprefix(BASIS).removesuffix(".").split("; ")):
         if BASIS_CALCULATION.fullmatch(item):
@@ -335,8 +340,8 @@ def basis_locators(
             continue  # the comparison pack or an earlier run's handoff: nothing to quote
         if module := BASIS_MODULE.fullmatch(item):
             result.append(locator("upstream", module=module["module"]))
-        elif item in files:
-            continue  # a file with no page: nothing to quote
+        elif item in files or (writer == "CP-NEWS" and item in news_pack_ids):
+            continue  # no page to quote; Evidence and Trace draw the vendor link from the Basis
         elif (m := BASIS_FILE.fullmatch(item)) and (spans := basis_pages(m["marker"], m["pages"])):
             result.extend(basis_file_locators(m["file"], spans, files))
         else:
@@ -365,19 +370,24 @@ def scan(
     text: str,
     index: KeyIndex | None = None,
     row_key: Resolved | None = None,
-    files: dict[str, str | None] | None = None,
+    pages: Pages | None = None,
     module: str | None = None,
 ) -> list[tuple[int, Locator]]:
     """Every citation in ``text`` with its position; what no pattern matches is not guessed.
     ``row_key`` is the source key the row itself names, for a page with no key of its own.
-    With ``files`` (file name -> key), a last line starting ``Basis: `` is read by its own forms
+    With ``pages`` from the run, a last line starting ``Basis: `` is read by its own forms
     and the patterns see only the text before it."""
     found: list[tuple[int, Locator]] = []
     head, _, last_line = text.rpartition("\n")
     last_line = last_line.strip()
-    if files is not None and last_line.startswith(BASIS):
+    if pages is not None and last_line.startswith(BASIS):
         at = len(head) + 1
-        found = [(at, loc) for loc in basis_locators(last_line, files, module)]
+        found = [
+            (at, loc)
+            for loc in basis_locators(
+                last_line, pages.files, module, news_pack_ids=pages.news_pack_ids
+            )
+        ]
         text = head
     for m in BRACKET.finditer(text):
         found.append((m.start(), locator("upstream", module=m[1], codes=split_codes(m[2]))))
@@ -637,8 +647,14 @@ def normal_hash(listed: str) -> str:
 class Pages:
     """Source-text files of one run, read once each, with the run's inventory."""
 
-    def __init__(self, run_dir: Path, inv: dict[str, tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        run_dir: Path,
+        inv: dict[str, tuple[str, str]],
+        news_pack_ids: frozenset[str] = frozenset(),
+    ) -> None:
         self.inv = inv
+        self.news_pack_ids = news_pack_ids
         self.files: dict[str, str | None] = {}
         for key, (file, sha) in inv.items():
             kept = self.files.setdefault(file, key)
@@ -775,7 +791,7 @@ def chips_for_cells(row: Row, module: str, pages: Pages) -> list[dict[str, Any]]
     named = row_source(row, pages)
     result = []
     for index, cell in enumerate(row.cells):
-        found = scan(cell, pages.index, named if index else None, pages.files, module)
+        found = scan(cell, pages.index, named if index else None, pages, module)
         quotes = bound_quotes(cell, found)
         for pos, loc in found:
             if loc["kind"] == "issuer_page":
@@ -844,14 +860,20 @@ class RunChips:
     """The chips of one run's outputs, kept between publications by what they were made from.
 
     Chips are a function of the output's id and module, its sections (the handoff's sha256 and
-    which of its sections), the run's inventory and the source-text files the citations opened.
-    The first four are the key. The files are only known once the chips are made, so they are kept
-    beside the chips with the sha256 of the bytes read (or why none were); kept chips are used
-    only when each of those files, read again in this build, is in the same state."""
+    which of its sections), the run's inventory, the resolved CP-NEWS vendor IDs and the source-text
+    files the citations opened. The files are only known once the chips are made, so they are kept
+    beside the chips with the sha256 of the bytes read (or why none were). Everything else
+    forms the key. Kept chips are used only when those files have the same state in this build."""
 
-    def __init__(self, run_dir: Path, inv: dict[str, tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        run_dir: Path,
+        inv: dict[str, tuple[str, str]],
+        news_pack_ids: frozenset[str],
+    ) -> None:
         self.run_dir = run_dir
         self.inv = inv
+        self.news_pack_ids = news_pack_ids
         alternates: frozenset[str] = getattr(inv, "alternates", frozenset())
         self.inventory = (tuple(inv.items()), tuple(sorted(alternates)))
         self.states: dict[str, SourceState] = {}
@@ -867,9 +889,10 @@ class RunChips:
         self, output_id: str, module: str, sections: list[dict[str, Any]], which: tuple[str, str]
     ) -> dict[str, list[dict[str, Any]]]:
         """Chips of ``sections``, which are the ``which`` (part, handoff sha256) of the output."""
+        news_pack_ids = self.news_pack_ids if module == "CP-NEWS" else frozenset()
 
         def make() -> tuple[dict[str, list[dict[str, Any]]], dict[str, SourceState]]:
-            pages = Pages(self.run_dir, self.inv)
+            pages = Pages(self.run_dir, self.inv, news_pack_ids)
             found = chips_with(pages, output_id, module, sections)
             # A file that was read and could not be parsed has a sha256: its bytes say why.
             opened = {
@@ -881,7 +904,9 @@ class RunChips:
         def current(kept: tuple[dict[str, list[dict[str, Any]]], dict[str, SourceState]]) -> bool:
             return all(self.state(name) == state for name, state in kept[1].items())
 
-        return derived(("chips", output_id, module, which, self.inventory), make, current)[0]
+        return derived(
+            ("chips", output_id, module, which, self.inventory, news_pack_ids), make, current
+        )[0]
 
 
 def chips(workspace: Path, store: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -899,10 +924,16 @@ def chips(workspace: Path, store: dict[str, Any]) -> dict[str, list[dict[str, An
             by_run[folder] = inventory(parsed.get(record["sha256"]) or [], available)
     result: dict[str, list[dict[str, Any]]] = {}
     runs: dict[str, RunChips] = {}
+    published_runs: dict[str, Any] = store.get("runs", {})
     for output_id, record in outputs.items():
         folder = output_id.split("/", 1)[0]
         if folder not in runs:
-            runs[folder] = RunChips(workspace / "runs" / folder, by_run.get(folder, {}))
+            pack = published_runs.get(folder, {}).get("evidence", {}).get("newsPack") or {}
+            runs[folder] = RunChips(
+                workspace / "runs" / folder,
+                by_run.get(folder, {}),
+                frozenset(pack.get("links", {})),
+            )
         sections = parsed.get(record["sha256"]) or []
         module, digest = record["module"], record["sha256"]
         result |= runs[folder].of(output_id, module, sections, ("handoff", digest))

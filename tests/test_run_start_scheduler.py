@@ -133,7 +133,7 @@ def test_a_lite_credit_assessment_summary_is_accepted(root):
     assert got["error"] == "", got["error"]
     # Owner, 2026-11-25: every layer 1 module (CP-1B, CP-1C, CP-1D added) and CP-DR.
     assert got["modules"] == [
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
     ]
 
 
@@ -250,6 +250,52 @@ def test_modules_and_turns_reach_the_launcher_command(root):
     assert "--max-turns" not in plain
 
 
+def test_default_preview_pin_reaches_the_queued_record_and_launcher_command(root, fake_env):
+    fake_env({"sleep": 30})
+    answers = answers_for()
+    sid = upload(root)
+    w = Scheduler(settings(root))
+    digest = approved(root, sid, answers)
+    approval = submissions.issued_approval(layout(root), sid)
+    assert approval.preset_modules
+    assert "CP-MODEL" in approval.preset_modules
+    assert "CP-8" not in approval.preset_modules
+    expected = submissions.bound(
+        submissions.digest(layout(root), sid, answers, preset_modules=approval.preset_modules),
+        approval.prior,
+    )
+    assert digest == expected
+    record = w.submit(sid, answers, digest)
+    assert record.digest == expected
+    assert record.modules == ()
+    assert record.preset_modules == approval.preset_modules
+    [persisted] = [item for item in load_all(layout(root)) if item.id == record.id]
+    assert persisted.preset_modules == approval.preset_modules
+    argv = runs.command(
+        layout(root),
+        record,
+        layout(root).drops / record.id / "context.json",
+        launcher=("L",),
+        ruling=None,
+    )
+    at = argv.index("--approved-preset-modules")
+    assert argv[at : at + len(record.preset_modules) + 1] == [
+        "--approved-preset-modules",
+        *record.preset_modules,
+    ]
+    assert "--modules" not in argv
+    w.close()
+
+
+def test_legacy_default_approval_is_held_for_review_before_launch(root):
+    w = Scheduler(settings(root))
+    record = Record("legacy", PATHWAY, "Acme", "queued", "t", submission="a" * 32, digest="old")
+    assert w._launch_approval_problem(record) == (
+        "This default module approval cannot be verified; review the summary again."
+    )
+    w.close()
+
+
 def test_the_run_the_approval_named_is_kept_and_reaches_the_launcher(root, fake_env):
     """The real Review, Submit and offline launcher consume exactly the reviewed history."""
     from library_fixtures import make_run
@@ -316,8 +362,9 @@ def test_a_digest_for_another_earlier_run_than_the_one_named_is_refused(root, fa
         issuer_name="Acme Corp",
     )
     issued = approved(root, sid, answers)
-    plain = submissions.digest(layout(root), sid, answers)
-    assert issued == submissions.bound(plain, submissions.issued_prior(layout(root), sid))
+    approval = submissions.issued_approval(layout(root), sid)
+    plain = submissions.digest(layout(root), sid, answers, preset_modules=approval.preset_modules)
+    assert issued == submissions.bound(plain, approval.prior)
     assert issued != submissions.bound(plain, "none")
     assert issued != plain
     w = Scheduler(settings(root))
@@ -761,12 +808,19 @@ def test_the_recheck_of_a_cut_short_move_never_touches_context_json(root, fake_e
     fake_env({"sleep": 30})
     w = Scheduler(settings(root))
     sid = _cut_short_submit(root, w, monkeypatch)
+    [record] = w._with_status("queued")
+    assert record.preset_modules
+    assert record.submission == sid
     context = layout(root).uploads / sid / "sealed" / "context.json"
+    assert context.is_file()
+    assert not os.path.lexists(layout(root).drops / record.id)
+    assert w._submission_approval_digest(record, context.parent) == record.digest
     before = context.read_bytes()
     seen = []
 
-    def killed(folder, answers):
+    def killed(folder, answers, **kwargs):
         assert folder == context.parent
+        assert kwargs == {"preset_modules": record.preset_modules}
         seen.append(context.read_bytes())
         raise KeyboardInterrupt  # a kill inside the recheck
 

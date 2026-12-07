@@ -1163,6 +1163,14 @@ EVENT_LANES: dict[str, tuple[str, str]] = {
             "date-free themes stay a watchlist, not a row."
         ),
     ),
+    "CP-NEWS": (
+        "Issuer news catalysts",
+        (
+            "Dated credit catalysts from the approved News Pack and retained public web/SEC "
+            "sources only; date-free themes stay in the timeline or narrative, not as a "
+            "calendar row."
+        ),
+    ),
     "CP-2D": (
         "Financing",
         (

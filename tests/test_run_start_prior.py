@@ -92,9 +92,11 @@ def test_issuer_counts_finished_runs_and_names_the_latest(scheduler, root):
     assert got == {
         "runs": 2, "latest_as_of": "2026-11-09",
         "latest_run": later, "issuer_name": "Acme Corp",
+        "completed_as_of_dates": ["2026-11-09"],
     }  # fmt: skip
     assert prior.issuer(lay, "nobody") == {
         "runs": 0, "latest_as_of": "", "latest_run": "", "issuer_name": "",
+        "completed_as_of_dates": [],
     }  # fmt: skip
 
 
@@ -103,7 +105,7 @@ def test_the_latest_run_is_the_greatest_as_of_then_the_greatest_id(root):
     base = runs.Record(id="x", pathway="p", folder="f", status="failed", claimed_at="")
     for rid, as_of, status in (
         ("20261101-000000-01", "2026-11-05", "finished"),
-        ("20261102-000000-01", "2026-11-09", "failed"),
+        ("20261102-000000-01", "2026-11-08", "failed"),
         ("20261103-000000-01", "2026-11-09", "finished"),
         ("20261104-000000-01", "2026-11-01", "finished"),
     ):
@@ -113,6 +115,7 @@ def test_the_latest_run_is_the_greatest_as_of_then_the_greatest_id(root):
         )
     got = prior.issuer(lay, "acme")
     assert got["runs"] == 3 and got["latest_as_of"] == "2026-11-09"
+    assert got["completed_as_of_dates"] == ["2026-11-01", "2026-11-05", "2026-11-09"]
     assert got["latest_run"] == "20261103-000000-01"
     assert got["issuer_name"] == "20261103-000000-01"
 

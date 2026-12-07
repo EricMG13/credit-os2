@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { NewsPackEvidence } from "@/pages/connected/publishedReport";
 import type { SourcedTrace, TraceCitation } from "./TraceParts";
 
 /**
@@ -9,6 +10,12 @@ import type { SourcedTrace, TraceCitation } from "./TraceParts";
 export const TraceCitations = createContext<
   ((evidenceItem: string) => TraceCitation[] | undefined) | null
 >(null);
+
+export const TraceNewsPack = createContext<NewsPackEvidence | null>(null);
+
+export function useTraceNewsPack() {
+  return useContext(TraceNewsPack);
+}
 
 type Enrich = (trace: SourcedTrace) => SourcedTrace;
 export const TraceMetadata = createContext<Enrich | null>(null);

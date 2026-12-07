@@ -180,7 +180,7 @@ def test_a_resume_into_a_new_folder_keeps_an_accepted_block(tmp_path):
         )
         # Each module as the earlier checker accepted it.
         accepted[module_id], _ = cpos._handoff(task, old, lambda _, r=raw: r, lambda *_: (), 1)
-    found, _ = submissions._collect_accepted_prefix(old, prepared, "default", False)
+    found = submissions._collect_accepted_prefix(old, prepared, False)
     assert [item.module_id for item in found] == list(prepared.ordered)
 
 

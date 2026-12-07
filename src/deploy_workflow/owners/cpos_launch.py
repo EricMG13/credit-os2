@@ -32,7 +32,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, TypedDict, Unpack, cast
 
 from deploy_vii.contracts import (
     DEACTIVATED_MESSAGE,
@@ -81,12 +81,23 @@ from deploy_workflow.handoff_delivery import (
     MarkdownLayout,
     MarkdownRoute,
     comment_opener,
+    hide_comments,
+    hide_fenced,
     physical_lines,
     refuse_structural_tail,
     section,
     table_faults,
 )
 from deploy_workflow.html_text import convert_html
+from deploy_workflow.intel.leak_guard import contains_portal_host
+from deploy_workflow.intel.news_pack import (
+    NEWS_PACK_FILENAME,
+    NEWS_PACK_SEALED_NAME,
+    NEWS_PACK_VIEW_NAME,
+    is_news_pack_reserved,
+    load_sealed_news_pack,
+    module_sources,
+)
 from deploy_workflow.markdown_delivery import (
     STRIP_FIGURES,
     literal_module,
@@ -127,6 +138,7 @@ from deploy_workflow.model.handoff import (
     pdf_cover_pages,
     recorded_web_lookup,
     settled_web_lookup,
+    web_lookup_modules,
     web_lookup_offered,
     web_search_offered,
 )
@@ -539,6 +551,7 @@ class Prepared:
     plan: HandoffPlan
     layout: MarkdownLayout
     ordered: tuple[str, ...]
+    selected_modules: tuple[str, ...]
     ignored: tuple[str, ...]  # Files in the folder that no module can read.
     omitted: tuple[str, ...]  # Pathway report sections this run does not produce.
     hold: Decimal  # What one call of the largest module counts against the cap while in flight.
@@ -633,6 +646,83 @@ def _folder_entries(folder: Path) -> list[Path]:
     return entries
 
 
+def _refuse_news_pack_alias(path: Path, canonical_pack: Path) -> None:
+    if not path.is_symlink():
+        return
+    target = path.resolve()
+    if is_news_pack_reserved(target.as_posix()) or (
+        target.exists() and canonical_pack.is_file() and os.path.samefile(target, canonical_pack)
+    ):
+        raise LaunchRefused(f"--sources: {path.name} links to a reserved news pack file")
+
+
+def _validate_news_pack_for_run(raw: bytes, run: Run) -> None:
+    pack = load_sealed_news_pack(raw)
+    if pack["issuer_id"].strip().casefold() != run.issuer_id.strip().casefold():
+        raise LaunchRefused("--sources: the news pack was prepared for a different issuer")
+    if date.fromisoformat(pack["as_of"]) > run.as_of:
+        raise LaunchRefused("--sources: the news pack as-of date is later than the run as-of date")
+
+
+def _pin_news_pack(
+    path: Path,
+    name: str,
+    *,
+    host: bool,
+    converted: dict[str, bytes],
+    pinned: dict[str, HandoffInput],
+) -> None:
+    if path.is_symlink():
+        raise LaunchRefused(f"--sources: {name} must not be a symbolic link")
+    if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
+        raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
+    raw = path.read_bytes()
+    try:
+        load_sealed_news_pack(raw)
+    except (ValueError, TypeError) as error:
+        raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+    converted[f"inputs/{NEWS_PACK_SEALED_NAME}"] = raw
+    pinned[NEWS_PACK_SEALED_NAME] = HandoffInput(
+        path=f"inputs/{NEWS_PACK_SEALED_NAME}", sha256=_sha(raw)
+    )
+
+
+def _pin_one_issuer_file(
+    path: Path,
+    name: str,
+    *,
+    cover_only: bool,
+    host: bool,
+    origins: dict[str, str],
+) -> tuple[str, bytes, tuple[str, ...], bool, bool]:
+    if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
+        # A host session reads both the source name and its resolved path in the request block:
+        # a line break or control character in either could forge a line of it.
+        raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
+    raw = path.read_bytes()
+    is_html = path.suffix.lower() in CONVERTED_SUFFIXES
+    key = f"{name}.jsonl" if is_html else name
+    if key in origins:  # An HTML filing's text is pinned as `<name>.jsonl`, a real file name.
+        raise LaunchRefused(
+            f"--sources: {origins[key]} and {name} would both be source {key}; rename or remove one"
+        )
+    origins[key] = name
+    try:
+        readable = _html_page_rows(name, raw) if is_html else raw
+        pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
+    except Exception as error:  # Any parser failure refuses, naming the file.
+        raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
+    if not any(page.strip() for page in pages):
+        raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
+    return (
+        key,
+        (readable if is_html else raw),
+        tuple(pages[:FIRST_PAGES]),
+        _has_readable_text(pages),
+        is_html,
+    )
+
+
 def _issuer_files(
     folder: Path, context: Path, directory: Path, *, cover_only: bool = False, host: bool = False
 ) -> tuple[dict[str, HandoffInput], dict[str, bytes], tuple[str, ...], dict[str, Cover]]:
@@ -650,41 +740,30 @@ def _issuer_files(
     for path in _folder_entries(folder):
         name = path.relative_to(folder).as_posix()
         parts = path.relative_to(folder).parts
+        _refuse_news_pack_alias(path, folder / NEWS_PACK_FILENAME)
         if any(part.startswith(".") for part in parts) or not path.is_file() or path == context:
             continue
+        if name == NEWS_PACK_FILENAME:
+            _pin_news_pack(path, name, host=host, converted=converted, pinned=pinned)
+            continue
+        if is_news_pack_reserved(name):
+            raise LaunchRefused(f"--sources: {name} is a reserved news pack filename")
         # "~$" marks Office's lock file beside a document someone has open.
         if path.suffix.lower() not in SOURCE_SUFFIXES or any(
             p.startswith(("_", "~$")) for p in parts
         ):
             ignored.append(name)
             continue
-        if host and (not name.isprintable() or not os.path.realpath(path).isprintable()):
-            # A host session reads both the source name and its resolved path in the request block:
-            # a line break or control character in either could forge a line of it.
-            raise LaunchRefused(f"--sources: {name!r} has a character that is not printable")
-        raw = path.read_bytes()
-        is_html = path.suffix.lower() in CONVERTED_SUFFIXES
-        key = f"{name}.jsonl" if is_html else name
-        if key in origins:  # An HTML filing's text is pinned as `<name>.jsonl`, a real file name.
-            raise LaunchRefused(
-                f"--sources: {origins[key]} and {name} would both be source {key}; "
-                "rename or remove one"
-            )
-        origins[key] = name
-        try:
-            readable = _html_page_rows(name, raw) if is_html else raw
-            pages = _source_pages(key, readable, is_html=is_html, cover_only=cover_only)
-        except Exception as error:  # Any parser failure refuses, naming the file.
-            raise LaunchRefused(f"--sources: cannot read {name}: {error}") from error
-        if not any(page.strip() for page in pages):
-            raise LaunchRefused(f"--sources: {name} has no extractable text (scanned image?)")
-        covers[key] = (name, tuple(pages[:FIRST_PAGES]), _has_readable_text(pages))
+        key, data, first_pages, readable_text, is_html = _pin_one_issuer_file(
+            path, name, cover_only=cover_only, host=host, origins=origins
+        )
+        covers[key] = (name, first_pages, readable_text)
         if is_html:
-            converted[f"source-text/{key}"] = readable
-            pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(readable))
+            converted[f"source-text/{key}"] = data
+            pinned[key] = HandoffInput(path=f"source-text/{key}", sha256=_sha(data))
         else:
-            pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(raw))
-    if not pinned:
+            pinned[key] = HandoffInput(path=os.path.relpath(path, directory), sha256=_sha(data))
+    if not covers:
         raise LaunchRefused(f"--sources {folder}: no readable issuer file")
     return pinned, converted, tuple(ignored), covers
 
@@ -903,7 +982,7 @@ def _apply_sector_rv(
         elif receipt.status == "failed":
             pinned.pop(receipt.source_name, None)
             covers.pop(receipt.source_name, None)
-    if not pinned:
+    if not covers:
         failed_reasons = "; ".join(
             f"{r.source_name}: {r.reason or 'refresh failed'}"
             for r in sector_rv.workbooks
@@ -1129,10 +1208,8 @@ def _has_register(text: str, ident: str) -> bool:
     snake_case slug): a prose word before it makes the heading another register's (`Table T2.1:`
     stays refused). An id in a table cell or mid-heading is a citation, not the register."""
     wrap = r"(?:\*\*|`)?"
-    token = (
-        r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"  # id-shaped only
-    )
-    lead = rf"{wrap}{token}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
+    identifier = r"(?:[A-Z]+\d\w*(?:\.\w+)*|[A-Z][A-Za-z]*(?:\.\w+)+|[a-z]+(?:_[a-z]+)+)"
+    lead = rf"{wrap}{identifier}{wrap}(?:\s*[,&/]\s*|\s+and\s+)"
     heading = rf"^#{{2,6}} (?:\d+[.)] )?(?:{lead})*{wrap}{re.escape(ident)}(?!\w|\.\w)"
     tag = rf"^<!-- table-id: (?:\S*\.)?{re.escape(ident)} -->\s*$"
     body = "\n".join(method_scripts._unfenced(text))
@@ -1730,10 +1807,11 @@ def _first_call_hold(  # noqa: PLR0913 - the run and the pricing inputs
         for module, text in texts.items()
         if module != "CP-8"
     )
+    cp0_sources = module_sources(sources, "CP-0")
     first_hold = first_handoff_reservation(
         run,
         texts["CP-0"],
-        {name: spec.sha256 for name, spec in sources.items()},
+        {name: spec.sha256 for name, spec in cp0_sources.items()},
         config=config,
         max_output=output_limit(config),
         effort="high" if "CP-0" in high else CONFIGS[config].effort,
@@ -1766,6 +1844,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
     config: str,
     cap: Decimal | str | None,
     modules: Sequence[str] | None = None,
+    approved_preset_modules: Sequence[str] | None = None,
     web_search: bool = False,
     workspace: Path | None = None,
     prior: str | None = None,
@@ -1827,6 +1906,8 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
         )
     if unknown := [t for t in test_adaptations if t not in TEST_ADAPTATIONS]:
         raise LaunchRefused(f"test adaptation {', '.join(unknown)}: not one of {TEST_ADAPTATIONS}")
+    if approved_preset_modules is not None and modules is not None:
+        raise LaunchRefused("--approved-preset-modules cannot be combined with --modules")
     if prior is not None and prior != NO_PRIOR and not _RUN_NAME.fullmatch(prior):
         raise LaunchRefused(f"--prior: {prior!r} is neither `none` nor the name of a run folder")
 
@@ -1845,6 +1926,7 @@ def prepare(  # noqa: PLR0913 - one keyword per run setting
             config=config,
             cap=cap,
             modules=modules,
+            approved_preset_modules=approved_preset_modules,
             web_search=web_search,
             workspace=prior_workspace,
             choice=prior,
@@ -2017,12 +2099,24 @@ def _verified_historical_signal(
     return hist_sig.to_dict() if hist_sig.items else None
 
 
+def _verify_approved_preset_plan(approved: Sequence[str] | None, ordered: Sequence[str]) -> None:
+    if approved is None:
+        return
+    approved_order = tuple(module for module in approved if module not in {"CP-MODEL", "CP-8"})
+    planned_order = tuple(module for module in ordered if module != "CP-8")
+    if approved_order != planned_order or ("CP-8" in ordered and ordered[-1] != "CP-8"):
+        raise LaunchRefused(
+            "the approved default module plan has changed; review the summary again"
+        )
+
+
 def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per setting
     target: tuple[Path, Path, bytes, RunContext, Path],
     *,
     config: str,
     cap: Decimal | str | None,
     modules: Sequence[str] | None,
+    approved_preset_modules: Sequence[str] | None = None,
     web_search: bool,
     workspace: Path | None,
     choice: str | None,
@@ -2043,13 +2137,25 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     fit the cap."""
     context_path, folder, raw_context, settings, directory = target
     host = config == HOST
-    chosen = tuple(modules) if modules else tuple(PATHWAY_MODULES[settings.run.pathway])
+    default_modules = tuple(PATHWAY_MODULES[settings.run.pathway])
+    requested_modules = (
+        approved_preset_modules
+        if approved_preset_modules is not None
+        else modules or pathway_modules(settings)
+    )
+    chosen = (
+        tuple(approved_preset_modules)
+        if approved_preset_modules is not None
+        else tuple(modules)
+        if modules
+        else default_modules
+    )
     # CP-MODEL means "publish the forecast" (owner, 2026-11-11); it makes no model call. A custom
     # run always plans it (owner, 2026-11-26), so CP-1 gets Deep's period block and the forecast is
     # published whether or not the request names it.
     custom = settings.run.pathway == "custom"
     model_wanted = "CP-MODEL" in chosen or custom
-    requested = tuple(m for m in (modules or pathway_modules(settings)) if m != "CP-MODEL")
+    requested = tuple(m for m in requested_modules if m != "CP-MODEL")
     completion = _complete_custom(config, requested) if custom else None
     requested = requested if completion is None else completion.modules
     phase_selection = {} if completion is None else completion.phases
@@ -2083,6 +2189,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     selection = (
         held.selection
         if held is not None
+        else "preset"
+        if approved_preset_modules is not None
         else "explicit"
         if modules and set(modules) != preset
         else "preset"
@@ -2095,6 +2203,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
     _refuse_stray_high(named_high, ordered)  # before the Sector RV refresh and any write
     if unknown := [m for m in ordered if m not in METHODS]:
         raise LaunchRefused(f"--modules: no launchable method for {', '.join(unknown)}")
+    _verify_approved_preset_plan(approved_preset_modules, ordered)
     _refuse_unenforced_pins(settings, ordered)  # before anything is refreshed or written
     recorded_lookup = recorded_web_lookup(directory / "live" / "loop.json")
     effective_lookup = settled_web_lookup(
@@ -2111,6 +2220,8 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         phase_selection=phase_selection,
     )
     pinned, converted, ignored, covers = _issuer_files(folder, context_path, directory, host=host)
+    if sealed_pack := converted.get(f"inputs/{NEWS_PACK_SEALED_NAME}"):
+        _validate_news_pack_for_run(sealed_pack, run)
     if clash := [name for name in pinned if name.startswith(PRIOR_PREFIX)]:
         raise LaunchRefused(
             f"--sources: {', '.join(clash)} would be taken for an earlier run's handoff; rename it"
@@ -2266,7 +2377,11 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         ),
         selection=selection,
         test_adaptations=test_adaptations,
-        preset_requested_modules=pathway_modules(settings)
+        preset_requested_modules=(
+            tuple(m for m in chosen if m != "CP-MODEL")
+            if approved_preset_modules is not None
+            else pathway_modules(settings)
+        )
         if held is None
         else held.preset_requested_modules,
         execution="host-session" if host else "live-provider",
@@ -2328,6 +2443,7 @@ def _prepare(  # noqa: PLR0913, PLR0915 - `prepare`'s body: one keyword per sett
         request,
         layout,
         ordered,
+        chosen,
         ignored,
         omitted,
         hold,
@@ -2424,14 +2540,63 @@ _SOURCE_GATE = (
 
 
 def _source_gate_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
-    """CP-4's source gate (REF_CP-4_STEPS line 31: "Blocked: No executed governing document.
+    """Check source-dependent restrictions before general handoff checks.
+
+    CP-4's source gate (REF_CP-4_STEPS line 31: "Blocked: No executed governing document.
     Output blocked message and STOP."), by the forecast's own rule. Live run 2026-11-16: CP-4
     concluded covenant headroom from a 10-K's summary in a run that declared no legal documents."""
+    if task.module_id == "CP-NEWS":
+        if contains_portal_host(text):
+            return ("Use the News Pack citation ID for vendor material.",)
+        return (*_cpnews_structure_issues(text), *_cpnews_citation_issues(task, text))
     if task.module_id != "CP-4" or _blocked_at_gate(text):
         return ()
     if no_legal_documents(load_context(task.sources[CONTEXT_SOURCE_ID])):
         return (ReasonedIssue(_SOURCE_GATE, CheckerReason.NO_AGREEMENT_CHOSEN),)
     return ()
+
+
+_CPNEWS_CITATION = re.compile(r"(?<![A-Za-z0-9_.:-])news_pack:[A-Za-z0-9._-]+")
+
+
+def _cpnews_structure_issues(text: str) -> tuple[str, ...]:
+    if _blocked_at_gate(text):
+        return ()
+    try:
+        visible = hide_fenced(hide_comments(physical_lines(text), "CP-NEWS"))
+    except ValueError as error:
+        return (str(error),)
+    headings = {line.rstrip() for line in visible if line.startswith("### ")}
+    if re.search(
+        r"(?m)^### Bottom line[ \t]*\n(?:[ \t]*\n|Lead:[^\n]*\n)*Not assessable:",
+        "\n".join(visible),
+    ):
+        return ()
+    issues = [
+        f"Include the required CP-NEWS heading `{heading}`."
+        for heading in ("### Credit event timeline", "### Events: Issuer news catalysts")
+        if heading not in headings
+    ]
+    if headings.isdisjoint({"### Source coverage and gaps", "### Source coverage & gaps"}):
+        issues.append("Include the required CP-NEWS heading `### Source coverage and gaps`.")
+    return tuple(issues)
+
+
+def _cpnews_citation_issues(task: HandoffTask, text: str) -> tuple[str, ...]:
+    raw = task.sources.get(NEWS_PACK_VIEW_NAME)
+    ids = (
+        frozenset(
+            "news_pack:" + item["id"].removeprefix("news_pack:")
+            for item in json.loads(raw)["items"]
+        )
+        if raw is not None
+        else frozenset()
+    )
+    return tuple(
+        f"Resolve `{citation.rstrip('.')}` against the admitted News Pack items."
+        for citation in sorted(set(_CPNEWS_CITATION.findall(text)))
+        if citation not in ids and citation.rstrip(".") not in ids
+    )
 
 
 def checker(layout: MarkdownLayout) -> Check:
@@ -3228,42 +3393,61 @@ def web_search_on(prepared: Prepared, config: str, ruling: Path | None) -> bool:
     )
 
 
+class _WebLineOptions(TypedDict, total=False):
+    web_lookup: str
+    signal_root: Path | None
+
+
+class _ReadinessLookup(_WebLineOptions, total=False):
+    web_hosts: Sequence[str]
+
+
 def _copilot_web_line(
+    modules: tuple[str, ...],
     kind: str,
     env: Mapping[str, str] | None,
     *,
-    web_lookup: str = "default",
     recorded: str | None = None,
+    **lookup: Unpack[_WebLineOptions],
 ) -> tuple[str, ...]:
+    web_lookup = lookup.get("web_lookup", "default")
+    label = " and ".join(modules)
+    scope = f" for {label}" if "CP-NEWS" in modules else ""
     if web_lookup == "off":
-        return ("Web:      off: web lookup is off (--web-lookup off)",)
+        return (f"Web:      off: web lookup is off{scope} (--web-lookup off)",)
     if recorded == "off" and web_lookup == "default":
-        return ("Web:      off: web lookup is off (as recorded when this run folder was started)",)
+        return (
+            (
+                f"Web:      off: web lookup is off{scope} "
+                "(as recorded when this run folder was started)"
+            ),
+        )
     if kind not in WEB_SEARCH_CASE_KINDS:
-        return (f"Web:      off: {kind} case",)
+        return (f"Web:      off: {kind} case{scope}",)
     environ = os.environ if env is None else env
     search_provider = configured_provider(environ)
     key = usable_search_key(environ)
     if not isinstance(search_provider, Refused) and key is not None:
+        verb = "searches" if len(modules) == 1 else "search"
         return (
             (
-                f"Web:      CP-DR searches via host Search API ({search_provider}), "
+                f"Web:      {label} {verb} via host Search API ({search_provider}), "
                 "SEC EDGAR, and public HTTPS fetch"
             ),
         )
-    if key is not None and isinstance(search_provider, Refused):
-        return (
-            (
-                "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
-                "(CREDIT_OS_SEARCH_PROVIDER is unsupported)"
-            ),
-        )
-    return (
-        (
-            "Web:      CP-DR uses SEC EDGAR, local Signal archive, and public HTTPS fetch "
-            "(CREDIT_OS_SEARCH_API_KEY not set)"
-        ),
+    reason = (
+        "CREDIT_OS_SEARCH_PROVIDER is unsupported"
+        if key is not None
+        else "CREDIT_OS_SEARCH_API_KEY not set"
     )
+    verb = "uses" if len(modules) == 1 else "use"
+    edgar = "SEC EDGAR, local Signal archive," if modules == ("CP-DR",) else "SEC EDGAR"
+    archive = (
+        "; CP-DR can also search the local Signal archive"
+        if len(modules) > 1 and lookup.get("signal_root") is not None
+        else ""
+    )
+    return (f"Web:      {label} {verb} {edgar} and public HTTPS fetch ({reason}){archive}",)
 
 
 def _web_line(
@@ -3271,17 +3455,18 @@ def _web_line(
     config: str,
     ruling: Path | None,
     env: Mapping[str, str] | None = None,
-    *,
-    web_lookup: str = "default",
+    **lookup: Unpack[_WebLineOptions],
 ) -> tuple[str, ...]:
-    """Whether the research module searches the web, when it runs."""
-    if "CP-DR" not in prepared.ordered:
+    """Disclose Copilot host search or the separate OpenAI hosted-search grant."""
+    provider = CONFIGS[config].provider
+    modules = tuple(module for module in WEB_LOOKUP_MODULES if module in prepared.ordered)
+    searches = bool(modules) if provider == "copilot" else WEB_SEARCH_MODULE in prepared.ordered
+    if not searches:
         return ()
     kind = prepared.plan.run.case_kind
-    provider = CONFIGS[config].provider
     if provider == "copilot":
         recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
-        return _copilot_web_line(kind, env, web_lookup=web_lookup, recorded=recorded)
+        return _copilot_web_line(modules, kind, env, recorded=recorded, **lookup)
     if web_search_ruled(ruling) and provider != "openai":
         return ("Web:      off: web search is offered on GPT Sol only, not on this config",)
     if web_search_ruled(ruling) and kind not in WEB_SEARCH_CASE_KINDS:
@@ -3299,25 +3484,29 @@ def _lookup_lines(
     env: Mapping[str, str],
     recorded: str | None = None,
 ) -> tuple[str, ...]:
-    """Whether the research module may fetch public pages and SEC EDGAR data, when it runs: the
-    one rule (`web_lookup_offered`) and its reason, or what the run folder recorded when it was
-    started (`recorded`). The contact string's value is never printed."""
-    module = WEB_LOOKUP_MODULES[0]
-    if module not in prepared.ordered:
+    """Disclose access to public pages and SEC EDGAR under the current or recorded setting."""
+    modules = tuple(module for module in WEB_LOOKUP_MODULES if module in prepared.ordered)
+    if not modules:
         return ()
+    label = " and ".join(modules)
+    scope = f" for {label}" if "CP-NEWS" in modules else ""
     kind = prepared.plan.run.case_kind
-    on = recorded == "on" if recorded is not None else web_lookup_offered(setting, module, kind)
+    on = (
+        recorded == "on"
+        if recorded is not None
+        else bool(web_lookup_modules(modules, setting, kind))
+    )
     if recorded is not None:
-        head = f"Lookup:   {recorded} (as recorded when this run folder was started)"
+        head = f"Lookup:   {recorded}{scope} (as recorded when this run folder was started)"
     elif setting == "default":
         why = f"{kind} case default"
         head = (
-            f"Lookup:   on: {module} may fetch allowlisted public pages and SEC EDGAR ({why})"
+            f"Lookup:   on: {label} may fetch allowlisted public pages and SEC EDGAR ({why})"
             if on
-            else f"Lookup:   off: {kind} case (default); --web-lookup on forces it"
+            else f"Lookup:   off: {kind} case{scope} (default); --web-lookup on forces it"
         )
     else:
-        head = f"Lookup:   {setting} (forced by --web-lookup {setting})"
+        head = f"Lookup:   {setting}{scope} (forced by --web-lookup {setting})"
     if on and hosts:
         head += f"; case hosts: {', '.join(hosts)}"
     refused = (
@@ -3354,9 +3543,7 @@ def _readiness(
     prepared: Prepared,
     config: str,
     ruling: Path | None = None,
-    *,
-    web_lookup: str = "default",
-    web_hosts: Sequence[str] = (),
+    **lookup: Unpack[_ReadinessLookup],
 ) -> str:
     run = prepared.plan.run
     names = (n for n in prepared.plan.sources if n != CONTEXT_SOURCE_ID)
@@ -3373,7 +3560,7 @@ def _readiness(
             f"Omitted:  {', '.join(prepared.omitted) or 'none'}",
             f"Changes:  {prepared.changes.removeprefix('changes: ') or 'not recorded'}",
             f"Manifest: {prepared.manifest}",
-            *_provider_lines(prepared, config, ruling, web_lookup, web_hosts),
+            *_provider_lines(prepared, config, ruling, **lookup),
         )
     )
 
@@ -3397,16 +3584,18 @@ def _provider_lines(
     prepared: Prepared,
     config: str,
     ruling: Path | None,
-    web_lookup: str,
-    web_hosts: Sequence[str],
+    **lookup: Unpack[_ReadinessLookup],
 ) -> tuple[str, ...]:
     """The readiness lines for web search and lookups; a host run does neither."""
     if config == HOST:
         return ()
     recorded = recorded_web_lookup(prepared.directory / "live" / "loop.json")
+    setting = lookup.get("web_lookup", "default")
     return (
-        *_web_line(prepared, config, ruling, os.environ, web_lookup=web_lookup),
-        *_lookup_lines(prepared, web_lookup, web_hosts, os.environ, recorded),
+        *_web_line(
+            prepared, config, ruling, web_lookup=setting, signal_root=lookup.get("signal_root")
+        ),
+        *_lookup_lines(prepared, setting, lookup.get("web_hosts", ()), os.environ, recorded),
     )
 
 
@@ -3475,6 +3664,11 @@ def _parser() -> argparse.ArgumentParser:
         help="USD ceiling for this run folder: at most, and by default, the pathway's cap",
     )
     parser.add_argument("--modules", nargs="+", help="default: the context's pathway preset")
+    parser.add_argument(
+        "--approved-preset-modules",
+        nargs="+",
+        help="frozen default module selection from the approved run-start summary",
+    )
     parser.add_argument(
         "--max-turns",
         type=int,
@@ -3714,6 +3908,7 @@ def _main_host(args: argparse.Namespace, *, allow_live: bool) -> int:
             config=HOST,
             cap=None,
             modules=args.modules,
+            approved_preset_modules=args.approved_preset_modules,
             prior=args.prior,
         )
     except (SignalAuthorityRevoked, ValueError, OSError, LivePauseInForce) as error:
@@ -3805,6 +4000,7 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
             config=args.config,
             cap=run_cap(context.run.pathway, args.cap),
             modules=args.modules,
+            approved_preset_modules=args.approved_preset_modules,
             web_search=web_search_run(args.config, args.ruling),
             prior=args.prior,
             approved_history=args.approved_history,
@@ -3835,7 +4031,12 @@ def main(argv: Sequence[str] | None = None, *, allow_live: bool = True) -> int:
         return _handle_launch_prepare_error(args, context, error)
     print(
         _readiness(
-            prepared, args.config, args.ruling, web_lookup=args.web_lookup, web_hosts=args.web_host
+            prepared,
+            args.config,
+            args.ruling,
+            web_lookup=args.web_lookup,
+            web_hosts=args.web_host,
+            signal_root=args.signal_root,
         ),
         flush=True,
     )

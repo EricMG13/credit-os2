@@ -822,11 +822,13 @@ def test_launcher_web_line_and_pre_method_mark_prompt_injection(tmp_path: Path) 
     priv_ctx = _context_file(tmp_path / "priv", case_kind="private")
     syn_ctx = _context_file(tmp_path / "syn", case_kind="synthetic")
 
-    prep_pub = prepare(pub_ctx, issuer, tmp_path / "out_pub", config="copilot-sol-medium", cap="20")
-    prep_priv = prepare(
-        priv_ctx, issuer, tmp_path / "out_priv", config="copilot-sol-medium", cap="20"
+    research = ("CP-DR",)
+    prep_pub, prep_priv, prep_syn = (
+        prepare(
+            ctx, issuer, tmp_path / name, config="copilot-sol-medium", cap="20", modules=research
+        )
+        for ctx, name in ((pub_ctx, "out_pub"), (priv_ctx, "out_priv"), (syn_ctx, "out_syn"))
     )
-    prep_syn = prepare(syn_ctx, issuer, tmp_path / "out_syn", config="copilot-sol-medium", cap="20")
     prep_oai = prepare(pub_ctx, issuer, tmp_path / "out_oai", config="sol-medium", cap="20")
 
     # _web_line with Brave, Tavily, unset key, and synthetic case; key never echoed!
@@ -1487,7 +1489,14 @@ def test_remaining_cpdr_invariants_loop_crash_resume_and_web_line(tmp_path: Path
     # and new _BEAR_WORD_KEYWORDS.
     issuer = _issuer_folder(tmp_path)
     pub_ctx = _context_file(tmp_path / "pub", case_kind="public")
-    prep_pub = prepare(pub_ctx, issuer, tmp_path / "out_pub", config="copilot-sol-medium", cap="20")
+    prep_pub = prepare(
+        pub_ctx,
+        issuer,
+        tmp_path / "out_pub",
+        config="copilot-sol-medium",
+        cap="20",
+        modules=("CP-DR",),
+    )
     unsupported_env = {SEARCH_API_KEY_ENV: BRAVE_KEY, SEARCH_PROVIDER_ENV: "secret_bad_provider"}
     bad_prov_line = _web_line(prep_pub, "copilot-sol-medium", None, unsupported_env)
     assert bad_prov_line == (
@@ -1510,6 +1519,7 @@ def test_remaining_cpdr_invariants_loop_crash_resume_and_web_line(tmp_path: Path
         tmp_path / "out_off",
         config="copilot-sol-medium",
         cap="20",
+        modules=("CP-DR",),
         web_lookup="off",
     )
     instr_off = (tmp_path / "out_off" / prep_off.plan.instructions["CP-DR"].path).read_text(
@@ -1564,7 +1574,10 @@ def test_copilot_started_web_lookup_off_default_relaunch_and_contradictory_on(
     )
     captured = capsys.readouterr()
     assert rc == 0, captured.err
-    assert "Lookup:   off (as recorded when this run folder was started)" in captured.out
+    assert (
+        "Lookup:   off for CP-DR and CP-NEWS (as recorded when this run folder was started)"
+        in captured.out
+    )
     assert "Web:      off: web lookup is off" in captured.out
     assert CPDR_TWO_PASS_BLOCK not in cpdr_instr_path.read_text(encoding="utf-8")
 

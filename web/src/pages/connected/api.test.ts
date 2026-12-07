@@ -119,11 +119,11 @@ describe("connected module names", () => {
     for (const id of ["lite_credit_assessment", "credit_snapshot", "deep_credit_assessment"])
       expect(PATHWAYS[id]?.modules).toEqual(expect.arrayContaining(layer1));
     expect(PATHWAYS.lite_credit_assessment?.modules).toEqual(
-      "CP-0 CP-1 CP-1A CP-1B CP-DR CP-1C CP-1D CP-2 CP-2A".split(" "),
+      "CP-0 CP-1 CP-1A CP-1B CP-DR CP-NEWS CP-1C CP-1D CP-2 CP-2A".split(" "),
     );
     expect(PATHWAYS.credit_snapshot?.modules).toEqual(
       (
-        "CP-0 CP-1 CP-MODEL CP-1A CP-1B CP-DR CP-1C CP-1D CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 " +
+        "CP-0 CP-1 CP-MODEL CP-1A CP-1B CP-DR CP-NEWS CP-1C CP-1D CP-2 CP-2A CP-2D CP-2E CP-2G CP-4 " +
         "CP-3C CP-3 CP-5 CP-6"
       ).split(" "),
     );

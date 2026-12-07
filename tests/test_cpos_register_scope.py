@@ -30,6 +30,7 @@ CUT = {
     "CP-0": ["P5", "T3", "T5"],
     "CP-1A": ["source_classification", "credit_translation", "T2D.6", "T2D.7"],
     "CP-DR": [],
+    "CP-NEWS": [],
     "CP-2": ["T2.7", "T2.11"],
     "CP-2A": ["T2DS.5", "T2DS.7", "T2B.3", "T5.1", "T5.3", "T5.4"],
     # Owner, 2026-11-15 ("restore the cut tables"): T2F.4 and T2F.5 hold the inputs and figures
@@ -228,7 +229,7 @@ def test_the_scope_file_names_the_fifteen_scoped_modules_and_credit_screening():
     text = (ROOT / SCOPE_FILE).read_text()
     assert re.findall(r"^## (\S+)$", text, re.MULTILINE) == [*CUT, "CP-L10"]
     assert tuple(CUT) == cpos_launch.REGISTER_SCOPE_MODULES
-    assert len(cpos_launch.REGISTER_SCOPE_MODULES) == 15
+    assert len(cpos_launch.REGISTER_SCOPE_MODULES) == 16
 
 
 def test_each_scoped_module_carries_its_scope_section_last(every_module):

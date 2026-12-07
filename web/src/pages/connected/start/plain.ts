@@ -183,13 +183,22 @@ export function lookupSentence(line: string) {
   const text = line.replace(LOOKUP_LABEL, "");
   const [body = "", hosts] = text.split("; case hosts: ");
   const rest = hosts ? ` Case hosts: ${hosts}.` : "";
-  const recorded = /^(on|off) \(as recorded when this run folder was started\)$/.exec(body);
-  if (recorded)
-    return `${ON_OFF(recorded[1] ?? "")}, as recorded when this run folder was started.${rest}`;
-  const forced = /^(on|off) \(forced by --web-lookup (?:on|off)\)$/.exec(body);
-  if (forced) return `${ON_OFF(forced[1] ?? "")}, because it was set that way for this run.${rest}`;
+  const recorded =
+    /^(on|off)( for \S+(?: and \S+)*)? \(as recorded when this run folder was started\)$/.exec(
+      body,
+    );
+  const status =
+    recorded ??
+    /^(on|off)( for \S+(?: and \S+)*)? \(forced by --web-lookup (?:on|off)\)$/.exec(body);
+  if (status) {
+    const [, setting = "", scope = ""] = status;
+    const reason = recorded
+      ? "as recorded when this run folder was started"
+      : "because it was set that way for this run";
+    return serviceText(`${ON_OFF(setting)}${scope}, ${reason}.${rest}`);
+  }
   const allowed =
-    /^on: (\S+) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(
+    /^on: (\S+(?: and \S+)*) may fetch allowlisted public pages and SEC EDGAR \((\S+) case default\)$/.exec(
       body,
     );
   if (allowed) {
@@ -198,8 +207,11 @@ export function lookupSentence(line: string) {
       `On, because this is a ${kind} case: ${moduleName(module)} may fetch allowlisted public pages and SEC EDGAR.${rest}`,
     );
   }
-  const off = /^off: (\S+) case \(default\)(?:; --web-lookup on forces it)?$/.exec(body);
-  if (off) return `Off, because this is a ${off[1] ?? ""} case.${rest}`;
+  const off =
+    /^off: (\S+) case( for \S+(?: and \S+)*)? \(default\)(?:; --web-lookup on forces it)?$/.exec(
+      body,
+    );
+  if (off) return serviceText(`Off${off[2] ?? ""}, because this is a ${off[1] ?? ""} case.${rest}`);
   const refused = /^sec\.gov lookups will be refused: \S+ is not set$/.exec(body);
   if (refused) return "SEC lookups will be refused because the contact string for them is not set.";
   const unlabelled = line.replace(/^\s*[A-Za-z]+:\s+/, "");

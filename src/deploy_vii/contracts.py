@@ -58,28 +58,41 @@ _PRESETS: dict[PathwayId, tuple[str, ...]] = {
     # (lite, full and deep) should include all layer 1 modules": CP-1B, CP-1C and CP-1D join, in
     # Deep's order (docs/rulings/2026-11-25-layer-1-in-all-assessment-pathways.md).
     "credit_snapshot": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-MODEL",
+            "CP-1A",
+            "CP-1B",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-1D",
+            "CP-2",
+        ),
         *("CP-2A", "CP-2D", "CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-3", "CP-5", "CP-6"),
     ),
     # Owner, 2026-11-16: "Cp-1a should run most of the time. It describes the issuer." and "Add it
     # to Earnings Update" (docs/rulings/2026-11-16-earnings-update-cp1a.md).
     "earnings_update": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-1D", "CP-DR", "CP-2E", "CP-5"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-1D", "CP-DR", "CP-NEWS", "CP-2E"),
+        "CP-5",
     ),
     "relative_value": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1C", "CP-DR", "CP-2", "CP-2D", "CP-2E", "CP-3"),
-        *("CP-3C", "CP-3D", "CP-5"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-1C", "CP-DR", "CP-NEWS", "CP-2", "CP-2D", "CP-2E"),
+        *("CP-3", "CP-3C", "CP-3D", "CP-5"),
     ),
     "covenant_refinancing": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-DR", "CP-2", "CP-2A", "CP-2D", "CP-2E"),
-        *("CP-2G", "CP-4", "CP-3C", "CP-5"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-DR", "CP-NEWS", "CP-2", "CP-2A", "CP-2D"),
+        *("CP-2E", "CP-2G", "CP-4", "CP-3C", "CP-5"),
     ),
     "distressed_restructuring": (
-        *("CP-0", "CP-1", "CP-1A", "CP-1C", "CP-DR", "CP-2", "CP-2A", "CP-2E", "CP-2G"),
-        *("CP-2H", "CP-4", "CP-4C", "CP-5"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1C", "CP-DR", "CP-NEWS", "CP-2", "CP-2A", "CP-2E"),
+        *("CP-2G", "CP-2H", "CP-4", "CP-4C", "CP-5"),
     ),
     "portfolio_decision": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-DR", "CP-2", "CP-2E", "CP-3", "CP-5", "CP-6"),
+        *("CP-0", "CP-1", "CP-MODEL", "CP-DR", "CP-NEWS", "CP-2", "CP-2E", "CP-3", "CP-5"),
+        "CP-6",
     ),
     # Owner, 2026-11-11: its own pathway, one page; no CP-DR, CP-2E, CP-MODEL or CP-2G.
     "short_snapshot": ("CP-0", "CP-1", "CP-L10"),
@@ -92,7 +105,7 @@ _PRESETS: dict[PathwayId, tuple[str, ...]] = {
     # runs and no pack is requested (ruling 2026-11-25-layer-1-in-all-assessment-pathways). Still
     # no CP-2E.
     "lite_credit_assessment": (
-        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
+        *("CP-0", "CP-1", "CP-1A", "CP-1B", "CP-DR", "CP-NEWS", "CP-1C", "CP-1D", "CP-2", "CP-2A"),
     ),
     # Owner, 2026-11-15: "Deep = all" (ruling 2026-11-15-pathway-tiers-and-caps): the full credit
     # assessment plus the specialist modules it does not run (CP-2H, CP-3D and CP-4C since
@@ -100,14 +113,25 @@ _PRESETS: dict[PathwayId, tuple[str, ...]] = {
     # come before CP-2 and CP-3, so CP-3 reads CP-1C's peer multiples; CP-2H waits for CP-2G,
     # CP-3D for CP-2H, CP-3C for CP-2D and CP-4C for CP-4, CP-2G, CP-2A and CP-3C.
     "deep_credit_assessment": (
-        *("CP-0", "CP-1", "CP-MODEL", "CP-1A", "CP-1B", "CP-DR", "CP-1C", "CP-1D", "CP-2"),
+        *(
+            "CP-0",
+            "CP-1",
+            "CP-MODEL",
+            "CP-1A",
+            "CP-1B",
+            "CP-DR",
+            "CP-NEWS",
+            "CP-1C",
+            "CP-1D",
+            "CP-2",
+        ),
         *("CP-4", "CP-2A", "CP-2E", "CP-2D", "CP-2G", "CP-2H", "CP-3D", "CP-3C", "CP-4C"),
         *("CP-3", "CP-5", "CP-6"),
     ),
     # Owner, 2026-11-25 (ruling R12): the credit screening, a screen and not an issuer assessment:
     # CP-0 and CP-1 read the issuer, CP-DR adds public data, and CP-L10 writes the five screens
     # (the archived combined five-screen method) and names where a full assessment is needed.
-    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-L10"),
+    "credit_screening": ("CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10"),
     # Owner, 2026-11-26: custom routing with whole modules. The contract needs at least one module;
     # a custom run's modules are the analyst's explicit list, completed by the launcher.
     "custom": ("CP-0", "CP-1"),
@@ -180,6 +204,7 @@ _MODULE_ESTIMATE_USD: dict[str, ModuleEstimate] = {
     "CP-2H": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
     "CP-3D": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
     "CP-4C": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
+    "CP-NEWS": ModuleEstimate(Decimal("0.51"), Decimal("0.67"), measured=False),
 }
 MODULE_ESTIMATE_USD: Mapping[str, ModuleEstimate] = MappingProxyType(_MODULE_ESTIMATE_USD)
 # Pathways that no longer take a new run. Their presets stay wired so retained runs still read and

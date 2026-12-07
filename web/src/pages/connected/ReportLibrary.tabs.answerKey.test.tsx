@@ -46,7 +46,7 @@ async function nav() {
 
 it("names the sections without numbers", async () => {
   const bar = await nav();
-  for (const name of ["Overview", "Changes", "Modules", "Forecast", "Evidence", "Calendar"])
+  for (const name of ["Overview", "Changes", "News", "Modules", "Forecast", "Evidence", "Calendar"])
     expect(bar.getByRole("link", { name })).toBeInTheDocument();
   for (const link of bar.getAllByRole("link")) {
     expect(link.textContent).not.toMatch(/\d/);

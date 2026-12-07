@@ -12,7 +12,13 @@ from deploy_vii.contracts import Run, View
 from deploy_vii.render import render
 from deploy_vii.report_view import ReportView
 from deploy_workflow.handoff_delivery import HandoffInput, comparison_files
-from deploy_workflow.owners.cpos import Refused, _comparison_bundle, _sanitize_comparison_files
+from deploy_workflow.owners.cpos import (
+    ComparisonPlan,
+    Refused,
+    _comparison_bundle,
+    _sanitize_comparison_files,
+    run_comparison,
+)
 
 OLD_DIMENSIONS = (
     "Values",
@@ -45,8 +51,21 @@ def test_readable_comparison_json_and_markdown_keep_exact_bytes() -> None:
     files = {
         "cash-figures.json": b'{ "period": "FY24", "cash": 12.50 }\n',
         "analyst-notes.md": b"FY24 closing cash, USD 12.50 million.\n",
+        "review-notes.txt": b"[Reviewed] FY24 closing cash, USD 12.50 million.\n",
     }
     assert _sanitize_comparison_files(files) == files
+
+
+def test_comparison_withholds_portal_urls_from_all_model_sources() -> None:
+    portal = "https://www%2Espglobal%2Ecom/ratings/en/research/articles/261118"
+    clean = b'{"amount":12.50}'
+    files = {
+        "CP-NEWS.md": f"Vendor archive {portal}".encode(),
+        "report.html": f'<a href="{portal}">Vendor archive</a>'.encode(),
+        "view.json": json.dumps({"citation": portal}).encode(),
+        "cash.json": clean,
+    }
+    assert _sanitize_comparison_files(files) == {"cash.json": clean}
 
 
 def answer(dimensions: tuple[str, ...]) -> bytes:
@@ -95,6 +114,81 @@ def _written(folder: Path, files: dict[str, bytes]) -> HandoffInput:
     for name, raw in files.items():
         (folder / name).write_bytes(raw)
     return HandoffInput(path=f"{folder.name}/delivery.json", sha256=_sha(files["delivery.json"]))
+
+
+def test_comparison_refuses_portal_in_instructions_before_dispatch(tmp_path: Path) -> None:
+    prior, current = tmp_path / "prior", tmp_path / "current"
+    prior.mkdir()
+    current.mkdir()
+    instructions = b"Compare with https://www%2Espglobal%2Ecom/ratings/en/research/articles/261118."
+    (tmp_path / "instructions.md").write_bytes(instructions)
+    plan = ComparisonPlan(
+        run=RUN.model_copy(update={"requested_modules": ("CP-8",)}),
+        prior=_written(
+            prior,
+            comparison_files(
+                RUN.model_copy(update={"run_id": "prior"}), answer(ALL_DIMENSIONS), {}
+            ),
+        ),
+        current=_written(current, comparison_files(RUN, answer(ALL_DIMENSIONS), {})),
+        instructions=HandoffInput(path="instructions.md", sha256=_sha(instructions)),
+        execution="synthetic",
+    )
+    manifest = tmp_path / "comparison.json"
+    manifest.write_text(plan.model_dump_json(), encoding="utf-8")
+    output = tmp_path / "comparison-output"
+
+    def never_dispatch(_task):
+        pytest.fail("Vendor portal reference reached comparison dispatch")
+
+    with pytest.raises(Refused, match="vendor portal reference"):
+        run_comparison(manifest, output, execute=never_dispatch, check=lambda *_: ())
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "raw"),
+    (
+        ("cash-figures.json", b'{"closing_cash":'),
+        ("view.json", b'{"run":'),
+        ("report-view.json", b'{"sections":'),
+        ("delivery.json", b'{"files":'),
+        ("view.json", b'{"run": {}, "run": {}}'),
+    ),
+)
+def test_invalid_comparison_json_refuses_before_staging(
+    tmp_path: Path, name: str, raw: bytes
+) -> None:
+    prior, current = tmp_path / "prior", tmp_path / "current"
+    prior.mkdir()
+    current.mkdir()
+    malformed = comparison_files(
+        RUN.model_copy(update={"run_id": "prior"}), answer(ALL_DIMENSIONS), {}
+    )
+    if name != "delivery.json":
+        receipt = json.loads(malformed["delivery.json"])
+        receipt["files"][name] = _sha(raw)
+        malformed["delivery.json"] = json.dumps(receipt).encode()
+    malformed[name] = raw
+    instructions = b"Compare prior and current.\n"
+    (tmp_path / "instructions.md").write_bytes(instructions)
+    plan = ComparisonPlan(
+        run=RUN.model_copy(update={"requested_modules": ("CP-8",)}),
+        prior=_written(prior, malformed),
+        current=_written(current, comparison_files(RUN, answer(ALL_DIMENSIONS), {})),
+        instructions=HandoffInput(path="instructions.md", sha256=_sha(instructions)),
+        execution="synthetic",
+    )
+    manifest = tmp_path / "comparison.json"
+    manifest.write_text(plan.model_dump_json(), encoding="utf-8")
+    output = tmp_path / "comparison-output"
+
+    def never_dispatch(_task):
+        pytest.fail("Invalid comparison JSON reached dispatch")
+
+    with pytest.raises(Refused, match=r"^cp8_comparison_json_invalid:"):
+        run_comparison(manifest, output, execute=never_dispatch, check=lambda *_: ())
+    assert not output.exists()
 
 
 def _earlier_format(files: dict[str, bytes], page: bytes | None = None) -> dict[str, bytes]:

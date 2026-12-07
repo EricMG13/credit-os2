@@ -159,6 +159,10 @@ def test_upload_read_summarise_submit_and_see_the_run(svc):
     first = svc.call("POST", f"/api/submissions/{sid}/submit", body)
     assert first.status == 200, first.body
     run_id = first.json()["run"]
+    queued = svc.call("GET", f"/api/runs/{run_id}").json()
+    assert [module for module, _ in queued["modules"][:-1]] == [
+        module for module in summary["preset_modules"] if module != "CP-MODEL"
+    ]
     again = svc.call("POST", f"/api/submissions/{sid}/submit", body)
     assert again.json()["run"] == run_id
     pump(svc.watcher, lambda: [r.status for r in load_all(layout(svc.root))] == ["running"])

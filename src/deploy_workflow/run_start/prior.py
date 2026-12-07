@@ -99,20 +99,27 @@ def inputs(layout: Layout, run_id: str) -> dict[str, Any]:
 
 
 def issuer(layout: Layout, issuer_id: str) -> dict[str, Any]:
-    """Finished runs the issuer has, and the latest run by as-of date (ties: the greater ID)."""
+    """Completed dates for lookback, with the run count and latest run for carry-over."""
     # Documented fail-open: it only pre-fills the start form. An unreadable record file is skipped
     # here (its run may be the latest); the activity page counts the unreadable files for the
     # operator.
     records, _ = runs.load_readable(layout)
     mine = [r for r in records if r.issuer_id == issuer_id]
     if not mine:
-        return {"runs": 0, "latest_as_of": "", "latest_run": "", "issuer_name": ""}
+        return {
+            "runs": 0,
+            "latest_as_of": "",
+            "latest_run": "",
+            "issuer_name": "",
+            "completed_as_of_dates": [],
+        }
     finished = [r for r in mine if r.status == "finished"]
     # The date and run offered come from the finished runs the count is of; with none finished
     # the issuer's latest record of any status stands (the count is then 0).
     latest = max(finished or mine, key=lambda r: (r.as_of, r.id))
     return {
         "runs": len(finished),
+        "completed_as_of_dates": sorted({r.as_of for r in finished if r.as_of}),
         "latest_as_of": latest.as_of,
         "latest_run": latest.id,
         "issuer_name": max(mine, key=lambda r: (r.as_of, r.id)).issuer_name,

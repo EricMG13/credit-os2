@@ -249,7 +249,13 @@ def test_the_summary_is_the_launchers_forecast(layout, tmp_path):
     assert s["omitted"] == list(expected.omitted)
     assert s["ignored"] == list(expected.ignored)
     assert s["prior"] is None  # no earlier run is listed: the approval names a first run
-    assert s["digest"] == submissions.bound(digest(layout, sid, answers), "none")
+    approved_preset = tuple(expected.ordered) + (
+        ("CP-MODEL",) if "CP-MODEL" in expected.selected_modules else ()
+    )
+    assert s["preset_modules"] == list(approved_preset)
+    assert s["digest"] == submissions.bound(
+        digest(layout, sid, answers, preset_modules=approved_preset), "none"
+    )
 
 
 def test_the_summary_records_the_latest_detected_document_date(layout, tmp_path):
@@ -339,7 +345,9 @@ def test_a_public_case_summary_states_that_lookup_is_on(layout, tmp_path, monkey
     result, launcher = lookup_of(layout, tmp_path, "public", monkeypatch)
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)  # the launcher's own lines, not a second rule
-    assert result["lookup"][0].startswith("Lookup:   on: CP-DR may fetch allowlisted public pages")
+    assert result["lookup"][0].startswith(
+        "Lookup:   on: CP-DR and CP-NEWS may fetch allowlisted public pages"
+    )
 
 
 def test_a_private_case_summary_states_that_lookup_is_on(layout, tmp_path, monkeypatch):
@@ -347,7 +355,7 @@ def test_a_private_case_summary_states_that_lookup_is_on(layout, tmp_path, monke
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)
     assert result["lookup"][0] == (
-        "Lookup:   on: CP-DR may fetch allowlisted public pages and SEC EDGAR "
+        "Lookup:   on: CP-DR and CP-NEWS may fetch allowlisted public pages and SEC EDGAR "
         "(private case default)"
     )
 
@@ -357,7 +365,7 @@ def test_a_synthetic_case_summary_states_that_lookup_is_off(layout, tmp_path, mo
     assert result["error"] == ""
     assert result["lookup"] == list(launcher)
     assert result["lookup"] == [
-        "Lookup:   off: synthetic case (default); --web-lookup on forces it"
+        "Lookup:   off: synthetic case for CP-DR and CP-NEWS (default); --web-lookup on forces it"
     ]
 
 
@@ -407,8 +415,11 @@ def test_the_summary_says_whether_cp8_will_run_and_against_which_earlier_run(lay
         "as_of": "2024-12-31",
         "pathway": "covenant_refinancing",
     }
+    approved_preset = tuple(m for m in second["modules"] if m != "CP-8") + ("CP-MODEL",)
+    assert second["preset_modules"] == list(approved_preset)
     assert second["digest"] == submissions.bound(
-        digest(layout, sid, answers_for(tmp_path)), second["prior_choice"]
+        digest(layout, sid, answers_for(tmp_path), preset_modules=approved_preset),
+        second["prior_choice"],
     )
     assert second["digest"] != first["digest"]
     assert second["prior_choice"].startswith("history:")
@@ -732,7 +743,11 @@ def test_seal_freezes_the_uploads_and_unseal_restores_them(layout, tmp_path):
     assert digest(layout, sid, answers) == before
     assert reading(layout, sid)["documents"]
     got = summary(layout, sid, answers)
-    assert got["error"] == "" and got["digest"] == submissions.bound(before, "none")
+    assert got["error"] == ""
+    pin = tuple(got["preset_modules"])
+    assert got["digest"] == submissions.bound(
+        digest(layout, sid, answers, preset_modules=pin), "none"
+    )
     for call in (
         lambda: put(layout, sid, "new.txt"),
         lambda: remove_file(layout, sid, "annual.txt"),
@@ -932,8 +947,15 @@ def test_an_issued_digest_is_not_part_of_the_files_and_survives_the_seal(layout,
     assert "issued" not in os.listdir(files_folder(layout, sid))
     submissions.seal(layout, sid)
     assert submissions.issued(layout, sid) == got["digest"]
+    approval = submissions.issued_approval(layout, sid)
     assert got["digest"] == submissions.bound(
-        digest(layout, sid, answers_for(tmp_path)), submissions.issued_prior(layout, sid)
+        digest(
+            layout,
+            sid,
+            answers_for(tmp_path),
+            preset_modules=approval.preset_modules,
+        ),
+        submissions.issued_prior(layout, sid),
     )
 
 

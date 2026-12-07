@@ -531,7 +531,7 @@ describe("final audit: connected intake", () => {
     expect(
       screen.getByRole("radio", { name: "Full credit assessment" }).closest("[data-rac]"),
     ).toHaveTextContent("Full walkthrough · USD 0.00");
-    expect(screen.getByText("20 base modules", { exact: true })).toBeVisible();
+    expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     expect(
       screen.getByRole("radio", { name: "Full credit assessment" }),
     ).toHaveAccessibleDescription(/Full walkthrough · USD 0.00/);

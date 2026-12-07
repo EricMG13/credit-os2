@@ -7,7 +7,7 @@ describe("the credit screening pathway", () => {
     expect(Object.keys(PATHWAYS).at(-1)).toBe("credit_screening");
     expect(PATHWAYS.credit_screening).toEqual({
       label: "Credit screening",
-      modules: ["CP-0", "CP-1", "CP-DR", "CP-L10"],
+      modules: ["CP-0", "CP-1", "CP-DR", "CP-NEWS", "CP-L10"],
     });
     expect(pathwayName("credit_screening")).toBe("Credit screening");
     expect(Object.keys(PATHWAY_QUESTIONS).at(-1)).toBe("credit_screening");

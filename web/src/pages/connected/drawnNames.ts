@@ -37,6 +37,18 @@ export function withoutRvInstrumentCode(text: string) {
     .trim();
 }
 
+const INSTRUMENT_CODE = String.raw`(?:BL\d+(?: Corp)?|I\d+US(?: Index)?)`;
+const INSTRUMENT_JOIN = String.raw`(?: / |, )`;
+// Keep sentence punctuation and codes that have another instrument on either side.
+const PROSE_SUFFIX = new RegExp(
+  String.raw`(?:${INSTRUMENT_JOIN}(?<!\b${INSTRUMENT_CODE}${INSTRUMENT_JOIN})${INSTRUMENT_CODE}|(?<=\bsheet) BL\d+ Corp)(?!${INSTRUMENT_JOIN}${INSTRUMENT_CODE}\b)(?=[.,;)]|$)`,
+  "g",
+);
+
+export function withoutProseInstrumentCodes(text: string) {
+  return withoutInstrumentCode(text).replace(PROSE_SUFFIX, "");
+}
+
 const bare = (name: string) => name.replaceAll("**", "");
 
 const keyOf = (name: string, code: string) => JSON.stringify([bare(name), code]);

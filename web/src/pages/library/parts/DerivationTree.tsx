@@ -1,10 +1,13 @@
 import { ChevronRight } from "@untitledui/icons";
 import { InlineLimitation } from "@/clean-sheet/Limitations";
 import { Missing } from "@/components/gap/Missing";
+import { NewsPackText } from "@/pages/connected/report/newsPackLinks";
 import { GapText } from "./GapText";
+import { useTraceNewsPack } from "./TraceCitations";
 import type { TreeNode } from "../slice";
 
 function Row({ node, cleanSheet }: { node: TreeNode; cleanSheet: boolean }) {
+  const newsPack = useTraceNewsPack();
   return (
     <span className="flex min-w-0 flex-col text-small font-semibold text-text-primary">
       <span>
@@ -16,16 +19,24 @@ function Row({ node, cleanSheet }: { node: TreeNode; cleanSheet: boolean }) {
                 : "gap-hatch rounded-ds-xs px-1 font-medium text-gap-text"
             }
           >
-            {node.label}
+            <NewsPackText text={node.label} newsPack={newsPack} />
           </span>
         ) : (
-          <span className="font-medium text-text-tertiary">{node.label}</span>
+          <span className="font-medium text-text-tertiary">
+            <NewsPackText text={node.label} newsPack={newsPack} />
+          </span>
         )}{" "}
-        {node.value === null ? <Missing /> : <span className="wrap-anywhere">{node.value}</span>}
+        {node.value === null ? (
+          <Missing />
+        ) : (
+          <span className="wrap-anywhere">
+            <NewsPackText text={node.value} newsPack={newsPack} />
+          </span>
+        )}
       </span>
       {node.note === null ? null : (
         <span className="font-mono text-mono font-normal break-words text-text-tertiary">
-          {node.note}
+          <NewsPackText text={node.note} newsPack={newsPack} />
         </span>
       )}
     </span>

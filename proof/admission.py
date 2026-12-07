@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from deploy_vii.context import RunContext, load_context
+from deploy_workflow.intel.news_pack import NEWS_PACK_FILENAME, load_sealed_news_pack
 from deploy_workflow.owners import cpos_custom
 from deploy_workflow.run_start import submissions
 
@@ -30,10 +31,38 @@ CUSTOM_CASES = (
 )
 
 
-def verify_upload(sources: Path, context: Path) -> str:
+def _verify_empty_news_pack(path: Path, walkthrough: RunContext) -> None:
+    """A Full walkthrough can include the empty News Pack sealed by Run Start."""
+    try:
+        pack = load_sealed_news_pack(path.read_bytes())
+    except (TypeError, ValueError) as error:
+        raise ValueError("the walkthrough News Pack is invalid") from error
+    if (
+        pack["issuer_id"] != walkthrough.identity.issuer_id
+        or pack["as_of"] != walkthrough.run.as_of
+        or pack["window_to"] != walkthrough.run.as_of
+        or pack["signal_store_id"] is not None
+        or any(
+            pack[key]
+            for key in (
+                "selected_items",
+                "run_local_attachments",
+                "deselected_item_ids",
+                "excluded_counts",
+            )
+        )
+    ):
+        raise ValueError("the Full walkthrough requires an empty News Pack for its issuer and date")
+
+
+def verify_upload(sources: Path, context: Path, *, walkthrough: RunContext | None = None) -> str:
     """Bind the canned replies to exactly the synthetic filing in the scheduler drop."""
     files = {p.relative_to(sources) for p in sources.rglob("*") if p.is_file() and p != context}
     allowed = {Path(f.name) for f in (FILING, AGREEMENT, PORTFOLIO, RECOVERY_NOTICE)}
+    pack = Path(NEWS_PACK_FILENAME)
+    if pack in files and walkthrough is not None and walkthrough.run.pathway == "credit_snapshot":
+        _verify_empty_news_pack(sources / pack, walkthrough)
+        allowed.add(pack)
     if Path(FILING.name) not in files or not files <= allowed:
         raise ValueError(
             f"synthetic proof requires exactly one {FILING.name} upload and at most its "
@@ -67,7 +96,7 @@ def verify_case(
             "A Full walkthrough supports only the as-of dates "
             f"{FULL_DATES[0]} and {FULL_DATES[1]}; the canned handoffs carry no other period."
         )
-    digest = verify_upload(sources, context_path)
+    digest = verify_upload(sources, context_path, walkthrough=context)
     has_recovery_notice = (sources / RECOVERY_NOTICE.name).is_file()
     if has_recovery_notice and context.run.pathway != "custom":
         raise ValueError("The synthetic restructuring notice belongs to the Recovery walkthrough.")

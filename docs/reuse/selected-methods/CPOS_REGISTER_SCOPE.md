@@ -39,6 +39,10 @@ Register scope in this transport: do not write source_classification Source Clas
 
 Register scope in this transport: no register is cut. Write every register the method's `required_register_ids` names. A register or routing column excluded by the routing rule is not required by the method's `required_register_ids`, `appendix_contract`, lossless profile or completeness check, or by the canon's Analytical appendix rule, in this transport: when you run those checks or apply that rule yourself, do not restore it and do not block for want of it. None of this module's required registers is a routing register.
 
+## CP-NEWS
+
+Register scope in this transport: no register is cut. Write every register the method's `required_register_ids` names. A register or routing column excluded by the routing rule is not required by the method's `required_register_ids`, `appendix_contract`, lossless profile or completeness check, or by the canon's Analytical appendix rule, in this transport: when you run those checks or apply that rule yourself, do not restore it and do not block for want of it. None of this module's required registers is a routing register.
+
 ## CP-2
 
 Register scope in this transport: do not write T2.7 Financial Profile Scorecard; T2.11 Issuer Matrix. Any figure, limitation or conclusion you draw from that work goes in a register you do write, in `## Calculations` or in `## Gaps`. A register named here is not required by the method's `required_register_ids`, `appendix_contract`, lossless profile or completeness check, or by the canon's Analytical appendix rule, in this transport: when you run those checks or apply that rule yourself, do not restore it and do not block for want of it. None of this module's required registers is a routing register.

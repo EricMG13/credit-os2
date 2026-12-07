@@ -137,7 +137,7 @@ describe("connected run start", () => {
         exact: true,
       }),
     ).toBeVisible();
-    expect(screen.getByText("20 base modules", { exact: true })).toBeVisible();
+    expect(screen.getByText("21 base modules", { exact: true })).toBeVisible();
     chooseControl("Run form level", "advanced");
     advanceToContext();
     expect(screen.queryByRole("checkbox", { name: "Cash flow model" })).toBeNull();
@@ -217,10 +217,15 @@ describe("connected run start", () => {
       "/api/submissions",
       "/api/submissions/sub-1/files?name=Credit%20%26%20facts.html",
       "/api/submissions/sub-1/reading",
+      "/api/submissions/sub-1/news-pack/preview",
       "/api/submissions/sub-1/reading",
       "/api/submissions/sub-1/summary",
     ]);
     expect(fetchMock.mock.calls[2]?.[1]).toMatchObject({ method: "POST", body: file });
+    const previewRequest = fetchMock.mock.calls.find(([path]) =>
+      path.endsWith("/news-pack/preview"),
+    );
+    expect(previewRequest?.[1]).toMatchObject({ method: "POST" });
     const summaryRequest = fetchMock.mock.calls.find(([path]) => path.endsWith("/summary"));
     expect(summaryRequest?.[1]?.headers).toMatchObject({ "X-Shown-Cap": "30" });
     const rawAnswers = summaryRequest?.[1]?.body;

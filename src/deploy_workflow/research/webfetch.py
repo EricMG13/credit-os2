@@ -413,6 +413,7 @@ class _Limits:
     host_allowed: Callable[[str], bool] | None = None
     headers: Mapping[str, str] | None = None
     host_denied: Callable[[str], bool] | None = None
+    redirect_refusal: Callable[[str], str | None] | None = None
 
     @property
     def deadline(self) -> float:
@@ -424,7 +425,9 @@ def _host_header(split: SplitUrl) -> str:
     return host if split.port == DEFAULT_PORT else f"{host}:{split.port}"
 
 
-def _redirect_target(base: str, location: str) -> SplitUrl:
+def _redirect_target(
+    base: str, location: str, refusal: Callable[[str], str | None] | None
+) -> SplitUrl:
     """The checked target of a redirect; the reason never repeats an invalid ``Location``."""
     invalid = UrlRefused(f"redirect from {base} refused: the location is not a valid url")
     if not _URL_CHARS.fullmatch(location):
@@ -433,6 +436,8 @@ def _redirect_target(base: str, location: str) -> SplitUrl:
         target = urljoin(base, location)
     except ValueError:
         raise invalid from None
+    if refusal is not None and (reason := refusal(target)) is not None:
+        raise FetchRefusal(reason)
     shape = _shape(target)
     if shape == _NOT_VALID:
         raise invalid
@@ -447,7 +452,9 @@ def _next_hop(
     """The checked target of a redirect; counts the hop once it has passed the checks."""
     if not location:
         raise FetchRefusal(f"{url} redirected without a location")
-    nxt = _redirect_target(f"https://{_host_header(current)}{current.path_query}", location)
+    nxt = _redirect_target(
+        f"https://{_host_header(current)}{current.path_query}", location, limits.redirect_refusal
+    )
     allowed = limits.host_allowed or limits.manifest_hosts.__contains__
     if not allowed(nxt.host.lower()):
         raise FetchRefusal(f"redirect to host {nxt.host} refused: not a host named in the manifest")
@@ -564,7 +571,7 @@ def _failure_reason(url: str, error: Exception, limits: _Limits) -> str:
     return f"{url} could not be fetched: {type(error).__name__}"
 
 
-def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
+def fetch(  # noqa: PLR0913 - callers inject transport and request policy
     url: str,
     *,
     manifest_hosts: frozenset[str],
@@ -577,12 +584,14 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
     host_allowed: Callable[[str], bool] | None = None,
     headers: Mapping[str, str] | None = None,
     host_denied: Callable[[str], bool] | None = None,
+    redirect_refusal: Callable[[str], str | None] | None = None,
 ) -> tuple[FetchRecord, bytes | None, str | None]:
     """Fetch ``url``: the record, the retained raw body and the Content-Type value.
 
     ``host_allowed``, when given, replaces the ``manifest_hosts`` test for redirect targets;
     ``host_denied``, when given, refuses initial or redirected hosts on the denylist;
     ``headers``, when given, replaces ``HEADERS`` for this fetch.
+    ``redirect_refusal``, when given, can refuse a resolved redirect URL before any request to it.
 
     A refusal returns a record with ``reason`` set and no body. Network failures (``OSError``,
     ``http.client.HTTPException``) are refusals too, recorded with the exception class name only.
@@ -600,6 +609,7 @@ def fetch(  # noqa: PLR0913 - the existing signature, plus two optional keywords
         host_allowed,
         headers,
         host_denied,
+        redirect_refusal,
     )
     try:
         body, media, headers = _follow(url, trace, limits)
