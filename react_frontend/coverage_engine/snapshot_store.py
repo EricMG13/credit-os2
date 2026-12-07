@@ -59,7 +59,7 @@ class SnapshotRing:
         history_revision_fn: Callable[[], int] | None = None,
         max_responses: int = 128,
     ) -> None:
-        self._max_entries, self._max_responses = max_entries, max_responses
+        self.max_entries, self._max_responses = max_entries, max_responses
         self._clock, self._ttl = clock, ttl_seconds
         self._history_revision_fn = history_revision_fn
         self._purged_revision = 0
@@ -67,6 +67,21 @@ class SnapshotRing:
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, SnapshotEntry] = OrderedDict()
         self._responses: OrderedDict[tuple[str, str, str, str], Any] = OrderedDict()
+
+    def empty_peer(self) -> "SnapshotRing":
+        """Create an independent cache that reads this ring's history revision."""
+
+        def history_revision() -> int:
+            with self._lock:
+                return self._current_history()
+
+        return SnapshotRing(
+            self.max_entries,
+            self._ttl,
+            clock=self._clock,
+            history_revision_fn=history_revision,
+            max_responses=self._max_responses,
+        )
 
     def _evict(self, revisions: set[str]) -> int:
         if self._latest_built_revision in revisions:
@@ -127,7 +142,7 @@ class SnapshotRing:
             entry = SnapshotEntry(revision, key, self._clock(), stamp, history, deepcopy(payload))
             self._entries[revision] = entry
             self._latest_built_revision = revision
-            if len(self._entries) > self._max_entries:
+            if len(self._entries) > self.max_entries:
                 self._evict({next(iter(self._entries))})
             return deepcopy(entry)
 

@@ -1464,12 +1464,12 @@ def _is_link(path: Path) -> bool:
     )
 
 
-def _read(path: Path) -> Any:
+def _read_bytes(path: Path) -> bytes:
     if _is_link(path.parent) or _is_link(path):
         raise OSError("linked portfolio store paths are not accepted")
     descriptor = regular_open(path, os.O_RDONLY | flags("O_NOFOLLOW", "O_NONBLOCK", "O_CLOEXEC"))
     with os.fdopen(descriptor, "rb") as stream:
-        return json.load(stream)
+        return stream.read()
 
 
 def _write(path: Path, content: Mapping[str, object]) -> None:
@@ -1520,9 +1520,14 @@ class Store:
     def load(self, key: str) -> Portfolio:
         """The key's current set. Raises `NotStored` when there is none and `StoreError` when
         the file cannot be read or was written by another version."""
+        return self.load_with_source(key)[0]
+
+    def load_with_source(self, key: str) -> tuple[Portfolio, bytes]:
+        """Return the holdings and the exact bytes used to decode them from one file handle."""
         path = self._path(key)
         try:
-            stored = _read(path)
+            source = _read_bytes(path)
+            stored = json.loads(source)
             if type(stored["schema"]) is not int or stored["schema"] not in READS:
                 raise StoreError(
                     f"The stored portfolio '{key}' cannot be read: it was written as version "
@@ -1538,7 +1543,7 @@ class Store:
                 f"The stored portfolio '{key}' cannot be read: its file is damaged or is not a "
                 "stored portfolio."
             ) from error
-        return found
+        return found, source
 
     def keys(self) -> tuple[str, ...]:
         """Every key with a stored set or a recorded failure, in name order."""
@@ -1557,7 +1562,7 @@ class Store:
         """The failed refresh recorded since the key's current set was stored, if any."""
         path = self._path(key, ".failure.json")
         try:
-            stored = _read(path)
+            stored = json.loads(_read_bytes(path))
             return Failure(str(stored["message"]), _utc(datetime.fromisoformat(stored["at"])))
         except (FileNotFoundError, NotADirectoryError):
             return None
@@ -1567,15 +1572,17 @@ class Store:
             ) from error
 
 
-def _summary(store: Store, key: str, scope: Scope) -> Summary:
-    """The key's listing: its stored set, its recorded failure, and what of either cannot be read
-    (a damaged failure record does not hide a good set)."""
+def _listed_set(
+    store: Store, key: str, scope: Scope
+) -> tuple[Summary, Portfolio | None, bytes | None]:
+    """Build the listing from the same holdings read returned to the caller."""
     known = STANDING.get(key) if scope == "standing" else None
     listed = Summary(key, known.name if known else key, known.kind if known else None, scope)
     errors: list[str] = []
     found: Portfolio | None = None
+    source: bytes | None = None
     try:
-        found = store.load(key)
+        found, source = store.load_with_source(key)
     except NotStored:
         pass
     except StoreError as error:
@@ -1593,7 +1600,11 @@ def _summary(store: Store, key: str, scope: Scope) -> Summary:
             stored_at=found.stored_at,
             positions=len(found.positions),
         )
-    return replace(listed, error=" ".join(errors) or None)
+    return replace(listed, error=" ".join(errors) or None), found, source
+
+
+def _summary(store: Store, key: str, scope: Scope) -> Summary:
+    return _listed_set(store, key, scope)[0]
 
 
 # --- Questions -----------------------------------------------------------------------------------

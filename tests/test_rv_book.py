@@ -126,6 +126,31 @@ def test_a_percent_formatted_cell_reads_as_the_figure_shown():
     assert row.values["Margin"] == RvValue(Decimal("1.25"))
 
 
+@pytest.mark.parametrize(
+    ("written", "number_format", "display", "has_bp_basis"),
+    [
+        (0.035, "General", RvValue(Decimal("0.035")), False),
+        (-0.035, "General", RvValue(Decimal("-0.035")), False),
+        (0, "General", RvValue(Decimal(0)), False),
+        (400, "General", RvValue(Decimal(400)), True),
+        (1, "General", RvValue(Decimal(1)), True),
+        (-1, "General", RvValue(Decimal(-1)), True),
+        (0.04, "0.00%", RvValue(None, token="4%"), False),
+    ],
+)
+def test_discount_margin_basis_at_one_bp(written, number_format, display, has_bp_basis):
+    book = Workbook()
+    sheet = book.active
+    sheet.append(WRITTEN)
+    sheet.append([written if name == "Mid 3Y DM" else SAMPLE.get(name) for name in WRITTEN])
+    sheet.cell(row=2, column=WRITTEN.index("Mid 3Y DM") + 1).number_format = number_format
+    buffer = BytesIO()
+    book.save(buffer)
+    (row,) = parse_rv_book(buffer.getvalue(), read_at=ONE).issuer_rows()
+    assert row.values["Mid 3Y DM"] == display
+    assert row.mid_3y_dm_non_percent is has_bp_basis
+
+
 def test_text_in_a_numeric_column_is_not_supplied_and_keeps_its_text():
     row = parse_rv_book(one_row(Bid="n/a soon", Ask="1,000"), read_at=ONE).tab("tab").rows[0]
     assert row.values["Bid"] == RvValue(None, token="n/a soon")

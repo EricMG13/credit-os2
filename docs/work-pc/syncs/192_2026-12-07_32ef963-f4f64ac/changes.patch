@@ -1,0 +1,4078 @@
+diff --git a/VERIFICATION.md b/VERIFICATION.md
+index d25d5d7cc..b1d5e41e2 100644
+--- a/VERIFICATION.md
++++ b/VERIFICATION.md
+@@ -4,6 +4,14 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
+ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
+ `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
+ 
++## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
++
++- **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
++- **Reviews:** Codex adversary review 2 Medium (CP-1 crossing suppressed on tranche replacement; false crossing on RV row swap), fixed and re-reviewed pass; pre-merge `mx-architect` (Fable 5.2) pass, 0 High/Medium. Lows L1 (owner's screen hidden under schema 2 after its watchlist is unshared), L2, L3 parked for the end batch.
++- **Checks:** scoped Coverage/screens/HTTP suite with sockets 1,507 passed on `0904a4a70`; frozen evaluator key sha256 `9f1ff3da…` unchanged; lint-imports 5 kept; quality gate 0 findings.
++- **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
++- **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
++
+ ## 2026-12-07 — Intel email sanitizer (#513)
+ 
+ - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
+@@ -12,6 +20,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
+ - **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
+ - **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
+ 
++
+ ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
+ 
+ - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
+diff --git a/docs/superpowers/specs/2026-12-05-coverage-workbench.md b/docs/superpowers/specs/2026-12-05-coverage-workbench.md
+index db2e02289..cf10dcb2f 100644
+--- a/docs/superpowers/specs/2026-12-05-coverage-workbench.md
++++ b/docs/superpowers/specs/2026-12-05-coverage-workbench.md
+@@ -148,7 +148,7 @@ Rather than discarding prior reads on every refresh (`DELETE FROM tabs` at `reac
+ ### 4.1 Immutable Snapshot Ring, Cache Isolation & Alert Concurrency
+ - **Retained Snapshot Ring & Purge Eviction (`R6-D`):** Bounded LRU of up to **8 immutable `SnapshotRevision` projections** (`TTL = 15 min`), keyed over `(library_revision, market_read_at, market_catalog_version, market_history_revision, standing_store_revision, run_portfolio_revisions, signal_store_revision, utc_hour, caller_watchlist_revision)`. `Purge stored RV history` synchronously evicts all ring entries with `market_history_revision < current_market_history_revision`, and every revision-addressed endpoint (`/trace`, `/query`, `/series`, `/compare`, `/export`, `/issuer/<key>`) validates `entry.market_history_revision == current_market_history_revision` on access. Requesting an evicted or pre-purge `snapshotRevision` immediately returns **`410 Gone`** `{error: "snapshot_expired", currentRevision}`.
+ - **Caller-Isolated Projection & Endpoint-Normalized Response Cache:** The immutable `SnapshotProjection` caches per `snapshotRevision`; any optional response cache keys strictly by **`(snapshotRevision, caller_principal_key, endpoint_name, canonical_request_hash)`** hashing the **complete normalized payload for that endpoint** (full `QuerySpec` for `/query`; entities, cohorts, metrics, periodKind, range, transform, and clip for `/series`; selected IDs and benchmark for `/compare`; issuer key, scope, and recommendationReference for `/issuer/<key>`) so neither callers nor endpoints nor different metric requests can collide.
+-- **Full-Universe Evaluation & Compare-and-Swap Alerts:** `evaluate_query()` evaluates the full authorized universe BEFORE sorting/pagination. Alert commits preserve `accounts/screens.py:494`'s **compare-and-swap on BOTH `screen.revision` AND prior `baseline_state` hash** (preventing duplicate alerts from concurrent runs). First evaluation writes baseline with zero alerts; outage on a predicate's required source skips evaluation and retains prior baseline; per-screen exceptions isolate cleanly (bounded 3 retries, never resetting `Evaluator._seen`).
++- **Full-Universe Evaluation & Compare-and-Swap Alerts:** `evaluate_query()` evaluates the full authorized universe BEFORE sorting/pagination. Alert commits preserve `accounts/screens.py:494`'s **compare-and-swap on BOTH `screen.revision` AND prior `baseline_state` hash** (preventing duplicate alerts from concurrent runs). First evaluation writes baseline with zero alerts; outage on a predicate's required source skips evaluation and retains prior baseline; per-screen exceptions isolate cleanly (bounded 3 retries, never resetting `Evaluator._seen`). D-W3-05 allows a latest-period CP-1 ratio alert across advancing periods with the same canonical period kind and recorded matching consolidation basis, unit and currency. A period without comparable prior evidence establishes a new baseline.
+ 
+ ### 4.2 Role × Action × Object Authorization Matrix (All Scopes & References)
+ Enforces session/local-user auth (`401`), **`Host`/`Origin`/`Sec-Fetch-Site` checks on all read POSTs & writes** (`http_base.py:361`), explicit verb registration (`405` JSON + `Allow`), and independent authorization of **BOTH `scope` AND `recommendationReference`** across `/meta`, `/query`, `/series`, `/compare`, `/export`, `/issuer/<key>`, `/trace`, Shared Views, and Background Evaluation:
+@@ -172,7 +172,7 @@ Enforces session/local-user auth (`401`), **`Host`/`Origin`/`Sec-Fetch-Site` che
+ ### 4.4 Versioned Wire Contract & Literal v1 → v2 Saved Screen Migration
+ - **Routes:** `GET /connected/coverage/meta`, `POST /connected/coverage/{query,series,compare,export}`, `GET /connected/coverage/issuer/<key>`, `GET /connected/coverage/trace/<id>`, `GET,POST /connected/watchlists`, `GET,PUT,DELETE /connected/watchlists/<id>`, `GET,POST /connected/screens`, `GET,PUT,DELETE /connected/screens/<id>`.
+ - **Error Envelopes:** `{ "error": "code", "message": "reader-safe text", "currentRevision"?: "..." }` (`400`, `401`, `403`, `404`, `405`, `409` stale revision, `410` expired snapshot, `413` over budget, `503` busy).
+-- **Response Envelopes & Versioned Read/Write Contract (`R5-A`):** Read endpoints under `/connected/coverage/*` return `{ schemaVersion: 2, snapshotRevision, generatedAt, warnings: [...], data: {...} }` with `totalCount`, `excludedCounts`, and typed `{ value, display, unit, origin: "stated"|"computed", gapReason?, traceId }` cells. **`GET /connected/screens` (default v1)** returns `{"screens": [...], "omittedV2Only": k}` containing **ONLY v1-representable screens** (`scope.kind == "all"`, `recommendationReference.kind == "none"`, and v1-expressible filters, with single-object `sort: {field, dir} | null` and legacy column/field IDs matching `web/src/pages/connected/coverage/screens.ts:13`), so old clients never misapply Fund/Watchlist/RecRef screens to All Coverage. A legacy v1 `PUT /connected/screens/<id>` targeting a v2-only screen is **refused with `409 Conflict` (`{"error": "v2_screen_requires_schema_2"}`)**, preserving both selectors and alert membership. V2 Coverage clients pass `?schema=2` (or header `X-Coverage-Schema: 2`) to read and write all `schemaVersion: 2` screens.
++- **Response Envelopes & Versioned Read/Write Contract (`R5-A`):** Read endpoints under `/connected/coverage/*` return `{ schemaVersion: 2, snapshotRevision, generatedAt, warnings: [...], data: {...} }` with `totalCount`, `excludedCounts`, and typed `{ value, display, unit, origin: "stated"|"computed", gapReason?, traceId }` cells. **`GET /connected/screens` (default v1)** returns `{"screens": [...], "omittedV2Only": k}` containing **ONLY v1-representable screens** (`scope.kind == "all"`, `recommendationReference.kind == "none"`, and v1-expressible filters, with single-object `sort: {field, dir} | null` and legacy column/field IDs matching `web/src/pages/connected/coverage/screens.ts:13`), so old clients never misapply Fund/Watchlist/RecRef screens to All Coverage. A legacy v1 `PUT /connected/screens/<id>` targeting a v2-only screen is **refused with `409 Conflict` (`{"error": "v2_screen_requires_schema_2"}`)**, preserving both selectors and alert membership. V2 Coverage clients pass `?schema=2` (or header `X-Coverage-Schema: 2`) to read and write all `schemaVersion: 2` screens. **Owner clarification (2026-12-06, D-W3-04):** Enable schema-2 collection GET and POST at `/connected/screens?schema=2`.
+ - **Literal v1 → v2 Screen Migration & Legacy `PUT` Compatibility (Verified Against Both `accounts/screens.py:132-243` AND `react_frontend/screens.py:1084` `_check_levels()`):**
+   - *Valid v1 input:* `{"name":"HY Watch","shared":false,"deskDefault":false,"view":"trend","periodGroup":"FY/2024-Q4","columns":["fact:cp-1/coverage-data/net-leverage","mkt:dm"],"sort":{"field":"fact:cp-1/coverage-data/net-leverage","dir":"desc"},"filters":{"rating":{"basis":"composite","values":["B"]},"sector":["Communications"],"sectorL1":[],"sectorL2":[],"tenor":[],"ranges":{"cp-1/coverage-data/net-leverage":{"min":"4","max":null}},"trend":null,"pathway":[],"state":["Delivered"],"news7d":false},"notify":{"membership":true,"levels":[{"field":"cp-1/coverage-data/net-leverage","op":"above","level":"5.0"}],"news":false}}` (baseline stored separately in `baselines(screen_id, revision, state)`).
+   - *Deterministic v2 migrated record:* `{"schemaVersion":2,"name":"HY Watch","shared":false,"deskDefault":false,"lens":"charts_compare","subView":"trends","scope":{"kind":"all"},"recommendationReference":{"kind":"none"},"period":{"mode":"group","groupId":"FY/2024-Q4"},"columns":["cp1.ratio.net_lev","rv.mid_3y_dm"],"sort":[{"field":"cp1.ratio.net_lev","dir":"desc"},{"field":"issuer.key","dir":"asc"}],"filter":{"op":"and","children":[{"field":"run.state","op":"in","values":["Delivered"]},{"field":"run.sector","op":"in","values":["Communications"]},{"field":"rating.bucket","op":"in","values":["B"]},{"field":"cp1.ratio.net_lev","op":"between","min":"4","max":null,"includeMissing":false}]},"instrumentMatchMode":"same_tranche","notify":{"membership":true,"levels":[{"field":"cp1.ratio.net_lev","op":"above","level":"5.0"}],"news":false}}` *(note: legacy `filters.sector` maps strictly to **`run.sector`** preserving exact v1 membership, while `filters.sectorL1`/`sectorL2` map to `taxonomy.l1`/`taxonomy.l2`; `baselines` table retained with `(value, unit)`)*.
+diff --git a/react_frontend/__init__.py b/react_frontend/__init__.py
+index 9f2053312..6a7053170 100644
+--- a/react_frontend/__init__.py
++++ b/react_frontend/__init__.py
+@@ -10,10 +10,10 @@ import re
+ import sys
+ import threading
+ from collections.abc import Iterator, Mapping
+-from contextlib import closing, contextmanager
++from contextlib import ExitStack, closing, contextmanager
+ from datetime import UTC, datetime
+ from pathlib import Path
+-from typing import Any, Literal, NamedTuple
++from typing import Any, Literal, NamedTuple, Unpack
+ from urllib.parse import SplitResult, parse_qs, unquote, urlsplit
+ 
+ from deploy_vii.contracts import PATHWAY_CAP_USD, PathwayId
+@@ -56,10 +56,11 @@ from . import (
+     signal_host,
+     sources,
+ )
+-from .coverage_engine import http_routes, live_builder, watchlist_routes
++from .coverage_engine import http_routes, live_builder, screens_v2_eval, watchlist_routes
+ from .coverage_engine.authz import CoverageAuthorizer, Principal, ScreenAccessPolicy
+ from .coverage_engine.live_builder import run_owner_lookup
+ from .coverage_engine.service import CoverageService
++from .coverage_engine.signal_projection import projection_path
+ from .library_cards import (
+     calendar_payload,
+     lead_summary,
+@@ -1020,39 +1021,52 @@ def _screen_notifications(
+     layout: Layout,
+     desk: market.Desk | None,
+     hosted: signal_host.SignalHost | None,
++    **options: Unpack[screens_v2_eval.Options],
+ ) -> Iterator[None]:
+     """Run the notification evaluator beside the live application (never in the read-only
+     preview or synthetic mode, which have no market desk)."""
+     if store is None or desk is None:
+         yield
+         return
++    signal_root = hosted.loop.root if hosted is not None else None
++    service = options.get("v2_service")
+     sources = screens.Sources(
+         scope=lambda: _admitted_scope(layout, None),
+         library=lambda: _library_issuers(layout),
+         coverage=coverage.coverage,
+         desk=desk,
+         read_at=lambda: desk.snapshot().read_at,
+-        signal_root=hosted.loop.root if hosted is not None else None,
++        signal_root=signal_root,
+         publication=layout.engine / "library" / "data.js",
++        watchlists=service.watchlist_store if service else None,
++        portfolios=lambda: live_builder._portfolio_revisions(layout, False),
++        signal_projection_path=projection_path(signal_root) if signal_root else None,
+     )
+-    with screens.notifications(store, sources):
++    with screens.notifications(store, sources, **options):
+         yield
+ 
+ 
+-@contextmanager
++def _account_lookup(accounts: Path | None, account_id: int) -> account_store.Account | None:
++    if accounts is None:
++        return None
++    with closing(account_store.open_db(accounts, create=False)) as db:
++        return account_store.account_by_id(db, account_id)
++
++
+ def _coverage_resources(
++    resources: ExitStack,
+     layout: Layout,
+-    desk: market.Desk | None,
+-    signal_root: Path | None,
++    hosted: signal_host.SignalHost | None,
+     accounts: Path | None,
+-    *,
+     preview: bool,
+-) -> Iterator[tuple[WatchlistStore | None, CoverageService, http_base.AdmissionGate]]:
++) -> tuple[market.Desk | None, WatchlistStore | None, CoverageService, http_base.AdmissionGate]:
++    desk = resources.enter_context(market.running_desk(layout.root, live=not preview))
+     watchlists = WatchlistStore(accounts) if accounts is not None else None
+-    deps = live_builder.LiveDeps(layout, desk, signal_root, watchlists, preview)
++    root = hosted.loop.root if hosted else None
++    deps = live_builder.LiveDeps(layout, desk, root, watchlists, preview)
+     cov, reader = live_builder.make_coverage_service(deps)
+-    with closing(reader), closing(http_base.AdmissionGate()) as gate:
+-        yield watchlists, cov, gate
++    resources.callback(reader.close)
++    return desk, watchlists, cov, resources.enter_context(closing(http_base.AdmissionGate()))
+ 
+ 
+ @contextmanager
+@@ -1134,32 +1148,24 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+     )
+     context = _form_template(synthetic=synthetic)
+     scheduler = _connected_scheduler(root, launcher, copilot_models)
+-    context["copilot_models"] = scheduler.model_choices
+-    rv_configured = None if preview else sector_rv_refresh.is_refresh_configured(environment)
++    caps = {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()}
+     screen_db = (
+         _screen_store(accounts, scheduler.layout, local_account, preview=preview)
+         if accounts is not None
+         else None
+     )
+-    with (
+-        closing(scheduler),
+-        market.running_desk(root, live=not preview) as market_desk,
+-        _coverage_resources(
+-            scheduler.layout,
+-            market_desk,
+-            hosted.loop.root if hosted is not None else None,
+-            accounts,
+-            preview=preview,
+-        ) as (watchlist_store, cov_service, gate),
+-    ):
++    with closing(scheduler), ExitStack() as resources:
++        market_desk, watchlist_store, cov_service, gate = _coverage_resources(
++            resources, scheduler.layout, hosted, accounts, preview
++        )
+         handler = _handler(
+             _AppRoutes(
+                 dist,
+                 page,
+-                context,
+-                {pathway: str(amount) for pathway, amount in PATHWAY_CAP_USD.items()},
++                dict(context, copilot_models=scheduler.model_choices),
++                caps,
+                 hosted,
+-                rv_configured,
++                None if preview else sector_rv_refresh.is_refresh_configured(environment),
+                 market_desk,
+                 screen_db,
+                 watchlist_store,
+@@ -1185,7 +1191,15 @@ def make_server(  # noqa: PLR0913 - explicit launcher, mode and server options
+             server.public = None if hosted is None else public_sources.Desk(root)
+             server.coverage_v2 = cov_service
+             server.market_desk, server.unnamed_local_user = market_desk, _unnamed(local_account)
+-            with _screen_notifications(screen_db, scheduler.layout, market_desk, hosted):
++            with _screen_notifications(
++                screen_db,
++                scheduler.layout,
++                market_desk,
++                hosted,
++                v2_service=cov_service,
++                local_user_id=handler.local_user_id,
++                account_lookup=lambda account_id: _account_lookup(accounts, account_id),
++            ):
+                 yield server
+ 
+ 
+diff --git a/react_frontend/coverage_engine/authz.py b/react_frontend/coverage_engine/authz.py
+index e59b10071..b70047437 100644
+--- a/react_frontend/coverage_engine/authz.py
++++ b/react_frontend/coverage_engine/authz.py
+@@ -8,7 +8,12 @@ from collections.abc import Callable, Mapping
+ from dataclasses import dataclass
+ from typing import Any, Literal
+ 
+-from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ShareVerdict, ViewState
++from deploy_workflow.accounts.screens import (
++    SHARE_POLICY_MESSAGE,
++    AccessUnavailable,
++    ShareVerdict,
++    ViewState,
++)
+ from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
+ from deploy_workflow.accounts.watchlists import Forbidden, Missing, WatchlistStore
+ 
+@@ -42,6 +47,7 @@ class SharePolicyError(ValueError):
+ class Principal:
+     account: Account | None
+     mode: Literal["account", "local_user", "preview"]
++    background: bool = False
+ 
+ 
+ def _check_principal(principal: Principal) -> None:
+@@ -191,6 +197,13 @@ class CoverageAuthorizer:
+             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
+         return True, None
+ 
++    def background_watchlists(
++        self, principal: Principal, scope: Mapping[str, Any], ref: Mapping[str, Any]
++    ) -> dict[str, dict[str, Any]]:
++        self.authorize_query_request(principal, scope, ref)
++        store, account = self._watchlists, principal.account
++        ids = {s["watchlistId"] for s in (scope, ref) if s["kind"] == "watchlist"}
++        return {key: store.get(account, key) for key in ids} if store and account else {}
+ 
+ def _standing(selector: Mapping[str, Any], kind: str) -> bool:
+     key = selector.get("key")
+@@ -241,6 +254,20 @@ class ScreenAccessPolicy:
+             return verdict
+         return "denied"
+ 
++    def authorize_query(
++        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> None:
++        """Forward a saved-screen requester's selectors through the existing query policy."""
++        try:
++            account = self._lookup(viewer)
++        except _LOOKUP_ERRORS as error:
++            _LOG.warning("screen query check failed closed for viewer %s: %r", viewer, error)
++            raise AccessUnavailable("The access check could not be completed (503).") from error
++        if account is None:
++            raise AuthzDenied(404, "Screen not found.")
++        principal = Principal(account, self._mode(viewer))
++        self._authorizer.authorize_query_request(principal, scope, reference)
++
+     def may_share(
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> ShareVerdict:
+diff --git a/react_frontend/coverage_engine/live_builder.py b/react_frontend/coverage_engine/live_builder.py
+index 17dc09bf9..86b4c67ad 100644
+--- a/react_frontend/coverage_engine/live_builder.py
++++ b/react_frontend/coverage_engine/live_builder.py
+@@ -82,11 +82,11 @@ def _valid_output(output: object) -> bool:
+ 
+ def _publication(layout: Layout) -> Row:
+     if _library_file(layout) is None or (published := admission.published(layout)) is None:
+-        return {"catalogue": {"real": []}, "workspace": {"runs": {}}}
++        return {"catalogue": {"real": []}, "workspace": {"runs": {}}, "publicationLoaded": False}
+     workspace = published["workspace"]
+     outputs = {key: out for key, out in workspace.get("outputs", {}).items() if _valid_output(out)}
+     workspace = dict(workspace, outputs=outputs, models=workspace.get("models") or ())
+-    return admission.admitted(dict(published, workspace=workspace), layout)
++    return admission.admitted(dict(published, workspace=workspace, publicationLoaded=True), layout)
+ 
+ 
+ def _digest(value: object) -> str:
+@@ -151,7 +151,7 @@ def build_snapshot_key(
+     store, account = deps.watchlist_store, principal.account
+     watchlist = "none"
+     preview = deps.preview or principal.mode == "preview"
+-    if store is not None and account is not None and not preview:
++    if store is not None and account is not None and not preview and not principal.background:
+         watchlist = _digest(store.list_for(account))
+     standing_revision, revisions = _portfolio_revisions(layout, preview)
+     return SnapshotKey(
+@@ -343,6 +343,7 @@ def build_live_universe(
+         rows.append(row)
+     return {
+         "universe": rows,
++        "publicationLoaded": pub["publicationLoaded"],
+         "rvLoaded": bool(snap and snap.book),
+         "signalState": signal.state,
+         "signalStories": stories,
+diff --git a/react_frontend/coverage_engine/live_market.py b/react_frontend/coverage_engine/live_market.py
+index b8ace1bbe..ee2b0334c 100644
+--- a/react_frontend/coverage_engine/live_market.py
++++ b/react_frontend/coverage_engine/live_market.py
+@@ -130,6 +130,8 @@ def market_fields(
+             representative = coverage_market._senior(rated) or legs[0]
+             excluded = {"key", "composite", "tab", "line", "tabKind", "identity", "identityReason"}
+             fields[key] = {k: v for k, v in representative.items() if k not in excluded}
++            if representative["identity"] in _IDENTITY_PREFIX:
++                fields[key]["_representativeTranche"] = representative["key"]
+             fields[key]["tranches"] = legs
+     return fields
+ 
+diff --git a/react_frontend/coverage_engine/query_engine.py b/react_frontend/coverage_engine/query_engine.py
+index 9ad51d09a..096235d8d 100644
+--- a/react_frontend/coverage_engine/query_engine.py
++++ b/react_frontend/coverage_engine/query_engine.py
+@@ -62,7 +62,7 @@ _RV_NUMERIC = (
+     "ΔYTD",
+ )
+ _RV_SIZE_FIELDS = ("rv.Size", "rv.size")
+-_NUMERIC = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
++NUMERIC_FIELDS = {"rating.rank", "rec.credit_score", "rec.valuation_score", *_RV_SIZE_FIELDS} | {
+     f"rv.{name}" for name in _RV_NUMERIC
+ }
+ _ORDERED = {"gte": ge, "lte": le, "gt": gt, "lt": lt}
+@@ -75,10 +75,21 @@ _ALIASES = {
+     "quote_date": "quoteDate",
+     "zSpread": "z_spread",
+     "net_lev": "net_leverage",
++    "gross_lev": "total_debt_to_ebitda",
++    "int_cov": "ebitda_to_cash_interest",
+     "bloomberg": "Bloomberg",
+     "figi": "FIGI",
+ }
+ _SIZE_CURRENCIES = {"$": "USD", "€": "EUR", "£": "GBP", "CHF": "CHF"}
++_LEV = ("net_debt_to_ebitda", "net_leverage", "net_lev")
++_ALERT_UNITS = {
++    **dict.fromkeys(("rv.mid_3y_dm", "rv.oas", "rv.z_spread", "rv.zSpread"), "bps"),
++    **dict.fromkeys(("rv.mid_ytm", "rv.ytw", "rv.Coupon", "rv.Margin"), "%"),
++    **dict.fromkeys(("rv.bid", "rv.ask", "rv.Mid", "rv.Δ1D", "rv.Δ1W", "rv.Δ1M", "rv.ΔYTD"), "pts"),
++    **dict.fromkeys(_RV_SIZE_FIELDS, "$m"),
++    "rating.rank": "rank",
++    **dict.fromkeys(("rec.credit_score", "rec.valuation_score"), "score"),
++}
+ 
+ 
+ class QueryError(ValueError):
+@@ -109,7 +120,11 @@ def _allowed(field: object) -> TypeGuard[str]:
+ 
+ 
+ def _is_numeric_field(field: str) -> bool:
+-    return field in _NUMERIC or field.startswith(_NUMERIC_PREFIXES)
++    return field in NUMERIC_FIELDS or field.startswith(_NUMERIC_PREFIXES) or legacy_field(field)
++
++
++def legacy_field(field: str) -> bool:
++    return field.startswith("legacy:") or ("/" in field and not _allowed(field))
+ 
+ 
+ def _number(value: object) -> Decimal | None:
+@@ -122,30 +137,29 @@ def _number(value: object) -> Decimal | None:
+     return number if an.finite(number) else None
+ 
+ 
+-def _check_leaf(node: Mapping[str, Any], op: str) -> None:
++def _check_leaf(node: Mapping[str, Any], op: str, *, legacy: bool = False) -> None:
+     field = node.get("field")
+-    if not _allowed(field):
++    if not isinstance(field, str) or not (_allowed(field) or legacy and legacy_field(field)):
+         raise QueryError("invalid_field")
+     if op not in _NUMERIC_OPS and op not in (*_EQUALITY_OPS, "contains_literal", "is_missing"):
+         raise QueryError("unknown_operator")
+-    if op == "between" and "unit" in node and not isinstance(node["unit"], str):
+-        raise QueryError("invalid_predicate")
+     equality = op in _EQUALITY_OPS
+     flags = equality and field.startswith("completeness.")
+     numeric = (equality or op in _NUMERIC_OPS) and _is_numeric_field(field)
+-    for arg in _predicate_args(node, op):
++    for arg in _predicate_args(node, op, legacy=legacy and field.startswith("legacy:")):
+         if not (numeric and equality and isinstance(arg, str) and arg in _MISSING):
+             _check_bound(arg, flags=flags, numeric=numeric)
+ 
+ 
+-def _predicate_args(node: Row, op: str) -> Sequence[object]:
++def _predicate_args(node: Row, op: str, *, legacy: bool) -> Sequence[object]:
+     if op == "in":
+         if not isinstance(values := node.get("values"), list):
+             raise QueryError("invalid_predicate")
+         return values
+     if op == "between":
+         lo, hi = node.get("min"), node.get("max")
+-        if lo is None and hi is None:
++        unit = node.get("unit", "")
++        if not isinstance(unit, str) or (lo is hi is None and not (legacy and unit.strip())):
+             raise QueryError("invalid_predicate")
+         return lo, hi
+     if op == "is_missing":
+@@ -209,9 +223,14 @@ def validate_query_spec(spec: Mapping[str, Any]) -> dict[str, Any]:
+     return dict(spec)
+ 
+ 
++def _field_keys(group: str, key: str) -> tuple[str, ...]:
++    keys = (key, _ALIASES.get(key, key))
++    return tuple(dict.fromkeys((*keys, *_LEV))) if group == "cp1.ratio" and key in _LEV else keys
++
++
+ def _field_record(row: Row, field: str, period: object) -> Any:
+     if not _allowed(field):
+-        return None
++        return row.get(field) if legacy_field(field) else None
+     if prefix := _prefix(field):
+         group, key = prefix[:-1], field[len(prefix) :]
+     else:
+@@ -233,16 +252,21 @@ def _field_record(row: Row, field: str, period: object) -> Any:
+     if field in _RV_SIZE_FIELDS:
+         key, alias = "Size", "size"
+     nested = data.get(key, data.get(alias)) if isinstance(data, Mapping) else None
++    if group == "cp1.ratio" and nested is None and key in _LEV and isinstance(data, Mapping):
++        nested = next((data[k] for k in _field_keys(group, key) if data.get(k) is not None), None)
+     if group == "cp1.ratio" and period not in (None, ""):
+         return nested
+     return row.get(_FIELDS.get(field, field), nested)
+ 
+ 
+ def _field_unit(row: Row, field: str, period: object) -> str | None:
++    units = row.get("units") or {}
+     if field in _RV_SIZE_FIELDS:
+         rv = row.get("rv") or {}
++        explicit = units.get(field) or units.get("rv.Size") or units.get("rv.size")
+         currency = (
+-            rv.get("size_currency")
++            explicit
++            or rv.get("size_currency")
+             or rv.get("sizeCurrency")
+             or row.get("size_currency")
+             or row.get("currency")
+@@ -252,9 +276,9 @@ def _field_unit(row: Row, field: str, period: object) -> str | None:
+     if record is None and field.startswith("cp1.ratio.") and period not in (None, ""):
+         return None
+     prefix, _, suffix = field.rpartition(".")
+-    canonical = f"{prefix}.{_ALIASES.get(suffix, suffix)}" if prefix else field
+-    units = row.get("units") or {}
+-    fallback = units.get(field, units.get(canonical, row.get(f"{field}.unit", row.get("unit"))))
++    names = (f"{prefix}.{k}" for k in _field_keys(prefix, suffix)) if prefix else (field,)
++    fb = row.get(f"{field}.unit", row.get("unit"))
++    fallback = next((units[k] for k in names if units.get(k) is not None), fb)
+     unit = record.get("unit", fallback) if isinstance(record, Mapping) else fallback
+     return unit if isinstance(unit, str) and unit else None
+ 
+@@ -264,6 +288,14 @@ def field_unit(row: Row, field: str, period: object = None) -> str | None:
+     return _field_unit(row, field, period)
+ 
+ 
++def alert_unit(row: Row, field: str, period: str | None) -> str | None:
++    """Unit of a level alert, including implicit units of live Coverage measures."""
++    if field in _RV_SIZE_FIELDS:
++        row = dict(row, currency=None)  # trading currency alone does not state the size unit
++    default = "" if field.startswith("cp2.factor.") else _ALERT_UNITS.get(field)
++    return field_unit(row, field, period) or default
++
++
+ def _field(row: Row, field: str, period: object) -> Any:
+     value = _field_record(row, field, period)
+     value = value.get("value") if isinstance(value, Mapping) else value
+diff --git a/react_frontend/coverage_engine/screens_v2_eval.py b/react_frontend/coverage_engine/screens_v2_eval.py
+new file mode 100644
+index 000000000..51e4e72fd
+--- /dev/null
++++ b/react_frontend/coverage_engine/screens_v2_eval.py
+@@ -0,0 +1,396 @@
++"""Background evaluation from one authorized, unpaged Coverage snapshot."""
++
++from __future__ import annotations
++
++import logging
++import sqlite3
++from collections.abc import Callable, Iterable, Iterator
++from contextlib import contextmanager, nullcontext
++from dataclasses import dataclass, field, replace
++from datetime import datetime
++from decimal import Decimal
++from functools import cache, partial
++from typing import Any, TypedDict, cast
++
++from deploy_workflow.accounts import screens as store_mod
++from deploy_workflow.accounts import screens_v2
++from deploy_workflow.accounts.screens import Store
++from deploy_workflow.accounts.store import Account
++from deploy_workflow.accounts.watchlists import Missing
++from deploy_workflow.coverage_vocabulary import UnknownPeriod, period_key
++
++from .. import screens
++from ..failure_streak import FailureStreak
++from . import query_engine as qe
++from .authz import AuthzDenied, Principal
++from .query_engine import Row
++from .service import CoverageService
++from .service_projections import _LEGS, project_rows
++from .snapshot_store import SnapshotEntry, SnapshotExpired
++
++_LOGGER = logging.getLogger("react_frontend.screens")
++_DATA_ERRORS = (ValueError, TypeError, AttributeError, ArithmeticError, LookupError)
++_ERRORS = (*_DATA_ERRORS, OSError, sqlite3.Error, RuntimeError, SnapshotExpired)
++_MARKET = {"completeness.market", "maturity", "asset_class"}
++_SIGNAL = {"completeness.signal", "completeness.signal_7d"}
++type Pair = list[str]
++type Build = Callable[[], tuple[Row | None, Row | None]]
++type Streaks = dict[str, FailureStreak]
++type Told = dict[str, str]
++type Result = tuple[Row, list[dict[str, str]], store_mod.MarketMarks | None]
++type Values = dict[str, dict[str, Pair | None]]
++type Evaluation = tuple[Result | None, store_mod._EvaluationOptions]
++
++
++class Options(TypedDict, total=False):
++    v2_service: CoverageService | None
++    account_lookup: Callable[[int], Account | None]
++    local_user_id: int | None
++
++
++@dataclass
++class _Tick:
++    legacy: Callable[[], tuple[Row | None, Row | None]]
++    marks: store_mod.MarketMarks
++    now: datetime
++    entries: dict[Principal, str | Exception] = field(default_factory=dict)
++
++    def entry(self, service: CoverageService, principal: Principal) -> SnapshotEntry:
++        if isinstance(cached := self.entries.get(principal), Exception):
++            raise cached
++        if isinstance(cached, str) and (entry := service._live(cached)) is not None:
++            return entry
++        if principal not in self.entries and len(self.entries) == service.ring.max_entries:
++            del self.entries[next(iter(self.entries))]
++        try:
++            entry = service._resolve_entry(principal, None)
++        except _ERRORS as error:
++            self.entries[principal] = error
++            raise
++        self.entries[principal] = entry.revision
++        return entry
++
++
++def _log_skip(screen_id: str, reason: str, told: dict[str, str]) -> None:
++    if told.get(screen_id) != reason:
++        _LOGGER.info("Screen %s was not evaluated: %s.", screen_id, reason)
++        told[screen_id] = reason
++
++
++def _leaves(node: Row) -> Iterator[Row]:
++    if "field" in node:
++        yield node
++    for child in node.get("children", [node["child"]] if "child" in node else ()):
++        yield from _leaves(child)
++
++
++def _outage(screen: Row, fields: set[str], meta: Row, watchlist: Row | None) -> str | None:
++    if meta.get("publicationLoaded") is False:
++        return "publication unavailable"
++    fields = fields | {level["field"] for level in screen["notify"]["levels"]}
++    if not meta.get("rvLoaded") and (
++        fields & _MARKET
++        or any(f.startswith(("rv.", "rating.", "taxonomy.")) for f in fields)
++        or any(f.removeprefix("legacy:") in screens.MARKET_MEASURES for f in fields)
++        or screen["scope"]["kind"] == "sector"
++        or "instruments" in (screen.get("subView"), (watchlist or {}).get("kind"))
++    ):
++        return "it needs market data and no market read is available"
++    needs_news = fields & _SIGNAL or screen["notify"]["news"]
++    if needs_news and meta.get("signalState") not in ("ok", "empty"):
++        return "it needs Signal news and the projection is unavailable"
++    return None
++
++
++def _crossed(
++    op: str, line: Decimal, cur: object, old: object, *, require_ratio_basis: bool = False
++) -> Pair | None:
++    if not isinstance(cur, (list, tuple)) or not isinstance(old, (list, tuple)):
++        return None
++    if len(cur) < 2 or len(old) < 2 or cur[1] != old[1]:
++        return None
++    if require_ratio_basis and (len(cur) != 5 or cur[2:] != old[2:]):
++        return None
++    if screens._side(op, Decimal(cur[0]), line) and not screens._side(op, Decimal(old[0]), line):
++        return [str(cur[0]), str(cur[1])]
++    return None
++
++
++def _cell(row: Row, field: str, period: str | None, legacy: screens._Reply | None) -> Pair | None:
++    if legacy and qe.legacy_field(field):
++        return [str(c[0]), c[1]] if (c := legacy.alert_cell(field, _key(row))) else None
++    value = qe._number(qe._field(row, field, period))
++    unit = qe.alert_unit(row, field, period)
++    if value is None or unit is None:
++        return None
++    pair = [str(value), unit]
++    if period and field.startswith("cp1.ratio."):
++        record = qe._field_record(row, field, period)
++        if isinstance(record, dict) and (
++            grain := qe._period_grain(record.get("cohort_key"), tuple(period.split(":")))
++        ):
++            # The validated grain has a string basis, unit kind and currency.
++            pair.extend(cast(tuple[str, ...], grain[2:]))
++    return pair
++
++
++def _stories(item: Row) -> list[Row]:
++    return cast(list[Row], item.get("recent", item.get("items", item.get("stories", []))))
++
++
++def _advances_in_period_kind(previous: str | None, current: str | None) -> bool:
++    if previous is None or current is None:
++        return False
++    try:
++        old_kind, _, old_end = period_key(previous).partition(":")
++        new_kind, _, new_end = period_key(current).partition(":")
++    except UnknownPeriod:
++        return False
++    return old_kind == new_kind and old_end < new_end
++
++
++def _leg_crossing(level: Row, key: str, state: Row, before: Row) -> Pair | None:
++    field, op, line = level["field"], level["op"], Decimal(level["level"])
++    cur = state["legValues"].get(field, {}).get(key, {})
++    old = before.get("legValues", {}).get(field, {}).get(key, {})
++    legs = set(before.get("matchedLegs", {}).get(key, ())) | set(state["matchedLegs"].get(key, ()))
++    if field.startswith("rv."):
++        # Unresolved or conflicting identifiers distinguish rows only within one read.
++        legs = {leg for leg in legs if leg.startswith(("figi:", "bbg:"))}
++    hits = [
++        h for x in sorted(legs) if (h := _crossed(op, line, cur.get(x), old.get(x))) is not None
++    ]
++    return (min if op == "below" else max)(hits, key=lambda x: Decimal(x[0])) if hits else None
++
++
++def _issuer_crossing(
++    level: Row, key: str, state: Row, before: Row, *, advancing_ratio: bool
++) -> Pair | None:
++    field, op, line = level["field"], level["op"], Decimal(level["level"])
++    if field.startswith("rv."):
++        tranches = state.get("rvTranches", {})
++        old_tranches = before.get("rvTranches", {})
++        if key not in tranches or key not in old_tranches or tranches[key] != old_tranches[key]:
++            return None
++    alias = screens_v2._LEGACY_FIELDS.get(field, field.removeprefix("legacy:"))
++    values, units = before.get("values", {}), before.get("units", {})
++    prior = values.get(field, values.get(alias, {})).get(key)
++    if isinstance(prior, str):
++        prior = [prior.replace(",", ""), units.get(field, units.get(alias, {})).get(key)]
++    return _crossed(
++        op, line, state["values"][field].get(key), prior, require_ratio_basis=advancing_ratio
++    )
++
++
++def _crossing(level: Row, key: str, state: Row, before: Row, *, latest: bool) -> str | None:
++    field, op = level["field"], level["op"]
++    current, group = state.get("periods", {}).get(key), before.get("group")
++    default_prev = group.replace("/", ":", 1) if group else current
++    previous = before.get("periods", {}).get(key, default_prev)
++    issuer_ratio = field.startswith("cp1.ratio.")
++    advancing_ratio = issuer_ratio and current != previous
++    if advancing_ratio and not (latest and _advances_in_period_kind(previous, current)):
++        return None
++    if qe.legacy_field(field) and state.get("group") != group:
++        return None
++    if (
++        not issuer_ratio
++        and "legValues" in state
++        and ("legValues" in before or field.startswith("rv."))
++    ):
++        hit = _leg_crossing(level, key, state, before)
++    else:
++        hit = _issuer_crossing(level, key, state, before, advancing_ratio=advancing_ratio)
++    if hit is None:
++        return None
++    suffix = screens._unit_suffix(hit[1])
++    return f"{field} {hit[0]}{suffix}, crossed {op} {level['level']}{suffix}"
++
++
++def _notes(screen: Row, state: Row, before: Row, news: Row) -> Iterator[dict[str, str]]:
++    members, prior = set(state["members"]), set(before["members"])
++    names, notify = before.get("names", {}) | state.get("names", {}), screen["notify"]
++    latest = screen["period"]["mode"] == "latest"
++
++    def note(kind: str, key: str, message: str) -> dict[str, str]:
++        return {"kind": kind, "issuer": key, "issuerName": names.get(key, key), "message": message}
++
++    if notify["membership"]:
++        for kind, keys in (("entered", members - prior), ("left", prior - members)):
++            for key in sorted(keys):
++                yield note(kind, key, f"{names.get(key, key)} {kind} {screen['name']}")
++    for key in sorted(members | prior):
++        for level in notify["levels"]:
++            if message := _crossing(level, key, state, before, latest=latest):
++                yield note("level", key, message)
++    if notify["news"]:
++        old = before.get("stories", {})
++        for key in sorted(members & old.keys()):
++            headlines = {s["id"]: s["headline"] for s in _stories(news.get(key, {}))}
++            for sid in sorted(headlines.keys() - set(old[key])):
++                yield note("story", key, f"{names[key]} has a new Signal story: {headlines[sid]}")
++
++
++def _key(row: Row) -> str:
++    return cast(str, row.get("issuerKey", row["key"]))
++
++
++def _issuer_tranches(rows: Iterable[Row], tranches: dict[str, str | None]) -> Iterator[Row]:
++    for row in rows:
++        if tranche := row.get("_representativeTranche"):
++            tranches[row["key"]] = tranche
++        elif not any(row.get(field) for field in _LEGS):
++            # Explicit absence can match another read. Unresolved or older entries are missing.
++            tranches[row["key"]] = None
++        yield row
++
++
++def _state(screen: Row, rows: Iterable[Row], news: Row, legacy: screens._Reply | None) -> Row:
++    node, group = screen["filter"], screen["period"].get("groupId", "").replace("/", ":", 1)
++    legacy_fields = set()
++    for leaf in _leaves(node):  # the store validates the filter structure
++        qe._check_leaf(leaf, leaf["op"], legacy=legacy is not None)
++        if qe.legacy_field(leaf["field"]):
++            legacy_fields.add(leaf["field"])
++    matched_vals: Values = {level["field"]: {} for level in screen["notify"]["levels"]}
++    fallback_vals: Values = {metric: {} for metric in matched_vals}
++    leg_vals: dict[str, Values] = {metric: {} for metric in matched_vals}
++    matched_legs: dict[str, set[str]] = {}
++    names, periods = {}, {}
++    instruments = screen.get("subView") == "instruments"
++    rv_tranches: dict[str, str | None] = {}
++    if not instruments and any(metric.startswith("rv.") for metric in matched_vals):
++        rows = _issuer_tranches(rows, rv_tranches)
++    for row in project_rows(rows, screen["recommendationReference"], instruments):
++        key, leg = _key(row), cast(str, row["key"])
++        ratios = row.get("ratios") or (row.get("cp1") or {}).get("ratios") or {}
++        latest = row.get("latestPeriod")
++        period = group or latest or (next(reversed(ratios)) if ratios else None)
++        lookup_period = period if ratios or (group and group != latest) else None
++        cells = {
++            f: {"value": c[0], "unit": c[1]}
++            for f in legacy_fields
++            if legacy and (c := legacy.alert_cell(f, key))
++        }
++        signal_7d = bool(news.get(key, {}).get("count7d"))
++        complete = dict(row.get("completeness", {}), signal_7d=signal_7d)
++        matched = qe._matches(dict(row, completeness=complete, **cells), node, lookup_period)
++        if matched:
++            names[key] = row["name"]
++            matched_legs.setdefault(key, set()).add(leg)
++        if matched or key not in names:
++            periods[key] = period
++        for metric in matched_vals:
++            if (pair := _cell(row, metric, lookup_period, legacy)) is not None:
++                if instruments:
++                    leg_vals[metric].setdefault(key, {})[leg] = pair
++                found = (matched_vals if matched else fallback_vals)[metric]
++                found[key] = pair if found.get(key, pair) == pair else None
++    for metric, fallback in fallback_vals.items():
++        matched_vals[metric].update((k, v) for k, v in fallback.items() if k not in names)
++    stories = {key: sorted({s["id"] for s in _stories(news[key])}) for key in news.keys() & periods}
++    state: dict[str, Any] = {"names": names, "values": matched_vals, "periods": periods}
++    state.update(members=sorted(names), stories=stories, group=legacy.group if legacy else None)
++    if instruments and matched_vals:
++        state["matchedLegs"] = {k: sorted(v) for k, v in matched_legs.items()}
++        state["legValues"] = leg_vals
++    if rv_tranches:
++        state["rvTranches"] = rv_tranches
++    return state
++
++
++@dataclass
++class EvaluationPass:
++    service: CoverageService
++    lookup: Callable[[int], Account | None]
++    local_user_id: int | None
++    _v2_checked: dict[str, int] = field(default_factory=dict, init=False)
++    attempts: dict[str, tuple[int, int]] = field(default_factory=dict, init=False)
++
++    def __post_init__(self) -> None:
++        self.service = replace(self.service, ring=self.service.ring.empty_peer())
++
++    def _evaluate(self, item: Row, tick: _Tick, told: dict[str, str]) -> Evaluation:
++        screen = item["screen"]
++        opts: store_mod._EvaluationOptions = {"expected_baseline": item["raw_baseline"]}
++        if screen.get("schemaVersion") != 2:
++            return screens._evaluate_legacy_item(item, tick, told), opts
++        if (owner := self.lookup(item["owner"])) is None:
++            raise AuthzDenied(403, "Alert paused: owner is missing")
++        local = owner.id == self.local_user_id
++        principal = Principal(owner, "local_user" if local else "account", background=True)
++        scope, ref = screen["scope"], screen["recommendationReference"]
++        authorize = partial(self.service.authorizer.background_watchlists, principal, scope, ref)
++        lists = authorize()
++        entry = tick.entry(self.service, principal)
++        fields = {leaf["field"] for leaf in _leaves(screen["filter"])}
++        watchlist = lists.get(scope.get("watchlistId"))
++        if reason := _outage(screen, fields, entry.payload, watchlist):
++            _log_skip(screen["id"], reason, told)
++            return None, opts
++        news = {}
++        if screen["notify"]["news"] or fields & _SIGNAL:
++            news = entry.payload.get("signalStories", entry.payload.get("news", {}))
++        legacy_filter = bool(screen.get("trend") or any(map(qe.legacy_field, fields)))
++        if legacy_filter and screens_v2.is_v1_representable(screen):
++            found = screens._evaluate_legacy_item(item, tick, told, news)
++        else:
++            rows = self.service._rows(principal, entry, scope, watchlist)
++            found = _native(item, tick, news, rows, legacy_filter)
++
++        @contextmanager
++        def commit_guard() -> Iterator[bool]:
++            wl = self.service.authorizer._watchlists
++            with wl._write() if wl is not None else nullcontext():
++                self.service._check_live(entry)
++                yield authorize() == lists
++
++        return found, {**opts, "commit_guard": commit_guard}
++
++    def run(self, store: Store, build: Build, now: datetime, streaks: Streaks, told: Told) -> int:
++        listed, cutover = store.evaluation_inputs(native_v2=True)
++        active = {item["screen"]["id"] for item in listed}
++        for tracked in (streaks, told, self._v2_checked, self.attempts):
++            for gone in tracked.keys() - active:
++                del tracked[gone]
++        tick = _Tick(cache(build), cutover, now)
++        stored = 0
++        for item in listed:
++            sid, rev = item["screen"]["id"], item["revision"]
++            prev, count = self.attempts.get(sid, (rev, 0))
++            if self._v2_checked.get(sid) == rev or (rev == prev and count >= 3):
++                continue
++            streak = streaks.setdefault(sid, FailureStreak(_LOGGER))
++            try:
++                found, opts = self._evaluate(item, tick, told)
++                if found is not None and store.record_evaluation(
++                    sid, rev, found[0], found[1], tick.now, found[2], **opts
++                ):
++                    stored += len(found[1])
++                    self._v2_checked[sid] = rev
++                    self.attempts.pop(sid, None)
++                    streak.succeeded(f"Screen {sid} evaluated again")
++                    told.pop(sid, None)
++            except (AuthzDenied, Missing) as error:
++                _log_skip(sid, str(error), told)
++            except _ERRORS as error:
++                self.attempts[sid] = rev, (count if rev == prev else 0) + 1
++                streak.failed(error, f"Screen {sid} could not be evaluated")
++        return stored
++
++
++def _native(item: Row, tick: _Tick, news: Row, rows: Iterable[Row], legacy: bool) -> Result | None:
++    screen = item["screen"]
++    view = None
++    if legacy or any(qe.legacy_field(level["field"]) for level in screen["notify"]["levels"]):
++        rows = list(rows)
++        if (reply := tick.legacy()[0]) is None:
++            return None
++        group = screen["period"].get("groupId", "").replace(":", "/", 1)
++        view = screens._Reply(reply, group or None)
++        if trend := screen.get("trend"):
++            field, span = trend["field"].removeprefix("legacy:"), trend["span"]
++            rows = [row for row in rows if view.trend_word(field, _key(row), span) == trend["word"]]
++    state = _state(screen, rows, news, view)
++    before = item["baseline"]
++    return state, list(_notes(screen, state, before, news)) if before is not None else [], None
+diff --git a/react_frontend/coverage_engine/service_projections.py b/react_frontend/coverage_engine/service_projections.py
+index 667db835d..085274624 100644
+--- a/react_frontend/coverage_engine/service_projections.py
++++ b/react_frontend/coverage_engine/service_projections.py
+@@ -22,7 +22,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
+ _REC_MAPS = ("recommendations", "recByReference")
+ _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
+ _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
+-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
++_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_representativeTranche"}
+ _REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
+ _LEGS = ("instruments", "tranches")
+ _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
+@@ -232,9 +232,8 @@ def default_periods(observed: Iterable[str]) -> list[str]:
+ def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
+     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
+     key = metric.removeprefix("cp1.ratio.")
+-    canonical = qe._ALIASES.get(key, key)
+-    aliases = (metric, key, canonical, _REVERSE_ALIASES.get(canonical, canonical))
+-    points = next((series[name] for name in aliases if name in series), ())
++    keys = (metric, *qe._field_keys("cp1.ratio", key), _REVERSE_ALIASES.get(key, key))
++    points = next((series[name] for name in keys if name in series), ())
+     return {point["period"]: qe._number(point.get("value")) for point in points}
+ 
+ 
+@@ -302,7 +301,8 @@ def _currency(row: Row, field: str, record: Any, unit: str) -> str:
+ 
+ 
+ def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
+-    unit = (qe.field_unit(row, field, period) or "").strip()
++    source = dict(row, units={}) if field in qe._RV_SIZE_FIELDS else row
++    unit = (qe.field_unit(source, field, period) or "").strip()
+     if not unit:
+         return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
+     stated = _currency(row, field, qe._field_record(row, field, period), unit)
+diff --git a/react_frontend/coverage_engine/signal_projection.py b/react_frontend/coverage_engine/signal_projection.py
+index 2361d97d8..52e5b0020 100644
+--- a/react_frontend/coverage_engine/signal_projection.py
++++ b/react_frontend/coverage_engine/signal_projection.py
+@@ -6,7 +6,7 @@ import tempfile
+ import threading
+ from collections.abc import Callable, Mapping, Sequence
+ from concurrent.futures import CancelledError as _Cancel
+-from concurrent.futures import ThreadPoolExecutor
++from concurrent.futures import Future, ThreadPoolExecutor
+ from contextlib import closing
+ from dataclasses import asdict, dataclass
+ from datetime import UTC, datetime
+@@ -210,40 +210,68 @@ class SignalProjectionReader:
+         finally:
+             started.set()
+ 
+-    def read(
+-        self, path: Path, *, enabled: bool = True, deadline_s: float = 0.25, reader_fn: _Load = None
+-    ) -> ProjectionReadResult:
+-        if not enabled:
+-            return ProjectionReadResult("disabled", None, 0.0, "disabled")
+-        t0, load = monotonic(), reader_fn or _load_projection
++    def _submit_read(
++        self, load: Callable[[Path], SignalProjection | None], path: Path
++    ) -> tuple[Future[SignalProjection | None], threading.Event]:
++        release_lock = threading.Lock()
++        permit_released = False
++        submit_failed, submitted = threading.Event(), threading.Event()
++
++        def release_permit() -> None:
++            nonlocal permit_released
++            with release_lock:
++                if not permit_released:
++                    permit_released = True
++                    self._slots.release()
+ 
+         def run() -> SignalProjection | None:
++            submitted.wait()
+             try:
++                if submit_failed.is_set():
++                    return None
+                 return load(path)
+             finally:
+-                self._slots.release()
++                release_permit()
++
++        try:
++            future = self._executor.submit(run)
++        except BaseException:
++            submit_failed.set()
++            release_permit()
++            submitted.set()
++            raise
++        woken = threading.Event()
++        future.add_done_callback(lambda job: release_permit() if job.cancelled() else None)
++        future.add_done_callback(lambda _: woken.set())
++        self._waiting.add(woken)
++        submitted.set()
++        return future, woken
+ 
++    def read(
++        self, path: Path, *, enabled: bool = True, deadline_s: float = 0.25, reader_fn: _Load = None
++    ) -> ProjectionReadResult:
++        if not enabled:
++            return ProjectionReadResult("disabled", None, 0.0, "disabled")
++        t0, load = monotonic(), reader_fn or _load_projection
++        expires = t0 + (deadline_s - 0.050)
+         with self._lock:
+             if self._closed:
+-                return _result("disconnected", self._last_good, t0)
++                return _result("disconnected", None, t0)
+             self._tickets += 1
+             ticket = self._tickets
+-            cap = min(INTERNAL_WAIT_CAP_SECONDS, deadline_s - (monotonic() - t0) - 0.050)
+-            if cap <= 0 or not self._slots.acquire(blocking=False):
++            if expires <= monotonic() or not self._slots.acquire(blocking=False):
+                 return _result("locked", self._last_good, t0)
+-            end, woken = monotonic() + cap, threading.Event()
+-            future = self._executor.submit(run)
+-            future.add_done_callback(lambda _: woken.set())
+-            self._waiting.add(woken)
+-        woken.wait(max(0.0, end - monotonic()))
++
++            future, woken = self._submit_read(load, path)
++        wait_for = max(0.0, min(INTERNAL_WAIT_CAP_SECONDS, expires - monotonic()))
++        woken.wait(wait_for)
+         with self._lock:
+             self._waiting.discard(woken)
+             closed = self._closed
+         state: _State = "disconnected"
+         proj = None
+         if not future.done():
+-            if future.cancel():
+-                self._slots.release()
++            future.cancel()
+             state = "disconnected" if closed else "locked"
+         else:
+             try:
+@@ -251,6 +279,8 @@ class SignalProjectionReader:
+             except _READ_ERRORS as err:
+                 _LOG.warning("Signal projection read failed (%s)", type(err).__name__)
+         with self._lock:
++            if self._closed:
++                return _result("disconnected", None, t0)
+             if proj is not None:
+                 last = self._last_good
+                 # A read that started before the accepted one may have opened an older file.
+@@ -283,6 +313,7 @@ class SignalProjectionReader:
+     def close(self) -> None:
+         with self._lock:
+             self._closed = True
++            self._last_good = None
+             self._executor.shutdown(wait=False, cancel_futures=True)
+             for woken in self._waiting:
+                 woken.set()
+diff --git a/react_frontend/coverage_engine/snapshot_store.py b/react_frontend/coverage_engine/snapshot_store.py
+index 188978d7b..9a2b136ac 100644
+--- a/react_frontend/coverage_engine/snapshot_store.py
++++ b/react_frontend/coverage_engine/snapshot_store.py
+@@ -59,7 +59,7 @@ class SnapshotRing:
+         history_revision_fn: Callable[[], int] | None = None,
+         max_responses: int = 128,
+     ) -> None:
+-        self._max_entries, self._max_responses = max_entries, max_responses
++        self.max_entries, self._max_responses = max_entries, max_responses
+         self._clock, self._ttl = clock, ttl_seconds
+         self._history_revision_fn = history_revision_fn
+         self._purged_revision = 0
+@@ -68,6 +68,21 @@ class SnapshotRing:
+         self._entries: OrderedDict[str, SnapshotEntry] = OrderedDict()
+         self._responses: OrderedDict[tuple[str, str, str, str], Any] = OrderedDict()
+ 
++    def empty_peer(self) -> "SnapshotRing":
++        """Create an independent cache that reads this ring's history revision."""
++
++        def history_revision() -> int:
++            with self._lock:
++                return self._current_history()
++
++        return SnapshotRing(
++            self.max_entries,
++            self._ttl,
++            clock=self._clock,
++            history_revision_fn=history_revision,
++            max_responses=self._max_responses,
++        )
++
+     def _evict(self, revisions: set[str]) -> int:
+         if self._latest_built_revision in revisions:
+             self._latest_built_revision = ""
+@@ -127,7 +142,7 @@ class SnapshotRing:
+             entry = SnapshotEntry(revision, key, self._clock(), stamp, history, deepcopy(payload))
+             self._entries[revision] = entry
+             self._latest_built_revision = revision
+-            if len(self._entries) > self._max_entries:
++            if len(self._entries) > self.max_entries:
+                 self._evict({next(iter(self._entries))})
+             return deepcopy(entry)
+ 
+diff --git a/react_frontend/coverage_engine/statements.py b/react_frontend/coverage_engine/statements.py
+index b06d097a4..6778b9eca 100644
+--- a/react_frontend/coverage_engine/statements.py
++++ b/react_frontend/coverage_engine/statements.py
+@@ -55,6 +55,7 @@ _RATIOS = {
+     metric: (numerator, denominator, unit, names)
+     for metric, numerator, denominator, unit, *names in (row.split("|") for row in _RATIO_ROWS)
+ }
++RATIO_METRICS = tuple(_RATIOS)
+ # Owner ruling 2026-12-06: leverage and coverage multiples are read only as stated in T4.9;
+ # when unstated they are an explicit gap, never computed from statement lines.
+ _STATED_ONLY = frozenset({"total_debt_to_ebitda", "net_debt_to_ebitda", "ebitda_to_cash_interest"})
+diff --git a/react_frontend/market.py b/react_frontend/market.py
+index 787856034..357753464 100644
+--- a/react_frontend/market.py
++++ b/react_frontend/market.py
+@@ -2063,19 +2063,24 @@ class Desk:
+     ) -> tuple[MarketIssuer, ...]:
+         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
+         t0 = monotonic()
++        expires = None if deadline_s is None else t0 + deadline_s
++        if deadline_s is None:
++            _refuse_links(self._store)
++            exists = self._store.exists()
++        else:
++            exists = False
+         with self._pin_lock:
+             warm = self._pinned_loaded
+             if warm and deadline_s is not None:
+                 return self._pinned_snapshot
+-        # Store I/O stays outside the lock; the re-check under it settles any race.
+-        if warm and self._store.exists():
+-            _refuse_links(self._store)
++        # Link refusal and existence checks stay outside the lock; the re-check settles the race.
++        if warm and exists:
+             with self._pin_lock:
+                 if self._pinned_loaded:
+                     return self._pinned_snapshot
+         with self._pin_lock:
+             epoch = self._pin_epoch
+-            if self._pinned_loaded and deadline_s is not None:
++            if self._pinned_loaded and (deadline_s is not None or exists):
+                 return self._pinned_snapshot
+             if deadline_s is None:
+                 done = None
+@@ -2088,8 +2093,9 @@ class Desk:
+                 )
+                 worker.start()
+                 self._pin_inflight, self._pin_thread = done, worker
+-        if done is not None and deadline_s is not None:
+-            done.wait(max(0.0, deadline_s - (monotonic() - t0)))
++        if done is not None:
++            remaining = 0.0 if expires is None else max(0.0, expires - monotonic())
++            done.wait(remaining)
+             with self._pin_lock:
+                 return self._pinned_snapshot
+         return self._refresh_pins(epoch, timeout=5.0)
+@@ -2124,6 +2130,7 @@ class Desk:
+             return None if deadline_s is None else max(0.0, deadline_s - (monotonic() - t0))
+ 
+         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
++        _refuse_links(self._store)
+         exists = self._store.exists()
+         if generation is None and not pins and not exists:
+             return
+diff --git a/react_frontend/screens.py b/react_frontend/screens.py
+index 6f11cff36..877701c58 100644
+--- a/react_frontend/screens.py
++++ b/react_frontend/screens.py
+@@ -18,25 +18,30 @@ import json
+ import logging
+ import re
+ import sqlite3
++import stat
+ import threading
+ from collections.abc import Callable, Iterator, Mapping, Sequence
+ from contextlib import closing, contextmanager
+ from datetime import UTC, datetime, timedelta
+ from decimal import Decimal
+ from pathlib import Path
+-from typing import TYPE_CHECKING, Any, Protocol, TypedDict, Unpack
++from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, TypedDict, Unpack, cast
+ from urllib.parse import SplitResult
+ 
+ from deploy_workflow import http_base
+ from deploy_workflow.accounts import screens as store_mod
+ from deploy_workflow.accounts import screens_v2
+ from deploy_workflow.accounts import store as account_store
++from deploy_workflow.accounts.watchlists import WatchlistStore
++from deploy_workflow.cp2_scorecard import FACTORS
+ from deploy_workflow.credit_os.handoff_fields import PLAIN_AMOUNT
+ from deploy_workflow.signal import issuer_view, issuers
+ from deploy_workflow.signal import store as signal_store
+ from deploy_workflow.signal.store import StoreError
+ 
+ from . import coverage_typed
++from .coverage_engine import query_engine, screens_v2_eval, statements
++from .coverage_engine.authz import AuthzDenied, Principal
+ from .failure_streak import FailureStreak
+ from .market import MarketStoreCorrupt
+ from .screen_periods import change_label
+@@ -52,7 +57,23 @@ READ = "/connected/notifications/read"
+ LINKS = "/connected/signal-links"
+ LINKED = "/connected/signal-linked"
+ _Links = TypedDict("_Links", {"on_link_change": Callable[[], object] | None}, total=False)
++
++
++class _ScreenRequest(NamedTuple):
++    account: account_store.Account
++    v2: bool
++
++
+ _MAX_BODY = 64 * 1024
++_V2_LEVEL_FIELDS = (
++    query_engine.NUMERIC_FIELDS
++    | {
++        "cp1.ratio.net_leverage",
++        *(f"cp1.ratio.{key}" for key in statements.RATIO_METRICS),
++        *(field for field in screens_v2.V1_FIELD_ALIASES.values() if not field.startswith("rv.")),
++        *(f"cp2.factor.{name}" for name in FACTORS),
++    }
++) - {field for field in query_engine.NUMERIC_FIELDS if field.startswith("rv.")}
+ MARKET_MEASURES = ("dm", "spread", "yield")
+ _AGENCY = {"moodys": "Moody's", "sp": "S&P", "fitch": "Fitch"}
+ 
+@@ -183,6 +204,13 @@ class _Reply:
+             return None
+         return cash[0] + undrawn[0], cash[1]
+ 
++    def alert_cell(self, field: str, issuer: str) -> tuple[Decimal, str] | None:
++        if (field := field.removeprefix("legacy:")) in MARKET_MEASURES:
++            measure = (self.three_year(issuer) or {}).get(field) or {}
++            value = _market_number(measure)
++            return (value, str(measure.get("unit") or "")) if value is not None else None
++        return self.liquidity(issuer) if field == LIQUIDITY else self.cell(field, issuer)
++
+     def three_year(self, issuer: str) -> Mapping[str, Any] | None:
+         """The issuer's 3Y instrument (R16-1): within its most senior seniority, the instrument in
+         the `3 to 5 years` bucket (larger size, then book order); None where there is none."""
+@@ -852,6 +880,29 @@ def _log_skip(
+     _LOGGER.log(level, "Screen %s was not evaluated: %s.", screen_id, reason)
+ 
+ 
++def _evaluate_legacy_item(
++    item: Mapping[str, Any],
++    tick: screens_v2_eval._Tick,
++    told: dict[str, str],
++    projection: Mapping[str, Any] | None = None,
++) -> screens_v2_eval.Result | None:
++    screen = screens_v2.project_v1(item["screen"])
++    if group := screen.get("periodGroup"):
++        screen["periodGroup"] = group.replace(":", "/", 1)
++    reply, news = tick.legacy()
++    if reply is None:
++        return None
++    if projection is not None:
++        news = {k: dict(v, recent=screens_v2_eval._stories(v)) for k, v in projection.items()}
++    found = evaluate(screen, reply, news, item["baseline"], tick.now, tick.marks)
++    if found is None:
++        _log_skip(screen["id"], screen, reply, news, told)
++        return None
++    names = {str(i["key"]) for i in reply.get("issuers", [])}
++    pending = frozenset(names) if tick.marks.pending is None and not _no_market(reply) else None
++    return *found, store_mod.MarketMarks(pending, frozenset(_matched(reply, names)))
++
++
+ class Evaluator:
+     """Evaluates after the inputs change: after a market read, a publication or a new Signal
+     story. `probe` is a cheap fingerprint of those three; `build` makes the reply and the News.
+@@ -863,6 +914,7 @@ class Evaluator:
+         probe: Callable[[], str],
+         build: Callable[[], tuple[dict[str, Any] | None, dict[str, Any] | None]],
+         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
++        **options: Unpack[screens_v2_eval.Options],
+     ) -> None:
+         self._store, self._probe, self._build, self._clock = store, probe, build, clock
+         self._seen: str | None = None
+@@ -872,6 +924,11 @@ class Evaluator:
+         self._failures = FailureStreak(_LOGGER)  # the loop's passes
+         self._screen_failures: dict[str, FailureStreak] = {}  # one per screen id
+         self._skips: dict[str, str] = {}  # each screen's last logged skip reason
++        self._v2 = None
++        if (service := options.get("v2_service")) is not None:
++            if (lookup := options.get("account_lookup")) is None:
++                raise ValueError("v2_service requires account_lookup")
++            self._v2 = screens_v2_eval.EvaluationPass(service, lookup, options.get("local_user_id"))
+ 
+     def tick(self) -> int:
+         """Evaluate when the fingerprint changed since the last clean pass; the notifications
+@@ -884,6 +941,13 @@ class Evaluator:
+         (no notification changes)."""
+         with self._lock:
+             fingerprint = self._probe()
++            if (v2 := self._v2) is not None:
++                if fingerprint != self._seen:
++                    v2._v2_checked.clear()
++                    v2.attempts.clear()
++                self._seen = fingerprint
++                args = self._store, self._build, self._clock(), self._screen_failures, self._skips
++                return v2.run(*args)
+             if fingerprint == self._seen:
+                 if all(
+                     item["baseline"] is not None or "filters" not in item["screen"]
+@@ -969,6 +1033,9 @@ class Sources:
+     read_at: Callable[[], str | None]
+     signal_root: Path | None
+     publication: Path
++    watchlists: WatchlistStore | None = None
++    portfolios: Callable[[], object] | None = None
++    signal_projection_path: Path | None = None
+ 
+ 
+ def inputs(sources: Sources) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+@@ -1059,21 +1126,36 @@ def probe(sources: Sources) -> str:
+             _LOGGER.debug("The Signal store could not be read for the fingerprint: %r", error)
+             stories, links = SIGNAL_UNREADABLE, []
+     library = [dataclasses.astuple(one) for one in sources.library()]
++    projection: str | tuple[int, int, int] = "missing"
++    if (path := sources.signal_projection_path) is not None:
++        try:
++            info = path.lstat()
++            if not stat.S_ISLNK(info.st_mode):
++                projection = info.st_mtime_ns, info.st_size, info.st_ino
++        except OSError as error:
++            if not isinstance(error, (FileNotFoundError, NotADirectoryError)):
++                _LOGGER.debug("The Signal projection could not be stated: %r", error)
++                projection = "unreadable"
+     return fingerprint(
+         digest,
+         published,
+         _market_read_at(sources),
+         _catalog_version(sources),
+         stories,
++        sources.watchlists.revision() if sources.watchlists is not None else None,
++        sources.portfolios() if sources.portfolios is not None else None,
++        projection,
+         links=[links, library],
+         hour=datetime.now(UTC).strftime("%Y%m%d%H"),
+     )
+ 
+ 
+ @contextmanager
+-def notifications(store: store_mod.Store, sources: Sources) -> Iterator[Evaluator]:
++def notifications(
++    store: store_mod.Store, sources: Sources, **options: Unpack[screens_v2_eval.Options]
++) -> Iterator[Evaluator]:
+     """Run the evaluator on its own thread for the length of the block."""
+-    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources))
++    evaluator = Evaluator(store, lambda: probe(sources), lambda: inputs(sources), **options)
+     evaluator.start()
+     try:
+         yield evaluator
+@@ -1124,6 +1206,16 @@ def level_fields() -> frozenset[str]:
+     )
+ 
+ 
++def _project_v1(screen: Mapping[str, Any]) -> dict[str, Any]:
++    projected = screens_v2.project_v1(screen)
++    if screen.get("schemaVersion") == 2:
++        notify = projected.get("notify")
++        levels = notify.get("levels", []) if isinstance(notify, Mapping) else []
++        if any(level.get("field") not in level_fields() for level in levels):
++            raise store_mod.ScreenError("v2_screen_requires_schema_2")
++    return projected
++
++
+ def _check_levels(body: Any) -> None:
+     """400 for a level on an id that is not a numeric typed field; other faults are the store's."""
+     levels = _guard(lambda: store_mod.validate(body), "validate screen")["notify"]["levels"]
+@@ -1138,9 +1230,24 @@ def _spec_error(status: int, code: str, message: str) -> http_base.Reply:
+     return http_base.Reply(status, {"error": code, "message": message})
+ 
+ 
++def _authorize_query(
++    store: store_mod.Store,
++    account: account_store.Account,
++    selectors: tuple[Mapping[str, Any], Mapping[str, Any]],
++) -> None:
++    scope, reference = selectors
++    try:
++        store.authorize_query(account.id, scope, reference)
++    except store_mod.AccessUnavailable:
++        _LOGGER.warning("screen query access check unavailable for account %s", account.id)
++        raise http_base.refuse(503, "Screen access could not be checked; try again.") from None
++    except AuthzDenied as error:
++        message = "no such screen" if error.status == 404 else error.message
++        raise http_base.refuse(error.status, message) from None
++
++
+ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
+-    """`_guard` for the v2 PUT: the same faults, as the spec envelope. A schema-2 call cannot raise
+-    V2SchemaRequired, so it has no branch here."""
++    """Translate schema-2 validation and Store failures to the workbench error envelope."""
+     try:
+         return call()
+     except store_mod.AccessUnavailable:
+@@ -1148,6 +1255,9 @@ def _spec_guard(call: Callable[[], Any], context: str) -> Any:
+         raise _spec_error(
+             503, "access_unavailable", "Screen access could not be checked; try again."
+         ) from None
++    except AuthzDenied as error:
++        code = "not_found" if error.status == 404 else "forbidden"
++        raise _spec_error(error.status, code, error.message) from None
+     except store_mod.ScreenError as error:
+         raise _spec_error(400, "invalid_screen", str(error)) from None
+     except store_mod.Forbidden as error:
+@@ -1171,10 +1281,10 @@ def _check_v2_levels(body: Mapping[str, Any]) -> None:
+     allowed = level_fields()
+     for level in levels:
+         field = level.get("field") if isinstance(level, Mapping) else None
+-        if isinstance(field, str) and screens_v2.legacy_field(field) not in allowed:
+-            raise _spec_error(
+-                400, "invalid_screen", "a level takes a numeric Coverage data field id"
+-            )
++        if not isinstance(field, str):
++            continue
++        if field not in _V2_LEVEL_FIELDS and screens_v2.legacy_field(field) not in allowed:
++            raise store_mod.ScreenError("a level takes a numeric Coverage data field id")
+ 
+ 
+ def _put_v2(
+@@ -1207,62 +1317,179 @@ def _put_v2(
+ 
+ 
+ def _schema_2(handler: http_base.Handler, url: SplitResult) -> bool:
+-    """True for a v2 PUT on one screen: query exactly `schema=2` or header `X-Coverage-Schema: 2`
+-    (both, if present, agree). Any other query or header value, or a repeated header, is a 400;
+-    only that PUT may carry either."""
+-    if handler.command != "PUT" or not url.path.startswith(PREFIX + "/"):
++    """Negotiate v2 for collection GET/POST and individual GET/PUT routes."""
++    screen_route = url.path == PREFIX or url.path.startswith(PREFIX + "/")
++    if not screen_route:
+         if url.query or url.fragment:
+             raise http_base.refuse(400, "Invalid request.")
+         return False
+-    headers = handler.headers.get_all("X-Coverage-Schema") or []
++    raw_headers = getattr(handler, "headers", None)
++    get_all = getattr(raw_headers, "get_all", None)
++    if callable(get_all):
++        headers = get_all("X-Coverage-Schema") or []
++    elif isinstance(raw_headers, Mapping):
++        headers = [
++            value for key, value in raw_headers.items() if key.lower() == "x-coverage-schema"
++        ]
++    else:
++        headers = []
+     if url.fragment or url.query not in ("", "schema=2") or headers not in ([], ["2"]):
+         raise http_base.refuse(400, "Invalid request.")
+-    return bool(url.query) or bool(headers)
++    negotiated = bool(url.query) or bool(headers)
++    allowed = {"GET", "POST"} if url.path == PREFIX else {"GET", "PUT", "DELETE"}
++    if negotiated and handler.command not in allowed:
++        raise http_base.refuse(400, "Invalid request.")
++    return negotiated
+ 
+ 
+-def _screens_reply(
+-    handler: http_base.Handler,
+-    path: str,
++def _selectors(screen: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
++    if screen.get("schemaVersion") == 2:
++        return screen["scope"], screen["recommendationReference"]
++    return {"kind": "all"}, {"kind": "none"}
++
++
++def _v1_listing(
+     store: store_mod.Store,
+     account: account_store.Account,
+-    v2: bool = False,
++) -> tuple[list[dict[str, Any]], int]:
++    return store.listing_v1_with_omitted(account.id, project_v1=_project_v1)
++
++
++def _collection_reply(
++    handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
++) -> http_base.Reply:
++    if handler.command == "GET":
++        if request.v2:
++            listed = []
++            for screen in store.listing_v2(request.account.id):
++                try:
++                    _authorize_query(store, request.account, _selectors(screen))
++                except http_base.Reply as error:
++                    if error.status in (403, 404):
++                        continue
++                    if error.status == 503:
++                        raise _spec_error(
++                            503,
++                            "access_unavailable",
++                            "Screen access could not be checked; try again.",
++                        ) from None
++                    raise
++                listed.append(screen)
++            return http_base.Reply(200, {"screens": listed})
++        screens, omitted = _v1_listing(store, request.account)
++        body: dict[str, Any] = {"screens": screens}
++        if omitted:
++            body["omittedV2Only"] = omitted
++        return http_base.Reply(200, body)
++    if handler.command == "POST":
++        return _create_screen(handler, store, request)
++    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
++
++
++def _create_screen(
++    handler: http_base.Handler, store: store_mod.Store, request: _ScreenRequest
++) -> http_base.Reply:
++    account = request.account
++    body = handler.json_body(_MAX_BODY)
++    if request.v2:
++        if not isinstance(body, dict):
++            raise _spec_error(400, "invalid_screen", "Send a JSON object.")
++        _spec_guard(lambda: _check_v2_levels(body), "check levels")
++        created = _spec_guard(
++            lambda: store.create(
++                account.id, admin=account.profile_type == "admin", record=body, now=_now(), schema=2
++            ),
++            "POST screens (schema 2)",
++        )
++        return http_base.Reply(200, created)
++    _check_levels(body)
++    created = _guard(
++        lambda: store.create(
++            account.id, admin=account.profile_type == "admin", record=body, now=_now()
++        ),
++        "POST screens",
++    )
++    return http_base.Reply(200, created)
++
++
++def _individual_reply(
++    handler: http_base.Handler,
++    store: store_mod.Store,
++    request: _ScreenRequest,
++    screen_id: str,
+ ) -> http_base.Reply:
++    account = request.account
+     admin = account.profile_type == "admin"
+-    if path == PREFIX:
+-        if handler.command == "GET":
+-            # Spec 4.4: v1 lists only v1-representable screens and counts the rest. The count is
+-            # sent when non-zero, so a store without v2-only screens keeps its v1 reply exactly.
+-            screens, omitted = store.listing_v1_with_omitted(account.id)
+-            listed: dict[str, Any] = {"screens": screens}
+-            return http_base.Reply(200, listed | ({"omittedV2Only": omitted} if omitted else {}))
+-        if handler.command == "POST":
+-            body = handler.json_body(_MAX_BODY)
+-            _check_levels(body)
+-            made = _guard(
+-                lambda: store.create(account.id, admin=admin, record=body, now=_now()),
+-                "POST screens",
+-            )
+-            return http_base.Reply(200, made)
+-        raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, POST"})
+-    screen_id = path[len(PREFIX) + 1 :]
+     if not screen_id.isalnum() or len(screen_id) > 64:
+         raise http_base.refuse(404, "no such screen")
+-    if handler.command == "PUT" and v2:
+-        return _put_v2(handler, store, account, screen_id)
++    if handler.command == "GET":
++        found = _get_screen(store, request, screen_id)
++        return http_base.Reply(200, found)
+     if handler.command == "PUT":
+-        body = handler.json_body(_MAX_BODY)
+-        _check_levels(body)
+-        done = _guard(
+-            lambda: store.update(
+-                account.id, admin=admin, screen_id=screen_id, record=body, now=_now()
+-            ),
+-            f"PUT screens/{screen_id}",
+-        )
+-        return http_base.Reply(200, done)
++        updated = _update_screen(handler, store, request, screen_id, admin)
++        return http_base.Reply(200, updated)
+     if handler.command == "DELETE":
+         _guard(lambda: store.delete(account.id, screen_id), f"DELETE screens/{screen_id}")
+         return http_base.Reply(200, {"deleted": screen_id})
+-    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "PUT, DELETE"})
++    raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "GET, PUT, DELETE"})
++
++
++def _get_screen(store: store_mod.Store, request: _ScreenRequest, screen_id: str) -> dict[str, Any]:
++    account = request.account
++    if request.v2:
++        found = _guard(
++            lambda: store.get(account.id, screen_id, schema=2),
++            f"GET screens/{screen_id} (schema 2)",
++        )
++        _authorize_query(store, account, _selectors(found))
++        return cast(dict[str, Any], found)
++    return cast(
++        dict[str, Any],
++        _guard(
++            lambda: store.get(account.id, screen_id, project_v1=_project_v1),
++            f"GET screens/{screen_id}",
++        ),
++    )
++
++
++def _update_screen(
++    handler: http_base.Handler,
++    store: store_mod.Store,
++    request: _ScreenRequest,
++    screen_id: str,
++    admin: bool,
++) -> dict[str, Any]:
++    account = request.account
++    if request.v2:
++        return cast(dict[str, Any], _put_v2(handler, store, account, screen_id).body)
++    body = handler.json_body(_MAX_BODY)
++    _check_levels(body)
++    return cast(
++        dict[str, Any],
++        _guard(
++            lambda: store.update(
++                account.id,
++                admin=admin,
++                screen_id=screen_id,
++                record=body,
++                now=_now(),
++                project_v1=_project_v1,
++            ),
++            f"PUT screens/{screen_id}",
++        ),
++    )
++
++
++def _screens_reply(
++    handler: http_base.Handler,
++    path: str,
++    store: store_mod.Store,
++    request: _ScreenRequest,
++) -> http_base.Reply:
++    if path == PREFIX:
++        return _collection_reply(handler, store, request)
++    screen_id = path[len(PREFIX) + 1 :]
++    return _individual_reply(handler, store, request, screen_id)
+ 
+ 
+ def _read_ids(body: Any) -> list[int] | None:
+@@ -1282,8 +1509,7 @@ def reply(
+     handler: http_base.Handler,
+     url: SplitResult,
+     store: store_mod.Store | None,
+-    account: account_store.Account | None,
+-    signal_links: Callable[[], Mapping[str, Any]] | None = None,
++    account: account_store.Account | Principal | None,
+ ) -> http_base.Reply | None:
+     """The saved-screen and notification routes; None for any other path."""
+     path = url.path
+@@ -1292,7 +1518,14 @@ def reply(
+         return None
+     if store is None:
+         raise http_base.refuse(404, "Saved screens are unavailable here.")
+-    person = _signed_in(account)
++    principal = account if isinstance(account, Principal) else None
++    person = _signed_in(
++        principal.account
++        if principal
++        else account
++        if isinstance(account, account_store.Account)
++        else None
++    )
+     v2 = _schema_2(handler, url)
+     if path == NOTIFICATIONS:
+         if handler.command != "GET":
+@@ -1306,7 +1539,8 @@ def reply(
+             raise http_base.Reply(405, {"error": "Method not allowed."}, {"Allow": "POST"})
+         changed = store.mark_read(person.id, _read_ids(handler.json_body(_MAX_BODY)))
+         return http_base.Reply(200, {"marked": changed})
+-    return _screens_reply(handler, path, store, person, v2)
++    request = _ScreenRequest(person, v2)
++    return _screens_reply(handler, path, store, request)
+ 
+ 
+ # ---------------------------------------------------------------- Signal links (admin)
+diff --git a/src/deploy_workflow/accounts/screens.py b/src/deploy_workflow/accounts/screens.py
+index 4edac2b52..c6d57dc86 100644
+--- a/src/deploy_workflow/accounts/screens.py
++++ b/src/deploy_workflow/accounts/screens.py
+@@ -18,7 +18,7 @@ import sqlite3
+ import unicodedata
+ import uuid
+ from collections.abc import Callable, Iterator, Mapping, Sequence
+-from contextlib import contextmanager
++from contextlib import AbstractContextManager, ExitStack, contextmanager
+ from dataclasses import dataclass
+ from datetime import datetime
+ from decimal import Decimal
+@@ -104,12 +104,17 @@ class ScreenAccess(Protocol):
+         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+     ) -> bool: ...
+ 
++    def authorize_query(
++        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> None: ...
++
+     def alert_pass(self) -> AlertCheck:
+         """`alert_allowed` for one evaluator pass, reading each owner's account once."""
+         ...
+ 
+ 
+ AlertCheck = Callable[[int, Mapping[str, Any], Mapping[str, Any]], bool]
++V1Projection = Callable[[Mapping[str, Any]], dict[str, Any]]
+ 
+ 
+ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
+@@ -121,6 +126,15 @@ def _selectors(record: Mapping[str, Any]) -> tuple[Mapping[str, Any], Mapping[st
+ class _UpdateOptions(TypedDict, total=False):
+     schema: int
+     expected_revision: int | None
++    project_v1: V1Projection | None
++
++
++@dataclass(frozen=True)
++class _UpdateContext:
++    admin: bool
++    record: object
++    schema: int
++    expected: int | None
+ 
+ 
+ # ---------------------------------------------------------------- validation
+@@ -367,6 +381,7 @@ class MarketMarks:
+ class _EvaluationOptions(TypedDict, total=False):
+     marks: MarketMarks | None
+     expected_baseline: str | None
++    commit_guard: Callable[[], AbstractContextManager[bool]] | None
+ 
+ 
+ def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
+@@ -379,7 +394,11 @@ def _with_levels(record: Mapping[str, Any]) -> dict[str, Any]:
+ 
+ 
+ def _public(
+-    row: sqlite3.Row, viewer: int | None = None, *, schema: int | None = None
++    row: sqlite3.Row,
++    viewer: int | None = None,
++    *,
++    schema: int | None = None,
++    project_v1: V1Projection | None = None,
+ ) -> dict[str, Any]:
+     """Read a screen, disclosing alerts only to the owner or evaluator."""
+     from deploy_workflow.accounts import screens_v2
+@@ -392,15 +411,15 @@ def _public(
+         "shared": bool(row["shared"]),
+         "deskDefault": bool(row["desk_default"]),
+     }
++    if viewer is not None and viewer != row["owner"]:
++        result.pop("notify", None)
+     if schema == 2:
+         result = screens_v2.project_v2({**result, "revision": row["revision"]})
+     elif schema == 1:
+         try:
+-            result = screens_v2.project_v1(result)
++            result = (project_v1 or screens_v2.project_v1)(result)
+         except ScreenError as error:
+             raise V2SchemaRequired("v2_screen_requires_schema_2") from error
+-    if viewer is not None and viewer != row["owner"]:
+-        result.pop("notify", None)
+     return result
+ 
+ 
+@@ -446,25 +465,38 @@ class Store:
+             db.execute("BEGIN IMMEDIATE")
+             try:
+                 yield db
+-                db.execute("COMMIT")
++                if db.in_transaction:
++                    db.execute("COMMIT")
+             except BaseException:
+-                db.execute("ROLLBACK")
++                if db.in_transaction:
++                    db.execute("ROLLBACK")
+                 raise
+ 
+     # -- screens
+ 
++    def authorize_query(
++        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
++    ) -> None:
++        """Authorize a requested screen's selectors through the configured access policy."""
++        if (authorize := getattr(self._access, "authorize_query", None)) is not None:
++            authorize(viewer, scope, reference)
++
+     def listing(self, account: int) -> list[dict[str, Any]]:
+         """The account's own screens, then every other account's shared screens (desk defaults
+         among them, each marked by ``deskDefault``); never another account's personal screen."""
+         return self.listing_v1_with_omitted(account)[0]
+ 
+-    def listing_v1_with_omitted(self, account: int) -> tuple[list[dict[str, Any]], int]:
+-        return self._listing(account, 1)
++    def listing_v1_with_omitted(
++        self, account: int, *, project_v1: V1Projection | None = None
++    ) -> tuple[list[dict[str, Any]], int]:
++        return self._listing(account, 1, project_v1)
+ 
+     def listing_v2(self, account: int) -> list[dict[str, Any]]:
+         return self._listing(account, 2)[0]
+ 
+-    def _listing(self, account: int, schema: int) -> tuple[list[dict[str, Any]], int]:
++    def _listing(
++        self, account: int, schema: int, project_v1: V1Projection | None = None
++    ) -> tuple[list[dict[str, Any]], int]:
+         """Omit projections the requested schema cannot express."""
+         with self._db() as db:
+             rows = db.execute(
+@@ -477,7 +509,7 @@ class Store:
+         omitted = 0
+         for row in rows:
+             try:
+-                screens.append(_public(row, account, schema=schema))
++                screens.append(_public(row, account, schema=schema, project_v1=project_v1))
+             except V2SchemaRequired:
+                 omitted += 1
+             except ScreenError as error:
+@@ -517,13 +549,20 @@ class Store:
+             _LOG.error("screen access policy returned an unknown share verdict: %r", verdict)
+         raise AccessUnavailable("The access check could not be completed (503).")
+ 
+-    def get(self, account: int, screen_id: str, *, schema: int = 1) -> dict[str, Any]:
++    def get(
++        self,
++        account: int,
++        screen_id: str,
++        *,
++        schema: int = 1,
++        project_v1: V1Projection | None = None,
++    ) -> dict[str, Any]:
+         _check_schema(schema)
+         with self._db() as db:
+             row = self._visible(db, account, screen_id)
+         if not self._may_see(row, account):
+             raise Missing("no such screen")
+-        return _public(row, account, schema=schema)
++        return _public(row, account, schema=schema, project_v1=project_v1)
+ 
+     @staticmethod
+     def _visible(db: sqlite3.Connection, account: int, screen_id: str) -> sqlite3.Row:
+@@ -540,6 +579,8 @@ class Store:
+     ) -> dict[str, Any]:
+         _check_schema(schema)
+         clean = _validate(record, schema)
++        if schema == 2 and not clean["shared"]:
++            self.authorize_query(account, *_selectors(clean))
+         _desk(clean, admin=admin, stored=False)
+         self._check_share(account, clean)
+         with self._write() as db:
+@@ -577,24 +618,22 @@ class Store:
+         """Read the stored screen, judge access and the change outside the write transaction (the
+         policy reads other stores), then write under the lock only if the screen is the revision
+         and owner that was judged; `RevisionConflict` otherwise."""
+-        if unknown := options.keys() - {"schema", "expected_revision"}:
++        if unknown := options.keys() - {"schema", "expected_revision", "project_v1"}:
+             raise TypeError(f"unexpected update options: {sorted(unknown)}")
+         schema, expected = options.get("schema", 1), options.get("expected_revision")
+         _check_schema(schema)
+-        with self._db() as db:
+-            row = self._visible(db, account, screen_id)
+-        state = self._seen_state(row, account)
+-        if state != "shareable":
+-            # Only a definite denial opens the hidden path; a failed check is not a verdict.
+-            if not (admin and row["desk_default"]) or state != "denied":
+-                raise Missing("no such screen")
+-            return self._clear_hidden_desk(account, row, record, schema, expected)
++        context = _UpdateContext(admin, record, schema, expected)
++        row = self._update_row(account, screen_id, context)
++        if isinstance(row, dict):
++            return row
+         owns_screen = row["owner"] == account
++        if not owns_screen and not admin and schema == 1:
++            raise Forbidden("only the owner may change a shared screen")
+         if not owns_screen and schema == 2 and isinstance(record, dict) and "notify" in record:
+             raise Forbidden("only the owner may change a shared screen")
+         if schema == 2 and (type(expected) is not int or expected != row["revision"]):
+             raise RevisionConflict("screen revision changed", current=row["revision"])
+-        stored = _public(row, schema=schema)
++        stored = _public(row, schema=schema, project_v1=options.get("project_v1"))
+         clean = _validate(record, schema)
+         if owns_screen:
+             self._check_share(account, clean)
+@@ -615,6 +654,21 @@ class Store:
+                 self._replace(db, screen_id, clean, desk, now)
+             return _public(self._visible(db, account, screen_id), account, schema=schema)
+ 
++    def _update_row(
++        self, account: int, screen_id: str, context: _UpdateContext
++    ) -> sqlite3.Row | dict[str, Any]:
++        """Return the visible row or the result of an Admin desk-default cleanup."""
++        with self._db() as db:
++            row = self._visible(db, account, screen_id)
++        state = self._seen_state(row, account)
++        if state == "shareable":
++            return row
++        if context.admin and row["desk_default"] and state == "denied":
++            return self._clear_hidden_desk(
++                account, row, context.record, context.schema, context.expected
++            )
++        raise Missing("no such screen")
++
+     @staticmethod
+     def _unchanged(db: sqlite3.Connection, account: int, judged: sqlite3.Row) -> None:
+         """The screen is still the revision and owner whose access was judged."""
+@@ -697,7 +751,9 @@ class Store:
+         """Every screen with a notification switched on: the record, its revision and baseline."""
+         return self.evaluation_inputs()[0]
+ 
+-    def evaluation_inputs(self) -> tuple[list[dict[str, Any]], MarketMarks]:
++    def evaluation_inputs(
++        self, *, native_v2: bool = False
++    ) -> tuple[list[dict[str, Any]], MarketMarks]:
+         """`to_evaluate`'s list and the market marks, read in one read transaction."""
+         from deploy_workflow.accounts import screens_v2
+ 
+@@ -724,7 +780,7 @@ class Store:
+                 continue
+             if self._paused(allowed, row["owner"], record):
+                 continue
+-            if screens_v2.is_v1_representable(record):
++            if not native_v2 and screens_v2.is_v1_representable(record):
+                 record = screens_v2.project_v1(record)
+             current = row["baseline"] is not None and row["baseline_revision"] == row["revision"]
+             self._read[record["id"]] = row["baseline"] if current else None
+@@ -735,6 +791,8 @@ class Store:
+                     "baseline": json.loads(row["baseline"]) if current else None,
+                 }
+             )
++            if native_v2:
++                found[-1].update(owner=row["owner"], raw_baseline=self._read[record["id"]])
+         return found, marks
+ 
+     def record_evaluation(
+@@ -753,13 +811,14 @@ class Store:
+         another evaluator on the same file has recorded the change already."""
+         if type(revision) is not int:
+             return False
++        commit_guard = options.pop("commit_guard", None)
+         if unknown := options.keys() - {"marks", "expected_baseline"}:
+             raise TypeError(f"unexpected evaluation options: {sorted(unknown)}")
+         if len(market_marks) > 1 or (market_marks and "marks" in options):
+             raise TypeError("expected at most one marks argument")
+         marks = market_marks[0] if market_marks else options.get("marks")
+         read = options.get("expected_baseline", self._read.get(screen_id, _UNREAD))
+-        with self._write() as db:
++        with self._write() as db, ExitStack() as stack:
+             row = db.execute(
+                 "SELECT owner, revision, record FROM screens WHERE id = ?", (screen_id,)
+             ).fetchone()
+@@ -773,6 +832,8 @@ class Store:
+                 if (stored["state"] if stored else None) != read:
+                     return False
+             name = json.loads(row["record"])["name"]
++            if commit_guard is not None and not stack.enter_context(commit_guard()):
++                return False
+             if marks is not None:
+                 self._add_marks(db, marks, now)
+             db.execute(
+@@ -797,6 +858,7 @@ class Store:
+                 ],
+             )
+             self._trim(db, row["owner"])
++            db.execute("COMMIT")
+         self._read.pop(screen_id, None)
+         return True
+ 
+diff --git a/src/deploy_workflow/accounts/screens_v2.py b/src/deploy_workflow/accounts/screens_v2.py
+index 7e8f5ec8a..fdc058e12 100644
+--- a/src/deploy_workflow/accounts/screens_v2.py
++++ b/src/deploy_workflow/accounts/screens_v2.py
+@@ -20,6 +20,7 @@ _FIELDS = {
+     "dm": "rv.mid_3y_dm",
+     "yield": "rv.mid_ytm",
+ }
++V1_FIELD_ALIASES = _FIELDS
+ _COLUMNS = {
+     ("mkt:" if key in ("dm", "yield") else "fact:") + key: val for key, val in _FIELDS.items()
+ }
+@@ -145,6 +146,8 @@ def _variant(value: object, tag: str, variants: Mapping[str, tuple[str, ...]]) -
+     keys = variants[variant]
+     if variant == "portfolio" and _choice(value.get("portfolioScope"), "standing", "run") == "run":
+         keys = (*keys, "runFolder")
++    if variant == "sector" and value.keys() == {"kind", "value"}:
++        value = {"kind": "sector", "sector": value["value"]}
+     obj = _object(value, (tag, *keys))
+     for key in keys:
+         _text(obj[key])
+@@ -225,7 +228,7 @@ def validate_v2(record: object) -> dict[str, Any]:
+             raise ScreenError(f"{key} must be a safe integer")
+     _choice(one["lens"], "monitor", "screener", "charts_compare", "credit_risk", "qualitative")
+     _text(one["subView"])
+-    _variant(one["scope"], "kind", _SCOPES)
++    _variant(scope := one["scope"], "kind", _SCOPES)
+     _variant(one["recommendationReference"], "kind", _REFERENCES)
+     _variant(one["period"], "mode", _PERIODS)
+     _choice(one["instrumentMatchMode"], "same_tranche", "any_tranche")
+@@ -240,6 +243,8 @@ def validate_v2(record: object) -> dict[str, Any]:
+     if flags["deskDefault"] and not flags["shared"]:
+         raise ScreenError("a desk default must be a shared screen")
+     body = {key: one[key] for key in _REQUIRED} | flags
++    if scope["kind"] == "sector" and "value" in scope:
++        body["scope"] = {"kind": "sector", "sector": scope["value"]}
+     body["name"] = _text(_text(one["name"]).strip(), 80)
+     body["notify"] = screens._notify(screens._kind(one.get("notify", {}), dict, "notify"), 207)
+     if one.get("trend") is not None:
+diff --git a/src/deploy_workflow/accounts/watchlists.py b/src/deploy_workflow/accounts/watchlists.py
+index bc572b98c..36c143827 100644
+--- a/src/deploy_workflow/accounts/watchlists.py
++++ b/src/deploy_workflow/accounts/watchlists.py
+@@ -368,3 +368,8 @@ class WatchlistStore:
+                 (account.id,),
+             )
+             return _revision(rows)
++
++    def revision(self) -> str:
++        """Change token for background screens across all owners."""
++        with self._db() as db:
++            return _revision(db.execute("SELECT id, revision, shared FROM watchlists ORDER BY id"))
+diff --git a/tests/test_coverage_idor_http_answer_key.py b/tests/test_coverage_idor_http_answer_key.py
+new file mode 100644
+index 000000000..880c65f7c
+--- /dev/null
++++ b/tests/test_coverage_idor_http_answer_key.py
+@@ -0,0 +1,580 @@
++"""Independent answer key for PR 2E-2b: Coverage v2 two-account IDOR & HTTP security."""
++
++from __future__ import annotations
++
++import csv
++import hashlib
++import io
++import json
++import os
++import threading
++from collections.abc import Iterator
++from contextlib import contextmanager
++from datetime import UTC, datetime
++from http.client import HTTPConnection
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from typing import Any
++from urllib.parse import quote
++
++import pytest
++
++from deploy_workflow import reference_portfolios as portfolios
++from deploy_workflow.accounts import sessions, store
++from deploy_workflow.accounts.store import Account
++from deploy_workflow.accounts.watchlists import WatchlistStore
++from deploy_workflow.credit_os.source import sections_of
++from deploy_workflow.inbox import runs
++from deploy_workflow.inbox.layout import Layout
++from deploy_workflow.run_start import reference_portfolio
++from react_frontend import Server, make_server
++from react_frontend.coverage_engine import csv_export
++
++NOW = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
++COV = "/connected/coverage"
++PRIV_PF = {"kind": "portfolio", "portfolioScope": "run", "key": "custom", "runFolder": "run-a-priv"}
++PRIV_REF = {"kind": "run", "key": "custom", "runFolder": "run-a-priv"}
++UNOWNED_PF = {**PRIV_PF, "runFolder": "run-unowned"}
++ABS_PF = {"kind": "portfolio", "portfolioScope": "run", "key": "c", "runFolder": "x"}
++ABS_REF = {"kind": "run", "key": "c", "runFolder": "x"}
++CLO_PF = {"kind": "portfolio", "portfolioScope": "standing", "key": "clo"}
++CLO_REF = {"kind": "standing", "key": "clo"}
++SER_OPTS = {"entities": ["id:alpha"], "metrics": ["net_debt_to_ebitda"]}
++CMP_OPTS = {"ids": ["id:alpha"]}
++EXP_OPTS = {"columns": ["issuer.name"]}
++POST_EPS = (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS), ("export", EXP_OPTS))
++
++
++@contextmanager
++def _serving(root: Path, web: Path, **options: Any) -> Iterator[Server]:
++    with make_server(root, web=web, environ={}, **options) as server:
++        thread = threading.Thread(target=server.serve_forever)
++        thread.start()
++        try:
++            yield server
++        finally:
++            server.shutdown()
++            thread.join()
++
++
++@pytest.fixture
++def env(tmp_path: Path) -> Iterator[tuple[Path, Path, Path]]:
++    web = tmp_path / "web"
++    (web / "assets").mkdir(parents=True)
++    (web / "index.html").write_text(
++        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
++        "</head><body></body></html>",
++        encoding="utf-8",
++    )
++    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root_name:
++        yield Path(root_name), web, tmp_path / "accounts"
++
++
++class _Client:
++    def __init__(self, server: Server, token: str | None = None) -> None:
++        self.port = server.server_address[1]
++        self.host = f"127.0.0.1:{self.port}"
++        self.token = token
++
++    def raw(
++        self, method: str, path: str, body: bytes | None = None, **headers: str
++    ) -> tuple[int, bytes, dict[str, str]]:
++        conn = HTTPConnection("127.0.0.1", self.port, timeout=10)
++        try:
++            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
++            conn.putheader("Host", self.host)
++            conn.putheader("Origin", headers.get("origin", f"http://{self.host}"))
++            if "sec_fetch_site" in headers:
++                conn.putheader("Sec-Fetch-Site", headers["sec_fetch_site"])
++            raw_bytes = body or b""
++            if body is not None or method not in ("GET", "HEAD"):
++                conn.putheader("Content-Type", "application/json")
++                conn.putheader("Content-Length", str(len(raw_bytes)))
++            if self.token is not None:
++                conn.putheader("Cookie", f"credit_os_session={self.token}")
++            conn.endheaders(raw_bytes if raw_bytes else None)
++            reply = conn.getresponse()
++            return reply.status, reply.read(), {k.lower(): v for k, v in reply.getheaders()}
++        finally:
++            conn.close()
++
++    def send(
++        self, method: str, path: str, body: Any = None, **headers: str
++    ) -> tuple[int, dict[str, Any], str]:
++        raw_in = None if body is None else json.dumps(body).encode("utf-8")
++        st, data, _ = self.raw(method, path, raw_in, **headers)
++        text = data.decode("utf-8")
++        return st, (json.loads(text) if text else {}), text
++
++    def post(self, endpoint: str, body: Any = None, **headers: str) -> tuple[int, dict[str, Any]]:
++        st, parsed, _ = self.send("POST", f"{COV}/{endpoint}", body, **headers)
++        return st, parsed
++
++    def get(self, endpoint: str) -> tuple[int, dict[str, Any]]:
++        st, parsed, _ = self.send("GET", f"{COV}/{endpoint}")
++        return st, parsed
++
++    def export(self, body: Any) -> tuple[int, bytes, dict[str, str]]:
++        return self.raw("POST", f"{COV}/export", json.dumps(body).encode("utf-8"))
++
++
++def _mint_accounts(accounts_dir: Path) -> dict[str, tuple[Account, str]]:
++    now = datetime.now(UTC)
++    db = store.open_db(accounts_dir)
++    specs = (
++        ("a", "o-a", "Analyst A", "analyst"),
++        ("b", "o-b", "Analyst B", "analyst"),
++        ("reader", "o-r", "Desk Reader", "reader"),
++        ("admin", "o-adm", "Desk Admin", "admin"),
++    )
++    try:
++        out: dict[str, tuple[Account, str]] = {}
++        for label, oid, name, role in specs:
++            first, last = name.split()
++            acct = store.register_reader(
++                db,
++                tenant_id="t-1",
++                object_id=oid,
++                name=name,
++                email=f"{oid}@example.org",
++                given_name=first,
++                family_name=last,
++                now=now,
++            )
++            store.set_profile_type(db, acct.id, role)
++            out[label] = (acct, sessions.mint_session(db, acct.id, now=now))
++        return out
++    finally:
++        db.close()
++
++
++def _cp1_doc(rows: str) -> str:
++    return (
++        "### Period table\n| Period | Start | End |\n| --- | --- | --- |\n"
++        "| FY25 | 2025-01-01 | 2025-12-31 |\n\n"
++        "### Coverage data\n| Field | Period | Value | Unit |\n| --- | --- | --- | --- |\n"
++        f"{rows}\n"
++    )
++
++
++def _seed_workspace(root: Path, *, analyst_a_id: int | None) -> tuple[str, str]:
++    layout = Layout(root)
++    (layout.engine / "library").mkdir(parents=True, exist_ok=True)
++    layout.state.mkdir(parents=True, exist_ok=True)
++    cp2_md = "## Findings\n### Bottom line\nStable credit.\n\n### Key findings\nAdequate cash.\n"
++    cp1_ob_md = _cp1_doc(
++        "\n".join(f"| Metric {i:02d} | FY25 | {100 + i} | US$m |" for i in range(51))
++    )
++    cp1_priv_md = _cp1_doc("| net debt / ebitda | FY25 | 2.5 | x |")
++    cp2_sha, cp1_ob_sha, cp1_priv_sha = (
++        hashlib.sha256(m.encode()).hexdigest() for m in (cp2_md, cp1_ob_md, cp1_priv_md)
++    )
++    handoffs = {
++        cp2_sha: sections_of(cp2_md),
++        cp1_ob_sha: sections_of(cp1_ob_md),
++        cp1_priv_sha: sections_of(cp1_priv_md),
++    }
++    specs = (
++        ("run-a-priv", "id:alpha", "Alpha Corp", "Communications", analyst_a_id, cp1_priv_sha),
++        ("run-beta", "id:beta", "Beta Corp", "Healthcare", None, None),
++        ("run-unowned", "id:gamma", "Gamma Corp", "Healthcare", None, None),
++        ("run-obrien", "name:O'Brien", "O'Brien", "Communications", analyst_a_id, cp1_ob_sha),
++        ("run-cmd-1", "id:cmd1", "=CMD()", "  =CMD()", None, None),
++        ("run-cmd-2", "id:cmd2", "+1+1", "\t=SUM(A1)", None, None),
++        ("run-cmd-3", "id:cmd3", "-2+3", "\r+1", None, None),
++        ("run-cmd-4", "id:cmd4", "@SUM(A1)", "  -2+3", None, None),
++        ("run-cmd-5", "id:cmd5", "Cmd5", "\tfoo", None, None),
++        ("run-cmd-6", "id:cmd6", "Cmd6", "\rfoo", None, None),
++    )
++    real, run_map, outputs = [], {}, {}
++    for folder, key, name, sector, owner_id, cp1_sha in specs:
++        out2 = f"out-{folder}-2"
++        outputs[out2] = {"id": out2, "module": "CP-2", "run": folder, "sha256": cp2_sha}
++        mods = {"CP-2": {"default": out2, "outputs": [out2]}}
++        if cp1_sha is not None:
++            out1 = f"out-{folder}-1"
++            outputs[out1] = {"id": out1, "module": "CP-1", "run": folder, "sha256": cp1_sha}
++            mods["CP-1"] = {"default": out1, "outputs": [out1]}
++        real.append({"id": folder, "name": name, "date": "2026-06-30"})
++        run_map[folder] = {
++            "folder": folder,
++            "issuerKey": key,
++            "pathway": "credit_snapshot",
++            "sector": sector,
++            "publicationVerified": True,
++            "assessmentScope": "standard",
++            "modules": mods,
++        }
++        rec = runs.Record(
++            folder,
++            "credit_snapshot",
++            folder,
++            "finished",
++            NOW.isoformat(),
++            issuer_id=key,
++            issuer_name=name,
++            account_id=owner_id,
++        )
++        runs.save(layout, rec)
++    pub = {
++        "catalogue": {"real": real},
++        "workspace": {"runs": run_map, "outputs": outputs, "handoffs": handoffs},
++        "activity": {},
++        "chips": {},
++    }
++    (layout.engine / "library" / "data.js").write_text(
++        f"window.CREDIT_OS_DATA={json.dumps(pub)};\n", encoding="utf-8"
++    )
++    for folder, label, borrower in (
++        ("run-a-priv", "Analyst A Fund", "Alpha Corp"),
++        ("run-unowned", "Legacy Fund", "Gamma Corp"),
++    ):
++        pos = (portfolios.Position(2, borrower=borrower),)
++        pf = portfolios.Portfolio("custom", label, "custom", NOW.date(), NOW, (), pos)
++        reference_portfolio.run_store(layout, folder).save(pf)
++    clo_pos = (portfolios.Position(2, borrower="Beta Corp"),)
++    clo = portfolios.Portfolio("clo", "CLO", "clo", NOW.date(), NOW, (), clo_pos)
++    portfolios.Store(reference_portfolio.standing_root(layout)).save(clo)
++    return cp2_sha, cp1_ob_sha
++
++
++def _assert_404_parity(
++    cli: _Client, method: str, endpoint: str, absent_env: dict[str, Any], body: Any = None
++) -> None:
++    st, parsed, text = cli.send(method, f"{COV}/{endpoint}", body)
++    assert st == 404 and parsed == absent_env and parsed["error"] == "not_found"
++    for secret in ("totalCount", "id:alpha", "Alpha"):
++        assert secret not in text
++
++
++def _absent_run_controls(
++    cli: _Client, run_folder: str | None = "x"
++) -> tuple[dict[str, Any], dict[str, Any]]:
++    extra = {} if run_folder is None else {"runFolder": run_folder}
++    st_pf, abs_pf = cli.post(
++        "query", {"scope": {"kind": "portfolio", "portfolioScope": "run", "key": "c", **extra}}
++    )
++    st_ref, abs_ref = cli.post(
++        "query", {"recommendationReference": {"kind": "run", "key": "c", **extra}}
++    )
++    assert st_pf == 404 and st_ref == 404
++    assert abs_pf["error"] == "not_found" and abs_ref["error"] == "not_found"
++    return abs_pf, abs_ref
++
++
++def _assert_meta_privacy(cli: _Client, *, shared_wl_id: str, priv_wl_id: str) -> None:
++    st, body = cli.get("meta")
++    assert st == 200
++    data = body["data"]
++    assert {w["id"] for w in data["watchlists"]} == {shared_wl_id}
++    assert priv_wl_id not in json.dumps(data) and "A Priv" not in json.dumps(data)
++    assert all(
++        p.get("portfolioScope") == "standing" and p.get("runFolder") is None
++        for p in data["portfolios"]
++    )
++    assert all(
++        r.get("kind") == "standing" and r.get("runFolder") is None for r in data["recReferences"]
++    )
++    assert "clo" in {p["key"] for p in data["portfolios"]} and "clo" in {
++        r["key"] for r in data["recReferences"]
++    }
++    assert "run-a-priv" not in json.dumps(data)
++
++
++def _assert_watchlist_denied(
++    cli: _Client, wl_id: str, shared_id: str, absent_env: dict[str, Any]
++) -> None:
++    wl = {"kind": "watchlist", "watchlistId": wl_id}
++    shared = {"kind": "watchlist", "watchlistId": shared_id}
++    combos = (
++        {"scope": wl},
++        {"recommendationReference": wl},
++        {"scope": {"kind": "all"}, "recommendationReference": wl},
++        {"scope": wl, "recommendationReference": CLO_REF},
++        {"scope": shared, "recommendationReference": wl},
++    )
++    for combo in combos:
++        for ep, extra in POST_EPS:
++            _assert_404_parity(cli, "POST", ep, absent_env, {**combo, **extra})
++    for q in (
++        f"scopeKind=watchlist&watchlistId={wl_id}",
++        f"recRefKind=watchlist&recRefWatchlistId={wl_id}",
++        f"scopeKind=watchlist&watchlistId={shared_id}&recRefKind=watchlist&recRefWatchlistId={wl_id}",
++        f"scopeKind=watchlist&watchlistId={wl_id}&recRefKind=standing&recRefKey=clo",
++    ):
++        _assert_404_parity(cli, "GET", f"issuer/id%3Aalpha?{q}", absent_env)
++
++
++def _assert_run_pf_denied(
++    cli: _Client, shared_id: str, absent_pf: dict[str, Any], absent_ref: dict[str, Any]
++) -> None:
++    shared = {"kind": "watchlist", "watchlistId": shared_id}
++    cases = (
++        ({"scope": PRIV_PF}, absent_pf),
++        ({"recommendationReference": PRIV_REF}, absent_ref),
++        ({"scope": {"kind": "all"}, "recommendationReference": PRIV_REF}, absent_ref),
++        ({"scope": PRIV_PF, "recommendationReference": CLO_REF}, absent_pf),
++        ({"scope": shared, "recommendationReference": PRIV_REF}, absent_ref),
++    )
++    for combo, env_ref in cases:
++        for ep, extra in POST_EPS:
++            _assert_404_parity(cli, "POST", ep, env_ref, {**combo, **extra})
++    priv_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-a-priv"
++    ref_qs = "recRefKind=run&recRefKey=custom&recRefRunFolder=run-a-priv"
++    get_cases = (
++        (priv_qs, absent_pf),
++        (ref_qs, absent_ref),
++        (f"scopeKind=all&{ref_qs}", absent_ref),
++        (f"{priv_qs}&recRefKind=standing&recRefKey=clo", absent_pf),
++        (f"scopeKind=watchlist&watchlistId={shared_id}&{ref_qs}", absent_ref),
++    )
++    for q, env_ref in get_cases:
++        _assert_404_parity(cli, "GET", f"issuer/id%3Aalpha?{q}", env_ref)
++
++
++def test_watchlist_idor_two_account_and_sharing(env: tuple[Path, Path, Path]) -> None:
++    root, web, accounts = env
++    with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
++        users = _mint_accounts(accounts)
++        _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        a_cli, b_cli, r_cli, adm_cli = (
++            _Client(server, users[k][1]) for k in ("a", "b", "reader", "admin")
++        )
++        wl_body = {
++            "name": "A Priv",
++            "kind": "issuers",
++            "items": ["id:alpha", "name:O'Brien"],
++            "shared": False,
++        }
++        sh_body = {"name": "A Shared", "kind": "issuers", "items": ["id:alpha"], "shared": True}
++        st1, priv_created, _ = a_cli.send("POST", "/connected/watchlists", wl_body)
++        st2, shared_created, _ = a_cli.send("POST", "/connected/watchlists", sh_body)
++        assert st1 == 201 and st2 == 201
++        wl_id, shared_id = priv_created["id"], shared_created["id"]
++
++        st_m_a, m_a = a_cli.get("meta")
++        assert st_m_a == 200 and {w["id"] for w in m_a["data"]["watchlists"]} == {wl_id, shared_id}
++        assert "run-a-priv" in {p.get("runFolder") for p in m_a["data"]["portfolios"]}
++        for peer in (b_cli, r_cli, adm_cli):
++            _assert_meta_privacy(peer, shared_wl_id=shared_id, priv_wl_id=wl_id)
++
++        st_ab, abs_env, _ = b_cli.send(
++            "POST", f"{COV}/query", {"scope": {"kind": "watchlist", "watchlistId": "wl-absent"}}
++        )
++        assert st_ab == 404 and abs_env["error"] == "not_found"
++        for intruder in (b_cli, r_cli, adm_cli):
++            _assert_watchlist_denied(intruder, wl_id, shared_id, abs_env)
++
++        wl = {"kind": "watchlist", "watchlistId": wl_id}
++        assert a_cli.post("query", {"scope": wl})[1]["data"]["totalCount"] == 2
++        for ref_scope in ({"scope": wl}, {"scope": {"kind": "all"}, "recommendationReference": wl}):
++            for ep, extra in (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS)):
++                assert a_cli.post(ep, {**ref_scope, **extra})[0] == 200
++            assert a_cli.export({**ref_scope, **EXP_OPTS})[0] == 200
++        for q in (
++            f"scopeKind=watchlist&watchlistId={wl_id}",
++            f"recRefKind=watchlist&recRefWatchlistId={wl_id}",
++        ):
++            assert a_cli.get(f"issuer/id%3Aalpha?{q}")[0] == 200
++
++        put_body = {**wl_body, "shared": True, "revision": 1}
++        assert a_cli.send("PUT", f"/connected/watchlists/{wl_id}", put_body)[0] == 200
++        for peer in (b_cli, r_cli, adm_cli):
++            assert {w["id"] for w in peer.get("meta")[1]["data"]["watchlists"]} == {
++                wl_id,
++                shared_id,
++            }
++            st_p, q_p = peer.post("query", {"scope": wl})
++            assert st_p == 200 and q_p["data"]["totalCount"] == 2
++            assert peer.get(f"issuer/id%3Aalpha?scopeKind=watchlist&watchlistId={wl_id}")[0] == 200
++
++
++def test_run_portfolio_idor_standing_and_local_user_vs_unauth(env: tuple[Path, Path, Path]) -> None:
++    root, web, accounts = env
++    priv_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-a-priv"
++    ref_qs = "recRefKind=run&recRefKey=custom&recRefRunFolder=run-a-priv"
++    clo_qs = (
++        "scopeKind=portfolio&portfolioScope=standing&scopeKey=clo&recRefKind=standing&recRefKey=clo"
++    )
++    with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
++        users = _mint_accounts(accounts)
++        _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        a_cli, b_cli, r_cli, adm_cli = (
++            _Client(server, users[k][1]) for k in ("a", "b", "reader", "admin")
++        )
++        sh_body = {"name": "Shared", "kind": "issuers", "items": ["id:alpha"], "shared": True}
++        shared_id = a_cli.send("POST", "/connected/watchlists", sh_body)[1]["id"]
++        abs_pf, abs_ref = _absent_run_controls(b_cli)
++        for intruder in (b_cli, r_cli, adm_cli):
++            _assert_run_pf_denied(intruder, shared_id, abs_pf, abs_ref)
++
++        assert a_cli.post("query", {"scope": UNOWNED_PF})[0] == 404
++        st_a, q_a = a_cli.post("query", {"scope": PRIV_PF, "recommendationReference": PRIV_REF})
++        assert st_a == 200 and [r["key"] for r in q_a["data"]["rows"]] == ["id:alpha"]
++        for ep, extra in POST_EPS[1:3]:
++            assert (
++                a_cli.post(ep, {"scope": PRIV_PF, "recommendationReference": PRIV_REF, **extra})[0]
++                == 200
++            )
++        assert (
++            a_cli.export({"scope": PRIV_PF, "recommendationReference": PRIV_REF, **EXP_OPTS})[0]
++            == 200
++        )
++        assert a_cli.get(f"issuer/id%3Aalpha?{priv_qs}&{ref_qs}")[0] == 200
++
++        for peer in (adm_cli, b_cli):
++            st_s, q_s = peer.post("query", {"scope": CLO_PF, "recommendationReference": CLO_REF})
++            assert st_s == 200 and [r["key"] for r in q_s["data"]["rows"]] == ["id:beta"]
++            assert peer.get(f"issuer/id%3Abeta?{clo_qs}")[0] == 200
++            assert peer.get(f"issuer/id%3Aalpha?{clo_qs}")[0] == 404
++
++    with _serving(root, web, accounts_dir=accounts, local_user="local-admin") as local_srv:
++        _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        l_cli = _Client(local_srv)
++        st_lu, q_lu = l_cli.post("query", {"scope": UNOWNED_PF})
++        assert st_lu == 200 and [r["key"] for r in q_lu["data"]["rows"]] == ["id:gamma"]
++        unowned_qs = "scopeKind=portfolio&portfolioScope=run&scopeKey=custom&runFolder=run-unowned"
++        assert l_cli.get(f"issuer/id%3Agamma?{unowned_qs}")[0] == 200
++        l_abs_pf, l_abs_ref = _absent_run_controls(l_cli, run_folder=None)
++        _assert_404_parity(l_cli, "POST", "query", l_abs_pf, {"scope": PRIV_PF})
++        _assert_404_parity(l_cli, "POST", "query", l_abs_ref, {"recommendationReference": PRIV_REF})
++        st_lget, l_abs_get = l_cli.get("issuer/id%3Aalpha?recRefKind=run&recRefKey=custom")
++        assert st_lget == 404
++        _assert_404_parity(l_cli, "GET", f"issuer/id%3Aalpha?{ref_qs}", l_abs_get)
++
++    with _serving(root, web, sign_in=False, local_user=None, read_only=False) as no_auth_srv:
++        na_cli = _Client(no_auth_srv)
++        assert na_cli.get("meta")[0] == 401 and na_cli.post("query", {})[0] == 401
++
++
++def test_cross_principal_trace_and_obrien_pagination(env: tuple[Path, Path, Path]) -> None:
++    root, web, accounts = env
++    with _serving(root, web, sign_in=True, accounts_dir=accounts) as server:
++        users = _mint_accounts(accounts)
++        cp2_sha, cp1_ob_sha = _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        a_cli, b_cli, r_cli, adm_cli = (
++            _Client(server, users[k][1]) for k in ("a", "b", "reader", "admin")
++        )
++        rev_a = a_cli.get("meta")[1]["snapshotRevision"]
++        rev_b = b_cli.get("meta")[1]["snapshotRevision"]
++        rev_r = r_cli.get("meta")[1]["snapshotRevision"]
++        rev_adm = adm_cli.get("meta")[1]["snapshotRevision"]
++
++        st_ob, ob_body = a_cli.get("issuer/name%3AO'Brien")
++        assert st_ob == 200 and ob_body["data"]["key"] == "name:O'Brien"
++        ob_tid = ob_body["data"]["traceId"]
++        for bad in ("..", "%2F", "%5C", "%00", "%C2%85", "id%2Falpha", "id%C2%85alpha"):
++            assert a_cli.get(f"issuer/{bad}")[0] == 400
++
++        trace_path = f"trace/{quote(ob_tid, safe='')}?snapshotRevision={rev_a}"
++        st_p1, p1 = a_cli.get(f"{trace_path}&offset=0&limit=50")
++        st_p2, p2 = a_cli.get(f"{trace_path}&offset=50&limit=50")
++        assert st_p1 == 200 and st_p2 == 200
++        assert p1["data"]["totalOperands"] == 53 and p1["data"]["offset"] == 0
++        assert p2["data"]["totalOperands"] == 53 and p2["data"]["offset"] == 50
++        ops1, ops2 = p1["data"]["operands"], p2["data"]["operands"]
++        assert len(ops1) == 50 and len(ops2) == 3
++        joined = ops1 + ops2
++        srcs = [(o["module"], o["output"], o["sha256"]) for o in joined if "module" in o]
++        cells = [
++            (o["written_heading"], o["value_decimal"]) for o in joined if "written_heading" in o
++        ]
++        assert len(srcs) == 2 and set(srcs) == {
++            ("CP-2", "out-run-obrien-2", cp2_sha),
++            ("CP-1", "out-run-obrien-1", cp1_ob_sha),
++        }
++        assert len(cells) == 51 and set(cells) == {
++            (f"Metric {i:02d}", str(100 + i)) for i in range(51)
++        }
++
++        priv_ser = a_cli.post("series", {"scope": PRIV_PF, **SER_OPTS, "transform": "indexed_100"})
++        assert priv_ser[0] == 200
++        priv_tid = priv_ser[1]["data"]["series"][0]["traceId"]
++        assert a_cli.get(f"trace/{quote(priv_tid, safe='')}?snapshotRevision={rev_a}")[0] == 200
++        for intruder, rev_own in ((b_cli, rev_b), (r_cli, rev_r), (adm_cli, rev_adm)):
++            for tid in (ob_tid, priv_tid):
++                st_x, body_x, raw_x = intruder.send(
++                    "GET", f"{COV}/trace/{quote(tid, safe='')}?snapshotRevision={rev_a}"
++                )
++                assert st_x == 410 and body_x["error"] == "snapshot_expired"
++                assert "operands" not in raw_x and "Metric" not in raw_x and "Alpha" not in raw_x
++            st_p, body_p, raw_p = intruder.send(
++                "GET", f"{COV}/trace/{quote(priv_tid, safe='')}?snapshotRevision={rev_own}"
++            )
++            assert st_p == 404 and body_p["error"] == "not_found"
++            assert "operands" not in raw_p and "Alpha" not in raw_p and "id:alpha" not in raw_p
++
++
++def test_preview_csrf_and_csv_safety(
++    env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
++) -> None:
++    root, web, accounts = env
++    users = _mint_accounts(accounts)
++    _seed_workspace(root, analyst_a_id=users["a"][0].id)
++    prev_wl = WatchlistStore(accounts).create(
++        users["a"][0], {"name": "Prev WL", "kind": "issuers", "items": ["id:alpha"]}, now=NOW
++    )
++    prev_wl_id = prev_wl["id"]
++    with _serving(root, web, read_only=True) as prev_srv:
++        _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        p_cli = _Client(prev_srv)
++        meta_p = p_cli.get("meta")[1]["data"]
++        assert meta_p["watchlists"] == [] and meta_p["portfolios"] == []
++        assert meta_p["recReferences"] == []
++        abs_wl = {"kind": "watchlist", "watchlistId": "wl-absent"}
++        prev_wl_sel = {"kind": "watchlist", "watchlistId": prev_wl_id}
++        abs_stand_ref = {**CLO_REF, "key": "absent"}
++        for bad, ctrl in (
++            ({"scope": prev_wl_sel}, {"scope": abs_wl}),
++            ({"scope": PRIV_PF}, {"scope": ABS_PF}),
++            ({"scope": CLO_PF}, {"scope": {**CLO_PF, "key": "absent"}}),
++            ({"recommendationReference": prev_wl_sel}, {"recommendationReference": abs_wl}),
++            ({"recommendationReference": PRIV_REF}, {"recommendationReference": ABS_REF}),
++            ({"recommendationReference": CLO_REF}, {"recommendationReference": abs_stand_ref}),
++        ):
++            st_c, abs_c = p_cli.post("query", ctrl)
++            assert st_c == 404
++            _assert_404_parity(p_cli, "POST", "query", abs_c, bad)
++        stand_qs = "scopeKind=portfolio&portfolioScope=standing&scopeKey="
++        for bad_q, ctrl_q in (
++            (f"scopeKind=watchlist&watchlistId={prev_wl_id}", "scopeKind=watchlist&watchlistId=x"),
++            (f"{stand_qs}clo", f"{stand_qs}absent"),
++            ("recRefKind=standing&recRefKey=clo", "recRefKind=standing&recRefKey=absent"),
++        ):
++            st_c, abs_c = p_cli.get(f"issuer/id%3Aalpha?{ctrl_q}")
++            assert st_c == 404
++            _assert_404_parity(p_cli, "GET", f"issuer/id%3Aalpha?{bad_q}", abs_c)
++        for ep, extra in (("query", {}), ("series", SER_OPTS), ("compare", CMP_OPTS)):
++            assert p_cli.post(ep, {"scope": {"kind": "all"}, **extra})[0] == 200
++        st_csv, _, hdr_csv = p_cli.export({"scope": {"kind": "all"}, **EXP_OPTS})
++        assert st_csv == 200 and "text/csv" in hdr_csv.get("content-type", "")
++
++    with _serving(root, web, sign_in=True, accounts_dir=accounts) as live_srv:
++        _seed_workspace(root, analyst_a_id=users["a"][0].id)
++        a_cli = _Client(live_srv, users["a"][1])
++        for ep, body in POST_EPS:
++            assert a_cli.post(ep, body, sec_fetch_site="cross-site")[0] == 403
++
++        assert csv_export.MAX_EXPORT_BYTES == 8 * 1024 * 1024
++        assert csv_export.MAX_EXPORT_ROWS == 10_000
++        assert csv_export.neutralize_csv_cell("\tfoo") == "'\tfoo"
++        assert csv_export.neutralize_csv_cell("\rfoo") == "'\rfoo"
++        exp_body = {"columns": ["issuer.name", "run.sector"]}
++        st_csv, raw_csv, hdr_200 = a_cli.export(exp_body)
++        assert st_csv == 200 and "content-disposition" in hdr_200
++        rows = list(csv.reader(io.StringIO(raw_csv.decode("utf-8"), newline="")))
++        expected_pairs = (
++            ["'=CMD()", "'  =CMD()"],
++            ["'+1+1", "'\t=SUM(A1)"],
++            ["'-2+3", "'\r+1"],
++            ["'@SUM(A1)", "'  -2+3"],
++            ["Cmd5", "'\tfoo"],
++            ["Cmd6", "'\rfoo"],
++        )
++        for pair in expected_pairs:
++            assert pair in rows
++
++        monkeypatch.setattr(csv_export, "MAX_EXPORT_BYTES", 64)
++        st_413, raw_413, hdr_413 = a_cli.export(exp_body)
++        assert st_413 == 413 and json.loads(raw_413)["error"] == "export_too_large"
++        assert "content-disposition" not in hdr_413
+diff --git a/tests/test_screens_comparable_period_alerts.py b/tests/test_screens_comparable_period_alerts.py
+new file mode 100644
+index 000000000..0a73d0dfb
+--- /dev/null
++++ b/tests/test_screens_comparable_period_alerts.py
+@@ -0,0 +1,112 @@
++"""Owner-approved D-W3-05 comparisons for native latest-period alerts."""
++
++import json
++
++import pytest
++from test_screens_v2_evaluator_answer_key import _v2_screen
++
++from react_frontend.coverage_engine.screens_v2_eval import _notes, _state
++
++ISSUER = "id:northbridge"
++FIELD = "cp1.ratio.net_lev"
++SCREEN = _v2_screen(
++    {"kind": "all"},
++    notify={
++        "membership": False,
++        "levels": [{"field": FIELD, "op": "above", "level": "5.0"}],
++        "news": False,
++    },
++)
++
++
++def _publication(
++    period: str,
++    value: str,
++    cohort: tuple[str | None, str] = ("consolidated", "USD"),
++    *,
++    screen: dict = SCREEN,
++    tranche: str = "figi:NB-01",
++) -> dict:
++    kind, _, quarter = period.partition(":")
++    basis, currency = cohort
++    ratio = {
++        "value": value,
++        "unit": "x",
++        "cohort_key": [kind, quarter, basis, "multiple", currency] if basis else None,
++    }
++    row = {
++        "key": ISSUER,
++        "name": "Northbridge Holdings",
++        "runState": "Delivered",
++        "ratios": {period: {"net_debt_to_ebitda": ratio}},
++        "tranches": [{"key": tranche}],
++    }
++    # Exercise the same JSON boundary as a persisted evaluation baseline.
++    return json.loads(json.dumps(_state(screen, (row,), {}, None)))
++
++
++@pytest.mark.parametrize(
++    ("earlier", "later"),
++    (("FY:2024-Q4", "FY:2025-Q4"), ("FQ:2024-Q4", "FQ:2025-Q1")),
++)
++@pytest.mark.parametrize("sub_view", ("issuers", "instruments"))
++def test_comparable_latest_period_crossing_notifies_once(
++    earlier: str, later: str, sub_view: str
++) -> None:
++    screen = {**SCREEN, "subView": sub_view}
++    first = _publication(earlier, "4.8", screen=screen)
++    next_run = _publication(later, "5.4", screen=screen)
++
++    assert list(_notes(screen, next_run, first, {})) == [
++        {
++            "kind": "level",
++            "issuer": ISSUER,
++            "issuerName": "Northbridge Holdings",
++            "message": f"{FIELD} 5.4x, crossed above 5.0x",
++        }
++    ]
++    assert list(_notes(screen, next_run, next_run, {})) == []
++
++
++def test_issuer_ratio_crossing_survives_instrument_replacement() -> None:
++    screen = {**SCREEN, "subView": "instruments"}
++    first = _publication("FY:2024-Q4", "4.8", screen=screen)
++    next_run = _publication("FY:2025-Q4", "5.4", screen=screen, tranche="figi:NB-02")
++
++    assert list(_notes(screen, next_run, first, {})) == [
++        {
++            "kind": "level",
++            "issuer": ISSUER,
++            "issuerName": "Northbridge Holdings",
++            "message": f"{FIELD} 5.4x, crossed above 5.0x",
++        }
++    ]
++    assert list(_notes(screen, next_run, next_run, {})) == []
++
++
++@pytest.mark.parametrize(
++    ("later", "basis", "currency"),
++    (
++        ("LTM:2025-Q4", "consolidated", "USD"),
++        ("FY:2023-Q4", "consolidated", "USD"),
++        ("FY:2025-Q4", "parent-only", "USD"),
++        ("FY:2025-Q4", "consolidated", "EUR"),
++        ("FY:2025-Q4", None, "USD"),
++    ),
++)
++def test_crossings_across_incomparable_periods_are_suppressed(
++    later: str, basis: str | None, currency: str
++) -> None:
++    first = _publication("FY:2024-Q4", "4.8")
++    next_run = _publication(later, "5.4", (basis, currency))
++
++    assert list(_notes(SCREEN, next_run, first, {})) == []
++
++
++def test_earlier_baseline_without_basis_still_alerts_within_its_period() -> None:
++    first = _publication("FY:2024-Q4", "4.8", (None, "USD"))
++    later_same = _publication("FY:2024-Q4", "5.4")
++    later_new = _publication("FY:2025-Q4", "5.4")
++
++    assert len(list(_notes(SCREEN, later_same, first, {}))) == 1
++    assert list(_notes(SCREEN, later_new, first, {})) == []
+diff --git a/tests/test_screens_rv_identity_alerts.py b/tests/test_screens_rv_identity_alerts.py
+new file mode 100644
+index 000000000..f3861caa0
+--- /dev/null
++++ b/tests/test_screens_rv_identity_alerts.py
+@@ -0,0 +1,156 @@
++"""D277 and D291 regressions for native RV alerts across reads."""
++
++import json
++from datetime import UTC, datetime
++from decimal import Decimal
++
++import pytest
++from test_screens_v2_evaluator_answer_key import _v2_screen
++
++from deploy_workflow.rv_book import RvBookRead, RvRow, RvValue, TabRead
++from react_frontend.coverage_engine import live_market
++from react_frontend.coverage_engine.screens_v2_eval import _notes, _state
++from react_frontend.market import Snapshot
++
++ISSUER = "id:alpha"
++NAME = "Alpha Holdings"
++FIELD = "rv.mid_3y_dm"
++NOW = datetime(2026, 12, 5, tzinfo=UTC)
++PUBLICATION = {
++    "catalogue": {"real": [{"id": "alpha-run", "name": NAME}]},
++    "workspace": {"runs": {"alpha-run": {"folder": "alpha-run", "issuerKey": ISSUER}}},
++}
++SCREEN = _v2_screen(
++    {"kind": "all"},
++    subView="instruments",
++    notify={
++        "membership": False,
++        "levels": [{"field": FIELD, "op": "above", "level": "400"}],
++        "news": False,
++    },
++)
++
++
++def _read(rows: tuple[RvRow, ...], *, screen: dict = SCREEN) -> dict:
++    tab = TabRead("Universe", "read", rows, {}, False, NOW, (), ())
++    snapshot = Snapshot(NOW.isoformat(), False, book=RvBookRead(NOW, (tab,)))
++    fields = live_market.market_fields(PUBLICATION, snapshot, ())[ISSUER]
++    issuer = dict(fields, key=ISSUER, name=NAME, runState="Delivered")
++    return json.loads(json.dumps(_state(screen, (issuer,), {}, None)))
++
++
++def _tranche(line: int, column: str, identifier: str, spread: int) -> RvRow:
++    return RvRow(
++        "Universe",
++        line,
++        {
++            "Borrower Name": RvValue(NAME),
++            "Ranking": RvValue("1L"),
++            column: RvValue(identifier),
++            "Mid 3Y DM": RvValue(Decimal(spread)),
++        },
++    )
++
++
++@pytest.mark.parametrize(
++    ("column", "first", "second"),
++    (("FIGI", "BBG000ALPHA1", "BBG000ALPHA2"), ("Bloomberg", "ALPHA1", "ALPHA2")),
++)
++def test_row_swap_is_silent_and_same_instrument_crossing_alerts_once(
++    column: str, first: str, second: str
++) -> None:
++    baseline = _read((_tranche(2, column, first, 300), _tranche(3, column, second, 500)))
++    swapped = _read((_tranche(2, column, second, 500), _tranche(3, column, first, 300)))
++    crossed = _read((_tranche(2, column, second, 500), _tranche(3, column, first, 450)))
++
++    assert list(_notes(SCREEN, swapped, baseline, {})) == []
++    assert list(_notes(SCREEN, crossed, swapped, {})) == [
++        {
++            "kind": "level",
++            "issuer": ISSUER,
++            "issuerName": NAME,
++            "message": f"{FIELD} 450 bps, crossed above 400 bps",
++        }
++    ]
++    assert list(_notes(SCREEN, crossed, crossed, {})) == []
++
++
++@pytest.mark.parametrize(
++    ("column", "first", "second"),
++    (("FIGI", "BBG000ALPHA1", "BBG000ALPHA2"), ("Bloomberg", "ALPHA1", "ALPHA2")),
++)
++def test_issuer_row_swap_is_silent_and_same_representative_crossing_alerts_once(
++    column: str, first: str, second: str
++) -> None:
++    screen = {**SCREEN, "subView": "issuers"}
++    baseline = _read(
++        (_tranche(2, column, first, 300), _tranche(3, column, second, 500)), screen=screen
++    )
++    swapped = _read(
++        (_tranche(2, column, second, 500), _tranche(3, column, first, 300)), screen=screen
++    )
++    crossed = _read(
++        (_tranche(2, column, first, 450), _tranche(3, column, second, 500)), screen=screen
++    )
++
++    assert list(_notes(screen, swapped, baseline, {})) == []
++    assert list(_notes(screen, crossed, baseline, {})) == [
++        {
++            "kind": "level",
++            "issuer": ISSUER,
++            "issuerName": NAME,
++            "message": f"{FIELD} 450 bps, crossed above 400 bps",
++        }
++    ]
++    assert list(_notes(screen, crossed, crossed, {})) == []
++
++
++def test_issuer_rv_crossing_without_a_representative_alerts_once() -> None:
++    screen = {**SCREEN, "subView": "issuers"}
++    issuer = {"key": ISSUER, "name": NAME, "runState": "Delivered", "tranches": []}
++    baseline = _state(screen, (dict(issuer, rv={"mid_3y_dm": 300}),), {}, None)
++    crossed = _state(screen, (dict(issuer, rv={"mid_3y_dm": 450}),), {}, None)
++
++    assert list(_notes(screen, crossed, baseline, {})) == [
++        {
++            "kind": "level",
++            "issuer": ISSUER,
++            "issuerName": NAME,
++            "message": f"{FIELD} 450 bps, crossed above 400 bps",
++        }
++    ]
++    assert list(_notes(screen, crossed, crossed, {})) == []
++
++
++@pytest.mark.parametrize("identifier", ("", "BBG000ALPHA1"))
++@pytest.mark.parametrize("sub_view", ("issuers", "instruments"))
++def test_unresolved_or_duplicate_ids_do_not_link_rows_across_reads(
++    identifier: str, sub_view: str
++) -> None:
++    screen = {**SCREEN, "subView": sub_view}
++    baseline = _read(
++        (_tranche(2, "FIGI", identifier, 300), _tranche(3, "FIGI", identifier, 500)), screen=screen
++    )
++    swapped = _read(
++        (_tranche(2, "FIGI", identifier, 500), _tranche(3, "FIGI", identifier, 300)), screen=screen
++    )
++
++    assert list(_notes(screen, swapped, baseline, {})) == []
++
++
++def test_older_issuer_baseline_without_identity_establishes_a_new_baseline() -> None:
++    screen = {**SCREEN, "subView": "issuers"}
++    first = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 300),), screen=screen)
++    old = {k: first[k] for k in ("group", "members", "names", "periods", "stories", "values")}
++    crossed = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 450),), screen=screen)
++
++    assert list(_notes(screen, crossed, old, {})) == []
++    assert list(_notes(screen, crossed, crossed, {})) == []
++
++
++def test_issuer_only_baseline_does_not_claim_an_instrument_crossing() -> None:
++    baseline = _read((_tranche(2, "FIGI", "BBG000ALPHA1", 300),))
++    del baseline["legValues"], baseline["matchedLegs"]
++    different_leg = _read((_tranche(2, "FIGI", "BBG000ALPHA2", 500),))
++
++    assert list(_notes(SCREEN, different_leg, baseline, {})) == []
+diff --git a/tests/test_screens_v2_evaluator_answer_key.py b/tests/test_screens_v2_evaluator_answer_key.py
+new file mode 100644
+index 000000000..8f43fc3fa
+--- /dev/null
++++ b/tests/test_screens_v2_evaluator_answer_key.py
+@@ -0,0 +1,256 @@
++"""Independent frozen answer key for PR 3A-2b: Screens v2 Background Evaluator."""
++
++from __future__ import annotations
++
++from datetime import UTC, datetime
++from pathlib import Path
++from typing import Any
++
++from deploy_workflow.accounts import screens as screen_store
++from deploy_workflow.accounts import store
++from deploy_workflow.accounts.watchlists import WatchlistStore
++from react_frontend import screens
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, Principal
++from react_frontend.coverage_engine.service import CoverageService
++from react_frontend.coverage_engine.snapshot_store import SnapshotKey, SnapshotRing
++
++
++def _make_accounts(accounts_dir: Path) -> tuple[store.Account, store.Account]:
++    now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
++    db = store.open_db(accounts_dir)
++    try:
++        out: list[store.Account] = []
++        for oid, name in (("oid-a", "Analyst A"), ("oid-b", "Analyst B")):
++            acct = store.register_reader(
++                db,
++                tenant_id="t-1",
++                object_id=oid,
++                name=name,
++                email=f"{oid}@example.org",
++                given_name=name.split()[0],
++                family_name=name.split()[1],
++                now=now,
++            )
++            store.set_profile_type(db, acct.id, "analyst")
++            fresh = store.account_by_id(db, acct.id)
++            assert fresh is not None
++            out.append(fresh)
++        return out[0], out[1]
++    finally:
++        db.close()
++
++
++def _v2_screen(scope: dict[str, Any], **overrides: Any) -> dict[str, Any]:
++    base: dict[str, Any] = {
++        "schemaVersion": 2,
++        "name": "Alert Screen",
++        "shared": False,
++        "deskDefault": False,
++        "lens": "screener",
++        "subView": "issuers",
++        "scope": scope,
++        "recommendationReference": {"kind": "none"},
++        "period": {"mode": "latest"},
++        "columns": ["cp1.ratio.net_lev"],
++        "sort": [{"field": "issuer.key", "dir": "asc"}],
++        "filter": {
++            "op": "and",
++            "children": [{"field": "run.state", "op": "in", "values": ["Delivered"]}],
++        },
++        "instrumentMatchMode": "same_tranche",
++        "notify": {"membership": False, "levels": [], "news": False},
++    }
++    return {**base, **overrides}
++
++
++def _snap_key(step: str, wl_rev: str) -> SnapshotKey:
++    return SnapshotKey(
++        library_revision=step,
++        market_read_at="2026-12-05T12:00:00Z",
++        market_catalog_version=1,
++        market_history_revision=0,
++        standing_store_revision="",
++        run_portfolio_revisions=(),
++        signal_store_revision=step,
++        utc_hour="2026120512",
++        caller_watchlist_revision=wl_rev,
++    )
++
++
++def test_v2_evaluator_levels_cross_unit_news_outage_revocation_and_retries(tmp_path: Path) -> None:
++    accounts_dir = tmp_path / "accounts"
++    acct_a, acct_b = _make_accounts(accounts_dir)
++    now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
++    wl_store = WatchlistStore(accounts_dir)
++    sc_store = screen_store.Store(accounts_dir)
++
++    wl_a = wl_store.create(
++        acct_a,
++        {
++            "name": "Owner List",
++            "kind": "issuers",
++            "shared": False,
++            "items": ["id:alpha", "id:beta"],
++        },
++        now=now,
++    )
++    wl_rev = wl_store.create(
++        acct_a,
++        {"name": "Revoked List", "kind": "issuers", "shared": False, "items": ["id:alpha"]},
++        now=now,
++    )
++    # Screen 1: net_lev + scalar cp2.factor.scale + rv.mid_3y_dm + notify.news
++    s_ok = sc_store.create(
++        acct_a.id,
++        admin=False,
++        schema=2,
++        now=now,
++        record=_v2_screen(
++            {"kind": "watchlist", "watchlistId": wl_a["id"]},
++            name="Alpha Alert",
++            notify={
++                "membership": True,
++                "levels": [
++                    {"field": "cp1.ratio.net_lev", "op": "above", "level": "4.0"},
++                    {"field": "cp2.factor.scale", "op": "above", "level": "2"},
++                    {"field": "rv.mid_3y_dm", "op": "above", "level": "300"},
++                ],
++                "news": True,
++            },
++        ),
++    )
++    # Screen 2: sector scope (market-dependent!) to prove rvLoaded=False skips without false leave
++    s_mkt = sc_store.create(
++        acct_a.id,
++        admin=False,
++        schema=2,
++        now=now,
++        record=_v2_screen(
++            {"kind": "sector", "value": "TMT"},
++            name="Sector Watch",
++            notify={"membership": True, "levels": [], "news": False},
++        ),
++    )
++    # Screen 3: revoked watchlist skipped cleanly
++    s_rev = sc_store.create(
++        acct_a.id,
++        admin=False,
++        schema=2,
++        now=now,
++        record=_v2_screen(
++            {"kind": "watchlist", "watchlistId": wl_rev["id"]},
++            name="Revoked Alert",
++            notify={"membership": True, "levels": [], "news": False},
++        ),
++    )
++    wl_store.delete(acct_a, wl_rev["id"])
++
++    # Default evaluation_inputs(native_v2=False) keeps exact 3-key contract (no raw_baseline)
++    legacy_items, _ = sc_store.evaluation_inputs()
++    assert legacy_items and all(
++        set(it) == {"screen", "revision", "baseline"} for it in legacy_items
++    )
++
++    state: dict[str, Any] = {"step": 1, "rv": True, "sig": "ok", "boom": 0}
++
++    def universe_for(_principal: Principal) -> dict[str, Any]:
++        if state["step"] == 4:
++            state["boom"] += 1
++            raise RuntimeError("boom")
++        lev_a = "3.5" if state["step"] == 1 else "5.2"
++        scale_a = "2" if state["step"] == 1 else "3"
++        dm_a = "250" if state["step"] == 1 else "350"
++        beta_unit = "x" if state["step"] == 1 else "%"
++        beta_lev = "3.5" if state["step"] == 1 else "5.2"
++        rows: list[dict[str, Any]] = [
++            {
++                "key": "id:alpha",
++                "name": "Alpha Corp",
++                "runState": "Delivered",
++                "taxonomy": {"l1": "TMT"} if state["rv"] else {},
++                "ratios": {"2025-Q4": {"net_debt_to_ebitda": {"value": lev_a, "unit": "x"}}},
++                "factors": {"scale": scale_a},
++                "rv": {"mid_3y_dm": dm_a} if state["rv"] else {},
++                "latestPeriod": "2025-Q4",
++                "tranches": [],
++            },
++            {
++                "key": "id:beta",
++                "name": "Beta Corp",
++                "runState": "Delivered",
++                "taxonomy": {},
++                "ratios": {
++                    "2025-Q4": {"net_debt_to_ebitda": {"value": beta_lev, "unit": beta_unit}}
++                },
++                "factors": {},
++                "rv": {},
++                "latestPeriod": "2025-Q4",
++                "tranches": [],
++            },
++        ]
++        stories: dict[str, Any] = {
++            "id:alpha": {
++                "count7d": 1 if state["step"] == 1 else 2,
++                "items": (
++                    [{"id": 10, "headline": "Initial"}]
++                    if state["step"] == 1
++                    else [{"id": 10, "headline": "Initial"}, {"id": 11, "headline": "New Filing"}]
++                ),
++            }
++        }
++        return {
++            "universe": rows,
++            "rvLoaded": state["rv"],
++            "signalState": state["sig"],
++            "signalStories": stories,
++            "periods": ["2025-Q4"],
++            "traces": {},
++        }
++
++    svc = CoverageService(
++        ring=SnapshotRing(history_revision_fn=lambda: 0),
++        authorizer=CoverageAuthorizer(wl_store),
++        key_builder=lambda p: _snap_key(
++            f"s{state['step']}-{state['rv']}-{state['sig']}",
++            wl_store.revision_for(p.account) if p.account else "",
++        ),
++        universe_builder=universe_for,
++        watchlist_store=wl_store,
++        clock=lambda: now,
++    )
++    ev = screens.Evaluator(
++        sc_store,
++        probe=lambda: f"fp-{state['step']}-{state['rv']}-{state['sig']}",
++        build=lambda: ({"issuers": []}, {}),
++        clock=lambda: now,
++        v2_service=svc,
++        account_lookup=lambda aid: {acct_a.id: acct_a, acct_b.id: acct_b}.get(aid),
++    )
++
++    # Step 1: baseline written with 0 alerts; revoked screen skipped cleanly
++    assert ev.tick() == 0
++    assert sc_store.notifications(acct_a.id) == []
++
++    # Step 2: RV outage -> market-dependent screens (s_ok has rv.mid_3y_dm, s_mkt has sector scope)
++    # MUST skip without emitting false "left" alerts!
++    state["step"], state["rv"] = 2, False
++    assert ev.tick() == 0
++    assert sc_store.notifications(acct_a.id) == []
++
++    # Step 3: RV recovers with crossings on net_lev, cp2.factor.scale, rv.mid_3y_dm + new story;
++    # Beta changed unit x -> % (#355) so Beta must NOT emit a level alert!
++    state["step"], state["rv"] = 3, True
++    assert ev.tick() >= 4
++    notes = sc_store.notifications(acct_a.id)
++    assert not any(n["screenId"] == s_rev["id"] for n in notes)
++    assert not any(n["screenId"] == s_mkt["id"] and n["kind"] == "left" for n in notes)
++    assert not any(n["issuer"] == "id:beta" and n["kind"] == "level" for n in notes)
++    alpha_levels = [n for n in notes if n["screenId"] == s_ok["id"] and n["kind"] == "level"]
++    assert len(alpha_levels) == 3
++    assert any(n["screenId"] == s_ok["id"] and n["kind"] == "story" for n in notes)
++
++    # Step 4: Persistent exception -> bounded 3 retries without resetting _seen
++    state["step"] = 4
++    for _ in range(5):
++        ev.tick()
++    assert 1 <= state["boom"] <= 3 and ev._seen == "fp-4-True-ok"
+diff --git a/tests/test_screens_v2_http.py b/tests/test_screens_v2_http.py
+new file mode 100644
+index 000000000..0122e2b21
+--- /dev/null
++++ b/tests/test_screens_v2_http.py
+@@ -0,0 +1,346 @@
++"""Exercise the screens HTTP routes with real stores and in-memory request bodies."""
++
++import json
++from collections.abc import Callable
++from datetime import UTC, datetime
++from http.client import HTTPMessage
++from io import BytesIO
++from pathlib import Path
++from typing import Any
++from unittest.mock import Mock
++from urllib.parse import urlsplit
++
++import pytest
++
++from deploy_workflow import http_base
++from deploy_workflow.accounts import screens as screen_store
++from deploy_workflow.accounts.store import Account
++from deploy_workflow.accounts.watchlists import WatchlistStore
++from deploy_workflow.signal.store import StoreError
++from react_frontend import screens
++from react_frontend.coverage_engine.authz import CoverageAuthorizer, ScreenAccessPolicy
++
++NOW = datetime(2026, 12, 5, tzinfo=UTC)
++OWNER = Account(1, "tenant", "owner", "Owner", "o@example.org", None, None, "analyst", NOW, False)
++READER = Account(
++    2, "tenant", "reader", "Reader", "r@example.org", None, None, "analyst", NOW, False
++)
++ADMIN = Account(3, "tenant", "admin", "Admin", "admin@example.org", None, None, "admin", NOW, False)
++V2: dict[str, Any] = {
++    "schemaVersion": 2,
++    "name": "Screen",
++    "lens": "screener",
++    "subView": "issuers",
++    "scope": {"kind": "all"},
++    "recommendationReference": {"kind": "none"},
++    "period": {"mode": "latest"},
++    "columns": [],
++    "sort": [{"field": "issuer.key", "dir": "asc"}],
++    "filter": {"op": "and", "children": []},
++    "instrumentMatchMode": "same_tranche",
++}
++V1 = {"name": "Screen", "view": "grid", "columns": []}
++WATCHLIST = {"name": "Issuers", "kind": "issuers", "items": ["id:acme"]}
++Send = Callable[..., tuple[int, dict[str, Any]]]
++
++
++@pytest.fixture
++def watchlists(tmp_path: Path) -> WatchlistStore:
++    return WatchlistStore(tmp_path)
++
++
++@pytest.fixture
++def send(tmp_path: Path, watchlists: WatchlistStore) -> Send:
++    accounts = {account.id: account for account in (OWNER, READER, ADMIN)}
++    store = screen_store.Store(
++        tmp_path,
++        ScreenAccessPolicy(CoverageAuthorizer(watchlists), accounts.get),
++    )
++
++    def request(
++        account: Account,
++        method: str,
++        target: str = "",
++        body: object = None,
++        *,
++        headers: tuple[str, ...] = (),
++    ) -> tuple[int, dict[str, Any]]:
++        raw = json.dumps(body).encode()
++        handler = http_base.Handler.__new__(http_base.Handler)
++        handler.command, handler.rfile, handler.headers = method, BytesIO(raw), HTTPMessage()
++        handler.headers["Content-Length"] = str(len(raw))
++        for value in headers:
++            handler.headers["X-Coverage-Schema"] = value
++        url = urlsplit("/connected/screens" + target)
++        try:
++            response = screens.reply(handler, url, store, account)
++        except http_base.Reply as error:
++            response = error
++        assert response is not None
++        return response.status, response.body
++
++    return request
++
++
++@pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
++@pytest.mark.parametrize("suffix", ["", "?schema=2"])
++def test_privatized_watchlist_hides_shared_screen(
++    send: Send, watchlists: WatchlistStore, method: str, suffix: str
++) -> None:
++    wl = watchlists.create(OWNER, WATCHLIST | {"shared": True}, now=NOW)
++    body = V2 | {"scope": {"kind": "watchlist", "watchlistId": wl["id"]}, "shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    path = f"/{made['id']}"
++    assert send(READER, "GET") == (200, {"screens": [], "omittedV2Only": 1})
++    watchlists.update(OWNER, wl["id"], WATCHLIST, expected_revision=wl["revision"], now=NOW)
++    denied = (404, {"error": "no such screen"})
++    if suffix and method == "PUT":
++        denied = (404, {"error": "not_found", "message": "no such screen"})
++    assert send(READER, method, path + suffix, made if suffix else V1) == denied
++    if method == "PUT" and suffix:
++        assert send(ADMIN, method, path + suffix, made) == denied
++    assert send(READER, "GET", suffix) == (200, {"screens": []})
++
++
++def _with_level(field: str) -> dict[str, Any]:
++    return V2 | {"notify": {"levels": [{"field": field, "op": "above", "level": "3"}]}}
++
++
++def test_v1_compatible_v2_level_can_be_read_and_updated_as_v1(send: Send) -> None:
++    body = _with_level("cp1.ratio.net_lev") | {"shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    path = f"/{made['id']}"
++
++    status, listed = send(READER, "GET")
++    assert status == 200 and [screen["id"] for screen in listed["screens"]] == [made["id"]]
++    assert "omittedV2Only" not in listed
++
++    status, owner_view = send(OWNER, "GET", path)
++    assert status == 200
++    assert owner_view["notify"]["levels"] == [
++        {"field": "cp-1/coverage-data/net-leverage", "op": "above", "level": "3"}
++    ]
++    status, reader_view = send(READER, "GET", path)
++    assert status == 200 and reader_view["id"] == made["id"] and "notify" not in reader_view
++
++    edit = V1 | {"name": "Renamed", "shared": True, "notify": owner_view["notify"]}
++    assert send(OWNER, "PUT", path, edit)[0] == 200
++    status, saved = send(OWNER, "GET", path + "?schema=2")
++    assert status == 200 and saved["name"] == "Renamed"
++    assert saved["notify"]["levels"] == body["notify"]["levels"]
++
++
++@pytest.mark.parametrize("field", ["cp2.factor.Leverage", "rating.rank"])
++def test_v2_only_levels_cannot_be_read_or_overwritten_as_v1(send: Send, field: str) -> None:
++    status, made = send(OWNER, "POST", "?schema=2", _with_level(field) | {"shared": True})
++    assert status == 200
++    path = f"/{made['id']}"
++    assert send(OWNER, "GET") == (200, {"screens": [], "omittedV2Only": 1})
++    expected = (409, {"error": "v2_screen_requires_schema_2"})
++    assert send(OWNER, "GET", path) == expected
++    assert send(OWNER, "PUT", path, V1) == expected
++
++    status, listed = send(READER, "GET")
++    assert status == 200 and [screen["id"] for screen in listed["screens"]] == [made["id"]]
++    assert "omittedV2Only" not in listed
++    status, visible = send(READER, "GET", path)
++    assert status == 200 and visible["id"] == made["id"] and "notify" not in visible
++    assert send(READER, "PUT", path, V1) == (
++        403,
++        {"error": "only the owner may change a shared screen"},
++    )
++    assert send(READER, "DELETE", path) == (
++        403,
++        {"error": "only the owner may delete a screen"},
++    )
++
++
++@pytest.mark.parametrize("field", ["rv.mid_ytm", "rv.mid_3y_dm", "rv.oas"])
++def test_v2_rejects_market_measures_as_alert_levels(send: Send, field: str) -> None:
++    expected = (
++        400,
++        {
++            "error": "invalid_screen",
++            "message": "a level takes a numeric Coverage data field id",
++        },
++    )
++    assert send(OWNER, "POST", "?schema=2", _with_level(field)) == expected
++
++
++@pytest.mark.parametrize("field", ["bogus.field", "cp-1/coverage-data/notes"])
++def test_v2_rejects_non_numeric_level_fields(send: Send, field: str) -> None:
++    expected = {
++        "error": "invalid_screen",
++        "message": "a level takes a numeric Coverage data field id",
++    }
++    assert send(OWNER, "POST", "?schema=2", _with_level(field)) == (400, expected)
++
++
++@pytest.mark.parametrize(
++    "query,headers", [("?schema=1", ()), ("", ("1",)), ("?schema=2", ("1",)), ("", ("2", "2"))]
++)
++def test_invalid_schema_negotiation(send: Send, query: str, headers: tuple[str, ...]) -> None:
++    assert send(OWNER, "GET", query, headers=headers) == (
++        400,
++        {"error": "Invalid request."},
++    )
++
++
++def test_v2_put_rejects_non_object_before_revision_check(send: Send) -> None:
++    status, made = send(OWNER, "POST", "?schema=2", V2)
++    assert status == 200
++    assert send(OWNER, "PUT", f"/{made['id']}?schema=2", [])[0] == 400
++
++
++def test_v2_put_maps_invalid_level_to_spec_error(send: Send) -> None:
++    status, made = send(OWNER, "POST", "?schema=2", V2)
++    assert status == 200
++    bad = _with_level("rv.oas") | {"revision": made["revision"]}
++    assert send(OWNER, "PUT", f"/{made['id']}?schema=2", bad) == (
++        400,
++        {"error": "invalid_screen", "message": "a level takes a numeric Coverage data field id"},
++    )
++
++
++def test_v2_put_keeps_compare_and_swap_revision_conflict(send: Send) -> None:
++    status, made = send(OWNER, "POST", "?schema=2", V2)
++    assert status == 200
++    path = f"/{made['id']}?schema=2"
++    first = V2 | {"name": "First update", "revision": made["revision"]}
++    status, updated = send(OWNER, "PUT", path, first)
++    assert status == 200 and updated["revision"] == made["revision"] + 1
++    stale = V2 | {"name": "Stale update", "revision": made["revision"]}
++    assert send(OWNER, "PUT", path, stale) == (
++        409,
++        {
++            "error": "revision_conflict",
++            "message": "screen revision changed",
++            "currentRevision": updated["revision"],
++        },
++    )
++
++
++def test_v2_create_maps_malformed_body_to_http_error(send: Send) -> None:
++    malformed = V2 | {"scope": None}
++    assert send(OWNER, "POST", "?schema=2", malformed) == (
++        400,
++        {"error": "invalid_screen", "message": "invalid kind"},
++    )
++
++
++def test_schema_2_collection_creates_and_lists_the_owners_screen(send: Send) -> None:
++    body = V2 | {
++        "shared": False,
++        "deskDefault": False,
++        "notify": {"membership": False, "levels": [], "news": False},
++    }
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    expected = body | {"id": made["id"], "owner": OWNER.id, "revision": 1}
++    assert made == expected
++    assert send(OWNER, "GET", "?schema=2") == (200, {"screens": [expected]})
++    assert send(READER, "GET", headers=("2",)) == (200, {"screens": []})
++
++
++def test_v2_collection_propagates_access_unavailable(
++    send: Send, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    status, _ = send(OWNER, "POST", "?schema=2", V2 | {"shared": True})
++    assert status == 200
++    monkeypatch.setattr(
++        screen_store.Store,
++        "authorize_query",
++        Mock(side_effect=screen_store.AccessUnavailable("offline")),
++    )
++    assert send(READER, "GET", "?schema=2") == (
++        503,
++        {
++            "error": "access_unavailable",
++            "message": "Screen access could not be checked; try again.",
++        },
++    )
++
++
++def test_admin_v1_desk_default_change_preserves_private_owner_alerts(send: Send) -> None:
++    body = _with_level("cp1.ratio.net_lev") | {"shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    status, admin_view = send(ADMIN, "GET", f"/{made['id']}")
++    assert status == 200 and "notify" not in admin_view
++    update = admin_view | {"deskDefault": True}
++    status, changed = send(ADMIN, "PUT", f"/{made['id']}", update)
++    assert status == 200 and changed["deskDefault"] is True
++    status, owner_view = send(OWNER, "GET", f"/{made['id']}?schema=2")
++    assert status == 200
++    assert owner_view["notify"]["levels"] == body["notify"]["levels"]
++
++
++def test_admin_v1_desk_change_preserves_legacy_owner_payload(send: Send) -> None:
++    body = _with_level("cp1.ratio.net_lev") | {"shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    path = f"/{made['id']}"
++    status, before = send(OWNER, "GET", path + "?schema=2")
++    assert status == 200
++    status, admin_view = send(ADMIN, "GET", path)
++    assert status == 200 and "notify" not in admin_view
++
++    status, changed = send(ADMIN, "PUT", path, admin_view | {"deskDefault": True})
++    assert status == 200 and "notify" not in changed
++    status, after = send(OWNER, "GET", path + "?schema=2")
++    assert status == 200
++    assert after == before | {"deskDefault": True, "revision": before["revision"] + 1}
++
++
++def test_admin_v1_desk_change_refuses_v2_only_owner_payload_unchanged(send: Send) -> None:
++    body = _with_level("cp2.factor.Leverage") | {"shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    path = f"/{made['id']}"
++    status, before = send(OWNER, "GET", path + "?schema=2")
++    assert status == 200
++    status, admin_view = send(ADMIN, "GET", path)
++    assert status == 200 and "notify" not in admin_view
++
++    assert send(ADMIN, "PUT", path, admin_view | {"deskDefault": True}) == (
++        409,
++        {"error": "v2_screen_requires_schema_2"},
++    )
++    assert send(OWNER, "GET", path + "?schema=2") == (200, before)
++
++
++def test_store_error_propagates(send: Send, monkeypatch: pytest.MonkeyPatch) -> None:
++    unavailable = Mock(side_effect=StoreError("store unavailable"))
++    monkeypatch.setattr(screen_store.Store, "listing_v2", unavailable)
++    with pytest.raises(StoreError, match="store unavailable"):
++        send(OWNER, "GET", "?schema=2")
++
++
++def test_only_admin_may_change_desk_default_and_only_owner_may_send_notify(
++    send: Send, watchlists: WatchlistStore
++) -> None:
++    body = V2 | {"shared": True}
++    status, made = send(OWNER, "POST", "?schema=2", body)
++    assert status == 200
++    path = f"/{made['id']}?schema=2"
++    edit = body | {"revision": made["revision"], "deskDefault": True}
++    assert send(ADMIN, "PUT", path, edit | {"notify": {}})[0] == 403
++    private = watchlists.create(ADMIN, WATCHLIST, now=NOW)
++    scope = {"kind": "watchlist", "watchlistId": private["id"]}
++    assert send(ADMIN, "PUT", path, edit | {"scope": scope}) == (
++        403,
++        {"error": "forbidden", "message": "only the owner may change a shared screen"},
++    )
++    status, admin_updated = send(ADMIN, "PUT", path, edit)
++    assert status == 200 and admin_updated["revision"] == made["revision"] + 1
++    assert (
++        send(
++            OWNER,
++            "PUT",
++            path,
++            edit | {"revision": admin_updated["revision"], "deskDefault": False},
++        )[0]
++        == 403
++    )
+diff --git a/tests/test_screens_v2_http_answer_key.py b/tests/test_screens_v2_http_answer_key.py
+new file mode 100644
+index 000000000..a2f708a3f
+--- /dev/null
++++ b/tests/test_screens_v2_http_answer_key.py
+@@ -0,0 +1,306 @@
++"""Independent frozen answer key for PR 3A-2a: Screens v2 HTTP (?schema=2) & Authz."""
++
++from __future__ import annotations
++
++import json
++import os
++import threading
++from collections.abc import Iterator
++from contextlib import contextmanager
++from datetime import UTC, datetime
++from http.client import HTTPConnection
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from typing import Any
++
++import pytest
++
++from deploy_workflow.accounts import sessions, store
++from react_frontend import Server, make_server
++from react_frontend.coverage_engine.authz import SHARE_POLICY_MESSAGE
++
++
++@contextmanager
++def _serving(root: Path, web: Path, accounts_dir: Path) -> Iterator[Server]:
++    with make_server(root, web=web, environ={}, sign_in=True, accounts_dir=accounts_dir) as server:
++        thread = threading.Thread(target=server.serve_forever)
++        thread.start()
++        try:
++            yield server
++        finally:
++            server.shutdown()
++            thread.join()
++
++
++@pytest.fixture
++def env(tmp_path: Path) -> Iterator[tuple[Path, Path, Path]]:
++    web = tmp_path / "web"
++    (web / "assets").mkdir(parents=True)
++    (web / "index.html").write_text(
++        '<html><head><meta http-equiv="Content-Security-Policy" content="connect-src \'none\'">'
++        "</head><body></body></html>",
++        encoding="utf-8",
++    )
++    with TemporaryDirectory(dir=None if os.name == "nt" else "/tmp") as root_name:
++        yield Path(root_name), web, tmp_path / "accounts"
++
++
++class _Client:
++    def __init__(self, server: Server, token: str | None = None) -> None:
++        self.port = server.server_address[1]
++        self.host = f"127.0.0.1:{self.port}"
++        self.token = token
++
++    def send(
++        self,
++        method: str,
++        path: str,
++        body: Any = None,
++        *,
++        headers: dict[str, str] | None = None,
++    ) -> tuple[int, dict[str, Any]]:
++        conn = HTTPConnection("127.0.0.1", self.port, timeout=10)
++        try:
++            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
++            conn.putheader("Host", self.host)
++            conn.putheader("Origin", f"http://{self.host}")
++            for k, v in (headers or {}).items():
++                conn.putheader(k, v)
++            raw = b"" if body is None else json.dumps(body).encode("utf-8")
++            if body is not None or method not in ("GET", "HEAD"):
++                conn.putheader("Content-Type", "application/json")
++                conn.putheader("Content-Length", str(len(raw)))
++            if self.token is not None:
++                conn.putheader("Cookie", f"credit_os_session={self.token}")
++            conn.endheaders(raw if raw else None)
++            rep = conn.getresponse()
++            data = rep.read()
++            return rep.status, (json.loads(data.decode("utf-8")) if data else {})
++        finally:
++            conn.close()
++
++
++def _mint_accounts(accounts_dir: Path) -> tuple[str, str, str]:
++    now = datetime.now(UTC)
++    db = store.open_db(accounts_dir)
++    try:
++        tokens: list[str] = []
++        for oid, name, role in (
++            ("oid-a", "Analyst A", "analyst"),
++            ("oid-b", "Analyst B", "analyst"),
++            ("oid-adm", "Desk Admin", "admin"),
++        ):
++            acct = store.register_reader(
++                db,
++                tenant_id="t-1",
++                object_id=oid,
++                name=name,
++                email=f"{oid}@example.org",
++                given_name=name.split()[0],
++                family_name=name.split()[1],
++                now=now,
++            )
++            store.set_profile_type(db, acct.id, role)
++            tokens.append(sessions.mint_session(db, acct.id, now=now))
++        return tokens[0], tokens[1], tokens[2]
++    finally:
++        db.close()
++
++
++def _v2_screen(scope: dict[str, Any], **overrides: Any) -> dict[str, Any]:
++    base: dict[str, Any] = {
++        "schemaVersion": 2,
++        "name": "WL Screen",
++        "shared": False,
++        "deskDefault": False,
++        "lens": "screener",
++        "subView": "issuers",
++        "scope": scope,
++        "recommendationReference": {"kind": "none"},
++        "period": {"mode": "latest"},
++        "columns": ["cp1.ratio.net_lev"],
++        "sort": [{"field": "issuer.key", "dir": "asc"}],
++        "filter": {
++            "op": "and",
++            "children": [{"field": "run.state", "op": "in", "values": ["Delivered"]}],
++        },
++        "instrumentMatchMode": "same_tranche",
++        "notify": {"membership": False, "levels": [], "news": False},
++    }
++    return {**base, **overrides}
++
++
++def test_http_screens_v2_negotiation_authz_desk_default_and_revocation(
++    env: tuple[Path, Path, Path],
++) -> None:
++    root, web, accounts = env
++    with _serving(root, web, accounts) as server:
++        tok_a, tok_b, tok_adm = _mint_accounts(accounts)
++        a, b, adm = _Client(server, tok_a), _Client(server, tok_b), _Client(server, tok_adm)
++
++        # Empty v1 listing stays exact {"screens": []} (no omittedV2Only when 0)
++        assert a.send("GET", "/connected/screens") == (200, {"screens": []})
++
++        st_wl, priv_wl = a.send(
++            "POST",
++            "/connected/watchlists",
++            {"name": "Private List", "kind": "issuers", "shared": False, "items": ["id:acme"]},
++        )
++        assert st_wl in (200, 201)
++        priv_id = priv_wl["id"]
++
++        st_swl, shared_wl = a.send(
++            "POST",
++            "/connected/watchlists",
++            {"name": "Shared List", "kind": "issuers", "shared": True, "items": ["id:acme"]},
++        )
++        assert st_swl in (200, 201)
++        shared_id = shared_wl["id"]
++
++        # Sharing private scope or private recRef is refused 400 SHARE_POLICY_MESSAGE
++        st_sh, err_sh = a.send(
++            "POST",
++            "/connected/screens?schema=2",
++            _v2_screen(scope={"kind": "watchlist", "watchlistId": priv_id}, shared=True),
++        )
++        assert st_sh == 400 and SHARE_POLICY_MESSAGE in str(err_sh)
++        st_sh2, err_sh2 = a.send(
++            "POST",
++            "/connected/screens?schema=2",
++            _v2_screen(
++                {"kind": "all"},
++                recommendationReference={"kind": "watchlist", "watchlistId": priv_id},
++                shared=True,
++            ),
++        )
++        assert st_sh2 == 400 and SHARE_POLICY_MESSAGE in str(err_sh2)
++
++        # Analyst B IDOR on Analyst A's private watchlist -> 404
++        assert (
++            b.send(
++                "POST",
++                "/connected/screens?schema=2",
++                _v2_screen(scope={"kind": "watchlist", "watchlistId": priv_id}),
++            )[0]
++            == 404
++        )
++
++        # Analyst A creates personal v2-only screen via ?schema=2
++        st_c, made = a.send(
++            "POST",
++            "/connected/screens?schema=2",
++            _v2_screen(
++                name="Private WL",
++                scope={"kind": "watchlist", "watchlistId": priv_id},
++                notify={"membership": True, "levels": [], "news": False},
++            ),
++        )
++        assert st_c == 200 and made["schemaVersion"] == 2 and made["revision"] == 1
++        sid = made["id"]
++
++        # Default v1 GET omits v2-only screen with omittedV2Only: 1; v2 GET returns it
++        assert a.send("GET", "/connected/screens") == (200, {"screens": [], "omittedV2Only": 1})
++        st_v2q, list_v2q = a.send("GET", "/connected/screens?schema=2")
++        assert st_v2q == 200 and [s["id"] for s in list_v2q["screens"]] == [sid]
++        st_v2h, list_v2h = a.send("GET", "/connected/screens", headers={"X-Coverage-Schema": "2"})
++        assert st_v2h == 200 and [s["id"] for s in list_v2h["screens"]] == [sid]
++        st_one, one = a.send("GET", f"/connected/screens/{sid}?schema=2")
++        assert st_one == 200 and one["id"] == sid and one["revision"] == 1
++
++        # Legacy v1 GET & PUT on v2-only screen return exact 409 error envelope
++        assert a.send("GET", f"/connected/screens/{sid}") == (
++            409,
++            {"error": "v2_screen_requires_schema_2"},
++        )
++        assert a.send(
++            "PUT",
++            f"/connected/screens/{sid}",
++            {
++                "name": "Clobber",
++                "shared": False,
++                "deskDefault": False,
++                "view": "grid",
++                "periodGroup": None,
++                "columns": [],
++                "sort": None,
++                "filters": {
++                    "rating": {"basis": "composite", "values": []},
++                    "sector": [],
++                    "sectorL1": [],
++                    "sectorL2": [],
++                    "tenor": [],
++                    "ranges": {},
++                    "trend": None,
++                    "pathway": [],
++                    "state": [],
++                    "news7d": False,
++                },
++                "notify": {"membership": False, "levels": [], "news": False},
++            },
++        ) == (409, {"error": "v2_screen_requires_schema_2"})
++
++        # v2 PUT CAS 409 on stale revision, 200 on matching revision
++        shared_body = _v2_screen(
++            name="Shared WL",
++            scope={"kind": "watchlist", "watchlistId": shared_id},
++            shared=True,
++            notify={"membership": True, "levels": [], "news": False},
++        )
++        assert (
++            a.send("PUT", f"/connected/screens/{sid}?schema=2", {**shared_body, "revision": 99})[0]
++            == 409
++        )
++        st_ok, updated = a.send(
++            "PUT", f"/connected/screens/{sid}?schema=2", {**shared_body, "revision": 1}
++        )
++        assert st_ok == 200 and updated["revision"] == 2 and updated["shared"] is True
++
++        # Admin marks shared screen as deskDefault=True (no notify); non-owner redacts notify
++        admin_put = {k: v for k, v in shared_body.items() if k != "notify"}
++        st_adm, adm_up = adm.send(
++            "PUT",
++            f"/connected/screens/{sid}?schema=2",
++            {**admin_put, "deskDefault": True, "revision": 2},
++        )
++        assert st_adm == 200 and adm_up["deskDefault"] is True and adm_up["revision"] == 3
++        assert "notify" not in adm_up
++
++        # The Admin's desk-default update makes the owner's revision 2 stale.
++        st_stale, stale = a.send(
++            "PUT",
++            f"/connected/screens/{sid}?schema=2",
++            {**shared_body, "name": "Renamed Shared WL", "deskDefault": True, "revision": 2},
++        )
++        assert st_stale == 409
++        assert stale["error"] == "revision_conflict" and stale["currentRevision"] == 3
++
++        # The owner retries from revision 3 and retains the Admin's desk default.
++        st_own_edit, own_up = a.send(
++            "PUT",
++            f"/connected/screens/{sid}?schema=2",
++            {**shared_body, "name": "Renamed Shared WL", "deskDefault": True, "revision": 3},
++        )
++        assert st_own_edit == 200 and own_up["name"] == "Renamed Shared WL"
++        assert own_up["deskDefault"] is True and own_up["revision"] == 4
++
++        # Analyst B sees shared v2 screen with notify redacted
++        st_b, b_list = b.send("GET", "/connected/screens?schema=2")
++        assert st_b == 200 and [s["id"] for s in b_list["screens"]] == [sid]
++        assert "notify" not in b_list["screens"][0]
++
++        # Once Analyst A makes shared_wl private again, Analyst B no longer sees the screen on GET!
++        st_unshare, _ = a.send(
++            "PUT",
++            f"/connected/watchlists/{shared_id}",
++            {
++                "name": "Shared List",
++                "kind": "issuers",
++                "shared": False,
++                "items": ["id:acme"],
++                "revision": shared_wl["revision"],
++            },
++        )
++        assert st_unshare == 200
++        st_b2, b_list2 = b.send("GET", "/connected/screens?schema=2")
++        assert st_b2 == 200 and b_list2["screens"] == []
++        assert b.send("GET", f"/connected/screens/{sid}?schema=2")[0] == 404
+diff --git a/tests/test_screens_v2_put_answer_key.py b/tests/test_screens_v2_put_answer_key.py
+index bd75e8bd1..fef5a72ff 100644
+--- a/tests/test_screens_v2_put_answer_key.py
++++ b/tests/test_screens_v2_put_answer_key.py
+@@ -215,10 +215,15 @@ def test_any_other_selector_is_400(
+ 
+ # 6
+ @pytest.mark.parametrize("command", ["GET", "POST"])
+-def test_get_and_post_with_a_schema_query_stay_400(
++def test_schema_query_allows_get_and_rejects_legacy_post(
+     tmp_path: Path, lists: watchlists.WatchlistStore, command: str
+ ) -> None:
+     store = _store(tmp_path, lists, _World())
++    # D-W3-04 (owner): schema-2 GET supersedes #490's 400.
++    if command == "GET":
++        reply = _call(store, OWNER, command, f"{http_screens.PREFIX}?schema=2", LEGACY)
++        assert (reply.status, reply.body) == (200, {"screens": []})
++        return
+     refused = _refusal(
+         lambda: _call(store, OWNER, command, f"{http_screens.PREFIX}?schema=2", LEGACY)
+     )
+diff --git a/tests/test_wave2_astra_fixes.py b/tests/test_wave2_astra_fixes.py
+new file mode 100644
+index 000000000..6619cf7ec
+--- /dev/null
++++ b/tests/test_wave2_astra_fixes.py
+@@ -0,0 +1,284 @@
++import sqlite3
++from collections.abc import Callable
++from concurrent.futures import Future, ThreadPoolExecutor
++from contextlib import ExitStack, closing
++from decimal import Decimal
++from errno import EACCES
++from os import stat_result
++from pathlib import Path
++from threading import Barrier, BoundedSemaphore, Event, Thread, current_thread, main_thread
++from unittest.mock import Mock
++
++import pytest
++
++from deploy_workflow.market_file import MarketIssuer
++from react_frontend import market
++from react_frontend.coverage_engine import service_projections, signal_projection
++
++
++def test_delta_uses_rv_currency_only_for_rv_fields() -> None:
++    units = {"cp1.ratio.working_capital": "millions", "rv.Coupon": "%"}
++    row = {
++        "units": units,
++        "cp1": {"ratio": {"working_capital": 250}},
++        "rv": {"Currency": "USD", "Coupon": 5},
++    }
++    benchmark = dict(
++        row, cp1={"ratio": {"working_capital": 100}}, rv={"Currency": "USD", "Coupon": 3}
++    )
++    assert service_projections.delta(row, benchmark, None) == {"rv.Coupon": Decimal(2)}
++
++
++@pytest.mark.parametrize("cached", [False, True])
++def test_market_read_rejects_links_before_following_them(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cached: bool
++) -> None:
++    desk = market.Desk(tmp_path)
++    stat, refuse_links = Path.stat, market._refuse_links
++    checked: list[tuple[str, bool]] = []
++
++    def check_stat(path: Path, *, follow_symlinks: bool = True) -> stat_result:
++        if path == desk._store and follow_symlinks:
++            checked.append(("exists", desk._pin_lock.locked()))
++            if path.is_symlink():
++                raise PermissionError(EACCES, "Permission denied")
++        return stat(path, follow_symlinks=follow_symlinks)
++
++    def check_links(path: Path) -> None:
++        if path == desk._store:
++            checked.append(("links", desk._pin_lock.locked()))
++        refuse_links(path)
++
++    pins = (MarketIssuer("issuer", "Issuer"),)
++    desk.update_pinned_signal_identities(pins)
++    monkeypatch.setattr(Path, "stat", check_stat)
++    monkeypatch.setattr(market, "_refuse_links", check_links)
++
++    def read() -> object:
++        return desk.pinned_signal_identities() if cached else desk.query_history(bool)
++
++    assert read() == (pins if cached else True)
++    assert set(checked) == {("exists", False), ("links", False)}
++
++    target = desk._store.rename(desk._store.with_suffix(".saved"))
++    desk._store.symlink_to(target)
++    with pytest.raises(sqlite3.DatabaseError, match=r"^The market store path cannot use links\.$"):
++        read()
++    with pytest.raises(sqlite3.DatabaseError, match="cannot use links"):
++        desk.update_pinned_signal_identities(pins)
++
++
++@pytest.mark.parametrize(("elapsed", "remaining"), [(0.125, 0.125), (0.375, 0.0)])
++def test_pin_wait_uses_remaining_budget(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elapsed: float, remaining: float
++) -> None:
++    desk, done = market.Desk(tmp_path), Event()
++    clock = iter((0.0, elapsed))
++    monkeypatch.setattr(market, "monotonic", lambda: next(clock), raising=False)
++    monkeypatch.setattr(desk, "_pin_inflight", done)
++    wait = Mock(wraps=done.wait)
++    done.set()
++    monkeypatch.setattr(done, "wait", wait)
++    assert desk.pinned_signal_identities(deadline_s=0.25) == ()
++    wait.assert_called_once_with(remaining)
++
++
++@pytest.mark.parametrize(("elapsed", "remaining"), [(0.0625, 0.1375), (0.375, 0.0)])
++def test_signal_wait_counts_submit_time(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elapsed: float, remaining: float
++) -> None:
++    reader = signal_projection.SignalProjectionReader()
++    submit = reader._executor.submit
++    now = 0.0
++    wait_timeout = Mock()
++    original_event = Event
++
++    class _ObservedEvent:
++        def __init__(self) -> None:
++            self._event = original_event()
++
++        def set(self) -> None:
++            self._event.set()
++
++        def is_set(self) -> bool:
++            return self._event.is_set()
++
++        def wait(self, timeout: float | None = None) -> bool:
++            if self in reader._waiting:
++                wait_timeout(timeout=timeout)
++            return self._event.wait(timeout)
++
++    def timed_submit(load: Callable[[], object]) -> Future[object]:
++        nonlocal now
++        now = elapsed
++        return submit(load)
++
++    monkeypatch.setattr(signal_projection, "monotonic", lambda: now)
++    monkeypatch.setattr(signal_projection.threading, "Event", _ObservedEvent)
++    monkeypatch.setattr(reader._executor, "submit", timed_submit)
++    with closing(reader):
++        reader.read(tmp_path, reader_fn=lambda _: None)
++        wait_timeout.assert_called_once_with(timeout=pytest.approx(remaining))
++
++
++def test_signal_submit_failure_releases_permit_and_preserves_error(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    reader = signal_projection.SignalProjectionReader()
++    submit = reader._executor.submit
++    callback_handed, invoke_callback, fail_submit = Event(), Event(), Event()
++    worker_finished, read_finished, load_started = Event(), Event(), Event()
++    submit_error = RuntimeError("submission rejected")
++    attempts = 0
++    reader._slots = BoundedSemaphore(1)
++
++    def fail_first_submission(fn: Callable[[], object]) -> Future[object]:
++        nonlocal attempts
++        attempts += 1
++        if attempts != 1:
++            return submit(fn)
++        future: Future[object] = Future()
++
++        def execute() -> None:
++            callback_handed.set()
++            invoke_callback.wait()
++            if future.set_running_or_notify_cancel():
++                future.set_result(fn())
++            worker_finished.set()
++
++        Thread(target=execute, daemon=True).start()
++        assert callback_handed.wait(timeout=1)
++        assert fail_submit.wait(timeout=1)
++        raise submit_error
++
++    monkeypatch.setattr(reader._executor, "submit", fail_first_submission)
++    errors: list[RuntimeError] = []
++
++    def failed_read() -> None:
++        try:
++            reader.read(tmp_path, reader_fn=lambda _: (load_started.set(), None)[1])
++        except RuntimeError as error:
++            errors.append(error)
++        finally:
++            read_finished.set()
++
++    try:
++        Thread(target=failed_read, daemon=True).start()
++        assert callback_handed.wait(timeout=1)
++        invoke_callback.set()
++        started_before_failure = load_started.wait(timeout=0.05)
++        fail_submit.set()
++        assert not started_before_failure
++        assert read_finished.wait(timeout=1) and worker_finished.wait(timeout=1)
++        assert errors == [submit_error] and errors[0] is submit_error
++        assert not load_started.is_set()
++
++        projection = signal_projection.SignalProjection(1, "", {}, (), 0)
++        result = reader.read(tmp_path, reader_fn=lambda _: projection)
++        assert (result.state, result.projection) == ("empty", projection)
++        assert attempts == 2
++    finally:
++        reader.close()
++
++
++def test_signal_close_disconnects_a_running_read(tmp_path: Path) -> None:
++    projection = signal_projection.SignalProjection(1, "2026-12-05T12:00:00Z", {}, (), 0)
++
++    def close_during_load(_: Path) -> signal_projection.SignalProjection:
++        reader.close()
++        return projection
++
++    with closing(signal_projection.SignalProjectionReader()) as reader:
++        assert reader.read(tmp_path, reader_fn=lambda _: projection).state == "empty"
++        assert reader.read(tmp_path, reader_fn=close_during_load).state == "disconnected"
++        assert reader.read(tmp_path).state == "disconnected"
++
++
++def test_signal_successful_reads_release_permits(tmp_path: Path) -> None:
++    projections = [signal_projection.SignalProjection(i, "", {}, (), 0) for i in (1, 2, 3)]
++    load = Mock(side_effect=projections)
++    with closing(signal_projection.SignalProjectionReader()) as reader:
++        for projection in projections:
++            result = reader.read(tmp_path, reader_fn=load)
++            assert (result.state, result.projection) == ("empty", projection)
++            # Future waiters can wake before the worker finishes its callbacks.
++            list(reader._executor.map(Barrier(2).wait, (5, 5)))
++    assert load.call_count == 3
++
++
++def test_signal_close_cancels_queued_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
++    busy, release = Barrier(3), Event()
++    reader = signal_projection.SignalProjectionReader()
++    submit = reader._executor.submit
++    submitted: list[tuple[int, Future[object]]] = []
++    original_event = Event
++    closed = False
++
++    class _CloseOnWaitEvent:
++        def __init__(self) -> None:
++            self._event = original_event()
++
++        def set(self) -> None:
++            self._event.set()
++
++        def is_set(self) -> bool:
++            return self._event.is_set()
++
++        def wait(self, timeout: float | None = None) -> bool:
++            nonlocal closed
++            if self in reader._waiting and current_thread() is main_thread() and not closed:
++                closed = True
++                reader.close()
++                main_future = next(
++                    future for owner, future in submitted if owner == current_thread().ident
++                )
++                assert main_future.cancelled()
++            return self._event.wait(timeout)
++
++    def track_submit(*args: object, **kwargs: object) -> Future[object]:
++        future = submit(*args, **kwargs)
++        submitted.append((current_thread().ident or 0, future))
++        return future
++
++    def load_busy(_: Path) -> None:
++        busy.wait(timeout=5)
++        assert release.wait(5)
++
++    monkeypatch.setattr(signal_projection.threading, "Event", _CloseOnWaitEvent)
++    monkeypatch.setattr(reader._executor, "submit", track_submit)
++    with ThreadPoolExecutor(2) as callers, closing(reader), ExitStack() as cleanup:
++        cleanup.callback(release.set)
++        monkeypatch.setattr(reader, "_slots", BoundedSemaphore(3))  # Admit one queued read.
++        for _ in range(2):
++            callers.submit(reader.read, tmp_path, reader_fn=load_busy)
++        busy.wait(timeout=5)
++        load_queued = Mock(return_value=None)
++        result = reader.read(tmp_path, reader_fn=load_queued)
++        assert (result.state, result.projection) == ("disconnected", None)
++        load_queued.assert_not_called()
++
++
++def test_signal_read_releases_permit_before_publishing_result(
++    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
++) -> None:
++    projection = signal_projection.SignalProjection(1, "", {}, (), 0)
++    reader = signal_projection.SignalProjectionReader()
++    reader._slots = BoundedSemaphore(1)
++    original_set_result = Future.set_result
++    availability: list[bool] = []
++
++    def observe_publication(future: Future[object], result: object) -> None:
++        if result is projection:
++            available = reader._slots.acquire(blocking=False)
++            availability.append(available)
++            if available:
++                reader._slots.release()
++        original_set_result(future, result)
++
++    monkeypatch.setattr(Future, "set_result", observe_publication)
++    try:
++        result = reader.read(tmp_path, reader_fn=lambda _: projection)
++        assert result.projection is projection
++        assert availability == [True]
++    finally:
++        reader.close()

@@ -897,7 +897,7 @@ def _decode_value(item: list[Any]) -> RvValue:
         raise ValueError("a stored value has the wrong number of parts")
     token = _operand(item, 2) if len(item) == 3 else None
     text = _operand(item, 1)
-    if kind == "n":
+    if kind in {"n", "bp"}:
         return RvValue(_stored_number(text), token)
     if kind == "d":
         return RvValue(_stored_date(text), token)
@@ -982,7 +982,12 @@ def _decode_block(tab: str, found: Mapping[str, Any]) -> Block:
 
 
 def _tab_values(position: int, tab: TabRead) -> tuple[object, ...]:
-    rows = [{"line": row.line, "values": _encode_cells(row.values)} for row in tab.rows]
+    rows = []
+    for row in tab.rows:
+        found: dict[str, object] = {"line": row.line, "values": _encode_cells(row.values)}
+        if row.mid_3y_dm_non_percent:
+            found["mid_3y_dm_non_percent"] = True
+        rows.append(found)
     return (
         position,
         tab.tab,
@@ -1005,15 +1010,28 @@ def _stored_label(value: object, allowed: tuple[str, ...]) -> str:
     return label
 
 
+def _decode_row(title: str, found: Mapping[str, Any]) -> RvRow:
+    encoded = found["values"]
+    values = _decode_cells(encoded)
+    dm = values.get("Mid 3Y DM")
+    accepted = dm is not None and isinstance(dm.value, Decimal) and dm.token is None
+    # Earlier writers used 'bp' only for accepted, non-percent DM cells.
+    legacy_marker = accepted and encoded["Mid 3Y DM"][0] == "bp"
+    marker = found.get("mid_3y_dm_non_percent", legacy_marker)
+    if not isinstance(marker, bool) or (marker and not accepted):
+        raise ValueError("a stored discount margin format marker is invalid")
+    # Earlier writers could mark a sub-bp figure. Keep the cell and apply D309 to its basis.
+    return RvRow(
+        title, _whole(found["line"]), values, marker and rv_book.has_discount_margin_bp_basis(dm)
+    )
+
+
 def _decode_tab(row: Mapping[str, Any]) -> TabRead:
     """Strict: every structural field has the type the encoder wrote, or it is a ValueError."""
     title = _stored_text(row["tab"])
     if row["kept"] not in {0, 1} or type(row["kept"]) is not int:
         raise ValueError("a stored kept mark is not 0 or 1")
-    rows = tuple(
-        RvRow(title, _whole(found["line"]), _decode_cells(found["values"]))
-        for found in _list_of(json.loads(row["rows_json"]))
-    )
+    rows = tuple(_decode_row(title, found) for found in _list_of(json.loads(row["rows_json"])))
     return TabRead(
         title,
         _stored_text(row["result"]),
@@ -2063,19 +2081,24 @@ class Desk:
     ) -> tuple[MarketIssuer, ...]:
         """Return committed pins, bypassing disk for a warm snapshot on the deadline path."""
         t0 = monotonic()
+        expires = None if deadline_s is None else t0 + deadline_s
+        if deadline_s is None:
+            _refuse_links(self._store)
+            exists = self._store.exists()
+        else:
+            exists = False
         with self._pin_lock:
             warm = self._pinned_loaded
             if warm and deadline_s is not None:
                 return self._pinned_snapshot
-        # Store I/O stays outside the lock; the re-check under it settles any race.
-        if warm and self._store.exists():
-            _refuse_links(self._store)
+        # Link refusal and existence checks stay outside the lock; the re-check settles the race.
+        if warm and exists:
             with self._pin_lock:
                 if self._pinned_loaded:
                     return self._pinned_snapshot
         with self._pin_lock:
             epoch = self._pin_epoch
-            if self._pinned_loaded and deadline_s is not None:
+            if self._pinned_loaded and (deadline_s is not None or exists):
                 return self._pinned_snapshot
             if deadline_s is None:
                 done = None
@@ -2088,8 +2111,9 @@ class Desk:
                 )
                 worker.start()
                 self._pin_inflight, self._pin_thread = done, worker
-        if done is not None and deadline_s is not None:
-            done.wait(max(0.0, deadline_s - (monotonic() - t0)))
+        if done is not None:
+            remaining = 0.0 if expires is None else max(0.0, expires - monotonic())
+            done.wait(remaining)
             with self._pin_lock:
                 return self._pinned_snapshot
         return self._refresh_pins(epoch, timeout=5.0)
@@ -2124,6 +2148,7 @@ class Desk:
             return None if deadline_s is None else max(0.0, deadline_s - (monotonic() - t0))
 
         pins = {(i.key, i.name, i.cik): replace(i, ticker="") for i in identities}
+        _refuse_links(self._store)
         exists = self._store.exists()
         if generation is None and not pins and not exists:
             return

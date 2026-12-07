@@ -8,7 +8,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from deploy_workflow.accounts.screens import SHARE_POLICY_MESSAGE, ShareVerdict, ViewState
+from deploy_workflow.accounts.screens import (
+    SHARE_POLICY_MESSAGE,
+    AccessUnavailable,
+    ShareVerdict,
+    ViewState,
+)
 from deploy_workflow.accounts.store import PROFILE_TYPES, Account, StoreError
 from deploy_workflow.accounts.watchlists import Forbidden, Missing, WatchlistStore
 
@@ -42,6 +47,7 @@ class SharePolicyError(ValueError):
 class Principal:
     account: Account | None
     mode: Literal["account", "local_user", "preview"]
+    background: bool = False
 
 
 def _check_principal(principal: Principal) -> None:
@@ -191,6 +197,13 @@ class CoverageAuthorizer:
             return False, "Alert paused: referenced scope or portfolio is no longer accessible."
         return True, None
 
+    def background_watchlists(
+        self, principal: Principal, scope: Mapping[str, Any], ref: Mapping[str, Any]
+    ) -> dict[str, dict[str, Any]]:
+        self.authorize_query_request(principal, scope, ref)
+        store, account = self._watchlists, principal.account
+        ids = {s["watchlistId"] for s in (scope, ref) if s["kind"] == "watchlist"}
+        return {key: store.get(account, key) for key in ids} if store and account else {}
 
 def _standing(selector: Mapping[str, Any], kind: str) -> bool:
     key = selector.get("key")
@@ -240,6 +253,20 @@ class ScreenAccessPolicy:
         if verdict == "shareable" or verdict == "unknown":
             return verdict
         return "denied"
+
+    def authorize_query(
+        self, viewer: int, scope: Mapping[str, Any], reference: Mapping[str, Any]
+    ) -> None:
+        """Forward a saved-screen requester's selectors through the existing query policy."""
+        try:
+            account = self._lookup(viewer)
+        except _LOOKUP_ERRORS as error:
+            _LOG.warning("screen query check failed closed for viewer %s: %r", viewer, error)
+            raise AccessUnavailable("The access check could not be completed (503).") from error
+        if account is None:
+            raise AuthzDenied(404, "Screen not found.")
+        principal = Principal(account, self._mode(viewer))
+        self._authorizer.authorize_query_request(principal, scope, reference)
 
     def may_share(
         self, owner: int, scope: Mapping[str, Any], reference: Mapping[str, Any]

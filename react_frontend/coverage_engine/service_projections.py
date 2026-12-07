@@ -9,6 +9,7 @@ from fractions import Fraction
 from math import isfinite
 from typing import Any
 
+from deploy_workflow import coverage_vocabulary as vocab
 from deploy_workflow.http_base import check_deadline
 
 from . import analytics, statements
@@ -22,8 +23,7 @@ _IDENTIFIERS = {"bloomberg", "figi"}
 _REC_MAPS = ("recommendations", "recByReference")
 _REFERENCE = {"referenceScope", "referenceKey", "referenceContentSha256", "referenceAsOf"}
 _PROPOSAL = (_proposal_fields().keys() - {"creditScore"}) | _REFERENCE | {"status", "statusReason"}
-_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec"}
-_REVERSE_ALIASES = {value: key for key, value in qe._ALIASES.items()}
+_HIDDEN = _PROPOSAL | set(_REC_MAPS) | {"rec", "_recommendationLevelBp", "_representativeTranche"}
 _LEGS = ("instruments", "tranches")
 _MARKET = {name.lower() for name in qe._RV_NUMERIC} | {"z_spread"}
 
@@ -157,8 +157,11 @@ def project_rows(rows: Iterable[Row], ref: Row, instruments: bool) -> Iterator[R
     for source in rows:
         row = recommended(source, ref, instruments)
         legs = next((row[k] or () for k in _LEGS if k in row), None)
-        if not instruments or legs is None:
+        if not instruments:
             yield row
+        elif legs is None:
+            # No legs: the issuer's own row, so its key is the issuer's (row_record stays strict).
+            yield {"issuerKey": row["key"]} | row
         else:
             market = _MARKET | {"rv", "size_currency", "sizecurrency", "quote_date", "quotedate"}
             market |= {"tranchekey", "tab", "line", "tabkind", *_IDENTIFIERS, *_LEGS}
@@ -229,12 +232,21 @@ def default_periods(observed: Iterable[str]) -> list[str]:
     return unique if unparsed else sorted(unique, key=chronological)
 
 
+def metric_spec(metric: str) -> vocab.FieldSpec:
+    """The CP-1 ratio a series metric names, in any spelling; else `unknown_field` naming it."""
+    try:
+        return vocab.resolve_metric(metric)
+    except vocab.UnknownField:
+        raise qe.QueryError("unknown_field", detail=metric) from None
+
+
 def series_points(row: Row, metric: str) -> dict[str, Decimal | None]:
+    """The points of one ratio, found under the name asked for or any row key of its metric."""
+    spec = metric_spec(metric)
     series = _mapping(_mapping(row.get("cp1")).get("series") or row.get("series"))
-    key = metric.removeprefix("cp1.ratio.")
-    canonical = qe._ALIASES.get(key, key)
-    aliases = (metric, key, canonical, _REVERSE_ALIASES.get(canonical, canonical))
-    points = next((series[name] for name in aliases if name in series), ())
+    short = spec.id.removeprefix("cp1.ratio.")
+    names = (metric, metric.removeprefix("cp1.ratio."), short, *spec.row_keys)
+    points = next((series[name] for name in names if name in series), ())
     return {point["period"]: qe._number(point.get("value")) for point in points}
 
 
@@ -243,7 +255,7 @@ def transform(
 ) -> dict[str, Any]:
     requested = payload.get("transform", "raw")
     mode: analytics.SeriesMode = "indexed" if requested == "indexed_100" else requested
-    anchor = payload.get("anchorPeriod")
+    anchor = payload.get("anchorPeriod") or None  # "" is absent, as series() already treats it
     index = next((i for i, p in enumerate(periods) if p == anchor), -1)
     raw = {str(i): [line.get(p) for p in periods] for i, line in enumerate(points.values())}
     result = analytics.transform_series(
@@ -277,18 +289,24 @@ def _rounded_fraction(parts: analytics.FractionTrace) -> str:
     return str(analytics._rounded(exact))
 
 
-def _metric_fields(row: Row, period: str | None) -> dict[str, str]:
+def _metric_fields(row: Row, period: str | None) -> dict[str, tuple[str, str]]:
+    """Each comparable field the row carries: matching id -> (result key, field as spelt).
+
+    The row's own keys are enumerated, so a ratio the vocabulary does not list is still compared.
+    Rows are matched on the registry id, so `rv.zSpread` and `rv.z_spread` are one field. A
+    cp1 ratio keeps the row's own spelling as its result key (`cp1.ratio.net_leverage`)."""
     cp1 = _mapping(row.get("cp1"))
     dated = _mapping(cp1.get("ratios")).get(period) if period else cp1.get("ratio")
     cells = _mapping(_mapping(row.get("ratios")).get(period, dated))
     fields = set(row) | {f"rv.{k}" for k in _mapping(row.get("rv"))}
     fields.update(f"cp1.ratio.{key}" for key in cells)
-    result = {"rating.rank": "rating.rank"}
+    result = {"rating.rank": ("rating.rank", "rating.rank")}
     for field in sorted(fields, reverse=True):
         if qe._is_numeric_field(field) or field.startswith("rv.") and issuer_field(field):
-            group, _, key = field.rpartition(".")
-            canonical = "rv.Size" if field == "rv.size" else f"{group}.{qe._ALIASES.get(key, key)}"
-            result.setdefault(canonical, field)
+            spec = qe._spec_of(field)
+            matching = spec.id if spec is not None else field
+            shown = field if spec is not None and spec.row_path == "cp1.ratio" else matching
+            result.setdefault(matching, (shown, field))
     return result
 
 
@@ -302,7 +320,8 @@ def _currency(row: Row, field: str, record: Any, unit: str) -> str:
 
 
 def _measure(row: Row, field: str, period: str | None) -> tuple[str, str, str] | None:
-    unit = (qe.field_unit(row, field, period) or "").strip()
+    source = dict(row, units={}) if field in qe._RV_SIZE_FIELDS else row
+    unit = (qe.field_unit(source, field, period) or "").strip()
     if not unit:
         return None if field.startswith(("cp1.", "rv.")) else ("", "", "")
     stated = _currency(row, field, qe._field_record(row, field, period), unit)
@@ -367,8 +386,9 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
             {k: v for k, v in f.items() if not k.startswith("cp1.ratio.")}
             for f in (fields, bench_fields)
         )
-    for field in fields.keys() & bench_fields.keys():
-        own, other = fields[field], bench_fields[field]
+    for matching in fields.keys() & bench_fields.keys():
+        shown, own = fields[matching]
+        other = bench_fields[matching][1]
         value = qe._number(qe._field(row, own, period))
         base = qe._number(qe._field(benchmark, other, period))
         if value is None or base is None:
@@ -379,7 +399,7 @@ def delta(row: Row, benchmark: Row, period: str | None) -> dict[str, Decimal]:
         with localcontext() as ctx:
             scale = min(value.as_tuple().exponent, base.as_tuple().exponent)
             ctx.prec = max(1, max(value.adjusted(), base.adjusted()) - int(scale) + 2)
-            deltas[field] = value - base
+            deltas[shown] = value - base
     return deltas
 
 
@@ -399,4 +419,45 @@ def metadata(payload: Row, principal: Principal, auth: CoverageAuthorizer) -> di
 
 def csv_cell(row: Row, field: str, period: str | None) -> Any:
     value = qe._field(row, field, period)
-    return row.get(field[3:]) if value is None and not issuer_field(field) else value
+    if field == "rec.final" and value is not None and row.get("status") == "proposed":
+        return f"{value} (Proposed)"
+    if value is not None or issuer_field(field):
+        return value
+    # An identifier a projected tranche carries on the leg itself, under any key the field reads.
+    spec = qe._spec_of(field)
+    keys = spec.row_keys if spec is not None else (field[3:],)
+    return next((row[key] for key in keys if key in row), None)
+
+
+def _available(spec: vocab.FieldSpec, rows: Sequence[Row]) -> bool:
+    return spec.supply == vocab.LIVE or (
+        spec.supply.startswith("gated:")
+        and any(vocab.row_record(row, spec, None) is not None for row in rows)
+    )
+
+
+def unavailable_fields(rows: Sequence[Row] = ()) -> list[dict[str, str]]:
+    """The fields unavailable before the caller selects a recommendation reference."""
+    return [
+        {"id": spec.id, "reason": spec.supply}
+        for spec in vocab.fields()
+        if not _available(spec, rows)
+    ]
+
+
+def require_supplied(fields: Iterable[str], rows: Sequence[Row] = ()) -> None:
+    """Refuse fields missing from the authorized projection, naming the field and its gate."""
+    for field in dict.fromkeys(fields):
+        spec = vocab.resolve(field)
+        if not _available(spec, rows):
+            raise qe.QueryError("field_not_available", detail=f"{spec.id}: {spec.supply}")
+
+
+def series_period(text: str, carried: set[str]) -> str:
+    """A requested series period as the engine key; text in neither grammar must be carried."""
+    try:
+        return vocab.period_key(text)
+    except vocab.UnknownPeriod:
+        if text in carried:
+            return text
+        raise qe.QueryError("unknown_period", detail=text) from None

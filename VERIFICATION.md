@@ -4,6 +4,40 @@ Keep one running record here. A pass applies only to the stated scope. Earlier v
 engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflow)'s
 `VERIFICATION.md`, which also keeps the retained runs this copy leaves out.
 
+## 2026-12-07 — Standing holdings feed Coverage's proposed recommendation (#481, T2 vocabulary)
+
+- **Scope:** candidate over main `32ef9631e` (#477 base merged; #493 and #513 landed). D282 applied. Loans are valued on the exact `Mid 3Y DM` only when the workbook or retained snapshot establishes a non-percent basis; ambiguous values still display with Valuation left blank; one captured standing read feeds the snapshot key, listing and calculation; the winning tranche keeps its canonical id.
+- **Reviews:** Codex adversary review FAIL (H1 percent margin read as bp, M1 holdings swap during cold build, M2 tranche identity, M3); fix 1 broke the frozen RV-book answer key (`Mid 3Y DM` unit); root-cause plan (mx-autonomous) and a fresh fix; scoped re-review PASS; pre-merge `mx-architect` (Fable 5.2) PASS, 0 High/Medium, L1–L5 parked (L1: bonds get no Valuation, owner decision on the measure).
+- **Checks:** frozen `tests/test_rv_book_answer_key.py` and five frozen probes pass; scoped Coverage/market/RV-book/screens suite with sockets 2,606 passed on `5542e6e88`; four frozen answer keys 25 passed; quality gate and import lint exit 0.
+- **Ledger:** #481 agent=mx-feature fix-rounds=2 gates-first-pass=n (fix 1 broke the frozen key). Main merge resolution (`live_builder` signal inputs with the single standing read) agent=mx-feature fix-rounds=0 gates-first-pass=y. `/code-review` fix (D309: a non-percent DM below 1 is ambiguous; free-text group periods survive re-validation; v2 level error message) agent=mx-feature fix-rounds=1 gates-first-pass=y. Main merge with #566 (five conflicted files) agent=mx-feature fix-rounds=0 gates-first-pass=n: the coordinator first committed only the conflicted files, leaving out the evaluator and fingerprint adaptations; scoped re-review 2 caught it (2 High, probes in `probes-rereview2/`), and both probes pass at `5542e6e88`.
+- **Not verified:** browser fidelity and Impeccable (no web consumer of the proposal at this candidate, D311; general connected proof 2/2 passed); real desk workbooks and holdings; Windows CI; full suite (weekly CI).
+
+## 2026-12-07 — #481 fix-round export fidelity
+
+- On the patch over `e920fb7a9` against `origin/main` at `3fbcf7279`, the frozen CSV probe and saved-workbook service regression verified that `rec.final` exports `Modest OW (Proposed)`. The issuer detail and query comparison still use `Modest OW` with proposed status. Browser fidelity and Impeccable remain pending.
+
+## 2026-12-07 — #481 and #461 integration
+
+- **Scope** · Working tree from candidate `169b1af80` and target `3fbcf7279`, the docs-only successor to #461 merge `4eb4e653d`. The Coverage service retains D282’s scoped proposed recommendation and #461’s request validation and deadlines.
+- **Checks** · 1,483 targeted tests passed, including all 18 frozen #481 cases and the synthetic `Modest OW` to `MW` refresh. The deadline probe confirmed that an expired query stops after the first evaluated row and leaves the response cache empty. All five import contracts passed and the quality gate found zero issues.
+- **Not verified:** 91 socket cases stopped at loopback bind with EPERM. Browser fidelity, Impeccable, HTTP performance, hosted CI and real issuer data remain open.
+
+## 2026-12-07 — #481 Coverage vocabulary and D282
+
+- **Candidate** · Uncommitted D282 patch on merge `90337b94bd9c1d83d12ec4f2bf4f3efd13673646` of PR head `bfdde8b1f` and main `8e9d40212bfd1259b325f95fb3932bff7b5e9aff`.
+- **Synthetic service fidelity** · A published 17-factor scorecard at credit 2 and a B loan at 400 bp and price 99 against five CLO names at 300 bp yielded `Modest OW` with `status=proposed`. Issuer detail, the `rec.final` filter, the tenor filter and selected-reference CSV matched their independent expectations. Replacing holdings at the same listing timestamp yielded `MW` on the new revision while the pinned revision still returned `Modest OW`.
+- **Checks** · 906 targeted tests passed, including all 18 cases in the byte-identical #481 frozen wiring answer key. Five socket cases failed during bind with sandbox EPERM. `lint-imports` kept all five contracts and `tools/quality_gate.py --base origin/main` reported zero findings.
+- **Not verified:** Browser rendering and Impeccable for the proposed badge, Workbench HTTP performance, five socket cases, hosted CI and real issuer data. The Coverage v2 service has no application route on this candidate.
+
+## 2026-12-07 — Coverage W2–W3 integration (#462, #463, #464, #472)
+
+- **Scope:** one integration PR (D276) built by merge commits over main `4eb4e653d` (#461 landed): Wave 2 Astra fixes and two-account IDOR suite, v2 screens HTTP (schema negotiation, CAS, share policy) and the unified v2 evaluator. Carried owner decisions: D-W3-04 (schema-2 GET/POST on `/connected/screens`, superseding #490's expectations; the only frozen-key edit), D-W3-05 (comparable-period threshold alerts), D277 (RV alert identity by FIGI, else Bloomberg id), D291 (issuer-level RV compared when no representative tranche exists on either read).
+- **Reviews:** Codex adversary review 2 Medium (CP-1 crossing suppressed on tranche replacement; false crossing on RV row swap), fixed and re-reviewed pass; pre-merge `mx-architect` (Fable 5.2) pass, 0 High/Medium. Lows L1 (owner's screen hidden under schema 2 after its watchlist is unshared), L2, L3 parked for the end batch.
+- **Checks:** scoped Coverage/screens/HTTP suite with sockets 1,507 passed on `0904a4a70`; frozen evaluator key sha256 `9f1ff3da…` unchanged; lint-imports 5 kept; quality gate 0 findings.
+- **Ledger:** merge resolution agent=mx-feature fix-rounds=0 gates-first-pass=n (the #490 expectation update). Review fix M1/M2 agent=mx-feature fix-rounds=1 gates-first-pass=n (frozen key). D291 agent=mx-feature fix-rounds=2 gates-first-pass=y. `/code-review` fix (background screens own a snapshot cache; null-unit guard; policy getattr guard) agent=mx-feature fix-rounds=1 gates-first-pass=y; scoped re-review pass at `9f95a3da6`.
+- **Not verified:** browser (no UI change); Windows CI; full suite (weekly CI); D-W3-05 on real mixed-period handoffs.
+
+
 ## 2026-12-07 — Intel email sanitizer (#513)
 
 - **Scope:** the vendor-mail sanitizer (`intel/sanitize.py`) on main. Owner decisions carried: D272 (frozen 21-case key), D274/D275 (roster entries), D284 (capitalised clause-start contact labels, no phone guessing), D286 (clause punctuation, case-insensitive line-start labels, digit-free parentheses; newly found layouts parked), D290 (pre-merge H1, M1, M4–M6: linear forward and boilerplate scans, HTML block forwards quarantined, unsafe portal paths refused, MIME depth 50), D293 (M7: HTML source wrapping ignored in the forward projection).
@@ -12,6 +46,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Ledger:** D272 agent=mx-feature fix-rounds=1 gates-first-pass=n. D274 agent=mx-feature fix-rounds=2 gates-first-pass=n. D284 agent=mx-feature fix-rounds=3 gates-first-pass=n. D286 agent=mx-feature fix-rounds=4 gates-first-pass=y. D290 agent=mx-feature fix-rounds=5 gates-first-pass=y. M7 (D293) agent=mx-autonomous then mx-feature fix-rounds=6 gates-first-pass=y (owner rulings D284, D286, D290 and D293 authorised each round beyond three). /code-review fixes (D299: body view source wraps and NBSP, stub plain part) agent=mx-feature fix-rounds=7 gates-first-pass=y; `/security-review` 0 findings; re-review pass.
 - **Not verified:** real vendor mail corpus (inputs are synthetic); Windows CI; full suite (weekly CI).
 
+
 ## 2026-12-07 — PR #479 follow-up: owed compaction, VACUUM lock, cache key, restored projection, downgrade-safe side tables (#493)
 
 - **Scope:** candidate `b60c66b36` on main `4eb4e653d`. D283 parks D-PR-05 (backward clock step after restore). D295: four fix rounds accepted and the 800-line cap waived. Review fix (M1/M2): a read proven to come from a superseded projection file no longer updates the accepted projection or the persisted pins; pins are reconciled before a snapshot cache hit and the key hashes the pins the universe uses.
@@ -19,6 +54,7 @@ engine is in [EricMG13/final-workflow](https://github.com/EricMG13/final-workflo
 - **Checks:** store/builder/market/admin/screens suites with sockets 1,011 passed; vitest `MarketFileSettings` 74 passed; real-browser check of pending, alert-after-3-failures and cleared states against the real store (screenshots kept outside the repo); quality gate 0 findings; lint-imports 5 kept.
 - **Ledger:** #493 agent=mx-feature fix-rounds=4 gates-first-pass=y (owner accepted, D295).
 - **Not verified:** Windows work-PC path; real disk-full behaviour (failure induced with a read-only folder); the worker's 15-minute automatic retry; `tsc` in the candidate (shared node_modules lacks `fast-check`; CI runs it); formal Impeccable skill run.
+
 
 ## 2026-12-07 — Coverage v2 HTTP routes and admission gate (#461 with #505)
 
@@ -940,37 +976,3 @@ light, dark and dim 0 each; S5's K6 probe (`library-probe.cjs`, 300 issuers, thr
 - S5-T6R4 agent=mx-feature fix-rounds=0 gates-first-pass=y
 - S5-T6R3 agent=mx-autonomous+mx-feature fix-rounds=3 gates-first-pass=y
 - Not verified: Impeccable (end of run); the sector column with L-S4b1b's `issuer_sectors` (L-S5c). CI 46919411476 success.
-
-## 2026-12-02 — Design grill L-S6b: Coverage as one bento page (Phase B); T22 K4-B correction (`1b103cd1e`)
-
-`design/base` `4cb73ceed` → `376522656` (S6, 79 commits, `a487718c4..b8f082bed` without merges or reports, no conflict) →
-`1b103cd1e` (T22). The landed tree equals S6's `b8f082bed` plus L-S1f and the records, minus S6's report. Keys K1-H, K1–K5,
-K1-B, K4-B and their corrections are in their own commits; `b8f082bed` is the C-S2-Q5 amendment ("sortable column <help>",
-exact); the format commit `7cb82435a` only reflows (and anchors `.prettierignore`, S6-Q35). Delivers the Phase B Coverage
-page: one bento grid (no View group), the grid with header help, Scatter against DM and Trend with depth, Quartiles and peers,
-B7's three-theme layout fixes (C-S6-B7); the proof's Coverage check follows it. T22 (coordinator key correction,
-`mx-scaffold`): K4-B item 8/8p (c) failed 6x on this Mac (also on S6's own `b8f082bed`) because the compact Trend table
-inside a closed `<details>` reports a 0x0 rect; the scroll-box test now requires a drawn box, as the text test beside it
-does. Gates on `376522656`: `npm --prefix web run gates` 0 (896 files, 12,525 tests, 10 todo); `audit`, `unused`,
-`duplication`, `build`, `test:scripts`, `test:file:gates` 0; `proof:connected` 0 (Chrome and Edge); quality gate
-`--base 4cb73ceed` 0; Fallow 0; gitleaks 0; repo rules 0; `compare_1_9` 0; check-render `/coverage` with
-`coverage-fixture.cjs`, 1440/1280/1024 `--stress`: light 0, dark 0, dim 0; K1-B 0; K4-B 0 after T22.
-
-- S6-B0 agent=mx-scaffold+mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-B1a agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S6-B1a-2 agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B2a agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B2b agent=mx-feature fix-rounds=0 gates-first-pass=y
-- S6-B3 agent=mx-feature fix-rounds=1 gates-first-pass=y
-- S6-B4a agent=mx-scaffold fix-rounds=0 gates-first-pass=y
-- S6-B1b agent=mx-feature fix-rounds=2 gates-first-pass=n/a
-- S6-B1h agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-Bkit agent=mx-feature fix-rounds=0 gates-first-pass=n/a
-- S6-B4b agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B5 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B6a agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-B6a-2 agent=mx-feature fix-rounds=1 gates-first-pass=n/a
-- S6-Bfmt agent=mx-scaffold fix-rounds=0 gates-first-pass=y
-- S6-B7 agent=mx-feature fix-rounds=2 gates-first-pass=y
-- T22: agent=mx-scaffold fix-rounds=0 gates-first-pass=y.
-- Not verified: Impeccable (end of run; the Issuers card's empty space at 1440 is for it); Northbridge acceptance (L-S6c1, L-S6c2); a drawn scroll box outside its card under T22 (no probe; the guard only skips zero-size boxes). CI 46915548132 success on attempt 2 (attempt 1: `ReportLibrary.place.test.tsx` under load, passes alone; end batch).

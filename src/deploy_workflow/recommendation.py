@@ -142,6 +142,7 @@ class Instrument:
     rating_bucket: str
     level_bp: Decimal | None
     price: Decimal | None
+    key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -661,6 +662,7 @@ def _tie_key(item: Instrument) -> tuple[object, ...]:
         item.rating_bucket,
         _number_key(item.level_bp),
         _number_key(item.price),
+        item.key or "",
     )
 
 

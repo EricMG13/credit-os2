@@ -1,4 +1,6 @@
+import json
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -171,3 +173,103 @@ def test_evaluator_skips_v2_only_screen_once_and_still_evaluates_v1(
     by_id = {i["screen"]["id"]: i for i in store.to_evaluate()}
     assert by_id[v2["id"]]["baseline"] == {"members": ["a"]}
     assert by_id[v1["id"]]["baseline"] is not None  # the v1 screen was evaluated
+
+
+# --- T2: period ids ------------------------------------------------------------------------------
+
+
+def _group(group_id: object) -> dict[str, Any]:
+    payload = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY))
+    return payload | {"period": {"mode": "group", "groupId": group_id}}
+
+
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ("FQ:2026-Q3", "Q/2026-Q3"),
+        ("Q/2026-Q3", "Q/2026-Q3"),
+        ("FY:2024-Q4", "FY/2024-Q4"),
+        ("LTM/2025-Q1", "LTM/2025-Q1"),
+        ("9M:2025-Q3", "9M/2025-Q3"),
+    ],
+)
+def test_validate_v2_stores_a_group_period_as_the_stored_id(sent: str, stored: str) -> None:
+    assert screens_v2.validate_v2(_group(sent))["period"] == {"mode": "group", "groupId": stored}
+
+
+@pytest.mark.parametrize("bad", ["FY2025", "Q:2026-Q3", "FQ/2026-Q3", "YTD/2026-Q3", "", 7])
+def test_validate_v2_refuses_a_group_period_in_neither_grammar(bad: object) -> None:
+    with pytest.raises(screens.ScreenError):
+        screens_v2.validate_v2(_group(bad))
+
+
+def test_a_stored_v1_free_text_period_group_is_still_listed_as_written() -> None:
+    v1 = screens.validate(LEGACY | {"periodGroup": "FY2025"})
+    v2 = screens_v2.migrate_v1_to_v2(v1)
+    assert v2["period"] == {"mode": "group", "groupId": "FY2025"}
+    stored = v2 | {"id": "s1", "owner": 1, "revision": 1}
+    assert screens_v2.project_v1(stored)["periodGroup"] == "FY2025"
+    assert (
+        screens_v2.project_v2(v1 | {"id": "s1", "owner": 1, "revision": 1})["period"]
+        == v2["period"]
+    )
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_an_existing_free_text_period_survives_saving_a_new_name(
+    tmp_path: Path, version: int
+) -> None:
+    store = screens.Store(tmp_path)
+    if version == 1:
+        made = store.create(1, admin=False, record=LEGACY | {"periodGroup": "FY2025"}, now=NOW)
+    else:
+        made = store.create(1, admin=False, record=_group("FY/2025-Q4"), now=NOW, schema=2)
+        with closing(sqlite3.connect(tmp_path / screens.FILE)) as db, db:
+            (saved,) = db.execute(
+                "SELECT record FROM screens WHERE id = ?", (made["id"],)
+            ).fetchone()
+            record = json.loads(saved)
+            record["period"]["groupId"] = "FY2025"  # A record stored before group-id validation.
+            db.execute(
+                "UPDATE screens SET record = ? WHERE id = ?", (json.dumps(record), made["id"])
+            )
+
+    existing = store.get(1, made["id"], schema=2)
+    edit = partial(
+        store.update,
+        1,
+        admin=False,
+        screen_id=made["id"],
+        now=NOW,
+        schema=2,
+        expected_revision=existing["revision"],
+    )
+    with pytest.raises(screens.ScreenError, match="a group period id must be like"):
+        edit(record=existing | {"period": {"mode": "group", "groupId": "FY2026"}})
+    edited = edit(record=existing | {"name": "Renamed"})
+    assert edited["name"] == "Renamed" and edited["revision"] == existing["revision"] + 1
+    assert edited["period"] == {"mode": "group", "groupId": "FY2025"}
+
+
+def test_v2_put_reports_a_non_numeric_coverage_level_field(tmp_path: Path) -> None:
+    from test_screens_v2_put_answer_key import OWNER, _put
+
+    from deploy_workflow import http_base
+
+    store = screens.Store(tmp_path)
+    made = store.create(OWNER.id, admin=False, record=LEGACY, now=NOW)
+    existing = store.get(OWNER.id, made["id"], schema=2)
+    body = existing | {"notify": {"levels": [{"field": "rv.oas", "op": "above", "level": "300"}]}}
+    with pytest.raises(http_base.Reply) as refused:
+        _put(store, OWNER, made["id"], body)
+    assert (refused.value.status, refused.value.body) == (
+        400,
+        {"error": "invalid_screen", "message": "a level takes a numeric Coverage data field id"},
+    )
+    assert store.get(OWNER.id, made["id"], schema=2) == existing
+
+
+def test_project_v1_refuses_a_v2_field_outside_the_five_by_name_not_by_accident() -> None:
+    v2 = screens_v2.migrate_v1_to_v2(screens.validate(LEGACY | {"columns": ["dm"]}))
+    assert screens_v2.project_v1(v2)["columns"] == ["dm"]
+    assert not screens_v2.is_v1_representable(v2 | {"columns": ["issuer.name"]})
