@@ -518,7 +518,8 @@ function HostSearchDetails({ hostSearch }: { hostSearch: HostSearchSummary }) {
 }
 
 function ExternalResearch({ summary }: { summary: Summary }) {
-  if (!summary.modules.includes("CP-DR")) return <p>This run has no external research module.</p>;
+  const hasResearch = summary.modules.some((module) => module === "CP-DR" || module === "CP-NEWS");
+  if (!hasResearch) return <p>This run has no external research module.</p>;
   if (summary.host_search) return <HostSearchDetails hostSearch={summary.host_search} />;
   if (summary.copilot_search) return <p>{summary.copilot_search}</p>;
   if (summary.web_search || summary.web_lookup)

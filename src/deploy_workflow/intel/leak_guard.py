@@ -123,6 +123,17 @@ def contains_portal_host(text: str) -> bool:
     return _portal_host_in(_views(text), APPROVED_PORTAL_HOSTS)
 
 
+def contains_protected_prose(
+    text: str, protected_prose: tuple[str, ...], allowed_terms: Iterable[str] = ()
+) -> bool:
+    """Apply the shared prose screen to text returning from public research."""
+    return bool(protected_prose) and _has_prose(
+        list(dict.fromkeys(_pnorm(view) for view in _views(text))),
+        protected_prose,
+        allowed_terms,
+    )
+
+
 def check_outbound_text(
     text: str,
     *,

@@ -53,6 +53,24 @@ function renderLeaves(next: Partial<Summary> = {}, caseKind: "public" | "private
 }
 
 describe("ReviewSheet host external-search disclosure", () => {
+  it("shows external research destinations for a CP-NEWS-only selection", () => {
+    const leaves = renderLeaves({
+      modules: ["CP-0", "CP-1", "CP-NEWS"],
+      web_lookup: true,
+      host_search: {
+        provider: "brave",
+        provider_label: "Brave Search",
+        provider_status: "configured",
+        case_kind: "public",
+        destinations: ["Brave Search", "SEC EDGAR", "Public HTTPS pages"],
+        signal_archive: false,
+      },
+    });
+    expect(within(leaves).getByText("Brave Search + SEC EDGAR")).toBeVisible();
+    expect(leaves).toHaveTextContent("Brave Search, SEC EDGAR, Public HTTPS pages");
+    expect(leaves).not.toHaveTextContent("local Signal archive");
+  });
+
   it("shows configured Brave Search badge, destinations, and local boundary without stale Yahoo or module codes", () => {
     const leaves = renderLeaves({
       web_lookup: true,

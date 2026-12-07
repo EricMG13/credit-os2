@@ -30,6 +30,7 @@ const MODULES: Readonly<Record<string, string>> = {
   "CP-1B": "Earnings changes",
   "CP-1D": "Earnings quality",
   "CP-DR": "Research questions",
+  "CP-NEWS": "Issuer news",
   "CP-2": "Fundamental credit",
   "CP-2A": "Downside",
   "CP-2D": "Liquidity",

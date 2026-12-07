@@ -8,10 +8,17 @@ import { citedSourcePages } from "../sourceFiles";
 import {
   evidencePath,
   readerText,
+  type NewsPackEvidence,
   type OutputEntry,
   type PublishedRun,
   type Snapshot,
 } from "../publishedReport";
+import {
+  newsPackTokens,
+  NewsPackVendorLink,
+  validNewsPackLinks,
+  type ResolvedNewsPackLink,
+} from "./newsPackLinks";
 import { GapText } from "@/pages/library/parts/GapText";
 import { lineIsHidden } from "./evidenceDrawn";
 import { cx } from "@/utils/cx";
@@ -482,7 +489,10 @@ function UnmatchedCitations({
           const first = list[0];
           return (
             <li key={reason} className="flex flex-wrap items-center gap-x-3">
-              <span className="wrap-anywhere">{`${String(list.length)} · ${readerText(reason, pathway)}`}</span>
+              <span className="wrap-anywhere">
+                {`${String(list.length)} · `}
+                {readerText(reason, pathway)}
+              </span>
               {first && (
                 <a
                   href={evidencePath(folder, first.entry, first.line)}
@@ -561,6 +571,61 @@ function SecOrigin({ origin, name }: { origin: PublicOrigin; name: string }) {
   );
 }
 
+function citedNewsPackTokens(entries: readonly OutputEntry[]): Set<string> {
+  const tokens = new Set<string>();
+  for (const entry of entries) {
+    if (entry.output.module !== "CP-NEWS" || entry.output.parseError) continue;
+    for (const { blocks } of entry.sections) {
+      for (const block of blocks) {
+        if (block.type === "tableError") continue;
+        const parts =
+          block.type === "table"
+            ? [...block.headers, ...block.rows.flatMap(({ cells }) => cells)]
+            : [block.text ?? ""];
+        for (const part of parts) {
+          for (const token of newsPackTokens(part)) tokens.add(token);
+        }
+      }
+    }
+  }
+  return tokens;
+}
+
+function VendorNewsSources({ links }: { links: ResolvedNewsPackLink[] }) {
+  return (
+    <div className="grid min-w-0 gap-2">
+      <h4 className="flex items-center gap-2 text-h4 font-medium text-text-primary">
+        Approved news pack vendor sources{" "}
+        <Badge size="sm" color="gray">
+          {String(links.length)}
+        </Badge>
+      </h4>
+      <ul className="divide-y divide-border-hairline rounded-ds-md border border-border-hairline">
+        {links.map((item) => (
+          <li
+            key={item.token}
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-small"
+          >
+            <div className="grid min-w-0 gap-0.5">
+              {item.link.title && (
+                <span className="font-medium wrap-anywhere text-text-primary">
+                  {item.link.title}
+                </span>
+              )}
+              <span className="text-caption text-text-secondary">
+                {[item.link.sourceName, item.link.publishedAt?.slice(0, 10)]
+                  .filter(Boolean)
+                  .join(" · ") || "Vendor portal link"}
+              </span>
+            </div>
+            <NewsPackVendorLink resolved={item} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** What was supplied: the files modules used, and apart from them those supplied and not used. */
 export function EvidenceSources({
   sourceGroups,
@@ -570,6 +635,7 @@ export function EvidenceSources({
   folder,
   pathway,
   rowTarget,
+  newsPack,
 }: {
   sourceGroups: SourceGroup[];
   module?: string;
@@ -581,10 +647,14 @@ export function EvidenceSources({
   pathway?: string | null;
   /** The place of the file a search result or a link asked for; its row is marked and focused. */
   rowTarget?: number;
+  newsPack?: NewsPackEvidence | null;
 }) {
+  const selected = entries.filter(
+    (entry) => entry.selected && (!module || entry.output.module === module),
+  );
   const cited = citationsByFile(
     snapshot,
-    entries.filter((entry) => entry.selected && (!module || entry.output.module === module)),
+    selected,
     new Set(sourceGroups.flatMap(({ rows }) => rows.map(({ name }) => name))),
   );
   // A row stays when its module read it or when a citation in scope names it.
@@ -614,7 +684,8 @@ export function EvidenceSources({
     })),
     ...(largest > 0 ? [USED_LEGEND] : []),
   ];
-  const none = shown.every(({ rows }) => rows.length === 0);
+  const vendorLinks = newsPack ? validNewsPackLinks(newsPack, citedNewsPackTokens(selected)) : [];
+  const none = shown.every(({ rows }) => rows.length === 0) && vendorLinks.length === 0;
   return (
     <Tile
       span={12}
@@ -654,6 +725,7 @@ export function EvidenceSources({
               largest={largest}
             />
           ))}
+          {vendorLinks.length > 0 && <VendorNewsSources links={vendorLinks} />}
         </>
       )}
     </Tile>

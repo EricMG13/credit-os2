@@ -512,8 +512,8 @@ async function checkActivity(page, channel) {
   assert.equal(await spend.getByText("USD 0.00", { exact: true }).count(), 3);
   const modulesMeter = pipeline.getByRole("progressbar", { name: "Modules finished", exact: true });
   await modulesMeter.waitFor();
-  assert.equal(await modulesMeter.getAttribute("aria-valuetext"), "17 of 17 modules");
-  await pipeline.getByText("17 of 17", { exact: false }).waitFor();
+  assert.equal(await modulesMeter.getAttribute("aria-valuetext"), "18 of 18 modules");
+  await pipeline.getByText("18 of 18", { exact: false }).waitFor();
   await pipeline.getByText(/^(?:\d+ min )?\d+ s$/u).waitFor();
   // S6-037: the pipeline includes the separately delivered report.
   await activity.getByText("Report delivered.", { exact: true }).waitFor();
@@ -2134,8 +2134,9 @@ async function checkPublishedRun({ context, page, report, endpoint, run, publica
   const { workspace: publishedWorkspace } = await publication.json();
   const published = Object.values(publishedWorkspace.runs).find((item) => item.folder === run);
   assert.ok(published);
-  assert.equal(Object.values(published.modules).filter((module) => module.default).length, 17);
+  assert.equal(Object.values(published.modules).filter((module) => module.default).length, 18);
   for (const added of ["CP-1B", "CP-1C", "CP-1D"]) assert.ok(published.modules[added].default);
+  assert.ok(published.modules["CP-NEWS"].default);
   assert.ok(published.modules["CP-2D"].default);
   assert.ok(published.modules["CP-3C"].default);
   const designated = publishedWorkspace.outputs[published.modules["CP-2"].default];

@@ -305,6 +305,8 @@ class Scheduler:
                 "effort": record.effort,
                 "submitted_by": record.submitted_by,
             }
+            if record.preset_modules is not None and record.modules:
+                return ""
             if record.newest_document_date:
                 saved["newest_document_date"] = record.newest_document_date
             answers = submissions.validated(saved)
@@ -313,7 +315,16 @@ class Scheduler:
                 if pathway != record.pathway or not self._cap_is_approved(record):
                     return ""
             submissions.refuse_filed_elsewhere(self.layout, answers)
-            value = submissions.bound(submissions.folder_digest(folder, answers), record.prior)
+            source_digest = (
+                submissions.folder_digest(folder, answers)
+                if record.preset_modules is None
+                else submissions.folder_digest(
+                    folder,
+                    answers,
+                    preset_modules=record.preset_modules,
+                )
+            )
+            value = submissions.bound(source_digest, record.prior)
             if record.pathway == submissions.CUSTOM:
                 return submissions.bound_cap(value, record.cap)
             return value
@@ -537,6 +548,7 @@ class Scheduler:
             prepared=True,
             submission="",
             modules=old.modules,
+            preset_modules=old.preset_modules,
             max_turns=old.max_turns,
             level=old.level,
             model=old.model,
@@ -674,6 +686,14 @@ class Scheduler:
                 raise submissions.Refused("too many runs are waiting; try again later")
             sealed = submissions.seal(self.layout, sid, actor)
             try:
+                if not answers["modules"]:
+                    approval = submissions.issued_approval(self.layout, sid)
+                    self._check_approval_actor(approval, actor)
+                    if approval.digest and approval.preset_modules is None:
+                        raise submissions.Refused(
+                            "This default module approval cannot be verified; "
+                            "review the summary again."
+                        )
                 record = self._record_for(sid, answers, approved_digest, sealed, actor)
             except BaseException:
                 submissions.unseal(self.layout, sid)
@@ -681,6 +701,22 @@ class Scheduler:
             os.rename(sealed, self.layout.drops / record.id)
             submissions.release(self.layout, sid)
             return record
+
+    @staticmethod
+    def _check_approval_actor(
+        approval: submissions.IssuedApproval, actor: submissions.RunActor | None
+    ) -> None:
+        if actor is not None:
+            if not approval.digest:
+                raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
+            if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
+                raise submissions.Refused(
+                    "this summary was approved by another account or name; review the summary again"
+                )
+        elif approval.actor_id is not None:
+            raise submissions.Refused(
+                "this summary was approved by another account; review the summary again"
+            )
 
     def _record_for(
         self,
@@ -693,21 +729,19 @@ class Scheduler:
         """Check the sealed files against the issued approval, write ``context.json`` into them
         and save the queued record. Nothing has moved when this raises."""
         approval = submissions.issued_approval(self.layout, sid)
-        if actor is not None:
-            if not approval.digest:
-                raise submissions.Refused(submissions.NO_SUMMARY_ISSUED)
-            if (approval.actor_id, approval.actor_name) != (actor.account_id, actor.analyst_name):
-                raise submissions.Refused(
-                    "this summary was approved by another account or name; review the summary again"
-                )
-        elif approval.actor_id is not None:
-            raise submissions.Refused(
-                "this summary was approved by another account; review the summary again"
-            )
+        self._check_approval_actor(approval, actor)
         # context.json is made here from the answers; a left-over one (an earlier cut-short
         # attempt) is ours, since an upload may not carry that name. Verify actor consent first.
         (sealed / "context.json").unlink(missing_ok=True)
-        current = submissions.bound(submissions.digest(self.layout, sid, answers), approval.prior)
+        current = submissions.bound(
+            submissions.digest(
+                self.layout,
+                sid,
+                answers,
+                preset_modules=approval.preset_modules,
+            ),
+            approval.prior,
+        )
         context = answers["context"]
         custom = context["run"]["pathway"] == submissions.CUSTOM
         if custom:
@@ -757,6 +791,7 @@ class Scheduler:
             prepared=True,  # a submission arrives already checked
             submission=sid,
             modules=tuple(answers["modules"]),
+            preset_modules=approval.preset_modules,
             max_turns=answers["max_turns"],
             level=answers["level"],
             model=answers["model"],
@@ -1013,6 +1048,8 @@ class Scheduler:
             record.resumed_from and not record.config
         ):
             return "This approval predates Copilot routing. Open a new draft and review it."
+        if not record.modules and record.preset_modules is None:
+            return "This default module approval cannot be verified; review the summary again."
         return ""
 
     def _verify_drop_approval(

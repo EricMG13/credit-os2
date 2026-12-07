@@ -218,6 +218,7 @@ def run_engine(argv: list[str]) -> int:
             config=args.config,
             cap=args.cap,
             modules=args.modules,
+            approved_preset_modules=args.approved_preset_modules,
             prior="none",
             high_modules=cpos_launch.BALANCED_HIGH_MODULES if args.balanced else args.high_modules,
         )

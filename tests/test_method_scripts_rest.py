@@ -242,6 +242,9 @@ def test_every_module_sent_a_skill_reads_its_own_profile():
         if module in ("CP-1", "CP-L10", "CP-8"):
             assert isinstance(found, str), module
             continue
+        if module == "CP-NEWS":
+            assert isinstance(found, dict) and found["registers"] == {}, module
+            continue
         assert isinstance(found, dict) and found["registers"], module
 
 

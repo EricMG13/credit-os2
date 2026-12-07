@@ -110,6 +110,7 @@ MODULE_FAMILY: Mapping[str, str] = MappingProxyType(
         "CP-1A": "business",
         "CP-1B": "earnings",
         "CP-1C": "market",
+        "CP-NEWS": "market",
         "CP-1D": "earnings",
         "CP-2": "synthesis",
         "CP-2A": "synthesis",

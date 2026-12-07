@@ -587,7 +587,7 @@ def test_round2_historical_signal_authority_cannot_bypass_prior_check(tmp_path: 
         )
 
 
-def _seal_made_run(r1_dir: Path, admitted: hc.AdmittedSignalSet, sid: str) -> None:
+def _seal_made_run(r1_dir: Path, admitted: hc.AdmittedSignalSet, sid: str | None) -> None:
     comp_p = next(r1_dir.glob("completed-*.json"))
     comp = json.loads(comp_p.read_text())
     man_sha = comp["delivery_manifest_sha256"]

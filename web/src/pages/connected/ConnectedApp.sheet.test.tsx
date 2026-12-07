@@ -605,7 +605,7 @@ describe("connected run start: the review sheet shows every input Submit sends",
     });
     expect(sentSummary(fetchMock)).toMatchObject({ modules: run });
     const purpose = part(sheet, "Purpose and modules");
-    expect(within(purpose).getByRole("heading", { name: "Modules (16)" })).toBeInTheDocument();
+    expect(within(purpose).getByRole("heading", { name: "Modules (17)" })).toBeInTheDocument();
     expect(within(purpose).getByText("Fundamental credit")).toBeInTheDocument();
     expect(purpose).toHaveTextContent("Left out: Committee decision");
     expect(purpose).not.toHaveTextContent("Cash flow model");

@@ -168,7 +168,11 @@ def test_excerpt_scrub_link_pruning_and_title_only_fts(tmp_path: Path) -> None:
         cards = {card.kind: card for card in feedview.feed(db, "Mara L", "latest").cards}
         vendor_card, news_card = cards[store.VENDOR_EMAIL], cards["news"]
         assert (vendor_card.summary, vendor_card.link) == ("", "")
-        assert len(service._feed_card(news_card)) == 11
+        news_row = service._feed_card(news_card)
+        assert len(news_row) == 11 and not (
+            {"source_id", "display_only_url", "shared_excerpt_permitted", "ai_permitted"}
+            & news_row.keys()
+        )
         assert service._feed_card(vendor_card)["display_only_url"] == DISPLAY_URL
 
         user = User("Mara L", "writer")

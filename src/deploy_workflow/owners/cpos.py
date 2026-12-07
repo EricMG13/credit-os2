@@ -17,9 +17,11 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import threading
 import warnings
@@ -77,6 +79,16 @@ from deploy_workflow.handoff_delivery import (
     delivery_files,
     verify_delivery,
     verify_files,
+    with_receipt,
+)
+from deploy_workflow.intel.leak_guard import contains_portal_host
+from deploy_workflow.intel.news_pack import (
+    NEWS_PACK_SEALED_NAME,
+    NEWS_PACK_VIEW_NAME,
+    NewsPackModelViewResult,
+    build_news_pack_model_view,
+    is_news_pack_reserved,
+    module_sources,
 )
 from deploy_workflow.library_index import (
     Refused,
@@ -516,6 +528,7 @@ class _AttemptCtx:
     execution: str = "synthetic"
     retained_spec: RetainedHandoff | None = None
     legacy_signal_origin: LegacySignalOrigin | None = None
+    seeded_admitted: AdmittedSignalSet = field(default_factory=AdmittedSignalSet)
 
 
 def _resolve_retained_authority(
@@ -595,7 +608,9 @@ def _existing_attempt_authority(
     module_admitted = (
         AdmittedSignalSet.from_bytes(auth_bytes) if auth_bytes is not None else AdmittedSignalSet()
     )
-    verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
+    verify_admitted_signal(
+        ctx.upstream_admitted.union(module_admitted).union(ctx.seeded_admitted), ctx.verifier
+    )
     return module_admitted, auth_bytes
 
 
@@ -629,10 +644,11 @@ def _prepare_attempt_response(
         module_admitted, auth_bytes = _resolve_retained_authority(ctx, _sha(ctx.retained))
         response = ctx.retained
     else:
+        verify_admitted_signal(ctx.upstream_admitted.union(ctx.seeded_admitted), ctx.verifier)
         response = execute(current)
         if not isinstance(response, bytes):
             raise ValueError("cpos_response: executor must return bytes")
-        module_admitted = _executor_admitted_signal(execute)
+        module_admitted = ctx.seeded_admitted.union(_executor_admitted_signal(execute))
         verify_admitted_signal(ctx.upstream_admitted.union(module_admitted), ctx.verifier)
         auth_bytes = module_admitted.to_bytes()
     # first: the retained response is what a resume trusts, so the note is already there
@@ -657,6 +673,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     manifest_dir: Path | None = None,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
     upstream_admitted: AdmittedSignalSet | None = None,
+    seeded_admitted: AdmittedSignalSet | None = None,
     execution: str = "synthetic",
     on_admitted: Callable[[AdmittedSignalSet], None] | None = None,
     legacy_signal_origin: LegacySignalOrigin | None = None,
@@ -665,6 +682,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
     False where ``execute`` only hands back pinned answers (a ``--replay-responses`` run): such an
     answer is not a fresh execution, so the cash bridge record is not made for it."""
     upstream = AdmittedSignalSet() if upstream_admitted is None else upstream_admitted
+    seeded = AdmittedSignalSet() if seeded_admitted is None else seeded_admitted
     inputs = {
         "run": task.run.model_dump(mode="json"),
         "module_id": task.module_id,
@@ -702,6 +720,7 @@ def _handoff(  # noqa: PLR0913 - existing signature
                 execution,
                 retained_spec,
                 legacy_signal_origin,
+                seeded,
             ),
         )
         if retained is not None and response != retained:
@@ -1057,6 +1076,7 @@ class _ModuleLoop:
     signal_authority_verifier: SignalAuthorityVerifier | None = None
     legacy_signal_origins: Mapping[str, LegacySignalOrigin] = field(default_factory=dict)
     prior_workspace: Path | None = None
+    signal_root: Path | None = None
     handoffs: dict[str, bytes] = field(default_factory=dict)
     selected: dict[str, str] = field(default_factory=dict)
     admitted_by_module: dict[str, AdmittedSignalSet] = field(default_factory=dict)
@@ -1202,6 +1222,17 @@ class _ModuleLoop:
             self.handoffs[module_id] = raw
             self._accept(task, raw, path)
 
+    def _prepare_cpnews_sources(
+        self, non_prior: Mapping[str, bytes]
+    ) -> tuple[dict[str, bytes], NewsPackModelViewResult | None]:
+        sealed_raw = non_prior.get(NEWS_PACK_SEALED_NAME)
+        if sealed_raw is None:
+            return module_sources(non_prior, "CP-NEWS"), None
+        view_res = build_news_pack_model_view(sealed_raw, signal_root=self.signal_root)
+        verify_admitted_signal(view_res.admitted_signal, self.signal_authority_verifier)
+        _write_atomic(self.directory / "inputs" / NEWS_PACK_VIEW_NAME, view_res.view_bytes)
+        return module_sources(non_prior, "CP-NEWS", news_pack_view=view_res.view_bytes), view_res
+
     def _dispatch(
         self, module_id: str, accepted: Mapping[str, bytes], proceed: Callable[[], None]
     ) -> HandoffTask | None:
@@ -1220,8 +1251,12 @@ class _ModuleLoop:
         )
         verify_admitted_signal(upstream_sig, self.signal_authority_verifier)
         # The earlier run's handoffs are for CP-8 alone: every other module is sent the run's own
-        # sources only.
-        task_sources = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
+        # sources only, and News Pack artifacts stay isolated from all non-CP-NEWS modules.
+        non_prior = {k: v for k, v in self.sources.items() if not k.startswith(PRIOR_PREFIX)}
+        if module_id == "CP-NEWS":
+            task_sources, view_res = self._prepare_cpnews_sources(non_prior)
+        else:
+            task_sources, view_res = module_sources(non_prior, module_id), None
         if module_id == "CP-8":
             if request.prior is None:
                 raise ValueError("cpos_prior: CP-8 needs the pinned earlier run")
@@ -1236,7 +1271,19 @@ class _ModuleLoop:
                 return None
             _put(self.directory / "inputs" / _sha(pack), pack)
             self.changes = HandoffInput(path="inputs/" + _sha(pack), sha256=_sha(pack))
-            task_sources = {**self.sources, PACK_NAME: pack}
+            task_sources = {**module_sources(self.sources, module_id), PACK_NAME: pack}
+        admitted = upstream_sig.union(view_res.admitted_signal) if view_res else upstream_sig
+        task_proceed = proceed
+        if admitted.items:
+
+            def _checked_proceed(
+                base: Callable[[], None] = proceed,
+                admitted: AdmittedSignalSet = admitted,
+            ) -> None:
+                base()
+                verify_admitted_signal(admitted, self.signal_authority_verifier)
+
+            task_proceed = _checked_proceed
         task = HandoffTask(
             request.run,
             module_id,
@@ -1246,7 +1293,12 @@ class _ModuleLoop:
             1,
             (),
             accepted=accepted,
-            proceed=proceed,
+            proceed=task_proceed,
+            admitted_signal=admitted,
+            signal_authority_verifier=self.signal_authority_verifier,
+            protected_prose=view_res.protected_prose if view_res else (),
+            run_local_filenames=view_res.run_local_filenames if view_res else (),
+            withheld_vendor_prose=view_res.withheld_vendor_prose if view_res else (),
             first_turn_source=PACK_NAME if module_id == "CP-8" and request.prior_runs else None,
         )
         if self.events is not None:
@@ -1273,6 +1325,7 @@ class _ModuleLoop:
             manifest_dir=self.manifest_dir,
             signal_authority_verifier=self.signal_authority_verifier,
             upstream_admitted=upstream_sig,
+            seeded_admitted=task.admitted_signal,
             execution=self.request.execution,
             on_admitted=lambda admitted: self._record_admitted(
                 task.module_id,
@@ -1721,6 +1774,8 @@ def _purge_unpublished_on_revocation(
         _sha(raw) for mod, raw in retained.items() if mod not in affected
     }
     _purge_inputs(directory, remove_shas, keep_shas)
+    if _is_plain_dir(inputs := directory / "inputs"):
+        (inputs / NEWS_PACK_VIEW_NAME).unlink(missing_ok=True)
     _purge_staging(staging, delivery_manifest)
 
 
@@ -1747,6 +1802,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     events: Path | None = None,
     width: int = 1,
     signal_authority_verifier: SignalAuthorityVerifier | None = None,
+    signal_root: Path | None = None,
     _locked: bool = False,
     legacy_signal_origins: dict[str, LegacySignalOrigin] | None = None,
     prior_workspace: Path | None = None,
@@ -1783,7 +1839,16 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
     verifier = (
         signal_authority_verifier
         if signal_authority_verifier is not None
-        else (execute.signal_authority_verifier if isinstance(execute, HandoffExecutor) else None)
+        else (
+            execute.signal_authority_verifier
+            if isinstance(execute, HandoffExecutor)
+            else make_signal_authority_verifier(signal_root)
+        )
+    )
+    effective_signal_root = (
+        signal_root
+        if signal_root is not None
+        else (verifier.signal_root if isinstance(verifier, _BoundSignalVerifier) else None)
     )
     if request.execution == "live-provider" and request.layout is None:
         raise ValueError("cpos_layout: a live-provider run needs a delivery layout")
@@ -1885,6 +1950,8 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             )
             _report_withheld_model(directory, delivered)
             return delivered
+        if (directory / "inputs").is_symlink():
+            raise SignalAuthorityRevoked("signal_authority_symlink")
         for raw in (
             *sources.values(),
             *instructions.values(),
@@ -1892,6 +1959,11 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             *model_raws.values(),
         ):
             _put(directory / "inputs" / _sha(raw), raw)
+        if NEWS_PACK_SEALED_NAME in sources:
+            pack_path = directory / "inputs" / NEWS_PACK_SEALED_NAME
+            if pack_path.is_symlink():
+                raise SignalAuthorityRevoked("signal_authority_symlink")
+            _put(pack_path, sources[NEWS_PACK_SEALED_NAME])
         modules = _ModuleLoop(
             request,
             directory,
@@ -1908,6 +1980,7 @@ def run_handoffs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- legacy orchestrato
             signal_authority_verifier=verifier,
             legacy_signal_origins=legacy_origins,
             prior_workspace=prior_workspace,
+            signal_root=effective_signal_root,
         )
         preserved_shas = {
             _sha(raw) for k, raw in sources.items() if not k.startswith(PRIOR_PREFIX)
@@ -2544,9 +2617,10 @@ def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
                 if _signal_store_id(conn) != admitted.signal_store_id:
                     raise SignalAuthorityRevoked("signal_store_mismatch")
                 ids = sorted({item.source_id for item in admitted.items})
-                f = "id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,excerpt_epoch"
                 rows = conn.execute(
-                    f"SELECT {f} FROM sources WHERE id IN ({','.join('?' * len(ids))})", ids
+                    "SELECT id,state,kind,url,ai_permitted,shared_excerpt_permitted,ai_epoch,"
+                    "excerpt_epoch FROM sources WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(ids),),
                 ).fetchall()
             finally:
                 if conn.in_transaction:
@@ -2560,13 +2634,54 @@ def verify_signal_authority(db_path: Path, admitted: AdmittedSignalSet) -> None:
         _verify_admitted_row(item, by_id.get(item.source_id))
 
 
+def _write_atomic(path: Path, raw: bytes) -> None:
+    # The run and its inputs directory already exist when CP-NEWS is dispatched.
+    run_dir, parent = path.parent.parent, path.parent
+    if any(part.is_symlink() for part in (run_dir, parent, path)):
+        raise SignalAuthorityRevoked("signal_authority_symlink")
+    flags = platform_io.flags("O_RDONLY", "O_DIRECTORY", "O_NOFOLLOW")
+    with contextlib.ExitStack() as stack:
+        directory_fd = None
+        if os.open in os.supports_dir_fd:
+            run_fd = os.open(run_dir, flags)
+            stack.callback(os.close, run_fd)
+            directory_fd = os.open(parent.name, flags, dir_fd=run_fd)
+            stack.callback(os.close, directory_fd)
+        _replace_view(path, raw, directory_fd)
+
+
+def _replace_view(path: Path, raw: bytes, directory_fd: int | None) -> None:
+    target = path if directory_fd is None else Path(path.name)
+    temp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+    flags = platform_io.flags("O_CREAT", "O_EXCL", "O_WRONLY", "O_NOFOLLOW", "O_BINARY")
+    fd = os.open(temp, flags, 0o600, dir_fd=directory_fd)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
+    finally:
+        try:
+            os.unlink(temp, dir_fd=directory_fd)
+        except FileNotFoundError:
+            pass
+
+
+class _BoundSignalVerifier:
+    def __init__(self, signal_root: Path) -> None:
+        self.signal_root = signal_root
+        self._db_path = signal_root / "signal" / "signal.db"
+
+    def __call__(self, admitted: AdmittedSignalSet) -> None:
+        if admitted.items and (self._db_path.parent.is_symlink() or self._db_path.is_symlink()):
+            raise SignalAuthorityRevoked("signal_authority_symlink")
+        verify_signal_authority(self._db_path, admitted)
+
+
 def make_signal_authority_verifier(signal_root: Path | None) -> SignalAuthorityVerifier | None:
     """Return a live read-only Signal authority verifier for ``signal_root/signal/signal.db``."""
-    return (
-        None
-        if signal_root is None
-        else (lambda a: verify_signal_authority(signal_root / "signal" / "signal.db", a))
-    )
+    return None if signal_root is None else _BoundSignalVerifier(signal_root)
 
 
 def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes every run option
@@ -2656,6 +2771,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                     signal_search=make_signal_story_search(signal_root, require_authority=True),
                 ),
                 signal_authority_verifier=make_signal_authority_verifier(signal_root),
+                planned_modules=tuple(request.instructions),
             )
             result = run_handoffs(
                 manifest,
@@ -2665,6 +2781,7 @@ def run_live_handoffs(  # noqa: PLR0913 -- the explicit paid entry point takes e
                 on_handoff=on_handoff,
                 events=directory,
                 width=module_width,
+                signal_root=signal_root,
                 _locked=True,
                 legacy_signal_origins=legacy_origins,
                 prior_workspace=prior_workspace,
@@ -2729,32 +2846,110 @@ def replay_handoffs(
     )
 
 
+_COMPARISON_FILE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9._-]*|_news_pack\.json|inputs/(?:_news_pack|news_pack_sealed|news_pack_view)\.json"
+)
+_COMPARISON_DIRECTORY_FLAGS = os.O_RDONLY | platform_io.flags("O_DIRECTORY", "O_NOFOLLOW")
+_COMPARISON_OPEN_FLAGS = os.O_RDONLY | platform_io.flags("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY")
+
+
+def _read_comparison_file(path: Path, directory_fd: int | None) -> bytes:
+    if directory_fd is None:
+        if os.name != "nt":
+            raise ValueError("cp8_bundle_files: descriptor-relative file access is required")
+        if not _is_plain_file(path):
+            raise ValueError("cp8_bundle_files: nonregular publication file")
+        fd = platform_io.regular_open(path, _COMPARISON_OPEN_FLAGS)
+    else:
+        fd = os.open(path.name, _COMPARISON_OPEN_FLAGS, dir_fd=directory_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("cp8_bundle_files: nonregular publication file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            return stream.read()
+    finally:
+        os.close(fd)
+
+
+def _comparison_directory(
+    base: Path, path: Path, stack: contextlib.ExitStack, parent: int | None = None
+) -> tuple[int | None, set[str]]:
+    if os.name == "nt":
+        cur = Path(path.anchor) if path.anchor else base
+        parts = path.parts[1:] if path.anchor else path.parts
+        for part in ("", *parts):
+            cur /= part
+            if not _is_plain_dir(cur) or cur.is_junction():
+                raise ValueError("cp8_bundle_files: nonregular publication directory")
+        return None, set(os.listdir(cur))
+    if (
+        os.open not in os.supports_dir_fd
+        or os.listdir not in os.supports_fd
+        or not (platform_io.flags("O_DIRECTORY") and platform_io.flags("O_NOFOLLOW"))
+    ):
+        raise ValueError("cp8_bundle_files: descriptor-relative directory access is unavailable")
+    anchor = Path(path.anchor) if path.anchor else base
+    flags = _COMPARISON_DIRECTORY_FLAGS
+    fd = os.open(anchor.resolve(strict=True), flags) if parent is None else parent
+    for part in path.parts[int(path.is_absolute()) :]:
+        try:
+            child = os.open(part, flags, dir_fd=fd)
+        finally:
+            if fd != parent:
+                os.close(fd)
+        fd = child
+    if fd != parent:
+        stack.callback(os.close, fd)
+    return fd, set(os.listdir(fd))
+
+
+def _read_comparison_bundle(
+    base: Path, spec: HandoffInput
+) -> tuple[bytes, dict[str, Any], dict[str, Hash], dict[str, bytes]]:
+    receipt_path = _check_no_symlink_walk(base, spec.path)
+    root = receipt_path.parent
+    with contextlib.ExitStack() as stack:
+        root_fd, names = _comparison_directory(base, Path(spec.path).parent, stack)
+        receipt_raw = _read_comparison_file(receipt_path, root_fd)
+        if _sha(receipt_raw) != spec.sha256:
+            raise ValueError("cp8_bundle_changed: delivery receipt")
+        receipt = _comparison_json(receipt_raw)
+        hashes = TypeAdapter(dict[str, Hash]).validate_python(receipt["files"])
+        if (
+            not {"view.json", "report-view.json"} <= hashes.keys()
+            or "delivery.json" in hashes
+            or any(_COMPARISON_FILE.fullmatch(name) is None for name in hashes)
+        ):
+            raise ValueError("cp8_bundle_files: unsafe or incomplete delivery file set")
+        inputs_fd = None
+        if "inputs" in names - {receipt_path.name} and "inputs" not in hashes:
+            inputs_fd, nested = _comparison_directory(root, Path("inputs"), stack, root_fd)
+            if nested:
+                names.remove("inputs")
+                names.update(f"inputs/{name}" for name in nested)
+        if names != hashes.keys() | {receipt_path.name}:
+            raise ValueError("cp8_bundle_files: unlisted or missing publication files")
+        files = {
+            name: _read_comparison_file(root / name, inputs_fd if "/" in name else root_fd)
+            for name in hashes
+        }
+    return receipt_raw, receipt, hashes, files
+
+
 def _comparison_bundle(base: Path, spec: HandoffInput) -> tuple[View, dict[str, bytes]]:
     """Check complete frozen bundle bytes and their embedded report/view consistency."""
-    receipt_path = base / spec.path
-    receipt_raw = receipt_path.read_bytes()
-    if _sha(receipt_raw) != spec.sha256:
-        raise ValueError("cp8_bundle_changed: delivery receipt")
-    receipt = json.loads(receipt_raw)
-    hashes = TypeAdapter(dict[str, Hash]).validate_python(receipt["files"])
-    required = {"view.json", "report-view.json"}
-    if (
-        not required <= set(hashes)
-        or "delivery.json" in hashes
-        or any(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) is None for name in hashes)
-    ):
-        raise ValueError("cp8_bundle_files: unsafe or incomplete delivery file set")
-    files = {name: (receipt_path.parent / name).read_bytes() for name in hashes}
+    try:
+        receipt_raw, receipt, hashes, files = _read_comparison_bundle(base, spec)
+    except OSError as exc:
+        raise ValueError("cp8_bundle_files: cannot open publication file or directory") from exc
     if any(_sha(files[name]) != digest for name, digest in hashes.items()):
         raise ValueError("cp8_bundle_changed: publication bytes")
-    if {p.name for p in receipt_path.parent.iterdir()} != set(hashes) | {receipt_path.name}:
-        raise ValueError("cp8_bundle_files: unlisted or missing publication files")
     if receipt.get("cp_model_published") is True and "model.html" not in files:
         raise ValueError("cp8_bundle_files: declared Model HTML is missing")
-    view = View.model_validate_json(files["view.json"])
+    view = _comparison_model(View, files["view.json"])
     from deploy_vii.report_view import ReportView
 
-    report = ReportView.model_validate_json(files["report-view.json"])
+    report = _comparison_model(ReportView, files["report-view.json"])
     # Earlier bundles also carry the rendered report page: it must still match the retained
     # views. Later bundles carry none and are bound by the receipt and file hashes checked above.
     if "report.html" in files and (
@@ -2765,8 +2960,8 @@ def _comparison_bundle(base: Path, spec: HandoffInput) -> tuple[View, dict[str, 
     if "model.html" in files:
         if not {"model-view.json", "model-report-view.json", "calculation.json"} <= set(files):
             raise ValueError("cp8_bundle_files: incomplete Model publication")
-        model_view = View.model_validate_json(files["model-view.json"])
-        model_report = ReportView.model_validate_json(files["model-report-view.json"])
+        model_view = _comparison_model(View, files["model-view.json"])
+        model_report = _comparison_model(ReportView, files["model-report-view.json"])
         if (
             (
                 model_view.run.run_id,
@@ -2816,37 +3011,167 @@ def _check_comparison_pair(request: ComparisonPlan, prior: View, current: View) 
         )
 
 
+_PORTAL_URL_KEYS = frozenset({"display_only_url", "displayonlyurl"})
+_COMPARISON_RECEIPT_FIELDS = {
+    "kind": str,
+    "scope": str,
+    "analytical_runtime_executed": bool,
+    "cp_model_published": bool,
+    "cp_forecast_published": bool,
+    "excel_output": bool,
+    "signal_authority_schema": str,
+}
+
+
 def _strip_display_only_url(value: object) -> object:
     if isinstance(value, Mapping):
-        return {k: _strip_display_only_url(v) for k, v in value.items() if k != "display_only_url"}
+        return {
+            k: _strip_display_only_url(v)
+            for k, v in value.items()
+            if k.casefold() not in _PORTAL_URL_KEYS
+        }
     if isinstance(value, list):
         return [_strip_display_only_url(v) for v in value]
     return value
 
 
+def _is_private_comparison_object(obj: Mapping[str, object]) -> bool:
+    schemas = (
+        "news_pack/1",
+        "news_pack_sealed",
+        "news_pack_sealed/1",
+        "news_pack_model_view",
+        "news_pack_model_view/1",
+        "import_envelope/1",
+        "run_local_email",
+        "run_local_email/1",
+        "run_local_attachments",
+        "run_local_attachments/1",
+    )
+    return (
+        obj.get("schema") in schemas
+        or obj.get("item_kind") == "run_local_email"
+        or "run_local_attachments" in obj
+    )
+
+
+def _is_portal_comparison_file(obj: object) -> bool:
+    return (
+        isinstance(obj, Mapping)
+        and not _PORTAL_URL_KEYS.isdisjoint(keys := {key.casefold() for key in obj})
+        and keys
+        <= {
+            *_PORTAL_URL_KEYS,
+            "source_id",
+            "news_pack_id",
+            "portal",
+            "story_id",
+        }
+    )
+
+
+def _comparison_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate comparison JSON key")
+    return obj
+
+
+def _comparison_json(raw: bytes) -> Any:
+    try:
+        return json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_comparison_json_object)
+    except (ValueError, RecursionError) as exc:
+        raise Refused("cp8_comparison_json_invalid: comparison JSON is unreadable") from exc
+
+
+def _comparison_model[T: Contract](model: type[T], raw: bytes) -> T:
+    _comparison_json(raw)
+    return model.model_validate_json(raw)
+
+
+def _is_excluded_comparison_json(obj: object) -> bool:
+    if isinstance(obj, Mapping):
+        return _is_private_comparison_object(obj) or any(
+            _is_excluded_comparison_json(value) for value in obj.values()
+        )
+    return isinstance(obj, list) and any(_is_excluded_comparison_json(value) for value in obj)
+
+
+_PRIVATE_COMPARISON_MARKERS = (
+    b"display_only_url",
+    b"displayonlyurl",
+    b"news_pack/1",
+    b"news_pack_sealed",
+    b"run_local_email",
+    b"run_local_attachments",
+)
+
+
+def _sanitize_comparison_file(name: str, raw: bytes) -> bytes | None:
+    if is_news_pack_reserved(name) or name.casefold().endswith(".eml"):
+        return None
+    if name.casefold().endswith(".json"):
+        return _sanitize_comparison_json(_comparison_json(raw), raw)
+    try:
+        text = raw.decode("utf-8-sig")
+        if text.lstrip().startswith(("{", "[")):
+            obj = json.loads(text, object_pairs_hook=_comparison_json_object)
+            return _sanitize_comparison_json(obj, raw)
+    except UnicodeDecodeError:
+        text = raw.decode("utf-8", errors="replace")
+    except json.JSONDecodeError:
+        pass  # A text file can begin with a bracket without being JSON.
+    except (ValueError, RecursionError):
+        log.warning("Unsafe or unreadable JSON excluded from comparison file %s", name)
+        return None
+    if contains_portal_host(text):
+        return None
+    publication = name in {"report.html", "model.html"} or re.fullmatch(r"CP-[^/\\]+\.md", name)
+    folded = raw.lower()
+    return (
+        None
+        if not publication and any(marker in folded for marker in _PRIVATE_COMPARISON_MARKERS)
+        else raw
+    )
+
+
+def _sanitize_comparison_json(obj: object, raw: bytes) -> bytes | None:
+    try:
+        if _is_portal_comparison_file(obj) or _is_excluded_comparison_json(obj):
+            return None
+        stripped = _strip_display_only_url(obj)
+        text = json.dumps(stripped, ensure_ascii=False, sort_keys=True, indent=2)
+    except RecursionError as exc:
+        raise Refused("cp8_comparison_json_invalid: comparison JSON is unreadable") from exc
+    if contains_portal_host(text):
+        return None
+    return raw if stripped == obj else (text + "\n").encode()
+
+
 def _sanitize_comparison_files(files: Mapping[str, bytes]) -> dict[str, bytes]:
-    cleaned: dict[str, bytes] = {}
-    for name, raw in files.items():
-        if Path(name).name == "news_pack_sealed.json":
-            continue
-        if name.endswith(".json"):
-            try:
-                obj = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError) as exc:
-                raise Refused("cp8_comparison_json_invalid: comparison JSON is unreadable") from exc
-            if _has_key_recursive(obj, "display_only_url"):
-                if (
-                    isinstance(obj, Mapping)
-                    and "display_only_url" in obj
-                    and set(obj)
-                    <= {"display_only_url", "source_id", "news_pack_id", "portal", "story_id"}
-                ):
-                    continue
-                raw = (
-                    json.dumps(_strip_display_only_url(obj), sort_keys=True, indent=2) + "\n"
-                ).encode()
-        cleaned[name] = raw
-    return cleaned
+    cleaned = {
+        name: safe
+        for name, raw in files.items()
+        if name != "delivery.json" and (safe := _sanitize_comparison_file(name, raw)) is not None
+    }
+    if "delivery.json" not in files:
+        return cleaned
+    receipt = _comparison_json(files["delivery.json"])
+    safe_receipt = {
+        key: receipt[key]
+        for key, kind in _COMPARISON_RECEIPT_FIELDS.items()
+        if isinstance(receipt.get(key), kind)
+        and (kind is not str or not contains_portal_host(receipt[key]))
+    }
+    if isinstance(scope := receipt.get("scope"), list) and all(
+        isinstance(s, str) and not contains_portal_host(s) for s in scope
+    ):
+        safe_receipt["scope"] = scope
+    if "signal_authority" in receipt:
+        safe_receipt["signal_authority"] = cpos_history._receipt_signal_authority(
+            receipt, "delivery.json"
+        ).to_dict()
+    return with_receipt(cleaned, safe_receipt)
 
 
 def _parent_run_signal_authority(run_parent: Path) -> tuple[AdmittedSignalSet, bool]:
@@ -2884,7 +3209,7 @@ def _bundle_signal_authority(
     has_news = (
         "CP-NEWS.md" in files
         or any(m.module_id == "CP-NEWS" for m in view.modules)
-        or "news_pack_sealed.json" in files
+        or any(is_news_pack_reserved(name) for name in files)
     )
     deliv_path = _check_no_symlink_walk(base, spec.path)
     run_parent = (
@@ -2945,7 +3270,9 @@ def _stage_comparison_sources(
     live: bool,
 ) -> tuple[bytes, dict[str, bytes], dict[str, str], dict[str, Any]]:
     instructions = _pinned_inputs(manifest_dir, {"CP-8": request.instructions})["CP-8"]
-    instructions.decode("utf-8")
+    context = f"{request.run.issuer_id}\n{request.run.issuer_name}\n{instructions.decode('utf-8')}"
+    if contains_portal_host(context):
+        raise Refused("cp8_comparison_input: vendor portal reference in comparison context")
     sources = {
         **{"prior/" + k: v for k, v in _sanitize_comparison_files(prior).items()},
         **{"current/" + k: v for k, v in _sanitize_comparison_files(current).items()},
@@ -3082,6 +3409,8 @@ def run_comparison(
         MappingProxyType({}),
         1,
         (),
+        admitted_signal=union_sig,
+        signal_authority_verifier=verifier,
     )
     sig_kw: dict[str, Any] = (
         {"signal_authority_schema": "signal_authority/1", "signal_authority": union_sig.to_dict()}

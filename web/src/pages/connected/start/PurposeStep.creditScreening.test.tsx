@@ -27,6 +27,6 @@ it("offers the credit screening card with its question, a USD 10 cap and no modu
     "Which financial, credit, liquidity, market and legal points matter most, and where is a full assessment needed?",
   );
   expect(within(card).getByText("Cap USD 10.00")).toBeInTheDocument();
-  expect(within(card).getByText("4 base modules")).toBeInTheDocument();
+  expect(within(card).getByText("5 base modules")).toBeInTheDocument();
   expect(card.textContent).not.toMatch(/CP-/);
 });

@@ -69,6 +69,7 @@ MODULE_NAMES = {
     "CP-0": "Source readiness",
     "CP-1A": "Business & governance",
     "CP-DR": "Research questions",
+    "CP-NEWS": "Issuer news",
     "CP-1": "Financial foundation",
     "CP-1B": "Earnings changes",
     "CP-L10": "Short credit snapshot",

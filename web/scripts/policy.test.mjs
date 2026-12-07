@@ -14,3 +14,8 @@ test("built dist/index.html carries exactly the pinned content security policy",
   const content = /\bcontent="([^"]*)"/.exec(metas[0][0])?.[1];
   assert.equal(content, POLICY);
 });
+
+test("built dist/connected.html keeps offline connections disabled", () => {
+  const html = readFileSync(path.join(import.meta.dirname, "..", "dist", "connected.html"), "utf8");
+  assert.match(html, /http-equiv="Content-Security-Policy"[^>]+connect-src 'none'(?:;|")/);
+});

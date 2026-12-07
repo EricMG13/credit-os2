@@ -34,6 +34,7 @@ def main() -> int:
         parser.add_argument(flag)
     parser.add_argument("--config", choices=tuple(CONFIGS), required=True)
     parser.add_argument("--modules", nargs="+")
+    parser.add_argument("--approved-preset-modules", nargs="+")
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--balanced", action="store_true")
     parser.add_argument("--no-library", action="store_true")

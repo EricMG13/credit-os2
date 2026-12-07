@@ -22,8 +22,10 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import unicodedata
+import uuid
 from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -33,9 +35,10 @@ from typing import Any
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from deploy_workflow.handoff_contract import AdmittedSignalItem, AdmittedSignalSet
+from deploy_workflow.platform_io import fsync_directory
 from deploy_workflow.prose_checks import LIST_MARKER, _strip_comments
 from deploy_workflow.research import pdf_extract, webfetch
-from deploy_workflow.research.contracts import ResearchError
+from deploy_workflow.research.contracts import ResearchError, write_bytes_atomic
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +54,7 @@ MAX_BODY_BYTES = 5_000_000
 MAX_PAGES = 40
 MAX_TOTAL_BYTES = 40_000_000
 SEC_INTERVAL_S = 0.2
+SEARCH_COUNTS_FILE = "search_counts.json"
 PAGE_CHARS = 12000  # what handoff._pages yields for a text file
 MAX_TEXT_CHARS = 2_000_000  # extracted text of one retained page; the rest is cut, visibly
 MAX_LINE_CHARS = 200  # one EDGAR summary line or item field
@@ -146,6 +150,7 @@ class Retained:
     tool: str
     module: str
     trust_tier: str = TRUST_TIER_PRIMARY
+    pdf_text_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -525,13 +530,6 @@ def _html_date(parser: _PageParser, line: date | None) -> tuple[date | None, str
     return modified
 
 
-def _write_atomic(target: Path, data: bytes) -> None:
-    if not target.exists():
-        temporary = target.with_name(f".{target.name}.tmp")
-        temporary.write_bytes(data)
-        os.replace(temporary, target)
-
-
 def _stated_date(
     kind: str, body: bytes, content_type: str | None, record: webfetch.FetchRecord
 ) -> tuple[str | None, str | None]:
@@ -590,11 +588,19 @@ def _address_key(url: str) -> str:
     return _norm_url(_fetch_key(url))
 
 
-def _spent_bytes(rows: list[dict[str, Any]]) -> int:
-    """The bytes retained: ``bytes`` summed over distinct fetch keys of ``url`` (a re-dated row
-    repeats its url's row, so it is free; every other kept fetch has a new address and is
-    charged)."""
-    return sum({_fetch_key(row["url"]): int(row["bytes"]) for row in rows}.values())
+def _row_budget_key(row: Mapping[str, Any]) -> tuple[str, str]:
+    """Per-module canonical URL key for ``RunWebBudget`` accounting."""
+    return (str(row.get("module") or ""), _fetch_key(str(row["url"])))
+
+
+def _budget_pages(rows: Sequence[Mapping[str, Any]]) -> int:
+    """Distinct ``(module, fetch_key(url))`` pairs retained."""
+    return len({_row_budget_key(row) for row in rows})
+
+
+def _spent_bytes(rows: Sequence[Mapping[str, Any]]) -> int:
+    """The bytes retained: ``bytes`` summed over distinct ``(module, fetch_key(url))`` pairs."""
+    return sum({_row_budget_key(row): int(row["bytes"]) for row in rows}.values())
 
 
 _LIST_URL = re.compile(r"https://data\.sec\.gov/submissions/CIK[0-9]{10}\.json")
@@ -687,28 +693,48 @@ def _row_trusted(row: object) -> bool:
     )
 
 
-def _read_index(path: Path) -> list[dict[str, Any]]:
-    """The retained rows, each a line that ends with a newline. An unterminated last line (a crash
-    mid-append) is ignored; other damage raises."""
+_INDEX_DAMAGED_MSG = "the retained web index is damaged"
+
+
+def _check_web_dir(web_dir: Path) -> None:
+    if web_dir.is_symlink() or (web_dir.exists() and not web_dir.is_dir()):
+        raise _IndexDamaged(_INDEX_DAMAGED_MSG)
+
+
+def _check_regular_file(path: Path) -> None:
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise _IndexDamaged(_INDEX_DAMAGED_MSG)
+
+
+def _read_index_bytes(path: Path) -> bytes:
+    _check_web_dir(path.parent)
+    _check_regular_file(path)
     if not path.exists():
-        return []
-    raw = path.read_bytes()
+        return b""
+    try:
+        return path.read_bytes()
+    except OSError:
+        raise _IndexDamaged(_INDEX_DAMAGED_MSG) from None
+
+
+def _read_index(path: Path) -> list[dict[str, Any]]:
+    return _parse_index_bytes(_read_index_bytes(path))
+
+
+def _parse_index_bytes(raw: bytes) -> list[dict[str, Any]]:
+    """Read newline-terminated rows, ignoring a torn last line after a crash."""
     lines = raw.split(b"\n")
     last = len(lines) - 1  # the text after the final newline: empty unless the last line is torn
     rows: list[dict[str, Any]] = []
     for number, line in enumerate(lines):
-        if not line.strip():
-            continue
-        if number == last:
-            # One definition of a row for reader and writer: a line that ends with a newline.
-            # ``_append_row`` cuts an unterminated last line, so it is ignored even if it parses.
+        if not line.strip() or number == last:
             continue
         try:
             row = json.loads(line.decode("utf-8"))
         except ValueError:  # UnicodeDecodeError is a ValueError: a line cut inside a character
-            raise _IndexDamaged("the retained web index is damaged") from None
+            raise _IndexDamaged(_INDEX_DAMAGED_MSG) from None
         if not _row_trusted(row):
-            raise _IndexDamaged("the retained web index is damaged")
+            raise _IndexDamaged(_INDEX_DAMAGED_MSG)
         rows.append(row)
     return rows
 
@@ -755,14 +781,331 @@ class _GuardedConnection:
         self._inner.close()
 
 
+class _SecPacer:
+    """Thread-safe SEC EDGAR rate limiter enforcing ``SEC_INTERVAL_S`` between request starts."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._last_sec_start: float | None = None
+
+    def pace(self, clock: Callable[[], float], sleep: Callable[[float], None]) -> None:
+        with self._lock:
+            now = clock()
+            slot = (
+                now
+                if self._last_sec_start is None
+                else max(now, self._last_sec_start + SEC_INTERVAL_S)
+            )
+            self._last_sec_start = slot
+            wait = slot - now
+        if wait > 0:
+            sleep(wait)
+
+
+SecPacer = _SecPacer
+
+
+class _BudgetExceeded(ResearchError):
+    pass
+
+
+@dataclass(frozen=True)
+class _BudgetReservation:
+    token: str
+    module: str
+    fetch_key: str
+    hold_bytes: int
+
+
+def _byte_budget_msg(limit: int) -> str:
+    return f"the page would pass the run's web budget of {limit} retained bytes"
+
+
+def _append_index_row(web_dir: Path, item: Retained) -> None:
+    _check_web_dir(web_dir)
+    index = web_dir / "index.jsonl"
+    _check_regular_file(index)
+    payload = asdict(item)
+    if item.trust_tier == TRUST_TIER_PRIMARY:
+        # Omit default tier1_primary to preserve legacy index shape; _retained_row restores it.
+        payload.pop("trust_tier", None)
+    if item.pdf_text_sha256 is None:
+        payload.pop("pdf_text_sha256", None)
+    row = json.dumps(payload, ensure_ascii=False) + "\n"
+    if index.exists():
+        kept = index.read_bytes()
+        if kept and not kept.endswith(b"\n"):
+            # A torn last line (a crash mid-append) is a row never completed: cut it off, so it
+            # is not closed off into the middle of the index, where it would read as damage.
+            cut = kept.rfind(b"\n") + 1
+            log.warning(
+                "the retained web index ended in a torn line; %d bytes dropped",
+                len(kept) - cut,
+            )
+            with index.open("r+b") as handle:
+                handle.truncate(cut)
+    with index.open("ab") as handle:
+        handle.write(row.encode("utf-8"))
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+class RunWebBudget:
+    """Thread-safe shared per-``(module, fetch_key)`` web page and byte budget for one run."""
+
+    def __init__(
+        self,
+        web_dir: Path,
+        *,
+        max_pages: int | None = None,
+        max_total_bytes: int | None = None,
+    ) -> None:
+        self._web_dir = web_dir
+        self._max_pages = max_pages
+        self._max_total_bytes = max_total_bytes
+        self.lock = _web_dir_lock(web_dir)
+        self._lock = self.lock
+        self._in_flight: dict[str, _BudgetReservation] = {}
+
+    @property
+    def max_pages(self) -> int:
+        return MAX_PAGES if self._max_pages is None else self._max_pages
+
+    @property
+    def max_total_bytes(self) -> int:
+        return MAX_TOTAL_BYTES if self._max_total_bytes is None else self._max_total_bytes
+
+    def read_index(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return _read_index(self._web_dir / "index.jsonl")
+
+    def reserve(self, module: str, url: str) -> _BudgetReservation | Refused:
+        with self._lock:
+            try:
+                rows = _read_index(self._web_dir / "index.jsonl")
+            except _IndexDamaged as error:
+                return Refused(str(error) or "the retained web index is damaged")
+            committed_pages = _budget_pages(rows)
+            committed_bytes = _spent_bytes(rows)
+            in_flight_pages = len(self._in_flight)
+            in_flight_bytes = sum(res.hold_bytes for res in self._in_flight.values())
+            if committed_pages + in_flight_pages >= self.max_pages:
+                return Refused(f"the run's web budget of {self.max_pages} retained pages is spent")
+            remaining_bytes = self.max_total_bytes - (committed_bytes + in_flight_bytes)
+            if remaining_bytes <= 0:
+                return Refused(
+                    f"the run's web budget of {self.max_total_bytes} retained bytes is spent"
+                )
+            reservation = _BudgetReservation(
+                token=uuid.uuid4().hex,
+                module=module,
+                fetch_key=_fetch_key(url),
+                hold_bytes=min(MAX_BODY_BYTES, remaining_bytes),
+            )
+            self._in_flight[reservation.token] = reservation
+            return reservation
+
+    def reconcile(self, reservation: _BudgetReservation, *, actual_bytes: int, kept: bool) -> None:
+        del actual_bytes, kept
+        with self._lock:
+            self._in_flight.pop(reservation.token, None)
+
+    def _check_commit_capacity(self, body_len: int) -> None:
+        rows = _read_index(self._web_dir / "index.jsonl")
+        if _budget_pages(rows) >= self.max_pages:
+            raise _BudgetExceeded(
+                f"the run's web budget of {self.max_pages} retained pages is spent"
+            )
+        if _spent_bytes(rows) + body_len > self.max_total_bytes:
+            raise _BudgetExceeded(_byte_budget_msg(self.max_total_bytes))
+
+    def commit_retained(
+        self,
+        reservation: _BudgetReservation,
+        *,
+        body_name: str,
+        body: bytes,
+        item: Retained,
+        pdf_text: str | None = None,
+    ) -> None:
+        with self._lock:
+            if reservation.token not in self._in_flight:
+                raise ResearchError("the web budget reservation is no longer active")
+            if item.bytes != len(body):
+                raise ResearchError("retained item byte count does not match body length")
+            if len(body) > reservation.hold_bytes:
+                raise _BudgetExceeded(_byte_budget_msg(self.max_total_bytes))
+            self._check_commit_capacity(len(body))
+        _check_web_dir(self._web_dir)
+        self._web_dir.mkdir(parents=True, exist_ok=True)
+        write_bytes_atomic(self._web_dir / body_name, body)
+        if pdf_text is not None:
+            write_bytes_atomic(self._web_dir / f"{item.sha256}.pdf.txt", pdf_text.encode("utf-8"))
+        with self._lock:
+            self._check_commit_capacity(len(body))
+            _append_index_row(self._web_dir, item)
+            self._in_flight.pop(reservation.token, None)
+
+
+_WEB_DIR_LOCKS_GUARD = threading.Lock()
+_WEB_DIR_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _web_dir_lock(web_dir: Path) -> threading.Lock:
+    with _WEB_DIR_LOCKS_GUARD:
+        return _WEB_DIR_LOCKS.setdefault(web_dir.resolve(), threading.Lock())
+
+
+def _search_counts_lock(web_dir: Path, budget: RunWebBudget | None) -> threading.Lock:
+    return budget.lock if budget is not None else _web_dir_lock(web_dir)
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    seen: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ResearchError(f"duplicate key {key!r} in {SEARCH_COUNTS_FILE}")
+        seen[key] = value
+    return seen
+
+
+def _validated_module(module: object, allowed_modules: Container[str] | None) -> str:
+    if not isinstance(module, str) or not module:
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} module names must be non-empty strings")
+    if allowed_modules is not None and module not in allowed_modules:
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} unexpected module {module!r}")
+    return module
+
+
+def read_search_counts(
+    web_dir: Path, *, allowed_modules: Container[str] | None = None
+) -> dict[str, int]:
+    """Read and strictly validate ``web_dir / search_counts.json``."""
+    _check_web_dir(web_dir)
+    path = web_dir / SEARCH_COUNTS_FILE
+    if path.is_symlink() or not path.is_file():
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} is missing or not a regular file")
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} is damaged: {type(error).__name__}") from None
+    return parse_search_counts_bytes(raw, allowed_modules=allowed_modules)
+
+
+def parse_search_counts_bytes(
+    raw: bytes, *, allowed_modules: Container[str] | None = None
+) -> dict[str, int]:
+    """Strictly validate search counters from an already-read file."""
+    try:
+        loaded = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+    except ValueError as error:
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} is damaged: {type(error).__name__}") from None
+    if not isinstance(loaded, dict):
+        raise ResearchError(f"{SEARCH_COUNTS_FILE} must be a JSON object")
+    counts: dict[str, int] = {}
+    for key, value in loaded.items():
+        name = _validated_module(key, allowed_modules)
+        if type(value) is not int or value < 0:
+            raise ResearchError(f"{SEARCH_COUNTS_FILE} invalid count for {name!r}")
+        counts[name] = value
+    return counts
+
+
+def _write_search_counts(web_dir: Path, counts: Mapping[str, int]) -> None:
+    payload = (json.dumps(dict(counts), ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    write_bytes_atomic(web_dir / SEARCH_COUNTS_FILE, payload)
+    fsync_directory(web_dir)
+
+
+def init_search_counts(
+    run_dir: Path,
+    modules: Sequence[str],
+    *,
+    budget: RunWebBudget | None = None,
+    allowed_modules: Container[str] | None = None,
+) -> dict[str, int]:
+    """Initialize ``run_dir/web/search_counts.json``, preserving existing valid counts on resume."""
+    if isinstance(modules, str | bytes):
+        raise ResearchError("modules must be a sequence of module names, not a string")
+    validated = tuple(_validated_module(m, allowed_modules) for m in modules)
+    web_dir = run_dir / "web"
+    with _search_counts_lock(web_dir, budget):
+        _check_web_dir(web_dir)
+        web_dir.mkdir(parents=True, exist_ok=True)
+        path = web_dir / SEARCH_COUNTS_FILE
+        counts = (
+            read_search_counts(web_dir, allowed_modules=allowed_modules)
+            if (path.is_symlink() or path.exists())
+            else {}
+        )
+        for module in validated:
+            counts.setdefault(module, 0)
+        _write_search_counts(web_dir, counts)
+        return dict(counts)
+
+
+def reserve_search_slot(
+    run_dir: Path,
+    module: str,
+    *,
+    max_searches: int,
+    budget: RunWebBudget | None = None,
+    allowed_modules: Container[str] | None = None,
+) -> int | Refused:
+    """Atomically increment ``module``'s count in ``search_counts.json`` before search dispatch."""
+    name = _validated_module(module, allowed_modules)
+    if type(max_searches) is not int or max_searches < 0:
+        raise ResearchError("max_searches must be a non-negative int")
+    web_dir = run_dir / "web"
+    with _search_counts_lock(web_dir, budget):
+        counts = read_search_counts(web_dir, allowed_modules=allowed_modules)
+        if name not in counts:
+            raise ResearchError(f"{SEARCH_COUNTS_FILE} has no initialized counter for {name!r}")
+        if counts[name] >= max_searches:
+            return Refused(f"web search limit of {max_searches} reached for {name}")
+        counts[name] += 1
+        _write_search_counts(web_dir, counts)
+        return counts[name]
+
+
+def _pdf_text_from_body(
+    pdf_body: bytes,
+    extractor: Callable[[bytes], pdf_extract.PdfExtractOutcome] | None,
+) -> tuple[str, None] | tuple[None, str]:
+    outcome = (extractor or pdf_extract.extract_pdf_text)(pdf_body)
+    if isinstance(outcome, pdf_extract.PdfExtractRefused):
+        return None, outcome.reason
+    neutralised = neutralise(outcome.text)
+    if not neutralised or neutralised.isspace():
+        return None, "pdf_unreadable: PDF contains no extractable text"
+    return _bound_pdf_text(neutralised, outcome.truncated), None
+
+
+def legacy_pdf_sidecar_bytes(
+    pdf_body: bytes,
+    *,
+    extractor: Callable[[bytes], pdf_extract.PdfExtractOutcome] | None = None,
+) -> bytes | None:
+    """Canonical PDF sidecar transform matching ``_download()`` for legacy resume verification."""
+    text, _ = _pdf_text_from_body(pdf_body, extractor)
+    return None if text is None else text.encode("utf-8")
+
+
 class WebLookup:
     """The lookups of one run, retained under ``run_dir/web/``.
 
-    SEC pacing and the page budget's bookkeeping are per instance and per run folder: a run keeps
-    exactly one ``WebLookup`` (Task 2), which is what makes the 0.2 s spacing hold across tools.
+    SEC pacing and the page budget's bookkeeping are shared via ``RunWebBudget`` and
+    ``_SecPacer`` when provided, or created per instance for single-module runs.
     """
 
-    def __init__(self, scope: RunScope, runtime: Runtime | None = None) -> None:
+    def __init__(
+        self,
+        scope: RunScope,
+        runtime: Runtime | None = None,
+        *,
+        budget: RunWebBudget | None = None,
+        sec_pacer: _SecPacer | None = None,
+    ) -> None:
         self._folder = scope.run_dir / "web"
         self._cutoff = scope.cutoff
         self._module = scope.module
@@ -770,7 +1113,8 @@ class WebLookup:
         self._runtime = runtime or Runtime()
         self._domains = load_domains()
         self._denylist = load_denylist()
-        self._last_sec_start: float | None = None
+        self._budget = budget if budget is not None else RunWebBudget(self._folder)
+        self._sec_pacer = sec_pacer if sec_pacer is not None else _SecPacer()
         self.discovered_urls: set[str] = set()
         # Ten-digit CIKs SEC's company search returned to this instance (D169). Held in memory
         # only: a new process starts with none, so a resumed run must search again.
@@ -830,19 +1174,135 @@ class WebLookup:
         if isinstance(split, Refused):
             return split
         try:
-            rows = _read_index(self._folder / "index.jsonl")
-            cached = self._cached(rows, url)
+            rows = self._budget.read_index()
+            own_rows = [row for row in rows if row.get("module") == self._module]
+            cached = self._cached(own_rows, url)
         except _IndexDamaged as error:
-            return Refused(str(error) or "the retained web index is damaged")
+            return Refused(str(error) or _INDEX_DAMAGED_MSG)
         if cached is not None:
             return self._redated(cached)
         is_primary, provenance = self._provenance_problem(url, split.host)
-        # ponytail: no lock; one caller at a time per run. Add a file lock if tools ever run
-        # concurrently.
-        problem = provenance or self._sec_problem(split.host) or self._budget_problem(rows)
+        problem = provenance or self._sec_problem(split.host)
         if problem:
             return Refused(problem)
-        return self._download(url, tool, _spent_bytes(rows), is_primary=is_primary)
+        reservation = self._budget.reserve(self._module, url)
+        if isinstance(reservation, Refused):
+            return reservation
+        return self._fetch_reserved(rows, url, tool, reservation, is_primary=is_primary)
+
+    def _fetch_reserved(
+        self,
+        rows: list[dict[str, Any]],
+        url: str,
+        tool: str,
+        reservation: _BudgetReservation,
+        *,
+        is_primary: bool,
+    ) -> Retained | Refused:
+        kept = False
+        actual_bytes = 0
+        try:
+            reused = self._try_cross_module_reuse(
+                rows, url, tool, reservation, is_primary=is_primary
+            )
+            result = (
+                reused
+                if reused is not None
+                else self._download(url, tool, reservation, is_primary=is_primary)
+            )
+            kept = isinstance(result, Retained)
+            actual_bytes = result.bytes if isinstance(result, Retained) else 0
+            return result
+        except (_BudgetExceeded, _IndexDamaged) as error:
+            return Refused(str(error) or _INDEX_DAMAGED_MSG)
+        finally:
+            self._budget.reconcile(reservation, actual_bytes=actual_bytes, kept=kept)
+
+    def _read_intact_pdf_sidecar(self, other: Retained, body: bytes) -> str | None:
+        sidecar = self._folder / f"{other.sha256}.pdf.txt"
+        if sidecar.is_symlink() or not sidecar.is_file():
+            log.warning("cached PDF sidecar for %s missing; re-fetching", other.source_id)
+            return None
+        try:
+            sidecar_bytes = sidecar.read_bytes()
+            pdf_text = sidecar_bytes.decode("utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            log.warning(
+                "cached PDF sidecar for %s error (%s)", other.source_id, type(error).__name__
+            )
+            return None
+        expected_ok = (
+            hashlib.sha256(sidecar_bytes).hexdigest() == other.pdf_text_sha256
+            if other.pdf_text_sha256 is not None
+            else sidecar_bytes
+            == legacy_pdf_sidecar_bytes(body, extractor=self._runtime.pdf_extractor)
+        )
+        if not expected_ok:
+            log.warning("cached PDF sidecar for %s failed integrity check", other.source_id)
+            return None
+        return pdf_text
+
+    def _load_intact_cross_module_body(self, other: Retained) -> tuple[bytes, str | None] | None:
+        body_path = self._folder / _body_name(other.sha256, other.content_type)
+        if body_path.is_symlink() or not body_path.is_file():
+            log.warning("cached body for %s missing; re-fetching", other.source_id)
+            return None
+        try:
+            body = body_path.read_bytes()
+        except OSError as error:
+            log.warning("cached body for %s error (%s)", other.source_id, type(error).__name__)
+            return None
+        if len(body) != other.bytes or hashlib.sha256(body).hexdigest() != other.sha256:
+            log.warning("cached body for %s failed integrity check", other.source_id)
+            return None
+        if _media_type(other.content_type) != _PDF:
+            return body, None
+        pdf_text = self._read_intact_pdf_sidecar(other, body)
+        return (body, pdf_text) if pdf_text is not None else None
+
+    def _try_cross_module_reuse(
+        self,
+        rows: list[dict[str, Any]],
+        url: str,
+        tool: str,
+        reservation: _BudgetReservation,
+        *,
+        is_primary: bool,
+    ) -> Retained | Refused | None:
+        other = self._cached(rows, url)
+        final_split = self._checked_url(other.final_url) if other is not None else None
+        if other is None or final_split is None or isinstance(final_split, Refused):
+            return None
+        final_host = _normal(final_split.host)
+        allowed = self._allowed if is_primary else _is_public_domain_host
+        if not allowed(final_host) or (is_sec_host(final_host) and self._sec_agent() is None):
+            return None
+        loaded = self._load_intact_cross_module_body(other)
+        if loaded is None:
+            return None
+        body, pdf_text = loaded
+        if len(body) > reservation.hold_bytes:
+            return Refused(_byte_budget_msg(self._budget.max_total_bytes))
+        if problem := self._body_problem(body, other.content_type, 0):
+            return Refused(problem)
+        located, pub_src = webfetch.locate_published({}, body)
+        hdr = webfetch.SOURCE_HEADER if other.page_date_source == webfetch.SOURCE_HEADER else None
+        record = webfetch.FetchRecord(
+            url,
+            None,
+            200,
+            len(body),
+            other.sha256,
+            located.isoformat() if located else None,
+            pub_src or hdr,
+            0,
+            None,
+            None,
+        )
+        return self._retain(
+            _Answer(url, other.final_url, tool, body, other.content_type, record, pdf_text),
+            reservation,
+        )
 
     def page_text(self, item: Retained) -> list[str]:
         """The retained page as text pages for the paging tools (delimiters neutralised)."""
@@ -914,24 +1374,9 @@ class WebLookup:
     def _sec_problem(self, host: str) -> str | None:
         return _SEC_MESSAGE if is_sec_host(host) and self._sec_agent() is None else None
 
-    def _budget_problem(self, rows: list[dict[str, Any]]) -> str | None:
-        """The budget counts distinct fetch keys of ``url``: one page and its bytes per address."""
-        if len({_fetch_key(row["url"]) for row in rows}) >= MAX_PAGES:
-            return f"the run's web budget of {MAX_PAGES} retained pages is spent"
-        if _spent_bytes(rows) >= MAX_TOTAL_BYTES:
-            return f"the run's web budget of {MAX_TOTAL_BYTES} retained bytes is spent"
-        return None
-
     def _pace(self) -> None:
         """At least SEC_INTERVAL_S between the starts of two sec.gov requests, redirect hops too."""
-        runtime = self._runtime
-        now = runtime.clock()
-        if self._last_sec_start is not None:
-            wait = SEC_INTERVAL_S - (now - self._last_sec_start)
-            if wait > 0:
-                runtime.sleep(wait)
-                now = runtime.clock()
-        self._last_sec_start = now
+        self._sec_pacer.pace(self._runtime.clock, self._runtime.sleep)
 
     def _connect(
         self, seen: list[str], target: webfetch.ConnectionTarget
@@ -944,36 +1389,43 @@ class WebLookup:
             self._pace()
         return _GuardedConnection(self._runtime.connect(target), target.host, agent, seen)
 
-    def _download(self, url: str, tool: str, spent: int, *, is_primary: bool) -> Retained | Refused:
+    def _download(
+        self,
+        url: str,
+        tool: str,
+        reservation: _BudgetReservation,
+        *,
+        is_primary: bool,
+    ) -> Retained | Refused:
         seen: list[str] = []
         record, body, media = webfetch.fetch(
             url,
             manifest_hosts=frozenset(),
             resolver=self._runtime.resolver,
             connect=lambda target: self._connect(seen, target),
-            cap=MAX_BODY_BYTES,
+            cap=reservation.hold_bytes,
             clock=self._runtime.clock,
             host_allowed=self._allowed if is_primary else _is_public_domain_host,
             host_denied=self._denied,
             headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": ACCEPT},
         )
         if record.reason is not None or body is None or record.sha256 is None:
-            return Refused(record.reason or f"{url} returned no body")
-        problem = self._body_problem(body, media, spent)
-        if problem:
+            reason = record.reason or f"{url} returned no body"
+            if (
+                reservation.hold_bytes < MAX_BODY_BYTES
+                and reason == f"{url} body is larger than the {reservation.hold_bytes}-byte cap"
+            ):
+                return Refused(_byte_budget_msg(self._budget.max_total_bytes))
+            return Refused(reason)
+        if problem := self._body_problem(body, media, 0):
             return Refused(problem)
         pdf_text: str | None = None
         if _media_type(media) == _PDF:
-            extractor = self._runtime.pdf_extractor or pdf_extract.extract_pdf_text
-            outcome = extractor(body)
-            if isinstance(outcome, pdf_extract.PdfExtractRefused):
-                return Refused(outcome.reason)
-            neutralised = neutralise(outcome.text)
-            if not neutralised or neutralised.isspace():
-                return Refused("pdf_unreadable: PDF contains no extractable text")
-            pdf_text = _bound_pdf_text(neutralised, outcome.truncated)
+            pdf_text, pdf_err = _pdf_text_from_body(body, self._runtime.pdf_extractor)
+            if pdf_err is not None:
+                return Refused(pdf_err)
         answer = _Answer(url, seen[-1] if seen else url, tool, body, media or "", record, pdf_text)
-        return self._retain(answer)
+        return self._retain(answer, reservation)
 
     def _body_problem(self, body: bytes, media: str | None, spent: int) -> str | None:
         kind = _EXTENSIONS.get(_media_type(media))
@@ -984,11 +1436,11 @@ class WebLookup:
             if _PLAIN_MEDIA.fullmatch(plain):
                 return f"content type {plain!a} is not allowed"
             return "the response has an unrecognised content type, so it is not retained"
-        if spent + len(body) > MAX_TOTAL_BYTES:
-            return f"the page would pass the run's web budget of {MAX_TOTAL_BYTES} retained bytes"
+        if spent + len(body) > self._budget.max_total_bytes:
+            return _byte_budget_msg(self._budget.max_total_bytes)
         return None
 
-    def _retain(self, answer: _Answer) -> Retained:
+    def _retain(self, answer: _Answer, reservation: _BudgetReservation) -> Retained:
         body, media = answer.body, answer.media
         digest = hashlib.sha256(body).hexdigest()
         kind = _EXTENSIONS[_media_type(media)]
@@ -1001,6 +1453,11 @@ class WebLookup:
             page_date, source = filed, FILING_DATE_SOURCE
         final_host = urlsplit(answer.final_url).hostname or urlsplit(answer.url).hostname or ""
         tier = trust_tier_of(final_host, self._domains, self._case_hosts)
+        pdf_text_sha256 = (
+            hashlib.sha256(answer.pdf_text.encode("utf-8")).hexdigest()
+            if answer.pdf_text is not None
+            else None
+        )
         item = Retained(
             source_id=f"web-{digest[:12]}",
             url=answer.url,
@@ -1016,8 +1473,15 @@ class WebLookup:
             tool=answer.tool,
             module=self._module,
             trust_tier=tier,
+            pdf_text_sha256=pdf_text_sha256,
         )
-        self._write(f"{digest}.{kind}", body, item, pdf_text=answer.pdf_text)
+        self._budget.commit_retained(
+            reservation,
+            body_name=f"{digest}.{kind}",
+            body=body,
+            item=item,
+            pdf_text=answer.pdf_text,
+        )
         return item
 
     def _filing_date(self, final_url: str) -> str | None:
@@ -1035,7 +1499,7 @@ class WebLookup:
         if not wanted:
             return None
         try:
-            rows = _read_index(self._folder / "index.jsonl")
+            rows = self._budget.read_index()
         except _IndexDamaged:
             log.warning("the retained web index is damaged, so no filing is dated from a list")
             return None
@@ -1057,39 +1521,9 @@ class WebLookup:
         raw = self._folder / _body_name(row["sha256"], kind if isinstance(kind, str) else None)
         return json.loads(_decode(raw.read_bytes(), kind if isinstance(kind, str) else None))
 
-    def _write(
-        self, name: str, body: bytes, item: Retained, *, pdf_text: str | None = None
-    ) -> None:
-        """The body (and PDF sidecar) first, then its index row, so a crash leaves no orphan row."""
-        self._folder.mkdir(parents=True, exist_ok=True)
-        _write_atomic(self._folder / name, body)
-        if pdf_text is not None:
-            _write_atomic(self._folder / f"{item.sha256}.pdf.txt", pdf_text.encode("utf-8"))
-        self._append_row(item)
-
     def _append_row(self, item: Retained) -> None:
-        index = self._folder / "index.jsonl"
-        payload = asdict(item)
-        if item.trust_tier == TRUST_TIER_PRIMARY:
-            # Omit default tier1_primary to preserve legacy index shape; _retained_row restores it.
-            payload.pop("trust_tier", None)
-        row = json.dumps(payload, ensure_ascii=False) + "\n"
-        if index.exists():
-            kept = index.read_bytes()
-            if kept and not kept.endswith(b"\n"):
-                # A torn last line (a crash mid-append) is a row never completed: cut it off, so it
-                # is not closed off into the middle of the index, where it would read as damage.
-                cut = kept.rfind(b"\n") + 1
-                log.warning(
-                    "the retained web index ended in a torn line; %d bytes dropped",
-                    len(kept) - cut,
-                )
-                with index.open("r+b") as handle:
-                    handle.truncate(cut)
-        with index.open("ab") as handle:
-            handle.write(row.encode("utf-8"))
-            handle.flush()
-            os.fsync(handle.fileno())
+        with self._budget.lock:
+            _append_index_row(self._folder, item)
 
     # ---- SEC EDGAR ------------------------------------------------------------------------
 
@@ -1617,23 +2051,37 @@ def _retained_row(row: dict[str, Any]) -> Retained:
     dated = stated is None or (
         isinstance(stated, str) and _ISO_DAY.fullmatch(stated) is not None and _iso_date(stated)
     )
+    valid_pdf_hash = item.pdf_text_sha256 is None or (
+        isinstance(item.pdf_text_sha256, str)
+        and _SHA256.fullmatch(item.pdf_text_sha256) is not None
+    )
     if (
         item.source_id != f"web-{item.sha256[:12]}"
         or not dated
         or item.status not in (STATUS_USABLE, STATUS_LATER, STATUS_UNDATED)
         or not isinstance(item.trust_tier, str)
         or item.trust_tier not in _TRUST_TIERS
+        or not valid_pdf_hash
     ):
         raise _IndexDamaged("the retained web index is damaged")
     return item
 
 
-def retained_rows(run_dir: Path) -> list[Retained]:
+def parse_retained_rows_bytes(raw: bytes) -> list[Retained]:
+    """Validate retained index rows from an already-read file."""
+    return [_retained_row(row) for row in _parse_index_bytes(raw)]
+
+
+def retained_rows(run_dir: Path, *, module: str | None = None) -> list[Retained]:
     """Every row of ``run_dir/web/index.jsonl``, in retention order (two URLs that serve the same
     bytes are two rows with one ``source_id``).
 
+    When ``module`` is given, returns only rows whose ``module`` equals ``module``.
     Raises ``ResearchError`` when the index is damaged: the lookups refuse the same way."""
-    return [_retained_row(row) for row in _read_index(run_dir / "web" / "index.jsonl")]
+    rows = parse_retained_rows_bytes(_read_index_bytes(run_dir / "web" / "index.jsonl"))
+    if module is not None:
+        return [item for item in rows if item.module == module]
+    return rows
 
 
 def _latest_rows(items: Iterable[Retained]) -> list[Retained]:
@@ -1719,9 +2167,11 @@ def web_frame(item: Retained, pages: int, summary: str = "") -> str:
 
 def _page_text(folder: Path, item: Retained) -> list[str]:
     """The retained page under ``folder`` (a run's ``web`` folder) as text pages."""
+    _check_web_dir(folder)
     if _media_type(item.content_type) == _PDF:
         sidecar = folder / f"{item.sha256}.pdf.txt"
-        if not sidecar.is_file():
+        _check_regular_file(sidecar)
+        if not sidecar.exists():
             return [_PDF_PAGE]  # earlier-build PDF without extracted sidecar; never parsed
         note = "\n" + _cut_note()
         raw_text = neutralise(sidecar.read_text(encoding="utf-8", errors="replace"))
@@ -1731,7 +2181,9 @@ def _page_text(folder: Path, item: Retained) -> list[str]:
             text = _bound_text(raw_text)
         return [text[i : i + PAGE_CHARS] for i in range(0, len(text), PAGE_CHARS)] or [""]
     ext = _EXTENSIONS.get(_media_type(item.content_type), "txt")
-    return pages_from((folder / f"{item.sha256}.{ext}").read_bytes(), item.content_type)
+    body_file = folder / f"{item.sha256}.{ext}"
+    _check_regular_file(body_file)
+    return pages_from(body_file.read_bytes(), item.content_type)
 
 
 class KnownPages(dict[str, tuple[Retained, str]]):
@@ -1744,16 +2196,23 @@ class KnownPages(dict[str, tuple[Retained, str]]):
         self.rows = tuple(rows)
 
 
-def known_pages(run_dir: Path) -> KnownPages:
+def module_matches_row(row_module: str, module: str) -> bool:
+    return row_module == module or (module == "CP-DR" and row_module == "cp-dr")
+
+
+def known_pages(run_dir: Path, *, module: str | None = None) -> KnownPages:
     """The pages retained under ``run_dir/web`` as the handoff checks read them, built the way a
     module's tools register them: each id once (its first readable row) with its extracted text,
     every row of a readable id kept. A page whose file cannot be read is logged and left out, so a
     quote cited to it is rejected. A run that retained nothing has no index and gives no pages.
+    When ``module`` is supplied, only its own rows are considered.
 
     Raises ``ResearchError`` when the index is damaged and ``OSError`` when it cannot be read."""
     pages: dict[str, tuple[Retained, str]] = {}
     rows: list[Retained] = []
     for item in retained_rows(run_dir):
+        if module is not None and not module_matches_row(item.module, module):
+            continue
         if item.source_id not in pages:
             try:
                 text = "".join(_page_text(run_dir / "web", item))

@@ -179,6 +179,7 @@
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-1C",
       "CP-1D",
       "CP-2",
@@ -201,6 +202,7 @@
       "CP-1A",
       "CP-1B",
       "CP-DR",
+      "CP-NEWS",
       "CP-1C",
       "CP-1D",
       "CP-2",
@@ -218,37 +220,37 @@
       "CP-6"
     ],
     "reasons": {},
-    "page_only": ["CP-0", "CP-2E", "CP-5", "CP-DR"],
+    "page_only": ["CP-0", "CP-2E", "CP-5", "CP-DR", "CP-NEWS"],
     "estimates": {
       "fast/no-cp8": {
-        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35 CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.51 CP-4C 0.51 CP-3 0.80 CP-5 4.07 CP-6 0.73",
-        "total": "13.59",
-        "cap": 21
+        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35 CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.51 CP-4C 0.51 CP-3 0.80 CP-5 4.29 CP-6 0.73",
+        "total": "14.32",
+        "cap": 22
       },
       "fast/cp8": {
-        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35 CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.51 CP-4C 0.51 CP-3 0.80 CP-5 4.07 CP-6 0.73 CP-8 1.32",
-        "total": "14.91",
+        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.55 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35 CP-1D 0.53 CP-2 0.44 CP-4 0.37 CP-2A 0.62 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.51 CP-4C 0.51 CP-3 0.80 CP-5 4.29 CP-6 0.73 CP-8 1.38",
+        "total": "15.70",
         "cap": 23
       },
       "balanced/no-cp8": {
-        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 4.07 CP-6 0.99",
-        "total": "15.21",
-        "cap": 23
-      },
-      "balanced/cp8": {
-        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-1C 0.35 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 4.07 CP-6 0.99 CP-8 1.32",
-        "total": "16.53",
+        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 4.29 CP-6 0.99",
+        "total": "15.94",
         "cap": 24
       },
+      "balanced/cp8": {
+        "per": "CP-0 0.29 CP-1 0.42 CP-1A 0.66 CP-1B 0.52 CP-DR 0.28 CP-NEWS 0.51 CP-1C 0.35 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.66 CP-2D 0.51 CP-2G 0.41 CP-2H 0.51 CP-3D 0.51 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 4.29 CP-6 0.99 CP-8 1.38",
+        "total": "17.32",
+        "cap": 25
+      },
       "high/no-cp8": {
-        "per": "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-1C 0.46 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67 CP-2G 0.77 CP-2H 0.67 CP-3D 0.67 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 5.04 CP-6 0.99",
-        "total": "17.95",
-        "cap": 26
+        "per": "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-NEWS 0.67 CP-1C 0.46 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67 CP-2G 0.77 CP-2H 0.67 CP-3D 0.67 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 5.32 CP-6 0.99",
+        "total": "18.90",
+        "cap": 27
       },
       "high/cp8": {
-        "per": "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-1C 0.46 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67 CP-2G 0.77 CP-2H 0.67 CP-3D 0.67 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 5.04 CP-6 0.99 CP-8 1.80",
-        "total": "19.75",
-        "cap": 27
+        "per": "CP-0 0.43 CP-1 0.63 CP-1A 0.66 CP-1B 0.69 CP-DR 0.44 CP-NEWS 0.67 CP-1C 0.46 CP-1D 0.94 CP-2 0.61 CP-4 0.37 CP-2A 0.80 CP-2E 0.80 CP-2D 0.67 CP-2G 0.77 CP-2H 0.67 CP-3D 0.67 CP-3C 0.67 CP-4C 0.67 CP-3 0.97 CP-5 5.32 CP-6 0.99 CP-8 1.89",
+        "total": "20.79",
+        "cap": 28
       }
     }
   },
@@ -499,6 +501,48 @@
         "per": "CP-0 0.43 CP-1 0.63 CP-DR 0.44 CP-8 0.27",
         "total": "1.77",
         "cap": 9
+      }
+    }
+  },
+  {
+    "name": "CP-NEWS alone",
+    "chosen": ["CP-NEWS"],
+    "completed": ["CP-0", "CP-1", "CP-NEWS"],
+    "reasons": {
+      "CP-0": "Every run needs the source register and the financial base.",
+      "CP-1": "Every run needs the source register and the financial base."
+    },
+    "page_only": ["CP-0", "CP-NEWS"],
+    "estimates": {
+      "fast/no-cp8": {
+        "per": "CP-0 0.29 CP-1 0.42 CP-NEWS 0.51",
+        "total": "1.22",
+        "cap": 9
+      },
+      "fast/cp8": {
+        "per": "CP-0 0.29 CP-1 0.42 CP-NEWS 0.51 CP-8 0.20",
+        "total": "1.42",
+        "cap": 9
+      },
+      "balanced/no-cp8": {
+        "per": "CP-0 0.29 CP-1 0.42 CP-NEWS 0.51",
+        "total": "1.22",
+        "cap": 9
+      },
+      "balanced/cp8": {
+        "per": "CP-0 0.29 CP-1 0.42 CP-NEWS 0.51 CP-8 0.20",
+        "total": "1.42",
+        "cap": 9
+      },
+      "high/no-cp8": {
+        "per": "CP-0 0.43 CP-1 0.63 CP-NEWS 0.67",
+        "total": "1.73",
+        "cap": 9
+      },
+      "high/cp8": {
+        "per": "CP-0 0.43 CP-1 0.63 CP-NEWS 0.67 CP-8 0.27",
+        "total": "2.00",
+        "cap": 10
       }
     }
   },

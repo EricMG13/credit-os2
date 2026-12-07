@@ -13,14 +13,17 @@ import { Missing } from "@/components/gap/Missing";
 import { TRACE_HOST, TraceButton } from "@/pages/library/parts/TraceControl";
 import { cx } from "@/utils/cx";
 import { moduleName } from "../api";
+import { withoutProseInstrumentCodes } from "../drawnNames";
 import {
   type Block,
-  blocked,
   containsReference,
   evidencePath,
+  identifiesEachRow,
   type OutputEntry,
   readerText,
   type Table,
+  UNIDENTIFIED_EVENT_ROWS,
+  withoutEmailHeaders,
 } from "../publishedReport";
 import { EventAxis } from "../visuals/EventAxis";
 import {
@@ -40,6 +43,7 @@ import {
   foldRows,
   recordedBy,
   recordingModules,
+  withheldReason,
 } from "./calendarRows";
 import { PublishedSource } from "./PublishedTrace";
 
@@ -53,13 +57,43 @@ type CalendarGap = EventLocation & {
 };
 
 const UNPLACED_REASON = "The recorded event name, status, date or precision could not be plotted.";
-const UNIDENTIFIED_REASON = "The event table does not identify each event row.";
 const UNREADABLE_REASON = "An event row could not be read.";
 const UNREADABLE_ROW = "This row could not be read";
 
+const EVENT_INLINE_PORTAL_HOSTS =
+  "(?<![A-Za-z0-9.-])(?:[a-z0-9-]+\\.)*(?:creditsights\\.com|levfininsights\\.com|spglobal\\.com|moodys\\.com|fitchratings\\.com|fitchsolutions\\.com|bloomberg\\.com|rbccm\\.com|ny\\.matrix\\.ms\\.com|morganstanley\\.com|ubs\\.com|bnpparibas\\.com|marquee\\.gs\\.com|safelinks\\.protection\\.outlook\\.com)";
+const EVENT_INLINE_BALANCED = String.raw`[^\s()>\]]*(?:\([^\s()]*(?:\([^\s()]*\)[^\s()]*)*\)[^\s()>\]]*)*`;
+const EVENT_INLINE_URI = String.raw`(?:(?:https?:\/\/|www\.|mailto:\s*|blob:\s*)${EVENT_INLINE_BALANCED}|${EVENT_INLINE_PORTAL_HOSTS}(?::\d+)?(?:[/?#]${EVENT_INLINE_BALANCED})?(?![A-Za-z0-9-]))`;
+const EVENT_INLINE_CITATION = new RegExp(
+  String.raw`(?<![A-Za-z0-9])(?:[a-z0-9]+_)?(?:news_pack:(?:\s*[^\s,;|)\]]+)?|web-[0-9a-f]{6,}(?![A-Za-z0-9])|${EVENT_INLINE_URI})`,
+  "i",
+);
+const EVENT_INLINE_REFERENCE = new RegExp(
+  String.raw`(?:(?<!\s)\s+(?:per|from|in|see)\s+)?(?:${EVENT_INLINE_CITATION.source}|(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:(?:\s*,\s*|\s+)(?:p\.|page)\s*\d+(?:[-–]\d+)?)?)`,
+  "gi",
+);
+const UNSAFE_INLINE_SCHEME = /(?<![A-Za-z0-9])(?:javascript|vbscript|data):/i;
+const EMPTY_BRACKET_RE =
+  /\((?:(?:per|from|in|see)\b|[;,\s])*\)|\[(?:(?:per|from|in|see)\b|[;,\s])*\]/gi;
+
+function hasBalancedDelimiters(text: string) {
+  let parens = 0;
+  let brackets = 0;
+  for (const ch of text) {
+    if (ch === "(") parens += 1;
+    else if (ch === ")") parens -= 1;
+    else if (ch === "[") brackets += 1;
+    else if (ch === "]") brackets -= 1;
+    if (parens < 0 || brackets < 0) return false;
+  }
+  return parens === 0 && brackets === 0;
+}
+
 /** A reference in a status keeps the lane before it, so the lane still reads (`isHistoricalStatus`). */
 function eventDisplay(cells: string[]) {
-  return cells.map((text, index) => {
+  return cells.map((value, index) => {
+    const text = withoutEmailHeaders(value);
+    if (text !== value && !text.trim()) return "See Evidence";
     const relevant =
       index === 6
         ? ((
@@ -70,20 +104,24 @@ function eventDisplay(cells: string[]) {
             } as Record<string, string>
           )[text] ?? text)
         : text;
-    if (!containsReference(relevant)) return readerText(relevant);
+    if (!containsReference(relevant)) {
+      return readerText(index === 3 ? withoutProseInstrumentCodes(relevant) : relevant);
+    }
     if (index === 4) {
       const lane = /^(Historical|Scheduled|Scenario|User reminder)(?: — |$)/.exec(text)?.[1];
       return lane ? `${lane} — See Evidence` : "See Evidence";
     }
     if (index === 3) {
+      if (UNSAFE_INLINE_SCHEME.test(text)) return "See Evidence";
       const name = text
-        .replace(
-          /(?:\s+(?:per|from|in|see)\s+)?[\w.-]+\.(?:pdf|docx?|pptx?|xlsx?|xlsm|csv|tsv|txt|md|jsonl?|html?|zip)\b(?:\s*,?\s*(?:p\.|page)\s*\d+(?:[-–]\d+)?)?/gi,
-          "",
-        )
+        .replace(EVENT_INLINE_REFERENCE, "")
+        .replace(EMPTY_BRACKET_RE, "")
+        .replace(EMPTY_BRACKET_RE, "")
         .trim()
-        .replace(/[\s,;:(]+$/, "");
-      return name && !containsReference(name) ? name : "See Evidence";
+        .replace(/(?<![\s,;:(\[])[\s,;:(\[]+$/, "");
+      return name && hasBalancedDelimiters(name) && !containsReference(name)
+        ? readerText(withoutProseInstrumentCodes(name))
+        : "See Evidence";
     }
     return "See Evidence";
   });
@@ -97,21 +135,12 @@ function readableCells(cells: unknown): cells is string[] {
   );
 }
 
-/** Whether every row has its own Evidence line, after the table's and shared with no other row. */
-function identifiesEachRow(block: Table) {
-  const lines = block.rows.map(({ line }) => line);
-  return (
-    lines.every((line) => Number.isSafeInteger(line) && line > block.line) &&
-    new Set(lines).size === lines.length
-  );
-}
-
 /** As at 1778835: a table whose rows are not each identified is withheld as a whole. */
 function unidentifiedReason(block: Table, placed: number) {
   if (!block.rows.every(({ cells }) => readableCells(cells))) {
     return "The event table could not be read.";
   }
-  return placed === block.rows.length ? UNIDENTIFIED_REASON : UNPLACED_REASON;
+  return placed === block.rows.length ? UNIDENTIFIED_EVENT_ROWS : UNPLACED_REASON;
 }
 
 function placeEvents(block: Table, entry: OutputEntry, folder: string, owner: string) {
@@ -192,16 +221,6 @@ function entryCalendar(entry: OutputEntry, folder: string, pathway?: string | nu
     addCalendarEvent(descriptor, entry, folder, owner, withheld, tables, blocks, seen, rows, gaps);
   }
   return { rows, gaps };
-}
-
-/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
-function withheldReason(entry: OutputEntry) {
-  const cause = blocked(entry)
-    ? "this analysis is not assessable"
-    : entry.output.state?.established === false
-      ? "the state of this analysis is not established"
-      : "";
-  return cause && `These dated events are withheld because ${cause}.`;
 }
 
 function addCalendarEvent(

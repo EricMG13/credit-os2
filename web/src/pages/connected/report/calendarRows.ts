@@ -1,3 +1,5 @@
+import { blocked, type OutputEntry } from "../publishedReport";
+
 export type EventLocation = { owner: string; href: string };
 /** `written` keeps the status and source as recorded: only the one trace drawer shows them. */
 export type CalendarRow = EventLocation & {
@@ -51,4 +53,14 @@ export function recordingModules<R extends CalendarRow>(rows: readonly R[]) {
 /** "Recorded by N modules", or the one module's name: the table cell and the drawer header. */
 export function recordedBy(owners: readonly string[]) {
   return owners.length > 1 ? `Recorded by ${String(owners.length)} modules` : (owners[0] ?? "");
+}
+
+/** Why none of a report’s dated events may be placed, in reader words; empty when they may. */
+export function withheldReason(entry: OutputEntry) {
+  const cause = blocked(entry)
+    ? "this analysis is not assessable"
+    : entry.output.state?.established === false
+      ? "the state of this analysis is not established"
+      : "";
+  return cause && `These dated events are withheld because ${cause}.`;
 }
