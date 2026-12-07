@@ -2917,11 +2917,20 @@ def _context(
 def _pinned_context(
     folder: Path, pin: object, identity: Mapping[str, str]
 ) -> RunContext | ContextGap:
+    from deploy_workflow.credit_os_catalogue import missing_pinned_input, sidecar_context
+
     digest = pin.get("sha256") if isinstance(pin, dict) else None
     if not isinstance(digest, str) or not _SHA.match(digest):
         return _refused("the pin for the run's context is malformed")
     try:
-        context = load_context(li.read_pinned(folder, f"inputs/{digest}", digest))
+        sidecar = (
+            sidecar_context(folder, identity) if missing_pinned_input(folder, digest) else None
+        )
+        context = (
+            sidecar
+            if sidecar is not None
+            else load_context(li.read_pinned(folder, f"inputs/{digest}", digest))
+        )
     except li.Refused as error:
         return _refused(f"the pinned context file cannot be read: {error}")
     except ContextRefused as error:

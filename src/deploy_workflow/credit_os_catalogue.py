@@ -407,12 +407,79 @@ def _exact_change(current: str, prior: str) -> str:
     return format(abs(change) if change == 0 else change, "f")
 
 
+SIDECAR_DIR = "context-sidecars"
+_SHA = re.compile(r"^[0-9a-f]{64}$")
+_REQUIRED_IDENTITY = ("issuer_id", "issuer_name", "as_of", "pathway")
+
+
+def missing_pinned_input(folder: Path, digest: object) -> bool:
+    """True only when ``digest`` is a valid SHA-256 and ``folder/inputs/<digest>`` is absent."""
+    if not isinstance(digest, str) or _SHA.fullmatch(digest) is None:
+        return False
+    inputs_dir = folder / "inputs"
+    return not os.path.islink(inputs_dir) and not os.path.lexists(inputs_dir / digest)
+
+
+def _workflow_identity(workflow: Mapping[str, Any]) -> dict[str, str]:
+    run = workflow.get("run")
+    if not isinstance(run, Mapping):
+        raise Refused("workflow.json does not state the run identity")
+    identity: dict[str, str] = {}
+    for key in _REQUIRED_IDENTITY:
+        value = run.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise Refused(f"workflow.json does not state the run's {key}")
+        identity[key] = value
+    case_kind = run.get("case_kind")
+    if isinstance(case_kind, str) and case_kind.strip():
+        identity["case_kind"] = case_kind
+    return identity
+
+
+def _check_sidecar_identity(context: RunContext, identity: Mapping[str, str]) -> None:
+    checks = (
+        ("issuer_id", context.identity.issuer_id),
+        ("issuer_name", context.identity.issuer_name),
+        ("as_of", context.run.as_of),
+        ("pathway", context.run.pathway),
+    )
+    for key, actual in checks:
+        if actual != identity[key]:
+            raise Refused(f"context sidecar names a different run ({key})")
+    case_kind = identity.get("case_kind")
+    if case_kind and context.run.case_kind != case_kind:
+        raise Refused("context sidecar names a different run (case_kind)")
+
+
+def sidecar_context(folder: Path, identity: Mapping[str, str]) -> RunContext | None:
+    """Read ``<workspace>/context-sidecars/<run_folder>.json`` when present and identity-matched.
+
+    Never overrides a pinned ``inputs/<sha>`` file: callers must gate on ``missing_pinned_input``.
+    Returns None when no sidecar directory or file exists; raises ``Refused`` or ``ContextRefused``
+    when a sidecar exists but is invalid, symlinked or names another run.
+    """
+    if folder.parent.name != "runs" or os.path.islink(folder.parent):
+        return None
+    sidecars = folder.parent.parent / SIDECAR_DIR
+    if not os.path.lexists(sidecars):
+        return None
+    if os.path.islink(sidecars) or not sidecars.is_dir():
+        raise Refused(f"{SIDECAR_DIR} is not a regular directory")
+    filename = f"{folder.name}.json"
+    if not os.path.lexists(sidecars / filename):
+        return None
+    context = load_context(read_inside(sidecars, filename))
+    _check_sidecar_identity(context, identity)
+    return context
+
+
 def pinned_context(folder: Path, issues: list[str]) -> RunContext | None:
     """The context CP-OS pinned for the run, or None when there is none or it is not used.
 
     ``workflow.json`` names the context by hash (``sources["context"]``); its bytes are under
-    ``inputs/<sha256>``. Bytes that fail the hash or the context rules give None and are recorded
-    as an issue.
+    ``inputs/<sha256>``. When that pinned file is genuinely absent (as in source-stripped archives),
+    an identity-matched sidecar under ``<workspace>/context-sidecars/<run>.json`` is used instead.
+    Bytes that fail the hash or the context rules give None and are recorded as an issue.
     """
     try:
         workflow = json_object(read_inside(folder, "workflow.json"), "workflow.json")
@@ -421,6 +488,10 @@ def pinned_context(folder: Path, issues: list[str]) -> RunContext | None:
         if not isinstance(pin, dict):
             return None  # This run was launched without a context form; its fields stay empty.
         digest = pin.get("sha256")
+        if missing_pinned_input(folder, digest):
+            sidecar = sidecar_context(folder, _workflow_identity(workflow))
+            if sidecar is not None:
+                return sidecar
         raw = read_pinned(folder, f"inputs/{digest}", digest)
         return load_context(raw)
     except (Refused, ContextRefused) as error:

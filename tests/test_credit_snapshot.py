@@ -1212,6 +1212,36 @@ def test_a_workflow_that_names_another_run_is_refused(tmp_path):
         snap.load_run(built.folder, built.stores.both())
 
 
+def test_credit_snapshot_uses_matching_sidecar_only_when_pinned_input_is_missing(tmp_path):
+    built = cs.build_case(tmp_path, cs.CASES["full"])
+    pin = json.loads((built.folder / "workflow.json").read_text())["sources"]["context"]
+    pinned_path = built.folder / "inputs" / pin["sha256"]
+    raw = pinned_path.read_bytes()
+    sidecars = built.folder.parent.parent / "context-sidecars"
+    sidecars.mkdir()
+    (sidecars / f"{built.folder.name}.json").write_bytes(raw)
+
+    # Removing the pinned input allows the matching sidecar to populate context.
+    pinned_path.unlink()
+    run = snap.load_run(built.folder, built.stores.both())
+    assert not isinstance(run.context, snap.ContextGap) and run.context is not None
+    assert run.context.identity.sector == "Industrials"
+
+    # A tampered pinned input still yields a ContextGap; sidecar is never used.
+    pinned_path.write_bytes(raw + b" ")
+    tampered = snap.load_run(built.folder, built.stores.both())
+    assert isinstance(tampered.context, snap.ContextGap)
+
+    # Removing pinned input with a wrong-issuer sidecar yields a ContextGap.
+    pinned_path.unlink()
+    wrong = json.loads(raw)
+    wrong["identity"]["issuer_name"] = "Other Corp"
+    (sidecars / f"{built.folder.name}.json").write_bytes(json.dumps(wrong).encode())
+    bad_sidecar = snap.load_run(built.folder, built.stores.both())
+    assert isinstance(bad_sidecar.context, snap.ContextGap)
+    assert "different run (issuer_name)" in bad_sidecar.context.reason
+
+
 # --- The three reference states -------------------------------------------------------------------
 
 

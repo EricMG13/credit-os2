@@ -1175,3 +1175,92 @@ def test_52_53_week_basis_qualifiers_inside_fiscal_and_pro_forma_labels():
         {"value": "10", "period": "PF adjusted LTM 2024-12-29"},
         "2",
     )
+
+
+def _matching_context(run_dir: Path, **overrides: object) -> dict:
+    workflow = json.loads((run_dir / "workflow.json").read_text())
+    run = workflow["run"]
+    ctx = json.loads(json.dumps(CONTEXT))
+    ctx["run"].update(
+        pathway=run["pathway"],
+        case_kind=run["case_kind"],
+        as_of=run["as_of"],
+    )
+    ctx["identity"].update(
+        issuer_id=run["issuer_id"],
+        issuer_name=run["issuer_name"],
+    )
+    for key, value in overrides.items():
+        if key in ctx["identity"]:
+            ctx["identity"][key] = value
+        elif key in ctx["run"]:
+            ctx["run"][key] = value
+    return ctx
+
+
+def test_context_sidecar_populates_catalogue_when_pinned_input_is_missing(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    ctx = _matching_context(run_dir, ticker="NBG", sector="Industrials", country="United States")
+    raw = json.dumps(ctx).encode()
+    pin_context(run_dir, raw)
+    # Strip inputs/ as source-stripped archives do.
+    digest = hashlib.sha256(raw).hexdigest()
+    (run_dir / "inputs" / digest).unlink()
+    sidecars = tmp_path / "context-sidecars"
+    sidecars.mkdir()
+    (sidecars / "run-a.json").write_bytes(raw)
+
+    result = built(tmp_path)
+    entry = result["real"][0]
+    assert (entry["ticker"], entry["sector"], entry["country"]) == (
+        "NBG",
+        "Industrials",
+        "United States",
+    )
+    assert (entry["period"], entry["period_kind"]) == ("FY-2024", "Annual")
+    assert not any("context not used" in issue for issue in result["issues"])
+
+
+def test_context_sidecar_never_overrides_present_or_tampered_pinned_input(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    pinned_ctx = _matching_context(run_dir, sector="Pinned Sector")
+    sidecar_ctx = _matching_context(run_dir, sector="Sidecar Sector")
+    pinned_raw = json.dumps(pinned_ctx).encode()
+    pin_context(run_dir, pinned_raw)
+    sidecars = tmp_path / "context-sidecars"
+    sidecars.mkdir()
+    (sidecars / "run-a.json").write_bytes(json.dumps(sidecar_ctx).encode())
+
+    # Valid pinned input wins over sidecar.
+    assert built(tmp_path)["real"][0]["sector"] == "Pinned Sector"
+
+    # Tampered pinned input still fails; sidecar is never consulted.
+    digest = hashlib.sha256(pinned_raw).hexdigest()
+    (run_dir / "inputs" / digest).write_bytes(pinned_raw + b" ")
+    result = built(tmp_path)
+    assert result["real"][0]["sector"] == ""
+    assert any("context not used" in issue for issue in result["issues"])
+
+
+def test_context_sidecar_rejects_mismatched_identity_and_symlinks(tmp_path):
+    run_dir = make_run(tmp_path, "run-a")
+    good = _matching_context(run_dir)
+    raw = json.dumps(good).encode()
+    pin_context(run_dir, raw)
+    (run_dir / "inputs" / hashlib.sha256(raw).hexdigest()).unlink()
+
+    sidecars = tmp_path / "context-sidecars"
+    sidecars.mkdir()
+    wrong = _matching_context(run_dir, issuer_name="Wrong Issuer Corp")
+    (sidecars / "run-a.json").write_bytes(json.dumps(wrong).encode())
+    result = built(tmp_path)
+    assert result["real"][0]["sector"] == ""
+    assert any("different run (issuer_name)" in issue for issue in result["issues"])
+
+    outside = tmp_path / "outside.json"
+    outside.write_bytes(raw)
+    (sidecars / "run-a.json").unlink()
+    (sidecars / "run-a.json").symlink_to(outside)
+    result_link = built(tmp_path)
+    assert result_link["real"][0]["sector"] == ""
+    assert any("context not used" in issue for issue in result_link["issues"])
