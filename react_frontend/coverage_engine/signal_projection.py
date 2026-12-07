@@ -169,7 +169,7 @@ class SignalProjectionPublisher:
 
 class SignalProjectionReader:
     def __init__(self) -> None:
-        self._executor = ThreadPoolExecutor(2, thread_name_prefix="coverage-signal-read")
+        self._executor = ThreadPoolExecutor(2, thread_name_prefix="coverage-projection")
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(2)
         self._last_good: SignalProjection | None = None
