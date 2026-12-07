@@ -191,6 +191,19 @@ export type HistoryPoint = HistoryRun & {
   reason?: string | null;
   source?: HistorySource;
 };
+type CreditDirectionSide = {
+  run: string;
+  as_of: string;
+  assessment: string | null;
+  source: { module: "CP-2"; sha256: string } | null;
+};
+export type CreditDirectionComparison = {
+  state: "comparable" | "not_comparable" | "not_assessed";
+  reason: string;
+  earlier: CreditDirectionSide;
+  current: CreditDirectionSide;
+  source: { module: "CP-8"; sha256: string; line: number | null };
+};
 export type PublishedChanges = {
   first_run?: boolean | null;
   note?: string | null;
@@ -216,6 +229,7 @@ export type PublishedChanges = {
       string,
       { kind: string; label: string; reason?: string | null; analysis_change?: string | null }
     >;
+    credit_direction?: CreditDirectionComparison | null;
   } | null;
 };
 type Model = {
@@ -611,6 +625,92 @@ export function comparisonForRun(run: PublishedRun, runs: Record<string, Publish
     pack: null,
     problem: "The comparison does not match the listed issuer, dates and pathway.",
   };
+}
+
+const directionText = (text: string) =>
+  text
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    // Match the scorecard's case folds for its direction words, including ſ and ﬆ.
+    .replace(/[^ı]+/gu, (part) => part.toLowerCase().toUpperCase().toLowerCase());
+const UNPAIRED_SURROGATE = /[\uD800-\uDFFF]/u;
+
+export function creditDirectionMarker(
+  run: PublishedRun | null | undefined,
+  runs: Record<string, PublishedRun> | null | undefined,
+  cp2: { output?: Pick<Output, "sha256"> | null } | null | undefined,
+  displayed: string | undefined,
+  cp8: OutputEntry | undefined,
+): { date: string; href: string } | undefined {
+  if (!run || !runs) return;
+  for (const folder in runs) {
+    if (Object.hasOwn(runs, folder) && runs[folder] == null) return;
+  }
+  const change = comparisonForRun(run, runs);
+  if (!change?.pack || change.problem) return;
+
+  const record = change.verdicts?.credit_direction;
+  // The publication type describes a valid record, but the snapshot is read from JSON.
+  const earlier = record?.earlier as CreditDirectionSide | null | undefined;
+  const current = record?.current as CreditDirectionSide | null | undefined;
+  const source = record?.source;
+  if (
+    !record ||
+    !["comparable", "not_comparable", "not_assessed"].includes(record.state) ||
+    typeof earlier?.run !== "string" ||
+    typeof earlier.as_of !== "string" ||
+    typeof current?.run !== "string" ||
+    typeof current.as_of !== "string" ||
+    source?.module !== "CP-8" ||
+    typeof source.sha256 !== "string" ||
+    typeof source.line !== "number" ||
+    !Number.isSafeInteger(source.line) ||
+    source.line <= 0
+  )
+    return;
+  if (record.state !== "comparable") return;
+
+  const { prior, current: currentRun } = change.pack;
+  if (
+    earlier.run !== prior?.run ||
+    earlier.as_of !== prior.as_of ||
+    current.run !== run.folder ||
+    current.as_of !== currentRun?.as_of
+  )
+    return;
+
+  const assessment =
+    typeof current.assessment === "string" ? directionText(current.assessment) : "";
+  if (typeof earlier.assessment !== "string" || !directionText(earlier.assessment) || !assessment)
+    return;
+  const currentHash = current.source?.sha256;
+  if (
+    typeof currentHash !== "string" ||
+    currentHash !== cp2?.output?.sha256 ||
+    typeof displayed !== "string" ||
+    assessment !== directionText(displayed)
+  )
+    return;
+
+  const { line } = source;
+  const output = cp8?.output as Output | null | undefined;
+  if (
+    !cp8?.selected ||
+    output?.module !== "CP-8" ||
+    output.parseError ||
+    output.sha256 !== source.sha256 ||
+    !/^[a-f\d]{64}$/i.test(source.sha256) ||
+    typeof output.id !== "string" ||
+    !output.id ||
+    UNPAIRED_SURROGATE.test(output.id) ||
+    UNPAIRED_SURROGATE.test(run.folder) ||
+    !Array.isArray(cp8.sections) ||
+    !cp8.sections.some((section) => sectionContainsLine(section, line))
+  )
+    return;
+
+  return { date: earlier.as_of, href: evidencePath(run.folder, cp8, line) };
 }
 
 function comparableMeasure(measure: Measure, kind: string | undefined, unitsMatch: boolean) {
@@ -1074,14 +1174,18 @@ export function evidenceToken(entry: { output: Pick<Output, "id" | "sha256"> }, 
   return `${encodeURIComponent(id)}~${sha256}${line === undefined ? "" : `-${String(line)}`}`;
 }
 
-export function sectionContainsLine(section: Section, line: number) {
+export function sectionContainsLine(section: Section | null | undefined, line: number) {
+  const blocks = section?.blocks as (Block | null)[] | undefined;
   return (
-    section.line === line ||
-    section.blocks.some(
-      (block) =>
-        block.line === line ||
-        (block.type === "table" && block.rows.some((row) => row.line === line)),
-    )
+    section?.line === line ||
+    (Array.isArray(blocks) &&
+      blocks.some(
+        (block) =>
+          block?.line === line ||
+          (block?.type === "table" &&
+            Array.isArray(block.rows) &&
+            (block.rows as (Row | null)[]).some((row) => row?.line === line)),
+      ))
   );
 }
 
