@@ -49,7 +49,7 @@ def strings(value: object, key: str) -> Sequence[str]:
     scalar = isinstance(value, (str, bytes, bytearray, Mapping))
     if not scalar and isinstance(value, Sequence) and all(isinstance(v, str) for v in value):
         return value
-    raise ValueError(f"invalid {key}")
+    raise qe.QueryError(f"invalid {key}")
 
 
 def _identity(spec: Row, kind: str) -> PortfolioKey:
@@ -145,7 +145,7 @@ def recommended(row: Row, ref: Row, instruments: bool = False) -> dict[str, Any]
 def instrument_mode(payload: Row) -> bool:
     mode: object = payload.get("mode", "issuers")
     if mode not in ("issuers", "instruments"):
-        raise ValueError("invalid mode")
+        raise qe.QueryError("invalid mode")
     return mode == "instruments"
 
 
@@ -225,7 +225,7 @@ def default_periods(observed: Iterable[str]) -> list[str]:
     unique = list(dict.fromkeys(observed))
     unparsed = [p for p in unique if _PERIOD_KEY.fullmatch(p) is None]
     if unparsed and len(unparsed) < len(unique):
-        raise ValueError("series: period keys without a kind and end quarter cannot be ordered")
+        raise qe.QueryError("series: period keys without a kind and end quarter cannot be ordered")
     return unique if unparsed else sorted(unique, key=chronological)
 
 

@@ -10,12 +10,12 @@ from typing import Any
 from urllib.parse import SplitResult, parse_qsl, unquote
 
 from deploy_workflow import http_base
-from deploy_workflow.accounts.store import StoreError
 from deploy_workflow.http_base import AdmissionGate, check_deadline
 
+from .analytics import SeriesModeError
 from .authz import AuthzDenied, Principal
 from .csv_export import ExportTooLarge
-from .query_engine import MAX_SAFE_INT, MAX_TRACE_LIMIT
+from .query_engine import MAX_SAFE_INT, MAX_TRACE_LIMIT, QueryError
 from .service import CoverageService, Envelope
 from .snapshot_store import SnapshotExpired
 
@@ -53,7 +53,7 @@ def _decode_segment(raw: str) -> str:
     except UnicodeDecodeError:
         key = ""
     if not 0 < len(key) <= 256 or key in {".", ".."} or re.search(r"[/\\\x00-\x1f\x7f-\x9f]", key):
-        raise ValueError("Invalid path identifier.")
+        raise QueryError("Invalid path identifier.")
     return key
 
 
@@ -77,7 +77,7 @@ def _read_json(handler: http_base.Handler) -> dict[str, Any]:
     try:
         body = json.loads(raw.decode("utf-8"), parse_float=Decimal, parse_constant=int)
     except (ValueError, RecursionError, InvalidOperation):
-        raise ValueError("The request body is not valid JSON.") from None
+        raise QueryError("The request body is not valid JSON.") from None
     if not isinstance(body, dict):
         raise _error(400, "invalid_request", "The request body must be a JSON object.")
     return body
@@ -85,16 +85,16 @@ def _read_json(handler: http_base.Handler) -> dict[str, Any]:
 
 def _params(query: str, allowed: set[str]) -> dict[str, str]:
     if _BAD_ESCAPE.search(query):
-        raise ValueError("Malformed query parameter encoding.")
+        raise QueryError("Malformed query parameter encoding.")
     try:
         pairs = parse_qsl(query, True, True, errors="strict", max_num_fields=len(allowed))
     except ValueError:
-        raise ValueError("Malformed query parameters.") from None
+        raise QueryError("Malformed query parameters.") from None
     params = dict(pairs)
     if len(params) != len(pairs) or params.keys() - allowed:
-        raise ValueError("Unknown or repeated query parameter.")
+        raise QueryError("Unknown or repeated query parameter.")
     if any(not value.strip() or not value.isprintable() for value in params.values()):
-        raise ValueError("Invalid query parameter value.")
+        raise QueryError("Invalid query parameter value.")
     return params
 
 
@@ -103,19 +103,19 @@ def _page_integer(raw: str, minimum: int, maximum: int) -> int:
     ok = raw.isascii() and raw.isdecimal() and len(digits) <= len(str(maximum))
     value = int(digits) if ok else -1
     if not minimum <= value <= maximum:
-        raise ValueError("Invalid trace page.")
+        raise QueryError("Invalid trace page.")
     return value
 
 
 def _selector(params: dict[str, str], fields: dict[str, str]) -> dict[str, str] | None:
     selected = {key: params[name] for name, key in fields.items() if name in params}
     if selected and "kind" not in selected:
-        raise ValueError("A selector requires its kind.")
+        raise QueryError("A selector requires its kind.")
     allowed = {"kind", *_SELECTOR_FIELDS.get(selected.get("kind", ""), ())}
     if selected.keys() - allowed or (
         selected.get("portfolioScope") == "standing" and "runFolder" in selected
     ):
-        raise ValueError("Unexpected selector parameter.")
+        raise QueryError("Unexpected selector parameter.")
     return selected or None
 
 
@@ -125,7 +125,7 @@ def _get_request(query: str, endpoint: str) -> dict[str, Any]:
     result: dict[str, Any] = {"requested_revision": params.get("snapshotRevision")}
     if endpoint == "trace":
         if "snapshotRevision" not in params:
-            raise ValueError("snapshotRevision is required for trace requests.")
+            raise QueryError("snapshotRevision is required for trace requests.")
         result.update(
             offset=_page_integer(params.get("offset", "0"), 0, MAX_SAFE_INT),
             limit=_page_integer(params.get("limit", str(MAX_TRACE_LIMIT)), 1, MAX_TRACE_LIMIT),
@@ -207,7 +207,7 @@ def _prepare_request(
         raise _error(405, "method_not_allowed", "Method not allowed.", headers={"Allow": allowed})
     is_post = allowed == "POST"
     if url.fragment or (is_post and url.query):
-        raise ValueError("Unexpected query or fragment.")
+        raise QueryError("Unexpected query or fragment.")
     if not is_post and "Content-Length" in handler.headers and handler.content_length() > MAX_BODY:
         raise _error(413, "body_too_large", "A request body is at most 64 KiB.")
     data = _read_json(handler) if is_post else _get_request(url.query, endpoint)
@@ -255,8 +255,6 @@ def reply(
         result = _error(error.status, code, error.message)
     except ExportTooLarge as error:
         result = _error(413, "export_too_large", str(error))
-    except StoreError:
-        raise
-    except ValueError as error:  # Includes QueryError, which carries a reader-safe validation code.
+    except (QueryError, SeriesModeError) as error:
         result = _error(400, "invalid_request", str(error))
     return result
