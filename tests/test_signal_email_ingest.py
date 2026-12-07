@@ -12,7 +12,7 @@ import sys
 import urllib.parse
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
-from email.message import Message
+from email.message import EmailMessage, Message
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from react_frontend import make_server, signal_host
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 URL = "https://www.spglobal.com/ratings/doc?docId=42"
+BBG_ARTICLE_URL = "https://www.bloomberg.com/news/articles/northbridge"
 
 
 def _eml(dom: str, subj: str, body: str, mid: str = "<m1@v>") -> bytes:
@@ -59,6 +60,57 @@ def _cli(root: Path, *args: str) -> tuple[int, str]:
     buf = io.StringIO()
     with redirect_stdout(buf), redirect_stderr(buf):
         return cli.main(["--root", str(root), *args]), buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("body", "subtype"),
+    [
+        pytest.param(
+            f"Northbridge completed the refinancing. {BBG_ARTICLE_URL}",
+            "plain",
+            id="inline-control",
+        ),
+        pytest.param(
+            f"Northbridge completed the refinancing.\n\n{BBG_ARTICLE_URL}",
+            "plain",
+            id="plain-url-on-own-line",
+        ),
+        pytest.param(
+            "<p>Northbridge completed the refinancing.</p>"
+            f'<p><a href="{BBG_ARTICLE_URL}">{BBG_ARTICLE_URL}</a></p>',
+            "html",
+            id="html-url-as-link-label",
+        ),
+    ],
+)
+def test_bloomberg_subject_card_keeps_its_sole_article_link(
+    tmp_path: Path, body: str, subtype: str
+) -> None:
+    domain = "bloomberg.net"
+    msg = EmailMessage()
+    msg["From"] = f"Desk <desk@{domain}>"
+    msg["Subject"] = "Northbridge refinances its term loan"
+    msg["Date"] = "Tue, 01 Dec 2026 11:00:00 +0000"
+    msg.set_content(body, subtype=subtype)
+    raw = json.dumps(
+        {
+            "schema": "import_envelope/1",
+            "exporter_version": "1.0",
+            "mailbox_folder": "Bloomberg",
+            "exported_at_utc": "2026-12-01T11:05:00Z",
+            "raw_eml_b64": base64.b64encode(msg.as_bytes()).decode("ascii"),
+        }
+    ).encode()
+    with closing(store.open_db(tmp_path)) as db:
+        source_id = store.create_vendor_email_source(db, "Bloomberg", domain, "Ida")
+        imported_at = datetime(2026, 12, 1, 11, 6, tzinfo=UTC)
+        email_ingest.import_email_bytes(db, source_id, raw, imported_at)
+        cards = feedview.feed(db, "Ida", "latest").cards
+
+    assert [(card.title, card.summary) for card in cards] == [
+        ("Northbridge refinances its term loan", "")
+    ]
+    assert cards[0].display_only_url == BBG_ARTICLE_URL
 
 
 def test_markets_taxonomy_creation_paused_and_rss_logo_exclusions(tmp_path: Path) -> None:

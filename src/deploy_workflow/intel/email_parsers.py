@@ -519,7 +519,21 @@ def _bloomberg_line_links(
     }
 
 
-def _bloomberg_links(eml: bytes, san: sanitize.SanitizedEmail) -> dict[int, str]:
+def _bloomberg_has_detached_url(source: str, body: str, approved_url: str) -> bool:
+    # Cleanup can hide footer or boilerplate lines, so check the raw shape too.
+    lines = [line for line in map(str.strip, source.splitlines()) if line]
+    if len(lines) != 2 or sanitize._clean_body(source) != body:
+        return False
+    first, second = lines
+    return any(
+        sanitize._URL_RE.fullmatch(url_line) is not None
+        and sanitize.unwrap_and_validate_portal_url(url_line.rstrip(".,!?")) == approved_url
+        and sanitize._clean_body(prose_line) == body
+        for url_line, prose_line in ((first, second), (second, first))
+    )
+
+
+def _bloomberg_links(eml: bytes, san: sanitize.SanitizedEmail) -> tuple[dict[int, str], str | None]:
     parts: dict[str, list[str]] = {"text/plain": [], "text/html": []}
     for part in email.message_from_bytes(eml, policy=email.policy.compat32).walk():
         kind = part.get_content_type()
@@ -529,13 +543,22 @@ def _bloomberg_links(eml: bytes, san: sanitize.SanitizedEmail) -> dict[int, str]
     html, anchors = _bloomberg_html(parts["text/html"])
     plain = "\n".join(chunk.strip() for chunk in parts["text/plain"] if chunk.strip())
     # Only an equivalent HTML body can supply hyperlinks for plain-text rows.
-    return _bloomberg_line_links(san.body_text, html, anchors, approved) | _bloomberg_line_links(
-        san.body_text, plain, [], approved
+    body = san.body_text
+    row_links = _bloomberg_line_links(body, html, anchors, approved) | _bloomberg_line_links(
+        body, plain, [], approved
     )
+    if not body or len(_lines(body)) != 1 or len(approved) != 1:
+        return row_links, None
+    if inline_url := row_links.get(0):
+        return row_links, inline_url
+    (url,) = approved
+    if any(_bloomberg_has_detached_url(source, body, url) for source in (plain, html)):
+        return row_links, url
+    return row_links, None
 
 
 def _parse_bbg(
-    subj: str, body: str, links: Mapping[int, str]
+    subj: str, body: str, links: Mapping[int, str], subject_link: str | None
 ) -> tuple[tuple[_Draft, str | None], ...]:
     section = None
     out: list[tuple[_Draft, str | None]] = []
@@ -561,7 +584,7 @@ def _parse_bbg(
         return tuple(out)
     text = body or subj
     meta = (tuple(dict.fromkeys(_BL_RE.findall(text))), _cdates(text), "", None)
-    url = links[min(links)] if section is None and links else None
+    url = subject_link if section is None else None
     return ((_d(subj, text, _mkts(text, (_LL, _HY)), _ecat(text), meta), url),)
 
 
@@ -653,7 +676,7 @@ def parse_vendor_email(
     display_name: str = "",
 ) -> tuple[ParsedVendorStory, ...]:
     """Parse a SanitizedEmail into deterministic atomic ParsedVendorStory records."""
-    return _parse_vendor_email(email, shared_excerpt_permitted, display_name, {})
+    return _parse_vendor_email(email, shared_excerpt_permitted, display_name, {}, None)
 
 
 def _parse_vendor_email(
@@ -661,6 +684,7 @@ def _parse_vendor_email(
     shared_excerpt_permitted: bool,
     display_name: str,
     bloomberg_links: Mapping[int, str],
+    bloomberg_subject_link: str | None,
 ) -> tuple[ParsedVendorStory, ...]:
     dom = email.sender_domain.strip().lower()
     if dom not in VENDOR_FAMILY_BY_DOMAIN:
@@ -669,7 +693,9 @@ def _parse_vendor_email(
     sha16 = compute_msg_sha16(email.message_id, dom, pub, email.subject, email.body_text.encode())
     urls, ao, out = email.portal_urls, email.attachments_omitted, list[ParsedVendorStory]()
     if dom == _BBG_DOMAIN:
-        linked_drafts = _parse_bbg(email.subject, email.body_text, bloomberg_links)
+        linked_drafts = _parse_bbg(
+            email.subject, email.body_text, bloomberg_links, bloomberg_subject_link
+        )
     else:
         drafts = _HANDLERS[dom](email.subject, email.body_text, display_name, pub)
         linked_drafts = tuple(
@@ -703,7 +729,9 @@ def parse_vendor_envelope(
             hdr = BytesHeaderParser(policy=email.policy.default).parsebytes(eml).get("From")
             if pairs := getaddresses([str(hdr or "")]):
                 d = _nws(pairs[0][0])
-    links = (
-        _bloomberg_links(eml, san) if san.sender_domain == _BBG_DOMAIN and san.portal_urls else {}
+    links, subject_link = (
+        _bloomberg_links(eml, san)
+        if san.sender_domain == _BBG_DOMAIN and san.portal_urls
+        else ({}, None)
     )
-    return _parse_vendor_email(san, shared_excerpt_permitted, d, links)
+    return _parse_vendor_email(san, shared_excerpt_permitted, d, links, subject_link)
