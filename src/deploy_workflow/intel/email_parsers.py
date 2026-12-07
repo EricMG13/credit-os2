@@ -72,38 +72,15 @@ _DATE_LBL_RE = _rc(
     rf"(?=\s*,\s*{_DATE_LABELS}\b|[;)]|$)"
 )
 _ISSUER_WORD = r"[A-Z][A-Za-z0-9]*(?:[-'’][A-Za-z0-9]+)*"
-_BBG_CURRENCY = r"(?:EUR|USD|GBP)"
 _BBG_DEAL = (
-    rf"(?P<issuer>{_ISSUER_WORD}(?:\s+{_ISSUER_WORD})*)\s+{_BBG_CURRENCY}\s+\d+(?:\.\d+)?m\s+"
-)
-_BBG_LISTING_WORD = r"(?:[A-Z0-9]|[a-z](?=[A-Z]))[A-Za-z0-9]*(?:[&.'’/-][A-Za-z0-9]+)*\.?"
-_BBG_LISTING_ISSUER_LIMIT = 140
-_BBG_LISTING = (
-    rf"(?P<issuer>{_BBG_LISTING_WORD}(?:\s+(?:&\s+)?{_BBG_LISTING_WORD})*)"
-    rf"\s+{_BBG_CURRENCY}\s+"
-    r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?[mM]\s+"
+    rf"(?P<issuer>{_ISSUER_WORD}(?:\s+{_ISSUER_WORD})*)\s+(?:EUR|USD|GBP)\s+\d+(?:\.\d+)?m\s+"
 )
 _BBG_DATE_VALUE = "|".join(pat.pattern for pat in (_ISO_RE, _DMY_RE, _MDY_RE))
 _BBG_DATE_FIELD = rf"(?:\s+\(\s*(?P<date>(?i:{_DATE_LABELS})\s*[:-]\s*(?:{_BBG_DATE_VALUE}))\s*\))?"
-_BBG_LISTING_DATE = rf"(?:\s+\(\s*(?i:{_DATE_LABELS})\s*[:-]\s*[^()]+\))?"
 _BBG_DOMAIN = "bloomberg.net"
-_BBG_LOAN = r"TLB"
-_BBG_NOTES = r"(?:senior\s+{})?notes"
 _BBG_SECTIONS = {
-    name: (
-        markets,
-        _rc(rf"{_BBG_DEAL}(?i:{strict}){_BBG_DATE_FIELD}"),
-        _rc(rf"{_BBG_LISTING}(?i:{listing}){_BBG_LISTING_DATE}"),
-    )
-    for name, markets, strict, listing in (
-        ("LOANS IN MARKET", (_LL, _PI), _BBG_LOAN, _BBG_LOAN),
-        (
-            "BONDS IN MARKET",
-            (_HY, _PI),
-            _BBG_NOTES.format(""),
-            _BBG_NOTES.format(r"(?:secured\s+)?"),
-        ),
-    )
+    "LOANS IN MARKET": ((_LL, _PI), _rc(rf"{_BBG_DEAL}(?i:TLB){_BBG_DATE_FIELD}")),
+    "BONDS IN MARKET": ((_HY, _PI), _rc(rf"{_BBG_DEAL}(?i:(?:senior\s+)?notes){_BBG_DATE_FIELD}")),
 }
 _MOODYS_RE = _rc(
     r"(?i)^(?:Rating\s+Action\s*:\s*)?Moody'?s\s+(?:Ratings\s+|Investors\s+Service\s+)?"
@@ -369,39 +346,27 @@ def _parse_bbg(
 ) -> tuple[tuple[int | str, _Draft, str | None], ...]:
     section = None
     out: list[tuple[int | str, _Draft, str | None]] = []
-    strict_index = 0
+    has_unmatched_line = False
     for index, line in enumerate(map(str.strip, _lines(body))):
         heading_text = line.removesuffix(":").rstrip().upper()
         heading = _BBG_SECTIONS.get(heading_text)
         if heading is not None:
             section = heading
             continue
-        if section is None:
+        if section is None or not line:
             continue
-        draft: _Draft
-        markets, strict_pattern, listing_pattern = section
-        row = strict_pattern.fullmatch(line)
-        if row is not None:
-            date_field = row["date"]
-            dates = _cdates(date_field or "")
-            if not date_field or dates:
-                draft = (
-                    line[:140],
-                    line,
-                    markets,
-                    "primary_issuance",
-                    (_nws(row["issuer"]),),
-                    dates,
-                )
-                out.append((strict_index, draft, links.get(index)))
-                strict_index += 1
-                continue
-        title = _nws(line)
-        listing = listing_pattern.fullmatch(title)
-        if listing is not None and len(listing["issuer"]) <= _BBG_LISTING_ISSUER_LIMIT:
-            draft = (title, title, markets, "primary_issuance", (), ())
-            out.append((f"row-{index}", draft, links.get(index)))
+        markets, row_pattern = section
+        row = row_pattern.fullmatch(line)
+        if row is None:
+            has_unmatched_line = True
+            continue
+        dates = _cdates(row["date"] or "")
+        draft = (line[:140], line, markets, "primary_issuance", (_nws(row["issuer"]),), dates)
+        out.append((len(out), draft, links.get(index)))
     if out:
+        if has_unmatched_line:
+            subject_draft = (subj, "", _mkts(subj, (_LL, _HY)), _ecat(subj), (), ())
+            out.append(("subject", subject_draft, None))
         return tuple(out)
     text = body or subj
     hints = tuple(dict.fromkeys(_BL_RE.findall(text)))

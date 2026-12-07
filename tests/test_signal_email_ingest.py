@@ -524,14 +524,15 @@ def test_unstructured_vendor_update_uses_its_subject_as_headline(tmp_path: Path)
         assert [tuple(row) for row in rows] == [(subject, ""), (subject, "")]
 
 
-def test_bloomberg_import_commits_every_listing_row_in_order(tmp_path: Path) -> None:
+def test_bloomberg_import_commits_strict_row_and_subject_in_order(tmp_path: Path) -> None:
     with closing(store.open_db(tmp_path)) as db:
         source = store.create_vendor_email_source(db, "Bloomberg", "bloomberg.net", "Ida")
         result = email_ingest.import_email_bytes(db, source, bloomberg_listing_envelope(), NOW)
-        assert (result.total, result.new, result.folded) == (8, 8, 0)
-        assert [r[0] for r in db.execute("SELECT title FROM stories ORDER BY id")] == list(
-            BBG_LISTING_ROWS
-        )
+        assert (result.total, result.new, result.folded) == (2, 2, 0)
+        assert [r[0] for r in db.execute("SELECT title FROM stories ORDER BY id")] == [
+            BBG_LISTING_ROWS[0],
+            "EU LEVFIN PIPELINE",
+        ]
         dates = db.execute(
             "SELECT title, event_date, label FROM story_calendar_dates "
             "JOIN stories ON stories.id = story_calendar_dates.story_id"
@@ -540,7 +541,7 @@ def test_bloomberg_import_commits_every_listing_row_in_order(tmp_path: Path) -> 
             (BBG_LISTING_ROWS[0], "2026-12-10", "Commitment Deadline")
         ]
         audit = db.execute("SELECT reason_code, count FROM email_ingest_audit")
-        assert [tuple(r) for r in audit] == [("IMPORTED", 8)]
+        assert [tuple(r) for r in audit] == [("IMPORTED", 2)]
 
 
 @pytest.mark.parametrize("predates_strict_row", [False, True], ids=["subject", "strict"])
@@ -564,18 +565,18 @@ def test_bloomberg_replay_preserves_the_existing_numeric_key(
         assert store.add_story(db, source, entry, NOW) == "new"
         old_id = db.execute("SELECT id FROM stories WHERE link_key=?", (old_key,)).fetchone()[0]
         assert email_ingest.import_email_bytes(db, source, raw, NOW).new == (
-            2 if predates_strict_row else 1
+            2 if predates_strict_row else 0
         )
         assert email_ingest.import_email_bytes(db, source, raw, NOW).new == 0
         rows = db.execute("SELECT id, title, link_key FROM stories ORDER BY id").fetchall()
         assert tuple(rows[0]) == (old_id, old_title, old_key)
-        assert rows[1]["title"] == fallback_row and rows[1]["link_key"] != old_key
         if predates_strict_row:
-            assert [(r["title"], r["link_key"]) for r in rows[2:]] == [
-                ("Northbridge EUR 500m TLB", key_prefix + "1")
+            assert [(r["title"], r["link_key"]) for r in rows[1:]] == [
+                ("Northbridge EUR 500m TLB", key_prefix + "1"),
+                (subject, key_prefix + "subject"),
             ]
         else:
-            assert len(rows) == 2
+            assert len(rows) == 1
 
 
 def test_sp_blank_subject_title_survives_ingest_feed_and_replay(tmp_path: Path) -> None:
