@@ -53,7 +53,7 @@
   ".impeccable/surfaces/web-src-pages-connected-startrun-tsx.md": "23257c17ab6ac10d5792d44992c19e5fcc78afc6",
   ".importlinter": "19faf1f8e1bf74e7668f9c83fe8f79fc570d0653",
   ".python-version": "4de75f8d77a3e872d8883636a5d65deefb47fbe6",
-  "AGENTS.md": "ea265006d71b1050c64d8ce51d1fe0831df05591",
+  "AGENTS.md": "e21b5f647f344dc46d9c302c4fb4edbfb4696f6a",
   "CLAUDE.md": "f1ebba06f5df9a2abc53227ac9c26a6acbc91a8b",
   "DESIGN.md": "a3f79a0cd5b906b62396cf034790fe42303cca15",
   "GEMINI.md": "5a6e673d12dbcb640bea50d4291bbc0fc3edd38a",
@@ -61,7 +61,7 @@
   "PRODUCT.md": "a722bda31cacb81eadaba3d8b37347ff336be4be",
   "README.md": "65a0370fc09c671d14b0ea498306f73938cae6b3",
   "Run-React-Proof.cmd": "2d1eb15245dcb4fcbebf043e31bd59ae322f2a91",
-  "VERIFICATION.md": "c8265c033a017ef110064d0023ddf733922b8e00",
+  "VERIFICATION.md": "911649768abd3396f98d01e6555101e3b414d69f",
   "apps/issuer-library/README.md": "c6b82e59fdf959bc0c6a6ca83a124b295c1e1fa7",
   "apps/issuer-library/credit_os/SOURCE.md": "8482616e80d277b249c146accbe20ca5053508af",
   "apps/issuer-library/engine/run_workflow.py": "56f39bb92ff81c784ed30203494b8c0313d2abf0",
@@ -2248,6 +2248,8 @@
   "docs/rulings/2026-12-04-market-route-other-methods.md": "1c3177867cf3dda98991380945edf26e7dad2599",
   "docs/rulings/2026-12-04-quality-loop-decisions.md": "c1b880fc9476fd6d13934b8eaa4aea8837974ba1",
   "docs/rulings/2026-12-05-coverage-workbench-and-rv-book.md": "7469318357cc10eddcce341f0f481250ad7e04d6",
+  "docs/rulings/2026-12-05-cpnews-issuer-news-module.md": "98f9f4b075ba2a0d1f0f3da9ff423299461b04cf",
+  "docs/rulings/2026-12-05-vendor-email-corpus-and-signal-briefings.md": "fd239df670a364c374adf3910cef57d782fe75b5",
   "docs/rulings/2026-12-06-cp2a-downside-designation.md": "ed8857ab8e178c7a1bb65f4fe4794c9bdeca318a",
   "docs/signal/issuer-match-check.md": "511352478e11f3d62f2fac202a625378133cbc8f",
   "docs/signal/sources.json": "48a8dcc9338eeb96a502835f6ecffe57ebec25aa",
@@ -2312,6 +2314,7 @@
   "docs/superpowers/specs/2026-12-05-coverage-audit.md": "447c8959d1ac81bdfcf5b9c9aa0b83bdf3557d48",
   "docs/superpowers/specs/2026-12-05-coverage-companions.md": "3da1666411a435f0aee2be45f9bebb41b3d4a55e",
   "docs/superpowers/specs/2026-12-05-coverage-workbench.md": "db2e02289dc12952bb202f2eac9fc376b50406d6",
+  "docs/superpowers/specs/2026-12-05-signal-ai-pass-draft.md": "4bc631427ef853548bce141b0ae8b8e39b42b80f",
   "docs/sweeps/2026-11-13-optimisation-review/REPORT.md": "5143e4f7d03449b4894f17f2893bae812ce6772e",
   "docs/sweeps/2026-11-13-optimisation-review/analysis-depth-proposal.md": "74d258f16e9d895aeb1eadbdad0ce7ab4a23681b",
   "docs/sweeps/2026-11-13-optimisation-review/appendix-inventory.md": "ec7c31b41dc227356692337afc543de2f2fe1185",
@@ -6032,7 +6035,7 @@
   "web/vite.connected.config.ts": "0b492c1b2438f1694ff4eabca3d3ab0a1d94aa52",
   "web/vitest.config.ts": "7ef0af97263b5492a78d8702d4a5336a7bef98f2"
  },
- "head": "f339cf5e6b98c276588d6cc5b9b789553e9c3adc",
- "head_date": "2026-12-07T01:46:17Z",
- "last_pack": 184
+ "head": "70ebaf73ce7548194dc5b7d4397115c644ac7306",
+ "head_date": "2026-12-07T03:53:57Z",
+ "last_pack": 185
 }
